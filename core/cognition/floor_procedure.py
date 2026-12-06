@@ -1,0 +1,63 @@
+"""Make metered Floor proof search available to Aura's procedure planner."""
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from typing import Any
+
+from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+from core.cognition.procedure import Backend, Effect, Precondition, Procedure, ProcedureRegistry, Reversibility, Signature
+from core.cognition.procedure_execution import BackendResult
+from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
+from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, observed_roots
+
+FLOOR_REQUEST = "floor:request"
+FLOOR_RESULT = "floor:result"
+FLOOR_STATUS = "floor:status"
+_CONTRACT = "aura.floor_problem.v1"
+_SIGNATURE = Signature(
+    preconditions=(Precondition(FLOOR_REQUEST, "mapping"),),
+    effects=(Effect(FLOOR_RESULT, "mapping"), Effect(FLOOR_STATUS, "string")),
+)
+
+
+def register_floor_analysis(registry: ProcedureRegistry) -> Procedure:
+    return registry.intern(
+        _CONTRACT, hashlib.sha256(_CONTRACT.encode()).hexdigest(), "Analyze an integer Floor problem",
+        Backend.FLOOR, _SIGNATURE, program=_CONTRACT, reversibility=Reversibility.REVERSIBLE,
+    )
+
+
+def floor_analysis_backend(
+    procedure: Procedure, state: Mapping[str, Any], context: Mapping[str, Any],
+) -> BackendResult:
+    if procedure.program != _CONTRACT or procedure.signature != _SIGNATURE:
+        raise ValueError("unknown Floor procedure contract")
+    payload = state[FLOOR_REQUEST]
+    roots = observed_roots()
+    if not roots or MODEL_ROOT in roots or UNKNOWN_ROOT in roots:
+        raise ValueError("Floor analysis needs an observed request with known provenance")
+    request = FloorProblemRequest.model_validate(payload)
+    receipt = solve_floor_problem(request)
+    return BackendResult({FLOOR_RESULT: receipt, FLOOR_STATUS: receipt["status"]}, evidence=receipt)
+
+
+def analyze_observed_floor_problem(
+    request: FloorProblemRequest, registry: ProcedureRegistry, *, roots: frozenset[str],
+) -> dict[str, Any]:
+    """Plan and execute a proof from an already admitted observation."""
+    if not roots or MODEL_ROOT in roots or UNKNOWN_ROOT in roots:
+        raise ValueError("Floor analysis needs an observed request with known provenance")
+    procedure = register_floor_analysis(registry)
+    initial = {FLOOR_REQUEST: request.model_dump(mode="python", by_alias=True)}
+    goal = Precondition(FLOOR_RESULT, "mapping")
+    plan = plan_procedure(registry, initial, (goal,), eligible=(procedure.procedure_id,), max_steps=1, max_expansions=1)
+    worked = execute_procedure_plan(
+        registry, plan, initial, backends={Backend.FLOOR: floor_analysis_backend}, closed_types=True,
+        state_sources={FLOOR_REQUEST: roots},
+    )
+    if worked.execution is None:
+        raise ValueError("Floor analysis could not be planned")
+    if not worked.requirements_met or not worked.execution.completed:
+        raise ValueError(worked.execution.execution.failed or "Floor analysis did not produce a receipt")
+    return worked.execution.resulting_state[FLOOR_RESULT]

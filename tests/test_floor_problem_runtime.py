@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+
+import pytest
+
+from core.cognition.floor_problem import FloorProblemRequest
+from core.cognition.floor_procedure import (
+    FLOOR_REQUEST, FLOOR_STATUS, analyze_observed_floor_problem, floor_analysis_backend, register_floor_analysis,
+)
+from core.cognition.procedure import Backend, ProcedureRegistry
+from core.cognition.procedure_execution import execute_procedure
+from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, PLUS, SAME, V, build, written_down
+from core.runtime.evidence_ancestry import MODEL_ROOT
+from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+
+def _regime() -> dict:
+    quantity, add, consume = V("stock"), V("add"), V("consume")
+    state = ("stock",)
+
+    def term(value, names=state):
+        return written_down(build(value, names))
+
+    return {
+        "schema": "aura.floor_problem.v1",
+        "problem": {
+            "kind": "regime", "state": ["stock"], "action": "add", "action_space": [0, 1],
+            "disturbances": {"consume": [0, 1]},
+            "entry": term(SAME(quantity, N(0))),
+            "exit": term(IF(BELOW(quantity, N(10**18)), N(0), N(1))),
+            "bad": term(BELOW(quantity, N(0))),
+            "legal": term(BELOW(add, N(2)), (*state, "add")),
+            "successor": [term(MINUS(PLUS(quantity, add), consume), (*state, "add", "consume"))],
+        },
+    }
+
+
+def test_procedure_discovers_an_inductive_domain_without_a_state_space():
+    result = analyze_observed_floor_problem(
+        FloorProblemRequest.model_validate(_regime()), ProcedureRegistry(), roots=frozenset({"observed model"}),
+    )
+    assert result["status"] == "proved", result
+    assert result["state_space_source"] == "discovered"
+    assert result["state_space"] == {"stock": {"start": -1, "stop": 10**18 + 1, "step": 1}}
+    assert all(status == "proved" for status in result["obligations"].values())
+    assert result["excludes_a_state"] is True
+    assert result["discovery_work"] < 400
+
+
+def test_unknown_entries_never_become_an_assumed_small_domain():
+    raw = _regime()
+    raw["problem"]["entry"] = written_down(build(N(1)))
+    result = analyze_observed_floor_problem(
+        FloorProblemRequest.model_validate(raw), ProcedureRegistry(), roots=frozenset({"observed model"}),
+    )
+    assert result["status"] == "unresolved"
+    assert "entry predicate" in result["reason"]
+    assert "policy" not in result
+
+
+def test_planner_cannot_promote_a_model_authored_problem_to_evidence():
+    registry = ProcedureRegistry()
+    procedure = register_floor_analysis(registry)
+    execution = execute_procedure(
+        registry, procedure.procedure_id, {FLOOR_REQUEST: _regime()},
+        backends={Backend.FLOOR: floor_analysis_backend}, closed_types=True,
+        state_sources={FLOOR_REQUEST: frozenset({MODEL_ROOT})},
+    )
+    assert not execution.completed
+    assert FLOOR_STATUS not in execution.resulting_state
+
+
+async def test_explicit_chat_runs_the_planned_solver_and_publishes_its_receipt():
+    problem = {
+        "schema": "aura.floor_problem.v1", "space": 2,
+        "problem": {
+            "kind": "minimax",
+            "decisions": [
+                {"variable": "allocation", "objective": "max", "choices": {"start": 0, "stop": 10**30}},
+                {"variable": "cost", "objective": "min", "choices": {"start": 1, "stop": 10**25}},
+            ],
+            "payoff": written_down(build(MINUS(V("allocation"), V("cost")), ("allocation", "cost"))),
+        },
+    }
+    reply, status = await read_explicit_floor_problem(json.dumps(problem))
+    assert status == "floor_proved"
+    receipt = json.loads(reply.split("```json\n", maxsplit=1)[1].rsplit("\n```", maxsplit=1)[0])
+    assert receipt["value"] == 10**30 - 10**25
+    assert receipt["next_action"] == ["allocation", 10**30 - 1]
+    assert len(receipt["receipt_sha256"]) == 64
+
+    invalid = deepcopy(problem)
+    invalid["problem"]["payoff"]["parts"][0]["value"] = 9
+    _, status = await read_explicit_floor_problem(json.dumps(invalid))
+    assert status == "invalid_floor_request"
+    assert await read_explicit_floor_problem("Here is its schema: " + json.dumps(problem)) is None

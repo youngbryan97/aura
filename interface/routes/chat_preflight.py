@@ -2321,6 +2321,12 @@ async def _read_native_chat_answer(message: str, calculation: ComputedNumber | N
         record_solved_answer("computed arithmetic", f"{calculation.value}.")
         return _NativeChatAnswer(str(calculation.value), "verified_integer_arithmetic")
 
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    floor_reply = await read_explicit_floor_problem(message)
+    if floor_reply is not None:
+        return _NativeChatAnswer(*floor_reply)
+
     from interface.routes.chat_self_reply import read_usual_condition
 
     try:

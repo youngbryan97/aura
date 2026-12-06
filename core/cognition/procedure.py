@@ -166,6 +166,7 @@ class Backend(StrEnum):
     HABIT = "habit"
     PLANNER = "planner"
     RLC = "rlc"  # core/learning/semantic_neural_composition.py
+    FLOOR = "floor"  # proof-bearing integer computation
     TOOL = "tool"
     NEURAL = "neural"  # distilled into learned tissue
 

@@ -118,6 +118,13 @@ class _AffineBoundary(_UnknownAbstraction):
         self.cuts = cuts
 
 
+class _CoupledInputs(_UnknownAbstraction):
+    """Inputs whose relationship blocked this abstract operation."""
+
+    def __init__(self, indices: tuple[int, ...]) -> None:
+        self.indices = indices
+
+
 @dataclass(frozen=True, slots=True)
 class _IntegerBounds:
     low: int
@@ -179,7 +186,9 @@ class _AffineFloor:
 
     @staticmethod
     def crossing(form: _Affine, *, equality: bool) -> None:
-        if len(form.coefficients) != 1:
+        if len(form.coefficients) > 1:
+            raise _CoupledInputs(tuple(index for index, _ in form.coefficients))
+        if not form.coefficients:
             return
         (index, coefficient), = form.coefficients
         if equality:
@@ -203,7 +212,7 @@ class _AffineFloor:
             raise _UnknownAbstraction
         if head == "times":
             if a.coefficients and b.coefficients:
-                raise _UnknownAbstraction
+                raise _CoupledInputs(tuple(sorted({index for index, _ in (*a.coefficients, *b.coefficients)})))
             if a.coefficients:
                 a, b = b, a
             value = _Affine(a.offset * b.offset, tuple(
@@ -258,13 +267,27 @@ def prove_floor_constant(
     if any(type(value) is not int or value < 1 for value in (fuel, integer_bits)):
         raise ValueError("floor proof budgets must be positive integers")
     meter = _Meter(fuel, integer_bits=integer_bits)
-    meter.algebra = _AffineFloor(meter, None)
+    try:
+        result = unbounded_affine_form(program, meter=meter)
+    except OutOfFuel:
+        return None
+    return result[0] if result is not None and not result[1] else None
+
+
+def unbounded_affine_form(
+    program: OpenFloorProgram, *, meter: _Meter,
+) -> tuple[int, dict[str, int]] | None:
+    """Prove an affine expression on mathematical integer inputs."""
+    algebra = _AffineFloor(meter, None)
+    meter.algebra = algebra
     values = tuple(_Affine(0, ((index, 1),)) for index in range(len(program.scope)))
     try:
-        result = run(program.code, values, meter=meter)
-    except (_UnknownAbstraction, OutOfFuel, FloorResourceLimit, Stuck):
+        result = algebra.form(run(program.code, values, meter=meter))
+    except (_UnknownAbstraction, FloorResourceLimit, Stuck):
         return None
-    return result if type(result) is int else None
+    finally:
+        meter.algebra = None
+    return result.offset, {program.scope[-1 - index]: coefficient for index, coefficient in result.coefficients}
 
 
 def _affine_inputs(cell: Domain, meter: _Meter) -> tuple[_AffineFloor, dict[int, int | _Affine]]:
@@ -329,6 +352,21 @@ def affine_extremizing_assignment(
                                                      for index, coefficient in result.coefficients))
     witnessed = run(program.code, tuple(assignment[name] for name in reversed(program.scope)), meter=meter)
     return (expected, assignment) if type(witnessed) is int and witnessed == expected else None
+
+
+def bound_affine_floor_program(
+    program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], *, meter: _Meter,
+) -> tuple[int, int] | None:
+    """Establish a finite output envelope on the supplied integer product."""
+    try:
+        algebra, values = _affine_inputs(tuple((name, domains[name]) for name in program.scope), meter)
+        meter.algebra = algebra
+        result = run(program.code, tuple(values[index] for index in range(len(values))), meter=meter)
+        return algebra.limits(algebra.form(result))
+    except (_UnknownAbstraction, FloorResourceLimit, Stuck):
+        return None
+    finally:
+        meter.algebra = None
 
 
 def _cut_choices(choices: range, cuts: tuple[int, ...]) -> tuple[range, ...]:
@@ -437,6 +475,25 @@ def classify_floor_program(
                         if len(branches) <= remaining_cells:
                             pending.extend(branches)
                             continue
+                    outcome = None
+                except _CoupledInputs as coupling:
+                    # Condition the exact proof on a finite operand it actually
+                    # depends on. The initially demanded operand may be far
+                    # larger than the other operand that resolves the branch.
+                    affordable = [len(cell) - 1 - index for index in coupling.indices
+                                  if 1 < _choices_size(cell[-1 - index][1]) <= remaining_cells]
+                    if affordable:
+                        split_at = min(affordable, key=lambda index: (_choices_size(cell[index][1]), index))
+                        choices = cell[split_at][1]
+                        ordered = reversed(choices) if isinstance(choices, range) else sorted(choices, reverse=True)
+                        try:
+                            pending.extend(branches_for(
+                                cell, split_at, (frozenset({value}) for value in ordered), read, suspend=True,
+                            ))
+                        except OutOfFuel:
+                            mark_unresolved(cell, population)
+                            break
+                        continue
                     outcome = None
                 except (_UnknownAbstraction, FloorResourceLimit, Stuck):
                     outcome = None

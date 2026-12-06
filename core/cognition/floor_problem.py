@@ -1,0 +1,196 @@
+"""Typed Floor proof requests and receipts for capabilities and procedures."""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
+from core.cognition.floor_classes import OpenFloorProgram
+from core.cognition.floor_domain_discovery import discover_regime_domain
+from core.cognition.floor_regime import FloorTransitionModel, synthesize_floor_regime
+from core.cognition.integer_possibilities import choices_size, integer_choices
+from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, written_down
+
+_MAX_BITS = 4096
+_ACTIONS = 128
+_Name = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class _Request(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class FloorProgression(_Request):
+    start: int
+    stop: int
+    step: int = 1
+
+    def choices(self) -> range:
+        if any(value.bit_length() > _MAX_BITS for value in (self.start, self.stop, self.step)):
+            raise ValueError("integer range exceeds the Floor integer budget")
+        return integer_choices(range(self.start, self.stop, self.step))
+
+
+_Choices = FloorProgression | Annotated[list[int], Field(min_length=1, max_length=4096)]
+
+
+def _choices(value: _Choices) -> frozenset[int] | range:
+    if isinstance(value, FloorProgression):
+        return value.choices()
+    if any(item.bit_length() > _MAX_BITS for item in value):
+        raise ValueError("integer choice exceeds the Floor integer budget")
+    return integer_choices(value)
+
+
+class FloorTerm(_Request):
+    head: Annotated[str, Field(max_length=32)]
+    value: int | None = None
+    parts: list[FloorTerm] = Field(default_factory=list, max_length=3)
+
+
+class FloorMove(_Request):
+    variable: _Name
+    objective: Literal["min", "max"]
+    choices: _Choices
+
+
+class FloorGameProblem(_Request):
+    kind: Literal["minimax"]
+    decisions: list[FloorMove] = Field(min_length=1, max_length=48)
+    payoff: FloorTerm
+    observed_prefix: list[int] = Field(default_factory=list, max_length=48)
+
+
+class FloorRegimeProblem(_Request):
+    kind: Literal["regime"]
+    state: list[_Name] = Field(min_length=1, max_length=16)
+    action: _Name
+    action_space: _Choices
+    disturbances: dict[_Name, _Choices] = Field(default_factory=dict, max_length=16)
+    state_space: dict[_Name, _Choices] | None = Field(default=None, max_length=16)
+    entry: FloorTerm
+    exit: FloorTerm
+    bad: FloorTerm
+    legal: FloorTerm
+    successor: list[FloorTerm] = Field(min_length=1, max_length=16)
+
+
+class FloorProblemRequest(_Request):
+    schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
+    problem: Annotated[FloorGameProblem | FloorRegimeProblem, Field(discriminator="kind")]
+    fuel: int = Field(default=50_000, ge=1, le=200_000)
+    space: int = Field(default=1024, ge=1, le=8192)
+
+
+class _Compiler:
+    def __init__(self) -> None:
+        self.remaining = 4096
+
+    def program(self, term: FloorTerm, scope: tuple[str, ...]) -> OpenFloorProgram:
+        return OpenFloorProgram(self._term(term, len(scope), 0), scope)
+
+    def _term(self, term: FloorTerm, binders: int, depth: int) -> Code:
+        self.remaining -= 1
+        if depth > 64 or self.remaining < 0:
+            raise ValueError("Floor term exceeds its syntax budget")
+        if HOW_MANY_PARTS.get(term.head) != len(term.parts):
+            raise ValueError("Floor term has an unknown operation or wrong arity")
+        if term.head == "a number":
+            if term.value is None or term.value.bit_length() > _MAX_BITS:
+                raise ValueError("Floor number is missing or too large")
+        elif term.head == "the one it was given":
+            if term.value is None or not 0 <= term.value < binders:
+                raise ValueError("Floor term reads an undeclared input")
+        elif term.value is not None:
+            raise ValueError("this Floor operation does not carry a literal")
+        children = tuple(self._term(child, binders + (term.head == "given a thing"), depth + 1)
+                         for child in term.parts)
+        return Code(term.head, children, term.value)
+
+
+def _domain(choices: frozenset[int] | range) -> dict[str, Any]:
+    if isinstance(choices, range):
+        return {"start": choices.start, "stop": choices.stop, "step": choices.step}
+    return {"values": sorted(choices)}
+
+
+def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _Compiler) -> dict[str, Any]:
+    moves = tuple(FloorDecision(move.variable, move.objective, _choices(move.choices)) for move in problem.decisions)
+    payoff = compiler.program(problem.payoff, tuple(move.name for move in moves))
+    if len(problem.observed_prefix) > len(moves) or any(
+        value not in move.choices for value, move in zip(problem.observed_prefix, moves)
+    ):
+        raise ValueError("an observed choice is outside the game")
+    solved = solve_factored_floor_game(moves, payoff, fuel=request.fuel, max_table_entries=request.space)
+    return {
+        "status": "proved" if solved.unresolved is None else "unresolved",
+        "reason": solved.unresolved,
+        "value": solved.value,
+        "next_action": solved.next_action(problem.observed_prefix),
+        "work": solved.work,
+        "possible_sequences": str(solved.possible_sequences) if solved.possible_sequences.bit_length() < 12_000 else None,
+        "possible_sequences_bits": solved.possible_sequences.bit_length(),
+        "payoff_evaluations": solved.payoff_evaluations,
+        "largest_separator": solved.largest_separator,
+        "peak_table_entries": solved.peak_table_entries,
+    }
+
+
+def _regime(request: FloorProblemRequest, problem: FloorRegimeProblem, compiler: _Compiler) -> dict[str, Any]:
+    names = tuple(problem.state)
+    disturbance_names = tuple(sorted(problem.disturbances))
+    dynamics = (*names, problem.action, *disturbance_names)
+    model = FloorTransitionModel(
+        names, problem.action, disturbance_names,
+        compiler.program(problem.entry, names), compiler.program(problem.exit, names), compiler.program(problem.bad, names),
+        compiler.program(problem.legal, (*names, problem.action)),
+        tuple(compiler.program(term, dynamics) for term in problem.successor),
+    )
+    disturbances = {name: _choices(problem.disturbances[name]) for name in disturbance_names}
+    actions = _choices(problem.action_space)
+    if choices_size(actions) > _ACTIONS:
+        return {"status": "unresolved", "reason": "regime synthesis action set exceeds its finite search budget"}
+    discovery_steps = 0
+    if problem.state_space is None:
+        found = discover_regime_domain(model, disturbances, actions, fuel=request.fuel)
+        if found.state is None or found.steps == request.fuel:
+            return {"status": "unresolved", "reason": found.reason or "domain discovery exhausted the work budget",
+                    "work": found.steps}
+        domain = dict(found.state)
+        discovery_steps = found.steps
+    else:
+        if problem.state_space.keys() != set(names):
+            raise ValueError("the supplied state space must cover exactly the state fields")
+        domain = {name: _choices(values) for name, values in problem.state_space.items()}
+    solved = synthesize_floor_regime(
+        model, {**domain, **disturbances}, tuple(sorted(actions)),
+        fuel=request.fuel - discovery_steps, max_cells=request.space,
+    )
+    last = solved.proof or solved.last_attempt
+    return {
+        "status": solved.status,
+        "state_space": {name: _domain(values) for name, values in domain.items()},
+        "state_space_source": "discovered" if problem.state_space is None else "declared",
+        "discovery_work": discovery_steps,
+        "work": discovery_steps + solved.steps,
+        "refinements": solved.refinements,
+        "obligations": {check.name: check.status for check in last.obligations} if last else {},
+        "invariant": written_down(solved.proof.invariant.code) if solved.proof else None,
+        "policy": written_down(solved.proof.witness.code) if solved.proof else None,
+        "excludes_a_state": solved.proof.excludes_a_state if solved.proof else None,
+    }
+
+
+def solve_floor_problem(request: FloorProblemRequest) -> dict[str, Any]:
+    """Execute the typed problem and bind its result to the supplied input."""
+    compiler = _Compiler()
+    problem = request.problem
+    answer = _minimax(request, problem, compiler) if isinstance(problem, FloorGameProblem) else _regime(request, problem, compiler)
+    canonical = json.dumps(request.model_dump(mode="json", by_alias=True), sort_keys=True, separators=(",", ":"))
+    receipt = {"schema": "aura.floor_analysis.v1", "kind": problem.kind,
+               "request_sha256": hashlib.sha256(canonical.encode()).hexdigest(), **answer}
+    encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+    return {**receipt, "receipt_sha256": hashlib.sha256(encoded.encode()).hexdigest()}
