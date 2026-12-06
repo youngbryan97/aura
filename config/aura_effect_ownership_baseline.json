@@ -8502,6 +8502,14 @@
       "category": "page_gateway",
       "count": 1,
       "path": "core/rebuilding/how_finished_it_is.py",
+      "scope": "<module>._used.opened"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().go_to",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/how_finished_it_is.py",
       "scope": "<module>.what_is_unfinished"
     },
     {
@@ -8511,6 +8519,86 @@
       "count": 2,
       "path": "core/rebuilding/how_finished_it_is.py",
       "scope": "<module>.what_is_unfinished"
+    },
+    {
+      "callee": "<page_gateway>.click",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person"
+    },
+    {
+      "callee": "<page_gateway>.fill",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person"
+    },
+    {
+      "callee": "<page_gateway>.press",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 2,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person"
+    },
+    {
+      "callee": "<page_gateway>.read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person"
+    },
+    {
+      "callee": "<page_gateway>.type_text",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person"
+    },
+    {
+      "callee": "<page_gateway>.read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 2,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person.afresh"
+    },
+    {
+      "callee": "<page_gateway>.read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person.controls"
+    },
+    {
+      "callee": "<page_gateway>.read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person.look"
+    },
+    {
+      "callee": "<page_gateway>.click",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person.press"
+    },
+    {
+      "callee": "<page_gateway>.read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/used_as_a_person_uses_it.py",
+      "scope": "<module>.used_as_a_person.press"
     },
     {
       "callee": "core.runtime.page_gateway.get_page_gateway().go_to",
@@ -17610,6 +17698,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "b8a16ea5f9a89b310aafc425652875807bc98beaea156c32e488664305d3a9a8",
+  "inventory_sha256": "e37bfe926258ed318799ef66aff68aab90a8c1f37e5d7772b653ad4a1ff8c1e4",
   "schema_version": 1
 }
