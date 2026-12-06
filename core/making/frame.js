@@ -268,6 +268,22 @@ const Frame = (() => {
   // What is worked out from the state is worked out where it is read, and is never kept: kept, it was what the state had been
   // when it was last worked out (LIVE 25 November 2026, a shopping list that went on holding a dish that had been taken off it).
   const whole = (state) => (P && typeof P.derived === "function" && state && typeof state === "object" ? { ...state, ...P.derived(state) } : state);
+  // The state as a test reads it, with what derived works out of it, and what the test puts in it put into the state itself.
+  // LIVE 6 December 2026 a plant keeper's tests put plants in t.s.houseplants, a copy took them, and every one of them saw
+  // "No houseplants yet": from 27 November t.s of any program with derived was a copy.
+  // What a state has, with what derived works out of it: a test that reads a total derived works out reads what there is.
+  const keysOf = (state) => { try { return Object.keys(whole(state)); } catch (e) { return Object.keys(state); } };
+  const throughWhole = (state) => { if (!(P && typeof P.derived === "function" && state && typeof state === "object")) return state;
+    let worked = null; const of = () => (worked = worked || P.derived(state) || {});
+    return new Proxy(state, {
+      get: (o, k) => (typeof k === "string" && Object.prototype.hasOwnProperty.call(of(), k) ? of()[k] : o[k]),
+      set: (o, k, v) => { o[k] = v; worked = null; return true; },
+      deleteProperty: (o, k) => { delete o[k]; worked = null; return true; },
+      has: (o, k) => k in o || (typeof k === "string" && k in of()),
+      ownKeys: (o) => [...new Set([...Reflect.ownKeys(o), ...Reflect.ownKeys(of())])],
+      getOwnPropertyDescriptor: (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? Reflect.getOwnPropertyDescriptor(o, k)
+        : typeof k === "string" && Object.prototype.hasOwnProperty.call(of(), k) ? { value: of()[k], writable: true, enumerable: true, configurable: true } : undefined),
+    }); };
   function shown(state) { const v = P.view(whole(state), ui); return v && v.tag ? v : node("div", {}, [v]); }
 
   const SVG = new Set(["svg", "polyline", "path"]);
@@ -599,7 +615,7 @@ const Frame = (() => {
     const steps = [], pressed = [], ordered = []; let lastDid = [];
     const thatDid = () => (isGame() ? "" : lastDid.length ? ` (${lastDid.join("; ")})` : " (nothing changed)");
     const wasPut = (label, v, value) => { const k = keyOf(v), said = String(value).toLowerCase(), l = String(label).toLowerCase().trim(); put.set(k, said); done.add(k); putBy.set(l, [...(putBy.get(l) || []), said]); steps.push(`put “${String(value).slice(0, 60)}” in “${label}”${thatDid()}`); };
-    let first = null, did = 0; const began = Object.keys(s), act = (f) => { only(s); if (!first) first = copy(s); prior = isGame() ? null : JSON.stringify(s); s = f(s); did++; if (prior !== null) { try { lastDid = changed(JSON.parse(prior), s).slice(0, 2); } catch (e) { lastDid = []; } } still(); if (watching) watching(s); return t; };
+    let first = null, did = 0; const began = keysOf(s), act = (f) => { only(s); if (!first) first = copy(s); prior = isGame() ? null : JSON.stringify(s); s = f(s); did++; if (prior !== null) { try { lastDid = changed(JSON.parse(prior), s).slice(0, 2); } catch (e) { lastDid = []; } } still(); if (watching) watching(s); return t; };
     // What each control shown sets, seen by setting it: a label that no control has may be what one of them sets. A list kept
     // in a form is set by controls that are there once there is something in it to set, so what adds to it is tried first.
     // LIVE 24 November 2026 the design had a control called "Beneficiaries" and the program a row for each of them, and
@@ -631,7 +647,7 @@ const Frame = (() => {
       const takes = !isGame() && !Array.isArray(value) ? every(shown(s)).filter((n) => n.tag === "select" && meant(n, value) === undefined && setsOf(s, n).some((path) => path.some((k) => { const has = wordsIn(k), want = wordsIn(label); return want.length && want.every((w) => has.includes(w)); })))[0] : null;
       if (takes) refuse(label, takes, value);
       return find(label, (n) => n.props.in); };
-    const t = { get s() { return whole(s); }, set s(v) { s = only({ ...P.initial(), ...v }); }, W, H,
+    const t = { get s() { return throughWhole(s); }, set s(v) { s = only({ ...P.initial(), ...v }); }, W, H,
       send(e) { return act((s) => apply(s, e)); },
       tick(seconds) { return act((s) => run(s, seconds == null ? STEP : seconds, null)); },
       hold(k, seconds) { return act((s) => run(s, seconds == null ? 0.1 : seconds, { held: { [k]: true } })); },
@@ -667,7 +683,7 @@ const Frame = (() => {
         P.draw(s, g); return calls; },
       get score() { return scoreOf(s); }, get over() { return ended(s) || false; }, get won() { const e = ended(s); return !!(e && e.won); }, get played() { return played.slice(); },
       expect, initial() { s = P.initial(); return s; }, update(e) { return t.send(e); } };
-    const told = { rowsOfAnother: () => rowsOfAnother(first || s), did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), stayed: (k) => !first || JSON.stringify(first[k]) === JSON.stringify(s[k]), pressed: () => pressed.slice(), ordered: () => ordered.slice(), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => Object.keys(s), looked: () => [...looked] };
+    const told = { rowsOfAnother: () => rowsOfAnother(first || s), did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), stayed: (k) => !first || JSON.stringify(first[k]) === JSON.stringify(s[k]), pressed: () => pressed.slice(), ordered: () => ordered.slice(), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => keysOf(s), looked: () => [...looked] };
     return new Proxy(t, { get(o, k) { if (k === "__told") return told; if (k in o || typeof k === "symbol") return o[k];
       // A function of the program's own, asked of the test: given the state as it is, where it was not given one.
       if (typeof P[k] === "function") return (...args) => P[k](...(args.length && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args : [s, ...args]));
