@@ -15,7 +15,8 @@ _SCHEMA = "aura.floor_problem.v1"
 
 @dataclass(frozen=True, slots=True)
 class FloorTurnInput:
-    data: dict[str, Any]
+    data: str
+    source_sha256: str
     show_receipt: bool
 
 
@@ -45,13 +46,16 @@ def floor_problem_from_message(message: str) -> FloorTurnInput | None:
         row = read_quantified_integer_problem(text)
     if not isinstance(row, dict) or row.get("schema") != _SCHEMA:
         return None
-    return FloorTurnInput(row, show_receipt=is_document)
+    return FloorTurnInput(json.dumps(row, separators=(",", ":")), hashlib.sha256(message.encode()).hexdigest(),
+                          show_receipt=is_document)
 
 
 async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | None = None) -> tuple[str, str] | None:
     """Work out the admitted problem and keep the turn's checked result."""
     admitted = admitted if admitted is not None else floor_problem_from_message(message)
     if admitted is None:
+        return None
+    if admitted.source_sha256 != hashlib.sha256(message.encode()).hexdigest():
         return None
 
     from core.cognition.floor_problem import FloorProblemRequest
@@ -63,9 +67,9 @@ async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | N
 
     began = time.monotonic()
     try:
-        request = FloorProblemRequest.model_validate(admitted.data)
+        request = FloorProblemRequest.model_validate_json(admitted.data)
         observation = ObservedFloorProblem(
-            request, frozenset({"operator-floor-request:" + hashlib.sha256(message.encode()).hexdigest()}),
+            request, frozenset({"operator-floor-request:" + admitted.source_sha256}),
         )
         concern = Concern(message, "integer decision proof", task="conversation", private=True,
                           problems={FLOOR_PROBLEM: {"observation": observation}})

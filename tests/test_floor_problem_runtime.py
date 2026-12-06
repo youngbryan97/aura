@@ -12,7 +12,7 @@ from core.cognition.procedure import Backend, ProcedureRegistry
 from core.cognition.procedure_execution import execute_procedure
 from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, PLUS, SAME, V, build, written_down
 from core.runtime.evidence_ancestry import MODEL_ROOT
-from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+from interface.routes.chat_floor_analysis import floor_problem_from_message, read_explicit_floor_problem
 
 
 def _regime() -> dict:
@@ -175,6 +175,15 @@ async def test_native_chat_answers_a_complete_quantified_math_exercise():
     bounded = await _read_native_chat_answer("max x ∈ {0 ≤ x ≤ 4 ∧ x ≠ 4}: x", None, floor_only=True)
     assert bounded is not None and bounded.status == "floor_proved"
     assert "exact minimax value is 3" in bounded.text
+
+
+async def test_parsed_floor_request_cannot_be_applied_to_another_turn_message():
+    text = "max x in [0, 4]: x"
+    packet = floor_problem_from_message(text)
+    assert packet is not None
+    assert await read_explicit_floor_problem("max x in [0, 10]: x", packet) is None
+    reply, status = await read_explicit_floor_problem(text, packet)
+    assert status == "floor_proved" and "exact minimax value is 4" in reply
 
 
 def test_minimax_derives_a_huge_disconnected_action_space_from_its_predicate():
