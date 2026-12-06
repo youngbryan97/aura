@@ -1,5 +1,8 @@
 """Bryan, 27 November 2026: "she shouldnt be blind to her own autonomous activity. she should have the ability to actually reason
-about what's going on (which is where taste can come in ...) and just give input, thoughts, opinions, etc (if she wants)"."""
+about what's going on (which is where taste can come in ...) and just give input, thoughts, opinions, etc (if she wants)".
+
+What is changed of what she made, and its look, are not her model's to choose (Bryan, 5 December 2026: "Don't forget F25"):
+what it said it would change was built 59 times over 11 of her builds and kept none of them (core/making/her_view.py)."""
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +15,7 @@ from core.agency.her_own_time import HerOwnTime, Thought
 from core.agency.what_she_does_next import CameOf, Option, WhatSheDoesNext
 from core.making import her_view
 from core.making.design import Design, Rule
-from core.making.her_view import AChange, HerView, Shot, most_unlike
+from core.making.her_view import HerView, Shot, most_unlike
 from tests.test_making_programs import _in_a_browser
 from tests.test_many_ways import DISHES
 
@@ -92,52 +95,42 @@ def _a_maker(tmp_path, view: HerView | None, verdict: object = None):
     return made, built
 
 
-_VIEW = HerView(thinks="It works, but an empty list is just a blank page.", works=["adding is quick"],
-                would_change=[AChange(change="where there are no dishes it says so, with what to do", why="a blank page reads as broken")])
+_VIEW = HerView(thinks="It works, but an empty list is just a blank page.", works=["adding is quick"])
 
 
-def test_what_she_would_change_of_what_she_made_is_built_in_and_kept_where_every_check_that_held_still_holds(tmp_path):
+def test_what_she_thinks_of_what_she_made_is_hers_and_changes_nothing_of_it(tmp_path):
     made, built = _a_maker(tmp_path, _VIEW, None)
+    rules, code, look = [r.says for r in made.design.rules], made.parts.code(), made.design.look.model_copy()
     asyncio.run(made.looked_at_by_her())
-    rule = "where there are no dishes it says so, with what to do"
-    assert built == [[rule], "kept"] and rule in [r.says for r in made.design.rules] and rule in made.has
+    assert built == [] and [r.says for r in made.design.rules] == rules and made.parts.code() == code and made.design.look == look
+    assert set(HerView.model_fields) == {"thinks", "works", "about"}, "what is changed of it, and its look, are not her model's to choose"
+    assert "change" not in made.thought[0][0], made.thought[0][0]
     views = [row for row in made.work.seen()["happened"] if row["what"] == "her_view"]
     assert [how for _prompt, _given, how in made.thought] == [{"cognitive_mode": "reflective"}], "she is given room to think of it, once"
     assert "a plain list" in made.thought[0][1]
     assert "Dishes to cook, please" in made.thought[0][1] and "a dish can be added" not in made.thought[0][1], "she sees it as whoever asked, not by its rules"
     assert "Undo, Start over and Help of its own" in made.thought[0][1], "what the window does is not the program's to change"
     assert "Measured in its page, in a wide and a narrow window: nothing overlaps" in made.thought[0][1], "what was measured stands beside what her eyes said"
-    assert views[0]["saw"] == [{"caption": "as it opens", "seen": "a plain list"}], "what she saw is kept with what she thought"
-    assert views[0]["thinks"].startswith("It works") and views[0]["would_change"][0]["why"] == "a blank page reads as broken"
-    assert views[1] == {**views[1], "verdict": "kept"}
+    assert views == [{**views[0], "thinks": "It works, but an empty list is just a blank page.", "works": ["adding is quick"],
+                      "saw": [{"caption": "as it opens", "seen": "a plain list"}]}] and "would_change" not in views[0]
+    assert made.last_view["came"] == "nothing to change"
     asyncio.run(made.looked_at_by_her())
-    assert built == [[rule], "kept"], "she looks once a making"
+    assert len(made.thought) == 1, "she looks once a making"
 
 
-def test_whether_what_she_changed_is_kept_is_not_her_models_to_say(tmp_path):
-    """Bryan, 30 November 2026: the model is never "the authority or deciding factor". What is built and fails nothing that held
-    is kept, and her model is not asked whether it looks better made."""
-    made, built = _a_maker(tmp_path, _VIEW, None)
-    asyncio.run(made.looked_at_by_her())
-    rule = "where there are no dishes it says so, with what to do"
-    assert rule in made.has and built == [[rule], "kept"] and len(made.thought) == 1
-
-
-def test_what_she_would_change_that_cannot_be_built_is_taken_back_before_she_is_asked(tmp_path):
+def test_the_words_she_would_have_it_open_with_are_taken_back_where_something_fails_with_them(tmp_path):
     from core.making.trying import Result, Trial
 
-    made, built = _a_maker(tmp_path, _VIEW, None)
+    made, built = _a_maker(tmp_path, HerView(thinks="It opens flatly.", about="Cook something tonight."), None)
 
-    async def added_worse(rules, words=""):
-        built.append(rules)
-        made.has += rules
-        made.trial = Trial(rules=[Result(rules[0], False, "nothing says so where there are no dishes")])
+    async def tried(parts=None, what="", *, quiet=False):
+        made.work.tried(what, [])
+        return Trial(generic=[Result("nothing in it overlaps, is cut off or is hard to read", True)], rules=[Result("a dish can be added", False, "no")])
 
-    made.added_where_it_is_not = added_worse
+    made.tried = tried
     asyncio.run(made.looked_at_by_her())
-    assert [r.says for r in made.design.rules] == ["a dish can be added"] and made.has == ["a dish can be added"] and not made.trial.failing()
-    assert "test(" not in made.parts.tests and len(made.thought) == 1, "she is not asked to compare what was not built"
-    assert any(row.get("verdict") == "as it was" for row in made.work.seen()["happened"]) and built[-1] == "kept"
+    assert made.design.about == "Dishes to cook." and built[-1] == "kept" and len(made.thought) == 1
+    assert any(row.get("verdict") == "as it was" for row in made.work.seen()["happened"])
     assert [row["title"] for row in made.work.seen()["happened"] if row["what"] == "tried"][-1] == "As it was before", "the work shows it as it is kept"
 
 
@@ -282,7 +275,7 @@ def test_she_does_not_look_again_at_what_has_not_changed_and_is_told_what_she_th
     made, built = _a_maker(tmp_path, _VIEW, None)
     asyncio.run(made.looked_at_by_her())
     view = dict(made.last_view)
-    assert view["thinks"].startswith("It works") and "built, and kept" in view["came"]
+    assert view["thinks"].startswith("It works") and view["came"] == "nothing to change"
     assert view["code"] == hashlib.sha256(made.parts.code().encode("utf-8")).hexdigest()[:16], "what she looked at is what is kept"
 
     again, built_again = _a_maker(tmp_path, _VIEW, None)
@@ -294,7 +287,7 @@ def test_she_does_not_look_again_at_what_has_not_changed_and_is_told_what_she_th
     changed.last_view = view
     changed.parts.functions = {"view": "view(s, ui) { return ui.text('something else'); }"}
     asyncio.run(changed.looked_at_by_her())
-    assert "When you last looked at it you thought: It works" in changed.thought[0][1] and "built, and kept" in changed.thought[0][1]
+    assert "When you last looked at it you thought: It works" in changed.thought[0][1] and "What came of it: nothing to change" in changed.thought[0][1]
 
 
 def test_what_she_thought_is_kept_with_the_program_and_read_back(tmp_path, monkeypatch):
@@ -365,45 +358,6 @@ def _with_a_look(made):
     return made
 
 
-def test_a_look_of_its_own_she_would_give_it_is_given_and_kept_where_every_check_still_holds(tmp_path):
-    """Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"."""
-    from core.making.design import Look
-
-    look = Look(accent="#c8553d", ground="#f4ecd8", type="serif", corners="soft", density="airy")
-    made, built = _a_maker(tmp_path, HerView(thinks="It is plain grey and white, like any form.", look=look), None)
-    _with_a_look(made)
-    asyncio.run(made.looked_at_by_her())
-    assert made.design.look.ground == "#f4ecd8" and made.design.look.type == "serif"
-    assert [r.says for r in made.design.rules] == ["a dish can be added"], "a look is no rule"
-    said = [row["words"] for row in made.work.seen()["happened"] if row.get("what") == "says"]
-    assert any("ground #f4ecd8, type serif, corners soft, density airy" in words for words in said)
-    assert made.last_view["look"]["ground"] == "#f4ecd8" and built[-1] == "kept"
-
-
-def test_a_look_she_would_give_it_that_is_hard_to_read_is_taken_back(tmp_path):
-    from core.making.design import Look
-    from core.making.trying import Result, Trial
-
-    made, built = _a_maker(tmp_path, HerView(thinks="Plain.", look=Look(ground="#101010", type="mono")), None)
-    before = made.design.look.model_copy()
-
-    async def tried(parts=None, what="", *, quiet=False):
-        made.work.tried(what, [])
-        dark = made.design.look.ground == "#101010"
-        return Trial(generic=[Result("nothing in it overlaps, is cut off or is hard to read", not dark, "the words are hard to read" if dark else "")])
-
-    made.tried = tried
-    asyncio.run(made.looked_at_by_her())
-    assert made.design.look == before and any(row.get("verdict") == "as it was" for row in made.work.seen()["happened"])
-
-
-def test_the_look_it_has_already_is_no_change(tmp_path):
-    made, built = _a_maker(tmp_path, None, None)
-    made, built = _a_maker(tmp_path, HerView(thinks="Fine as it is.", look=_dishes().look.model_copy(update={"ground": "#fbfaf7"})), None)
-    asyncio.run(made.looked_at_by_her())
-    assert built == [] and made.last_view["came"] == "nothing to change"
-
-
 def test_a_program_with_no_look_of_its_own_is_given_the_one_least_like_her_others_that_every_check_holds_with(tmp_path, monkeypatch):
     """Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"; and 30 November, her model is never the
     deciding factor. The look is chosen by what can be measured, and her model is not asked to compare looks."""
@@ -445,15 +399,3 @@ def test_the_words_it_opens_with_she_would_say_otherwise_are_said_so_and_no_rule
     assert made.design.about == "Roll. Grab the apples. Miss the puddles."
     assert [r.says for r in made.design.rules] == ["a dish can be added"], "what it opens with is no rule"
     assert made.last_view["about"] == "Roll. Grab the apples. Miss the puddles." and built[-1] == "kept"
-
-
-def test_what_is_wrong_now_and_what_will_be_so_are_said_apart_and_only_what_will_be_so_is_built(tmp_path):
-    """LIVE 29 November 2026 "The start panel text is broken. The description sentence has repeated words" was built as a rule."""
-    view = HerView(thinks="The empty page reads as broken.", would_change=[AChange(now="an empty list is a blank page",
-                                                                                   change="where there are no dishes it says so, with what to do")])
-    made, built = _a_maker(tmp_path, view, None)
-    asyncio.run(made.looked_at_by_her())
-    assert built[0] == ["where there are no dishes it says so, with what to do"]
-    assert "an empty list is a blank page" not in [r.says for r in made.design.rules]
-    assert "now" in AChange.model_json_schema()["properties"] and "What will be so once it is changed" in AChange.model_json_schema()["properties"]["change"]["description"]
-

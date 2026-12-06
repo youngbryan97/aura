@@ -260,8 +260,6 @@ class _Maker:
         #: What she thought of it when she last looked, and of what code: kept with it, so that she does not look again at what has
         #: not changed, and is told what she thought where it has.
         self.last_view: dict[str, Any] = {}
-        #: The rules of it that were her own changes, not asked for.
-        self._hers: set[str] = set()
         #: Each test read against a program as it was, by the two of them, where it was read as right or its correction was not borne
         #: out by trying it: it is not read again against the same program.
         self._read_as_right: set[str] = set()
@@ -557,8 +555,22 @@ class _Maker:
         return asked or questions_of([rule_of(failing.name), failing.why.split(";", 1)[0]], written_in=written_in)
 
     def _genre(self) -> str:
-        """What kind of thing of its kind it is, where the system knows: a game on the side kit is a side-scrolling game."""
-        return "side-scrolling game" if self.design is not None and self.design.course else ""
+        """What kind of thing of its kind it is, where the system knows: how it is played or used, as the kit it is built on has it
+        ("game played onward along land, seen from the side", "app for keeping things and what is so of each"). Nothing where it
+        is on no kit, or on the one engine, which is used any way the kits are not.
+
+        LIVE 5 December 2026: a cycling log was asked about as "a JavaScript side-scrolling game". Every program with a course was
+        called one, which was so only while the side kit was the one kit with a course."""
+        from core.making.kits import KITS
+
+        design = self.design
+        if design is None or not design.course:
+            return ""
+        if design.kind == "game" and design.played in KITS:
+            return f"game played {design.played}"
+        if design.kind == "app" and design.used in KITS:
+            return f"app for {design.used}"
+        return ""
 
     async def _how_to_build(self, rules: list[str]) -> str:
         """Before the rules of a layer are written, how each is built, asked of the web and her library: read from what each rule
@@ -1887,8 +1899,9 @@ class _Maker:
         return await as_she_saw_it(await looked_at(design, self.parts.code(), self.parts.tests, self.browser, pictures=pictures), self.eyes)
 
     def her_own(self) -> set[str]:
-        """The rules of it that were hers, from what she would change of it as she looked at it, and not anybody's asking."""
-        return {str(c).strip() for c in self.last_view.get("would_change") or []} | set(self._hers)
+        """The rules of it that were hers and not anybody's asking: what her model would have changed of it as she looked at it, in a
+        program made before 5 December 2026, when it was asked to choose that (core/making/her_view.py)."""
+        return {str(c).strip() for c in self.last_view.get("would_change") or []}
 
     async def _what_adds(self, asks: list[str], design: Design) -> list[str]:
         """Of what they asked, what the design made no rule of and that asks for something its rules do not already make so,
@@ -1950,15 +1963,16 @@ class _Maker:
         self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for name, text in found if rule_of(name) not in says)]).strip()
         design.rules = [rule for rule in design.rules if rule.says not in says]
         self.has = [rule for rule in self.has if rule not in says]
-        self._hers -= says
         self.work.says("What I would have changed of it and could not make hold, I let go: " + "; ".join(sorted(says))[:600] + ".")
         self.trial = await self.tried(what="Trying it without what I let go")
         await self.kept()
 
     async def looked_at_by_her(self) -> None:
-        """Her own view of what she made: what she thinks of it as it looks, and what she would change of it, built in and tried
-        like anything else, and kept where every check that held still holds (core/making/her_view.py)."""
-        from core.making.her_view import CHANGES, her_view_of
+        """Her own view of what she made: what she thinks of it as it looks and what works in it, in her words; and the words it
+        opens with, said otherwise where she would say them otherwise, kept where every check that held still holds. What is changed
+        of it and how it looks are not her model's to choose (core/making/her_view.py): what is measured to be unfinished is
+        mended in ``finished``, and a program with no look of its own is given one by what is measured."""
+        from core.making.her_view import her_view_of
 
         design = self.design
         if self.eyes is None or self.viewed or design is None or design.kind not in {"app", "site", "game"} or not self.parts.code().strip() or self.trial.breaks():
@@ -1976,59 +1990,39 @@ class _Maker:
         if not design.look.ground and design.kind in {"app", "site"}:
             before = await self._a_look_of_its_own(before)
         # She looks at it as somebody using it, not by its tests: what still fails is the mending's. LIVE 28 November 2026, given
-        # them, each change she would make was a failing test said again, and she did not see that no book could be added.
+        # them, she said each failing test again and did not see that no book could be added.
         finish = next((r for r in self.trial.generic if r.name == "nothing in it overlaps, is cut off or is hard to read"), None)
         measured = "" if finish is None else "nothing overlaps, is cut off or is hard to read" if finish.ok else finish.why
         view = await her_view_of(before, asked=self.asked, design=design, ask=self.ask, write=self.write, how=self.thinking, before=self.last_view,
                                  measured=measured)
         if view is None:
             return
-        changes = [c for c in view.would_change if c.change.strip() and c.change.strip() not in {r.says for r in design.rules}][:CHANGES]
-        # A look of its own she would give it, where it is another than it has: its colours worked out to stand out as the standard
-        # asks (core/making/design.py, tokens_of), and kept where every check that held still holds, as any change.
-        look = view.look if view.look is not None and _its_look(view.look) != _its_look(design.look) else None
         # The words it opens with are its design's, said otherwise where she would say them otherwise: no rule of its code makes them.
         # LIVE 29 November 2026 she would have put a hedgehog game's start in "four short, punchy beats", and that was built as a
         # rule of its drawing, which draws no start.
         about = " ".join(view.about.split()) if view.about.strip() and view.about.strip() != design.about.strip() else ""
-        self.last_view = {"code": code, "thinks": view.thinks, "would_change": [c.change for c in changes],
-                          **({"look": look.model_dump()} if look else {}), **({"about": about} if about else {}),
-                          "came": "nothing to change" if not changes and look is None and not about else ""}
-        self.work.happened("her_view", thinks=view.thinks, works=view.works, would_change=[c.model_dump() for c in changes], looked_at=[s.caption for s in before],
-                           saw=[{"caption": s.caption, "seen": s.seen[:900]} for s in before], **({"look": look.model_dump()} if look else {}))
-        if not changes and look is None and not about:
+        self.last_view = {"code": code, "thinks": view.thinks, **({"about": about} if about else {}), "came": "" if about else "nothing to change"}
+        self.work.happened("her_view", thinks=view.thinks, works=view.works, looked_at=[s.caption for s in before],
+                           saw=[{"caption": s.caption, "seen": s.seen[:900]} for s in before])
+        if not about:
             return
         was = (self.parts.copy(), self.trial, design.model_copy(deep=True), list(self.has))
-        if about:
-            design.about = about[:300]
-            self.work.says(f"I would have it open with: {design.about}")
-        if look is not None:
-            design.look = look.model_copy(update={"palette": look.palette or design.look.palette, "scene": look.scene or design.look.scene})
-            self.work.says("I would give it a look of its own: " + ", ".join(
-                f"{name} {value}" for name, value in (("ground", look.ground), ("type", look.type), ("corners", look.corners), ("density", look.density)) if value) + ".")
-        rules = [c.change.strip() for c in changes]
-        design.rules += [Rule(says=rule) for rule in rules]
-        self._hers |= set(rules)
-        if rules:
-            await self.tested(rules)
-            await self.added_where_it_is_not(rules)
-        else:
-            self.trial = await self.tried(what="Trying it with the look I would give it" if look is not None else "Trying it with the words I would have it open with")
-        # What she would change is had only where it is built: where anything fails that did not, her rules or what they broke, it
-        # is taken back. Where nothing does it is kept, and her model is not asked whether it now looks better: what her model
-        # thinks of it is no reason to keep or take it back. Bryan, 30 November 2026: "The model shouldnt be directing any of this.
-        # And it shouldn't be the authority or deciding factor."
+        design.about = about[:300]
+        self.work.says(f"I would have it open with: {design.about}")
+        self.trial = await self.tried(what="Trying it with the words I would have it open with")
+        # They are had where nothing fails that did not, and her model is not asked whether it now reads better. Bryan, 30 November
+        # 2026: "The model shouldnt be directing any of this. And it shouldn't be the authority or deciding factor."
         if {r.name for r in self.trial.failing()} - {r.name for r in was[1].failing()}:
             self.parts, self.trial, self.design, self.has = was
-            self.last_view["came"] = "what she would change could not be built without something failing, and was taken back"
+            self.last_view["came"] = "the words she would have it open with failed something, and were taken back"
             self.work.tried("As it was before", [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self.trial.rules]])
             self.work.happened("her_view", thinks="", verdict="as it was")
-            self.work.says("What I would change of it could not be built without something of it failing, so it is as it was.")
+            self.work.says("Something failed with the words I would have it open with, so it opens as it did.")
             await self.kept()
             return
         self.last_view["came"] = "built, and kept, for every check that held still holds"
         self.work.happened("her_view", thinks="", verdict="kept")
-        # What she looked at is the code as it stands now, kept or put back.
+        # What she looked at is the code as it stands now.
         self.last_view["code"] = hashlib.sha256(self.parts.code().encode("utf-8")).hexdigest()[:16]
         await self.kept()
 
@@ -2612,11 +2606,6 @@ def _how_much_is_wrong(failing: list[Result]) -> float:
 #: How far a program got, by what of it fails: one that cannot be read is tried for nothing else, so it fails at one thing.
 _GOT_AS_FAR = {"it can be read": 3, "it has its functions": 3, "it can be tried": 3, "it comes to an end": 3, "it builds": 3, "it begins": 2,
                "it is shown": 1, "it is drawn": 1}
-
-
-def _its_look(look: Any) -> tuple[str, ...]:
-    """What of a look sets how a program is seen."""
-    return tuple(str(getattr(look, name, "") or "").lower() for name in ("accent", "ground", "surface", "type", "corners", "density"))
 
 
 def _worse(trial: Trial, than: Trial) -> bool:

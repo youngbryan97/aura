@@ -3,10 +3,17 @@
 Bryan, 27 November 2026: "aura should be able to actually reason about taste". What she made is opened as it is: as it
 opens, where each of its tests leaves it, and at a phone's width. Her eyes say what is on each screen
 (core/perception/her_eyes.py), and her own model reads that, what was asked and what it is for, and says what she thinks of
-it, what works in it, and what she would change. What she would change is a proposal: it is built in as rules of it, tested
-like any other, and kept where every check that held still holds. Bryan, 30 November 2026: the model is never "the authority
-or deciding factor", so her model is not asked afterwards whether it looks better made, and nothing here keeps or takes back
-on its word.
+it and what works in it, in her own words. Where she would say the words it opens with otherwise, they are said so: they are
+words, and words are her model's to give.
+
+What is changed of it, and the look it is given, are not her model's to choose (CLAUDE.md, "her model decides nothing"; Bryan,
+5 December 2026: "Don't forget F25"). Up to then her model said what it would change, and that was built in as rules and
+kept where every check that held still held. Over the 11 builds of hers that the work record holds on 5 December 2026, it
+said 59 changes and none was kept: all 11 rounds were taken back, and one more change was let go later. Built into a
+cycling log, its changes were five of the ten checks still failing. What is measured to be unfinished is mended where it is
+measured (core/making/maker.py ``finished``), and a program with no look of its own is given one by what can be measured
+(``_a_look_of_its_own``). A change of taste that nothing measures has no system of hers to make it yet, and that is left
+open.
 """
 from __future__ import annotations
 
@@ -20,12 +27,12 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from core.making.design import Design, Look
+from core.making.design import Design
 from core.runtime.page_gateway import get_page_gateway, page_script
 
 logger = logging.getLogger("Aura.Making.HerView")
 
-__all__ = ["AChange", "Eyes", "HerView", "Shot", "as_she_saw_it", "her_eyes", "her_view_of", "looked_at", "most_unlike"]
+__all__ = ["Eyes", "HerView", "Shot", "as_she_saw_it", "her_eyes", "her_view_of", "looked_at", "most_unlike"]
 
 #: Her eyes: what they see in a picture, asked a question of it. The picture is a PNG, base64.
 Eyes = Callable[[str, str], Awaitable[str]]
@@ -35,7 +42,7 @@ Eyes = Callable[[str, str], Awaitable[str]]
 WIDE, NARROW = (1280, 860), (820, 860)
 #: How many of the states its tests leave it in she looks at: those least like each other and like how it opens.
 STATES = 3
-#: How many changes she makes of one look.
+#: How many looks a program with none of its own is tried with, the one it has among them.
 CHANGES = 4
 #: How long what she writes of it as she thinks may run, and that written in its shape, in tokens: a page of prose, as her
 #: objectives are thought out (core/agency/her_objectives.py).
@@ -75,24 +82,11 @@ LOOK = ("Say what is on this screen and how it is drawn: what is where, the colo
         "what they say, and anything that looks unfinished, crowded, cut off, out of line or hard to read.")
 
 
-class AChange(BaseModel):
-    # What is wrong now and what will be so are said apart: said as one, what was wrong was built in as a rule. LIVE 29 November 2026
-    # "The start panel text is broken. The description sentence has repeated words" was a rule of Fence Dash, and was written to.
-    now: str = Field(default="", description="What is wrong with it now, as you see it.")
-    change: str = Field(description="What will be so once it is changed: something it does, or a way it looks, that can be seen to be so.")
-    why: str = Field(default="", description="Why it would be better made so.")
-
-
 class HerView(BaseModel):
     thinks: str = Field(description="What you think of it, in your own words.")
     works: list[str] = Field(default_factory=list, max_length=4, description="What works in it.")
-    would_change: list[AChange] = Field(default_factory=list, max_length=CHANGES,
-                                        description="What you would change to make it better made; nothing where you would leave it as it is.")
     about: str = Field("", max_length=300, description="The words it opens with, under its name, where you would say them otherwise; "
                                                        "nothing where they are right as they are.")
-    look: Look | None = Field(None, description="The look you would give it, where you would give it another than it has, for what it is "
-                                                "and who it is for: its ground, what stands on it, its accent, type, corners and density. "
-                                                "Nothing where its look is right as it is.")
 
 
 @dataclass
@@ -253,9 +247,8 @@ async def her_view_of(shots: list[Shot], *, asked: str, design: Design, ask: Cal
     given = (f"Somebody asked for this:\n{asked}\n\nYou made it: {design.name}. {design.about}{window}\n\n"
              f"This is how it looks, as your eyes saw it:\n\n{_read(shots)}"
              + (f"\n\nMeasured in its page, in a wide and a narrow window: {measured}" if measured else "")
-             + (f"\n\nWhen you last looked at it you thought: {before['thinks']}\nWhat you would have changed then: "
-                + "; ".join(before.get("would_change") or ["nothing"]) + (f"\nWhat came of it: {before['came']}" if before.get("came") else "")
+             + (f"\n\nWhen you last looked at it you thought: {before['thinks']}" + (f"\nWhat came of it: {before['came']}" if before.get("came") else "")
                 if before and before.get("thinks") else ""))
-    view = await _thought_out("What do you think of it, as somebody who would use it? What works in it, and what would you change to "
-                              "make it better made: more finished, clearer, better to use?", given, HerView, ask=ask, write=write, how=how or {})
+    view = await _thought_out("What do you think of it, as somebody who would use it? What works in it?", given, HerView, ask=ask, write=write,
+                              how=how or {})
     return view if isinstance(view, HerView) and view.thinks.strip() else None

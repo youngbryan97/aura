@@ -9284,6 +9284,21 @@ needs her 27B free (her app down, or her app's own influence trials).
         showed "undefined". A program on a kit whose data her model changes is now what its data says: the kit
         takes the change, a field called something else is called so in every rule that read it, and the
         design's course, state and controls follow it.
+      - Bryan, 5 December 2026: "Don't forget F25 as you work." What her model said it would change of what she
+        made, and the look it would give it, were built in and kept where every check that held still held. Over
+        the 11 builds the work record held that day, it said 59 changes and none was kept; built into the
+        cycling log, they were five of its ten failing checks. Her view is her words now, what she thinks of it
+        and what works in it, and the words it opens with. What is measured unfinished is mended where it is
+        measured, and a program with no look is given one by measuring. A change of taste that nothing measures
+        is left open (`tests/test_she_looks_at_what_she_made.py`).
+      - What her sources were asked of a cycling log was "how to use dates.today in a JavaScript side-scrolling
+        game": every program with a course was called one. It is now asked as how the kit it is on is played or
+        used (`tests/test_what_she_asks_is_worked_out.py`).
+      - Measured and left open, 5 December: whether an ask no rule was made of adds anything is her model's
+        (`_what_adds`). On 25 cases from her work record her entailment reader agreed with a key written first
+        on 13, and her model on 19; nothing built does better yet. Live, "how many pages I've read this month"
+        was not read as the pages of the books finished this month, so her reading log went onto the records kit
+        and works out nothing; BLIND v6, written before any change, gives the pushed reader 8 of 15.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; what kind of program is
       asked for, and the reckon kit's sums, are still her model's.

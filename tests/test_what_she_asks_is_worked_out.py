@@ -79,6 +79,28 @@ def test_what_is_searched_is_short_and_says_what_it_is_written_in():
     assert len(got.split()) <= 13 and got.endswith("JavaScript")
 
 
+@pytest.mark.parametrize(("kind", "how", "pieces", "genre"), [
+    ("app", {"used": "keeping things and what is so of each"}, ["records"], "app for keeping things and what is so of each"),
+    ("app", {"used": "something else"}, ["engine"], ""),
+    ("game", {"played": "onward along land, seen from the side"}, ["world"], "game played onward along land, seen from the side"),
+    ("game", {"played": "on a board, a grid or cards"}, ["board"], "game played on a board, a grid or cards"),
+], ids=["records", "engine", "side", "board"])
+def test_what_is_asked_of_her_sources_names_the_kind_of_program_as_its_kit_has_it(tmp_path, kind, how, pieces, genre):
+    from core.making import maker
+    from core.understanding.workbench import Work
+
+    async def ask(*_a, **_k):
+        raise AssertionError("nothing is asked of her model")
+
+    made = maker._Maker("a cycling log", ask=ask, write=ask, work=Work("w", "a cycling log"), folder=tmp_path, browser=None)
+    made.design = Design(name="Log", kind=kind, about="rides", rules=[Rule(says="rides")], pieces=pieces, course={"kinds": []}, **how,
+                         pictures=[Picture(name="icon", kind="icon", shows="a wheel")])
+    assert made._genre() == genre
+    if genre:
+        asked = of_a_rule("Adding a ride shows it in the list", kind=kind, genre=made._genre())[0].asked
+        assert asked.endswith(f"in a JavaScript {genre}") and "side-scrolling" not in asked, asked
+
+
 def _harbour() -> Design:
     return Design(name="Keeper", kind="game", about="A keeper guides boats home.", rules=[Rule(says="the beam lights the boats")],
                   pictures=[Picture(name="icon", kind="icon", shows="a lighthouse"),
