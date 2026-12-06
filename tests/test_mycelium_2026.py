@@ -802,7 +802,13 @@ async def test_invalid_vault_generation_cannot_partially_replace_topology(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "corruption",
-    ("invalid_regex", "missing_path", "malformed_imports", "external_pathway_source"),
+    (
+        "invalid_regex",
+        "missing_path",
+        "malformed_imports",
+        "external_pathway_source",
+        "wrong_pathway_dependencies",
+    ),
 )
 async def test_vault_rejects_malformed_nested_surfaces_without_partial_restore(
     network,
@@ -833,8 +839,11 @@ async def test_vault_rejects_malformed_nested_surfaces_without_partial_restore(
             payload["mapped_files"]["core.alpha"].pop("path")
         elif corruption == "malformed_imports":
             payload["mapped_files"]["core.alpha"]["imports"] = None
-        else:
+        elif corruption == "external_pathway_source":
             payload["pathways"]["vault_search"]["source_file"] = "/outside/map.py"
+        else:
+            path = payload["mapped_files"]["core.alpha"]["path"]
+            payload["pathways"]["vault_search"].update(source_file=path, dependencies=[])
         encoded = json.dumps(payload)
         connection.execute(
             "UPDATE aegis_vault SET data = ? WHERE key = ?",

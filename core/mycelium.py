@@ -3741,13 +3741,13 @@ class MycelialNetwork(_ReadsTheVault):
         for key, value in raw.items():
             if not isinstance(key, str) or not isinstance(value, dict):
                 raise ValueError("vault pathway entries must be named objects")
-            unknown = set(value) - allowed
-            if unknown:
+            if not allowed.issuperset(value):
+                unknown = set(value) - allowed
                 raise ValueError(
                     f"vault pathway {key} contains unknown fields: "
                     f"{', '.join(sorted(unknown))}"
                 )
-            fields = {name: item for name, item in value.items() if name in allowed}
+            fields = value.copy()
             if str(fields.get("pathway_id") or "") != key:
                 raise ValueError(f"vault pathway identity mismatch: {key}")
             pattern = fields.get("pattern")
@@ -3875,10 +3875,9 @@ class MycelialNetwork(_ReadsTheVault):
         for key, value in raw.items():
             if not isinstance(key, str) or not isinstance(value, dict):
                 raise ValueError("vault hypha entries must be named objects")
-            unknown = set(value) - allowed
-            if unknown:
+            if not allowed.issuperset(value):
                 raise ValueError(f"vault hypha contains unknown fields: {key}")
-            fields = {name: item for name, item in value.items() if name in allowed}
+            fields = value.copy()
             if str(fields.get("name") or "") != key:
                 raise ValueError(f"vault hypha identity mismatch: {key}")
             if not isinstance(fields.get("source"), str) or not fields["source"]:
@@ -4200,7 +4199,7 @@ class MycelialNetwork(_ReadsTheVault):
         if not isinstance(raw_mapped_files, dict):
             raise ValueError("vault mapped-files surface is malformed")
         mapped_files: dict[str, dict[str, Any]] = {}
-        mapped_paths: set[str] = set()
+        modules_by_path: dict[str, dict[str, Any]] = {}
         for key, value in raw_mapped_files.items():
             if not isinstance(key, str) or not key or not isinstance(value, dict):
                 raise ValueError("vault mapped-files surface is malformed")
@@ -4230,7 +4229,7 @@ class MycelialNetwork(_ReadsTheVault):
                 raise ValueError(f"vault mapped-file digest is malformed: {key}")
             if not isinstance(path, str) or not path or not Path(path).is_absolute():
                 raise ValueError(f"vault mapped-file path is malformed: {key}")
-            if path in mapped_paths:
+            if path in modules_by_path:
                 raise ValueError(f"vault mapped-file path is duplicated: {key}")
             if not isinstance(imports, list) or any(
                 not isinstance(dependency, str) for dependency in imports
@@ -4250,8 +4249,7 @@ class MycelialNetwork(_ReadsTheVault):
                 raise ValueError(f"vault mapped-file centrality is malformed: {key}")
             if not isinstance(is_critical, bool):
                 raise ValueError(f"vault mapped-file critical flag is malformed: {key}")
-            mapped_paths.add(path)
-            mapped_files[key] = {
+            module = {
                 "path": path,
                 "size_bytes": size_bytes,
                 "imports": list(imports),
@@ -4259,6 +4257,8 @@ class MycelialNetwork(_ReadsTheVault):
                 "is_critical": is_critical,
                 "source_sha256": source_sha256,
             }
+            modules_by_path[path] = module
+            mapped_files[key] = module
         if not isinstance(centrality, dict) or any(
             key not in mapped_files
             or isinstance(value, bool)
@@ -4363,21 +4363,18 @@ class MycelialNetwork(_ReadsTheVault):
             ):
                 raise ValueError(f"vault physical hypha files are inconsistent: {name}")
         for pathway in pathways.values():
-            if pathway.source_file is not None and pathway.source_file not in mapped_paths:
+            if pathway.source_file is None:
+                continue
+            module = modules_by_path.get(pathway.source_file)
+            if module is None:
                 raise ValueError(
                     f"vault pathway source is outside the module map: {pathway.pathway_id}"
                 )
-            if pathway.source_file is not None:
-                module = next(
-                    value
-                    for value in mapped_files.values()
-                    if value["path"] == pathway.source_file
+            if pathway.dependencies != module["imports"]:
+                raise ValueError(
+                    "vault pathway dependencies disagree with its source module: "
+                    f"{pathway.pathway_id}"
                 )
-                if pathway.dependencies != module["imports"]:
-                    raise ValueError(
-                        "vault pathway dependencies disagree with its source module: "
-                        f"{pathway.pathway_id}"
-                    )
         mapping_generation = payload.get("mapping_generation")
         if (
             isinstance(mapping_generation, bool)
