@@ -371,7 +371,6 @@ core/brain/llm/user_surface_recurrence.py
 core/brain/llm/web_augmentor.py
 core/brain/local_llm.py
 core/brain/memory_guard.py
-core/brain/metacognitive_monitor.py
 core/brain/multimodal_orchestrator.py
 core/brain/nonparametric_binding.py
 core/brain/nonparametric_generation.py

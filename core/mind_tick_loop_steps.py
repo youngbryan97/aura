@@ -156,7 +156,7 @@ class _RunsTheTickLoopSteps:
             await asyncio.wait_for(gate._ensure_cortex_recovery(), timeout=45.0)
         return gate
 
-    async def _run_loop_bridge_event_bus(self, metadata: Any, start_time: Any) -> float:
+    async def _run_loop_bridge_event_bus(self, metadata: Any, start_time: Any) -> None:
         # 4. Bridge to Event Bus (for UI/Observability)
         # Circuit-breaker: after repeated failures, back off to avoid
         # flooding the resilience engine with degradation events.
@@ -227,9 +227,6 @@ class _RunsTheTickLoopSteps:
                 backoff = min(30, 10 * self._bus_fail_count)
                 self._bus_backoff_until_tick = self._tick_count + backoff
 
-        # 4. Metacognitive Audit
-        audit_interval = 60.0 # 1 minute base audit
-        return audit_interval
 
     @staticmethod
     def _run_loop_check_sidecar_process() -> Any:

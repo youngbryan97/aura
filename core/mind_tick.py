@@ -1,6 +1,5 @@
 from .mind_tick_loop_steps import _RunsTheTickLoopSteps
 import asyncio
-import hashlib
 import logging
 import os
 import sqlite3
@@ -10,7 +9,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from core.brain.metacognitive_monitor import MetacognitiveMonitor
 from core.config import get_config
 from core.container import ServiceContainer  # noqa: F401  (read at call time by the lifted module)
 from core.health.degraded_events import record_degraded_event  # noqa: F401  (read at call time by the lifted module)
@@ -284,12 +282,9 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         self._owner_loop = None
         
         # Cognitive Deepening Components
-        self.metacognitive_monitor = MetacognitiveMonitor()
-        self._last_audit_time = 0.0
         
         # Circuit Breakers for fault isolation
         self.breakers = {
-            "audit": CircuitBreaker("metacognitive_monitor", max_failures=5, reset_timeout=60.0),  # More tolerant on 32B
             "immune_audit": CircuitBreaker("immune_pulse_audit", max_failures=2, reset_timeout=60.0),
         }
         self.phase_breakers: dict[str, CircuitBreaker] = {}
@@ -1152,52 +1147,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                 else:
                     current_state = await execute_tick()
                 
-                audit_interval = await self._run_loop_bridge_event_bus(metadata, start_time)
-                if hasattr(self, 'metacognitive_monitor') and self.metacognitive_monitor and current_state.state_id != state.state_id:
-                    if len(current_state.cognition.working_memory) > len(state.cognition.working_memory):
-                        new_msg = current_state.cognition.working_memory[-1]
-                        if new_msg.get("role") == "assistant" and (time.time() - self._last_audit_time > audit_interval):
-                            breaker = self.breakers["audit"]
-                            reasoning_pause = self._background_reasoning_pause_reason(current_state)
-                            if breaker.is_available and not reasoning_pause:
-                                try:
-                                    report = await asyncio.wait_for(self.metacognitive_monitor.evaluate(new_msg["content"], current_state), timeout=15.0)  # 32B needs more than 3s
-                                    self._last_audit_time = time.time()
-                                    breaker.record_success()
-                                    if report.revision_needed and report.revised_response:
-                                        logger.warning("MindTick: Metacognitive violation! Revising...")
-                                        # A revision REPLACED the committed
-                                        # message in place. What she actually
-                                        # said was gone — no original to
-                                        # compare against, no record that a
-                                        # revision happened, and nothing a
-                                        # reader could use to see the
-                                        # correction. Overwriting a memory is
-                                        # how a system stops being able to
-                                        # audit itself.
-                                        revised_msg = current_state.cognition.working_memory[-1]
-                                        original_content = revised_msg.get("content", "")
-                                        revised_msg["content"] = report.revised_response
-                                        revised_msg["revision"] = {
-                                            "schema": "aura.mind_tick.metacognitive_revision.v1",
-                                            "original_content": original_content,
-                                            "original_sha256": hashlib.sha256(
-                                                str(original_content).encode("utf-8")
-                                            ).hexdigest(),
-                                            "revised_by": "metacognitive_monitor",
-                                            "reason": str(
-                                                getattr(report, "reason", "") or "metacognitive_violation"
-                                            )[:240],
-                                            "revised_at_unix": time.time(),
-                                            "tick": self._tick_count,
-                                        }
-                                        current_state = current_state.derive("metacognitive_revision")
-                                except _MIND_BOUNDARY_ERRORS as e:
-                                    detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                                    logger.warning("MindTick: Metacognitive audit failed: %s", detail)
-                                    breaker.record_failure()
-                            elif reasoning_pause and (self._tick_count % 20 == 0):
-                                logger.debug("MindTick: Skipping metacognitive audit (%s).", reasoning_pause)
+                await self._run_loop_bridge_event_bus(metadata, start_time)
 
                 # Her surprise is what her world model measures, and reaches what she
                 # feels in core/phases/affect_appraisal.py. Her model also guessed

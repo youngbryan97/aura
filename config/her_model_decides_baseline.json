@@ -18,7 +18,6 @@
   "core/brain/deliberation.py:DeliberationController.deliberate": 1,
   "core/brain/discourse_tracker.py:DiscourseTracker._deep_update": 2,
   "core/brain/initiative_engine.py:ProactiveInitiativeEngine._trigger_autonomous_conversation": 1,
-  "core/brain/metacognitive_monitor.py:MetacognitiveMonitor.evaluate": 1,
   "core/brain/planner.py:Planner.score_plan": 1,
   "core/brain/react_loop.py:ReActLoop._run_generator": 3,
   "core/brain/semantic_memory.py:SemanticMemory.consolidate_from_history": 1,

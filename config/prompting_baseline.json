@@ -268,10 +268,6 @@
    "characters": 2152,
    "strings": 3
   },
-  "core/brain/metacognitive_monitor.py": {
-   "characters": 871,
-   "strings": 2
-  },
   "core/brain/narrative_memory.py": {
    "characters": 1269,
    "strings": 2
@@ -945,5 +941,5 @@
    "strings": 1
   }
  },
- "total_characters": 167198
+ "total_characters": 166327
 }

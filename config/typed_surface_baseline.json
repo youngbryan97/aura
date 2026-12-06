@@ -182,7 +182,6 @@
   "core/brain/llm_interface.py",
   "core/brain/local_llm.py",
   "core/brain/memory_guard.py",
-  "core/brain/metacognitive_monitor.py",
   "core/brain/multimodal_orchestrator.py",
   "core/brain/narrative_memory.py",
   "core/brain/narrator.py",

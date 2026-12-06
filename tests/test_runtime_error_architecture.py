@@ -1344,7 +1344,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
     import core.agency.desktop_planner as desktop_planner
     import core.brain.composer_node as composer_node
     import core.brain.llm.substrate_token_generator as substrate_token_generator
-    import core.brain.metacognitive_monitor as metacognitive_monitor
     import core.brain.narrator as narrator
     import core.self_modification.code_refiner as code_refiner
     import core.collective.swarm_protocol as swarm_protocol
@@ -1367,7 +1366,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         install_service_registration_sink,
         install_service_resolver,
     )
-    from core.state.aura_state import AuraState
 
     class Sync:
         def __init__(self):
@@ -1583,11 +1581,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         asyncio.run(desktop_planner.DesktopAdapter().open_app("Notes"))
         assert skill.calls[-1]["action"] == "open_app"
 
-        state = AuraState.default()
-        state.identity.current_narrative = "Aura"
-        report = asyncio.run(metacognitive_monitor.MetacognitiveMonitor().evaluate("hello", state))
-        assert report.is_coherent is True
-
         momentum = momentum_engine.ConversationalMomentumEngine()
         assert momentum.orchestrator is orchestrator
 
@@ -1636,7 +1629,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         dream_coordinator,
         swarm_protocol,
         desktop_planner,
-        metacognitive_monitor,
         momentum_engine,
         narrator,
         memory_ui,

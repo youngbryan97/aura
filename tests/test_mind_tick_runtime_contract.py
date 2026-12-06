@@ -808,32 +808,20 @@ def test_a_cold_cortex_no_longer_abandons_the_tick():
     raise AssertionError("the deferred-cortex branch was not found")
 
 
-def test_a_revision_keeps_what_she_actually_said():
-    """Overwriting a committed message in place is how a system stops being
-    able to audit itself."""
+def test_what_she_said_is_not_rewritten_after_it_is_said():
+    """Her model scored her last reply in the tick and, where it judged it wanting, rewrote it in her working memory:
+    the person had seen one reply and she kept another (core/brain/metacognitive_monitor.py, gone 6 December 2026).
+    Her reply is held against her record in the turn (core/epistemics/what_her_record_refutes.py), and a critique
+    replaces an answer only through her revision gate (core/brain/reasoning_strategies.py _self_critique)."""
+    import importlib.util
     import inspect as _inspect
 
     from core import mind_tick as mind_tick_mod
 
     source = _inspect.getsource(mind_tick_mod)
 
-    assert '"original_content": original_content' in source
-    assert '"original_sha256"' in source
-    assert '"revised_by": "metacognitive_monitor"' in source
-    assert '"revised_at_unix"' in source
-
-
-def test_the_revision_receipt_is_attached_to_the_message_it_revised():
-    import inspect as _inspect
-
-    from core import mind_tick as mind_tick_mod
-
-    source = _inspect.getsource(mind_tick_mod)
-    revised = source.index('revised_msg["content"] = report.revised_response')
-    receipt = source.index('revised_msg["revision"] = {')
-
-    assert revised < receipt, "the original is captured after being overwritten"
-    assert "original_content = revised_msg.get(\"content\", \"\")" in source
+    assert importlib.util.find_spec("core.brain.metacognitive_monitor") is None
+    assert "revised_response" not in source and "metacognitive_revision" not in source
 
 
 def test_the_world_model_only_upgrades_on_an_intervention():
