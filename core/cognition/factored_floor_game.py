@@ -109,14 +109,16 @@ def _ordered(choices: IntegerChoices) -> Iterable[int]:
 
 
 def _additive_terms(code: Code, meter: _Meter) -> Iterable[Code]:
-    pending = [code]
+    pending = [(code, 1)]
     while pending:
         meter.step()
-        term = pending.pop()
-        if term.head == "plus" and len(term.parts) == 2:
-            pending.extend(reversed(term.parts))
+        term, sign = pending.pop()
+        if term.head in {"plus", "minus"} and len(term.parts) == 2:
+            left, right = term.parts
+            pending.append((right, -sign if term.head == "minus" else sign))
+            pending.append((left, sign))
         else:
-            yield term
+            yield term if sign > 0 else Code("minus", (Code("a number", value=0), term))
 
 
 def _dependencies(code: Code, scope: tuple[str, ...], meter: _Meter) -> frozenset[str]:
@@ -225,6 +227,10 @@ def solve_factored_floor_game(
         term: Code, needed: frozenset[str], positions: tuple[int, ...],
     ) -> FloorGameResult | None:
         nonlocal total, abstract_factors, payoff_evaluations
+        if term.head == "a number" and not term.parts and type(term.value) is int:
+            meter.step()
+            total = meter.check_value(total + meter.check_value(term.value))
+            return None
         count = math.prod(sizes[position] for position in positions)
         if table_entries + count > max_table_entries:
             partition = classify_floor_program(

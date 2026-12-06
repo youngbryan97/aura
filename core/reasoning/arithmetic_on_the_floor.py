@@ -22,15 +22,24 @@ def compile_open_integer_expression(expression: str, *, scope: tuple[str, ...] |
         tree = ast.parse(expression, mode="eval")
         if sum(1 for _ in ast.walk(tree)) > 128:
             return None
-        bindings = []
         symbols = {name: f"input_{index}" for index, name in enumerate(scope or ())}
         if scope is not None and len(symbols) != len(scope):
             return None
 
-        def bind(value: Any) -> Any:
-            name = f"number_{len(bindings)}"
-            bindings.append((name, value))
-            return V(name)
+        def power(base: Any, exponent: int) -> Any:
+            # Bind the base even for exponent zero. Its evaluation can fail.
+            squares = [("power_0", base)]
+            value = N(1)
+            for bit in range(exponent.bit_length()):
+                name = f"power_{bit}"
+                if bit:
+                    previous = V(squares[-1][0])
+                    squares.append((name, TIMES(previous, previous)))
+                if exponent & (1 << bit):
+                    value = TIMES(value, V(name))
+            for name, square in reversed(squares):
+                value = LET(name, square, value)
+            return value
 
         def compile_node(node: ast.AST) -> Any:
             if isinstance(node, ast.Name):
@@ -38,27 +47,22 @@ def compile_open_integer_expression(expression: str, *, scope: tuple[str, ...] |
                     raise ValueError("undeclared integer input")
                 return V(symbols.setdefault(node.id, f"input_{len(symbols)}"))
             if isinstance(node, ast.Constant) and type(node.value) is int and node.value.bit_length() <= 4096:
-                return bind(N(node.value))
+                return N(node.value)
             if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
                 value = compile_node(node.operand)
-                return bind(MINUS(N(0), value)) if isinstance(node.op, ast.USub) else value
+                return MINUS(N(0), value) if isinstance(node.op, ast.USub) else value
             if isinstance(node, ast.BinOp):
                 left = compile_node(node.left)
                 if isinstance(node.op, ast.Pow):
                     if not isinstance(node.right, ast.Constant) or type(node.right.value) is not int or not 0 <= node.right.value <= 64:
                         raise ValueError("unsupported exponent")
-                    value = bind(N(1))
-                    for _ in range(node.right.value):
-                        value = bind(TIMES(value, left))
-                    return value
+                    return power(left, node.right.value)
                 operation = {ast.Add: PLUS, ast.Sub: MINUS, ast.Mult: TIMES, ast.FloorDiv: OVER, ast.Mod: LEFTOVER}.get(type(node.op))
                 if operation is not None:
-                    return bind(operation(left, compile_node(node.right)))
+                    return operation(left, compile_node(node.right))
             raise ValueError("unsupported integer expression")
 
         term = compile_node(tree.body)
-        for name, value in reversed(bindings):
-            term = LET(name, value, term)
         return OpenFloorProgram(build(term, tuple(symbols.values())), tuple(symbols))
     except (SyntaxError, ValueError, TypeError, RuntimeError, OverflowError):
         return None
@@ -71,13 +75,13 @@ def compile_integer_expression(expression: str) -> Code | None:
 
 def integer_expression(expression: str) -> int | None:
     """Compute an exact result in the bounded written integer grammar."""
-    from core.cognition.the_floor_she_stands_on import run
+    from core.cognition.the_floor_she_stands_on import _Meter, run
 
     code = compile_integer_expression(expression)
     if code is None:
         return None
     try:
-        result = run(code, fuel=10000)
+        result = run(code, meter=_Meter(10_000, integer_bits=12_000))
     except (RuntimeError, ValueError):
         return None
     return result if type(result) is int and result.bit_length() <= 12000 else None

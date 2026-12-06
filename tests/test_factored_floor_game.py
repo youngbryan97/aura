@@ -260,3 +260,45 @@ def test_conditioning_regroups_payoff_terms_on_their_remaining_axis():
     assert current.unresolved is None and current.value == -9
     assert current.next_action((6,)) == ("amount", 10**12 - 3)
     assert current.next_action((6, 10**12, 0)) == ("reply", 1)
+
+
+@pytest.mark.parametrize("order,expected", [
+    ("max x in {-1 <= x <= 1 and x != 0} min y in {-1 <= y <= 1 and y != 0}", -26),
+    ("min y in {-1 <= y <= 1 and y != 0} max x in {-1 <= x <= 1 and x != 0}", -24),
+])
+async def test_written_minimax_keeps_independent_quadratic_out_of_coupled_choices(order, expected):
+    from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    message = f"{order} min z in [0, 10^30]: x*y + z*z - 10*z"
+    raw = read_quantified_integer_problem(message)
+    assert raw is not None
+    request = FloorProblemRequest.model_validate({**raw, "space": 16})
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "proved", receipt
+    assert receipt["value"] == expected
+    assert receipt["largest_separator"] == 1
+    assert receipt["peak_table_entries"] <= 16
+    assert receipt["payoff_evaluations"] <= 8
+    assert receipt["possible_sequences"] == str(4 * (10**30 + 1))
+
+    response = await _read_native_chat_answer(message, None, floor_only=True)
+    assert response is not None and response.status == "floor_proved"
+    assert f"The exact minimax value is {expected}." in response.text
+
+
+def test_written_payoff_keeps_undefined_arithmetic_even_inside_zero_power():
+    from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+    from core.reasoning.arithmetic_on_the_floor import integer_expression
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+
+    assert integer_expression("(3**64 + 1)**2") == (3**64 + 1)**2
+    assert integer_expression("(1//0)**0") is None
+    assert integer_expression("(((2**64)**64)**64) % 7") is None
+    statement = "max x in [-3, 3] min y in [0, 2]: x*y + (1//0)**0"
+    raw = read_quantified_integer_problem(statement)
+    assert raw is not None
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "unresolved"
+    assert receipt["value"] is None and receipt["next_action"] is None
