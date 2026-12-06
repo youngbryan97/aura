@@ -91,6 +91,7 @@ class HerOwnTime:
         self.chooser = chooser or get_what_she_does_next()
         self._path = path
         self._lock = checked_lock("agency.her_own_time")
+        self._journal_writer = asyncio.Lock()
         self._offers: dict[str, Offers] = {}
         #: What she is doing, what she has found and not told, what she told and waits on, and the pages she has read.
         self.doing: dict[str, Any] = {}
@@ -420,21 +421,31 @@ class HerOwnTime:
 
         if not self._loaded and not await self.restore():
             return
-        with self._lock:
-            kept = {"at": time.time(), "doing": self.doing.copy(), "before": self.before.copy(),
-                    "found": self.found.copy(), "read": self._read.copy(), "thoughts": self.thoughts.copy(),
-                    "agents_read_until": self.agents_read_until,
-                    "inquiries": {of: one.kept() for of, one in self.inquiries.items()}}
-
         def write() -> None:
+            with self._lock:
+                kept = {"at": time.time(), "doing": self.doing.copy(), "before": self.before.copy(),
+                        "found": self.found.copy(), "read": self._read.copy(), "thoughts": self.thoughts.copy(),
+                        "agents_read_until": self.agents_read_until,
+                        "inquiries": {of: one.kept() for of, one in self.inquiries.items()}}
             governed("ensure_directory", self._where().parent, source="agency.her_own_time")
             governed("write_text", self._where(), json.dumps(kept, ensure_ascii=False), source="agency.her_own_time")
             self.chooser.keep()
 
+        async def write_in_order() -> None:
+            async with self._journal_writer:
+                try:
+                    await asyncio.to_thread(write)
+                except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                    record_degradation("her_own_time", exc, severity="warning", action="what she is doing was not written down")
+
+        pending = asyncio.create_task(write_in_order())
         try:
-            await asyncio.to_thread(write)
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            record_degradation("her_own_time", exc, severity="warning", action="what she is doing was not written down")
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            # Cancelling the waiter does not stop a write in its worker.
+            # Let it release the single-writer slot after it reaches disk.
+            await pending
+            raise
 
 
 _HERS: HerOwnTime | None = None

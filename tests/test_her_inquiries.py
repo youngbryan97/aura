@@ -306,6 +306,49 @@ def test_what_she_is_finding_out_is_kept_when_she_is_closed(tmp_path, monkeypatc
     assert again.inquiry("want:limpets", "limpets in winter").questions == [], "another thing to find out is begun from nothing"
 
 
+
+@pytest.mark.asyncio
+async def test_a_cancelled_writer_cannot_overwrite_the_next_revision(tmp_path, monkeypatch):
+    import json
+    from threading import Event
+
+    from core.rebuilding import her_build_writes
+
+    entered, clear = Event(), Event()
+    revisions = []
+
+    def write(operation, path, *args, **_context):
+        if operation != "write_text":
+            return
+        revision = json.loads(args[0])["before"]["what"]
+        revisions.append(revision)
+        if revision == "first":
+            entered.set()
+            assert clear.wait(timeout=5)
+        path.write_text(args[0], encoding="utf-8")
+
+    monkeypatch.setattr(her_build_writes, "governed", write)
+    journal = tmp_path / "own-time.json"
+    hers = HerOwnTime(WhatSheDoesNext(tmp_path / "chooser.json"), journal)
+    monkeypatch.setattr(hers.chooser, "keep", lambda: None)
+    hers.before = {"what": "first"}
+    older = asyncio.create_task(hers.keep())
+    assert await asyncio.to_thread(entered.wait, 5)
+    older.cancel()
+    hers.before = {"what": "second"}
+    newer = asyncio.create_task(hers.keep())
+    try:
+        await asyncio.sleep(0)
+        assert revisions == ["first"]
+    finally:
+        clear.set()
+    with pytest.raises(asyncio.CancelledError):
+        await older
+    await newer
+    assert revisions == ["first", "second"]
+    assert json.loads(journal.read_text())["before"] == {"what": "second"}
+
+
 @pytest.mark.asyncio
 async def test_the_own_time_view_restores_the_journal_before_any_action(tmp_path, monkeypatch):
     import json
