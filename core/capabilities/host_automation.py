@@ -573,20 +573,10 @@ def resolve_application_name(app_name: str) -> AppNameResolution:
 
 # The base is Any to mypy because the ratchet runs --follow-imports=skip,
 # so host_automation_screen is never read. The base is a real class there.
-#: The actions of hers that the launcher shows as hers on the desktop (scripts/AuraLauncher.swift, note_action).
-_HER_HAND = frozenset({"click", "click_element", "scroll", "hotkey", "hotkeys", "type_text", "menu_select", "drag"})
-
-
-def _tell_the_launcher(activity: str) -> None:
-    """Ask the launcher to show her hand on the desktop, with what she is doing; nothing where it is not running."""
-    try:
-        from core.security.native_desktop_bridge import invoke_native_desktop_bridge
-
-        invoke_native_desktop_bridge("note_action", read_only=True, timeout=1.0, allow_one_shot=False,
-                                     activity=activity)
-    # not a failure: without the launcher there is no mark to show, and the action was made either way.
-    except (ImportError, OSError, RuntimeError, TimeoutError, TypeError, ValueError):
-        return
+#: The actions of hers that the launcher shows as hers on the desktop, and what each is called there
+#: (core/capabilities/her_hand_on_the_desktop.py).
+_HER_HAND = {"click": "click", "click_element": "click", "scroll": "scroll", "hotkey": "keys", "hotkeys": "keys",
+             "type_text": "type", "menu_select": "choose", "drag": "drag"}
 
 
 class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
@@ -623,12 +613,9 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         window_server.her_hands_posted()
         if receipt.adapter == "resident_native_bridge":
             return
-        try:
-            loop = asyncio.get_running_loop()
-        # not a failure: an action outside a running loop has no launcher beside it to tell.
-        except RuntimeError:
-            return
-        loop.run_in_executor(None, _tell_the_launcher, f"using {self._acting_in}" if self._acting_in else "")
+        from core.capabilities.her_hand_on_the_desktop import shown
+
+        shown(_HER_HAND[receipt.action], "completed", using=self._acting_in)
 
     async def start(self) -> None:
         if self._started:
@@ -1537,7 +1524,9 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         PyAutoGUI."""
         start = time.time()
         from core.capabilities import window_server
+        from core.capabilities.her_hand_on_the_desktop import shown
 
+        shown("click", "started", at=(x, y), using=self._acting_in)
         if window_server.post_click(x, y, button):
             receipt = AutomationReceipt(action="click", target=f"{x},{y}", adapter="quartz", success=True,
                                         duration_ms=(time.time() - start) * 1000)
@@ -1615,9 +1604,14 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         self._log_receipt(receipt)
         return receipt
 
-    async def scroll(self, dx: int = 0, dy: int = 0, *, at: tuple[int, int] | None = None) -> AutomationReceipt:
-        """Scroll by delta amounts: where the pointer is, or, given ``at``, at that point of the screen, the pointer
-        taken there to scroll what is under it, as a hand reaching for a scroll wheel would.
+    async def scroll(self, dx: int = 0, dy: int = 0, *, at: tuple[int, int] | None = None,
+                     pixels: bool = False) -> AutomationReceipt:
+        """Scroll by ``dx`` and ``dy`` lines of a scroll wheel, or pixels where ``pixels`` says so: where the pointer
+        is, or, given ``at``, at that point of the screen, the pointer taken there to scroll what is under it, as a
+        hand reaching for a scroll wheel would. Positive ``dy`` brings what is above into view.
+
+        Posted as a hand scrolls and shown as hers (her_hand_on_the_desktop.scrolled), a line as many pixels as the
+        system's own wheel takes it to be; through PyAutoGUI, a line at a time, where Quartz will not take it.
 
         Refused under a proof run, because this one moves the person's own
         screen. Measured 2026-09-09: two offline tests of the stuck-detector
@@ -1628,10 +1622,11 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         they reached what they were testing.
         """
         start = time.time()
+        target = f"dx={dx},dy={dy}" + (" px" if pixels else "")
         if proof_run_active():
             receipt = AutomationReceipt(
                 action="scroll",
-                target=f"dx={dx},dy={dy}",
+                target=target,
                 adapter="refused",
                 success=False,
                 error="scroll_refused_under_proof_run",
@@ -1639,20 +1634,32 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
             )
             self._log_receipt(receipt)
             return receipt
+        from core.capabilities import window_server
+        from core.capabilities.her_hand_on_the_desktop import scrolled
+
+        per_line = window_server.pixels_per_line()
+        across, down = (dx, dy) if pixels else (dx * per_line, dy * per_line)
+        if (pixels or per_line) and await asyncio.to_thread(scrolled, at, across, down, using=self._acting_in):
+            receipt = AutomationReceipt(action="scroll", target=target, adapter="quartz", success=True,
+                                        duration_ms=(time.time() - start) * 1000)
+            self._log_receipt(receipt)
+            return receipt
         try:
             import pyautogui
+
+            lines_down, lines_across = (round(dy / per_line), round(dx / per_line)) if pixels and per_line else (dy, dx)
             where = {"x": int(at[0]), "y": int(at[1])} if at is not None else {}
-            pyautogui.scroll(dy, _pause=False, **where)
-            if dx:
-                pyautogui.hscroll(dx, _pause=False)
+            pyautogui.scroll(lines_down, _pause=False, **where)
+            if lines_across:
+                pyautogui.hscroll(lines_across, _pause=False)
             receipt = AutomationReceipt(
-                action="scroll", target=f"dx={dx},dy={dy}",
+                action="scroll", target=target,
                 adapter="pyautogui", success=True,
                 duration_ms=(time.time() - start) * 1000,
             )
         except _pointer_faults() as e:
             receipt = AutomationReceipt(
-                action="scroll", target=f"dx={dx},dy={dy}",
+                action="scroll", target=target,
                 adapter="pyautogui", success=False,
                 error=_what_stopped_it(e),
                 duration_ms=(time.time() - start) * 1000,

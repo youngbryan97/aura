@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
 from core.being.welfare_transaction import WelfareTransaction
+from core.capabilities.host_automation import get_host_automation
 from core.conversation.word_markers import (
     names_any as names_any,  # re-exported: the lifted browser reads it here
 )
@@ -3256,7 +3257,7 @@ end tell
                 return result
 
             elif action == "scroll":
-                # Issue 88: Use x/y correctly
+                scroll_at = (int(params.x), int(params.y)) if params.x or params.y else None
                 pre_state = ""
                 try:
                     pre_state = await asyncio.to_thread(self._read_screen_text_macos)
@@ -3271,7 +3272,7 @@ end tell
                 ) as exc:
                     logger.debug("Pre-state screen read failed before scroll: %s", exc)
                 clicks = int(params.target or "3")
-                await asyncio.to_thread(pyautogui.scroll, clicks, x=params.x, y=params.y)
+                await get_host_automation().scroll(dy=clicks, at=scroll_at)
                 await asyncio.sleep(0.4)
                 post_state = ""
                 try:

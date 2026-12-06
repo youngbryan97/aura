@@ -1605,6 +1605,20 @@ def _no_test_moves_the_real_pointer(monkeypatch):
             return False
 
         monkeypatch.setattr(window_server, "post_click", _not_posted)
+        # Her drags and scrolls are posted the same way, a step each frame; here they are recorded and refused too.
+        stand_in.posted_motions = []
+        monkeypatch.setattr(window_server, "post_drag",
+                            lambda path, **_k: stand_in.posted_motions.append(("drag", list(path))) and False)
+        monkeypatch.setattr(window_server, "post_scroll",
+                            lambda at, steps, **_k: stand_in.posted_motions.append(("scroll", at, list(steps))) and False)
+    # What her hand did is shown through the launcher; a test's acts are recorded and shown nowhere.
+    try:
+        from core.capabilities import her_hand_on_the_desktop
+    except ImportError:
+        her_hand_on_the_desktop = None
+    if her_hand_on_the_desktop is not None:
+        stand_in.shown = []
+        monkeypatch.setattr(her_hand_on_the_desktop, "_tell", stand_in.shown.append)
     yield stand_in
 
 

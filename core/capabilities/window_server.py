@@ -41,8 +41,11 @@ __all__ = [
     "capture",
     "front_owner",
     "key_code",
+    "pixels_per_line",
     "post_click",
+    "post_drag",
     "post_keys",
+    "post_scroll",
     "window_of",
     "windows",
 ]
@@ -381,3 +384,94 @@ def post_keys(pid: int, keys: Sequence[str], *, between_s: float = 0.0) -> int:
         if between_s > 0.0 and sent < len(keys):
             time.sleep(between_s)
     return sent
+
+
+def pixels_per_line() -> float:
+    """How many pixels the system scrolls for one line of a scroll wheel, as its event source says; 0.0 where it
+    cannot be asked."""
+    quartz = _quartz()
+    if quartz is None:
+        return 0.0
+    try:
+        source = quartz.CGEventSourceCreate(quartz.kCGEventSourceStateHIDSystemState)
+        return float(quartz.CGEventSourceGetPixelsPerLine(source))
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return 0.0
+
+
+def post_drag(path: Sequence[tuple[float, float]], *, between_s: float) -> bool:
+    """A drag along ``path``, posted where a mouse posts it: pressed at its first point, carried through every point
+    after it, one each ``between_s``, and let go at its last. False where Quartz is not here or would not take it.
+
+    A drag of three points (down, the middle, up) is a jump to an application that follows the pointer while the
+    button is held: a slider or a piece carried across a board sees it nowhere between."""
+    quartz = _quartz()
+    if quartz is None or len(path) < 2:
+        return False
+    left = quartz.kCGMouseButtonLeft
+    try:
+        moves = [(quartz.kCGEventMouseMoved, path[0]), (quartz.kCGEventLeftMouseDown, path[0]),
+                 *((quartz.kCGEventLeftMouseDragged, point) for point in path[1:]),
+                 (quartz.kCGEventLeftMouseUp, path[-1])]
+        for step, (kind, (x, y)) in enumerate(moves):
+            event = quartz.CGEventCreateMouseEvent(None, kind, (float(x), float(y)), left)
+            if event is None:
+                return False
+            if kind in (quartz.kCGEventLeftMouseDown, quartz.kCGEventLeftMouseUp):
+                quartz.CGEventSetIntegerValueField(event, quartz.kCGMouseEventClickState, 1)
+            quartz.CGEventPost(quartz.kCGHIDEventTap, event)
+            if kind == quartz.kCGEventLeftMouseDragged and step < len(moves) - 2:
+                time.sleep(between_s)
+    except (AttributeError, RuntimeError, TypeError, ValueError) as why:
+        # The button is let go however the drag ended: a press left held would drag everything after it.
+        _let_go(quartz, path[-1])
+        logger.info("a drag was not posted from %s: %s", path[0], why)
+        return False
+    her_hands_posted()
+    return True
+
+
+def _let_go(quartz: Any, point: tuple[float, float]) -> None:
+    try:
+        event = quartz.CGEventCreateMouseEvent(None, quartz.kCGEventLeftMouseUp, (float(point[0]), float(point[1])),
+                                               quartz.kCGMouseButtonLeft)
+        if event is not None:
+            quartz.CGEventPost(quartz.kCGHIDEventTap, event)
+    # not a failure: a button the window server will not let go of is not one this process can let go of either
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return
+
+
+def post_scroll(at: tuple[float, float] | None, steps: Sequence[tuple[float, float]], *, between_s: float) -> bool:
+    """A scroll in pixels over what is at ``at`` (where the pointer is, without it): the pointer taken there, then one
+    wheel event for each of ``steps``, one each ``between_s``. Each step is how far the scroll has gone by then,
+    ``(across, down)`` pixels from where it began, and positive ``down`` brings what is above into view, as a wheel
+    turned toward the person does. Each event carries the whole pixels of that distance not yet posted, so the events
+    together come to the last step with nothing lost to rounding. False where Quartz is not here or would not take it."""
+    quartz = _quartz()
+    if quartz is None or not steps:
+        return False
+    try:
+        if at is not None:
+            moved = quartz.CGEventCreateMouseEvent(None, quartz.kCGEventMouseMoved, (float(at[0]), float(at[1])),
+                                                   quartz.kCGMouseButtonLeft)
+            if moved is None:
+                return False
+            quartz.CGEventPost(quartz.kCGHIDEventTap, moved)
+        posted_x = posted_y = 0
+        for index, (across, down) in enumerate(steps):
+            dy, dx = int(round(down)) - posted_y, int(round(across)) - posted_x
+            if dx or dy:
+                event = quartz.CGEventCreateScrollWheelEvent(None, quartz.kCGScrollEventUnitPixel, 2, dy, dx)
+                if event is None:
+                    return False
+                quartz.CGEventSetIntegerValueField(event, quartz.kCGScrollWheelEventIsContinuous, 1)
+                quartz.CGEventPost(quartz.kCGHIDEventTap, event)
+                posted_x, posted_y = posted_x + dx, posted_y + dy
+            if index < len(steps) - 1:
+                time.sleep(between_s)
+    except (AttributeError, RuntimeError, TypeError, ValueError) as why:
+        logger.info("a scroll was not posted at %s: %s", at, why)
+        return False
+    her_hands_posted()
+    return True

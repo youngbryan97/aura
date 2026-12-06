@@ -618,15 +618,23 @@ async def carry_normalized(
 
 
 async def _drag_on_the_host(start: tuple[int, int], end: tuple[int, int]) -> bool:
-    """A drag of the person's own pointer, as a hand drags: cliclick's drag down, moves and up. Refused under a proof
-    run, which must never move the person's pointer."""
+    """A drag of the person's own pointer, as a hand drags and shown as hers (her_hand_on_the_desktop.dragged);
+    cliclick's drag down, moves and up where Quartz will not take it. Refused under a proof run, which must never move
+    the person's pointer."""
     import asyncio
 
+    from core.capabilities.her_hand_on_the_desktop import dragged
     from core.runtime.proof_policy import proof_run_active
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     if proof_run_active():
         return False
+    if await asyncio.to_thread(dragged, start, end):
+        from core.capabilities.host_automation import AutomationReceipt, get_host_automation
+
+        get_host_automation()._mark_her_hand(AutomationReceipt(action="drag", target=f"{start}->{end}",
+                                                                adapter="quartz", success=True))
+        return True
     (x0, y0), (x1, y1) = start, end
     try:
         proc = await get_subprocess_gateway().spawn_async(

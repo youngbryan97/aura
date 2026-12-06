@@ -71,7 +71,7 @@ class Page:
     def read(self, seen):
         return grid() if seen["at"] >= self.thing_at else arranged([(0.1, 0.1, "Sliding Puzzle")])
 
-    async def scroll(self, dx: int = 0, dy: int = 0):
+    async def scroll(self, dx: int = 0, dy: int = 0, *, pixels: bool = False):
         self.scrolls += 1
         self.at += 1
 

@@ -28,7 +28,7 @@ def _body(source: str, name: str) -> str:
 def test_each_action_of_hers_hides_the_systems_arrow_under_her_neuron():
     source = LAUNCHER.read_text(encoding="utf-8")
     noted = _body(source, "noteDesktopAction")
-    assert "moveDesktopPointer(to: pointer)" in noted and "hideSystemPointerUnderHers()" in noted
+    assert "moveDesktopPointer(to: pointer, glide: glide)" in noted and "hideSystemPointerUnderHers()" in noted
     assert "watchForThePersonsHand()" in noted
     hide = _body(source, "hideSystemPointerUnderHers")
     # An app not in front can hide the pointer only with this property set on its connection.

@@ -818,7 +818,7 @@ async def _bring_it_into_view(look: Any, read: Any, cannot_see: dict[str, str] |
             here.occupied(),
         )
         try:
-            moved = await hands.scroll(dy=-_a_screenful(hands))
+            moved = await hands.scroll(dy=-_a_screenful(hands), pixels=True)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("screen_pursuit", exc, action="scroll to find the thing")
             return down
@@ -852,7 +852,8 @@ SETTLE_AFTER_SCROLL_S = 0.35
 
 
 def _a_screenful(hands: Any) -> int:
-    """How far one scroll should go, from the screen she is actually looking at.
+    """How far one scroll should go, in pixels, from the screen she is actually looking at. It was scrolled as that
+    many lines of a wheel, ten pixels each on this Mac (6 December 2026): ten screens a step.
 
     A number picked in advance is wrong on every display but one. Most of a
     screen rather than all of it, so something sitting across the fold is not

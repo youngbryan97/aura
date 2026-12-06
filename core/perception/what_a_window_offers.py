@@ -54,8 +54,8 @@ from typing import Any
 
 logger = logging.getLogger("Aura.Perception.WhatAWindowOffers")
 
-__all__ = ["CHOOSE", "PRESS", "ROWS_OF", "SLIDE", "TOGGLE", "TYPE", "Offered", "element_at", "name_of", "offered_by",
-           "offered_in", "scroll_into_view", "settings_offered"]
+__all__ = ["CHOOSE", "PRESS", "ROWS_OF", "SLIDE", "TOGGLE", "TYPE", "Offered", "element_at", "middle_of", "name_of",
+           "offered_by", "offered_in", "scroll_into_view", "settings_offered"]
 
 PRESS, TYPE, CHOOSE, TOGGLE, SLIDE = "press", "type", "choose", "toggle", "slide"
 
@@ -571,16 +571,124 @@ def offered_in(window: Any, *, within_s: float | None = None) -> list[Offered] |
 
 
 def scroll_into_view(window: Any, at: tuple[int, ...]) -> bool:
-    """Ask the application to scroll the control its window's tree has at ``at`` into view, as a person scrolls a form
-    to a setting further down; whether it took the asking. The application scrolls; nothing is pressed."""
+    """Scroll the control its window's tree has at ``at`` into view as a person scrolls a form to a setting further
+    down: the wheel turned over what holds it, along each way it lies outside what is in view, as far as brings its
+    middle to the middle of what is in view, and shown on the desktop as her hand. Where nothing moved, the application
+    is asked to scroll it (AXScrollToVisible). Whether it moved or the application took the asking; nothing is pressed.
+
+    LIVE 6 December 2026 the wheel moved every control of En Croissant's start page by the 200 points asked, its
+    "Puzzles" card into view, in 38 steps over a third of a second."""
     try:
         from ApplicationServices import AXUIElementPerformAction
 
         element = element_at(window, at)
-        return element is not None and AXUIElementPerformAction(element, "AXScrollToVisible") == 0
+        if element is None:
+            return False
+        if _scrolled_by_the_wheel(window, element):
+            return True
+        return AXUIElementPerformAction(element, "AXScrollToVisible") == 0
     # not a failure: a control that cannot be brought into view is reported so by the caller
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError):
         return False
+
+
+def _scrolled_by_the_wheel(window: Any, element: Any) -> bool:
+    """Turn the wheel over what holds ``element`` until its middle is at the middle of what is in view; whether it
+    moved."""
+    from core.capabilities.her_hand_on_the_desktop import frames_per_second, scrolled, shown
+
+    where = _frame_of(element)
+    if where is None:
+        return False
+    bounds = (float(window.left), float(window.top), float(window.width), float(window.height))
+    view = _in_view_of(_holder_that_scrolls(element), bounds)
+    (x, y), (width, height) = where
+    across = _toward_the_middle(x, width, view[0], view[2])
+    down = _toward_the_middle(y, height, view[1], view[3])
+    if not across and not down:
+        return False
+    wheel = (view[0] + view[2] / 2, view[1] + view[3] / 2)
+    # A wheel turns what is uppermost under it: where another window covers this one there, it is not turned.
+    if not _uppermost_at(int(window.pid), wheel):
+        return False
+    using = str(getattr(window, "owner", "") or "")
+    posted = scrolled(wheel, across, down, using=using)
+    shown("scroll", "completed" if posted else "failed", at=wheel, using=using)
+    if not posted:
+        return False
+    # The application draws the last step a frame or two after it is posted.
+    for _frame in range(3):
+        if _frame_of(element) != where:
+            return True
+        time.sleep(1.0 / frames_per_second())
+    return _frame_of(element) != where
+
+
+def _uppermost_at(pid: int, point: tuple[float, float]) -> bool:
+    """Whether what is drawn uppermost at ``point`` of the screen belongs to the process ``pid``."""
+    from ApplicationServices import (
+        AXUIElementCopyElementAtPosition,
+        AXUIElementCreateSystemWide,
+        AXUIElementGetPid,
+    )
+
+    error, hit = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), point[0], point[1], None)
+    if error or hit is None:
+        return False
+    error, owner = AXUIElementGetPid(hit, None)
+    return not error and owner == pid
+
+
+def _holder_that_scrolls(element: Any) -> Any:
+    """The nearest of what holds ``element`` that scrolls; None where nothing does. Each element once, in case a tree
+    names an element as its own parent."""
+    passed: set[Any] = set()
+    holder = _read_attribute(element, "AXParent")
+    while holder is not None:
+        if _read_attribute(holder, "AXRole") == "AXScrollArea":
+            return holder
+        try:
+            key: Any = hash(holder)
+        except TypeError:
+            key = id(holder)
+        if key in passed:
+            return None
+        passed.add(key)
+        holder = _read_attribute(holder, "AXParent")
+    return None
+
+
+def _in_view_of(holder: Any, window: Box) -> Box:
+    """The part of ``holder`` inside its window, on the screen, in points; the window where there is no holder."""
+    where = _frame_of(holder) if holder is not None else None
+    if where is None:
+        return window
+    (x, y), (width, height) = where
+    left, top = max(x, window[0]), max(y, window[1])
+    right, bottom = min(x + width, window[0] + window[2]), min(y + height, window[1] + window[3])
+    return window if right <= left or bottom <= top else (left, top, right - left, bottom - top)
+
+
+def _toward_the_middle(start: float, extent: float, view_start: float, view_extent: float) -> float:
+    """How far to scroll along one way so that a control from ``start`` over ``extent`` has its middle at the middle
+    of the view; nothing where it lies wholly in view that way. Positive brings what is before it into view."""
+    if start >= view_start and start + extent <= view_start + view_extent:
+        return 0.0
+    return (view_start + view_extent / 2) - (start + extent / 2)
+
+
+def middle_of(element: Any) -> tuple[float, float] | None:
+    """The middle of an element on the screen, in points from the top left of the main display, as its application
+    says it is drawn; None where it does not say."""
+    try:
+        where = _frame_of(element)
+    # not a failure: an element that does not say where it is is acted on without her hand drawn on it
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError):
+        return None
+    if where is None:
+        return None
+    (x, y), (width, height) = where
+    return x + width / 2, y + height / 2
 
 
 def element_at(window: Any, at: tuple[int, ...]) -> Any:

@@ -25,6 +25,12 @@ private func bridgeNumber(_ payload: [String: Any], _ key: String, default fallb
     return fallback
 }
 
+/// A point a request names, or nil where it names none.
+private func bridgePoint(_ payload: [String: Any], _ x: String, _ y: String) -> CGPoint? {
+    guard payload[x] != nil, payload[y] != nil else { return nil }
+    return CGPoint(x: bridgeNumber(payload, x), y: bridgeNumber(payload, y))
+}
+
 private func bridgeKeyCode(_ key: String) -> CGKeyCode? {
     let mapping: [String: CGKeyCode] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
@@ -2197,6 +2203,8 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
     // And a label at the top right of the screen saying it is her and what she is doing, as in her browser.
     private var desktopLabelWindow: NSWindow?
     private var desktopLabelActivity: NSTextField?
+    // A ring spreading where a press of hers lands, as in her browser.
+    private var desktopRippleWindow: NSWindow?
     private var desktopStretchLastActionAt: Date?
     private var desktopStretchLongestGap: TimeInterval = 0
     private var desktopStretchEndWork: DispatchWorkItem?
@@ -2818,11 +2826,18 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
             status = result.1
             let command = String(describing: payload["command"] ?? "").lowercased()
             if status == 0, Self.desktopInputCommands.contains(command) {
-                let pointer = CGEvent(source: nil)?.location
+                // Where the act is made, where it says so; else where the system's pointer is after it. An act made
+                // through an application's own tree does not move that pointer.
+                let pointer = bridgePoint(payload, "x", "y") ?? CGEvent(source: nil)?.location
+                let toward = bridgePoint(payload, "to_x", "to_y")
                 let allowed = bridgeNumber(payload, "timeout", default: Self.desktopActionDefaultTimeout)
                 let activity = (payload["activity"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let glide = bridgeNumber(payload, "glide", default: Self.desktopGlide)
+                let pressed = (payload["stage"] as? String) == "completed"
+                    && Self.desktopPresses.contains((payload["act"] as? String) ?? "")
                 DispatchQueue.main.async { [weak self] in
-                    self?.noteDesktopAction(at: pointer, actionMayTake: allowed, activity: activity)
+                    self?.noteDesktopAction(at: pointer, toward: toward, glide: glide, pressed: pressed,
+                                            actionMayTake: allowed, activity: activity)
                 }
             }
         } else {
@@ -2857,6 +2872,12 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
     /// How far in from the screen's edges her hue reaches, in points: the same as
     /// in her browser (core/perception/browser_presence.js, HUE_REACH).
     private static let desktopHueReach: CGFloat = 22
+    /// How long her neuron takes to glide from one place to the next where a request does not say: her browser's
+    /// (core/perception/browser_presence.js, the cursor's transition), and the time her hand takes to drag or scroll
+    /// (core/capabilities/her_hand_on_the_desktop.py, GLIDE_S).
+    private static let desktopGlide: TimeInterval = 0.32
+    /// The acts that land somewhere, and spread a ring there once made.
+    private static let desktopPresses: Set<String> = ["click", "press", "choose"]
 
     /// Show that the desktop is in her hands, and where her pointer is.
     ///
@@ -2868,7 +2889,8 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
     /// been quiet for longer than her longest gap between actions in it, and
     /// never less than one action may take. Both windows are kept out of screen
     /// captures, hers included, and never take a click.
-    private func noteDesktopAction(at pointer: CGPoint?, actionMayTake allowed: TimeInterval, activity: String? = nil) {
+    private func noteDesktopAction(at pointer: CGPoint?, toward: CGPoint? = nil, glide: TimeInterval = desktopGlide,
+                                   pressed: Bool = false, actionMayTake allowed: TimeInterval, activity: String? = nil) {
         let now = Date()
         if let last = desktopStretchLastActionAt {
             desktopStretchLongestGap = max(desktopStretchLongestGap, now.timeIntervalSince(last))
@@ -2877,7 +2899,11 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         showDesktopHue()
         showDesktopLabel(activity)
         if let pointer {
-            moveDesktopPointer(to: pointer)
+            // A drag: to where it begins, then carried with what it drags, over the time the drag takes.
+            moveDesktopPointer(to: pointer, glide: glide) { [weak self] in
+                if let toward { self?.moveDesktopPointer(to: toward, glide: glide) }
+            }
+            if pressed { showDesktopRipple(at: pointer) }
             hideSystemPointerUnderHers()
         }
         watchForThePersonsHand()
@@ -3008,7 +3034,8 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         }
     }
 
-    private func moveDesktopPointer(to pointer: CGPoint) {
+    private func moveDesktopPointer(to pointer: CGPoint, glide: TimeInterval = desktopGlide,
+                                    then: (() -> Void)? = nil) {
         // Bridge points are global, from the top-left of the main screen; windows
         // are placed from its bottom-left.
         let mainHeight = NSScreen.screens.first?.frame.height ?? 0
@@ -3032,19 +3059,65 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
             desktopPointerWindow = created
             return created
         }()
-        if appearing {
+        if appearing || window.frame == frame {
             window.setFrame(frame, display: true)
+            then?()
         } else {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.3
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = glide
+                // Her browser's curve (browser_presence.js): quick away, slow into the place.
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
                 window.animator().setFrame(frame, display: true)
-            }
+            }, completionHandler: then)
         }
         window.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2
             window.animator().alphaValue = 1
         }
+    }
+
+    /// A ring spreading where a press of hers lands and fading, as her browser draws it (browser_presence.js, the
+    /// ripple): from half her neuron's size to more than twice it, in 0.6 seconds.
+    private func showDesktopRipple(at point: CGPoint) {
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        let side: CGFloat = 30
+        let reach = side * 2.2
+        let frame = NSRect(x: point.x - reach / 2, y: mainHeight - point.y - reach / 2, width: reach, height: reach)
+        let window = desktopRippleWindow ?? {
+            let created = desktopOverlayWindow(frame: frame)
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: reach, height: reach))
+            view.wantsLayer = true
+            let ring = CAShapeLayer()
+            ring.frame = view.bounds
+            ring.path = CGPath(ellipseIn: CGRect(x: (reach - side) / 2, y: (reach - side) / 2, width: side, height: side),
+                               transform: nil)
+            ring.fillColor = nil
+            ring.strokeColor = NSColor(calibratedRed: 0.79, green: 0.72, blue: 1.0, alpha: 1).cgColor
+            ring.lineWidth = 1.5
+            ring.opacity = 0
+            view.layer?.addSublayer(ring)
+            created.contentView = view
+            desktopRippleWindow = created
+            return created
+        }()
+        window.setFrame(frame, display: false)
+        window.alphaValue = 1
+        window.orderFrontRegardless()
+        guard let ring = window.contentView?.layer?.sublayers?.first as? CAShapeLayer,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 0.5
+        grow.toValue = 2.2
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.9
+        fade.toValue = 0
+        let spread = CAAnimationGroup()
+        spread.animations = [grow, fade]
+        spread.duration = 0.6
+        spread.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ring.removeAllAnimations()
+        ring.add(spread, forKey: "ripple")
     }
 
     /// Her neuron as the pointer itself. Bryan, 4 December 2026: her icon was behind the mouse "instead of being it".
@@ -3091,7 +3164,7 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         }
         desktopStretchLastActionAt = nil
         desktopStretchLongestGap = 0
-        for window in [desktopHueWindow, desktopPointerWindow, desktopLabelWindow].compactMap({ $0 }) {
+        for window in [desktopHueWindow, desktopPointerWindow, desktopLabelWindow, desktopRippleWindow].compactMap({ $0 }) {
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.6
                 window.animator().alphaValue = 0

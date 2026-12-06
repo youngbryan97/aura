@@ -373,7 +373,8 @@ def _press_where_the_tree_has_it(window_number: int, target_app: str, bounds: li
     """Press the control the window's tree has where it had it when it was read, where it is still that control: of
     the same role and called the same."""
     from core.capabilities import window_server
-    from core.perception.what_a_window_offers import element_at, name_of
+    from core.capabilities.her_hand_on_the_desktop import shown
+    from core.perception.what_a_window_offers import element_at, middle_of, name_of
 
     try:
         from .their_player import _read, press
@@ -389,7 +390,13 @@ def _press_where_the_tree_has_it(window_number: int, target_app: str, bounds: li
             return False
         if window_server.front_owner() != window.owner:
             return False
-        return _pressed_or_chosen(element, press)
+        # Shown on the desktop as her hand where the control is, as a press with the pointer is: the tree's press
+        # does not move the pointer, and was shown nowhere.
+        how, middle = _how_it_is_acted_on(element) or "press", middle_of(element)
+        shown(how, "started", at=middle, name=str(region.get("name") or ""), using=target_app)
+        done = _pressed_or_chosen(element, press)
+        shown(how, "completed" if done else "failed", at=middle, using=target_app)
+        return done
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("the control could not be pressed where the tree has it: %s", type(exc).__name__)
         return False
@@ -411,22 +418,26 @@ def brought_into_view(window_number: int, target_app: str, bounds: list[int], at
         return False
 
 
-def _pressed_or_chosen(element: Any, press: Any) -> bool:
-    """A control acted on as the application says it is acted on: pressed where it can be pressed (a button, a radio
-    button), and otherwise chosen, where it can be (a row of a list, which is selected and not pressed)."""
-    from ApplicationServices import (
-        AXUIElementCopyActionNames,
-        AXUIElementIsAttributeSettable,
-        AXUIElementSetAttributeValue,
-    )
+def _how_it_is_acted_on(element: Any) -> str:
+    """How the application says a control is acted on: "press" where it can be pressed (a button, a radio button),
+    "choose" where it can be chosen (a row of a list, which is selected and not pressed), and "" where neither."""
+    from ApplicationServices import AXUIElementCopyActionNames, AXUIElementIsAttributeSettable
 
     error, actions = AXUIElementCopyActionNames(element, None)
     if not error and "AXPress" in (actions or ()):
-        return bool(press(element))
+        return "press"
     error, settable = AXUIElementIsAttributeSettable(element, "AXSelected", None)
-    if not error and settable:
-        return AXUIElementSetAttributeValue(element, "AXSelected", True) == 0
-    return False
+    return "choose" if not error and settable else ""
+
+
+def _pressed_or_chosen(element: Any, press: Any) -> bool:
+    """A control acted on as the application says it is acted on (_how_it_is_acted_on)."""
+    from ApplicationServices import AXUIElementSetAttributeValue
+
+    how = _how_it_is_acted_on(element)
+    if how == "press":
+        return bool(press(element))
+    return how == "choose" and AXUIElementSetAttributeValue(element, "AXSelected", True) == 0
 
 
 async def _touch_control(region: dict[str, Any], reading: dict[str, Any], target_app: str, *, retry: bool) -> bool:
