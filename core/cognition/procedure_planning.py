@@ -311,6 +311,24 @@ def _search_procedure_plans(
     return result(not depth_limited, "depth_limit" if depth_limited else "frontier_exhausted" if plans else "no_dependency_plan")
 
 
+def _checkpoints(plan: ProcedurePlan, parts: Sequence[Procedure]) -> tuple[tuple[Precondition, ...], ...]:
+    """Recover measured requirements for each occurrence of a procedure."""
+    if not plan.value_obligations or len(parts) < 2:
+        return ()
+    required = plan.requirements
+    checkpoints: list[tuple[Precondition, ...]] = []
+    for procedure in reversed(parts):
+        regressed = _regress(required, procedure)
+        if regressed is None:
+            raise ValueError("planned effects no longer meet their obligations")
+        before, observations = regressed
+        required = tuple(item for _, item in _canonical(before))
+        checkpoints.append(tuple(item for _, item in observations))
+    # The last step's accepted outputs already undergo the final goal check.
+    checkpoints[0] = ()
+    return tuple(reversed(checkpoints)) if any(checkpoints) else ()
+
+
 def execute_procedure_plan(
     registry: ProcedureRegistry,
     plan: ProcedurePlan,
@@ -347,6 +365,7 @@ def execute_procedure_plan(
     execution = execute_procedure(
         registry, procedure.procedure_id, state, backends=backends, context=context,
         closed_types=closed_types, state_sources=state_sources, context_sources=context_sources,
+        step_postconditions=_checkpoints(plan, parts),
     )
     return ProcedureGoalExecution(
         plan, execution,

@@ -18,10 +18,12 @@ import time
 from core.cognition.cognitive_event import EventGraph, get_event_graph
 from core.cognition.procedure import (
     Backend,
+    Precondition,
     Procedure,
     ProcedureRegistry,
     _kind_accepts_value,
     _same_constant,
+    validate_structural_declaration,
 )
 from core.cognition.tool_plan import Execution, Executor, Op, Plan, PlanFailed, Step
 from core.cognition.procedure_trace import ObservedProcedureInputs, ProcedureTrace
@@ -75,39 +77,44 @@ def _events(
     registry: ProcedureRegistry,
     procedure_id: str,
     backends: Mapping[Backend, BackendExecutor],
-) -> list[tuple[str, Procedure]]:
+    *, checks: int = 0,
+) -> list[tuple[str, Procedure, int | None]]:
     """Resolve a finite composition before invoking any backend."""
 
     procedures = {item.procedure_id: item for item in registry.procedures()}
-    events: list[tuple[str, Procedure]] = []
+    events: list[tuple[str, Procedure, int | None]] = []
     active: set[str] = set()
-    pending = [(False, procedure_id)]
+    pending = [(False, procedure_id, 0 if checks == 1 else None)]
     while pending:
-        leaving, identity = pending.pop()
+        leaving, identity, occurrence = pending.pop()
+        split_root = not events and checks > 1
         procedure = procedures.get(identity)
         if procedure is None or procedure.retired:
             raise ValueError(f"procedure unavailable: {identity}")
         if leaving:
             active.remove(identity)
-            events.append(("exit", procedure))
+            events.append(("exit", procedure, occurrence))
             continue
         if identity in active:
             raise ValueError(f"cyclic procedure composition: {identity}")
         composed = procedure.origin is not None and procedure.origin.learner == "compose"
+        if split_root and (not composed or len(procedure.parts) != checks):
+            raise ValueError("procedure checks do not match the composition")
         if composed:
             if not procedure.parts or procedure.program != procedure.parts:
                 raise ValueError(f"composition program differs from its parts: {identity}")
             active.add(identity)
-            events.append(("enter", procedure))
-            pending.append((True, identity))
-            pending.extend((False, part) for part in reversed(procedure.parts))
+            events.append(("enter", procedure, None))
+            pending.append((True, identity, occurrence))
+            pending.extend((False, part, index if split_root else None)
+                           for index, part in reversed(tuple(enumerate(procedure.parts))))
         else:
             handler = backends.get(procedure.backend)
             if not callable(handler):
                 raise ValueError(f"procedure backend unavailable: {procedure.backend}")
             if iscoroutinefunction(handler) or iscoroutinefunction(getattr(handler, "__call__", None)):
                 raise ValueError(f"procedure backend needs a synchronous adapter: {procedure.backend}")
-            events.append(("leaf", procedure))
+            events.append(("leaf", procedure, occurrence))
     return events
 
 
@@ -138,6 +145,7 @@ def execute_procedure(
     closed_types: bool = False,
     state_sources: Mapping[str, frozenset[str]] | None = None,
     context_sources: Mapping[str, frozenset[str]] | None = None,
+    step_postconditions: Sequence[tuple[Precondition, ...]] = (),
 ) -> ProcedureExecution:
     """Run a registered composition with caller-supplied backend capabilities.
 
@@ -150,9 +158,12 @@ External effects cannot be rolled back by discarding the local state.
     if type(closed_types) is not bool:
         raise ValueError("closed type mode must be boolean")
     handlers = dict(backends)
-    events = _events(registry, procedure_id, handlers)
+    events = _events(registry, procedure_id, handlers, checks=len(step_postconditions))
     if closed_types:
-        for _, procedure in events:
+        for items in step_postconditions:
+            for item in items:
+                validate_structural_declaration(item.kind, item.equals)
+        for _, procedure, _ in events:
             procedure.signature.validate_structural_types()
     current = deepcopy(dict(state))
     state_roots = {key: frozenset(value) for key, value in (state_sources or {}).items()}
@@ -161,6 +172,7 @@ External effects cannot be rolled back by discarding the local state.
         key: deepcopy(value) if key in request_roots else value for key, value in (context or {}).items()
     })
     guard_roots: list[frozenset[str]] = []
+    value_roots: set[str] = set()
     records: list[ProcedureStepResult] = []
     tools: dict[str, Callable[..., Any]] = {}
     instructions: list[Step] = []
@@ -185,6 +197,7 @@ External effects cannot be rolled back by discarding the local state.
             with observe_evidence(propagate=False) as ancestry:
                 for guard in guard_roots:
                     note_evidence(guard)
+                note_evidence(frozenset(value_roots))
                 if not procedure.signature.matches(observed_state):
                     raise PlanFailed(f"{procedure.procedure_id}: preconditions do not match")
                 result = handlers[procedure.backend](procedure, observed_state, observed_context)
@@ -230,7 +243,18 @@ External effects cannot be rolled back by discarding the local state.
             guard_roots.append(ancestry.snapshot())
         return matches
 
-    for event, procedure in events:
+    def validates(state: Mapping[str, Any], procedure: Procedure, items: tuple[Precondition, ...]) -> bool:
+        observed = ObservedProcedureInputs(
+            state, namespace="procedure:state:", owner=procedure.procedure_id, source_roots=state_roots,
+        )
+        with observe_evidence(propagate=False) as ancestry:
+            for requirement in items:
+                if not requirement.satisfied_by(observed):
+                    raise PlanFailed(f"{procedure.procedure_id}: measured output {requirement.key!r} conflicts with the plan")
+        value_roots.update(ancestry.snapshot())
+        return True
+
+    for event, procedure, occurrence in events:
         if event == "leaf":
             identity = procedure.procedure_id
             tools[identity] = lambda state, p=procedure: invoke(p, state)
@@ -247,10 +271,12 @@ External effects cannot be rolled back by discarding the local state.
                 return True
 
             instructions.append(Step(Op.ASSERT, over="state", fn=effects_hold))
+        if occurrence is not None and (checks := step_postconditions[occurrence]):
+            instructions.append(Step(Op.ASSERT, over="state", fn=lambda state, p=procedure, items=checks: validates(state, p, items)))
     instructions.append(Step(Op.RETURN, over="state"))
     plan = Plan(
         name=procedure_id, steps=tuple(instructions),
-        max_calls=sum(event == "leaf" for event, _ in events),
+        max_calls=sum(event == "leaf" for event, _, _ in events),
     )
     execution = Executor().run(
         plan, tools=tools, permitted=frozenset(tools), bindings={"state": current},

@@ -447,3 +447,59 @@ def test_a_computed_forecast_discards_the_stale_value_without_claiming_absence()
     assert partial.unobserved == {"setting"} and not partial.contradicted
     with pytest.raises(ValueError, match="absent effect"):
         Effect("setting", "boolean", False, absent=True)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_failed_goal_observation_stops_unrelated_later_effects(nested):
+    from core.runtime.evidence_ancestry import note_evidence
+
+    registry = ProcedureRegistry()
+    sensor = _register(registry, "measure", writes=(Effect("reading", "integer"), Effect("ready", "boolean", True)))
+    stage = (compose(registry, (sensor,), name="use the measuring procedure") if nested else sensor)
+    apply = _register(
+        registry, "apply", reads=(Precondition("ready", "boolean", True),),
+        writes=(Effect("completed", "integer", 1),), backend=Backend.RLC,
+    )
+    plan = _plan(registry, {}, (Precondition("reading", "integer", 42), Precondition("completed", "integer", 1)),
+                 eligible=(stage.procedure_id, apply.procedure_id))
+    assert plan.procedure_ids == (stage.procedure_id, apply.procedure_id)
+    for reading in (41, 42):
+        effects = []
+
+        def measure(p, s, c):
+            note_evidence(frozenset({"independent sensor"}))
+            return BackendResult({"reading": reading, "ready": True})
+
+        def apply_effect(p, s, c):
+            effects.append(True)
+            return BackendResult({"completed": 1})
+
+        result = execute_procedure_plan(
+            registry, plan, {}, backends={Backend.TOOL: measure, Backend.RLC: apply_effect}, closed_types=True,
+        )
+        assert result.execution.resulting_state["reading"] == reading
+        assert result.completed is (reading == 42)
+        if reading == 41:
+            assert not effects and "completed" not in result.execution.resulting_state
+            assert "measured output 'reading'" in result.execution.execution.failed
+        else:
+            assert effects == [True]
+            assert "independent sensor" in result.execution.steps[-1].evidence_roots
+
+
+def test_repeated_procedure_checks_its_own_observed_value():
+    registry = ProcedureRegistry()
+    read = _register(registry, "read position", writes=(Effect("position", "integer"),))
+    move = _register(
+        registry, "move", reads=(Precondition("position", "integer", 1),),
+        writes=(Effect("moved", "boolean", True),), backend=Backend.RLC,
+    )
+    plan = _plan(registry, {}, (Precondition("position", "integer", 2), Precondition("moved", "boolean", True)))
+    assert plan.procedure_ids == (read.procedure_id, move.procedure_id, read.procedure_id)
+    assert tuple(item.equals for _, item in plan.value_obligations) == (1, 2)
+
+    result = execute_procedure_plan(registry, plan, {}, backends={
+        Backend.TOOL: lambda p, state, c: BackendResult({"position": 2 if state.get("moved") else 1}),
+        Backend.RLC: lambda p, s, c: BackendResult({"moved": True}),
+    })
+    assert result.completed
