@@ -231,6 +231,46 @@ def test_it_is_fitted_once_for_a_model_and_kept(tmp_path):
     assert got is not None and got.effect == "program" and got.acts
 
 
+def test_duplicate_and_conflicting_transcripts_cannot_cross_calibration_folds(tmp_path):
+    declared = [(kind, f"{kind} {i}") for kind in ("talk", "program") for i in range(3)]
+    declared += [declared[0], ("talk", "ambiguous"), ("program", "ambiguous")]
+    encoded = []
+
+    class Client:
+        model_path = str(tmp_path / "model")
+
+        async def states_at_turn(self, transcripts, *, in_a_turn):
+            encoded.extend(transcripts)
+            return [
+                np.full((2, 4), 1.0 if text.startswith("program") else -1.0, dtype=np.float32)
+                for text in transcripts
+            ]
+
+    reader = FittedOnHerModel("cohort", lambda: declared, kind_of_nothing="talk", root=tmp_path)
+    assert asyncio.run(reader.learn(Client()))
+    assert len(encoded) == len(set(encoded)) == 6 and "ambiguous" not in encoded
+    assert reader._held.fitted.over == 6
+    status = reader.status()
+    assert (status["of"], status["declared_examples"], status["conflicting_transcripts"]) == (6, 9, 1)
+
+    declared.append(("talk", "talk 3"))
+    assert asyncio.run(reader.learn(Client()))
+    assert encoded[-1] == "talk 3" and len(encoded) == 7
+    assert reader._held.fitted.over == 7
+
+
+def test_example_cache_rejects_truncated_and_nonfinite_states(tmp_path):
+    reader = FittedOnHerModel("cohort", lambda: [], kind_of_nothing="talk", root=tmp_path)
+    path = reader._where("model")
+    keys = np.asarray([reader._key("one"), reader._key("two")])
+    np.savez(path, keys=keys, states=np.ones((1, 2, 4), dtype=np.float16))
+    assert reader._load("model") == {}
+    rows = np.ones((2, 2, 4), dtype=np.float16)
+    rows[1, 0, 0] = np.nan
+    np.savez(path, keys=keys, states=rows)
+    assert list(reader._load("model")) == [keys[0]]
+
+
 def test_a_batch_waits_for_room_and_for_whoever_is_talking(monkeypatch):
     slept: list[float] = []
 

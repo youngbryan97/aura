@@ -12,10 +12,12 @@ import hashlib
 import io
 import logging
 import math
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile
 
 import numpy as np
 
@@ -138,6 +140,17 @@ class _Held:
     states: dict[str, np.ndarray] = field(default_factory=dict)
     model: str = ""
     learning: bool = False
+    cohort: tuple[tuple[str, str], ...] = ()
+
+
+def _unambiguous_examples(
+    declared: Sequence[tuple[str, str]],
+) -> tuple[tuple[tuple[str, str], ...], int]:
+    labels: dict[str, set[str]] = defaultdict(set)
+    for kind, text in declared:
+        labels[text].add(kind)
+    unambiguous = tuple((next(iter(kinds)), text) for text, kinds in labels.items() if len(kinds) == 1)
+    return unambiguous, len(labels) - len(unambiguous)
 
 
 class FittedOnHerModel:
@@ -171,8 +184,15 @@ class FittedOnHerModel:
         try:
             with np.load(path, allow_pickle=False) as kept:
                 keys, states = kept["keys"], kept["states"]
-                return {str(key): states[i] for i, key in enumerate(keys)}
-        except (OSError, ValueError, KeyError) as exc:
+                if (
+                    keys.ndim != 1 or states.ndim != 3 or len(keys) != len(states)
+                    or keys.dtype.kind != "U" or states.dtype.kind != "f"
+                    or not all(states.shape[1:]) or len(set(keys.tolist())) != len(keys)
+                ):
+                    raise ValueError("saved example states do not match their transcript keys")
+                finite = np.isfinite(states).all(axis=(1, 2))
+                return {str(key): state for key, state, valid in zip(keys, states, finite, strict=True) if valid}
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile) as exc:
             record_degradation(self.name, exc, severity="info", action="the states kept for the examples are read again")
             return {}
 
@@ -200,11 +220,13 @@ class FittedOnHerModel:
             return self._held.fitted is not None and self._held.model == self.model_of(client)
 
     def status(self) -> dict[str, Any]:
+        declared = self.examples()
+        examples, conflicts = _unambiguous_examples(declared)
         with self._lock:
             held = self._held
             fitted = held.fitted
             return {"ready": fitted is not None, "learning": held.learning, "examples": len(held.states),
-                    "of": len(self.examples()),
+                    "of": len(examples), "declared_examples": len(declared), "conflicting_transcripts": conflicts,
                     **({"told": round(fitted.told, 3), "told_asking": round(fitted.told_asking, 3),
                         "temperature": round(fitted.temperature, 3)} if fitted else {})}
 
@@ -216,34 +238,45 @@ class FittedOnHerModel:
         ask = getattr(client, "states_at_turn", None)
         if not model or not callable(ask):
             return False
+        declared = self.examples()
+        given, conflicts = _unambiguous_examples(declared)
+        if len({kind for kind, _text in given}) < 2:
+            logger.warning("%s has fewer than two unambiguous example classes", self.name)
+            return False
+        cohort = tuple((kind, self._key(text)) for kind, text in given)
         with self._lock:
-            if self._held.learning or (self._held.fitted is not None and self._held.model == model):
-                return self._held.fitted is not None
+            already_fitted = self._held.fitted is not None and self._held.model == model and self._held.cohort == cohort
+            if self._held.learning or already_fitted:
+                return already_fitted
             self._held.learning = True
         try:
             states = await asyncio.to_thread(self._load, model)
-            given = self.examples()
-            wanted = [(self._key(text), text) for _kind, text in given]
-            missing = [(key, text) for key, text in dict(wanted).items() if key not in states]
-            logger.info("%s: %d examples held, %d to read.", self.name, len(wanted) - len(missing), len(missing))
+            wanted = {self._key(text): text for _, text in given}
+            missing = [(key, text) for key, text in wanted.items() if key not in states]
+            logger.info(
+                "%s: %d of %d distinct usable transcripts already encoded, %d need encoding before fitting. "
+                "%d declared examples, %d transcripts excluded for conflicting labels.",
+                self.name, len(wanted) - len(missing), len(wanted), len(missing), len(declared), conflicts,
+            )
             for at in range(0, len(missing), A_BATCH):
                 batch = missing[at:at + A_BATCH]
                 got = await self._read_when_it_can([text for _key, text in batch], ask, waiting)
                 if not got:
                     break
                 states.update({key: state for (key, _text), state in zip(batch, got, strict=True)})
-            if any(key not in states for key, _text in wanted):
+            if any(key not in states for key in wanted):
                 if states:
                     await self._save(model, states)
                 logger.info("%s: %d of %d examples are read; the rest wait for a quieter time.", self.name,
-                            sum(1 for key, _ in wanted if key in states), len(wanted))
+                            sum(1 for key in wanted if key in states), len(wanted))
                 return False
             if missing:
-                await self._save(model, {key: states[key] for key, _text in wanted})
-            fitted = await asyncio.to_thread(fit, np.stack([states[key] for key, _text in wanted]),
+                await self._save(model, {key: states[key] for key in wanted})
+            fitted = await asyncio.to_thread(fit, np.stack([states[key] for key in wanted]),
                                              [kind for kind, _text in given], kind_of_nothing=self._nothing)
             with self._lock:
-                self._held.fitted, self._held.states, self._held.model = fitted, {k: states[k] for k, _ in wanted}, model
+                self._held.fitted, self._held.states, self._held.model = fitted, {k: states[k] for k in wanted}, model
+                self._held.cohort = cohort
             logger.info("%s is read on %s: the kind told on %.1f%% of %d examples kept out, and whether it is any of "
                         "them on %.1f%%; its probabilities are tempered by %.2f.", self.name, Path(model).name,
                         100 * fitted.told, fitted.over, 100 * fitted.told_asking, fitted.temperature)
