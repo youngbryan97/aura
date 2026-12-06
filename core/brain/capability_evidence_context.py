@@ -20,6 +20,7 @@ from core.brain.llm.latent_cortex.cognitive_context import (
     normalize_cognitive_context,
 )
 from core.brain.prompts.sanitizer import ContextGuard
+from core.runtime.capability_turn import skill_result_is_current
 from core.skills.catalog_policy import resolve_skill_policy
 
 CAPABILITY_EVIDENCE_SCHEMA = "aura.rlc.capability_evidence.v1"
@@ -69,18 +70,6 @@ def _canonical_sha256(value: Any) -> str:
 def _bounded(value: Any, limit: int) -> str:
     text = " ".join(str(value or "").split()).strip()
     return text[:limit].rstrip()
-
-
-def _freshness_basis(modifiers: dict[str, Any], objective: str) -> str:
-    expected = _objective_sha256(objective)
-    observed = str(modifiers.get("last_skill_objective_hash") or "").strip()
-    if expected and observed == expected:
-        return "objective_sha256"
-    turn_marker = str(modifiers.get("evidence_turn_marker") or "").strip()
-    observed_marker = str(modifiers.get("last_skill_turn_marker") or "").strip()
-    if turn_marker and observed_marker == turn_marker:
-        return "turn_marker"
-    return ""
 
 
 def _candidate_rows(skill: str, payload: dict[str, Any]) -> list[tuple[str, str]]:
@@ -207,10 +196,10 @@ def build_current_turn_capability_evidence(
     if not isinstance(payload, dict) or not payload:
         return CapabilityEvidenceBundle((), {**base, "reason": "skill_payload_missing"})
 
-    freshness = _freshness_basis(values, objective)
-    if not freshness:
+    if not skill_result_is_current(values):
         return CapabilityEvidenceBundle((), {**base, "reason": "stale_skill_result"})
-    base["freshness_basis"] = freshness
+    base["freshness_basis"] = "turn_marker"
+    base["turn_marker_sha256"] = _sha256_text(values["evidence_turn_marker"])
 
     policy = resolve_skill_policy(skill)
     scope = policy.effect_scope if policy is not None else ""
@@ -270,7 +259,8 @@ def build_current_turn_capability_evidence(
         "schema": CAPABILITY_EVIDENCE_SCHEMA,
         "skill": skill,
         "objective_sha256": base["objective_sha256"],
-        "freshness_basis": freshness,
+        "freshness_basis": base["freshness_basis"],
+        "turn_marker_sha256": base["turn_marker_sha256"],
         "effect_scope": scope,
         "payload_sha256": _canonical_sha256(payload),
         "guard_receipts": [guarded for guarded in guard_receipts],

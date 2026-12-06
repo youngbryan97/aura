@@ -49,6 +49,7 @@ def _bind_fetched_content_to_the_contract(
                         "type": "skill_result",
                         "skill": "sovereign_browser",
                         "ok": True,
+                        "turn_marker": new_state.response_modifiers.get("evidence_turn_marker"),
                     },
                 }
             )

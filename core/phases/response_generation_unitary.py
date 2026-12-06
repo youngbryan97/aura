@@ -47,6 +47,7 @@ from core.phases.response_contract import (
     extract_search_query_focus,
 )
 from core.runtime import background_policy, response_policy
+from core.runtime.capability_turn import skill_result_is_current
 from core.runtime.errors import record_degradation
 from core.runtime.flags import (
     FlagKind as _FlagKind,
@@ -2447,8 +2448,10 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         last_skill = str(modifiers.get("last_skill_run", "") or "").strip()
         if skill_name and last_skill and last_skill != skill_name:
             return {}
-        if modifiers.get("last_skill_ok") and isinstance(
-            modifiers.get("last_skill_result_payload"), dict
+        if (
+            modifiers.get("last_skill_ok") is True
+            and skill_result_is_current(modifiers)
+            and isinstance(modifiers.get("last_skill_result_payload"), dict)
         ):
             payload = dict(modifiers["last_skill_result_payload"])
             if not skill_name or last_skill == skill_name:
@@ -2567,7 +2570,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
 
         modifiers = dict(getattr(state, "response_modifiers", {}) or {})
         skill_name = str(modifiers.get("last_skill_run", "") or "").strip()
-        if not skill_name or not modifiers.get("last_skill_ok"):
+        if not skill_name or modifiers.get("last_skill_ok") is not True or not skill_result_is_current(modifiers):
             return ""
         if skill_name not in {
             "clock",
@@ -2599,7 +2602,11 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             metadata = msg.get("metadata") or {}
             if str(metadata.get("type", "")).lower() != "skill_result":
                 continue
-            if str(metadata.get("skill", "")).strip() != skill_name or not metadata.get("ok"):
+            if (
+                str(metadata.get("skill", "")).strip() != skill_name
+                or metadata.get("ok") is not True
+                or metadata.get("turn_marker") != modifiers["evidence_turn_marker"]
+            ):
                 continue
             content = cls._normalize_text(msg.get("content", ""), 600)
             stripped = re.sub(
@@ -2623,7 +2630,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         modifiers = dict(getattr(state, "response_modifiers", {}) or {})
         if str(modifiers.get("last_skill_run", "") or "").strip() != skill_name:
             return {}
-        if modifiers.get("last_skill_ok") is not True:
+        if modifiers.get("last_skill_ok") is not True or not skill_result_is_current(modifiers):
             return {}
         payload = modifiers.get("last_skill_result_payload")
         if not isinstance(payload, dict):
@@ -3716,8 +3723,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             not strict_proof_answer_request
             and modifiers.get("last_skill_ok") is False
             and modifiers.get("last_skill_objective_hash") == self._objective_fingerprint(objective)
-            and modifiers.get("evidence_turn_marker")
-            and modifiers.get("last_skill_turn_marker") == modifiers["evidence_turn_marker"]
+            and skill_result_is_current(modifiers)
             and isinstance(dispatch, dict)
             and dispatch.get("status") == "not_dispatched"
         ):
@@ -3985,7 +3991,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 new_state.response_modifiers.pop("precomputed_grounded_reply", ""),
                 600,
             )
-            if precomputed_reply:
+            if precomputed_reply and skill_result_is_current(new_state.response_modifiers):
                 logger.info("UnitaryResponse: answered directly from precomputed tool reply.")
                 return self._commit_response(new_state, precomputed_reply)
 

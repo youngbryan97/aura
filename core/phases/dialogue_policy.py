@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field, replace
 from core.conversation.ontology_grounding import detect_unsupported_embodiment_claim
 from core.conversation.request_coverage import unanswered_question_parts
 from core.conversation.response_reliability import contains_prompt_artifact
+from core.runtime.capability_turn import skill_result_is_current
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 logger = logging.getLogger(__name__)
@@ -548,14 +549,10 @@ def validate_dialogue_response(
         # for grounding follow-ups, but it must never authorize action
         # claims — observed live: an earlier turn's skill success let
         # the model claim a folder creation that had actually failed.
-        # Same-turn identity: skills echo the contract's turn marker.
         evidence = False
         modifiers = getattr(state, "response_modifiers", None) if state is not None else None
-        if isinstance(modifiers, dict) and modifiers.get("last_skill_ok"):
-            turn_marker = modifiers.get("evidence_turn_marker")
-            evidence = bool(
-                turn_marker and modifiers.get("last_skill_turn_marker") == turn_marker
-            )
+        if isinstance(modifiers, dict) and modifiers.get("last_skill_ok") is True:
+            evidence = skill_result_is_current(modifiers)
         elif state is None:
             # Legacy callers without state: fall back to contract-time
             # evidence rather than flagging blind.

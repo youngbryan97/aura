@@ -11,7 +11,8 @@ from core.brain.capability_evidence_context import (
 from core.brain.llm.latent_cortex.cognitive_context import (
     normalize_cognitive_context,
 )
-from core.phases.response_contract import build_response_contract
+from core.phases.response_contract import build_response_contract, has_tool_evidence
+from core.runtime.capability_turn import begin_capability_turn
 from core.runtime.proof_policy import clear_transient_response_modifiers
 from core.state.aura_state import AuraState
 
@@ -26,6 +27,8 @@ def _fresh_modifiers(skill: str, objective: str, payload: dict) -> dict:
         "last_skill_run": skill,
         "last_skill_ok": True,
         "last_skill_objective_hash": _objective_hash(objective),
+        "evidence_turn_marker": "current-turn",
+        "last_skill_turn_marker": "current-turn",
         "last_skill_result_payload": payload,
     }
 
@@ -54,7 +57,7 @@ def test_current_web_result_becomes_typed_non_authoritative_evidence():
 
     assert bundle.receipt["schema"] == CAPABILITY_EVIDENCE_SCHEMA
     assert bundle.receipt["admitted"] is True
-    assert bundle.receipt["freshness_basis"] == "objective_sha256"
+    assert bundle.receipt["freshness_basis"] == "turn_marker"
     assert len(bundle.items) == 1
     item = bundle.items[0]
     assert item["context_role"] == "evidence_observation"
@@ -216,23 +219,44 @@ def test_current_capability_observation_displaces_lowest_priority_context_with_r
     assert any(item["source"] == "capability.run_code" for item in merged or [])
 
 
-def test_contract_rebuild_rebinds_current_objective_skill_to_new_turn_marker():
+def test_rebuilding_the_contract_preserves_the_executors_turn():
     objective = "Compare recent measurements of octopus problem solving."
     state = AuraState.default()
-    state.response_modifiers.update(
-        {
-            "last_skill_run": "web_search",
-            "last_skill_ok": True,
-            "last_skill_objective_hash": _objective_hash(objective),
-            "last_skill_turn_marker": "pre-contract-marker",
-        }
-    )
+    modifiers = state.response_modifiers
+    begin_capability_turn(modifiers)
+    marker = modifiers["evidence_turn_marker"]
+    receipt = _fresh_modifiers("web_search", objective, {"summary": "Current result"})
+    receipt.pop("evidence_turn_marker")
+    modifiers.update({**receipt, "last_skill_turn_marker": marker})
+
+    build_response_contract(state, objective, is_user_facing=True)
+    build_response_contract(state, objective, is_user_facing=True)
+
+    assert modifiers["evidence_turn_marker"] == modifiers["last_skill_turn_marker"] == marker
+    assert has_tool_evidence(state)
+
+
+def test_repeated_objective_does_not_authorize_an_earlier_turns_result():
+    objective = "Compare recent measurements of octopus problem solving."
+    state = AuraState.default()
+    modifiers = state.response_modifiers
+    begin_capability_turn(modifiers)
+    old_marker = modifiers["evidence_turn_marker"]
+    begin_capability_turn(modifiers)
+    marker = modifiers["evidence_turn_marker"]
+    receipt = _fresh_modifiers("web_search", objective, {"summary": "Old result"})
+    receipt.pop("evidence_turn_marker")
+    modifiers.update({**receipt, "last_skill_turn_marker": old_marker})
+    state.cognition.working_memory.append({"role": "system", "content": "[SKILL RESULT:web_search] ok",
+                                           "metadata": {"type": "skill_result", "ok": True,
+                                                        "turn_marker": old_marker}})
 
     build_response_contract(state, objective, is_user_facing=True)
 
-    marker = state.response_modifiers["evidence_turn_marker"]
-    assert marker != "pre-contract-marker"
-    assert state.response_modifiers["last_skill_turn_marker"] == marker
+    assert modifiers["evidence_turn_marker"] == marker != old_marker
+    assert modifiers["last_skill_turn_marker"] == old_marker
+    assert not has_tool_evidence(state)
+    assert build_current_turn_capability_evidence(modifiers, objective).receipt["reason"] == "stale_skill_result"
 
 
 def test_turn_scrub_removes_evidence_markers_with_the_skill_payload():

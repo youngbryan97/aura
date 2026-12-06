@@ -28,6 +28,7 @@ from core.runtime import (  # noqa: F401  (read at call time by the lifted modul
     background_policy,
     response_policy,
 )
+from core.runtime.capability_turn import begin_capability_turn
 from core.runtime.errors import (
     record_degradation,  # noqa: F401  (read at call time by the lifted module)
 )
@@ -2466,6 +2467,7 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
         # 2. Derive base state for this cognitive cycle (Zenith-HF12 Fix)
         # This ensures every cycle starts with a unique version to prevent Atomic Guard rejections.
         state = state.derive(f"cognitive_intent: {origin}", origin=origin)
+        begin_capability_turn(state.response_modifiers)
 
         # 3. Hardening: Set Current Objective & Origin
         # This prevents the race condition where ResponseGeneration would pick up

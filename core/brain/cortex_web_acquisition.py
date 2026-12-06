@@ -13,6 +13,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any
+from uuid import uuid4
 
 from core.brain.capability_evidence_context import (
     CapabilityEvidenceBundle,
@@ -162,13 +163,13 @@ async def acquire_live_web_evidence(
         receipt["status"] = str(result.get("status") or "tool_failed")[:96]
         return CortexWebAcquisition(cognitive_context, _finish_receipt(receipt))
 
+    marker = uuid4().hex
     bundle: CapabilityEvidenceBundle = build_current_turn_capability_evidence(
         {
             "last_skill_run": "web_search",
             "last_skill_ok": True,
-            "last_skill_objective_hash": hashlib.sha256(
-                " ".join(objective.split()).encode("utf-8")
-            ).hexdigest(),
+            "evidence_turn_marker": marker,
+            "last_skill_turn_marker": marker,
             "last_skill_result_payload": result,
         },
         objective,

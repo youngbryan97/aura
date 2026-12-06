@@ -733,13 +733,14 @@ def test_prior_turn_evidence_does_not_authorize_action_claims():
     false 'done' while this turn's tool had actually FAILED."""
     from core.phases.dialogue_policy import validate_dialogue_response
     from core.phases.response_contract import build_response_contract
+    from core.runtime.capability_turn import begin_capability_turn
     from core.state.aura_state import AuraState
 
     state = AuraState.default()
     # Previous turn: a skill succeeded.
     state.response_modifiers["last_skill_ok"] = True
     state.response_modifiers["last_skill_turn_marker"] = "previous-turn"
-    # New turn begins: contract stamps a fresh marker.
+    begin_capability_turn(state.response_modifiers)
     contract = build_response_contract(state, "Create a folder for me", is_user_facing=True)
     assert state.response_modifiers["evidence_turn_marker"] != "previous-turn"
 
@@ -754,9 +755,11 @@ def test_prior_turn_evidence_does_not_authorize_action_claims():
 def test_same_turn_skill_success_authorizes_action_claims():
     from core.phases.dialogue_policy import validate_dialogue_response
     from core.phases.response_contract import build_response_contract
+    from core.runtime.capability_turn import begin_capability_turn
     from core.state.aura_state import AuraState
 
     state = AuraState.default()
+    begin_capability_turn(state.response_modifiers)
     contract = build_response_contract(state, "Create a folder for me", is_user_facing=True)
     # This turn: skill ran and echoed the live marker.
     state.response_modifiers["last_skill_ok"] = True

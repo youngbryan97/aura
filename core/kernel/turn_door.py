@@ -27,6 +27,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from core.runtime.capability_turn import begin_capability_turn
+
 __all__ = [
     "USER_ORIGINS",
     "admit_message",
@@ -229,12 +231,8 @@ def clear_last_turn(state: Any, objective: str, turn_origin: str) -> None:
             severity="error",
         )
         for _stale_key in (
-            "last_skill_run",
-            "last_skill_ok",
-            "last_skill_result_payload",
             "matched_skills",
             "intent_type",
-            "precomputed_grounded_reply",
             "last_task_outcome",
             "last_task_id",
             "auto_browse_urls",
@@ -243,6 +241,7 @@ def clear_last_turn(state: Any, objective: str, turn_origin: str) -> None:
             "response_contract",
         ):
             state.response_modifiers.pop(_stale_key, None)
+    begin_capability_turn(state.response_modifiers)
 
 
 def objective_to_bind(objective: str, turn_origin: str) -> str:

@@ -292,7 +292,7 @@ def test_response_contract_requires_search_for_grounded_followup_with_recent_bro
     )
 
     assert contract.requires_search is True
-    assert contract.tool_evidence_available is True
+    assert contract.tool_evidence_available is False
     assert "grounded_followup" in contract.reason
 
 
@@ -654,12 +654,16 @@ def test_turn_analysis_keeps_short_sanity_prompts_out_of_task_lane():
 
 
 def test_response_contract_detects_recent_tool_evidence():
+    from core.runtime.capability_turn import begin_capability_turn
+
     state = AuraState.default()
+    begin_capability_turn(state.response_modifiers)
     state.cognition.working_memory.append(
         {
             "role": "system",
             "content": "[SKILL RESULT: web_search] grounded result",
-            "metadata": {"type": "skill_result", "skill": "web_search", "ok": True},
+            "metadata": {"type": "skill_result", "skill": "web_search", "ok": True,
+                         "turn_marker": state.response_modifiers["evidence_turn_marker"]},
         }
     )
 
@@ -667,7 +671,11 @@ def test_response_contract_detects_recent_tool_evidence():
 
 
 def test_response_contract_detects_modifier_tool_evidence():
+    from core.runtime.capability_turn import begin_capability_turn
+
     state = AuraState.default()
+    begin_capability_turn(state.response_modifiers)
+    state.response_modifiers["last_skill_turn_marker"] = state.response_modifiers["evidence_turn_marker"]
     state.response_modifiers["last_skill_run"] = "web_search"
     state.response_modifiers["last_skill_ok"] = True
     state.response_modifiers["last_skill_result_payload"] = {

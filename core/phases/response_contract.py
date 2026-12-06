@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
+from core.runtime.capability_turn import skill_result_is_current
 from core.runtime.desktop_objective_intent import looks_like_desktop_objective
 from core.runtime.self_state_intent import asks_about_own_runtime
 from core.runtime.structured_input import (
@@ -861,20 +861,23 @@ def looks_like_capability_inventory_request(text: str) -> bool:
 
 def has_tool_evidence(state: AuraState) -> bool:
     modifiers = getattr(state, "response_modifiers", {}) or {}
-    if modifiers.get("last_skill_ok") and isinstance(modifiers.get("last_skill_result_payload"), dict):
+    if (
+        modifiers.get("last_skill_ok") is True
+        and skill_result_is_current(modifiers)
+        and isinstance(modifiers.get("last_skill_result_payload"), dict)
+    ):
         return True
     if isinstance(modifiers.get("last_task_result_payload"), dict):
         return True
 
-    working_memory = getattr(state.cognition, "working_memory", []) or []
-    for msg in reversed(working_memory[-8:]):
-        if not isinstance(msg, dict):
+    marker = modifiers.get("evidence_turn_marker")
+    if not marker:
+        return False
+    for msg in reversed(state.cognition.working_memory[-8:]):
+        if not isinstance(msg, dict) or msg.get("role") != "system":
             continue
-        meta = msg.get("metadata", {}) or {}
-        if meta.get("type") == "skill_result" and meta.get("ok") is True:
-            return True
-        content = str(msg.get("content", "") or "")
-        if re.search(r"\[SKILL RESULT:[^\]]*\]\s*ok\b", content):
+        meta = msg.get("metadata") or {}
+        if meta.get("type") == "skill_result" and meta.get("ok") is True and meta.get("turn_marker") == marker:
             return True
     return False
 
@@ -1366,42 +1369,6 @@ def _the_persons_words(objective: Any) -> str:
     return strip_injected_blocks(objective).strip()
 
 
-def _mark_the_evidence_of_this_turn(
-    *,
-    modifiers: Any,
-    text: Any,
-) -> None:
-    """Extracted from ``build_response_contract``.
-
-    Moved out of ``build_response_contract`` by tools/extract_seam.py, which
-    checks the body against the original token for token before
-    writing. It reads 2 name(s) from the turn and hands back
-    0.
-    """
-    if isinstance(modifiers, dict):
-        import uuid as _uuid
-
-        modifiers["evidence_turn_marker"] = _uuid.uuid4().hex
-        normalized_objective = " ".join(str(text or "").split()).strip()
-        objective_sha256 = (
-            hashlib.sha256(normalized_objective.encode("utf-8")).hexdigest()
-            if normalized_objective
-            else ""
-        )
-        # Tool phases run before response generation. Rebuilding the response
-        # contract used to rotate this marker after the tool had echoed it,
-        # invalidating valid evidence during the same turn. Per-turn modifier
-        # scrubbing prevents an earlier turn's objective-bound skill receipt
-        # from reaching this point.
-        if (
-            modifiers.get("last_skill_ok") is True
-            and objective_sha256
-            and str(modifiers.get("last_skill_objective_hash") or "").strip()
-            == objective_sha256
-        ):
-            modifiers["last_skill_turn_marker"] = modifiers["evidence_turn_marker"]
-
-
 def build_response_contract(
     state: AuraState,
     objective: str,
@@ -1667,18 +1634,6 @@ def build_response_contract(
     )
     requires_exact_dates = bool(requires_exact_dates and not requires_aura_stance)
     requires_aura_question = bool(is_user_facing and _matches_any(lower, _AURA_QUESTION_INVITATION_PATTERNS))
-
-    # Turn identity for evidence scoping. Cross-turn tool evidence is
-    # legitimate for GROUNDING (answering follow-ups about a previous
-    # fetch) but must never authorize THIS turn's action claims —
-    # observed live: an earlier turn's skill success let the model claim
-    # a folder creation that had actually failed this turn. Skills that
-    # run this turn echo this marker; the dialogue validator compares.
-    modifiers = getattr(state, "response_modifiers", None)
-    _mark_the_evidence_of_this_turn(
-        modifiers=modifiers,
-        text=text,
-    )
 
     tool_evidence = has_tool_evidence(state)
     memory_evidence = has_memory_evidence(state)

@@ -1428,6 +1428,7 @@ class GodModeToolPhase(Phase):
                         "skill": skill_name,
                         "ok": ok,
                         "objective_hash": _objective_fingerprint(objective),
+                        "turn_marker": state.response_modifiers.get("evidence_turn_marker"),
                     },
                 }
             )
