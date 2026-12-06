@@ -123,6 +123,8 @@ AS_WRITTEN = "each list is taken out of by its own places"
 USED_S = 30.0
 #: The check of any program, as it is finished, that a person can use it on its page and nothing in it breaks.
 IN_USE = "it can be used as a person uses it, and nothing in it breaks"
+#: The check of an app or a site, as it is finished, of how it is laid out on its page.
+LOOKS = "nothing in it overlaps, is cut off or is hard to read"
 
 
 @dataclass
@@ -243,8 +245,10 @@ class _Maker:
         self._guessed_at: set[str] = set()
         #: The programs what the engine can work out of what they keep has been tried with, each with its tests.
         self._kit_worked_for: set[str] = set()
-        # What using it as a person does showed, and how much of it was used, by the code it was of.
-        self._in_use: dict[str, tuple[list[str], list[str]]] = {}
+        # What was seen of it on its own page (how it is laid out, and using it as a person does), by the code it was of. Kept
+        # out of its trials: a check that one trial has and the next has not is counted against the next (_how_wrong), and a
+        # page is used for many seconds, too long to use each change on its way.
+        self._in_page: dict[str, list[Result]] = {}
         self._known: set[str] = set()
         self._said_of_it = ""
         #: Of each check that fails: why she read it as the program's fault, and the mends tried for it that were not kept, with
@@ -1975,12 +1979,14 @@ class _Maker:
 
     async def finished(self) -> None:
         """What a person would see is not finished (one thing over another, words cut off or hard to read, a window that
-        scrolls sideways), measured in the page and mended once, where that leaves less of it and breaks nothing."""
+        scrolls sideways), measured in the page, and what using it as a person does shows, mended once, where that leaves less of
+        it and breaks nothing. A game is only used: what it draws is not laid out as a page is."""
         assert self.design is not None
-        if self.design.kind not in {"app", "site"} or not self.parts.code().strip():
+        if self.design.kind not in {"app", "site", "game"} or not self.parts.code().strip():
             return
         before = await self._unfinished(self.parts)
-        self.work.tried("How finished it looks", [{"name": found, "ok": False} for found in before] or [{"name": "nothing overlaps, is cut off or is hard to read", "ok": True}])
+        self.work.tried("How finished it looks", [{"name": found, "ok": False} for found in before] or [
+            {"name": r.name, "ok": r.ok, "why": r.why} for r in self._in_page[_sha(self.parts.code())]])
         if before:
             parts = await self._a_mend([Result(found, False, "seen in its window") for found in before], warm=0.2)
             if parts is not None:
@@ -1988,11 +1994,23 @@ class _Maker:
                 if len(after) < len(before) and self._wrong(trial) <= self._wrong(self.trial):
                     self.work.says(f"Kept: {len(before)} things looked unfinished and {len(after)} do now.")
                     self.parts, self.trial, before = parts, trial, after
-        in_use, used = self._in_use.get(_sha(self.parts.code()), ([], []))
-        looks = [found for found in before if found not in in_use]
-        self.trial.generic.append(Result("nothing in it overlaps, is cut off or is hard to read", not looks, "; ".join(looks)[:400]))
-        if used:
-            self.trial.generic.append(Result(IN_USE, not in_use, ("; ".join(in_use) or "used: " + "; ".join(used))[:400]))
+
+    async def on_its_page(self) -> list[Result]:
+        """What is seen of it as it stands on its own page, seen again where it changed after it was finished: what a build ends
+        with is what was used. LIVE 6 December 2026 a plant keeper was used on its page at 03:21 and mended after it, and what
+        it would have been kept as had not been used. Nothing, and why told, where its page cannot be opened to be used."""
+        assert self.design is not None
+        if self.design.kind not in {"app", "site", "game"} or not self.parts.code().strip():
+            return []
+        if _sha(self.parts.code()) not in self._in_page:
+            try:
+                await self._unfinished(self.parts)
+            except Exception as why:  # noqa: BLE001 - the browser it is used in, not the program, failed; what it is kept as stands
+                logger.warning("%s could not be used on its page: %s", self.design.name, why, exc_info=True)
+                self.work.trouble(f"It could not be used on its page as it ends ({type(why).__name__}: {str(why)[:160]}).")
+                return []
+            self.work.tried("How finished it looks, as it ends", [{"name": r.name, "ok": r.ok, "why": r.why} for r in self._in_page[_sha(self.parts.code())]])
+        return list(self._in_page[_sha(self.parts.code())])
 
     async def _screens(self, design: Design | None = None) -> list[Any]:
         """What it looks like, as her eyes see it; ``design`` is it with another look, where it is not the one it has."""
@@ -2184,10 +2202,14 @@ class _Maker:
             )
             # Her apps open in WebKit, and they are used there as well (core/rebuilding/a_mac_app_shell.swift).
             root = self.browser.root if self.preview_only else None
+            game = self.design.kind == "game"
             async with a_webkit((lambda webkit: ExperimentBrowser(webkit, root)) if root is not None else None) as webkit:
-                seen = await what_is_unfinished(path, browser=self.browser, open_document=open_document, used_for=USED_S, webkit=webkit)
-            self._in_use[_sha(parts.code())] = ([found for found in seen.found if found in seen.in_use], seen.used)
-            return [*seen.found, *(f"the page says: {error}" for error in seen.errors)][:12]
+                seen = await what_is_unfinished(path, browser=self.browser, open_document=open_document, used_for=USED_S, webkit=webkit, measured=not game)
+            found = [*seen.found, *(f"the page says: {error}" for error in seen.errors)][:12]
+            looks = [f for f in found if f not in seen.in_use]
+            self._in_page[_sha(parts.code())] = [*([] if game else [Result(LOOKS, not looks, "; ".join(looks)[:400])]),
+                                                *([Result(IN_USE, not seen.in_use, ("; ".join(seen.in_use) or "used: " + "; ".join(seen.used))[:400])] if seen.used else [])]
+            return found
         finally:
             await asyncio.to_thread(governed, "delete_file", path)
 
@@ -2591,11 +2613,11 @@ class _Maker:
         record = {"title": design.name, "accent": design.look.accent, "asked": self.asked, "design": design.model_dump(),
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
                             "cases": self.parts.cases}, "built": self.has, **({"her_view": self.last_view} if self.last_view else {}),
-                  "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self.trial.rules]],
+                  "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self._in_page.get(code, []), *self.trial.rules]],
                   # What mending it has found and tried, and where it stood, kept with it: going on with it begins from them.
                   "mending": {"diagnosed": self._diagnosed, "tried": {name: tries[-3:] for name, tries in self._tried_for.items()}, "stood": stood}}
         await asyncio.to_thread(governed, "write_text", self.folder / "program.json", json.dumps(record, indent=1, ensure_ascii=False))
-        tried = [*self.trial.generic, *self.trial.rules]
+        tried = [*self.trial.generic, *self._in_page.get(code, []), *self.trial.rules]
         self.work.kept(sum(1 for r in tried if r.ok), len(tried))
         if self.when_kept is not None:
             self.when_kept(path)
@@ -2816,9 +2838,10 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
         return None
     await _its_best_put_back(maker)
     await maker.painted()
+    on_its_page = await maker.on_its_page()
     path = await maker.kept()
-    checks = [*maker.trial.generic, *maker.trial.rules]
-    finished = bool(checks) and not maker.trial.failing()
+    checks = [*maker.trial.generic, *on_its_page, *maker.trial.rules]
+    finished = bool(checks) and not maker.trial.failing() and all(r.ok for r in on_its_page)
     if finished:
         # Said where it is so, and only then: what was asked is done, and the work stops here.
         work.says(f"Finished: all {len(checks)} of its checks hold.")

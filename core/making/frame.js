@@ -667,7 +667,7 @@ const Frame = (() => {
         P.draw(s, g); return calls; },
       get score() { return scoreOf(s); }, get over() { return ended(s) || false; }, get won() { const e = ended(s); return !!(e && e.won); }, get played() { return played.slice(); },
       expect, initial() { s = P.initial(); return s; }, update(e) { return t.send(e); } };
-    const told = { did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), stayed: (k) => !first || JSON.stringify(first[k]) === JSON.stringify(s[k]), pressed: () => pressed.slice(), ordered: () => ordered.slice(), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => Object.keys(s), looked: () => [...looked] };
+    const told = { rowsOfAnother: () => rowsOfAnother(first || s), did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), stayed: (k) => !first || JSON.stringify(first[k]) === JSON.stringify(s[k]), pressed: () => pressed.slice(), ordered: () => ordered.slice(), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => Object.keys(s), looked: () => [...looked] };
     return new Proxy(t, { get(o, k) { if (k === "__told") return told; if (k in o || typeof k === "symbol") return o[k];
       // A function of the program's own, asked of the test: given the state as it is, where it was not given one.
       if (typeof P[k] === "function") return (...args) => P[k](...(args.length && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args : [s, ...args]));
@@ -989,6 +989,27 @@ const Frame = (() => {
     return out;
   }
   // The names of the state a test reads or sets, from what is written of it: t.s.name, and name of what t.s was called.
+  // The rows a test put into its lists that are of another kind than the program's own: each has a field nothing the program
+  // runs names, its own functions or the kits it uses, and is without a field every row of that list it begins with or was
+  // designed with has. Where the program, or a kit it calls, reads the keys of anything, or it has no rows of its own in that
+  // list, nothing is said.
+  // LIVE 5 December 2026 a reading log's tests put in books with pages and finished, where its own had how_many_pages_it_has
+  // and finish_date, and every mend went to the program.
+  function rowsOfAnother(put) { if (!put || typeof put !== "object") return [];
+    const own = Object.values(P).filter((f) => typeof f === "function").map((f) => String(f.inner || f)).join("\n"), kits = Object.entries(P).filter(([k, v]) => v && typeof v === "object" && !Array.isArray(v) && new RegExp(`(?<![\\w$.])${k}\\s*\\.`).test(own));
+    const called = kits.flatMap(([k, v]) => Object.entries(v).filter(([m, f]) => typeof f === "function" && new RegExp(`(?<![\\w$.])${k}\\s*\\.\\s*${m}(?![\\w$])`).test(own)).map(([, f]) => String(f)));
+    const code = [own, ...kits.flatMap(([, v]) => Object.values(v).filter((f) => typeof f === "function").map(String))].join("\n");
+    if ([own, ...called].some((c) => /\bObject\.(?:keys|entries|values)\(|\bfor\s*\(\s*(?:const|let|var)\s+[\w$]+\s+in\b/.test(c))) return [];
+    const named = (f) => new RegExp(`(?<![\\w$])${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`).test(code), isRow = (r) => r && typeof r === "object" && !Array.isArray(r);
+    let begins = {}; const sd = seed; try { begins = (P.initial.inner || P.initial)(); } catch (e) { begins = {}; } finally { seed = sd; }
+    const out = [];
+    for (const [k, list] of Object.entries(put)) { if (!Array.isArray(list)) continue;
+      const own = [...((begins && begins[k]) || []), ...((P.designed && P.designed[k]) || [])].filter(isRow); if (!own.length) continue;
+      const mine = new Set(own.map((r) => JSON.stringify(r))), every = Object.keys(own[0]).filter((f) => own.every((r) => f in r)), unnamed = new Set(), without = new Set();
+      for (const r of list) { if (!isRow(r) || mine.has(JSON.stringify(r))) continue; const odd = Object.keys(r).filter((f) => !named(f)), lacks = every.filter((f) => !(f in r));
+        if (odd.length && lacks.length) { odd.forEach((f) => unnamed.add(f)); lacks.forEach((f) => without.add(f)); } }
+      if (unnamed.size) out.push([k, [...unnamed], [...without]]); }
+    return out; }
   function readIn(body) { const src = String(body), t = (/^\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*([\w$]+)/.exec(src) || [])[1] || "t", found = new Set(), of = (what) => { for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${what}\\??\\.([A-Za-z_$][\\w$]*)`, "g"))) found.add(m[1]); }; of(t.replace("$", "\\$") + "\\.s"); for (const m of src.matchAll(new RegExp(`(?:const|let|var)\\s+([\\w$]+)\\s*=\\s*${t.replace("$", "\\$")}\\.s\\s*[;,\\n]`, "g"))) of(m[1].replace("$", "\\$"));
     // And what it sets the state to, by name: t.s = { puddles: [...] } names the puddles as much as t.s.puddles does. LIVE 29 November 2026
     // a test that put a puddle beside a hedgehog held "with nothing else about", for the puddle was taken away as something else.
@@ -1046,7 +1067,8 @@ const Frame = (() => {
   function once(body, named) { { waiting = []; const t = cameTo = tester(named); try { try { body(t); } catch (e) { judged(); throw e; } judged(); } catch (thrown) { const e = asAnError(thrown), t_ = t.__told; e.got = t_.did();
       // What a test made for itself not being what it takes it for is the test's own.
       const own = /^([A-Za-z_$][\w$]*)\.[\w$]+ is not a function/.exec(String(e && e.message)); if (own && own[1] !== "t" && !(own[1] in P) && new RegExp(`\\b(?:const|let|var)\\s+${own[1].replace(/\$/g, "\\$")}\\b|\\b${own[1].replace(/\$/g, "\\$")}\\s*=>`).test(String(body))) e.theTest = true;
-      const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`;
+      const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; }
+      const other = t_.rowsOfAnother(); if (other.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test puts into ${other.map(([k, odd, lacks]) => `${k} rows with ${odd.join(", ")}, which nothing in the program names, and without ${lacks.join(", ")}, which each of its own has`).join("; and into ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`;
         // Where each thing it looked for is shown, by the headings it is under: what is cut from "it shows" may be where it is.
         // LIVE 30 November 2026 a dinner planner's test looked for "shrimp" gone from its shopping list, which came after the
         // first 260 letters, and the shrimp it saw was a dish's and a guest's.

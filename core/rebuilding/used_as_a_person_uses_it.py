@@ -217,7 +217,8 @@ async def used_as_a_person(page: Any, open_it: Callable[[Any], Awaitable[Any]], 
             for c in fields(await controls()):
                 try:
                     await gateway.fill(page, f'[data-used-at="{c["at"]}"]', TYPED["number" if c["type"] == "number" else "text"][-1], source=_SOURCE, timeout=1000)
-                except Exception:  # noqa: BLE001 - a field that cannot be filled was told of when it was typed into
+                except Exception as e:  # noqa: BLE001 - a field that cannot be filled was told of when it was typed into
+                    logger.debug("%s: “%s” not filled before a press: %s", where, c["name"], e)
                     continue
             # What is filled in may change what is shown after it (a list it searches), and what is pressed is what is then shown.
             now = await controls()

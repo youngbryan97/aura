@@ -143,11 +143,12 @@ class Unfinished:
 
 async def what_is_unfinished(
     path: Path, *, browser: Any = None, open_document: Callable[[Any, Path], Awaitable[Any]] | None = None,
-    used_for: float = 0.0, webkit: Any = None,
+    used_for: float = 0.0, webkit: Any = None, measured: bool = True,
 ) -> Unfinished:
     """Measure the program at ``path`` at each window size, and use each of its commands once. With ``used_for``, use it for
     about that many seconds as a person does (core/rebuilding/used_as_a_person_uses_it.py), and as long again in ``webkit``
-    where it is given, the engine her apps open in; what is found there and not in ``browser`` says where it was found."""
+    where it is given, the engine her apps open in; what is found there and not in ``browser`` says where it was found.
+    Without ``measured`` it is only used, as a game is: what a game draws is not laid out as a page is."""
     owned = None
     if browser is None:
         from playwright.async_api import async_playwright
@@ -157,7 +158,7 @@ async def what_is_unfinished(
     seen = Unfinished()
     try:
         url = await asyncio.to_thread(lambda: Path(path).resolve().as_uri()) if open_document is None else ""
-        for wide, tall in SIZES:
+        for wide, tall in SIZES if measured else ():
             context = await browser.new_context(viewport={"width": wide, "height": tall}, accept_downloads=True)
             try:
                 page = await context.new_page()

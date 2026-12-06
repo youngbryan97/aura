@@ -9323,6 +9323,17 @@ needs her 27B free (her app down, or her app's own influence trials).
         while its figures changed, and the help panel lay over Start over with nothing to say a dialog held the page.
         Both are mended. Her 10 kept games hold at the edges of where play goes. Open: her model's tests are still the
         yardstick each check of a rule is held to, and the three faults above are hers to mend.
+      - A test that fails after putting rows of another kind into a list is the test's own, read from the rows where her
+        model used to say it: each row has a field nothing the program runs names, and is without one every row of its own
+        in that list has. Her 26 kept programs are unchanged by it. Tried on the reading log with its kit's own functions,
+        the two rules of 5 December became the test's own, where neither was before. Open: a row that only lacks a field,
+        or whose odd field a kit happens to name, is still left to the program.
+      - What is seen of a program on its own page is kept with the code it was seen of: told in her record, kept with the
+        program, seen again where the code changed after it was finished, and held to in whether it is finished. It had been
+        put into a trial, and a mend weighed against that trial was counted as failing those checks, for its own trial had
+        none of them. A game is used on its page as well.
+        LIVE that night her plant keeper was used on its page at 03:21, in both browsers, and nothing broke; it was mended
+        after, and the in-app result was in no record of it.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; what kind of program is
       asked for, and the reckon kit's sums, are still her model's.
