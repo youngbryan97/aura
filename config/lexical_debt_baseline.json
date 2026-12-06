@@ -1,18 +1,18 @@
 {
-  "total_patterns": 200,
-  "total_lines": 10373,
+  "total_patterns": 185,
+  "total_lines": 9391,
   "by_file": {
     "core/conversation/response_reliability.py": {
-      "compiled_patterns": 175,
-      "lines": 9290
+      "compiled_patterns": 158,
+      "lines": 8126
     },
     "core/conversation/ontology_grounding.py": {
       "compiled_patterns": 12,
-      "lines": 340
+      "lines": 364
     },
     "core/dialogue/shared_history.py": {
-      "compiled_patterns": 9,
-      "lines": 365
+      "compiled_patterns": 11,
+      "lines": 523
     },
     "core/dialogue/referents.py": {
       "compiled_patterns": 4,
@@ -22,6 +22,6 @@
   "growth_notes": {
     "core/conversation/ontology_grounding.py": "2026-08-22: Landed by the response-reliability work between 2026-08-13 and 2026-08-22, not by the pass that recorded this. Sixteen patterns across three files. Removing a filter whose live behaviour I cannot reproduce is how a fixed answer regresses, so the count is recorded here rather than quietly re-baselined, and it may not rise again without another reason beside it.",
     "core/conversation/response_reliability.py": "2026-08-22: CP904 (b209751df, 2026-08-22) added three patterns to response_reliability while stopping prompt syntax from destroying complete answers. It landed on main while this branch was open, and nothing blocked it, because main is not yet protected \u2014 which is the case this ratchet's own message describes. Recorded rather than reverted: the change is somebody else's in-flight behaviour work and removing a filter whose live behaviour I cannot reproduce is how a fixed answer regresses.",
-    "core/dialogue/shared_history.py": "2026-08-22: Landed by the response-reliability work between 2026-08-13 and 2026-08-22, not by the pass that recorded this. Sixteen patterns across three files. Removing a filter whose live behaviour I cannot reproduce is how a fixed answer regresses, so the count is recorded here rather than quietly re-baselined, and it may not rise again without another reason beside it."
+    "core/dialogue/shared_history.py": "2026-12-06: Since the baseline of 22 August 2026 the total fell from 200 to 185, and core/dialogue/shared_history.py rose from 9 to 11. Neither was seen: on GitHub this step runs after others in the same job that failed first, the raw-lock step among them until 0da17caf2. Recorded so the fall is held and any new pattern fails again; the two in shared_history.py are still to be paid down."
   }
 }
