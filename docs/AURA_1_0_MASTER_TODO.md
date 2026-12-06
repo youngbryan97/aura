@@ -9366,6 +9366,14 @@ needs her 27B free (her app down, or her app's own influence trials).
         piece calls for a row's badges and for what stands above its lists, were said by the check of any program to be
         reached by nothing, and what nothing reaches is taken out where that leaves it no worse. The records piece's notes
         named the kind where it passes the many name, so her noted, written for "Houseplant", never matched.
+      - A sentence said of the app, the asker or the things kept is no field. LIVE 6 December my follow-up to her plant
+        keeper, "It still has no icon", gave each plant a field called Icon and none it was called by. On 12 requests
+        written for it and run once, sentences read as fields went from 5 to 1 and then, mended, to none, with the same 25
+        of 26 fields found; of 199 measured before, 2 read differently, each a sentence no longer a field.
+      - What the asker did over a while said from now ("how much I spent last month") is worked out, and no field of one.
+        On 10 requests written for it and run once, such sums read as fields went from 4 to 0 with the same 19 of 24
+        fields found; of 199 measured before, 2 read differently, each a sum no longer a field. Open: a while said after
+        "in" ("how many hours I put in this term").
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

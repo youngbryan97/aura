@@ -73,8 +73,33 @@ called against 3. Of 149 requests measured before, 7 read differently: 4 days th
 strings read where nothing was, and a walk and a loaf given a name. The pronoun alone (BLIND v9) changed nothing, for
 the encoder had set those fields aside before it. Where it does no better: "Keep track of the board games I own and who
 I lent them to", which her entailment reader bears out of nothing however it is said; what is worked out and said in the
-past ("how much I spent last month"), read as kept before and after; "when I sowed it" and "when I froze it"; and things
+past ("how much I spent last month"), read as kept before and after, and mended since, below; "when I sowed it" and "when I froze it"; and things
 named two ways ("my sunglasses", "each pair").
+
+A sentence said of the app, the asker or the things kept is no field of them. LIVE 6 December 2026 a follow-up to her
+plant keeper, "It still has no icon", worked into what was asked, gave each plant a field called Icon and none it was
+called by. A piece is such a sentence where it begins with who or what it is said of and goes on with a verb said in full
+("My partner uses it too"); not where what the verb is done to, or a question word, is said before who does it ("which
+shoes I wore", cut to "I wore" where shoes are kept). Measured beside the reader as it was: on BLIND v13, written for it
+and run once with its first form, the same 25 of 26 fields were found, and 1 sentence was read as a field against 5; that
+one ("My partner uses it too") was read once its first word was cut, and is mended since: with the rule as it is, none is.
+Of 199 requests measured before, the first form read 4 differently, and 2 of those were pieces that say which ("which
+shoes I wore") or count ("how many plays I've seen"), from which the second form came; as it is, 2 read differently: "We're
+a five-a-side team" and the dinner planner's "I always forget who can't eat what" and "that goes up" are no longer fields. On BLIND v14,
+written before the second form was run, the same 20 of 24 fields were found, and "The kitchen is cold" is no field. Where
+it does no better: a sentence her encoder reads as worked out ("My flatmate breaks them") is set aside with what is worked
+out, as before.
+
+What the asker did over a while said from now ("how much I spent last month", "how many games we played this month") is
+worked out of many of what is kept, and no field of one, wherever her encoder read it as kept: a verb said in full with
+the asker as who did it, a noun after it that says when, with a word that places it, and nothing in the piece that stands
+for one thing. Measured beside the reader as it was: on BLIND v15, written for it and run once with its first form, the
+same 17 of 20 fields were found, and 1 such sum was read as a field against 6. Of 199 requests measured before, the first
+form read 3 differently, and in one took a field for a sum ("each feed with the time, the amount, in millilitres", where
+the parse made "feed" a verb), so it was made to need the asker as who did it; as it is, 2 read differently, and in each a
+sum is no longer a field ("how much I spent last month", "how far I ran this week"). On BLIND v16, written before that
+change and run once, 19 of 24 fields were found against 19, and 0 sums were read as fields against 4; the first form lost
+"the distance, in kilometres". Where it does no better: a while said after "in" ("how many hours I put in this term").
 
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
 "every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
@@ -318,6 +343,44 @@ def _what_was_done(rest: Sequence[Any]) -> bool:
                for t in rest)
 
 
+def _over_a_while(rest: Sequence[Any]) -> bool:
+    """Whether a piece asks what the asker did over a while said from now ("how much I spent last month", "how many we
+    played this month"): a verb said in full with the asker as who did it, a noun after it that says when, with a word that
+    places it, and nothing in it that stands for one thing. What was done over a while is done to many of what is kept, and
+    is worked out of them. A time of one thing's own ("the time I started it this morning") says it."""
+    return any(t.dep_ == "npadvmod" and t.pos_ == "NOUN" and t.head.i < t.i and any(c.dep_ in {"det", "amod"} for c in t.children)
+               and any(c.dep_ in {"nsubj", "nsubjpass"} and _person(c) == "1" for c in t.head.children)
+               and (t.head.morph.get("VerbForm") == ["Fin"] or any(a.dep_ in {"aux", "auxpass"} and a.morph.get("VerbForm") == ["Fin"]
+                                                                  for a in t.head.children))
+               and not any(d.pos_ == "PRON" and _person(d) == "3" and d.dep_ in {"dobj", "pobj", "dative", "nsubj"} for d in rest)
+               for t in rest)
+
+
+def _a_statement(rest: Sequence[Any]) -> bool:
+    """Whether what a piece says is a sentence said of something, and names nothing kept: it begins with who or what it is
+    said of, and goes on with a verb in full ("It still has no icon", "My partner uses it too", "They smell lovely"). A
+    field is said as what it is ("the day I last fed it") or as what is asked of it ("when it is due", "who paid")."""
+    if not rest:
+        return False
+    inside = {t.i for t in rest}
+    for said_of in rest:
+        verb = said_of.head
+        if said_of.dep_ not in {"nsubj", "nsubjpass"} or verb.i not in inside or (verb.head.i in inside and verb.head.i != verb.i):
+            continue
+        first = min(t.i for t in said_of.subtree)
+        if first > rest[0].i:
+            continue
+        # What the verb is done to, said before who does it, or a question word before it, makes the clause one that asks
+        # or says which ("which shoes I wore", "how many plays I've seen"), wherever the piece was cut.
+        if any(c.dep_ in {"dobj", "attr", "dative", "oprd"} or any(t.tag_ in {"WP", "WRB", "WDT", "WP$"} for t in c.subtree)
+               for c in verb.children if c.i < first or c.i == said_of.i):
+            continue
+        if verb.morph.get("VerbForm") == ["Fin"] or any(c.dep_ in {"aux", "auxpass"} and c.morph.get("VerbForm") == ["Fin"]
+                                                      for c in verb.children):
+            return True
+    return False
+
+
 def _of_one(rest: Sequence[Any]) -> str | None:
     """A field said again of one of the things kept, where a pronoun in it may stand for them: said of many ("when I last
     watered them"), it is said of one ("Each plant has when I last watered it"). None where no pronoun in it may. Whether
@@ -447,11 +510,14 @@ def read(asked: str) -> Kept | None:
         # Read as worked out, something the asker did is held against the things kept as a field of one, of whatever kind
         # of field it is nearest; where it is borne out of none, it is set aside as before.
         done = what == "worked out" and _what_was_done(rest)
+        # Read as kept, what was done over a while said from now is worked out of many of what is kept.
+        if what in FIELD_KINDS and _over_a_while(rest):
+            what = "worked out"
         if done:
             what = named[max(kept_kinds, key=lambda i: float(row[i]))]
         elif what == "worked out":
             worked.append(text)
-        if what in {"not kept", "worked out"}:
+        if what in {"not kept", "worked out"} or _a_statement(rest):
             continue
         ways = [text] + [w for w in [_of_one(rest)] if w is not None]
         said_of = [(k, way) for way in ways for k in owners if way == text or k not in people_kept]

@@ -239,3 +239,48 @@ def test_where_a_thing_is_is_words_and_never_what_it_is_called(stand_ins):
     follows += [("bottle", "year"), ("bottle", "bought")]
     kept = keeps.read("Could you make an app for my wine bottles: each bottle with the year and where I bought it?")
     assert kept is not None and _fields(kept, "Bottle") == {"Bottle": "words", "Year": "number", "Where I bought it": "words"}
+
+
+
+
+def test_a_sentence_said_of_the_app_or_the_asker_is_no_field(stand_ins):
+    """LIVE 6 December 2026: "Could you go on with the houseplants app? It still has no icon", worked into the plant keeper's
+    design, gave each plant a field called Icon, and no field it was called by."""
+    reads, follows, _seen = stand_ins
+    reads.update({"distance": "number", "icon": "words", "partner": "many words"})
+    follows += [("run", "distance"), ("run", "icon"), ("run", "partner")]
+    kept = keeps.read("An app for my runs: each run with the distance.\nCould you go on with the runs app? It still has no icon. "
+                      "My partner uses it too.")
+    assert kept is not None and _fields(kept, "Run") == {"Run": "words", "Distance": "number"}
+    # What is asked of each thing is still a field, whoever is said in it.
+    reads.update({"paid": "one person"})
+    follows += [("payment", "paid")]
+    paid = keeps.read("Make an app for our payments, each payment with who paid.")
+    assert paid is not None and "Who paid" in _fields(paid, "Payment")
+
+
+def test_a_piece_that_says_which_is_no_statement_wherever_it_was_cut(stand_ins):
+    """6 December 2026, over 199 requests read before: "which shoes I wore", cut to "I wore" where shoes are kept, was taken
+    for a sentence said of the asker, and lost."""
+    reads, follows, _seen = stand_ins
+    reads.update({"kilometres": "number", "wore": "words"})
+    follows += [("run", "kilometres"), ("run", "wore")]
+    kept = keeps.read("An app for my running shoes: each run with the kilometres and which shoes I wore, and how many kilometres "
+                      "each pair of shoes has done.")
+    assert kept is not None and any("wore" in name.lower() for name in _fields(kept, "Run"))
+
+
+def test_what_the_asker_did_over_a_while_is_worked_out_and_no_field_of_one(stand_ins):
+    """BLIND v15, 6 December 2026: "how much I spent this week", read by her encoder as money, was kept of each shop."""
+    reads, follows, _seen = stand_ins
+    reads.update({"litres": "number", "cost": "money", "spent": "money"})
+    follows += [("fill-up", "litres"), ("fill-up", "cost"), ("fill-up", "spent")]
+    kept = keeps.read("An app for my car, each fill-up with the litres and the cost, and how much I spent last month.")
+    assert kept is not None and _fields(kept, "Fill-up") == {"Fill-up": "words", "Litres": "number", "Cost": "money"}
+    assert kept.worked == ["how much I spent last month"]
+    # Not where what is said is no doing of the asker's, however the parse read it: "feed" was read as a verb, and "the
+    # amount" as when it was done.
+    reads.update({"amount": "number", "time": "number", "side": "words"})
+    follows += [("feed", "amount"), ("feed", "time"), ("feed", "side")]
+    fed = keeps.read("An app for my baby's feeds: each feed with the time, the amount, in millilitres, and which side.")
+    assert fed is not None and "Amount in millilitres" in _fields(fed, "Feed")
