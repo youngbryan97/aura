@@ -64,11 +64,13 @@ from typing import Any
 
 import numpy as np
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Consciousness.HierarchicalPhi")
 
 _HIERARCHICAL_PHI_RECOVERABLE_ERRORS = (
+    ArithmeticError,
     AttributeError,
     RuntimeError,
     TimeoutError,
@@ -243,6 +245,7 @@ class HierarchicalPhi:
         # Telemetry counters.
         self._n_records: int = 0
         self._n_compute_calls: int = 0
+        self._compute_health = ComponentHealth(None, "no subsystem job group has finished")
 
         logger.info(
             "HierarchicalPhi online: N=%d primary nodes (16 cognitive + 16 mesh-sampled), "
@@ -926,6 +929,7 @@ class HierarchicalPhi:
                 futures = self._run_jobs_inline(jobs, history)
 
             results: list[SubsystemResult] = []
+            completed_jobs = 0
             timed_out_jobs = 0
             pool_broke = False
             for f in futures:
@@ -933,6 +937,7 @@ class HierarchicalPhi:
                     r = f.result(timeout=10.0)
                     if r is not None:
                         results.append(SubsystemResult(**r) if isinstance(r, dict) else r)
+                    completed_jobs += 1
                 except BrokenExecutor as exc:
                     # One recovery per cycle. The cache used to "serve" here,
                     # which meant a host that breaks the pool every cycle never
@@ -941,13 +946,18 @@ class HierarchicalPhi:
                     if not pool_broke:
                         pool_broke = True
                         self._recover_broken_executor(exc)
+                        results.clear()
+                        completed_jobs = 0
                         for retry in self._run_jobs_inline(jobs, history):
                             try:
                                 retried = retry.result(timeout=10.0)
-                            except (BrokenExecutor, TimeoutError):
+                            except _HIERARCHICAL_PHI_RECOVERABLE_ERRORS as retry_exc:
+                                record_degradation("hierarchical_phi", retry_exc)
                                 continue
+                            completed_jobs += 1
                             if retried is not None:
                                 results.append(retried)
+                    break
                 except TimeoutError:
                     # Backpressure, not breakage: under foreground load a phi
                     # job can exceed its slot; the next cycle self-heals with
@@ -962,6 +972,14 @@ class HierarchicalPhi:
                 except _HIERARCHICAL_PHI_RECOVERABLE_ERRORS as exc:
                     record_degradation('hierarchical_phi', exc)
                     logger.warning("HierarchicalPhi subsystem job failed: %s", exc)
+            checked_at = time.monotonic()
+            self._compute_health = ComponentHealth(
+                completed_jobs / len(jobs),
+                f"{completed_jobs} of {len(jobs)} subsystem jobs completed",
+                sampled_at=checked_at,
+                valid_until=checked_at + NULL_CHECK_INTERVAL_S,
+                measurement_source="hierarchical_phi.subsystem_jobs",
+            )
             if timed_out_jobs and not results and not pool_broke:
                 record_degradation(
                     'hierarchical_phi',
@@ -1068,6 +1086,10 @@ class HierarchicalPhi:
         return null_phi
 
     # ── Public accessors ───────────────────────────────────────────────────────
+
+    def observe_health(self) -> ComponentHealth:
+        """Report actual job completion separately from whether Phi was estimable."""
+        return self._compute_health.current()
 
     def get_status(self) -> dict[str, Any]:
         r = self._last_result

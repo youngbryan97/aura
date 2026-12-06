@@ -381,6 +381,7 @@ def test_single_job_timeout_is_not_recorded_as_degradation(monkeypatch):
     result = h.compute(force=True)
 
     assert result is not None, "remaining jobs must still produce a snapshot"
+    assert 0 < h.observe_health().score < 1
     assert degradations == [], (
         "an isolated job timeout must not degrade a fail-closed module"
     )
@@ -388,6 +389,7 @@ def test_single_job_timeout_is_not_recorded_as_degradation(monkeypatch):
 
 def test_fully_starved_cycle_records_one_degradation(monkeypatch):
     h = HierarchicalPhi()
+    assert h.observe_health().score is None
     _prime_with_coupled_history(h, n_steps=400)
 
     degradations = []
@@ -405,6 +407,7 @@ def test_fully_starved_cycle_records_one_degradation(monkeypatch):
 
     h.compute(force=True)
 
+    assert h.observe_health().score == 0
     assert len(degradations) == 1, "a fully starved cycle is one real event"
     args, kwargs = degradations[0]
     assert args[0] == "hierarchical_phi"
@@ -439,6 +442,7 @@ def test_explicit_env_enables_process_isolation_and_computes(monkeypatch, stale_
             "process-pool phi must reproduce the thread-pool computation"
         )
         assert result.max_complex_size >= 2
+        assert h.observe_health().score == 1
     finally:
         h.shutdown()
 
