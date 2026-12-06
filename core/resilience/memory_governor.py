@@ -387,37 +387,9 @@ class MemoryGovernor:
         try:
             from core.runtime.runtime_pressure import _model_resource_lifecycle_snapshot
 
-            snapshot = dict(_model_resource_lifecycle_snapshot())
+            return _model_resource_lifecycle_snapshot()
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-            snapshot = {"state": "cold", "load_active": False}
-
-        module = sys.modules.get("core.brain.llm.mlx_client")
-        # Through the registry's own lock — copying it directly iterates a
-        # dict another thread registers into, which raises mid-copy.
-        clients = _mlx_registry_snapshot(module)
-        identity: list[tuple[str, int, str, bool]] = []
-        if isinstance(clients, dict):
-            for path, client in list(clients.items()):
-                process = getattr(client, "_process", None)
-                try:
-                    pid = int(getattr(process, "pid", 0) or 0)
-                    alive = bool(process is not None and process.is_alive())
-                # not a failure: a value that is not a number is not one this can read.
-                except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
-                    pid = 0
-                    alive = False
-                if not alive:
-                    continue
-                identity.append(
-                    (
-                        str(path),
-                        pid,
-                        str(getattr(client, "_lane_state", "cold") or "cold").lower(),
-                        bool(getattr(client, "_init_done", False)),
-                    )
-                )
-        snapshot["allocation_identity"] = tuple(sorted(identity))
-        return snapshot
+            return {"state": "cold", "load_active": False}
 
     def _update_runaway_lifecycle(self, now: float) -> tuple[str, bool]:
         snapshot = self._model_lifecycle_snapshot()
@@ -453,10 +425,9 @@ class MemoryGovernor:
             state = reported
             provisional = False
 
-        if provisional:
-            # Keep allocation ramps out of the next steady-state epoch. Absolute
-            # critical cleanup below remains active on the current measurement.
-            self._reset_trend()
+        # A boundary already cleared the baseline. Re-clearing on every
+        # provisional poll also reset the state-change reporter, so one wait
+        # could generate an endless sequence of identical unknown events.
         self._trend_provisional = provisional
         return state, provisional
 
@@ -700,7 +671,9 @@ class MemoryGovernor:
         # handled things. This is what turns "the mitigation is not working"
         # into an actual hard failure instead of a nicer log line.
         if not sample.complete:
-            self._trend_has_gap = True
+            if not self._trend_has_gap:
+                self._reset_trend()
+                self._trend_has_gap = True
             runaway_status = self._runaway.assess().to_dict()
             runaway_status.update(state="unknown", reason="complete process-tree memory observation unavailable")
         elif trend_provisional:

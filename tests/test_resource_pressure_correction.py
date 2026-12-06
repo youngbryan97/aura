@@ -339,6 +339,29 @@ async def test_a_runaway_says_which_part_grew_and_what_each_worker_holds(monkeyp
     governor._reset_trend()
 
 
+def test_lane_recovery_and_dead_warmup_do_not_reset_resident_rss_history(monkeypatch):
+    governor = MemoryGovernor(SimpleNamespace())
+    governor._model_settling_s = 120.0
+    resident = _client(_Process(111))
+    dead = _client(SimpleNamespace(pid=222, is_alive=lambda: False), "warming", False)
+    fake_module = SimpleNamespace(clients_snapshot=lambda: [
+        ("/models/resident", resident), ("/models/exited", dead),
+    ])
+    monkeypatch.setitem(sys.modules, "core.brain.llm.mlx_client", fake_module)
+    governor._update_runaway_lifecycle(10.0)
+    assert governor._update_runaway_lifecycle(140.0) == ("steady", False)
+    governor._runaway.observe(20_000.0, now=140.0)
+    resident._lane_state = "recovering"
+    resident._warmup_in_flight = True
+    assert governor._update_runaway_lifecycle(180.0) == ("steady", False)
+    assert governor._runaway.assess(now=180.0).samples == 1
+    resident._process = _Process(333)
+    resident._init_done = False
+    assert governor._update_runaway_lifecycle(200.0) == ("model_loading", True)
+    assert governor._runaway.assess(now=200.0).samples == 0
+    governor._reset_trend()
+
+
 def test_a_worker_her_registry_does_not_hold_is_a_load_and_not_a_runaway(monkeypatch):
     """LIVE 27 November 2026 her brainstem's worker, started by a client her registry does not hold, loaded 12.9 GB
     with no lifecycle boundary in the governor, and its load was called a runaway 16 times that day."""

@@ -75,12 +75,13 @@ def _model_resource_lifecycle_snapshot() -> dict[str, Any]:
             "load_active": False,
             "lane_count": 0,
             "states": [],
+            "allocation_identity": (),
         }
 
     lane_states: list[str] = []
     load_active = False
-    live_lanes = 0
-    for client in list(clients.values()):
+    allocations = []
+    for path, client in clients.items():
         if client is None:
             continue
         state = str(getattr(client, "_lane_state", "cold") or "cold").lower()
@@ -101,32 +102,23 @@ def _model_resource_lifecycle_snapshot() -> dict[str, Any]:
             # a required subsystem is fail-closed. Measured live, three
             # subsystems failing on one stale handle while she was mid-task.
             alive = False
-        if alive:
-            live_lanes += 1
+        if not alive:
+            continue
+        # A lane can recover, warm its response path, or remain labelled
+        # handshaking after a worker has exited. Only a live process before
+        # its initialization receipt represents an unconfirmed allocation.
         initialized = bool(getattr(client, "_init_done", False))
-        warming = bool(getattr(client, "_warmup_in_flight", False))
-        if warming or (alive and not initialized) or state in {
-            "spawning",
-            "handshaking",
-            "warming",
-            "recovering",
-        }:
-            load_active = True
+        pid = int(getattr(process, "pid", 0) or 0)
+        started = float(getattr(client, "_process_started_at", 0.0) or 0.0)
+        allocations.append((str(path), pid, started))
+        load_active |= not initialized
 
-    if load_active:
-        lifecycle = "model_loading"
-    elif live_lanes and any(state == "ready" for state in lane_states):
-        lifecycle = "steady"
-    elif live_lanes:
-        lifecycle = "model_loading"
-        load_active = True
-    else:
-        lifecycle = "cold"
     return {
-        "state": lifecycle,
+        "state": "model_loading" if load_active else ("steady" if allocations else "cold"),
         "load_active": load_active,
-        "lane_count": live_lanes,
+        "lane_count": len(allocations),
         "states": sorted(set(lane_states)),
+        "allocation_identity": tuple(sorted(allocations)),
     }
 
 
