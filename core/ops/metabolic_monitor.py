@@ -15,7 +15,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime import resource_psutil as psutil
 from core.runtime.atomic_writer import atomic_write_text
@@ -23,9 +23,15 @@ from core.runtime.errors import FallbackClassification, Severity, record_degrada
 from core.runtime.lockdep import checked_lock
 from core.runtime.recovery_effect import RecoveryEffect
 
+if TYPE_CHECKING:
+    from core.resource.resource_governor import EvictionTier
+
 logger = logging.getLogger("Aura.MetabolicMonitor")
 
 _BYTES_PER_MB = 1024 * 1024
+_HOST_RAM_PRESSURE_PERCENT = 88.0
+_HOST_RAM_CRITICAL_PERCENT = 96.0
+_CRITICAL_RSS_MULTIPLIER = 1.5
 _METABOLIC_ERRORS = (
     AttributeError,
     ImportError,
@@ -80,6 +86,7 @@ class MetabolismSnapshot:
     sample_valid: bool = True
     fault: str = ""
     timestamp: float = field(default_factory=lambda: time.time())
+    sampled_monotonic: float = field(default_factory=lambda: time.monotonic())
 
 
 class MetabolicMonitor:
@@ -386,15 +393,15 @@ class MetabolicMonitor:
     ) -> str:
         if (
             health_score <= 0.20
-            or ram_percent >= 96.0
+            or ram_percent >= _HOST_RAM_CRITICAL_PERCENT
             or disk_percent >= 98.0
-            or rss_mb >= self.ram_threshold_mb * 1.50
+            or rss_mb >= self.ram_threshold_mb * _CRITICAL_RSS_MULTIPLIER
             or cpu_percent >= self.cpu_threshold * 1.75
         ):
             return "critical"
         if (
             health_score <= 0.55
-            or ram_percent >= 88.0
+            or ram_percent >= _HOST_RAM_PRESSURE_PERCENT
             or disk_percent >= self.disk_threshold
             or rss_mb >= self.ram_threshold_mb
             or cpu_percent >= self.cpu_threshold
@@ -419,7 +426,7 @@ class MetabolicMonitor:
         """
 
         return (
-            snapshot.ram_percent >= 88.0
+            snapshot.ram_percent >= _HOST_RAM_PRESSURE_PERCENT
             or snapshot.ram_rss_mb >= self.ram_threshold_mb
         )
 
@@ -455,6 +462,25 @@ class MetabolicMonitor:
     def _reclamation_effect(change: int | None, detail: str) -> RecoveryEffect:
         return RecoveryEffect("Aura-managed memory allocation", "bytes", change, detail)
 
+    def _memory_reclamation_tier(self, snapshot: MetabolismSnapshot) -> EvictionTier | None:
+        from core.resource.resource_governor import EvictionTier
+
+        if not snapshot.sample_valid:
+            return None
+        if not self._eviction_pressure_present(snapshot):
+            return EvictionTier.NONE
+        if (snapshot.ram_percent >= _HOST_RAM_CRITICAL_PERCENT
+                or snapshot.ram_rss_mb >= self.ram_threshold_mb * _CRITICAL_RSS_MULTIPLIER):
+            return EvictionTier.AGGRESSIVE
+        return EvictionTier.MODERATE
+
+    def observe_memory_reclamation_tier(self) -> EvictionTier | None:
+        """Read the latest owner's decision without sampling hardware on the caller's thread."""
+        snapshot = self._last_snapshot
+        if snapshot is None or time.monotonic() - snapshot.sampled_monotonic >= 2.0 * self._interval:
+            return None
+        return self._memory_reclamation_tier(snapshot)
+
     def _apply_pressure_controls(self, snapshot: MetabolismSnapshot) -> RecoveryEffect:
         if not snapshot.sample_valid:
             return self._reclamation_effect(None, "Memory observation unavailable")
@@ -479,20 +505,20 @@ class MetabolicMonitor:
                 self._pressure_in_flight = False
 
     def _apply_observed_pressure(self, snapshot: MetabolismSnapshot) -> RecoveryEffect:
-        if snapshot.pressure_state == "nominal":
-            if self._mitigating:
-                logger.info("Metabolic pressure is over after %d mitigations.", self._pressure_actions_total)
-            self._mitigating = False
-        if snapshot.pressure_state == "nominal" or not self._eviction_pressure_present(snapshot):
-            return self._reclamation_effect(None, "No measured memory pressure authorizes eviction")
-
-        now = time.time()
-        if now - self._last_pressure_action_at < self._pressure_action_cooldown_s:
-            return self._reclamation_effect(None, "Memory pressure controls are between samples")
         try:
             from core.resource.resource_governor import EvictionTier, get_resource_governor
 
-            tier = EvictionTier.AGGRESSIVE if snapshot.pressure_state == "critical" else EvictionTier.MODERATE
+            tier = self._memory_reclamation_tier(snapshot)
+            if tier is None:
+                return self._reclamation_effect(None, "Memory observation unavailable")
+            if tier is EvictionTier.NONE:
+                if self._mitigating:
+                    logger.info("Memory pressure is over after %d mitigations.", self._pressure_actions_total)
+                self._mitigating = False
+                return self._reclamation_effect(None, "No measured memory pressure authorizes eviction")
+            now = time.time()
+            if now - self._last_pressure_action_at < self._pressure_action_cooldown_s:
+                return self._reclamation_effect(None, "Memory pressure controls are between samples")
             self._last_pressure_action_at = now
             outcome = get_resource_governor().reclaim(tier)
             self._pressure_actions_total += 1

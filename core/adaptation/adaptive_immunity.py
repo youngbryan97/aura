@@ -42,7 +42,7 @@ from core.adaptation.immune_state_writer import (
     SingleSlotStateWriter,
 )
 from core.adaptation.spatial_receptor_code import annotate_antigen_like
-from core.adaptation.what_load_is import the_governor_names_load as _the_governor_names_load
+from core.adaptation.what_load_is import memory_repair_is_admitted
 from core.cognitive.anomaly_detector import FeatureExtractor
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import LockRank, checked_lock
@@ -2289,13 +2289,15 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                 kind = EffectorKind.CLEAR_CACHE
             elif "schema" in text or "migration" in text:
                 kind = EffectorKind.SCHEMA_MIGRATION
-            elif antigen.resource_pressure > 0.78 and _the_governor_names_load():
+            elif memory_repair_is_admitted(self._get_service("metabolic_monitor")):
                 kind = EffectorKind.REDUCE_LOAD
             elif antigen.error_load > 0.45 or antigen.health_pressure > 0.4:
                 kind = EffectorKind.RESTART_COMPONENT
             elif antigen.danger > 0.72:
                 kind = EffectorKind.RESTORE_CHECKPOINT
             else:
+                if cell.best_effector is EffectorKind.REDUCE_LOAD:
+                    return None
                 kind = cell.best_effector or EffectorKind.PATCH_PROPOSAL
 
         elif cell.kind == CellKind.CYTOTOXIC:
@@ -2335,7 +2337,7 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
         return EffectorArtifact(
             artifact_id=artifact_id,
             kind=kind,
-            component=antigen.subsystem,
+            component="global" if kind is EffectorKind.REDUCE_LOAD else antigen.subsystem,
             confidence=confidence,
             source_cell_id=cell.cell_id,
             lineage_id=cell.lineage_id,

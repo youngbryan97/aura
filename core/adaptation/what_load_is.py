@@ -1,23 +1,17 @@
-"""What counts as load for her immune system to answer: what the resource governor, which owns load, names.
-
-Moved out of adaptive_immunity.py whole, which is over the size line (tools/lint_module_size.py).
-"""
+"""Admission to the physical memory repair owned by metabolism."""
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 
-def the_governor_names_load() -> bool:
-    """Whether the resource governor, which owns load and sheds it on its own cadence, names an eviction tier now.
-
-    Resource pressure over 0.78 is her resident 27B's ordinary footprint. Read as an antigen, it asked autopoiesis to
-    reduce_load/global every fifteen seconds: 536 ineffective repairs in two hours on 13 November 2026, each a failure
-    fed back here. Where the governor names no tier, the load is what her running model needs.
-    """
+def memory_repair_is_admitted(metabolism: Any) -> bool:
+    """Require a current observation from the owner that could execute the repair."""
     try:
-        from core.resource.resource_governor import EvictionTier, get_resource_governor
+        from core.resource.resource_governor import EvictionTier
 
-        return get_resource_governor().sample().eviction_tier is not EvictionTier.NONE
-    except (ImportError, AttributeError, RuntimeError, OSError) as exc:
-        logging.getLogger("Aura.AdaptiveImmunity").debug("No governor reading, so the antigen's own pressure stands: %s", exc)
-        return True
+        observe = getattr(metabolism, "observe_memory_reclamation_tier", None)
+        return callable(observe) and observe() in (EvictionTier.MODERATE, EvictionTier.AGGRESSIVE)
+    except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
+        logging.getLogger("Aura.AdaptiveImmunity").debug("Memory repair admission unavailable: %s", exc)
+        return False
