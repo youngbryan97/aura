@@ -4,7 +4,7 @@ import pytest
 
 from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.the_floor_she_stands_on import IF, MINUS, N, PLUS, SAME, V, run
+from core.cognition.the_floor_she_stands_on import IF, MINUS, N, PLUS, SAME, TIMES, V, run
 
 
 def test_additive_rounds_are_discovered_from_the_payoff_term():
@@ -79,3 +79,20 @@ def test_an_oversized_factor_can_be_proved_constant_or_stay_unresolved():
     limited = solve_factored_floor_game(decisions, coupled, max_table_entries=2, fuel=100)
     assert limited.value is None and limited.policy == ()
     assert "exceeds its entry budget" in limited.unresolved
+
+
+def test_nonconstant_affine_payoff_proves_a_policy_across_huge_integer_progressions():
+    names = ("quantity", "adjustment", "incidental")
+    quantity = range(-7, 10**36, 7)
+    adjustment = range(-10**32, 20, 3)
+    decisions = (FloorDecision(names[0], "max", quantity), FloorDecision(names[1], "min", adjustment),
+                 FloorDecision(names[2], "max", range(-30, 10**33, 13)))
+    payoff = OpenFloorProgram.from_expression(MINUS(N(13), PLUS(TIMES(V(names[0]), N(-2)), V(names[1]))), names)
+    solved = solve_factored_floor_game(decisions, payoff, max_table_entries=3, fuel=200)
+    assert solved.value == 13 + 2 * quantity[-1] - adjustment[-1]
+    assert solved.next_action(()) == ("quantity", quantity[-1])
+    assert solved.next_action((quantity[0],)) == ("adjustment", adjustment[-1])
+    assert solved.next_action((quantity[0], adjustment[0])) == ("incidental", -30)
+    assert solved.payoff_evaluations == 1 and solved.reduction_rows == 0
+    assert solved.possible_sequences > 10**95
+    assert solved.work < 200 and solved.peak_table_entries == 3

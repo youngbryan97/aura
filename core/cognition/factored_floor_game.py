@@ -12,6 +12,7 @@ from core.cognition.floor_classes import (
     IntegerChoices,
     OpenFloorProgram,
     _choices_size,
+    affine_extremizing_assignment,
     classify_floor_program,
     integer_choices,
 )
@@ -178,11 +179,23 @@ def solve_factored_floor_game(
                     fuel=max(1, meter.limit - meter.used), max_cells=1, integer_bits=integer_bits,
                 )
                 meter.step(partition.steps)
-                if not partition.complete or len(partition.counts) != 1:
-                    raise FloorResourceLimit("the payoff factor has no proved constant and exceeds its entry budget")
-                total = meter.check_value(total + partition.counts[0][0])
-                abstract_factors += 1
-                continue
+                if partition.complete and len(partition.counts) == 1:
+                    total = meter.check_value(total + partition.counts[0][0])
+                    abstract_factors += 1
+                    continue
+                if len(decisions) <= max_table_entries:
+                    extreme = affine_extremizing_assignment(
+                        payoff, dict(zip(names, domains, strict=True)),
+                        {choice.name: choice.objective == "max" for choice in decisions}, meter=meter,
+                    )
+                    if extreme is not None:
+                        value, assignment = extreme
+                        policy = tuple(FloorDecisionRule(name, (), MappingProxyType({(): assignment[name]}))
+                                       for name in names)
+                        return FloorGameResult(value, policy, leaves, payoff_evaluations + 1, abstract_factors + 1,
+                                               reduction_rows, meter.used, max(peak_table_entries, len(policy)),
+                                               largest_separator, None, decisions, payoff)
+                raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
             reserve(count)
             table = {}
             input_names = tuple(names[index] for index in positions)

@@ -267,7 +267,7 @@ def prove_floor_constant(
     return result if type(result) is int else None
 
 
-def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter) -> int | None:
+def _affine_inputs(cell: Domain, meter: _Meter) -> tuple[_AffineFloor, dict[int, int | _Affine]]:
     bounds = {}
     values = {}
     for index, (_, group) in enumerate(reversed(cell)):
@@ -285,12 +285,50 @@ def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter) -> int | N
             stride = reduce(math.gcd, (value - low for value in group), 0)
             bounds[index] = _IntegerBounds(low, high, stride)
             values[index] = _Affine(0, ((index, 1),))
-    meter.algebra = _AffineFloor(meter, bounds)
+    return _AffineFloor(meter, bounds), values
+
+
+def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter) -> int | None:
+    meter.algebra, values = _affine_inputs(cell, meter)
     try:
         result = read.with_values(values, meter)
     finally:
         meter.algebra = None
     return result if type(result) is int else None
+
+
+def affine_extremizing_assignment(
+    program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], maximize: Mapping[str, bool], *, meter: _Meter,
+) -> tuple[int, dict[str, int]] | None:
+    """Prove a payoff affine across its product and return exact co-optimal endpoints."""
+    cell = tuple((name, domains[name]) for name in program.scope)
+    try:
+        algebra, values = _affine_inputs(cell, meter)
+        meter.algebra = algebra
+        try:
+            result = algebra.form(run(program.code, tuple(values[index] for index in range(len(cell))), meter=meter))
+        finally:
+            meter.algebra = None
+    except (_UnknownAbstraction, FloorResourceLimit, Stuck):
+        return None
+    coefficients = dict(result.coefficients)
+    bounds = algebra.bounds or {}
+    assignment = {}
+    for index, (name, choices) in enumerate(reversed(cell)):
+        meter.step()
+        coefficient = coefficients.get(index, 0)
+        high = coefficient != 0 and (coefficient > 0) == maximize[name]
+        if isinstance(choices, range):
+            assignment[name] = choices[-1] if high else choices[0]
+        elif index in bounds:
+            bound = bounds[index]
+            assignment[name] = bound.high if high else bound.low
+        else:
+            assignment[name] = next(iter(choices))
+    expected = meter.check_value(result.offset + sum(coefficient * assignment[program.scope[-1 - index]]
+                                                     for index, coefficient in result.coefficients))
+    witnessed = run(program.code, tuple(assignment[name] for name in reversed(program.scope)), meter=meter)
+    return (expected, assignment) if type(witnessed) is int and witnessed == expected else None
 
 
 def _cut_choices(choices: range, cuts: tuple[int, ...]) -> tuple[range, ...]:
