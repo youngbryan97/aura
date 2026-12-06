@@ -7,6 +7,8 @@ import os
 import threading
 import time
 import uuid
+from concurrent.futures import Future
+from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
 from core.governance_context import local_internal_governed_scope
@@ -32,6 +34,7 @@ except (ImportError, AttributeError, RuntimeError):
 logger = logging.getLogger("Aura.BlackHoleVault")
 
 SEMANTIC_DECAY_LAMBDA_PER_DAY = 0.08
+_VAULT_WRITE_TIMEOUT_S = 30.0
 _VAULT_LOAD_ERRORS = (
     OSError,
     json.JSONDecodeError,
@@ -73,6 +76,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         self._retention_policy = black_hole_retention_policy()
         self._max_memories = self._retention_policy.max_items
         self._dirty = False
+        self._pending_write: Future[None] | None = None
         self._fallback_mode = False
         self._collection = self  # Compatibility surface, not a Chroma collection.
         self._mutation_lock = checked_lock("black_hole_vault.mutation.mutation", reentrant=True)
@@ -204,21 +208,43 @@ class BlackHoleVault(_LetsMemoriesGo):
                 source="black_hole_vault.save_vault",
             )
 
-    def _save_vault(self):
-        """Serialize one durable snapshot without running fsync under the lock."""
+    def _persist_vault_snapshot(self, memories: list[dict[str, Any]], key: str) -> None:
+        encoded = encode_payload(json.dumps(memories), key)["encoded"]
+        self._persist_encoded_vault(encoded)
+
+    def _settle_vault_write(self, write: Future[None]) -> None:
         with self._mutation_guard():
-            self._ensure_ready()
-            if not self._dirty:
+            if self._pending_write is write and write.done():
+                if write.cancelled() or write.exception() is not None:
+                    self._dirty = True
+                self._pending_write = None
+
+    def _save_vault(self) -> None:
+        """Wait for the caller's snapshot while leaving memory operations free to proceed."""
+        self._ensure_ready()
+        deadline = time.monotonic() + _VAULT_WRITE_TIMEOUT_S
+        while True:
+            with self._mutation_guard():
+                write = getattr(self, "_pending_write", None)
+                newer = self._dirty
+                if write is None:
+                    if not newer:
+                        return
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("black hole vault snapshot was not submitted in time")
+                    write = submit_blocking_io(
+                        self._persist_vault_snapshot, deepcopy(self.memories), self.key,
+                        label="black_hole_vault.save_vault",
+                    )
+                    self._pending_write = write
+                    self._dirty = newer = False
+                    write.add_done_callback(self._settle_vault_write)
+            try:
+                write.result(timeout=max(0.0, deadline - time.monotonic()))
+            finally:
+                self._settle_vault_write(write)
+            if not newer:
                 return
-            raw_json = json.dumps(self.memories)
-            encoded = encode_payload(raw_json, self.key)["encoded"]
-            write = submit_blocking_io(
-                self._persist_encoded_vault,
-                encoded,
-                label="black_hole_vault.save_vault",
-            )
-            write.result(timeout=30.0)
-            self._dirty = False
 
     @staticmethod
     def _memory_id(memory: Dict[str, Any]) -> str:
@@ -227,9 +253,12 @@ class BlackHoleVault(_LetsMemoriesGo):
     def _ensure_memory_ids(self, *, persist: bool = False) -> bool:
         """Migrate legacy timestamp identities to stable per-record identities."""
         with self._mutation_guard():
-            return self._ensure_memory_ids_locked(persist=persist)
+            changed = self._ensure_memory_ids_locked()
+        if changed and persist:
+            self._save_vault()
+        return changed
 
-    def _ensure_memory_ids_locked(self, *, persist: bool = False) -> bool:
+    def _ensure_memory_ids_locked(self) -> bool:
         changed = False
         occupied = {
             str(memory.get("id"))
@@ -261,8 +290,6 @@ class BlackHoleVault(_LetsMemoriesGo):
             changed = True
         if changed:
             self._dirty = True
-            if persist:
-                self._save_vault()
         return changed
             
     def add_memory(
@@ -272,8 +299,12 @@ class BlackHoleVault(_LetsMemoriesGo):
         **kwargs,
     ):
         """Standard interface matching VectorMemory and legacy content= callers."""
+        self._ensure_ready()
         with self._mutation_guard():
-            return self._add_memory_locked(text=text, metadata=metadata, **kwargs)
+            added = self._add_memory_locked(text=text, metadata=metadata, **kwargs)
+        if added:
+            self._save_vault()
+        return added
 
     def _add_memory_locked(
         self,
@@ -281,7 +312,6 @@ class BlackHoleVault(_LetsMemoriesGo):
         metadata: Optional[Dict[str, Any]] = None,
         **kwargs,
     ):
-        self._ensure_ready()
         if text is None:
             text = kwargs.pop("content", None)
         if not text or not str(text).strip():
@@ -322,7 +352,6 @@ class BlackHoleVault(_LetsMemoriesGo):
         self._enforce_retention_cap()
             
         self._dirty = True
-        self._save_vault()
         return True
 
     def _policy(self) -> MemoryRetentionPolicy:

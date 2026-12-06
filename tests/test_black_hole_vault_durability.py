@@ -1,0 +1,114 @@
+"""Concurrent vault mutations retain durable ordering."""
+import json
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
+
+import pytest
+
+from core.memory import black_hole_vault
+from core.memory.black_hole import decode_payload
+from core.runtime.lockdep import checked_lock, get_validator
+
+
+def _vault(monkeypatch):
+    vault = black_hole_vault.BlackHoleVault.__new__(black_hole_vault.BlackHoleVault)
+    vault._mutation_lock = checked_lock("test.black_hole_vault.durable", reentrant=True)
+    vault.key = "test-vault-key"
+    vault.memories = [{"id": "a"}, {"id": "b"}]
+    vault._dirty = True
+    monkeypatch.setattr(vault, "_ensure_ready", lambda: None)
+    return vault
+
+
+def test_vault_mutation_does_not_wait_with_its_lock_held(monkeypatch):
+    vault = _vault(monkeypatch)
+    first_started = threading.Event()
+    second_waiting = threading.Event()
+    release_first = threading.Event()
+    written = []
+
+    def persist(payload):
+        rows = json.loads(decode_payload(payload, vault.key, strict=True)["decoded"])
+        if not written:
+            first_started.set()
+            if not release_first.wait(timeout=5):
+                raise RuntimeError("test writer was not released")
+        written.append([row["id"] for row in rows])
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            assert get_validator().held_names() == []
+            if threading.current_thread().name == "test-vault-delete":
+                second_waiting.set()
+            return super().result(timeout)
+
+    monkeypatch.setattr(vault, "_persist_encoded_vault", persist)
+    with ThreadPoolExecutor(max_workers=2) as callers, ThreadPoolExecutor(max_workers=2) as workers:
+        def submit(fn, *args, label):
+            observed = ObservedFuture()
+
+            def work():
+                try:
+                    observed.set_result(fn(*args))
+                except BaseException as exc:
+                    observed.set_exception(exc)
+
+            workers.submit(work)
+            return observed
+
+        def delete():
+            threading.current_thread().name = "test-vault-delete"
+            vault.delete(["a"])
+
+        monkeypatch.setattr(black_hole_vault, "submit_blocking_io", submit)
+        first = callers.submit(vault._save_vault)
+        try:
+            assert first_started.wait(timeout=5)
+            second = callers.submit(delete)
+            assert second_waiting.wait(timeout=5)
+            assert vault.count() == 1
+            assert written == []
+        finally:
+            release_first.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+
+    assert written == [["a", "b"], ["b"]]
+    assert vault._dirty is False
+
+
+def test_timed_out_snapshot_remains_the_only_writer_and_failed_work_stays_dirty(monkeypatch):
+    vault = _vault(monkeypatch)
+    jobs = []
+
+    class ControlledFuture(Future):
+        def result(self, timeout=None):
+            assert get_validator().held_names() == []
+            return super().result(timeout=0)
+
+    def submit(fn, *args, label):
+        pending = ControlledFuture()
+        jobs.append((pending, args))
+        return pending
+
+    monkeypatch.setattr(black_hole_vault, "submit_blocking_io", submit)
+
+    with pytest.raises(TimeoutError):
+        vault._save_vault()
+    with pytest.raises(TimeoutError):
+        vault.clear()
+    assert vault.count() == 0
+    assert len(jobs) == 1
+
+    snapshot, arguments = jobs[0]
+    assert [row["id"] for row in arguments[0]] == ["a", "b"]
+    snapshot.set_exception(OSError("first snapshot failed"))
+    assert vault._dirty is True
+
+    with pytest.raises(TimeoutError):
+        vault._save_vault()
+    next_snapshot, arguments = jobs[1]
+    assert arguments[0] == []
+    next_snapshot.set_result(None)
+    vault._save_vault()
+    assert len(jobs) == 2 and vault._dirty is False

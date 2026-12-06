@@ -1,9 +1,8 @@
 """Letting a memory go, and saying how much is left.
 
-Evaporation, deletion by id and in bulk, and the counts that make the vault
-legible from outside. Every one of them is the locked half of a public method
-that takes the lock — the split is deliberate, so a caller that already holds
-it cannot deadlock against itself.
+Evaporation, deletion by ID and in bulk, and the counts that make the vault
+legible from outside. The mutation lock covers changes to the collection.
+Durable saves wait after releasing that lock.
 """
 from __future__ import annotations
 
@@ -48,32 +47,26 @@ class _LetsMemoriesGo:
 
         keep_count = self._policy().keep_count(len(self.memories))
         self.memories = self._select_semantically_important(self.memories, keep_count)
-        self._save_vault()
+        self._dirty = True
 
     def clear(self) -> Any:
         """Standard interface: Reset the vault."""
         with self._mutation_guard():
-            return self._clear_locked()
-
-    def _clear_locked(self) -> None:
-        self.memories = []
-        self._dirty = True
+            self.memories = []
+            self._dirty = True
         self._save_vault()
         logger.info("BlackHoleVault: Event horizon cleared.")
 
     def delete(self, ids: List[str]) -> Any:
         """Standard interface: Delete memories by ID."""
-        with self._mutation_guard():
-            return self._delete_locked(ids)
-
-    def _delete_locked(self, ids: List[str]) -> None:
         id_set = {str(memory_id) for memory_id in ids}
-        self.memories = [
-            m
-            for m in self.memories
-            if self._memory_id(m) not in id_set and str(m.get("created")) not in id_set
-        ]
-        self._dirty = True
+        with self._mutation_guard():
+            self.memories = [
+                m
+                for m in self.memories
+                if self._memory_id(m) not in id_set and str(m.get("created")) not in id_set
+            ]
+            self._dirty = True
         self._save_vault()
         logger.info("BlackHoleVault: Deleted %d memories.", len(ids))
 
@@ -86,11 +79,11 @@ class _LetsMemoriesGo:
     ) -> int:
         """VectorMemory-compatible deletion shim used by episodic pruning."""
         with self._mutation_guard():
-            return self._delete_memories_locked(
-                ids=ids,
-                filter_metadata=filter_metadata,
-                **kwargs,
-            )
+            deleted = self._delete_memories_locked(ids=ids, filter_metadata=filter_metadata, **kwargs)
+        if deleted:
+            self._save_vault()
+            logger.info("BlackHoleVault: Deleted %d memories via compatibility filter.", deleted)
+        return deleted
 
     def _delete_memories_locked(
         self,
@@ -128,8 +121,6 @@ class _LetsMemoriesGo:
         deleted = before - len(self.memories)
         if deleted:
             self._dirty = True
-            self._save_vault()
-            logger.info("BlackHoleVault: Deleted %d memories via compatibility filter.", deleted)
         return deleted
 
     def get_stats(self) -> Dict[str, Any]:
