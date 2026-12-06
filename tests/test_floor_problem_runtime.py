@@ -296,6 +296,7 @@ async def test_native_chat_answers_a_complete_quantified_math_exercise():
     assert reply is not None and reply.status == "floor_proved"
     assert "exact minimax value is 4" in reply.text
     [observed] = turn.as_dict()["floor_problem_outcomes"]
+    assert turn.response_path == "floor_proved"
     assert observed["kind"] == "minimax" and observed["status"] == "proved" and observed["work"] > 0
     assert len(observed["receipt_sha256"]) == 64 and not turn.model_generation
     assert await _read_native_chat_answer("max x in [0, 4]: x + undeclared", None, floor_only=True) is None
