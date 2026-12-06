@@ -61,6 +61,8 @@ def with_origin(tmp_path, monkeypatch):
     monkeypatch.setattr(goals, "records_dir", lambda: tmp_path / "records")
     monkeypatch.setattr(goals, "MEASURING_HOLD", tmp_path / "no-hold")
     monkeypatch.setattr(goals, "the_gates_her_yes_asks", lambda record: {"stand-in": {"passed": True, "tail": ""}})
+    monkeypatch.setattr(goals, "_ask_gates_in_checkout",
+                        lambda record, checkout: {"stand-in": {"passed": True, "tail": ""}})
     monkeypatch.setattr(a_call_that_failed, "_ROOT", source.resolve())
     monkeypatch.setattr(faults_she_can_reproduce, "where_heard_faults_are_kept", lambda: tmp_path / "heard.json")
     monkeypatch.syspath_prepend(str(source))
@@ -198,23 +200,46 @@ def test_the_whole_loop_heard_mended_landed_loaded_undone_and_taken_back(with_or
     assert "if len(rows) > 0:" in (source / "planted_pkg" / "rows.py").read_text()
 
 
-def test_a_mend_replayed_onto_a_moved_origin_is_judged_again_and_refused_there_lands_nowhere(with_origin, monkeypatch):
-    """F16, 19 November: the gates judged her draft on the source it was written on; what lands, when origin moved, is the
-    draft replayed onto other source, which only the replayed tests had seen."""
+def test_a_mend_replayed_onto_a_moved_origin_needs_all_its_gates_and_can_retry(with_origin, monkeypatch):
     origin, _source, other = with_origin
     _someone_else_pushes(other, "NOTES.md", "a note\n")
     before = _origin_main(origin)
     judged: list = []
-    monkeypatch.setattr(goals, "_judged_again", lambda record, commit: (judged.append(commit), ("REFUSED", []))[1])
+
+    def check(candidate, checkout):
+        sha = _git("rev-parse", "HEAD", cwd=checkout)
+        assert sha == candidate.offer["commit"]
+        assert checkout != candidate.workspace
+        assert _git("status", "--porcelain", cwd=checkout) == ""
+        assert candidate.base == before
+        assert set(candidate.offer["files"]) == set(_git("diff", "--name-only", before, sha, cwd=checkout).splitlines())
+        judged.append(sha)
+        return {"governance-lint": {"passed": len(judged) > 1, "tail": "upstream-dependent finding"}}
+
+    monkeypatch.setattr(goals, "_ask_gates_in_checkout", check)
     done = asyncio.run(mend(_the_fault(), proposals=80, seconds=900))
-    assert judged and _origin_main(origin) == before, "nothing landed"
-    assert not (done.get("taken") or {}).get("ok"), done
+    assert len(judged) == 1 and _origin_main(origin) == before
+    assert "governance-lint" in done["taken"]["why"], done
+    record = goals.load(done["slug"])
+    offered = record.offer["commit"]
+    assert _git("rev-parse", "HEAD", cwd=record.workspace) == offered != judged[0]
+    assert record.offer["origin_replay_check"]["commit"] == judged[0]
+    (record.workspace / "next-draft.txt").write_text("editable work kept\n")
+
+    taken = goals.take_it_herself(record.slug)
+    assert taken["ok"], taken
+    assert len(judged) == 2 and _origin_main(origin) == judged[-1] == taken["commit"]
+    assert _git("rev-parse", "HEAD", cwd=record.workspace) == offered
+    assert (record.workspace / "next-draft.txt").read_text() == "editable work kept\n"
+    offer = goals.load(record.slug).offer
+    assert offer["gates_commit"] == taken["commit"]
+    assert offer["gates"]["governance-lint"]["passed"] is True
 
 
 def test_a_mend_in_doubt_once_replayed_lands_on_probation(with_origin, monkeypatch):
     origin, _source, other = with_origin
     _someone_else_pushes(other, "NOTES.md", "a note\n")
-    monkeypatch.setattr(goals, "_judged_again", lambda record, commit: ("PROBATION", [_COUNTED_ANOTHER_WAY]))
+    _judged_on_probation(monkeypatch)
     done = asyncio.run(mend(_the_fault(), proposals=80, seconds=900))
     assert done["status"] == "merged" and _origin_main(origin) == done["taken"]["commit"]
     offer = goals.load(done["slug"]).offer
@@ -225,6 +250,12 @@ def test_a_mend_in_doubt_once_replayed_lands_on_probation(with_origin, monkeypat
 #: What the outside check might say of a change: an input it answers differently, counted as a doubt.
 _COUNTED_ANOTHER_WAY = {"function": "planted_pkg/rows.py::count", "input": {"args": {"rows": "[1, 2, 3]"}},
                         "before": "2", "after": "3", "kind": "another value", "counted": "doubt"}
+
+
+def _judged_on_probation(monkeypatch):
+    monkeypatch.setattr(goals, "_ask_gates_in_checkout", lambda record, checkout: {
+        "outside-check": {"passed": True, "verdict": "PROBATION", "what_it_changed": [_COUNTED_ANOTHER_WAY]},
+    })
 
 
 def _kept_after_probation(monkeypatch):
@@ -242,7 +273,7 @@ def test_a_mend_kept_after_probation_is_guarded_on_origin_by_what_it_gives_now(w
     """F16: turn a change that survives into a guard test. The input the check doubted is now a test in her source."""
     origin, source, other = with_origin
     _someone_else_pushes(other, "NOTES.md", "a note\n")
-    monkeypatch.setattr(goals, "_judged_again", lambda record, commit: ("PROBATION", [_COUNTED_ANOTHER_WAY]))
+    _judged_on_probation(monkeypatch)
     done = asyncio.run(mend(_the_fault(), proposals=80, seconds=900))
     _kept_after_probation(monkeypatch)
     settled = goals.settle_probation()
@@ -259,7 +290,7 @@ def test_a_guard_that_fails_on_origin_as_it_is_now_is_not_landed(with_origin, mo
     """Someone else changed what the change gave while it was on probation: a test of the old answer would be wrong."""
     origin, _source, other = with_origin
     _someone_else_pushes(other, "NOTES.md", "a note\n")
-    monkeypatch.setattr(goals, "_judged_again", lambda record, commit: ("PROBATION", [_COUNTED_ANOTHER_WAY]))
+    _judged_on_probation(monkeypatch)
     done = asyncio.run(mend(_the_fault(), proposals=80, seconds=900))
     _git("pull", "-q", "--rebase", "origin", "main", cwd=other)
     _someone_else_pushes(other, "planted_pkg/rows.py", _ROWS.replace("return len(rows)", "return len(rows) + 1"))
@@ -273,6 +304,7 @@ def test_a_guard_that_fails_on_origin_as_it_is_now_is_not_landed(with_origin, mo
 
 
 def test_a_mend_onto_an_unmoved_origin_is_not_judged_twice(with_origin, monkeypatch):
-    monkeypatch.setattr(goals, "_judged_again", lambda record, commit: pytest.fail("the commit the gates saw is what lands"))
+    monkeypatch.setattr(goals, "_ask_gates_in_checkout",
+                        lambda record, checkout: pytest.fail("the commit the gates saw is what lands"))
     done = asyncio.run(mend(_the_fault(), proposals=80, seconds=900))
     assert done["status"] == "merged"

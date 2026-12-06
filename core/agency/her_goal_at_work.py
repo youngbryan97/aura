@@ -36,7 +36,7 @@ import re
 import subprocess
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -754,7 +754,8 @@ def take_it_herself(slug: str) -> dict[str, Any]:
         # asked of every gate four times behind a change on probation 34 hours, and waited each time.
         logger.info("her draft for '%s' waits: '%s' is still on probation", record.goal[:60], standing.goal[:60])
         return {"ok": False, "why": f"another change of hers is on probation: {standing.slug}"}
-    head, commit = source_head(), str(record.offer.get("commit") or "")
+    head = record.base or source_head()
+    commit = str(record.offer.get("commit") or "")
     if head and commit and _git("merge-base", "--is-ancestor", head, commit, cwd=source_root()).returncode != 0:
         # Her source moved past the draft, and approve takes a draft only by fast-forward: it is carried onto her source
         # as it is now before a gate is asked. LIVE 26 November 2026 her yes asked every gate of her morphogenesis draft,
@@ -1056,17 +1057,53 @@ def _what_the_outside_check_doubted(said: dict[str, Any]) -> list[dict[str, Any]
 _ORIGIN_SECONDS = 120.0
 
 
-def _replayed_on_origin(record: GoalRecord, commit: str) -> str | dict[str, Any]:
-    """Her draft replayed onto origin's main in her workspace, and its tests run there: the new commit, or why not."""
-    workspace = record.workspace
-    workspace_head = _git("rev-parse", "HEAD", cwd=workspace)
-    if workspace_head.returncode != 0 or workspace_head.stdout.strip() != commit:
-        return {"why": "her workspace no longer holds the commit approved for replay"}
-    replayed = _git("-c", "user.name=Aura", "-c", "user.email=aura@localhost", "rebase", "origin/main", cwd=workspace,
-                    effect="workspace")
-    if replayed.returncode != 0:
-        _git("rebase", "--abort", cwd=workspace, effect="workspace")
-        return {"why": f"her draft does not apply on origin's main: {replayed.stderr.strip()[:240]}"}
+def _replayed_on_origin(record: GoalRecord, commit: str, *, autonomous: bool) -> dict[str, Any]:
+    """Replay and check the landing candidate without rewriting the offered draft's editable workspace."""
+    import tempfile
+
+    original = record.workspace
+    with tempfile.TemporaryDirectory(prefix="her-origin-checkout-") as temporary:
+        workspace = Path(temporary) / "source"
+        made = _git("worktree", "add", "-q", "--detach", str(workspace), commit, cwd=original, effect="workspace")
+        if made.returncode != 0:
+            return {"why": f"her draft could not be checked out for replay: {made.stderr.strip()[:240]}"}
+        try:
+            upstream = _git("rev-parse", "origin/main", cwd=workspace).stdout.strip()
+            if not upstream:
+                return {"why": "origin's main could not be read for replay"}
+            replayed = _git("-c", "user.name=Aura", "-c", "user.email=aura@localhost", "rebase", upstream,
+                            cwd=workspace, effect="workspace")
+            if replayed.returncode != 0:
+                return {"why": f"her draft does not apply on origin's main: {replayed.stderr.strip()[:240]}"}
+            landed = _git("rev-parse", "HEAD", cwd=workspace).stdout.strip()
+            if not landed or landed == upstream:
+                return {"why": "replay produced no draft to land on origin's main"}
+            if autonomous:
+                diff = _git("diff", "--name-only", "--no-renames", "-z", upstream, landed, cwd=workspace)
+                files = [name for name in diff.stdout.split("\0") if name]
+                if diff.returncode != 0 or not files:
+                    return {"why": "the files changed by the replayed draft could not be established"}
+                if any(governs_her(name) for name in files):
+                    return {"why": "the replayed draft changes her own governance, so it waits for Bryan"}
+                candidate = replace(record, base=upstream, offer={**record.offer, "commit": landed, "files": files})
+                gates = _ask_gates_in_checkout(candidate, workspace)
+                failed = next((name for name, gate in gates.items() if gate.get("passed") is not True), "")
+                if failed or not gates:
+                    return {"why": f"her draft, replayed on origin's main, did not pass {failed or 'its gates'}",
+                            "replay_check": {"commit": landed, "base": upstream, "gates": gates}}
+                outside = gates.get("outside-check", {})
+                return {"landed": landed, "gates": gates, "gates_commit": landed,
+                        "doubted_on_replay": bool(doubted_by(gates)),
+                        "what_it_changed": outside.get("what_it_changed", [])}
+            return _check_manually_approved_replay(record, workspace, landed)
+        finally:
+            removed = _git("worktree", "remove", "--force", str(workspace), cwd=original, effect="workspace")
+            if removed.returncode != 0:
+                logger.warning("Could not remove the origin replay checkout: %s", removed.stderr.strip()[-400:])
+
+
+def _check_manually_approved_replay(record: GoalRecord, workspace: Path, commit: str) -> dict[str, Any]:
+    """Keep the focused checks for a replay of an explicitly approved draft."""
     tests = tests_that_touch(list(record.offer.get("files") or []), workspace)
     if tests:
         import sys
@@ -1078,11 +1115,15 @@ def _replayed_on_origin(record: GoalRecord, commit: str) -> str | dict[str, Any]
                                     *tests], cwd=workspace, env=env)
         if not passed:
             return {"why": f"her draft, replayed on origin's main, fails its tests: {tail[-400:]}"}
-    return _git("rev-parse", "HEAD", cwd=workspace).stdout.strip()
+    verdict, doubted_on = _judged_again(workspace, commit)
+    if verdict == "REFUSED":
+        return {"why": "her draft, replayed on origin's main, is refused by the outside check there"}
+    return {"landed": commit, "doubted_on_replay": verdict not in ("HELD", "NOT_APPLICABLE"),
+            "what_it_changed": doubted_on}
 
 
-def _judged_again(record: GoalRecord, commit: str) -> tuple[str, list[dict[str, Any]]]:
-    """The outside check's verdict on ``commit`` in her workspace, as written: HELD, PROBATION, REFUSED, or
+def _judged_again(workspace: Path, commit: str) -> tuple[str, list[dict[str, Any]]]:
+    """The outside check's verdict on ``commit`` in the replay checkout: HELD, PROBATION, REFUSED, or
     NOT_APPLICABLE where her source has no outside check, with the inputs it doubted. A verdict not written is "" and
     counts as a doubt."""
     import sys
@@ -1095,8 +1136,8 @@ def _judged_again(record: GoalRecord, commit: str) -> tuple[str, list[dict[str, 
     from core.self_modification.a_checks_environment import a_checks_environment
 
     env = a_checks_environment(log_prefix="her-gate-logs-")
-    passed, _tail = _run_a_gate(["nice", "-n", "10", sys.executable, str(outside), "--repo", str(record.workspace),
-                                 "--commit", commit, "--result", str(shown)], cwd=record.workspace, env=env)
+    passed, _tail = _run_a_gate(["nice", "-n", "10", sys.executable, str(outside), "--repo", str(workspace),
+                                 "--commit", commit, "--result", str(shown)], cwd=workspace, env=env)
     said = _the_verdict_written(shown)
     verdict = str(said.get("verdict") or "")
     if verdict:
@@ -1105,12 +1146,12 @@ def _judged_again(record: GoalRecord, commit: str) -> tuple[str, list[dict[str, 
     return ("" if passed else "REFUSED"), []
 
 
-def _onto_origin(record: GoalRecord, commit: str) -> dict[str, Any]:
+def _onto_origin(record: GoalRecord, commit: str, *, autonomous: bool) -> dict[str, Any]:
     """Her draft on origin's main before it goes into the source she runs on, so the two cannot part.
 
     Her own yes took a draft into her source on disk only. A deploy fast-forwards her source to origin's main, so it
     would then have found the two parted. Where origin's main has moved past her draft's base, the draft is replayed
-    onto it in her workspace and its tests run again there, and the replayed commit is what lands. Returns
+    onto it and checked in an independent checkout, and the replayed commit is what lands. Returns
     ``{"landed": commit}``, ``{"why": ...}`` when it could not land, or ``{}`` when her source has no origin.
     """
     root = source_root()
@@ -1130,26 +1171,21 @@ def _onto_origin(record: GoalRecord, commit: str) -> dict[str, Any]:
             return previous or {"landed": commit}
         if attempt == 2:
             break
-        doubted_again = False
-        doubted_on: list[dict[str, Any]] = []
+        landing = previous or {"landed": commit}
+        if autonomous and commit != offered and landing.get("gates_commit") != commit:
+            # A pre-existing push receipt can be reconciled above. To send it again needs proof for this revision.
+            commit, landing = offered, {"landed": offered}
         if _git("merge-base", "--is-ancestor", "origin/main", commit, cwd=root).returncode != 0:
-            replayed = _replayed_on_origin(record, commit)
-            if isinstance(replayed, dict):
-                return replayed
-            commit = replayed
-            # What lands is the replayed commit, on source the gates never saw: it is judged again before it is pushed.
-            verdict, doubted_on = _judged_again(record, commit)
-            if verdict == "REFUSED":
-                return {"why": "her draft, replayed on origin's main, is refused by the outside check there"}
-            doubted_again = verdict not in ("HELD", "NOT_APPLICABLE")
-            if doubted_again and not record.offer.get("on_probation") and change_on_probation() is not None:
-                return {"why": "her draft, replayed on origin's main, is in doubt there, and another change of hers is "
-                               "already on probation"}
-        landing = {"landed": commit}
-        if doubted_again:
-            landing.update(doubted_on_replay=True, what_it_changed=doubted_on)
-        elif previous and previous["landed"] == commit:
-            landing = previous
+            landing = _replayed_on_origin(record, offered, autonomous=autonomous)
+            if "why" in landing:
+                return landing
+            commit = landing["landed"]
+        if landing.get("doubted_on_replay") and change_on_probation() is not None:
+            return {"why": "her draft, replayed on origin's main, is in doubt there, and another change of hers is "
+                           "already on probation"}
+        current = load(record.slug, require_readable=True)
+        if current is None or current.status != OFFERED or current.offer.get("commit") != offered:
+            return {"why": "the offer changed while the replay was being checked"}
         record.offer["origin_attempt"] = {"offered": offered, "landing": landing}
         _write_now(record)
         previous = landing
@@ -1204,15 +1240,24 @@ def approve(
     moved = _git("merge-base", "--is-ancestor", "HEAD", commit, cwd=root)
     if moved.returncode != 0:
         return {"ok": False, "why": "the source she runs on moved since her draft; she has to bring her draft up to it"}
-    landed = _onto_origin(record, commit)
+    landed = _onto_origin(record, commit, autonomous=by == "herself")
     if "why" in landed:
+        current = load(slug, require_readable=True)
+        if current is None or current.status != OFFERED or current.offer.get("commit") != commit:
+            return {"ok": False, "why": "the offer changed while the replay was being checked"}
+        if "replay_check" in landed:
+            record.offer["origin_replay_check"] = landed["replay_check"]
         record.said.append({"words": f"My yes could not land my draft: {landed['why']}", "at": time.time()})
         _write_now(record)
         logger.warning("her draft for '%s' did not land: %s", record.goal[:60], landed["why"][:200])
         return {"ok": False, "why": landed["why"]}
     if landed:
         commit, on_disk = landed["landed"], _onto_disk(landed["landed"])
-        if landed.get("doubted_on_replay"):
+        if landed.get("gates_commit"):
+            gates = landed["gates"]
+            record.offer["gates_commit"] = landed["gates_commit"]
+            record.offer["on_probation"] = landed["doubted_on_replay"]
+        elif landed.get("doubted_on_replay"):
             record.offer["on_probation"] = True
     else:
         merged = _git("merge", "--ff-only", commit, cwd=root, effect="merge")
@@ -1230,7 +1275,7 @@ def approve(
         record.offer["gates"] = gates  # the receipt of her own yes: what each gate said
     # What the outside check saw it answer differently, from the commit that landed: a guard is written of it if it
     # survives probation.
-    changed = (landed.get("what_it_changed") if landed.get("doubted_on_replay")
+    changed = (landed.get("what_it_changed") if "gates_commit" in landed or landed.get("doubted_on_replay")
                else ((gates or {}).get("outside-check") or {}).get("what_it_changed"))
     if changed:
         record.offer["what_it_changed"] = changed
