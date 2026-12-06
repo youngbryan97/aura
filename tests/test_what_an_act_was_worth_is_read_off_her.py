@@ -135,6 +135,41 @@ def _act(hers, came, *, during=None, kind: str = "find_out"):
     return asyncio.run(hers.own.once())
 
 
+@pytest.mark.asyncio
+async def test_own_time_keeps_one_action_in_flight_without_a_lock_during_persistence(hers, monkeypatch):
+    from core.rebuilding import her_build_writes
+    from core.runtime.lockdep import assert_no_locks_held
+
+    governed = her_build_writes.governed
+    checked_writes = []
+
+    def write(*args, **kwargs):
+        assert_no_locks_held("own-time checkpoint", strict=True)
+        checked_writes.append(args[0])
+        return governed(*args, **kwargs)
+
+    monkeypatch.setattr(her_build_writes, "governed", write)
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def does():
+        entered.set()
+        await finish.wait()
+        return CameOf(got=1.0)
+
+    hers.own.offers("acts", lambda: [Option("find:tides", "find", "find tides", does=does)])
+    async with asyncio.timeout(10):
+        running = asyncio.create_task(hers.own.once())
+        await entered.wait()
+        assert await hers.own.once() is None
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        finish.set()
+        assert (await hers.own.once())["got"] == 1.0
+    assert "write_text" in checked_writes
+
+
 def test_what_her_model_is_asked_for_is_words_and_nothing_else() -> None:
     assert set(Thought.model_fields) == {"thinks"}
 

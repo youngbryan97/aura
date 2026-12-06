@@ -27,7 +27,7 @@ from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
 from core.agency.her_inquiries import KEPT, Inquiry
 from core.agency.what_she_does_next import CameOf, Chosen, Option, WhatSheDoesNext, get_what_she_does_next
 from core.runtime.errors import record_degradation
-from core.runtime.lockdep import checked_async_lock, checked_lock
+from core.runtime.lockdep import checked_lock
 from core.understanding.requests_of_her import HERSELF  # noqa: F401 - who her own requests are from, as her own time names it
 
 logger = logging.getLogger("Aura.HerOwnTime")
@@ -114,7 +114,7 @@ class HerOwnTime:
         #: How many times somebody has spoken to her, so that an act can tell whether anybody did while it went on.
         self._spoken_to = 0
         self._loaded = False
-        self._going = checked_async_lock("her_own_time.going")
+        self._going = False
 
     def offers(self, name: str, what: Offers) -> None:
         """A part of her that can do something says what it could do."""
@@ -158,9 +158,11 @@ class HerOwnTime:
 
     async def once(self) -> dict[str, Any] | None:
         """Choose something and do it; the choice and what came of it. None where she rests, or is doing something already."""
-        if self._going.locked():
-            return None
-        async with self._going:
+        with self._lock:
+            if self._going:
+                return None
+            self._going = True
+        try:
             await asyncio.to_thread(self._load)
             await asyncio.to_thread(self.reads_what_her_agents_found)
             options = await self.options()
@@ -170,7 +172,9 @@ class HerOwnTime:
             option, chosen = picked
             assert option.does is not None
             if self.may is not None and not await self.may(option):
-                self.chooser.learn(chosen, CameOf(put_down=True, what="her Will refused it"), cost_s=option.cost_s)
+                await asyncio.to_thread(
+                    self.chooser.learn, chosen, CameOf(put_down=True, what="her Will refused it"), cost_s=option.cost_s,
+                )
                 logger.info("Her Will refused it: %s", option.what[:160])
                 return None
             why = ("I was already committed to this work." if option.owed else
@@ -187,7 +191,9 @@ class HerOwnTime:
             except TimeoutError:
                 came = CameOf(got=0.0, what=f"it was still going after {AN_ACT_S / 60:.0f} minutes")
             except asyncio.CancelledError:
-                self.chooser.learn(chosen, CameOf(put_down=True, what="she was stopped"), cost_s=option.cost_s)
+                await asyncio.to_thread(
+                    self.chooser.learn, chosen, CameOf(put_down=True, what="she was stopped"), cost_s=option.cost_s,
+                )
                 raise
             except _RECOVERABLE as exc:
                 record_degradation("her_own_time", exc, severity="info", action=f"what she chose to do broke off: {option.what[:80]}")
@@ -212,6 +218,9 @@ class HerOwnTime:
             await self.keep()
             return {"what": option.what, "kind": option.kind, "why": chosen.says(), "came": came.what, "got": came.got, "reward": reward,
                     "thinks": thought["thinks"] if thought is not None else ""}
+        finally:
+            with self._lock:
+                self._going = False
 
     async def _thought_of(self, chosen: Chosen, came: CameOf) -> dict[str, Any] | None:
         """What she makes of what she did, where she makes anything of it: kept, and where she would tell somebody, among what

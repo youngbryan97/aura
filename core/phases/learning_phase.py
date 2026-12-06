@@ -249,7 +249,9 @@ async def read_what_the_turn_was_worth(state: AuraState, *, person: str = "", se
                 # She is in a conversation with them from here until she is
                 # free again; the turns between their messages are part of it.
                 who = about[0]
-                get_what_she_wants().started(who, "conversation", label=who.split(":", 1)[1])
+                await asyncio.to_thread(
+                    get_what_she_wants().started, who, "conversation", label=who.split(":", 1)[1],
+                )
             said = _said_this_turn(state)
             # Whoever the turn was with, named by the door it came through or
             # by her own reading of who was in it. A turn through the kernel
