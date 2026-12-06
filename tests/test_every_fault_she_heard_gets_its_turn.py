@@ -85,6 +85,7 @@ def test_a_fault_recorded_without_being_raised_is_kept_as_the_call_that_recorded
     assert (call.qualname, call.error_type) == ("check", "builtins.RuntimeError")
     assert call.call_source("check") == "check(limit=-1, path=__import__('pathlib').PosixPath('/tmp/x'))"
     assert record.raised_in == ("recording_pkg.planted", "check")
+    assert record.exception_class == "builtins.RuntimeError"
 
 
 def test_a_fault_is_made_again_only_where_she_made_it():
@@ -100,7 +101,7 @@ def test_a_fault_is_made_again_only_where_she_made_it():
 
 def test_the_written_test_checks_the_place_a_recorded_fault_came_from():
     source = heard.test_source(_fault("core/notes.py", "count"))
-    assert "where == ('core.notes', 'count')" in source
+    assert "('core.notes', 'count', 'core/notes.py')" in source
     namespace: dict = {}
     exec(compile(source.replace("from core.notes import count\n", ""), "kept", "exec"), namespace)  # noqa: S102
     assert isinstance(namespace["_recorded_since"], types.FunctionType)

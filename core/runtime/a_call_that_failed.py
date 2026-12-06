@@ -314,6 +314,14 @@ def the_call_that_failed(error: BaseException) -> FailedCall | str:
     call = a_call_written_back(frame, raised=True)
     if isinstance(call, str):
         return call
+    causes, codes = _exception_evidence(error)
+    return dataclasses.replace(call, line=int(line or 0), error_type=f"{type(error).__module__}.{type(error).__qualname__}",
+                               error_message=str(error)[:500], below=below, causes=causes,
+                               codes=codes, caller=_the_call_that_gave_it(walked, index))
+
+
+def _exception_evidence(error: BaseException) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """Keep the exception chain whether the outer exception was raised or reported."""
     chain: list[BaseException] = []
     held: BaseException | None = error
     while held is not None and len(chain) < 6:
@@ -321,10 +329,7 @@ def the_call_that_failed(error: BaseException) -> FailedCall | str:
         held = held.__cause__ or (None if held.__suppress_context__ else held.__context__)
     codes = tuple((name, str(value)) for one in chain for name in ("sqlite_errorname", "sqlite_errorcode")
                   if isinstance(value := getattr(one, name, None), (str, int)) and not isinstance(value, bool))
-    return dataclasses.replace(call, line=int(line or 0), error_type=f"{type(error).__module__}.{type(error).__qualname__}",
-                               error_message=str(error)[:500], below=below,
-                               causes=tuple(f"{type(one).__module__}.{type(one).__qualname__}" for one in chain[1:]),
-                               codes=codes, caller=_the_call_that_gave_it(walked, index))
+    return tuple(f"{type(one).__module__}.{type(one).__qualname__}" for one in chain[1:]), codes
 
 
 #: Wrappers of hers that only hand an error on, passed through to find the call that made it.
@@ -352,8 +357,9 @@ def the_call_that_recorded(error: BaseException, frame: FrameType | None) -> Fai
     call = a_call_written_back(frame, raised=True)
     if isinstance(call, str):
         return call
+    causes, codes = _exception_evidence(error)
     return dataclasses.replace(call, error_type=f"{type(error).__module__}.{type(error).__qualname__}",
-                               error_message=str(error)[:500])
+                               error_message=str(error)[:500], causes=causes, codes=codes)
 
 
 def a_call_written_back(frame: FrameType, *, raised: bool = False) -> FailedCall | str:

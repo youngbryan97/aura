@@ -146,6 +146,7 @@ class DegradationRecord:
     failed_call: Any = None
     #: The function of hers it was raised in, as (module, qualified name), whether or not the call could be kept.
     raised_in: tuple[str, str] | None = None
+    exception_class: str = ""
 
 
 class DegradationTracker:
@@ -765,6 +766,7 @@ def _record_degradation_backpressure_decision(_is_timeout, _shutting_down, actio
         traceback_summary=tb[:1000],
         failed_call=failed_call,
         raised_in=raised_in,
+        exception_class=f"{type(error).__module__}.{type(error).__qualname__}",
     )
     _tracker.record(record)
 

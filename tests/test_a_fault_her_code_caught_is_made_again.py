@@ -23,10 +23,16 @@ pytestmark = pytest.mark.unit
 
 #: Her runtime's degradation tracker as a workspace of hers has it, for a tree of its own.
 _ERRORS = textwrap.dedent('''
+    from pathlib import Path
+    from types import SimpleNamespace
+
+
     class _Record:
-        def __init__(self, error_type, raised_in):
-            self.error_type = error_type
+        def __init__(self, error, raised_in, file, line):
+            self.error_type = type(error).__qualname__
+            self.exception_class = f"{type(error).__module__}.{type(error).__qualname__}"
             self.raised_in = raised_in
+            self.failed_call = SimpleNamespace(file=file, line=line)
 
 
     class _Tracker:
@@ -49,8 +55,10 @@ _ERRORS = textwrap.dedent('''
         while tb.tb_next is not None:
             tb = tb.tb_next
         frame = tb.tb_frame
-        _TRACKER.records.append(_Record(type(error).__qualname__,
-                                        (frame.f_globals["__name__"], frame.f_code.co_qualname)))
+        root = Path(__file__).resolve().parents[2]
+        file = Path(frame.f_code.co_filename).resolve().relative_to(root).as_posix()
+        _TRACKER.records.append(_Record(error, (frame.f_globals["__name__"], frame.f_code.co_qualname),
+                                       file, tb.tb_lineno))
 ''')
 _PLANTED = textwrap.dedent('''
     import asyncio
@@ -146,6 +154,23 @@ def test_a_fault_her_code_caught_and_recorded_is_made_again_when_it_records_it_a
     (tree / "planted_pkg" / "planted.py").write_text(
         _PLANTED.replace("return int(text)", "return int(text) if text.isdigit() else None"))
     assert not asyncio.run(faults.reproduce(heard, tree)).reproduced, "mended, it records nothing and passes"
+
+
+def test_a_recorded_exception_with_the_same_short_name_is_not_a_match(workspace):
+    tree, _ = workspace
+    actual = tree / "planted_pkg" / "planted.py"
+    actual.write_text(
+        _PLANTED.replace("return int(text)", "raise ValueError(text)")
+        + "\n\nclass ValueError(Exception):\n    pass\n",
+    )
+    call = a_call_that_failed.FailedCall(
+        module="planted_pkg.planted", qualname="count_in", file="planted_pkg/planted.py",
+        line=9, error_type="builtins.ValueError", error_message="invalid literal",
+        keywords=(("text", "'many'"),),
+    )
+    heard = faults.HeardFault(call, "planted", 0.0, 0.0)
+    result = asyncio.run(faults.reproduce(heard, tree))
+    assert not result.reproduced and "1 passed" in result.output
 
 
 def test_a_database_another_connection_held_is_made_again_with_it_held(workspace):

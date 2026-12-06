@@ -361,9 +361,17 @@ def _records():
 
 
 def _recorded_since(before):
-    """What her degradation tracker recorded after ``before``, by kind and the function of hers it was raised in: a
-    fault her code catches and records is made again when the call records it again, raised or not."""
-    return [(record.error_type, getattr(record, "raised_in", None)) for record in _records() if id(record) not in before]
+    """Return the complete identity witnessed by the degradation tracker."""
+    seen = {id(record) for record in before}
+    for record in _records():
+        if id(record) in seen:
+            continue
+        saved = getattr(record, "failed_call", None)
+        kind = getattr(record, "exception_class", "") or getattr(saved, "error_type", "")
+        where = getattr(record, "raised_in", None)
+        if where and getattr(saved, "file", None):
+            yield {"kind": kind, "module": where[0], "function": where[1],
+                   "file": saved.file, "line": saved.line, "recorded": True}
 '''
 
 _COMPLETE_CALL = '''
@@ -444,14 +452,12 @@ def test_source(fault: HeardFault) -> str:
         head + "".join(imports) + _RECORDED_AGAIN + _COMPLETE_CALL + (_HELD_BY_ANOTHER if held else "") + "\n\n"
         f"def {Path(name_of(fault)).stem}({'monkeypatch' if held else ''}):\n"
         + ("    monkeypatch.setattr(sqlite3, \"connect\", _held_by_another())\n" if held else "")
-        + "    before = {id(record) for record in _records()}\n"
+        + "    before = _records()\n"
         + made
-        + f"    again = [kind for kind, where in _recorded_since(before) if kind.rsplit('.', 1)[-1] == {kind!r}\n"
-        + f"             and where == ({call.module!r}, {call.qualname!r})]\n"
+        + f"    again = [item for item in _recorded_since(before) if item['kind'] == {call.error_type!r}\n"
+        + f"             and (item['module'], item['function'], item['file']) == ({call.module!r}, {call.qualname!r}, {call.file!r})]\n"
         + "    if again:\n"
-        + f"        raise _RecordedFaultAgain('it recorded {kind} again', "
-          f"{{'kind': again[0], 'module': {call.module!r}, 'function': {call.qualname!r}, "
-          f"'file': {call.file!r}, 'recorded': True}})\n"
+        + f"        raise _RecordedFaultAgain('it recorded {kind} again', again[0])\n"
     )
 
 
@@ -588,15 +594,8 @@ async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
         await gateway.write_text_async(path, test_source(fault), source="faults_she_can_reproduce")
     test_failed, output, witness = await asyncio.to_thread(_run_the_test, test, Path(workspace))
     call = fault.call
-    kind = witness.get("kind")
-    if witness.get("recorded") is True:
-        # Legacy degradation records name the exception class without its
-        # module. The exact application module/function must still agree.
-        same_kind = kind in (call.error_type, _error_name(call))
-    else:
-        same_kind = kind == call.error_type
     reproduced = (
-        test_failed and same_kind and witness.get("file") == call.file
+        test_failed and witness.get("kind") == call.error_type and witness.get("file") == call.file
         and witness.get("module") == call.module and witness.get("function") == call.qualname
     )
     line = witness.get("line")
