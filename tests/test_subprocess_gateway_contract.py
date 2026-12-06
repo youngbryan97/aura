@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -1299,25 +1300,34 @@ def test_proof_tooling_run_allowed_in_test_mode_with_live_governance(
     assert result.stdout.strip() == "proof-ok"
 
 
-def test_proof_tooling_run_allowed_with_explicit_child_test_env(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_child_environment_cannot_authorize_live_offline_tooling(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess_gateway, "governance_runtime_active", lambda: True)
     monkeypatch.delenv("AURA_TEST_MODE", raising=False)
-    child_env = os.environ.copy()
-    child_env["AURA_TEST_MODE"] = "1"
 
-    result = subprocess_gateway.SubprocessGateway().run(
-        [sys.executable, "-c", "print('proof-env-ok')"],
-        timeout=5,
-        env=child_env,
-        offline_tooling=True,
-        source="certification_tooling:test",
-        accelerator_capability="none",
+    with pytest.raises(subprocess_gateway.GovernanceViolation):
+        subprocess_gateway.SubprocessGateway().run(
+            [sys.executable, "-V"], timeout=5, env={"AURA_TEST_MODE": "1"}, offline_tooling=True,
+            source="certification_tooling:test", accelerator_capability="none",
+        )
+
+
+def test_restricted_child_inherits_only_the_explicit_base_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subprocess_gateway, "governance_runtime_active", lambda: False)
+    monkeypatch.setenv("API_KEY", "synthetic")
+    monkeypatch.setenv("UNCLASSIFIED_PARENT_VALUE", "synthetic")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    captured = {}
+
+    def launch(command, **options):
+        captured.update(options["env"])
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess_gateway, "_run_bounded_by_its_work", launch)
+    subprocess_gateway.SubprocessGateway().run(
+        [sys.executable, "-V"], timeout=5, source="generated_code:test", accelerator_capability="none",
     )
-
-    assert result.returncode == 0
-    assert result.stdout.strip() == "proof-env-ok"
+    assert captured["PATH"] == "/usr/bin:/bin"
+    assert "API_KEY" not in captured and "UNCLASSIFIED_PARENT_VALUE" not in captured
 
 
 def test_non_proof_tooling_still_denied_in_test_mode_with_live_governance(

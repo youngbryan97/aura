@@ -47,7 +47,6 @@ from .subprocess_privilege import (  # noqa: F401  (re-exported: they were defin
     _desktop_safe_mode_requested,  # noqa: F401  (read at call time by the lifted module)
     _effective_env_value,  # noqa: F401  (read at call time by the lifted module)
     _enforce_process_privilege,
-    _record_privilege_degradation,  # noqa: F401  (read at call time by the lifted module)
     _require_effect_governance,
     _truthy_env_value,  # noqa: F401  (read at call time by the lifted module)
     _validate_delegated_governance_environment,
@@ -920,7 +919,6 @@ class SubprocessGateway:
             offline_tooling=offline_tooling,
             source=source,
             command=command,
-            env=env,
         )
         _validate_delegated_governance_environment(env, source=source)
         _require_not_shutting_down(
@@ -933,6 +931,7 @@ class SubprocessGateway:
         if not read_only and not offline_bypass:
             _require_effect_governance(f"subprocess_gateway.run:{source}")
         _validate_desktop_safe_subprocess(command, env=env, source=source, operation="run")
+        env = _enforce_process_privilege(env=env, source=source, operation="run")
         resource_token = (
             begin_shutdown_resource_creation_scope()
             if is_shutdown_requested() and allow_during_shutdown and read_only
@@ -1160,7 +1159,6 @@ class SubprocessGateway:
                     offline_tooling=offline_tooling,
                     source=source,
                     command=command,
-                    env=env,
                 )
                 _require_not_shutting_down(
                     f"subprocess_gateway.run_model_blocking:{source}",
@@ -1180,6 +1178,7 @@ class SubprocessGateway:
                     operation="run_model_blocking",
                 )
                 # Deliberately inherit the outer worker's isolated process group.
+                env = _enforce_process_privilege(env=env, source=source, operation="run_model_blocking")
                 child_env = dict(env) if env is not None else dict(os.environ)
                 for key in (*_DELEGATED_GOVERNANCE_ENV_KEYS, *_INHERITED_MODEL_LANE_ENV_KEYS):
                     child_env.pop(key, None)
@@ -1376,7 +1375,6 @@ class SubprocessGateway:
             offline_tooling=offline_tooling,
             source=source,
             command=command,
-            env=env,
         )
         _validate_delegated_governance_environment(env, source=source)
         _require_not_shutting_down(
@@ -1388,7 +1386,7 @@ class SubprocessGateway:
         if not read_only and not offline_bypass:
             _require_effect_governance(f"subprocess_gateway.spawn:{source}")
         _validate_desktop_safe_subprocess(command, env=env, source=source, operation="spawn")
-        _enforce_process_privilege(env=env, source=source, operation="spawn")
+        env = _enforce_process_privilege(env=env, source=source, operation="spawn")
         if stdout is not None and stdout_path is not None:
             raise ValueError("stdout and stdout_path are mutually exclusive")
         if stderr is not None and stderr_path is not None:
@@ -1494,7 +1492,6 @@ class SubprocessGateway:
             offline_tooling=offline_tooling,
             source=source,
             command=command,
-            env=env,
         )
         _validate_delegated_governance_environment(env, source=source)
         _require_not_shutting_down(
@@ -1506,7 +1503,7 @@ class SubprocessGateway:
         if not read_only and not offline_bypass:
             _require_effect_governance(f"subprocess_gateway.spawn_async:{source}")
         _validate_desktop_safe_subprocess(command, env=env, source=source, operation="spawn_async")
-        _enforce_process_privilege(env=env, source=source, operation="spawn_async")
+        env = _enforce_process_privilege(env=env, source=source, operation="spawn_async")
         claim = _resolve_accelerator_claim(
             command,
             source=source,
