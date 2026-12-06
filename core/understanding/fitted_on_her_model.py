@@ -200,11 +200,15 @@ class FittedOnHerModel:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
-        keys = sorted(states)
-        buffer = io.BytesIO()
-        np.savez(buffer, keys=np.asarray(keys), states=np.stack([states[k] for k in keys]).astype(np.float16))
+        def encode() -> bytes:
+            keys = sorted(states)
+            buffer = io.BytesIO()
+            np.savez(buffer, keys=np.asarray(keys), states=np.stack([states[k] for k in keys]).astype(np.float16))
+            return buffer.getvalue()
+
+        payload = await asyncio.to_thread(encode)
         with local_internal_governed_scope("understanding.states", domain="file_write"):
-            await get_file_write_gateway().write_bytes_async(self._where(model), buffer.getvalue(), source="understanding.states")
+            await get_file_write_gateway().write_bytes_async(self._where(model), payload, source="understanding.states")
 
     @staticmethod
     def model_of(client: Any) -> str:
@@ -216,8 +220,9 @@ class FittedOnHerModel:
             return path
 
     def ready(self, client: Any) -> bool:
+        model = self.model_of(client)
         with self._lock:
-            return self._held.fitted is not None and self._held.model == self.model_of(client)
+            return self._held.fitted is not None and self._held.model == model
 
     def status(self) -> dict[str, Any]:
         declared = self.examples()
@@ -234,7 +239,7 @@ class FittedOnHerModel:
 
     async def learn(self, client: Any, *, waiting: Any = None) -> bool:
         """Read what examples are not yet read and fit. ``waiting`` says whether a person is; while one is, nothing is read."""
-        model = self.model_of(client)
+        model = await asyncio.to_thread(self.model_of, client)
         ask = getattr(client, "states_at_turn", None)
         if not model or not callable(ask):
             return False
@@ -272,8 +277,11 @@ class FittedOnHerModel:
                 return False
             if missing:
                 await self._save(model, {key: states[key] for key in wanted})
-            fitted = await asyncio.to_thread(fit, np.stack([states[key] for key in wanted]),
-                                             [kind for kind, _text in given], kind_of_nothing=self._nothing)
+            def fit_cohort() -> Fitted:
+                return fit(np.stack([states[key] for key in wanted]),
+                           [kind for kind, _text in given], kind_of_nothing=self._nothing)
+
+            fitted = await asyncio.to_thread(fit_cohort)
             with self._lock:
                 self._held.fitted, self._held.states, self._held.model = fitted, {k: states[k] for k in wanted}, model
                 self._held.cohort = cohort
@@ -311,7 +319,7 @@ class FittedOnHerModel:
         """The probability of each kind for one transcript, or None where it is not read."""
         with self._lock:
             fitted, model = self._held.fitted, self._held.model
-        if fitted is None or model != self.model_of(client):
+        if fitted is None or model != await asyncio.to_thread(self.model_of, client):
             return None
         # One turn is read for several things, and her model's states at its end are the same for all of them.
         key = (model, self._key(text))

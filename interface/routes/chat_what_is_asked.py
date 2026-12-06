@@ -124,7 +124,7 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
         client, reads = her_client(), get_what_is_asked()
         if client is None:
             return None
-        if not reads.ready(client):
+        if not await asyncio.to_thread(reads.ready, client):
             begin_reading_what_is_asked()
             not_read(said)
             return None

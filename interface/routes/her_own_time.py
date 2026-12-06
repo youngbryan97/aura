@@ -184,7 +184,7 @@ async def _asks(goal: str) -> str:
     from interface.routes.chat_what_is_asked import her_client
 
     client, reads = her_client(), get_what_is_asked()
-    if client is None or not reads.ready(client):
+    if client is None or not await asyncio.to_thread(reads.ready, client):
         return ""
     if goal not in _READ:
         asked = await reads.read(goal, (), client=client)
