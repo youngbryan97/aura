@@ -118,9 +118,7 @@ class CognitiveHeartbeat:
         self._start_time = time.time()
         self._consecutive_tick_failures: int = 0
 
-        # Noise Reduction
-        self._last_alert_times: dict[str, float] = {}
-        self._last_alert_urgency: dict[str, float] = {}
+        self._last_qualia_norm: float = 0.0
 
         # Phase II: CEL Bridge (lazy-loaded from ServiceContainer)
         self._cel_bridge = None
@@ -666,7 +664,7 @@ class CognitiveHeartbeat:
 
         # ── 7. EMIT to ThoughtStream ────────────────────────────────────
         if winner:
-            await self._emit_thought(winner, state, tick)
+            await self._emit_thought(winner, tick)
 
         # ── 7b. EMIT Telemetry to HUD ──────────────────────────────────
         await self._emit_telemetry(winner, state, tick, surprise)
@@ -883,24 +881,25 @@ class CognitiveHeartbeat:
         # it is better at it than a constant. A bid enters when there is
         # something to say and the competition decides.
 
-        # --- Drive candidate ---
-        reserve = state.get("drive_reserve")
-        if isinstance(reserve, DriveReserve) and reserve.unmet > _BID_FLOOR:
-            self._last_alert_times[reserve.name] = time.time()
-            self._last_alert_urgency[reserve.name] = reserve.unmet
-            await self.workspace.submit(
-                CognitiveCandidate(
-                    content=drive_reading(reserve.name, reserve.unmet),
-                    source=f"drive_{reserve.name}",
-                    # The motivation budget is one bidder whichever drive is
-                    # currently lowest; fatigue applies to it, not to the name
-                    # of this turn's dominant drive.
-                    bidder_id="drives",
-                    priority=reserve.unmet,
-                    affect_weight=affect_weight,
-                    drive_reserve=reserve,
+        # The full reserves remain observable. The bid is the unread loss,
+        # so a shortage heard once leaves room for what might address it.
+        needs = [
+            (self.workspace.reserve_attention_need(reserve, resolution=_BID_FLOOR), reserve)
+            for reserve in state.get("drive_reserves", ())
+        ]
+        if needs:
+            priority, reserve = max(needs, key=lambda need: need[0])
+            if priority > _BID_FLOOR:
+                await self.workspace.submit(
+                    CognitiveCandidate(
+                        content=drive_reading(reserve.name, reserve.unmet),
+                        source=f"drive_{reserve.name}",
+                        bidder_id="drives",
+                        priority=priority,
+                        affect_weight=affect_weight,
+                        drive_reserve=reserve,
+                    )
                 )
-            )
 
         # --- Affect candidate ---
         # The same channel as the feelings the cycle's own builder bids
@@ -975,8 +974,8 @@ class CognitiveHeartbeat:
         qualia_synthesizer = optional_service("qualia_synthesizer", default=None)
         if qualia_synthesizer is not None:
             now_norm = max(0.0, float(getattr(qualia_synthesizer, "q_norm", 0.0) or 0.0))
-            was_norm = max(0.0, float(self._last_alert_urgency.get("qualia_surge", 0.0) or 0.0))
-            self._last_alert_urgency["qualia_surge"] = now_norm
+            was_norm = self._last_qualia_norm
+            self._last_qualia_norm = now_norm
             total = now_norm + was_norm
             rise = 0.0 if total <= 1e-9 else now_norm / total
             if rise > _BID_FLOOR and now_norm > 0.0:
@@ -1074,24 +1073,20 @@ class CognitiveHeartbeat:
                 )
             )
 
-    async def _emit_thought(
-        self,
-        winner: CognitiveCandidate,
-        state: dict[str, Any],
-        tick: int,
-    ):
-        """Emit the winning broadcast to the existing ThoughtStream."""
+    async def _emit_thought(self, winner: CognitiveCandidate, tick: int) -> None:
+        """Emit the heartbeat's account of a winning broadcast."""
+        if winner.drive_reserve is not None:
+            # GlobalWorkspace publishes the reserve's one attention report.
+            return
         try:
             from core.thought_stream import get_emitter
 
             emitter = get_emitter()
             mods = self.homeostasis.get_modifiers()
-            reserve = winner.drive_reserve
-            reading = reserve.attention_report() if reserve is not None else winner.content
             emitter.emit(
                 title=f"[HB-{tick}] {winner.source}",
                 content=(
-                    f"{reading} | "
+                    f"{winner.content} | "
                     f"vitality={mods.overall_vitality:.2f} | "
                     f"coherence={self.attention.get_topic_coherence():.2f}"
                 ),
@@ -1205,6 +1200,7 @@ class CognitiveHeartbeat:
                 curiosity=round(_percent(curiosity, 0.5), 1),
                 frustration=round(_percent(frustration, 0.0), 1),
                 confidence=round(_percent(confidence, 0.5), 1),
+                drive_reserves=state.get("drives", {}),
                 gwt_winner=winner.source if winner else "none",
                 coherence=round(self.attention.get_topic_coherence(), 2),
                 vitality=round(max(0.0, float(mods.overall_vitality)), 2),
@@ -1320,6 +1316,7 @@ class CognitiveHeartbeat:
         if not observed:
             return False
         lowest = min(observed, key=lambda reserve: reserve.filled)
+        state["drive_reserves"] = tuple(observed)
         state["drives"] = {reserve.name: reserve.reading() for reserve in observed}
         state["drive_reserve"] = lowest
         state["dominant_drive"] = lowest.name

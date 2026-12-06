@@ -47,6 +47,9 @@ class TelemetryPayload(WebsocketMessage):
     cpu_usage: float = 0.0
     ram_usage: float = 0.0
 
+    # Measured motivation budgets, separate from the liquid-state gauges.
+    drive_reserves: dict[str, dict[str, float]] = Field(default_factory=dict)
+
     # Consciousness Fields (v6) — normalised [0, 1] scores.
     gwt_winner: str = "--"
     coherence: float = 0.0

@@ -476,3 +476,61 @@ async def test_cancelled_revalidation_releases_running_checks_and_rejects_bids(
         (candidate.source, "gate_revalidation_cancelled:CancelledError")
         for candidate in candidates
     }
+
+
+@pytest.mark.asyncio
+async def test_one_empty_reserve_report_and_other_attention_until_real_recovery(monkeypatch):
+    from types import SimpleNamespace
+
+    import core.thought_stream as thought_stream
+    from core.consciousness.global_workspace import CognitiveCandidate, GlobalWorkspace
+    from core.consciousness.heartbeat import CognitiveHeartbeat
+
+    monkeypatch.setenv("AURA_SOMATIC_NOISE", "0")
+    _install_services(monkeypatch)
+    _install_auxiliary_feeds(monkeypatch)
+    emitted = []
+    monkeypatch.setattr(
+        thought_stream, "get_emitter", lambda: SimpleNamespace(emit=lambda **event: emitted.append(event))
+    )
+    workspace = GlobalWorkspace()
+    heartbeat = CognitiveHeartbeat(
+        None,
+        SimpleNamespace(get_topic_coherence=lambda: 1.0),
+        workspace,
+        None,
+        SimpleNamespace(get_modifiers=lambda: SimpleNamespace(overall_vitality=0.65, urgency_flag=False)),
+        SimpleNamespace(get_surprise_signal=lambda: 0.0),
+    )
+
+    async def compete(level: float):
+        state = {}
+        assert heartbeat._record_drive_reserves(state, {"curiosity": {"level": level, "capacity": 100.0}})
+        assert state["drives"]["curiosity"]["level"] == level
+        assert await workspace.submit(CognitiveCandidate("Something to investigate", "perception", 0.4))
+        await heartbeat._submit_candidates(state, 1)
+        # The phase can run this competition before the heartbeat does.
+        winner = await workspace.run_competition()
+        assert winner is not None
+        await heartbeat._emit_thought(winner, 1)
+        return winner
+
+    # A bid that loses does not consume the reading.
+    assert await workspace.submit(CognitiveCandidate("Urgent interruption", "exchange", 1.0, focus_bias=1.0))
+    assert (await compete(20.0)).source == "exchange"
+    assert (await compete(20.0)).source == "drive_curiosity"
+    assert (await compete(0.0)).source == "drive_curiosity"
+
+    for _ in range(34):
+        assert (await compete(0.0)).source == "perception"
+    assert (await compete(0.01)).source == "perception"
+    assert (await compete(0.0)).source == "perception"
+
+    # Recovery is a new baseline. A drop can earn attention again.
+    assert (await compete(25.0)).source == "perception"
+    assert (await compete(0.0)).source == "drive_curiosity"
+
+    assert [event["title"] for event in emitted if "The budget held 0 of 100." in event["content"]] == [
+        "Neural Competition",
+        "Neural Competition",
+    ]

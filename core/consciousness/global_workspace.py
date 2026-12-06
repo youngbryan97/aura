@@ -27,6 +27,7 @@ from core.utils.task_tracker import get_task_tracker
 
 if TYPE_CHECKING:
     from core.resilience.inhibition_manager import InhibitionManager
+    from core.state.readings_of_her import DriveReserve
 
 logger = logging.getLogger("Consciousness.GlobalWorkspace")
 
@@ -633,6 +634,7 @@ class GlobalWorkspace:
         self._tick: int = 0
         self.attention_schema: Any = attention_schema
         self.last_winner: CognitiveCandidate | None = None
+        self._attended_reserves: dict[str, DriveReserve] = {}
         #: The priority the last winner won with, at the competition's own
         #: instant. Reported instead of the winner's priority now: a bid ages,
         #: so re-scoring the same winner against a later clock moved
@@ -833,6 +835,23 @@ class GlobalWorkspace:
     # ------------------------------------------------------------------
     # Submission API — called by subsystems every heartbeat tick
     # ------------------------------------------------------------------
+
+    def reserve_attention_need(self, reserve: DriveReserve, *, resolution: float) -> float:
+        """Need accumulated since the last broadcast or an observed recovery."""
+        baseline = self._attended_reserves.get(reserve.name)
+        if baseline is None or baseline.capacity != reserve.capacity:
+            return reserve.unmet
+
+        if reserve.level > baseline.level:
+            # At exhaustion, rearm once the restored share itself could bid.
+            # Smaller fluctuations remain part of the same depletion episode.
+            if baseline.level > 0.0 or reserve.filled > resolution:
+                self._attended_reserves[reserve.name] = reserve
+            return 0.0
+
+        if reserve.level == 0.0 and baseline.level > 0.0:
+            return 1.0
+        return (baseline.level - reserve.level) / reserve.capacity
 
     async def publish(
         self,
@@ -1496,6 +1515,8 @@ class GlobalWorkspace:
             self._history.append(record)
 
             self.last_winner = winner
+            if winner.drive_reserve is not None:
+                self._attended_reserves[winner.drive_reserve.name] = winner.drive_reserve
             self.last_winner_priority = winner.priority_at(decided_at)
             if winner is not None:
                 name = str(getattr(winner, "source", "") or "")
