@@ -9334,9 +9334,21 @@ needs her 27B free (her app down, or her app's own influence trials).
         none of them. A game is used on its page as well.
         LIVE that night her plant keeper was used on its page at 03:21, in both browsers, and nothing broke; it was mended
         after, and the in-app result was in no record of it.
+      - A test that fails on a name it uses and never made, reached for outside every function of the program, is the
+        test's own: what is thrown from within the program's functions is marked as it passes out of them. LIVE 6 December
+        her cycling log's test, written again by her model, began "constargs", and every mend after it went to the
+        program. Of the 393 rules of her 25 kept programs, that one changed.
+      - Her pictures are painted again. From 5 December her painter's call had lost what her permission model reads before
+        a lease is asked for, and 26 pictures were refused, waiting for a person who was not there.
+      - What kind of program is asked for is asked of her mind before it is designed (`core/making/which_kind.py`): her
+        entailment reader, where exactly one kind follows from what was asked. Her model designs it as that kind, and the
+        kit is one of that kind. Measured before it was wired: on her own 26 requests it chose 14, each right, and with her
+        model's kind where it chose none, 26 were right where her model alone had 25; on 32 written for it and run once it
+        chose 15, and 14 were right. Open: apps. Of the 6 in that set it chose one, wrongly, so most apps are still her
+        model's kind; and nothing tells her mind whether the kind made was the one wanted.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
-      something out of what is put in has no reader, and which kit has no engine option for it; what kind of program is
-      asked for, and the reckon kit's sums, are still her model's.
+      something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
+      still her model's.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

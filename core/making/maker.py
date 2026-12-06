@@ -323,6 +323,16 @@ class _Maker:
                 + f"\nFor a tool in Python, these:\n{catalogue('python')}\n"
                 + (f"Nearest what they asked: {', '.join(near_by)}\n" if near_by else "")
                 + f"\nTools can be written in: {', '.join(languages())}.\n")
+        # What kind of program it is is asked of her whole mind before it is designed (core/making/which_kind.py), and her model
+        # designs it as that kind. LIVE 28 November 2026 an app to keep track of books was designed as a command-line tool, twice.
+        # Where her mind chooses none, the kind her model writes stands: that gap is open.
+        from core.making.which_kind import KINDS, designed_as, which_kind
+
+        kind: str | None = None
+        if before is None:
+            kind = (await which_kind(self.asked, options=tuple(k for k in KINDS if not (self.preview_only and k == "tool")))).chosen
+            if kind is not None:
+                told += f"\nWhat kind of program it is, decided before it is designed: {'an' if kind[0] in 'aeiou' else 'a'} {kind}.\n"
         if before is None:
             # Her sources are asked about what was asked for, and not about the pieces and
             # languages she makes things from. LIVE 28 November 2026, asked for a little app to keep track of the books
@@ -338,10 +348,12 @@ class _Maker:
         for _try in range(3):
             got = await self.ask(told + (f"\nA design of it was wrong: {'; '.join(wrong)}.\n" if wrong else "")
                                  + "\nDesign it, so that everything they asked for is a rule, and so is what anybody would expect of "
-                                   "a finished program of its kind.", Design, DESIGN_TOKENS)
+                                   "a finished program of its kind.", designed_as(kind), DESIGN_TOKENS)
             if not isinstance(got, Design):
                 wrong = ["it was not a whole design"]
                 continue
+            if type(got) is not Design:
+                got = Design.model_validate(got.model_dump())
             if self.preview_only and got.kind == "tool":
                 wrong = ["this experiment can only use an offline browser design"]
                 continue
@@ -361,11 +373,11 @@ class _Maker:
         # Which kit it is built on, or none, is asked of her whole mind (core/making/which_kit.py), and her model's design is
         # heard there and decides nothing. LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner", and was
         # written by hand from scene, bodies and camera, for nothing chose the kit. Bryan, 5 December 2026: "F25 on any model
-        # decision". What kind of program it is stays her model's, and only a game or an app is asked about.
+        # decision". Where her mind chose what kind of program it is, the kit is one of that kind.
         if best is not None and not best.course and best.kind in {"game", "app"}:
             from core.making.which_kit import came_of_the_kit, which_kit
 
-            kit, self._kit_heard = await which_kit(self.asked, best)
+            kit, self._kit_heard = await which_kit(self.asked, best, of=kind)
             if kit is not None:
                 on_it = await self._on_a_kit(best if kit.of == best.kind else best.model_copy(update={"kind": kit.of}), kit)
                 if on_it.course:

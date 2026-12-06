@@ -22,7 +22,8 @@ written for it, 25 were read right. On her own 23 requests it was 19, and on the
 kit, it was 10, as her model was. On 28 written after the first measurement and run once, it was 20; building every one
 by hand would have been right for 6. Where it does no better: board games read as none of the kits (noughts and
 crosses, a match-three, sliding tiles), two of four catching games, and a reading list. What kind of program it is
-(game, app, site or tool) is still her model's, and only a game or an app is asked about here: that is the next gap.
+(game, app, site or tool) is asked of her mind before it is designed (core/making/which_kind.py); where it chose one, the
+kit is one of that kind.
 """
 from __future__ import annotations
 
@@ -127,12 +128,14 @@ def _register() -> None:
 _register()
 
 
-async def which_kit(asked_for: str, design: Any) -> tuple[Kit | None, Heard]:
+async def which_kit(asked_for: str, design: Any, *, of: str | None = None) -> tuple[Kit | None, Heard]:
     """The kit a program asked for is built on, as her whole mind decides it, and what it heard; None where it is to be
-    written by hand, or nothing was chosen."""
+    written by hand, or nothing was chosen. With ``of``, the kind of program her mind decided it is, only kits for that kind
+    are options."""
     named = kit_for(design)
+    options = tuple(option for option in OPTIONS if of is None or option == BY_HAND or KITS[option].of == of)
     heard = await ask_her_mind(Asked(
-        kind=WHICH_KIT, options=OPTIONS, key=asked_for, one_right=True, within_s=120.0, asks_her_sources=False,
+        kind=WHICH_KIT, options=options, key=asked_for, one_right=True, within_s=120.0, asks_her_sources=False,
         situation={"asked": asked_for, "designed": named.played if named is not None else BY_HAND}))
     kit = KITS.get(heard.chosen or "")
     logger.info("Which kit %r is built on: %s", asked_for[:80], heard.chosen or f"none chosen ({heard.why})")
