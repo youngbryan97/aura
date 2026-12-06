@@ -161,21 +161,22 @@ def test_polynomial_extrema_on_disconnected_progressions_match_enumeration(maxim
     assert evaluations <= 8
 
 
-def test_an_independent_huge_quadratic_factor_preserves_a_coupled_game_policy():
+@pytest.mark.parametrize("linear", [0, 6])
+def test_independent_huge_payoff_terms_preserve_a_coupled_game_policy(linear):
     names = ("target", "offer", "response")
     target = V(names[0])
     choices = range(-10**25, 10**27, 3)
     centre = choices[10**21]
     difference = MINUS(target, N(centre))
-    payoff = OpenFloorProgram.from_expression(
-        PLUS(TIMES(difference, difference), SAME(V("offer"), V("response"))), names,
-    )
+    quadratic = TIMES(difference, difference)
+    target_cost = PLUS(quadratic, TIMES(N(linear), difference)) if linear else quadratic
+    payoff = OpenFloorProgram.from_expression(PLUS(target_cost, SAME(V("offer"), V("response"))), names)
     decisions = (FloorDecision("target", "min", choices), FloorDecision("offer", "max", range(2)),
                  FloorDecision("response", "min", range(2)))
 
     solved = solve_factored_floor_game(decisions, payoff, fuel=1000, max_table_entries=16)
-    assert solved.unresolved is None and solved.value == 0
-    assert solved.next_action(()) == ("target", centre)
+    assert solved.unresolved is None and solved.value == -(linear // 2)**2
+    assert solved.next_action(()) == ("target", centre - linear // 2)
     assert solved.next_action((choices[0], 0)) == ("response", 1)
     assert solved.next_action((choices[-1], 1)) == ("response", 0)
     assert solved.payoff_evaluations <= 8

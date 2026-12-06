@@ -118,6 +118,26 @@ def _dependencies(code: Code, scope: tuple[str, ...], meter: _Meter) -> frozense
     return frozenset(needed)
 
 
+def _payoff_factors(
+    payoff: OpenFloorProgram, large_axes: frozenset[str], meter: _Meter,
+) -> list[tuple[Code, frozenset[str]]]:
+    """Keep oversized contributions to the same variable together for elimination."""
+    terms: list[tuple[Code, frozenset[str]]] = []
+    unary: dict[str, int] = {}
+    for term in _additive_terms(payoff.code, meter):
+        needed = _dependencies(term, payoff.scope, meter)
+        if len(needed) == 1:
+            (axis,) = needed
+            if axis in large_axes:
+                index = unary.setdefault(axis, len(terms))
+                if index < len(terms):
+                    meter.step()
+                    terms[index] = Code("plus", (terms[index][0], term)), needed
+                    continue
+        terms.append((term, needed))
+    return terms
+
+
 def solve_factored_floor_game(
     decisions: Sequence[FloorDecision],
     payoff: OpenFloorProgram,
@@ -172,7 +192,8 @@ def solve_factored_floor_game(
 
     phase = "compiling the payoff"
     try:
-        terms = [(term, _dependencies(term, payoff.scope, meter)) for term in _additive_terms(payoff.code, meter)]
+        large_axes = frozenset(name for name, size in zip(names, sizes, strict=True) if size > max_table_entries)
+        terms = _payoff_factors(payoff, large_axes, meter)
         uses = Counter(name for _, needed in terms for name in needed)
         for term, needed in terms:
             meter.step(len(needed))
