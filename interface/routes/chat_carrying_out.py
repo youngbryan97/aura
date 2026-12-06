@@ -154,6 +154,7 @@ async def owner_work_awareness(said: str, *, session_id: str):
     def read(message: str, project_id: str = "") -> WorkAwareness:
         return observe_work(
             message, conversation=session_id, ledger=get_requests_of_her(), bench=get_workbench(), project_id=project_id,
+            include_desktop_catalogue=scope.desktop_host is not None,
         )
 
     async def read_current() -> WorkAwareness:

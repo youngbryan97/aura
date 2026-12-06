@@ -23,7 +23,7 @@ from core.making.experiment_browser import OFFLINE_CSP
 from core.understanding import project_lifecycle
 from core.understanding.requests_of_her import get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
-from core.understanding.work_awareness import work_name
+from core.understanding.work_awareness import is_catalogued_program, work_name
 from interface.auth import _require_internal, request_access_profile
 
 logger = logging.getLogger("Aura.Server.Work")
@@ -87,7 +87,7 @@ async def works(_: None = Depends(_require_internal)) -> JSONResponse:
         for project in reversed(ledger.all()):
             if (
                 project.id not in known and _visible(project)
-                and project.effect in {"program", "program_changed"} and (project.experiment or project.made.get("page"))
+                and is_catalogued_program(project)
             ):
                 works.append(_from_project(project))
         return {"works": [_listed(work) for work in works],

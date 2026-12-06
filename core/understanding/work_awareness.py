@@ -36,6 +36,11 @@ def work_name(request: Request | None, work: Work | None) -> str:
     return _design_identity(request, work)[0]
 
 
+def is_catalogued_program(request: Request) -> bool:
+    """Whether a program has a retained entry in the desktop Work catalogue."""
+    return request.effect in {"program", "program_changed"} and bool(request.experiment or request.made.get("page"))
+
+
 def _excerpt(value: object, length: int) -> str:
     text = " ".join(str(value or "").split())
     if len(text) <= length:
@@ -78,6 +83,8 @@ class WorkObservation:
         )
         if met + unmet + unknown:
             lines.append(f"Recorded requirements — {met} met, {unmet} unmet, {unknown} unresolved.")
+        if evidence["latest_recorded_outcome"]:
+            lines.append(f"Latest recorded result — {evidence['latest_recorded_outcome']}")
         if self.current_step:
             lines.append(f"Current step — {self.current_step}")
         return "\n".join(lines)
@@ -185,17 +192,26 @@ def asks_about_a_singular_referent(message: str) -> bool:
     if document is None:
         return False
     predicates = requested_predicates(document)
+    nominal_roles = {"nsubj", "nsubjpass", "obj", "dobj", "pobj", "poss", "attr"}
+    arguments = [
+        token for token in document
+        if token.dep_ in nominal_roles and any(head.i in predicates for head in token.ancestors)
+    ]
+    if any(
+        any(part.pos_ == "PROPN" for part in argument.subtree)
+        for argument in arguments if argument.pos_ in {"NOUN", "PROPN"}
+    ):
+        return False
     return any(
         token.pos_ == "PRON" and "Sing" in token.morph.get("Number")
         and ("Neut" in token.morph.get("Gender") or "Dem" in token.morph.get("PronType"))
-        and token.dep_ in {"nsubj", "nsubjpass", "obj", "dobj", "pobj", "poss"}
-        and any(head.i in predicates for head in token.ancestors)
-        for token in document
+        for token in arguments
     )
 
 
 def observe_work(
     message: str, *, conversation: str, ledger: RequestsOfHer, bench: Workbench, project_id: str = "",
+    include_desktop_catalogue: bool = False,
 ) -> WorkAwareness:
     """Read the admitted conversation's work and Aura's own projects by their recorded names."""
     scope = line_of(conversation)
@@ -204,7 +220,10 @@ def observe_work(
     observations: list[WorkObservation] = []
     matches: list[tuple[tuple[int, int], WorkObservation]] = []
     for request in ledger.all():
-        if request.removed_at or request.legacy_model_offer or request.conversation not in {scope, HERSELF}:
+        if request.removed_at or request.legacy_model_offer:
+            continue
+        in_conversation = request.conversation in {scope, HERSELF}
+        if not in_conversation and not (include_desktop_catalogue and is_catalogued_program(request)):
             continue
         work = works.get(request.id)
         name, description = _design_identity(request, work)
@@ -215,7 +234,8 @@ def observe_work(
         observation = WorkObservation(
             request, name, description, phase, step,
         )
-        observations.append(observation)
+        if in_conversation:
+            observations.append(observation)
         if project_id:
             if request.id == project_id:
                 matches.append(((0, 0), observation))

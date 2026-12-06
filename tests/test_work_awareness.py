@@ -108,6 +108,43 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
 
 
 @pytest.mark.asyncio
+async def test_named_desktop_project_takes_precedence_over_another_conversations_antecedent(catalogue, monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.begun_early import in_a_turn
+    from core.understanding.requests_of_her import Try
+    from core.understanding import work_awareness
+
+    ledger, _, _, other = catalogue
+    dinner = ledger.asked("Plan a dinner party.", effect="program", conversation="earlier-owner-work")
+    dinner.project_name = "Dinner Planner"
+    dinner.project_about = "Track guests and dietary restrictions."
+    dinner.made["page"] = "/retained/program/index.html"
+    dinner.tries.append(Try(at=1.0, how="checked", came_to="Five requirements verified."))
+
+    async def previous(**where):
+        return [{"user": "How did Watchlist turn out?", "work_subject_id": other.id}]
+
+    monkeypatch.setattr(chat._chat_memory_state, "_recent_completed_conversation_exchanges", previous)
+    monkeypatch.setattr(work_awareness, "asks_for_the_work_record", lambda *args, **kwargs: True)
+    message = "What is Dinner Planner for, and what was the last result you recorded for it?"
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner", desktop_continuity=True)),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="desktop-project-from-before"),
+        in_a_turn(),
+    ):
+        result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION, effect="talk")
+        assert result.startswith("Dinner Planner\n")
+        assert "Track guests and dietary restrictions." in result
+        assert "Latest recorded result — Five requirements verified." in result
+        assert not (await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)).previous_exchange
+        assert not (await chat_carrying_out.owner_work_awareness(
+            message.replace("Dinner Planner", "Rainfall Atlas"), session_id=SESSION,
+        )).named
+    with bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")):
+        assert not (await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)).named
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("effect", ["resume", "program_changed"])
 async def test_work_admission_keeps_duplicate_names_ambiguous(catalogue, monkeypatch, effect):
     from core.conversation.surface_disposition import turn_tool_receipts
