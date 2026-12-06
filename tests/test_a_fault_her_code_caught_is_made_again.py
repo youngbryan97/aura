@@ -24,8 +24,9 @@ pytestmark = pytest.mark.unit
 #: Her runtime's degradation tracker as a workspace of hers has it, for a tree of its own.
 _ERRORS = textwrap.dedent('''
     class _Record:
-        def __init__(self, error_type):
+        def __init__(self, error_type, raised_in):
             self.error_type = error_type
+            self.raised_in = raised_in
 
 
     class _Tracker:
@@ -44,7 +45,12 @@ _ERRORS = textwrap.dedent('''
 
 
     def record_degradation(subsystem, error, **_):
-        _TRACKER.records.append(_Record(type(error).__qualname__))
+        tb = error.__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        frame = tb.tb_frame
+        _TRACKER.records.append(_Record(type(error).__qualname__,
+                                        (frame.f_globals["__name__"], frame.f_code.co_qualname)))
 ''')
 _PLANTED = textwrap.dedent('''
     import sqlite3

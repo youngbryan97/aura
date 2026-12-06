@@ -51,6 +51,7 @@ class Reproduction:
     test: str
     reproduced: bool
     output: str
+    raised_line: int | None = None
 
 
 _LOCK = checked_lock("faults_she_can_reproduce.heard")
@@ -348,6 +349,12 @@ def _a_held_database(codes: tuple[tuple[str, str], ...]) -> bool:
 
 _RECORDED_AGAIN = '''
 
+class _RecordedFaultAgain(AssertionError):
+    def __init__(self, message, evidence):
+        super().__init__(message)
+        self.evidence = evidence
+
+
 def _records():
     """Her degradation tracker's records, or none where her runtime is not there to keep them."""
     return list(get_degradation_tracker().recent(limit=500)) if get_degradation_tracker is not None else []
@@ -427,8 +434,11 @@ def test_source(fault: HeardFault) -> str:
         + "    before = {id(record) for record in _records()}\n"
         + made
         + f"    again = [kind for kind, where in _recorded_since(before) if kind.rsplit('.', 1)[-1] == {kind!r}\n"
-        + f"             and where in (None, ({call.module!r}, {call.qualname!r}))]\n"
-        + f"    assert not again, \"it recorded {kind} again\"\n"
+        + f"             and where == ({call.module!r}, {call.qualname!r})]\n"
+        + "    if again:\n"
+        + f"        raise _RecordedFaultAgain('it recorded {kind} again', "
+          f"{{'kind': again[0], 'module': {call.module!r}, 'function': {call.qualname!r}, "
+          f"'file': {call.file!r}, 'recorded': True}})\n"
     )
 
 
@@ -563,8 +573,21 @@ async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
                                        constraints={"artifact": "aura.her_fault_test.v1", "operation": "write"}):
         await gateway.ensure_directory_async(folder, source="faults_she_can_reproduce")
         await gateway.write_text_async(path, test_source(fault), source="faults_she_can_reproduce")
-    passed, output = await asyncio.to_thread(_run_the_test, test, Path(workspace))
-    return Reproduction(fault=fault, test=test, reproduced=not passed and made_again(fault.call, output), output=output)
+    test_failed, output, witness = await asyncio.to_thread(_run_the_test, test, Path(workspace))
+    call = fault.call
+    kind = witness.get("kind")
+    if witness.get("recorded") is True:
+        # Legacy degradation records name the exception class without its
+        # module. The exact application module/function must still agree.
+        same_kind = kind in (call.error_type, _error_name(call))
+    else:
+        same_kind = kind == call.error_type
+    reproduced = (
+        test_failed and same_kind and witness.get("file") == call.file
+        and witness.get("module") == call.module and witness.get("function") == call.qualname
+    )
+    line = witness.get("line")
+    return Reproduction(fault, test, reproduced, output, line if reproduced and type(line) is int else None)
 
 
 def made_again(call: FailedCall, output: str) -> bool:
@@ -590,27 +613,41 @@ def raised_again_at(call: FailedCall, output: str) -> int | None:
     return int(lines[-1]) if lines else None
 
 
-def _run_the_test(test: str, workspace: Path) -> tuple[bool, str]:
-    """The test under her harness in her workspace, as her gates run tests (her_goal_at_work)."""
+def _run_the_test(test: str, workspace: Path) -> tuple[bool, str, dict[str, Any]]:
+    """Run the single carved test and get an independent exception witness."""
+    import tempfile
+
     from core.governance_context import local_internal_governed_scope
     from core.runtime.subprocess_gateway import get_subprocess_gateway
-
     from core.self_modification.a_checks_environment import a_checks_environment
 
-    env = a_checks_environment(log_prefix="her-fault-logs-")
-    argv = ["nice", "-n", "10", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=short", test]
-    try:
-        with local_internal_governed_scope("faults_she_can_reproduce.run", domain="tool_execution",
-                                           receipt_prefix="her-fault-run",
-                                           constraints={"artifact": "aura.her_fault_run.v1", "operation": "check"}):
-            done = get_subprocess_gateway().run(argv, cwd=workspace, env=env, timeout=_RUN_SECONDS,
-                                                capture_output=True, source="faults_she_can_reproduce.run",
-                                                accelerator_capability="none")
-    except (OSError, RuntimeError, ValueError) as exc:
-        record_degradation("faults_she_can_reproduce", exc, severity="warning",
-                           action=f"could not run {test}; the fault is not counted as reproduced")
-        return False, f"the test could not be run: {type(exc).__name__}: {exc}"
-    return done.returncode == 0, ((done.stdout or "") + (done.stderr or "")).strip()[-3000:]
+    witness_program = Path(__file__).resolve().parents[2] / "tools" / "aura_repair_fault_witness.py"
+    with tempfile.TemporaryDirectory(prefix="aura-fault-witness-") as scratch:
+        receipt = Path(scratch) / "exception.json"
+        env = a_checks_environment(log_prefix="her-fault-logs-", AURA_FAULT_WITNESS=str(receipt))
+        argv = [
+            "nice", "-n", "10", sys.executable, str(witness_program),
+            "-q", "-p", "no:cacheprovider", "--tb=short", test,
+        ]
+        try:
+            with local_internal_governed_scope(
+                "faults_she_can_reproduce.run", domain="tool_execution", receipt_prefix="her-fault-run",
+                constraints={"artifact": "aura.her_fault_run.v1", "operation": "check"},
+            ):
+                done = get_subprocess_gateway().run(
+                    argv, cwd=workspace, env=env, timeout=_RUN_SECONDS, capture_output=True,
+                    source="faults_she_can_reproduce.run", accelerator_capability="none",
+                )
+        except (OSError, RuntimeError, ValueError) as exc:
+            record_degradation("faults_she_can_reproduce", exc, severity="warning",
+                               action=f"could not run {test}; the fault is not counted as reproduced")
+            return False, f"the test could not be run: {type(exc).__name__}: {exc}", {}
+        output = ((done.stdout or "") + (done.stderr or "")).strip()[-3000:]
+        try:
+            witness = json.loads(receipt.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            witness = None
+        return done.returncode == 1, output, witness if isinstance(witness, dict) else {}
 
 
 def as_defect(reproduction: Reproduction) -> Any:

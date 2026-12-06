@@ -100,7 +100,7 @@ def test_a_fault_is_made_again_only_where_she_made_it():
 
 def test_the_written_test_checks_the_place_a_recorded_fault_came_from():
     source = heard.test_source(_fault("core/notes.py", "count"))
-    assert "where in (None, ('core.notes', 'count'))" in source
+    assert "where == ('core.notes', 'count')" in source
     namespace: dict = {}
     exec(compile(source.replace("from core.notes import count\n", ""), "kept", "exec"), namespace)  # noqa: S102
     assert isinstance(namespace["_recorded_since"], types.FunctionType)

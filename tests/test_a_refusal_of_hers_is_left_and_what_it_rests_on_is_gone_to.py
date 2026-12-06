@@ -99,7 +99,10 @@ def _made_again(monkeypatch, output: str, *, reproduced: bool = True) -> list[Fa
 
     async def reproduce(fault, _workspace):
         made.append(fault.call)
-        return heard.Reproduction(fault, "tests/her_faults/test_fault.py", reproduced, output)
+        return heard.Reproduction(
+            fault, "tests/her_faults/test_fault.py", reproduced, output,
+            heard.raised_again_at(fault.call, output),
+        )
 
     monkeypatch.setattr(heard, "reproduce", reproduce)
     return made

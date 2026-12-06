@@ -390,7 +390,7 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
     ``model`` makes the search's last proposer for the line of a file the fault is raised at. What it proposes is one
     candidate among the rest, and the tests decide. It is asked nothing else."""
     from core.agency import her_goal_at_work as goals
-    from core.self_modification.faults_she_can_reproduce import as_defect, raised_again_at, reproduce
+    from core.self_modification.faults_she_can_reproduce import as_defect, reproduce
     from core.self_modification.repair_by_selection import applied, repair_by_selection
 
     goal = goal_for(fault)
@@ -443,7 +443,7 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
     if not reproduction.reproduced:
         return await _stop(record, "its test did not raise what she raised", reproduction.output)
     # Her source has moved since it was heard, and where it was raised now is where it is made and searched from.
-    line = raised_again_at(fault.call, reproduction.output)
+    line = reproduction.raised_line
     if rests is None:
         rests = await asyncio.to_thread(_what_it_rests_on, fault.call, sources[file], Path(workspace), made_again=True, now=line)
         left = await _why_it_is_left(fault, rests, Path(workspace), sources[file]) if rests is not None else ""

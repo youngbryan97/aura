@@ -318,3 +318,21 @@ def test_the_same_fault_heard_again_gives_the_same_test(planted):
     once = faults.HeardFault(the_call_that_failed(_raised(lambda: planted.share(10, 0))), "planted", 1.0, 1.0)
     again = dataclasses.replace(once, times=4, last_at=9.0)
     assert faults.test_source(once) == faults.test_source(again)
+
+
+def test_a_matching_exception_from_a_different_call_does_not_confirm_the_fault(planted, tmp_path):
+    original = the_call_that_failed(_raised(lambda: planted.share(10, 0)))
+    from dataclasses import replace
+
+    actual = tmp_path / "planted_pkg" / "planted.py"
+    contents = actual.read_text(encoding="utf-8")
+    replacement = contents.replace("total / parts", "_other(total, parts)")
+    assert replacement != contents
+    actual.write_text(replacement + "\n\ndef _other(total, parts):\n    return total / parts\n", encoding="utf-8")
+    heard = faults.HeardFault(replace(original, error_message="division by zero"), "planted", 0.0, 0.0)
+
+    result = asyncio.run(faults.reproduce(heard, tmp_path))
+
+    assert "ZeroDivisionError" in result.output
+    assert not result.reproduced
+    assert result.raised_line is None
