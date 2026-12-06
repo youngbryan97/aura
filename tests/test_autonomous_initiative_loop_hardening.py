@@ -171,10 +171,67 @@ async def test_child_supervisor_restarts_only_failed_loop(monkeypatch):
     assert loop._task_alive(loop._social_task)
     assert all(getattr(loop, attr) is task for attr, task in stable_tasks.items())
     assert len(degradations) == 1
+    assert degradations[0][0] is failed_social.exception()
     assert degradations[0][1]["extra"]["restart_in_s"] == 5.0
 
     await loop.stop()
     assert "social" in marker
+
+
+@pytest.mark.asyncio
+async def test_unavailable_feed_does_not_stop_world_watcher(monkeypatch):
+    from core.autonomy import autonomous_initiative_loop as initiative
+    from core.utils import rss_feed
+    from core.world_model import epistemic_filter
+
+    loop = AutonomousInitiativeLoop(orchestrator=SimpleNamespace())
+    loop.rss_feeds = ["https://first.invalid/feed", "https://second.invalid/feed"]
+    loop.running = True
+    observed = asyncio.Event()
+    checked = []
+    degradations = []
+
+    def fetch(url, **kwargs):
+        checked.append((url, kwargs))
+        if url == loop.rss_feeds[0]:
+            return {"ok": False, "error": "deadline expired"}
+        return {
+            "ok": True,
+            "content": b"<rss><channel><item><title>New evidence</title></item></channel></rss>",
+            "headers": {},
+            "url": url,
+        }
+
+    monkeypatch.setattr(
+        rss_feed, "get_network_gateway",
+        lambda: SimpleNamespace(request=lambda method, url, **kwargs: fetch(url, **kwargs)),
+    )
+    monkeypatch.setattr(initiative, "_background_initiative_allowed", lambda _: True)
+    monkeypatch.setattr(
+        epistemic_filter, "get_epistemic_filter",
+        lambda: SimpleNamespace(ingest=lambda *args, **kwargs: None),
+    )
+    monkeypatch.setattr(loop, "_covenant_obligation_check", lambda: None)
+    monkeypatch.setattr(loop, "_emit_feed", lambda *args, **kwargs: observed.set())
+    monkeypatch.setattr(
+        initiative, "record_degraded_event",
+        lambda subsystem, reason, **details: degradations.append((reason, details)),
+    )
+    watcher = asyncio.create_task(loop._world_watcher_loop())
+    try:
+        await asyncio.wait_for(observed.wait(), timeout=3.0)
+        assert not watcher.done()
+        assert [url for url, _ in checked] == loop.rss_feeds
+        assert all(data["read_only"] and data["max_response_bytes"] > 0 for _, data in checked)
+        assert degradations == [("feed_unavailable", {
+            "detail": "deadline expired",
+            "classification": "non_critical_fallback",
+            "context": {"feed_index": 0},
+        })]
+    finally:
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
 
 
 @pytest.mark.asyncio

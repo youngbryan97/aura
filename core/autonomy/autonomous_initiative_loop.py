@@ -396,31 +396,36 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                     int(state["failures"]),
                 )
                 continue
-            error = "completed_without_shutdown"
-            if task is not None and not task.cancelled():
-                try:
-                    exc = task.exception()
-                except (asyncio.InvalidStateError, RuntimeError):
-                    # not a failure: a task still running has no exception
-                    # to read, and the `if exc is not None` below skips it.
-                    exc = None
-                if exc is not None:
-                    error = f"{type(exc).__name__}: {exc}"
             state["failures"] += 1.0
             delay = min(300.0, 5.0 * (2 ** min(int(state["failures"]) - 1, 6)))
             state["retry_at"] = current_time + delay
             state["last_restart_at"] = current_time
             scheduled.append(task_name)
-            _record_initiative_degradation(
-                RuntimeError(f"{task_name} terminated: {error}"),
-                action="scheduled bounded independent restart for failed initiative child",
-                severity="warning",
-                extra={
-                    "child": task_name,
-                    "restart_in_s": delay,
-                    "failure_count": int(state["failures"]),
-                },
-            )
+            restart = {
+                "child": task_name,
+                "restart_in_s": delay,
+                "failure_count": int(state["failures"]),
+            }
+            if task is None or task.cancelled():
+                outcome = "missing" if task is None else "cancelled"
+                exc = None
+            else:
+                outcome = "completed"
+                exc = task.exception()
+            if exc is None:
+                record_degraded_event(
+                    "autonomous_initiative_loop",
+                    "child_restart_scheduled",
+                    detail=outcome,
+                    context=restart,
+                )
+            else:
+                _record_initiative_degradation(
+                    exc,
+                    action="scheduled bounded independent restart for failed initiative child",
+                    severity="warning",
+                    extra=restart,
+                )
         return {"scheduled": scheduled, "restarted": restarted}
 
     @staticmethod
@@ -702,14 +707,24 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
         while self.running:
             self._covenant_obligation_check()
             try:
-                from core.utils.rss_feed import parse_feed_url
+                from core.utils.rss_feed import FeedReadError, parse_feed_url
 
-                for url in self.rss_feeds:
+                for feed_index, url in enumerate(self.rss_feeds):
                     if not _background_initiative_allowed(self.orchestrator):
                         await asyncio.sleep(30)
                         break
                     # Offload blocking network request to prevent event loop freeze
-                    feed = await asyncio.to_thread(parse_feed_url, url)
+                    try:
+                        feed = await asyncio.to_thread(parse_feed_url, url)
+                    except FeedReadError as exc:
+                        record_degraded_event(
+                            "autonomous_initiative_loop",
+                            "feed_unavailable",
+                            detail=str(exc),
+                            classification="non_critical_fallback",
+                            context={"feed_index": feed_index},
+                        )
+                        continue
                     if not feed.entries:
                         continue
 

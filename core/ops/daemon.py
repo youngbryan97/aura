@@ -289,9 +289,13 @@ class WorldFeed:
     async def _feed_loop(self) -> None:
         while self._running and not is_shutdown_requested():
             try:
-                from core.utils.rss_feed import parse_feed_url
-                for url in self.DEFAULT_FEEDS:
-                    feed = await asyncio.to_thread(parse_feed_url, url)
+                from core.utils.rss_feed import FeedReadError, parse_feed_url
+                for feed_index, url in enumerate(self.DEFAULT_FEEDS):
+                    try:
+                        feed = await asyncio.to_thread(parse_feed_url, url)
+                    except FeedReadError as exc:
+                        logger.warning("World feed %d unavailable for this poll: %s", feed_index, exc)
+                        continue
                     for entry in feed.entries[:3]:
                         if entry.id not in self._seen_ids:
                             self._seen_ids[entry.id] = True

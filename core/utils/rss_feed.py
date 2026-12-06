@@ -1,8 +1,4 @@
-"""Small RSS/Atom fallback parser for live autonomy.
-
-The world-watcher should keep working even when the optional ``feedparser``
-package is absent from a local runtime.
-"""
+"""Read RSS and Atom through the runtime's network gateway."""
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
@@ -11,27 +7,41 @@ from typing import Any
 
 from core.runtime.network_gateway import get_network_gateway
 
+_MAX_FEED_BYTES = 1_000_000
+
+
+class FeedReadError(OSError):
+    """The source did not supply a usable feed for this poll."""
+
 
 def parse_feed_url(url: str, *, timeout: float = 12.0) -> Any:
-    """Parse a feed URL with feedparser when available, otherwise stdlib XML."""
+    """Fetch a bounded feed before passing its bytes to either parser."""
+    response = get_network_gateway().request(
+        "GET",
+        url,
+        headers={"User-Agent": "AuraWorldWatcher/1.0"},
+        timeout=timeout,
+        read_only=True,
+        source="core.utils.rss_feed.parse_feed_url",
+        max_response_bytes=_MAX_FEED_BYTES,
+    )
+    if not response.get("ok"):
+        raise FeedReadError(str(response.get("error") or "feed request failed"))
+    data = response["content"]
     try:
         import feedparser  # type: ignore
-
-        return feedparser.parse(url)
     except ImportError:
-        response = get_network_gateway().request(
-            "GET",
-            url,
-            headers={"User-Agent": "AuraWorldWatcher/1.0"},
-            timeout=timeout,
-            read_only=True,
-            source="core.utils.rss_feed.parse_feed_url",
-        )
-        if not response.get("ok"):
-            raise OSError(str(response.get("error") or "feed request failed")) from None
-        content = response.get("content", b"")
-        data = content[:1_000_000] if isinstance(content, bytes) else str(content).encode("utf-8")
-        return parse_feed_bytes(data)
+        try:
+            return parse_feed_bytes(data)
+        except ET.ParseError as exc:
+            raise FeedReadError(str(exc)) from exc
+    headers = {name.lower(): value for name, value in response.get("headers", {}).items()}
+    if response.get("url"):
+        headers.setdefault("content-location", response["url"])
+    feed = feedparser.parse(data, response_headers=headers)
+    if feed.bozo and not feed.entries:
+        raise FeedReadError(str(feed.bozo_exception))
+    return feed
 
 
 def parse_feed_bytes(data: bytes) -> Any:
