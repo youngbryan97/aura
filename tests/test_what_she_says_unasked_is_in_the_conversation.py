@@ -119,7 +119,58 @@ async def test_nothing_said_is_nothing_kept_and_a_failing_keeper_is_recorded(mon
         raise RuntimeError("store gone")
 
     monkeypatch.setattr(said_unasked, "_KEEPERS", [failing])
+    monkeypatch.setattr(said_unasked, "_IDENTIFIED_KEEPERS", [])
     assert not await said_unasked.she_said_unasked("   ", origin="x")
     assert calls == []
     assert not await said_unasked.she_said_unasked("Said.", origin="x")
     assert calls == ["Said."]
+
+
+@pytest.mark.asyncio
+async def test_durable_replay_keeps_distinct_occurrences_with_identical_words(store):
+    row = _exchange("e1", "What are you doing?", "Checking the result.")
+    session = row["session_id"]
+    store.record_exchange(row["user"], row["aura"], cid="e1", session_id=session,
+                          principal_id="owner-a", principal_surface="owner")
+    chat_memory_state._conversation_log.append(row)
+
+    first = said_unasked.new_remark_id()
+    second = said_unasked.new_remark_id()
+    for remark_id in (first, first, second):
+        assert await said_unasked.she_said_unasked("Still waiting.", origin="work", remark_id=remark_id)
+    assert [entry["id"] for entry in row["said_after"]] == [first, second]
+    chat_memory_state._conversation_log.clear()
+    principal = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        exchanges = chat_memory_state._load_durable_conversation_exchanges_sync(limit=5, session_id=session)
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)
+    assert exchanges[-1]["said_after"] == ["Still waiting.", "Still waiting."]
+    assert exchanges[-1]["said_after_ids"] == [first, second]
+
+
+@pytest.mark.asyncio
+async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.runtime import service_access
+    from interface.routes import chat_carrying_out
+
+    events = []
+    monkeypatch.setattr(service_access, "resolve_orchestrator",
+                        lambda: SimpleNamespace(_publish_telemetry=events.append))
+    chat_memory_state._conversation_log.append(_exchange("e1", "Check my file.", "I will."))
+
+    async def worded(_request):
+        return ""
+
+    monkeypatch.setattr(chat_carrying_out, "_her_words", worded)
+    request = SimpleNamespace(id="report", stands="done", made={}, account=lambda: ["File checked."])
+    await chat_carrying_out.tell_what_it_came_to(request)
+
+    remark_id = events[0]["metadata"]["transcript_remark_id"]
+    assert said_unasked.is_remark_id(remark_id)
+    assert store.get_recent_history(limit=10)[-1]["cid"] == f"e1:after:{remark_id}"
+    assert chat_memory_state._conversation_log[0]["said_after"][0]["id"] == remark_id

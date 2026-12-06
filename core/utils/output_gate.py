@@ -516,6 +516,10 @@ class AutonomousOutputGate:
             current_reply_session_id,
         )
         metadata = dict(metadata or {})
+        if metadata.get("keep_in_transcript") is True:
+            from core.conversation.said_unasked import new_remark_id
+
+            metadata["transcript_remark_id"] = new_remark_id()
         try:
             from core.conversation.session_scope import (
                 current_conversation_session,
@@ -687,7 +691,7 @@ class AutonomousOutputGate:
         if metadata.get("keep_in_transcript") is True:
             from core.conversation.said_unasked import she_said_unasked
 
-            await she_said_unasked(content, origin=origin)
+            await she_said_unasked(content, origin=origin, remark_id=metadata["transcript_remark_id"])
         try:
             from core.epistemics.epistemic_reach import (
                 acknowledge_epistemic_correction_delivery,

@@ -88,7 +88,8 @@ async def ui_conversation_snapshot(
             "session_id": entry.get("session_id", ""),
             "status": "complete",
             # What she said after it unasked: dropped here, her remarks never reached either window after a restart.
-            "said_after": [str(words) for words in list(entry.get("said_after") or []) if str(words).strip()],
+            "said_after": list(entry.get("said_after") or []),
+            "said_after_ids": list(entry.get("said_after_ids") or []),
         })
     return ConversationHistorySnapshot(
         (restored + live)[-limit:],

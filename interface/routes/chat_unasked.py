@@ -11,6 +11,7 @@ import asyncio
 from typing import Any
 
 from core.container import ServiceContainer
+from core.conversation.said_unasked import is_remark_id
 from core.conversation.sitting import desk_context
 from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
@@ -19,7 +20,7 @@ from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 __all__ = ["_keep_what_she_said_unasked", "_last_said_at", "_said_after"]
 
 
-async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> bool:
+async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark_id: str = "") -> bool:
     """Keep a remark of hers with the exchange it follows: the last one complete, as the chat window shows it.
 
     Kept in memory as that exchange's ``said_after``, and on disk as her turn with the cid
@@ -27,6 +28,8 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
     """
     from interface.routes import chat_memory_state as state
 
+    if remark_id and not is_remark_id(remark_id):
+        return False
     context = desk_context()
     conversation = context.conversation if context is not None else None
     if context is not None and conversation is None:
@@ -47,7 +50,15 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
         target = next((entry for entry in reversed(state._conversation_log) if matches(entry)), None)
         if target is not None:
             said_after = target.setdefault("said_after", [])
-            said_after.append({"words": words, "at": float(at), "origin": origin})
+            existing = next((item for item in said_after
+                             if remark_id and isinstance(item, dict) and item.get("id") == remark_id), None)
+            if existing is None:
+                said_after.append({"words": words, "at": float(at), "origin": origin,
+                                   **({"id": remark_id} if remark_id else {})})
+            elif existing["words"] != words or existing["origin"] != origin:
+                return False
+            else:
+                at = existing["at"]
             nth = len(said_after)
             exchange_id = str(target.get("id") or "")[:64]
             session_id = str(target.get("session_id") or "")[:64]
@@ -95,9 +106,9 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
                 "aura",
                 words,
                 origin=origin,
-                cid=f"{exchange_id}:after:{nth}",
+                cid=f"{exchange_id}:after:{remark_id or nth}",
                 session_id=session_id or None,
-                metadata={"unasked": True},
+                metadata={"unasked": True, **({"remark_at": float(at)} if remark_id else {})},
                 **scope,
             )
         except _CHAT_RECOVERABLE_ERRORS as exc:

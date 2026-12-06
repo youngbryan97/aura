@@ -8,6 +8,8 @@ exchange.
 from __future__ import annotations
 
 import asyncio
+import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -30,12 +32,29 @@ def test_the_panel_opens_on_the_conversation_so_far():
     assert "!shown.has(" in opened, "a remark already in the conversation is not shown twice"
 
 
-def test_her_window_draws_what_she_said_after_an_exchange_under_its_own_id():
-    convert = AURA_JS[AURA_JS.index("function conversationEntriesToMessages"):]
-    convert = convert[:convert.index("\n}\n")]
-
-    assert "saidAfter(entry)" in convert
-    assert ":after:${nth + 1}" in convert, "a remark shares no id with the answer it follows"
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed for the browser contract test")
+def test_socket_and_restored_remarks_have_one_ui_identity():
+    a = AURA_JS.index("function withEntryTimestamp")
+    b = AURA_JS.index("// The lane-status text", a)
+    start = AURA_JS.index("async function appendMsg(")
+    end = AURA_JS.index("    // A separate remark", start)
+    program = AURA_JS[a:b] + AURA_JS[start:end] + '    throw Error("duplicate reached the renderer");\n}\n'
+    program += """
+    const assert = require('node:assert/strict');
+    const [first, second] = conversationEntriesToMessages([
+        {id: 'e1', said_after: ['Same words.', 'Same words.'], said_after_ids: ['one', 'two']},
+    ]);
+    assert.equal(first.metadata.transcript_remark_id, 'one');
+    assert.equal(second.metadata.transcript_remark_id, 'two');
+    assert.notEqual(first.metadata.historyTurnId, second.metadata.historyTurnId);
+    const DOM = {messages: {children: [{dataset: {transcriptRemarkId: 'one'}}]}};
+    appendMsg('aura', 'Same words.', false, first.metadata).catch(error => {
+        process.exitCode = 1;
+        console.error(error);
+    });
+    """
+    result = subprocess.run(["node", "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.asyncio

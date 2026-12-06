@@ -1568,20 +1568,18 @@ function conversationEntriesToMessages(entries) {
             out.push({ role: 'aura', text: answered, metadata: withEntryTimestamp(entry.metadata, entry) });
         }
         // What she said after it without being asked (her remarks in the bubble), each under an id of its own.
-        saidAfter(entry).forEach((words, nth) => {
+        (Array.isArray(entry.said_after) ? entry.said_after : []).forEach((remark, nth) => {
+            const item = remark && typeof remark === 'object' ? remark : null;
+            const words = String(item ? (item.words || '') : (remark || '')).trim();
+            if (!words) return;
             const metadata = withEntryTimestamp({}, entry);
-            if (entry.id) metadata.historyTurnId = `${entry.id}:after:${nth + 1}`;
+            const remarkId = item?.id || entry.said_after_ids?.[nth];
+            if (remarkId) metadata.transcript_remark_id = String(remarkId);
+            if (entry.id) metadata.historyTurnId = `${entry.id}:after:${remarkId || (nth + 1)}`;
             out.push({ role: 'aura', text: words, metadata });
         });
     }
     return out;
-}
-
-// An exchange's remarks, as words: from disk they are words, from memory {words, at, origin}.
-function saidAfter(entry) {
-    return (Array.isArray(entry.said_after) ? entry.said_after : [])
-        .map(item => String((item && typeof item === 'object') ? (item.words || '') : (item || '')).trim())
-        .filter(Boolean);
 }
 
 // The lane-status text the shell ships in index.html before any verified
@@ -3120,6 +3118,9 @@ function handleWsEvent(data) {
         const msg = data.message || data.content;
         const meta = data.metadata || {};
         if (msg && msg.trim()) {
+            const remarkId = meta.transcript_remark_id;
+            // Legacy unbound responses can still arrive from older transports.
+            // Their compatibility fingerprint must never merge two identified remarks.
             // ZENITH: Content-based deduplication.
             // Use content-only fingerprint — the same response can arrive
             // via HTTP and via WebSocket with different IDs.
@@ -3129,7 +3130,7 @@ function handleWsEvent(data) {
             // HTTP and the socket. A running commentary is different in kind:
             // pressing the same key twice is two things that happened, and
             // collapsing them shows a move that never went away.
-            if (!meta.narration) {
+            if (!remarkId && !meta.narration) {
                 const fingerprint = msg.trim().substring(0, 200);
                 if (rememberMessageFingerprint(fingerprint)) {
                     // duplicate message skipped (same content via different channel)
@@ -3141,8 +3142,10 @@ function handleWsEvent(data) {
             appendMsg(role, msg, false, {
                 ...meta, transcriptEvent: type === 'aura_message',
             });
-            $('typing-ind').classList.remove('show');
-            setChatPanelState('idle');
+            if (!remarkId || !state.activeChatRequest) {
+                $('typing-ind').classList.remove('show');
+                setChatPanelState('idle');
+            }
             if (role === 'aura') triggerVoiceOrb('speaking');
         }
     } else if (type === 'skill_status') {
@@ -6658,12 +6661,15 @@ function replyAsItForms(data) {
 
 async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode = null) {
     const messages = DOM.messages || $('messages');
-    // What was shown of it as it formed has been read: what is finished is put in its place and not typed out again.
-    const formed = role === 'aura' ? $('reply-forming') : null;
+    const remarkId = metadata.transcript_remark_id;
+    if (remarkId && Array.from(messages.children).some(node => node.dataset.transcriptRemarkId === remarkId)) return;
+    // A separate remark does not finish an answer that is still forming.
+    const formed = role === 'aura' && !remarkId ? $('reply-forming') : null;
     if (formed) { formed.remove(); metadata = { ...metadata, formed: true }; }
     const div = document.createElement('div');
     div.className = `msg ${role} typing`;
     if (metadata.transcriptEvent === true) div.dataset.transcriptEvent = 'true';
+    if (remarkId) div.dataset.transcriptRemarkId = remarkId;
     if (metadata.deliveryTurnId) div.dataset.deliveryTurnId = String(metadata.deliveryTurnId);
     if (metadata.historyTurnId) {
         div.dataset.historyTurnId = String(metadata.historyTurnId);

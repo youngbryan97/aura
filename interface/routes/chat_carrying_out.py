@@ -428,8 +428,9 @@ async def ask_them(request: Request, ask: Ask) -> None:
     words = ask.words if ask.words.endswith("?") else f"{ask.words.rstrip('.')}?"
     if ask.goes_with:
         words += f" Until you say, I'm going on with {ask.goes_with.rstrip('.')}."
-    _shown(words, request)
-    await she_said_unasked(words, origin=ORIGIN)
+    remark_id = _shown(words, request)
+    if remark_id:
+        await she_said_unasked(words, origin=ORIGIN, remark_id=remark_id)
     await get_requests_of_her().keep()
     logger.info("She asked of request %s: %s", request.id, ask.words[:160])
 
@@ -534,10 +535,11 @@ async def tell_what_it_came_to(request: Request) -> None:
     """Say in the conversation what a request came to: her words on the facts of it, and what was found or made."""
     words = await _her_words(request)
     message = the_message(request, words)
-    _shown(message, request)
     from core.conversation.said_unasked import she_said_unasked
 
-    await she_said_unasked(message, origin=ORIGIN)
+    remark_id = _shown(message, request)
+    if remark_id:
+        await she_said_unasked(message, origin=ORIGIN, remark_id=remark_id)
 
 
 def the_message(request: Request, words: str) -> str:
@@ -578,14 +580,18 @@ async def _her_words(request: Request, beside: dict[str, Any] | None = None) -> 
         return ""
 
 
-def _shown(message: str, request: Request) -> None:
-    """Put the message in the conversation window."""
+def _shown(message: str, request: Request) -> str:
+    """Publish the message with its conversation occurrence identity."""
+    from core.conversation.said_unasked import new_remark_id
     from core.runtime.service_access import resolve_orchestrator
 
     orchestrator = resolve_orchestrator()
     publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
     if publish is None:
         logger.warning("What request %s came to could not be shown: no window to show it in.", request.id)
-        return
+        return ""
+    remark_id = new_remark_id()
     publish({"type": "aura_message", "message": message,
-             "metadata": {"work_asked_for": request.id, "stands": request.stands}})
+             "metadata": {"work_asked_for": request.id, "stands": request.stands,
+                          "transcript_remark_id": remark_id}})
+    return remark_id

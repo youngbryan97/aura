@@ -20,24 +20,41 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.Conversation.SaidUnasked")
 
-__all__ = ["keep_with", "primary_remark_delivered", "she_said_unasked"]
+__all__ = ["is_remark_id", "keep_with", "keep_with_identity", "new_remark_id", "primary_remark_delivered", "she_said_unasked"]
 
-#: Keeps one thing she said unasked: (words, origin, when) -> whether it was kept.
+#: Compatibility keepers receive the words, their origin, and when they were spoken.
 Keeper = Callable[[str, str, float], Awaitable[bool]]
 
+IdentifiedKeeper = Callable[[str, str, float, str], Awaitable[bool]]
 _KEEPERS: list[Keeper] = []
+_IDENTIFIED_KEEPERS: list[IdentifiedKeeper] = []
 
 
 def keep_with(keeper: Keeper) -> None:
-    """Register ``keeper`` as where what she says unasked is kept. Registering it twice keeps it once."""
+    """Register a receiver for remarks from older producers."""
     if keeper not in _KEEPERS:
         _KEEPERS.append(keeper)
+
+
+def keep_with_identity(keeper: IdentifiedKeeper) -> None:
+    """Register a receiver for the occurrence identity minted at delivery."""
+    if keeper not in _IDENTIFIED_KEEPERS:
+        _IDENTIFIED_KEEPERS.append(keeper)
+
+
+def new_remark_id() -> str:
+    return uuid.uuid4().hex
+
+
+def is_remark_id(value: str) -> bool:
+    return len(value) == 32 and all(digit in "0123456789abcdef" for digit in value)
 
 
 def primary_remark_delivered(decision: object) -> bool:
@@ -49,19 +66,21 @@ def primary_remark_delivered(decision: object) -> bool:
             and isinstance(receipt, str) and bool(receipt))
 
 
-async def she_said_unasked(words: str, *, origin: str) -> bool:
+async def she_said_unasked(words: str, *, origin: str, remark_id: str = "") -> bool:
     """Keep ``words``, said in the chat without being asked, in her conversation. True when a keeper kept them."""
     said = str(words or "").strip()
     if not said:
         return False
     at = time.time()
     kept = False
-    for keeper in list(_KEEPERS):
+    legacy = [(keeper, ()) for keeper in _KEEPERS]
+    identified = [(keeper, (remark_id,)) for keeper in _IDENTIFIED_KEEPERS]
+    for keeper, identity in [*legacy, *identified]:
         try:
-            kept = bool(await keeper(said, str(origin or ""), at)) or kept
+            kept = bool(await keeper(said, str(origin or ""), at, *identity)) or kept
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
             record_degradation("conversation", exc, severity="warning",
                                action="something she said unasked was shown but not kept in her conversation")
     if not kept:
-        logger.info("said unasked, and no conversation kept it (%d keeper(s)): %r", len(_KEEPERS), said[:80])
+        logger.info("said unasked, and no conversation kept it (%d keeper(s)): %r", len(_KEEPERS) + len(_IDENTIFIED_KEEPERS), said[:80])
     return kept

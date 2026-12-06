@@ -38,7 +38,8 @@ from core.runtime import resource_psutil as psutil
 import re
 from core.runtime.errors import describe_error, record_degradation
 from core.utils.injected_blocks import stamp_runtime_payload
-from core.conversation.said_unasked import keep_with as _keep_with
+from core.conversation.said_unasked import is_remark_id
+from core.conversation.said_unasked import keep_with_identity as _keep_with
 import threading
 
 from interface.routes.chat_common import (
@@ -1918,16 +1919,24 @@ def _load_durable_conversation_exchanges_sync(
         cid = str(row.get("cid") or "").strip()
         # Something she said unasked after an exchange (_keep_what_she_said_unasked): read back with it.
         followed, after_marker, nth = cid.rpartition(":after:")
-        if after_marker and followed and nth.isdigit() and role in {"aura", "assistant"}:
+        valid_remark_id = bool(after_marker and is_remark_id(nth))
+        if after_marker and followed and (valid_remark_id or nth.isdigit()) and role in {"aura", "assistant"}:
             state = identified.setdefault(
                 (row_session_id, followed),
                 {"exchange_id": followed, "session_id": row_session_id, "position": position, "ambiguous": False},
             )
-            state.setdefault("after", {})[int(nth)] = content
+            metadata = row.get("metadata")
             try:
-                state["after_at"] = max(float(state.get("after_at") or 0.0), float(row.get("created_at") or 0.0))
+                at = float(row.get("created_at") or 0.0)
+                if valid_remark_id and isinstance(metadata, dict):
+                    at = float(metadata.get("remark_at", at))
             except (TypeError, ValueError):
-                state.setdefault("after_at", 0.0)
+                at = 0.0
+            state["after_at"] = max(float(state.get("after_at") or 0.0), at)
+            if valid_remark_id:
+                state.setdefault("identified_remarks", {})[nth] = {"id": nth, "words": content, "at": at}
+            else:
+                state.setdefault("after", {})[int(nth)] = content
             continue
         exchange_id, separator, cid_side = cid.rpartition(":")
         canonical_side = "aura" if cid_side == "assistant" else cid_side
@@ -1994,6 +2003,8 @@ def _load_durable_conversation_exchanges_sync(
             continue
         aura_metadata = aura_row.get("metadata")
         work_subject_id = aura_metadata.get("work_subject_id") if isinstance(aura_metadata, dict) else None
+        legacy_remarks = [words for _nth, words in sorted(state.get("after", {}).items())]
+        identified_remarks = sorted(state.get("identified_remarks", {}).values(), key=lambda item: (item["at"], item["id"]))
         candidates.append(
             (
                 int(state.get("position") or 0),
@@ -2020,10 +2031,11 @@ def _load_durable_conversation_exchanges_sync(
                     **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
                     **(
                         {
-                            "said_after": [words for _nth, words in sorted(state["after"].items())],
+                            "said_after": [*legacy_remarks, *(remark["words"] for remark in identified_remarks)],
+                            "said_after_ids": [*("" for _ in legacy_remarks), *(remark["id"] for remark in identified_remarks)],
                             "last_said_at": float(state.get("after_at") or 0.0),
                         }
-                        if state.get("after")
+                        if legacy_remarks or identified_remarks
                         else {}
                     ),
                 },
