@@ -65,6 +65,7 @@ class ArgumentInterpretation:
     binding: GroundedBinding
     inactive_roles: frozenset[str] = frozenset()
     unobserved_effects: frozenset[str] = frozenset()
+    inconsistent_inputs: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,10 +241,16 @@ class EffectAssessment:
     contradicted: frozenset[str]
     input_consistent: bool = True
     jointly_incompatible: frozenset[str] = frozenset()
+    inconsistent_inputs: frozenset[str] = frozenset()
 
     @property
     def satisfied(self) -> bool:
         return self.input_consistent and not (self.unobserved or self.contradicted or self.jointly_incompatible)
+
+    @property
+    def refuted(self) -> bool:
+        """A refutation is applicable only inside the forecast's input domain."""
+        return self.input_consistent and bool(self.contradicted or self.jointly_incompatible)
 
 
 def _observed_constraint(assertion: Precondition, state: Mapping[str, Any]) -> bool | None:
@@ -311,22 +318,26 @@ class EffectForecast:
         declared_domains = possibilities.unknowns if possibilities is not None else self.input_domains
         domains = dict(declared_domains)
         fixed: dict[str, int] = {}
+        inconsistent: set[str] = set()
         for key, values in declared_domains.items():
             if key not in before:
                 continue
             observed = before[key]
             if type(observed) is not int or observed not in values:
-                record(key, None)
+                inconsistent.add(key)
             else:
                 fixed[key] = observed
                 domains[key] = frozenset({observed})
+        if inconsistent:
+            return EffectAssessment(request.keys, frozenset(), False, inconsistent_inputs=frozenset(inconsistent))
         retained_worlds: int | None = None
         if possibilities is not None:
             if fixed:
                 possibilities = possibilities.conditioned(fixed)
             retained_worlds = possibilities.count()
             if not retained_worlds:
-                return EffectAssessment(request.keys | frozenset(fixed) | unobserved, frozenset(), False)
+                return EffectAssessment(request.keys | frozenset(fixed), frozenset(), False,
+                                        inconsistent_inputs=frozenset(fixed))
         for requirement in self.signature.preconditions:
             values = domains.get(requirement.key)
             if values is None:
@@ -455,7 +466,7 @@ class OperationEffectEvidence:
                 surviving.append((option, False))
                 continue
             observed = forecast._assess(self.requested, self.before, evaluation)
-            if not observed.input_consistent or not (observed.contradicted or observed.jointly_incompatible):
+            if not observed.refuted:
                 surviving.append((option, observed.satisfied))
         if len(surviving) == 1 and surviving[0][1]:
             return surviving[0][0]
@@ -574,7 +585,7 @@ def bind_argument_options(
             predicted = forecast(bindings)
             assessment = (predicted._assess(effects, observed, evaluation) if predicted is not None
                           else EffectAssessment(effects.keys, frozenset()))
-            if assessment.contradicted or assessment.jointly_incompatible:
+            if assessment.refuted:
                 return False
             # A plausible interpretation with a missing observation still
             # competes. Removing it lets the observer choose the user's intent.
@@ -638,20 +649,23 @@ def bind_argument_options(
             rival, gap = across.bindings, across_gap
 
     tolerance = 1e-7 * (1.0 + abs(best.energy))
-    missing = frozenset()
+    missing = inconsistent = frozenset()
     selected_effects = observations.get(best.bindings)
     if selected_effects is not None and not selected_effects.satisfied:
         return ArgumentInterpretation(
             GroundedBinding((), best.energy, best.bindings, gap, "partial", best.candidate_counts),
-            option.inactive, selected_effects.unobserved,
+            option.inactive, selected_effects.unobserved, selected_effects.inconsistent_inputs,
         )
     if best.status == "ambiguous" or (gap is not None and gap <= minimum_margin + tolerance):
         status = "ambiguous"
         rival_effects = observations.get(rival)
         if rival_effects is not None:
             missing = rival_effects.unobserved
+            inconsistent = rival_effects.inconsistent_inputs
     elif any(source is None and role not in (option.inactive | option.optional) for role, source in best.bindings):
         status = "partial"
     else:
         status = "bound"
-    return ArgumentInterpretation(replace(best, alternatives=rival, margin=gap, status=status), option.inactive, missing)
+    return ArgumentInterpretation(
+        replace(best, alternatives=rival, margin=gap, status=status), option.inactive, missing, inconsistent,
+    )

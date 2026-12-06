@@ -428,7 +428,9 @@ def test_a_computed_effect_can_refute_a_binding_over_all_observed_inputs():
     )
     assert interpretation.binding.bindings == (("operation", correct.key),)
     assert interpretation.binding.executable and not interpretation.unobserved_effects
-    assert forecasts[correct.key].assess(request, {"base": 5, "additional": 3000}).unobserved == {"additional"}
+    outside = forecasts[correct.key].assess(request, {"base": 5, "additional": 3000})
+    assert outside.inconsistent_inputs == {"additional"} and outside.unobserved == {"level"}
+    assert not outside.input_consistent and not outside.refuted
 
 
 def test_varying_outputs_can_all_refute_a_requirement_or_all_exclude_a_prohibition():
@@ -650,3 +652,35 @@ def test_incomplete_effect_partitions_refute_only_their_proved_classes():
     gap = forecast(2).assess(effects, {})
     assert gap.unobserved == {"first", "second"}
     assert not (gap.satisfied or gap.contradicted or gap.jointly_incompatible)
+
+
+
+def test_an_input_outside_a_product_domain_does_not_refute_the_option():
+    import hashlib
+
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.semantic_argument_options import OperationEffectEvidence
+    from core.cognition.the_floor_she_stands_on import V
+
+    request = RequestedEffects(required=(Precondition("out", "integer", 7),))
+    expected = EffectForecast(Signature(effects=(Effect("out", "integer", 7),)))
+    rival = EffectForecast(
+        Signature(preconditions=(Precondition("enabled", "boolean", True),), effects=(Effect("out", "integer"),)),
+        integer_outputs=(("out", OpenFloorProgram.from_expression(V("setting"), ("setting",))),),
+        input_domains={"setting": range(10**20)},
+    )
+    invalid = {"setting": 10**20, "enabled": False}
+    reading = rival.assess(request, invalid)
+    assert reading.inconsistent_inputs == {"setting"}
+    assert not (reading.satisfied or reading.refuted or reading.input_consistent)
+    assert reading.unobserved == {"out"}
+
+    options = ("expected", "rival")
+    def evidence(state):
+        return OperationEffectEvidence(
+            hashlib.sha256(b"use the setting").hexdigest(), "observed device", "action", request, state,
+            {"expected": expected, "rival": rival},
+        )
+
+    assert evidence(invalid).unique_option(options) is None
+    assert evidence({"setting": 1, "enabled": False}).unique_option(options) == "expected"
