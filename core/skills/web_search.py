@@ -288,7 +288,7 @@ class EnhancedWebSearchSkill(BaseSkill):
             force_refresh,
         )
         
-        if deep and not source_reading and not discovery_only:
+        if deep and not source_reading and not discovery_only and not _ctx.get("evidence_only"):
             # v2.0: Deep Research LangGraph Pipeline implementation
             try:
                 engine = (

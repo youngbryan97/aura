@@ -18,7 +18,6 @@ import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
-from urllib.parse import urlparse
 
 from core.runtime.background_policy import background_activity_allowed
 from core.runtime.component_health import ComponentHealth
@@ -29,6 +28,7 @@ from core.runtime.principal_context import (
     relational_principal_scope_is_bound,
 )
 from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.search.page_text import observed_page_passages
 from core.security.structural_redaction import redact_structure, redact_text
 
 logger = logging.getLogger("Aura.CuriosityExplorer")
@@ -79,22 +79,6 @@ async def _invoke(method: Any, *args: Any, **kwargs: Any) -> Any:
     if inspect.isawaitable(result):
         return await result
     return result
-
-
-def _source_urls(result: dict[str, Any]) -> tuple[str, ...]:
-    raw = result.get("sources") or result.get("citations") or result.get("references") or []
-    if isinstance(raw, (str, dict)):
-        raw = [raw]
-    urls: list[str] = []
-    for item in list(raw or []):
-        value = item.get("url") if isinstance(item, dict) else item
-        url = str(value or "").strip()
-        parsed = urlparse(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            continue
-        if url not in urls:
-            urls.append(url[:1_000])
-    return tuple(urls[:12])
 
 
 @dataclass(frozen=True)
@@ -533,6 +517,7 @@ class CuriosityExplorer:
             "origin": "curiosity_explorer",
             "objective": f"Curiosity-driven search: {question}",
             "reason": "autonomous_curiosity_research",
+            "evidence_only": True,
             "effect_scope": "read_only",
             "risk_level": "low",
         }
@@ -620,27 +605,20 @@ class CuriosityExplorer:
                     retryable=bool(result.get("retryable", True)),
                     error=error_text,
                 )
-            summary = (
-                result.get("answer")
-                or result.get("summary")
-                or result.get("content")
-                or result.get("message")
-            )
-            result_text, changed = _bounded_text(summary, 1_200)
-            if not result_text:
-                error_text = "no_web_results"
+            passages = observed_page_passages(result.get("chunks"))
+            if not passages:
+                error_text = "no_observed_passages"
                 return ExplorationOutcome(
-                    False,
-                    "no_results",
-                    source_type="web_search",
-                    retryable=True,
-                    error=error_text,
+                    False, "no_results", source_type="web_search", retryable=True, error=error_text,
                 )
-            urls = _source_urls(result)
+            excerpts = "\n\n".join(f"{row['url']}\n{row['text']}" for row in passages)
+            result_text, changed = _bounded_text(excerpts, 1_200)
+            urls = tuple(dict.fromkeys(row["url"] for row in passages))
             success = True
             receipt = {
                 "tool": "web_search",
                 "source_count": len(urls),
+                "document_digests": tuple(dict.fromkeys(row["document_sha256"] for row in passages)),
                 "claim_verification": "not_performed",
                 "redacted_or_truncated": changed,
             }

@@ -206,8 +206,8 @@ async def test_source_counts_and_claim_summaries_do_not_verify_a_finding(monkeyp
         "current claim",
         SimpleNamespace(execute_tool=one_source),
     )
-    assert outcome.ok is True
-    assert outcome.verified is False
+    assert not outcome.ok and not outcome.verified
+    assert outcome.error == "no_observed_passages"
 
     two_sources = _Recorder(
         {
@@ -216,6 +216,11 @@ async def test_source_counts_and_claim_summaries_do_not_verify_a_finding(monkeyp
             "confidence": 0.82,
             "facts": ["A cross-checked fact"],
             "sources": ["https://one.example/a", "https://two.example/b"],
+            "chunks": [
+                {"title": url, "url": url, "text": "observed passage", "fetched": True, "fetched_at": 10.0,
+                 "evidence_kind": "article_body", "document_sha256": "a" * 64}
+                for url in ("https://one.example/a", "https://two.example/b")
+            ],
             "deliberation_receipts": [
                 {
                     "source_ref": "https://one.example/a",

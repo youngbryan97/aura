@@ -6300,12 +6300,12 @@
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_file",
       "canonical_owner": false,
       "category": "file_write_gateway",
-      "count": 1,
+      "count": 2,
       "path": "core/runtime/what_she_learned.py",
       "scope": "<module>.forget"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().ensure_directory",
+      "callee": "<file_write_gateway>.delete_file",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
@@ -6313,7 +6313,23 @@
       "scope": "<module>.remember"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
+      "callee": "<file_write_gateway>.ensure_directory",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/what_she_learned.py",
+      "scope": "<module>.remember"
+    },
+    {
+      "callee": "<file_write_gateway>.write_bytes_batch",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/what_she_learned.py",
+      "scope": "<module>.remember"
+    },
+    {
+      "callee": "<file_write_gateway>.write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
@@ -6351,6 +6367,22 @@
       "count": 1,
       "path": "core/sandbox/macos_sandbox.py",
       "scope": "<module>.MacOSSandbox.execute_command"
+    },
+    {
+      "callee": "<file_write_gateway>.append_text",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/search/research_pipeline.py",
+      "scope": "<module>.SearchArtifactStore.append"
+    },
+    {
+      "callee": "<file_write_gateway>.write_text",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/search/research_pipeline.py",
+      "scope": "<module>.SearchArtifactStore.append"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
@@ -14145,22 +14177,6 @@
       "scope": "<module>.MacOSSandbox.execute_command"
     },
     {
-      "callee": "self.path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/search/research_pipeline.py",
-      "scope": "<module>.SearchArtifactStore.__init__"
-    },
-    {
-      "callee": "self.path.open",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 2,
-      "path": "core/search/research_pipeline.py",
-      "scope": "<module>.SearchArtifactStore.append"
-    },
-    {
       "callee": "self.values_path.parent.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17706,6 +17722,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "71538a32b96263bb27c74c95a33711aa9087ce52f89dbfd3f1e557a3e258dab5",
+  "inventory_sha256": "d454044e54da201ca741bc71e6acf230711f0920c88a651b77233e35f8aa38b2",
   "schema_version": 1
 }

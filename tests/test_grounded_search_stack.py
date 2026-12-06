@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
-from core.agi.curiosity_explorer import CuriosityExplorer
+from core.agi.curiosity_explorer import CuriosityExplorer, ExplorationItem, ExplorationSource
 from core.brain.react_loop import ReActLoop
 from core.capabilities.phantom_browser import PhantomBrowser
 from core.container import ServiceContainer
@@ -384,8 +386,13 @@ async def test_react_loop_self_heal_uses_grounded_web_search_and_retains_fix(tmp
 
 
 @pytest.mark.asyncio
-async def test_curiosity_explorer_prefers_full_web_search_for_open_questions():
+async def test_curiosity_explorer_uses_full_passages_for_an_admitted_web_question(monkeypatch):
     explorer = CuriosityExplorer()
+    policy = SimpleNamespace(
+        begin_tool_execution=AsyncMock(return_value=SimpleNamespace(approved=True)),
+        finish_tool_execution=AsyncMock(),
+    )
+    monkeypatch.setattr("core.constitution.get_constitutional_core", lambda *_: policy)
 
     class _FakeOrchestrator:
         def __init__(self):
@@ -393,19 +400,25 @@ async def test_curiosity_explorer_prefers_full_web_search_for_open_questions():
 
         async def execute_tool(self, tool_name, params, **kwargs):
             self.calls.append((tool_name, params, kwargs))
+            observed = "Octopus camouflage depends on rapid skin texture and color changes."
             return {
                 "ok": True,
-                "answer": "Octopus camouflage depends on rapid skin texture and color changes.",
+                "answer": "An unobserved model claim.",
+                "chunks": [{
+                    "title": "Marine observation", "url": "https://example.org/marine",
+                    "fetched_at": 10.0, "fetched": True, "evidence_kind": "article_body",
+                    "document_sha256": sha256(observed.encode()).hexdigest(), "text": observed,
+                }],
             }
 
     orchestrator = _FakeOrchestrator()
     question = "What do I not know about octopus camouflage?"
 
-    assert explorer._choose_action_type(question) == "WEB_SEARCH"
+    item = ExplorationItem("octopus camouflage", question, ExplorationSource.WEB_SEARCH, 0.8)
+    outcome = await explorer._execute_outcome(item, orchestrator)
 
-    finding = await explorer._web_search(question, orchestrator=orchestrator)
-
-    assert "camouflage" in finding.lower()
+    assert outcome.ok and "camouflage" in outcome.content
+    assert not outcome.verified and "model claim" not in outcome.content
     assert orchestrator.calls
     tool_name, params, kwargs = orchestrator.calls[0]
     assert tool_name == "web_search"
@@ -413,3 +426,4 @@ async def test_curiosity_explorer_prefers_full_web_search_for_open_questions():
     assert params["retain"] is True
     assert params["num_results"] == 6
     assert kwargs["origin"] == "curiosity_explorer"
+    assert kwargs["payload_context"]["evidence_only"] is True

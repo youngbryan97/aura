@@ -58,11 +58,11 @@ def test_a_note_with_no_page_cited_is_not_titled_by_what_it_asked():
 def test_a_search_kept_from_now_on_is_titled_by_what_it_read(corpus, monkeypatch):
     from hashlib import sha256
 
-    from core.search.research_pipeline import ResearchSearchPipeline, SearchArtifact
+    from core.search.research_pipeline import ResearchSearchPipeline, SearchArtifact, SearchArtifactStore
 
     monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda *_args, **_kwargs: corpus)
     pipeline = ResearchSearchPipeline.__new__(ResearchSearchPipeline)
-    pipeline.artifact_store = []
+    pipeline.artifact_store = SearchArtifactStore(corpus.db_path.parent / "search.jsonl")
     now = time.time()
     observed = "DMZ keys open locked rooms across the map."
     passage = {**PAGE, "text": observed, "evidence_kind": "article_body", "fetched": True, "fetched_at": now,
@@ -80,7 +80,7 @@ def test_a_search_kept_from_now_on_is_titled_by_what_it_read(corpus, monkeypatch
 
     blind = replace(artifact, artifact_id="snippet-only",
                     evidence=[{**passage, "evidence_kind": "search_snippet", "fetched": False}])
-    assert asyncio.run(pipeline._retain_artifact(blind, {})) == "prior_search_only"
+    assert asyncio.run(pipeline._retain_artifact(blind, {})) == (True, "prior_search_only")
     asyncio.run(pipeline._retain_artifact(artifact, {"memory_facade": None, "semantic_memory": object()}))
     titles = [title for (title,) in corpus._connect_ro().execute(
         "SELECT title FROM docs WHERE source = ?", (RETAINED_SOURCE,))]

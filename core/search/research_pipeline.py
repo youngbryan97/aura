@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -16,9 +17,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 from core.conversation.word_markers import names_any
+from core.governance_context import local_internal_governed_scope
+from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.errors import record_degradation
+from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.state_ownership import state_root
+from core.search.page_text import observed_page_passages
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
@@ -280,7 +285,7 @@ def query_requires_source_reading(query: str) -> bool:
     return False
 
 
-from core.search.page_text import _html_to_text, observed_page_passages  # noqa: E402,F401  (callers import it from here)
+from core.search.page_text import _html_to_text  # noqa: E402,F401  (callers import it from here)
 
 
 def _normalized_match_text(*parts: str) -> str:
@@ -344,11 +349,12 @@ class SearchArtifact:
 
 
 class SearchArtifactStore:
-    """Small local persistence layer for retained web learnings."""
+    """Bounded storage for prior search renderings and their source material."""
+
+    MAX_RECORDS = 500
 
     def __init__(self, path: Path | None = None):
         self.path = path or self._default_path()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
     def _default_path() -> Path:
@@ -359,10 +365,8 @@ class SearchArtifactStore:
         except (ImportError, AttributeError):
             return state_root() / "data" / "search" / "web_artifacts.jsonl"
 
-    def _read_all(self) -> list[SearchArtifact]:
-        if not self.path.exists():
-            return []
-        records: list[SearchArtifact] = []
+    def _read_all(self, *, for_write: bool = False) -> list[SearchArtifact]:
+        records: deque[SearchArtifact] = deque(maxlen=self.MAX_RECORDS)
         try:
             with self.path.open("r", encoding="utf-8") as handle:
                 for line in handle:
@@ -377,30 +381,43 @@ class SearchArtifactStore:
                         records.append(SearchArtifact(**data))
                     except TypeError:
                         continue
+        except FileNotFoundError:
+            return []
         except OSError as exc:
-            logger.debug("SearchArtifactStore read failed: %s", exc)
-        return records
+            if for_write:
+                raise
+            record_degradation("research_artifact_store", exc, severity="debug",
+                               action="the prior search could not be read")
+        return list(records)
 
-    def append(self, artifact: SearchArtifact) -> None:
-        existing = {item.artifact_id: item for item in self._read_all()}
-        if artifact.artifact_id in existing:
-            current = existing[artifact.artifact_id]
-            if current.updated_at >= artifact.updated_at:
-                return
-
-        existing[artifact.artifact_id] = artifact
-        
+    def append(self, artifact: SearchArtifact) -> bool:
+        """Commit a replayable record without racing another writer or tearing the current file."""
         try:
-            # Component C2: Compaction threshold
-            if len(existing) > 500:
-                with self.path.open("w", encoding="utf-8") as handle:
-                    for item in existing.values():
-                        handle.write(json.dumps(item.to_dict(), ensure_ascii=True) + "\n")
-            else:
-                with self.path.open("a", encoding="utf-8") as handle:
-                    handle.write(json.dumps(artifact.to_dict(), ensure_ascii=True) + "\n")
-        except OSError as exc:
-            logger.debug("SearchArtifactStore append failed: %s", exc)
+            lock_path = self.path.with_suffix(self.path.suffix + ".lock")
+            with interprocess_file_lock(lock_path), local_internal_governed_scope(
+                "research_artifact_store.append", domain="state_mutation",
+            ):
+                records = self._read_all(for_write=True)
+                latest = {item.artifact_id: item for item in records}
+                previous = latest.get(artifact.artifact_id)
+                if previous is not None and previous.updated_at >= artifact.updated_at:
+                    return True
+                gateway = get_file_write_gateway()
+                if previous is None and len(records) < self.MAX_RECORDS:
+                    gateway.append_text(self.path, json.dumps(artifact.to_dict(), ensure_ascii=True) + "\n",
+                                        source="research_artifact_store.append")
+                else:
+                    latest[artifact.artifact_id] = artifact
+                    retained = sorted(latest.values(), key=lambda item: item.updated_at)[-self.MAX_RECORDS:]
+                    if artifact not in retained:
+                        return False
+                    payload = "".join(json.dumps(item.to_dict(), ensure_ascii=True) + "\n" for item in retained)
+                    gateway.write_text(self.path, payload, source="research_artifact_store.compact")
+            return True
+        except (OSError, RuntimeError) as exc:
+            record_degradation("research_artifact_store", exc, severity="warning",
+                               action="continued with source evidence without claiming search replay was saved")
+            return False
 
     def find_best(
         self,
@@ -461,12 +478,12 @@ class ResearchSearchPipeline:
         ctx = dict(context or {})
         if has_private_search_address(query):
             return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
-        cleaned_query = _normalize_query(query)
+        evidence_only = bool(ctx.get("evidence_only"))
+        cleaned_query = query.strip() if evidence_only else _normalize_query(query)
         if not cleaned_query:
             return {"ok": False, "error": "No search query provided."}
 
         freshness_seconds = _freshness_window(cleaned_query)
-        evidence_only = bool(ctx.get("evidence_only"))
         recent_days = max(0, int(ctx.get("recent_days") or 0))
         # A cached answer is a prior rendering. When the caller requires
         # source evidence or has changed the retrieval scope, read again.
@@ -615,20 +632,20 @@ class ResearchSearchPipeline:
         should_retain = self._should_retain(cleaned_query, deep=deep, retain=retain, context=ctx, result=result)
         if should_retain:
             artifact = self._result_to_artifact(result, freshness_seconds=freshness_seconds, request=query)
-            result["retention_basis"] = await self._retain_artifact(artifact, ctx)
-            result["retained"] = True
-            result["artifact_id"] = artifact.artifact_id
+            retained, basis = await self._retain_artifact(artifact, ctx)
+            result["retention_basis"] = basis
+            result["retained"] = retained
+            if retained:
+                result["artifact_id"] = artifact.artifact_id
 
         return result
 
     async def _expand_queries(self, query: str, context: dict[str, Any]) -> list[str]:
         expansions = [query]
 
-        # Document workflows already carry a concrete, source-reading query and
-        # perform their own semantic synthesis after retrieval.  Spending a
-        # model call to paraphrase that query adds seconds and often broadens it
-        # away from the exact freshness/source-count contract.
-        if bool(context.get("evidence_only")) and query_requires_source_reading(query):
+        # An evidence request carries its own scope and searches in the
+        # words admitted by its caller.
+        if context.get("evidence_only"):
             return expansions
 
         llm_prompt = (
@@ -1567,12 +1584,12 @@ class ResearchSearchPipeline:
             
         return answer, facts, round(confidence, 2)
 
-    async def _retain_artifact(self, artifact: SearchArtifact, context: dict[str, Any]) -> str:
-        self.artifact_store.append(artifact)
+    async def _retain_artifact(self, artifact: SearchArtifact, context: dict[str, Any]) -> tuple[bool, str]:
+        replayable = bool(await asyncio.to_thread(self.artifact_store.append, artifact))
 
         readings = observed_page_passages(artifact.evidence)
         if not readings:
-            return "prior_search_only"
+            return replayable, "prior_search_only" if replayable else "unretained"
         citations = [{"title": row["title"], "url": row["url"]} for row in readings]
         metadata = {
             "source": "web_search",
@@ -1693,7 +1710,7 @@ class ResearchSearchPipeline:
                     "the artifact (%s).", deferral_reason or "no reason given",
                 )
 
-        return "page_observations"
+        return replayable, "page_observations"
 
     def _build_memory_note(self, artifact: SearchArtifact, readings: list[dict[str, Any]]) -> str:
         passages = "\n\n".join(f"[Passage {index}] {item['text']}" for index, item in enumerate(readings, 1))

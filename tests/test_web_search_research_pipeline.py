@@ -189,6 +189,36 @@ def test_a_related_earlier_search_is_not_an_exact_replay(tmp_path):
     assert store.find_best(f'"{asked}"') is None
 
 
+def test_concurrent_replays_keep_the_newest_and_write_failure_preserves_the_previous_set(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    store = SearchArtifactStore(tmp_path / "web_artifacts.jsonl")
+    monkeypatch.setattr(SearchArtifactStore, "MAX_RECORDS", 4)
+    pipeline = ResearchSearchPipeline(store)
+    rows = [
+        pipeline._result_to_artifact({"query": f"question {index}", "answer": "recorded"}, freshness_seconds=3600)
+        for index in range(12)
+    ]
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        list(workers.map(store.append, reversed(rows)))
+
+    committed = store.path.read_bytes()
+    assert len(committed.splitlines()) == 4
+    assert {row.artifact_id for row in store._read_all()} == {row.artifact_id for row in rows[-4:]}
+
+    def disk_full(*_args, **_kwargs):
+        raise OSError("no space left for this search")
+
+    monkeypatch.setattr(get_file_write_gateway(), "write_text", disk_full)
+    changed = replace(rows[-1], answer="unsaved", updated_at=time.time())
+    assert not store.append(changed)
+    assert store.path.read_bytes() == committed
+    assert store.find_best(rows[-1].query).answer == "recorded"
+
+
 class _FakeSemanticMemory:
     def __init__(self):
         self.entries = []
@@ -507,6 +537,18 @@ async def test_source_discovery_uses_the_exact_query_and_no_synthesis(tmp_path, 
     assert result["ok"] is True and result["mode"] == "source_discovery"
     assert [source["url"] for source in result["sources"]] == [hit.url]
     assert "answer" not in result and "retained" not in result and "chunks" not in result
+
+
+@pytest.mark.asyncio
+async def test_an_open_evidence_request_does_not_ask_the_model_to_rewrite_it(tmp_path, monkeypatch):
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "web_artifacts.jsonl"))
+    asked = 'Where is "Sierra Lake"?'
+
+    async def unexpected(*_args, **_kwargs):
+        raise AssertionError("the model was asked to change the scope of an evidence request")
+
+    monkeypatch.setattr(pipeline, "_reason", unexpected)
+    assert await pipeline._expand_queries(asked, {"evidence_only": True}) == [asked]
 
 
 @pytest.mark.asyncio
