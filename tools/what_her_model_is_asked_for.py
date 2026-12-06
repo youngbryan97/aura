@@ -95,6 +95,16 @@ REVIEWED: dict[str, tuple[str, str]] = {
         "that writing is the problem asked, and the kind's kept procedure computes the answer.",
         "tests/test_kinds_by_meaning.py",
     ),
+    "core/learning/selfplay_flywheel.py:SelfPlayFlywheel._run_burst": (
+        "The model attempts practice problems. grade_response compares the answer it gives with the answer each task "
+        "computed itself, and that decides what counts as right and which attempts become pairs.",
+        "tests/test_selfplay_flywheel.py",
+    ),
+    "interface/routes/her_own_time.py:_tell": (
+        "The model's words are what she says of what she found. Whether they reached chat is her orchestrator's "
+        "delivery receipt, read after the words are sent.",
+        "tests/test_on_her_own_time_she_looks_with_her_tools.py",
+    ),
 }
 
 _NUMBERS = {"float", "int", "Decimal"}
