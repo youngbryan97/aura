@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions
+from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions, choices_size
 from core.cognition.the_floor_she_stands_on import ARITHMETIC, FloorResourceLimit, Stuck, _Meter, run
 
 _Bounds = tuple[int, int]
@@ -135,3 +135,30 @@ def monotone_extremizing_assignment(
         meter.algebra = None
     value = run(program.code, tuple(result[name] for name in reversed(program.scope)), meter=meter)
     return (value, result) if type(value) is int else None
+
+
+def piecewise_integer_extremum(
+    program: OpenFloorProgram, choices: range | IntegerProgressions, *, maximize: bool, meter: _Meter,
+) -> tuple[int, dict[str, int], int] | None:
+    """Refine only unsigned difference intervals, then compare exact local extrema."""
+    (name,) = program.scope
+    pieces = choices.pieces if isinstance(choices, IntegerProgressions) else (choices,)
+    meter.step(len(pieces))
+    pending = list(reversed(pieces))
+    bound: int | None = None
+    winner = evaluations = 0
+    while pending:
+        meter.step()
+        piece = pending.pop()
+        settled = monotone_extremizing_assignment(program, {name: piece}, {name: maximize}, meter=meter)
+        if settled is None:
+            half = choices_size(piece) // 2
+            if half == 0:
+                return None
+            pending.extend((piece[half:], piece[:half]))
+            continue
+        evaluations += 1
+        amount, at = settled
+        if bound is None or (amount > bound if maximize else amount < bound):
+            bound, winner = amount, at[name]
+    return (bound, {name: winner}, evaluations) if bound is not None else None

@@ -114,3 +114,23 @@ def test_coupled_payoff_uses_a_discrete_difference_proof():
     crossing = (FloorDecision(names[0], "max", range(-10**31, 10**31)), decisions[1])
     limited = solve_factored_floor_game(crossing, payoff, fuel=500, max_table_entries=2)
     assert limited.unresolved and limited.value is None and not limited.policy
+
+
+def test_nonmonotone_payoff_refines_around_its_integer_extremum():
+    x = V("x")
+    offset = N(10**15 + 1)
+    score = TIMES(MINUS(x, offset), MINUS(x, offset))
+    choices = range(-10**30, 10**32, 7)
+    payoff = OpenFloorProgram.from_expression(score, ("x",))
+    decision = FloorDecision("x", "min", choices)
+    result = solve_factored_floor_game((decision,), payoff, max_table_entries=2, fuel=10_000)
+
+    center = 10**15 + 1
+    below = center - (center - choices.start) % choices.step
+    expected = min((below, below + choices.step), key=lambda value: abs(center - value))
+    assert result.unresolved is None
+    assert result.value == (center - expected) ** 2
+    assert result.next_action(()) == ("x", expected)
+    assert result.payoff_evaluations < 150
+    limited = solve_factored_floor_game((decision,), payoff, max_table_entries=2, fuel=100)
+    assert limited.unresolved and not limited.policy and limited.value is None

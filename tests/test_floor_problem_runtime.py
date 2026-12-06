@@ -195,3 +195,8 @@ def test_minimax_derives_a_huge_disconnected_action_space_from_its_predicate():
         {"start": 0, "stop": limit // 2, "step": 1},
         {"start": limit // 2 + 1, "stop": limit + 1, "step": 1},
     ]}
+    raw["problem"]["decisions"] = [{"variable": "choice", "objective": "min",
+                                    "choices": answer["discovered_choices"]["choice"]}]
+    transferred = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert transferred["status"] == "proved" and transferred["value"] == 0
+    assert transferred["possible_sequences"] == answer["possible_sequences"]

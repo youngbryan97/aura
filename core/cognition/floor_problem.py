@@ -39,12 +39,27 @@ class FloorProgression(_Request):
         return integer_choices(range(self.start, self.stop, self.step))
 
 
-_Choices = FloorProgression | Annotated[list[int], Field(min_length=1, max_length=4096)]
+_Finite = Annotated[list[int], Field(min_length=1, max_length=4096)]
 
 
-def _choices(value: _Choices) -> frozenset[int] | range:
+class FloorFiniteChoices(_Request):
+    values: _Finite
+
+
+class FloorProgressionUnion(_Request):
+    progressions: list[FloorProgression] = Field(min_length=1, max_length=8192)
+
+
+_Choices = FloorProgression | FloorProgressionUnion | FloorFiniteChoices | _Finite
+
+
+def _choices(value: _Choices) -> IntegerChoices:
     if isinstance(value, FloorProgression):
         return value.choices()
+    if isinstance(value, FloorProgressionUnion):
+        return IntegerProgressions(tuple(part.choices() for part in value.progressions))
+    if isinstance(value, FloorFiniteChoices):
+        value = value.values
     if any(item.bit_length() > _MAX_BITS for item in value):
         raise ValueError("integer choice exceeds the Floor integer budget")
     return integer_choices(value)

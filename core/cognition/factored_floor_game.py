@@ -16,7 +16,7 @@ from core.cognition.floor_classes import (
     classify_floor_program,
     integer_choices,
 )
-from core.cognition.floor_monotonicity import monotone_extremizing_assignment
+from core.cognition.floor_monotonicity import monotone_extremizing_assignment, piecewise_integer_extremum
 from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS, Code, FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
 
@@ -191,12 +191,20 @@ def solve_factored_floor_game(
                     extreme = affine_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
                     if extreme is None:
                         extreme = monotone_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
+                    witnessed = 1
+                    if extreme is None and len(decisions) == 1 and isinstance(domains[0], (range, IntegerProgressions)):
+                        piecewise = piecewise_integer_extremum(
+                            payoff, domains[0], maximize=objectives[names[0]], meter=meter,
+                        )
+                        if piecewise is not None:
+                            value, assignment, witnessed = piecewise
+                            extreme = value, assignment
                     if extreme is not None:
                         value, assignment = extreme
                         buckets.clear()
                         policy = tuple(FloorDecisionRule(name, (), MappingProxyType({(): assignment[name]}))
                                        for name in names)
-                        return FloorGameResult(value, policy, leaves, payoff_evaluations + 1, abstract_factors + 1,
+                        return FloorGameResult(value, policy, leaves, payoff_evaluations + witnessed, abstract_factors + 1,
                                                reduction_rows, meter.used, max(peak_table_entries, len(policy)),
                                                largest_separator, None, decisions, payoff)
                 raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
