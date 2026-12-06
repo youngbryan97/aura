@@ -27,7 +27,7 @@ from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
 from core.agency.her_inquiries import KEPT, Inquiry
 from core.agency.what_she_does_next import CameOf, Chosen, Option, WhatSheDoesNext, get_what_she_does_next
 from core.runtime.errors import record_degradation
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_async_lock, checked_lock
 from core.understanding.requests_of_her import HERSELF  # noqa: F401 - who her own requests are from, as her own time names it
 
 logger = logging.getLogger("Aura.HerOwnTime")
@@ -91,7 +91,7 @@ class HerOwnTime:
         self.chooser = chooser or get_what_she_does_next()
         self._path = path
         self._lock = checked_lock("agency.her_own_time")
-        self._journal_writer = asyncio.Lock()
+        self._journal_writer = checked_async_lock("agency.her_own_time.journal_writer")
         self._offers: dict[str, Offers] = {}
         #: What she is doing, what she has found and not told, what she told and waits on, and the pages she has read.
         self.doing: dict[str, Any] = {}

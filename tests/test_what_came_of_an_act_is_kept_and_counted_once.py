@@ -115,7 +115,7 @@ def test_somebody_who_answers_what_she_told_them_makes_it_one_act(tmp_path):
     hers.chooser, chosen = WhatSheDoesNext(tmp_path / "x.json"), _chosen(1.0, "tell")
     hers.chooser._choices.append(chosen)
     hers.chooser.learn(chosen, CameOf(got=0.5, worth=0.5, seconds=62.0))
-    hers.told = {"at": time.time(), "about": "a thing", "choice": 1.0}
+    hers.told, hers._spoken_to = {"at": time.time(), "about": "a thing", "choice": 1.0}, 0
     hers.somebody_spoke()
     hers.somebody_spoke()
     kept = hers.chooser.outcomes()
