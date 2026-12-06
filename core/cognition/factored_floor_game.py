@@ -17,9 +17,21 @@ from core.cognition.floor_classes import (
     classify_floor_program,
     integer_choices,
 )
-from core.cognition.floor_monotonicity import monotone_extremizing_assignment, piecewise_integer_extremum
+from core.cognition.floor_monotonicity import (
+    monotone_extremizing_assignment,
+    piecewise_integer_extremum,
+    separable_quadratic_assignment,
+)
 from core.cognition.integer_possibilities import IntegerProgressions
-from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS, Code, FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
+from core.cognition.the_floor_she_stands_on import (
+    ENOUGH_STEPS,
+    Code,
+    FloorResourceLimit,
+    OutOfFuel,
+    Stuck,
+    _Meter,
+    run,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +228,8 @@ def solve_factored_floor_game(
                     extreme = affine_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
                     if extreme is None:
                         extreme = monotone_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
+                    if extreme is None and len(decisions) > 1:
+                        extreme = separable_quadratic_assignment(payoff, domain_by_name, objectives, meter=meter)
                     witnessed = 1
                     if extreme is None and len(decisions) == 1 and isinstance(domains[0], (range, IntegerProgressions)):
                         piecewise = piecewise_integer_extremum(

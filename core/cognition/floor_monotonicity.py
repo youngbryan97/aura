@@ -1,11 +1,11 @@
 """Prove integer extrema with one-step differences and exact polynomials."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.floor_polynomial import polynomial_floor_form
+from core.cognition.floor_polynomial import Monomial, polynomial_floor_form
 from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions, choices_size
 from core.cognition.the_floor_she_stands_on import (
     ARITHMETIC,
@@ -39,7 +39,7 @@ class _Difference:
     delta: _Bounds
 
 
-class _UnprovedExtremum(Exception):
+class _UnprovedExtremumError(Exception):
     """The Floor expression is outside the current abstract algebra."""
 
 
@@ -53,7 +53,7 @@ class _DifferenceAlgebra:
             return _Difference((value, value), (value, value), (0, 0))
         if isinstance(value, _Difference):
             return value
-        raise _UnprovedExtremum
+        raise _UnprovedExtremumError
 
     def truth(self, value: object) -> bool:
         part = self.term(value)
@@ -63,7 +63,7 @@ class _DifferenceAlgebra:
             return False
         if lower > 0 or upper < 0:
             return True
-        raise _UnprovedExtremum
+        raise _UnprovedExtremumError
 
     def compute(self, head: str, left: object, right: object) -> int | _Difference:
         if type(left) is int and type(right) is int:
@@ -84,9 +84,9 @@ class _DifferenceAlgebra:
                 return int(hi < 0)
             if head == "same as" and (hi < 0 or lo > 0 or hi == lo == 0):
                 return int(hi == lo == 0)
-            raise _UnprovedExtremum
+            raise _UnprovedExtremumError
         else:
-            raise _UnprovedExtremum
+            raise _UnprovedExtremumError
         self.meter.step()
         for span in (result.before, result.after, result.delta):
             for bound in span:
@@ -137,7 +137,7 @@ def monotone_extremizing_assignment(
                     endpoint = hi
             result[current] = endpoint
             spans[current] = endpoint, endpoint
-    except (_UnprovedExtremum, FloorResourceLimit, Stuck):
+    except (_UnprovedExtremumError, FloorResourceLimit, Stuck):
         return None
     finally:
         meter.algebra = None
@@ -145,26 +145,28 @@ def monotone_extremizing_assignment(
     return (value, result) if type(value) is int else None
 
 
-def _quadratic_extremum(
-    program: OpenFloorProgram, pieces: tuple[range, ...], *, name: str, fixed: Mapping[str, int],
-    maximize: bool, meter: _Meter,
-) -> tuple[int, dict[str, int], int] | None:
-    """Prove a degree bound and check only endpoints and integers beside the vertex."""
-    # Reserve work for the piecewise route if normalizing the polynomial grows too large.
+def _probe_polynomial(
+    program: OpenFloorProgram, values: tuple[int | None, ...], meter: _Meter,
+) -> dict[Monomial, int] | None:
+    # Reserve work for other exact solving methods if normalization grows too large.
     probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
     try:
-        values = tuple(None if key == name else fixed[key] for key in reversed(program.scope))
-        form = polynomial_floor_form(program.code, values, meter=probe)
+        return polynomial_floor_form(program.code, values, meter=probe)
     except OutOfFuel:
         return None
     finally:
         meter.step(probe.used)
-    if form is None or any(power > 2 for (power,) in form):
-        return None
-    slope, curvature = form.get((1,), 0), form.get((2,), 0)
 
-    best: tuple[int, int] | None = None
-    evaluations = 0
+
+def _quadratic_points(
+    choices: IntegerChoices, slope: int, curvature: int, maximize: bool, meter: _Meter,
+) -> Iterable[int]:
+    """Yield endpoints and, where it can improve them, points beside the vertex."""
+    if isinstance(choices, frozenset):
+        meter.step(len(choices))
+        yield from choices
+        return
+    pieces = choices.pieces if isinstance(choices, IntegerProgressions) else (choices,)
     for part in pieces:
         meter.step()
         last = choices_size(part) - 1
@@ -175,16 +177,67 @@ def _quadratic_extremum(
             vertex = -(slope + 2 * curvature * part.start) // (2 * curvature * part.step)
             indices.update(max(0, min(last, index)) for index in (vertex, vertex + 1))
         for index in sorted(indices):
-            meter.step(len(program.scope))
-            point = part[index]
-            score = run(program.code, tuple(point if key == name else fixed[key]
-                                            for key in reversed(program.scope)), meter=meter)
-            if type(score) is not int:
+            meter.step()
+            yield part[index]
+
+
+def separable_quadratic_assignment(
+    program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], objectives: Mapping[str, bool], *, meter: _Meter,
+) -> tuple[int, dict[str, int]] | None:
+    """Discover independent axes after cancellation and solve their ordered objectives exactly."""
+    meter.step(len(domains))
+    assignment = {name: next(iter(values)) for name, values in domains.items() if choices_size(values) == 1}
+    order = tuple(reversed(program.scope))
+    axes = tuple(name for name in order if name not in assignment)
+    form = _probe_polynomial(program, tuple(assignment.get(name) for name in order), meter)
+    if form is None:
+        return None
+    coefficients: dict[tuple[str, int], int] = {}
+    constant = (0,) * len(axes)
+    expected = form.get(constant, 0)
+    for powers, coefficient in form.items():
+        meter.step(len(axes))
+        support = [(axis, power) for axis, power in zip(axes, powers, strict=True) if power]
+        if support:
+            if len(support) != 1 or support[0][1] > 2:
                 return None
-            evaluations += 1
-            candidate = (score if maximize else -score, -point)
-            if best is None or candidate > best:
-                best = candidate
+            coefficients[support[0]] = coefficient
+    for axis in axes:
+        slope = coefficients.get((axis, 1), 0)
+        curvature = coefficients.get((axis, 2), 0)
+        maximize = objectives[axis]
+        direction = -1 if maximize else 1
+        points = _quadratic_points(domains[axis], slope, curvature, maximize, meter)
+
+        optimum, assignment[axis] = min(
+            (direction * meter.check_value(point * (point * curvature + slope)), point) for point in points
+        )
+        expected = meter.check_value(expected + direction * optimum)
+    witnessed = run(program.code, tuple(assignment[name] for name in order), meter=meter)
+    return (expected, assignment) if type(witnessed) is int and witnessed == expected else None
+
+
+def _quadratic_extremum(
+    program: OpenFloorProgram, choices: range | IntegerProgressions, *, name: str, fixed: Mapping[str, int],
+    maximize: bool, meter: _Meter,
+) -> tuple[int, dict[str, int], int] | None:
+    """Prove a degree bound and check only endpoints and integers beside the vertex."""
+    values = tuple(None if key == name else fixed[key] for key in reversed(program.scope))
+    form = _probe_polynomial(program, values, meter)
+    if form is None or any(power > 2 for (power,) in form):
+        return None
+    best: tuple[int, int] | None = None
+    evaluations = 0
+    for point in _quadratic_points(choices, form.get((1,), 0), form.get((2,), 0), maximize, meter):
+        meter.step(len(program.scope))
+        score = run(program.code, tuple(point if key == name else fixed[key]
+                                        for key in reversed(program.scope)), meter=meter)
+        if type(score) is not int:
+            return None
+        evaluations += 1
+        candidate = (score if maximize else -score, -point)
+        if best is None or candidate > best:
+            best = candidate
     if best is None:
         return None
     score, opposite_point = best
@@ -203,7 +256,7 @@ def piecewise_integer_extremum(
         raise ValueError("piecewise optimization requires one varying input and fixed values for the rest")
     pieces = choices.pieces if isinstance(choices, IntegerProgressions) else (choices,)
     meter.step(len(pieces))
-    quadratic = _quadratic_extremum(program, pieces, name=name, fixed=given, maximize=maximize, meter=meter)
+    quadratic = _quadratic_extremum(program, choices, name=name, fixed=given, maximize=maximize, meter=meter)
     if quadratic is not None:
         return quadratic
     bounds = {key: frozenset({value}) for key, value in given.items()}

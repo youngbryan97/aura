@@ -180,3 +180,27 @@ def test_independent_huge_payoff_terms_preserve_a_coupled_game_policy(linear):
     assert solved.next_action((choices[0], 0)) == ("response", 1)
     assert solved.next_action((choices[-1], 1)) == ("response", 0)
     assert solved.payoff_evaluations <= 8
+
+
+def test_algebraic_cancellation_discovers_independent_decisions_inside_a_coupled_payoff():
+    from core.cognition.integer_possibilities import IntegerProgressions
+
+    x = MINUS(V("x"), N(3))
+    y = MINUS(V("y"), N(2))
+    both = PLUS(x, y)
+    score = MINUS(TIMES(both, both), TIMES(N(2), PLUS(TIMES(x, y), TIMES(y, y))))
+    payoff = OpenFloorProgram.from_expression(score, ("x", "y"))
+    xs = range(3 - 3 * 10**30, 3 * 10**30, 3)
+    ys = IntegerProgressions((range(-10**31, 0, 5), range(2, 10**31, 5)))
+    huge = solve_factored_floor_game((FloorDecision("x", "min", xs), FloorDecision("y", "max", ys)),
+                                    payoff, max_table_entries=2, fuel=2000)
+    assert huge.unresolved is None and huge.value == 0
+    assert huge.payoff_evaluations == 1 and huge.possible_sequences > 10**59
+    assert huge.next_action(()) == ("x", 3)
+    assert huge.next_action((xs[0],)) == ("y", 2)
+
+    small_xs, small_ys = range(-6, 4, 2), range(-5, 6, 4)
+    expected = min(max(run(payoff.code, (v, u)) for v in small_ys) for u in small_xs)
+    small = solve_factored_floor_game((FloorDecision("x", "min", small_xs), FloorDecision("y", "max", small_ys)),
+                                     payoff, max_table_entries=2, fuel=2000)
+    assert small.unresolved is None and small.value == expected
