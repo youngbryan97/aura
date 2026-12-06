@@ -360,6 +360,7 @@ class TestPersistenceAndSelfKnowledge:
         assert _director(tmp_path).get_status()["observations"] == 1
 
     def test_checkpoint_stages_new_observations_while_write_is_in_flight(self, tmp_path, monkeypatch):
+        from core.runtime.lockdep import assert_no_locks_held
         from core.runtime.receipts import PracticeCurriculumStore
 
         director = _director(tmp_path)
@@ -368,13 +369,17 @@ class TestPersistenceAndSelfKnowledge:
         persist = PracticeCurriculumStore.persist
 
         def pause_write(store, **kwargs):
+            assert assert_no_locks_held("practice checkpoint publication", strict=True) == []
             writing.set()
             assert resume.wait(5)
             persist(store, **kwargs)
 
         monkeypatch.setattr(PracticeCurriculumStore, "persist", pause_write)
         with ThreadPoolExecutor(max_workers=2) as workers:
-            first = workers.submit(director.flush)
+            first = workers.submit(
+                director.observe_burst, {"string_transform": (10, 3)},
+                source="flywheel", receipt="whole-burst", observed_at=1.0,
+            )
             try:
                 assert writing.wait(5)
                 _feed(director, "sequence", attempts=10, correct=2, receipt="second")
@@ -385,7 +390,7 @@ class TestPersistenceAndSelfKnowledge:
             second.result(timeout=5)
 
         assert director.get_status()["pending_flush"] == 0
-        assert _director(tmp_path).get_status()["observations"] == 2
+        assert _director(tmp_path).get_status()["observations"] == 3
 
     def test_observations_survive_restart(self, tmp_path):
         first = _director(tmp_path)

@@ -55,7 +55,7 @@ from typing import Any, cast
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.flags import FlagKind, declare
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_condition, checked_lock
 
 logger = logging.getLogger("Aura.DeliberatePractice")
 
@@ -163,7 +163,8 @@ class PracticeDirector:
         self._lock = checked_lock("learning.deliberate_practice.state")
         self._load_lane = checked_lock("learning.deliberate_practice.load")
         self._harvest_lane = checked_lock("learning.deliberate_practice.harvest")
-        self._write_lane = checked_lock("learning.deliberate_practice.write")
+        self._write_turn = checked_condition("learning.deliberate_practice.write_turn")
+        self._writing = False
         self._observations: list[_Observation] = []
         self._pending: list[_Observation] = []
         self._seen_receipts: dict[str, float] = {}
@@ -299,7 +300,7 @@ class PracticeDirector:
                         raise ValueError("practice receipt was reused for different outcomes")
             if not replay:
                 self._record_harvest(receipt, observations)
-            return self.flush()
+        return self.flush()
 
     # ── harvest: sweep external receipts ─────────────────────────────────
 
@@ -312,7 +313,7 @@ class PracticeDirector:
             return 0
         with self._harvest_lane:
             new = self._harvest_eval_reports() + self._harvest_specialist_receipts()
-            self.flush()
+        self.flush()
         return new
 
     def _note_seen(self, receipt: str) -> None:
@@ -607,8 +608,15 @@ class PracticeDirector:
 
     def flush(self) -> bool:
         """Persist pending observations. Blocking; call off the event loop."""
-        with self._write_lane:
+        with self._write_turn:
+            self._write_turn.wait_for(lambda: not self._writing)
+            self._writing = True
+        try:
             return self._flush_checkpoint()
+        finally:
+            with self._write_turn:
+                self._writing = False
+                self._write_turn.notify_all()
 
     def _flush_checkpoint(self) -> bool:
         with self._lock:
