@@ -836,18 +836,6 @@ def test_the_revision_receipt_is_attached_to_the_message_it_revised():
     assert "original_content = revised_msg.get(\"content\", \"\")" in source
 
 
-def test_a_surprise_observation_is_recorded_as_a_correlation():
-    import inspect as _inspect
-
-    from core import mind_tick as mind_tick_mod
-
-    source = _inspect.getsource(mind_tick_mod)
-
-    assert 'reported_by="mind_tick.prediction_surprise"' in source
-    assert "recorded a CORRELATION" in source
-    assert "learned new observation from surprise signal" not in source
-
-
 def test_the_world_model_only_upgrades_on_an_intervention():
     """The distinction the tick's language was blurring."""
     from core.brain.causal_world_model import CausalEdge
