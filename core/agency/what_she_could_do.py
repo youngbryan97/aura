@@ -176,24 +176,37 @@ def _how_much_holds(request: Any) -> float | None:
 
 async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) -> tuple[CameOf, Inquiry]:
     """Track reading progress and credit only what an independent check resolved."""
-    inquiry = hers.inquiry(of, about)
-    new: list[str] = []
+    if not await hers.restore():
+        return CameOf(put_down=True, what="the retained inquiry could not be read"), Inquiry(about)
+    if not hers.begin_inquiry(of):
+        return CameOf(put_down=True, what="another task owns this inquiry"), Inquiry(about)
     try:
-        one = await looks(inquiry, lambda urls: new.extend(hers.is_new(urls)))
-    except NotNowError as away:
-        return CameOf(put_down=True, what=f"it could not be gone on with now: {away}"), inquiry
-    if one is None:
-        return CameOf(declined=True, what=f"there was no open question about {about}"), inquiry
-    question = one.question
-    evidence = question.evidence
-    if evidence is not None and question.verified and one.got > 0.0:
-        hers.finds(question.question, evidence.answer, ", ".join(r.address for r in evidence.readings),
-                   outcome={"inquiry_evidence": dataclasses.asdict(evidence)})
-    result = "it is answered" if question.credit else "it remains unresolved"
-    source = f" from {one.resource}" if one.resource else ""
-    return CameOf(got=one.got, advanced=one.advanced, put_down=one.waiting,
-                  what=f"asked “{_whole(question.question)}”, and {result}. Read {len(one.read)} pages{source}, {len(new)} new"), inquiry
-
+        inquiry = hers.inquiry(of, about)
+        if inquiry.is_done:
+            return CameOf(
+                got=1.0, declined=True, what="its checked answer was retained", evidence=tuple(_inquiry_addresses(inquiry)),
+            ), inquiry
+        new: list[str] = []
+        try:
+            one = await looks(inquiry, lambda urls: new.extend(hers.is_new(urls)))
+        except NotNowError as away:
+            return CameOf(put_down=True, what=f"it could not be gone on with now: {away}"), inquiry
+        if one is None:
+            return CameOf(declined=True, what=f"there was no open question about {about}"), inquiry
+        question = one.question
+        evidence = question.evidence
+        readings = ()
+        if evidence is not None and question.verified and one.got > 0.0:
+            readings = tuple(r.address for r in evidence.readings)
+            hers.finds(question.question, evidence.answer, ", ".join(readings),
+                       outcome={"inquiry_evidence": dataclasses.asdict(evidence)})
+            await hers.keep()
+        result = "it is answered" if question.credit else "it remains unresolved"
+        source = f" from {one.resource}" if one.resource else ""
+        return CameOf(got=one.got, advanced=one.advanced, put_down=one.waiting, evidence=readings,
+                      what=f"asked “{_whole(question.question)}”, and {result}. Read {len(one.read)} pages{source}, {len(new)} new"), inquiry
+    finally:
+        hers.end_inquiry(of)
 
 
 def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
@@ -602,11 +615,10 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
 
     async def find_out(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
         key = key or objectives.key_of_an_inquiry(what)
-        before = set(hers.inquiry(key, what).known())
         came, inquiry = await _look_into(hers, looks, key, what)
-        # What was found, and not only that something was: what her reader holds against what she said would end it.
-        found = [answer for answer in inquiry.known() if answer not in before]
-        return key, dataclasses.replace(came, what=came.what + (": " + _short(" ".join(found), 600) if found else ""))
+        # Its checked answer accompanies the milestone, including after recovery.
+        found = inquiry.known() if came.evidence else []
+        return key, dataclasses.replace(came, what=came.what + (f" {_short(' '.join(found), 600)}" if found else ""))
 
     async def made(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
         ledger = get_requests_of_her()

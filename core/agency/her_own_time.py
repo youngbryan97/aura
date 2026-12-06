@@ -102,6 +102,7 @@ class HerOwnTime:
         self.agents_read_until = 0.0
         #: What she is finding out, by what it is for.
         self.inquiries: dict[str, Inquiry] = {}
+        self._active_inquiries: set[str] = set()
         self.before: dict[str, Any] = {}
         #: What there was to do when it was last looked for.
         self._there: list[Option] = []
@@ -340,6 +341,18 @@ class HerOwnTime:
             if chosen.at == told["choice"]:
                 self.chooser.learn(chosen, CameOf(got=1.0 if soon else 0.0, worth=0.5 if soon else -0.3, what="they answered" if soon else "nobody answered"), cost_s=30.0)
 
+    def begin_inquiry(self, key: str) -> bool:
+        """Reserve an inquiry across own time and the task engine."""
+        with self._lock:
+            if key in self._active_inquiries:
+                return False
+            self._active_inquiries.add(key)
+            return True
+
+    def end_inquiry(self, key: str) -> None:
+        with self._lock:
+            self._active_inquiries.remove(key)
+
     def inquiry(self, of: str, about: str) -> Inquiry:
         """What she is finding out about something, begun where it is not."""
         with self._lock:
@@ -347,7 +360,7 @@ class HerOwnTime:
             if held is None or held.about != about:
                 held = self.inquiries[of] = Inquiry(about, changed_at=time.time())
             for old in sorted(self.inquiries, key=lambda k: self.inquiries[k].changed_at)[: max(0, len(self.inquiries) - KEPT)]:
-                if old != of:
+                if old != of and old not in self._active_inquiries:
                     del self.inquiries[old]
             return held
 

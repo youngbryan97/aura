@@ -200,6 +200,53 @@ async def test_an_interrupted_check_resumes_from_the_observation_checkpoint(tmp_
     assert answered.got == 1.0 and reads == [QUESTION]
 
 
+
+@pytest.mark.asyncio
+async def test_only_one_task_reads_an_inquiry_and_its_checked_result_survives_restart(tmp_path, monkeypatch):
+    from core.agency import what_she_could_do
+    from core.rebuilding import her_build_writes
+
+    def write(operation, path, *args, **_context):
+        if operation == "write_text":
+            path.write_text(args[0], encoding="utf-8")
+
+    monkeypatch.setattr(her_build_writes, "governed", write)
+    journal = tmp_path / "own-time.json"
+    chooser = WhatSheDoesNext(tmp_path / "chooser.json")
+    monkeypatch.setattr(chooser, "keep", lambda: None)
+    hers = HerOwnTime(chooser, journal)
+    reading, release = asyncio.Event(), asyncio.Event()
+
+    async def resolve(question):
+        assert question == QUESTION
+        reading.set()
+        await release.wait()
+        return CHECKED
+
+    async def look(inquiry, seen):
+        return await investigate_one(inquiry, resolve=resolve, resources=(), seen=seen)
+
+    key = "goal:limpets"
+    first = asyncio.create_task(what_she_could_do._look_into(hers, look, key, QUESTION))
+    try:
+        await asyncio.wait_for(reading.wait(), timeout=5.0)
+        pending, _ = await what_she_could_do._look_into(hers, look, key, QUESTION)
+        assert pending.put_down and not pending.evidence
+    finally:
+        release.set()
+    completed, _ = await first
+    assert completed.got == 1.0 and completed.evidence == (HOMING.url,)
+
+    async def no_repeat(_inquiry, _seen):
+        pytest.fail("the verified answer was unnecessarily recomputed")
+
+    restarted = HerOwnTime(chooser, journal)
+    remembered, _ = await what_she_could_do._look_into(restarted, no_repeat, key, QUESTION)
+    assert remembered.got == 1.0 and remembered.declined
+    assert remembered.evidence == completed.evidence
+    assert len(restarted.found) == 1
+
+
 @pytest.mark.asyncio
 async def test_distinct_sources_can_make_progress_without_an_answer_or_a_repeat():
     fired = []

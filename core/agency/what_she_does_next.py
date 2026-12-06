@@ -81,6 +81,7 @@ class CameOf:
     declined: bool = False
     #: A measured intermediate change while the original goal remains open.
     advanced: bool = False
+    evidence: tuple[str, ...] = ()
 
     def reward(self, cost_s: float) -> float:
         """What it comes to in all: how far it got, what it was worth where that was measured, and what it took."""
