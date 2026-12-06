@@ -597,6 +597,8 @@ const records = {
   kind: (c, name) => records.kinds(c).find((k) => k.name === name || k.many === name || records.key(k.many) === records.key(name)) || records.kinds(c)[0],
   // What each is called: its first words field.
   title: (k) => (k.fields || []).find((f) => f.kind === "words") || (k.fields || [])[0] || { name: "Name", kind: "words" },
+  // The least a field holds, where there is one: what its form says, and what saving it holds to.
+  least: (f) => (f.kind === "number" || f.kind === "money" ? 0 : null),
   begin: (c) => {
     const s = { next: 1, open: null, find: "", order: {}, only: {}, tab: ((c.kinds || [])[0] || {}).many || "", said: "" };
     for (const k of c.kinds || []) s[records.key(k.many)] = [];
@@ -634,6 +636,7 @@ const records = {
       const v = values[records.key(f.name)], empty = v === undefined || v === null || String(v).trim() === "";
       if ((f.needed || f === records.title(k)) && empty && f.kind !== "yes or no") return `${f.name} is needed.`;
       if (!empty && ["number", "money", "stars"].includes(f.kind) && !Number.isFinite(Number(v))) return `${f.name} is a number.`;
+      if (!empty && records.least(f) !== null && Number(v) < records.least(f)) return `${f.name} is no less than ${records.least(f)}.`;
       if (!empty && f.kind === "date" && !dates.valid(String(v))) return `${f.name} is a day, as 2026-11-23.`;
     }
     const said = program && program.checked ? program.checked(s, k.many, values) : "";
@@ -731,7 +734,7 @@ const records = {
     const k = records.kind(c, s.open.kind), v = s.open.values, title = records.title(k), adding = s.open.id == null;
     const field = (f) => { const n = `field:${records.key(f.name)}`, x = v[records.key(f.name)], label = f.needed || f === title ? f.name : `${f.name} (if you like)`;
       if (f.kind === "long words") return ui.area(label, n, x, { rows: 3 });
-      if (f.kind === "number" || f.kind === "money") return ui.number(f.unit ? `${label}, in ${f.unit}` : label, n, x, { min: 0, step: f.kind === "money" ? 0.01 : "any" });
+      if (f.kind === "number" || f.kind === "money") return ui.number(f.unit ? `${label}, in ${f.unit}` : label, n, x, { min: records.least(f), step: f.kind === "money" ? 0.01 : "any" });
       if (f.kind === "stars") return ui.select(label, n, x === "" ? "" : String(x), [["", "None yet"], ...[1, 2, 3, 4, 5].map((i) => [String(i), `${i} of 5 stars`])]);
       if (f.kind === "date") return ui.date(label, n, x);
       if (f.kind === "choice") return ui.select(label, n, x, [["", "Choose…"], ...(f.choices || [])]);

@@ -129,6 +129,9 @@ class Unfinished:
     found: list[str] = field(default_factory=list)
     dead: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    #: How much of it was used as a person uses it, in each browser it was used in, and what that showed (in ``found`` too).
+    used: list[str] = field(default_factory=list)
+    in_use: list[str] = field(default_factory=list)
 
     def count(self) -> int:
         return len(self.found) + len(self.dead) + len(self.errors)
@@ -140,8 +143,11 @@ class Unfinished:
 
 async def what_is_unfinished(
     path: Path, *, browser: Any = None, open_document: Callable[[Any, Path], Awaitable[Any]] | None = None,
+    used_for: float = 0.0, webkit: Any = None,
 ) -> Unfinished:
-    """Measure the program at ``path`` at each window size, and use each of its commands once."""
+    """Measure the program at ``path`` at each window size, and use each of its commands once. With ``used_for``, use it for
+    about that many seconds as a person does (core/rebuilding/used_as_a_person_uses_it.py), and as long again in ``webkit``
+    where it is given, the engine her apps open in; what is found there and not in ``browser`` says where it was found."""
     owned = None
     if browser is None:
         from playwright.async_api import async_playwright
@@ -166,12 +172,46 @@ async def what_is_unfinished(
                     seen.dead = list(await get_page_gateway().read(page, _DOES_SOMETHING))
             finally:
                 await context.close()
+        if used_for > 0:
+            seen.in_use = await _used(path, url, browser, webkit, open_document, used_for, seen)
+            seen.found[:0] = seen.in_use
     finally:
         if owned is not None:
             await browser.close()
             await owned.stop()
     seen.errors = sorted(set(seen.errors))[:10]
     return seen
+
+
+async def _used(path: Path, url: str, browser: Any, webkit: Any, open_document: Callable[[Any, Path], Awaitable[Any]] | None,
+                seconds: float, seen: Unfinished) -> list[str]:
+    """What using it as a person does shows, in ``browser`` and then in ``webkit``."""
+    from core.rebuilding.used_as_a_person_uses_it import used_as_a_person
+
+    async def opened(page: Any) -> None:
+        if open_document is None:
+            await get_page_gateway().go_to(page, url, source="how_finished_it_is.used")
+        else:
+            await open_document(page, path)
+
+    found: list[str] = []
+    for engine, where in ((browser, ""), (webkit, "in WebKit, which it opens in as an app, ")):
+        if engine is None:
+            continue
+        context = await engine.new_context(viewport={"width": SIZES[0][0], "height": SIZES[0][1]})
+        try:
+            used = await used_as_a_person(await context.new_page(), opened, seconds=seconds)
+        finally:
+            await context.close()
+        seen.used.append(where + used.how_much())
+        # Each engine words what is raised its own way: what is raised at the same place is told once.
+        told = {_raised_where(f) for f in found}
+        found.extend(where + said for said in used.found if _raised_where(said) not in told)
+    return found
+
+
+def _raised_where(said: str) -> str:
+    return said.split(" it raised ")[0] + " it raised" if " it raised " in said else said
 
 
 async def finishing(

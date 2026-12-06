@@ -371,16 +371,23 @@ const Frame = (() => {
     if (P.ticks) { let last = performance.now(); setInterval(() => { const now = performance.now(), dt = Math.min(1, (now - last) / 1000); last = now; send({ type: "tick", dt, now: Date.now() }); }, 1000 / (P.ticks === true ? 10 : P.ticks)); }
   }
   function help() {
+    // It holds the page as a dialog does, and says so; Escape or a click beside it closes it. LIVE 6 December 2026, used as a
+    // person uses it, Start over lay under it where nothing said that anything was over it.
     const back = el("div", "over help"); const card = el("div", "panel"); back.appendChild(card);
+    card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true"); card.setAttribute("aria-label", "Help");
     card.appendChild(el("h2", "", P.name)); if (P.about) card.appendChild(el("p", "", P.about));
     const list = el("dl"); (P.controls || []).forEach((c) => { list.append(el("dt", "", shownKey(c.input)), el("dd", "", c.does)); }); card.appendChild(list);
-    const close = el("button", "primary", "Close"); close.onclick = () => back.remove(); card.appendChild(close); document.body.appendChild(back); close.focus();
+    const shut = () => { back.remove(); document.removeEventListener("keydown", keys, true); };
+    const keys = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); } else if (e.key === "Tab") e.preventDefault(); };
+    const close = el("button", "primary", "Close"); close.type = "button"; close.onclick = shut; back.onclick = (e) => { if (e.target === back) shut(); };
+    card.appendChild(close); document.body.appendChild(back); document.addEventListener("keydown", keys, true); close.focus();
   }
   const shownKey = (k) => ({ ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", pointer: "Mouse", Space: "Space" }[k] || (String(k).length === 1 ? String(k).toUpperCase() : String(k)));
 
   function openGame() {
     document.body.className = "game";
     const hud = el("div", "hud"), canvas = el("canvas"), stage = el("div", "stage"); stage.appendChild(canvas); root.append(hud, stage);
+    const held = el("button", "tool", "Pause"); held.type = "button"; held.onclick = () => pause(); hud.appendChild(held);
     const ctx = canvas.getContext("2d");
     let mode = "start", over = null, acc = 0, last = 0, stopped = false;
     function size() { const r = stage.getBoundingClientRect(), s = Math.min(r.width / W, r.height / H), d = window.devicePixelRatio || 1; canvas.style.width = W * s + "px"; canvas.style.height = H * s + "px"; canvas.width = Math.round(W * s * d); canvas.height = Math.round(H * s * d); }
@@ -416,7 +423,9 @@ const Frame = (() => {
       ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
       try { P.draw(state, pen(ctx, now / 1000)); } catch (e) { if (!stopped) problem(e); stopped = true; }
       const rows = (P.hud ? P.hud(state) : []).slice(0, 6); if (P.score && !rows.some((r) => /score/i.test(r.label))) rows.unshift({ label: "Score", value: scoreOf(state) });
-      const said = rows.map((r) => `${r.label}\u0000${r.value}`).join("\u0001"); if (hud.__said !== said) { hud.__said = said; hud.textContent = ""; rows.forEach((r) => { const c = el("div", "hud-item"); c.append(el("span", "", r.label), el("strong", "", String(r.value))); hud.appendChild(c); }); const b = el("button", "tool", "Pause"); b.onclick = pause; hud.appendChild(b); } hud.style.visibility = mode === "start" ? "hidden" : "";
+      // What it shows above the game is drawn again as it changes, and Pause stays the one button: drawn again with it, a press
+      // began on one Pause and ended on another, and nothing paused. LIVE 6 December 2026 a hedgehog game's could not be pressed.
+      const said = rows.map((r) => `${r.label}\u0000${r.value}`).join("\u0001"); if (hud.__said !== said) { hud.__said = said; hud.querySelectorAll(".hud-item").forEach((x) => x.remove()); rows.forEach((r) => { const c = el("div", "hud-item"); c.append(el("span", "", r.label), el("strong", "", String(r.value))); hud.insertBefore(c, held); }); } hud.style.visibility = mode === "start" ? "hidden" : "";
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
@@ -725,6 +734,20 @@ const Frame = (() => {
       check("the picture is filled wherever play goes", () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const ctx = c.getContext("2d", { willReadFrequently: true }); const most = (s, tm) => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.clearRect(0, 0, W, H); P.draw(s, pen(ctx, tm)); const d = ctx.getImageData(0, 0, W, H).data, seen = new Map(); let n = 0, top = 0, what = ""; for (let i = 0; i < d.length; i += 4 * 53) { const k = d[i + 3] < 8 ? "nothing at all" : "#" + [d[i], d[i + 1], d[i + 2]].map((v) => (v >> 3 << 3).toString(16).padStart(2, "0")).join(""); const m = (seen.get(k) || 0) + 1; seen.set(k, m); n++; if (m > top) { top = m; what = k; } } return { share: top / n, what }; };
         seed = 7; const first = most(P.initial(), 0), all = explored().all, later = []; for (let i = 1; i <= 8; i++) later.push(most(all[Math.floor((all.length - 1) * (i / 8))].s, 3 + i)); later.sort((a, b) => a.share - b.share); const mid = later[4];
         must(mid.share < 0.62 || mid.share < first.share + 0.22, `at the beginning ${Math.round(first.share * 100)}% of the picture is one colour, and where play goes ${Math.round(mid.share * 100)}% of it is ${mid.what}: what fills the view slides out of it as the world moves. Fill it in the view's own place (the scene pieces do, and g.screen does)`); });
+      // Each way of playing it held from the beginning, as long as a person might: to the edges of where play goes, which play
+      // at random seldom reaches. It does not break, and what it plays with is still drawn there, unless it is over. Bryan,
+      // 6 December 2026: "boundaries. and things actually showing up/acting reliably and not breaking in app".
+      check("it holds at the edges of where play goes", () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const ctx = c.getContext("2d", { willReadFrequently: true });
+        // How much of the picture is not its commonest colour, a point in every seven looked at.
+        const besides = (s, tm) => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.clearRect(0, 0, W, H); P.draw(s, pen(ctx, tm)); const d = ctx.getImageData(0, 0, W, H).data, seen = new Map(); let n = 0;
+          for (let i = 0; i < d.length; i += 4 * 7) { const k = d[i + 3] < 8 ? -1 : ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3); seen.set(k, (seen.get(k) || 0) + 1); n++; } return n - Math.max(...seen.values()); };
+        const named = (way) => (way.held ? Object.keys(way.held)[0] : `the pointer ${way.pointer.down ? "pressed" : "held"} at ${Math.round(way.pointer.x)}, ${Math.round(way.pointer.y)}`);
+        const found = [], first = besides(P.initial(), 0);
+        for (const way of inputsOf().filter((w) => w.held || (w.pointer.x !== W * 0.5 && w.pointer.y !== H * 0.5)).slice(0, 10)) { if (found.length >= 2) break; seed = 11; let s = P.initial(), t = 0;
+          try { for (; t < 30 && !(P.over && ended(s)); t += 0.25) { s = run(s, 0.25, way); const w = wrong(s, "state", 0); if (w) throw new Error(w); }
+            if (!(P.over && ended(s)) && first > 0 && besides(s, t) === 0) found.push(`holding ${named(way)} for ${t} seconds, nothing is drawn but its ground: what it plays with is out of the picture`); }
+          catch (e) { found.push(`holding ${named(way)}, at ${t} seconds: ${String((e && e.message) || e).slice(0, 200)}`); } }
+        must(!found.length, found.join("; ")); });
       check("showing it changes nothing in it", () => { const g = pen(document.createElement("canvas").getContext("2d"), 1); for (let sd = 1; sd <= 3; sd++) { const s = wander(null, 6 * sd, sd), before = copy(s); P.draw(s, g); if (P.hud) P.hud(s); if (P.score) P.score(s); if (P.over) P.over(s); must(JSON.stringify(s) === JSON.stringify(before), `drawing it changes its state, so how it goes depends on how often it is drawn: ${changed(before, s).slice(0, 4).join("; ")}`); } });
       check("it does not fill up as it goes on", () => { const size = (x) => (x && typeof x === "object" ? Object.values(x).reduce((n, y) => n + 1 + size(y), 0) : 0); seed = 5; let s = P.initial(); const at = []; for (let i = 0; i < 6; i++) { s = run(s, 20, null); at.push(size(s)); if (P.over && ended(s)) return ""; } must(at[5] < 4000 || at[5] < at[1] * 2.2, `left alone, its state goes from ${at[0]} things in it to ${at[5]} in two minutes: what is out of sight is never let go of`); });
       check("it is quick enough", () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = pen(c.getContext("2d"), 0); let s = wander(null, 10, 4); const at = performance.now(); for (let i = 0; i < 120; i++) { s = apply(s, { type: "tick", dt: STEP, held: {}, pointer: NONE }); P.draw(s, g); } const ms = (performance.now() - at) / 120; must(ms < 12, `a frame takes ${ms.toFixed(1)} ms`); return `${ms.toFixed(1)} ms a frame`; });
@@ -771,8 +794,23 @@ const Frame = (() => {
         const tells = (x) => (typeof x === "number" ? x !== 0 : x && typeof x === "object" && Object.values(x).some(tells));
         const copied = Object.keys(P.designed || {}).filter((k) => P.designed[k] && typeof P.designed[k] === "object" && tells(P.designed[k]) && JSON.stringify(P.designed[k]) === JSON.stringify(s[k]));
         must(!copied.length, `it begins with the example's own ${copied.join(", ")} (${String(JSON.stringify(s[copied[0]])).slice(0, 90)}), and nobody has put anything in: what is worked out begins at nothing`); });
+      // A control is what it says and what it sends: two that say "Add book" and send different things are two, and each is to do
+      // something. LIVE 6 December 2026 a reading log had two, and the one her model wrote by hand sent what nothing looked at;
+      // every check of it held, for the other did something.
+      const controlOf = (n) => JSON.stringify([n.props["aria-label"] || words(n), n.props.do ? String(n.props.do[0]) : `in:${n.props.in}`]);
       const used = new Map();
-      const act = (s) => { const v = shownAt(s), all = every(v).filter((n) => (n.props.do && !n.props.disabled) || n.props.in); if (!all.length) return s; const n = all[Math.floor(rnd() * all.length)]; const label = n.props["aria-label"] || words(n); const before = JSON.stringify(s); let next; if (n.props.do) next = apply(s, { type: "do", name: n.props.do[0], value: n.props.do[1] }); else next = apply(s, { type: "input", name: n.props.in, value: n.props.type === "checkbox" ? rnd() < 0.5 : n.tag === "select" && n.kids.length ? n.kids[Math.floor(rnd() * n.kids.length)].props.value : n.props.number ? Math.floor(rnd() * 50) : n.props.type === "date" ? "2026-11-2" + Math.floor(rnd() * 9) : chance.pick(["milk", "a longer thing to do", "7", "", "Ana"]) }); if (JSON.stringify(next) !== before) used.set(label, true); else if (!used.has(label)) used.set(label, false); return next; };
+      // A field is used by putting something else in it: a box ticked that was ticked already, or what a list already shows chosen
+      // again, changes nothing, and the field does. What else it is given is put in from where it was, and the walk goes on as it
+      // went. LIVE 6 December 2026 a box for each flatmate a payment was for was set at random to what it was, and called dead.
+      const otherwise = (n, given, from) => { const v = n.props.type === "checkbox" ? !given : n.tag === "select" ? (n.kids.find((k) => String(k.props.value) !== String(given)) || { props: {} }).props.value
+        : n.props.number || n.props.type === "number" ? Number(given || 0) + 1 : n.props.type === "date" ? (given === "2026-11-21" ? "2026-11-22" : "2026-11-21") : given === "Ana" ? "Ben" : "Ana";
+        if (v === undefined) return false; try { return ofItsOwn(from, apply(JSON.parse(from), { type: "input", name: n.props.in, value: v }), "input", v); } catch (e) { return false; } };
+      // A press does something of its own where it changes more than a press of a name nothing looks at would. LIVE 6 December 2026
+      // a reading log's Add book sent "addBook", which nothing looked at, and was held to do something, for the records kit
+      // clears what it said at any press.
+      const ofItsOwn = (from, next, type, value) => { const after = JSON.stringify(next); if (after === from) return false;
+        try { return after !== JSON.stringify(apply(JSON.parse(from), { type, name: "\u2063", value: type === "input" ? value : null })); } catch (e) { return true; } };
+      const act = (s) => { const v = shownAt(s), all = every(v).filter((n) => (n.props.do && !n.props.disabled) || n.props.in); if (!all.length) return s; const n = all[Math.floor(rnd() * all.length)]; const label = n.props["aria-label"] || words(n); const before = JSON.stringify(s); const event = n.props.do ? { type: "do", name: n.props.do[0], value: n.props.do[1] } : { type: "input", name: n.props.in, value: n.props.type === "checkbox" ? rnd() < 0.5 : n.tag === "select" && n.kids.length ? n.kids[Math.floor(rnd() * n.kids.length)].props.value : n.props.number ? Math.floor(rnd() * 50) : n.props.type === "date" ? "2026-11-2" + Math.floor(rnd() * 9) : chance.pick(["milk", "a longer thing to do", "7", "", "Ana"]) }; const next = apply(s, event); if (ofItsOwn(before, next, event.type, event.value) || (event.type === "input" && otherwise(n, event.value, before))) used.set(controlOf(n), true); else if (!used.has(controlOf(n))) used.set(controlOf(n), false); return next; };
       check("it runs without breaking, whatever is used", () => { for (let sd = 1; sd <= 6; sd++) { seed = sd; let s = P.initial(); for (let i = 0; i < 160; i++) { s = act(s); if (P.ticks && i % 8 === 0) s = apply(s, { type: "tick", dt: 1, now: 1.79e12 + i * 1000 }); const w = wrong(s, "state", 0); must(!w, w); } shownAt(s); } });
       // A key or the pointer is a way of using it, not a control that is shown by a name: those are tried as they are used. LIVE 28 November
       // 2026 a plant tracker's design had "pointer", "Enter" and "Escape" among its controls, and this could never hold of it.
@@ -786,17 +824,6 @@ const Frame = (() => {
         // a mend that put in what was missing was not kept, for "Edit" and "Delete" had not been come upon by chance that time.
         for (const [, body] of (gone().length && window.TESTS) || []) { watching = (then) => { try { look(then); } catch (e) { /* what breaks as it is shown is told by what else is tried */ } }; try { body(tester()); } catch (e) { /* what it finds is told where it is tried */ } finally { watching = null; waiting = []; emptied = null; } if (!gone().length) break; }
         const left = gone(); must(!left.length, `the design has ${left.map((g) => `“${g}”`).join(", ")}, and wherever it was used nothing was called that; there are: ${[...said].filter(Boolean).slice(0, 16).join(", ")}`); });
-      check("every control does something", () => { const deadNow = () => [...used].filter(([, did]) => !did).map(([label]) => label);
-        // What does something only where something has been put in is pressed where the tests have put it: LIVE 25 November 2026
-        // a dialog's Cancel was there only once a dish had been begun, and was called dead, and was.
-        const tried = (then) => { for (const n of every(shown(then))) { if (!n.props.do || n.props.disabled) continue; const label = n.props["aria-label"] || words(n); if (used.get(label) !== false) continue; let next; try { next = apply(copy(then), { type: "do", name: n.props.do[0], value: n.props.do[1] }); } catch (e) { continue; } if (JSON.stringify(next) !== JSON.stringify(then)) used.set(label, true); } };
-        for (const [, body] of (deadNow().length && window.TESTS) || []) { watching = (then) => { try { tried(then); } catch (e) { /* told where it is tried */ } }; try { body(tester()); } catch (e) { /* told where it is tried */ } finally { watching = null; waiting = []; emptied = null; } if (!deadNow().length) break; }
-        // What each sends, and whether update looks at it anywhere: a name nothing looks at is a branch that was never written.
-        const sends = new Map(); for (let sd = 1; sd <= 2; sd++) { seed = sd; let x = P.initial(); for (let i = 0; i < 60; i++) { for (const n of every(shown(x))) if (n.props.do) sends.set(n.props["aria-label"] || words(n), String(n.props.do[0])); x = act(x); } }
-        const read = Object.values(P).filter((f) => typeof f === "function").map(String).filter((f) => !/\bui\.\w+\(/.test(f)).join("\n"), told = (label) => { const name = sends.get(label); return name ? `${label} (sends “${name}”${read.includes(name) ? "" : ", which update never looks at"})` : label; };
-        const dead = deadNow(); must(dead.length === 0, `these change nothing: ${dead.slice(0, 8).map(told).join(", ")}`); must(used.size > 0, "there is nothing to use"); });
-      // What is true of any program that keeps things, whatever it is for, and that no test of a rule of it says.
-      const records = (s) => { const out = []; const of = (x, path, d) => { if (!x || typeof x !== "object" || d > 4) return; if (Array.isArray(x)) { if (x.length && x.every((y) => y && typeof y === "object" && !Array.isArray(y))) out.push([path, x]); x.slice(0, 60).forEach((y, i) => of(y, `${path}[${i}]`, d + 1)); } else for (const k of Object.keys(x)) of(x[k], path ? `${path}.${k}` : k, d + 1); }; of(s, "", 0); return out; };
       // What a field shows as an example of what goes in it is put in it as often as not: a field that takes "casa = house" takes no "Ana".
       // LIVE 28 November 2026 a vocabulary trainer was held to have no way in, for nothing was ever put in its field as it showed.
       const example = (n) => String(n.props.placeholder || "").replace(/^\s*(e\.g\.|eg|for example)[,:]?\s*/i, "").replace(/[….]+$/, "").trim();
@@ -804,6 +831,19 @@ const Frame = (() => {
       const typed = (n) => { const all = (P.typed || {})[String(n.props["aria-label"] || "").toLowerCase().trim()]; return all && all.length ? all[Math.floor(rnd() * all.length)] : null; };
       const fill = (s, sd) => { seed = sd; const names = ["Ana", "Ben", "rice", "a longer thing"]; for (const n of every(shown(s)).filter((n) => n.props.in)) { const all = n.tag === "select" ? n.kids : null, given = all || n.props.type === "checkbox" ? null : typed(n); s = apply(s, { type: "input", name: n.props.in, value: n.props.type === "checkbox" ? true : all ? (all.length ? all[all.length > 1 ? 1 : 0].props.value : "") : given !== null ? (n.props.number || n.props.type === "number" ? Number(given) : given) : n.props.number || n.props.type === "number" ? 12 : n.props.type === "date" ? "2026-11-20" : sd % 2 === 0 && example(n) ? example(n) : names[Math.floor(rnd() * names.length)] }); } return s; };
       const buttons = (s) => every(shown(s)).filter((n) => n.props.do && !n.props.disabled);
+      check("every control does something", () => { const deadNow = () => [...used].filter(([, did]) => !did).map(([key]) => key);
+        // What does something only where something has been put in is pressed where the tests have put it: LIVE 25 November 2026
+        // a dialog's Cancel was there only once a dish had been begun, and was called dead, and was.
+        const tried = (then) => { for (const n of every(shown(then))) { if (!n.props.do || n.props.disabled) continue; const key = controlOf(n); if (used.get(key) !== false) continue; let next; try { next = apply(copy(then), { type: "do", name: n.props.do[0], value: n.props.do[1] }); } catch (e) { continue; } if (ofItsOwn(JSON.stringify(then), next, "do", null)) used.set(key, true); } };
+        for (const [, body] of (deadNow().length && window.TESTS) || []) { watching = (then) => { try { tried(then); } catch (e) { /* told where it is tried */ } }; try { body(tester()); } catch (e) { /* told where it is tried */ } finally { watching = null; waiting = []; emptied = null; } if (!deadNow().length) break; }
+        // What each sends, and whether update looks at it anywhere: a name nothing looks at is a branch that was never written.
+        const sends = new Map(); for (let sd = 1; sd <= 2; sd++) { seed = sd; let x = P.initial(); for (let i = 0; i < 60; i++) { for (const n of every(shown(x))) if (n.props.do) sends.set(controlOf(n), String(n.props.do[0]));
+          // What does something only once its fields are filled in is pressed with them filled in, where it has done nothing yet.
+          if (deadNow().length) { const was = seed; try { tried(fill(copy(x), sd * 100 + i)); } catch (e) { /* told where it is tried */ } seed = was; } x = act(x); } }
+        const read = Object.values(P).filter((f) => typeof f === "function").map(String).filter((f) => !/\bui\.\w+\(/.test(f)).join("\n"), told = (key) => { const label = JSON.parse(key)[0], name = sends.get(key); return name ? `${label} (sends “${name}”${read.includes(name) ? "" : ", which update never looks at"})` : label; };
+        const dead = deadNow(); must(dead.length === 0, `these change nothing: ${dead.slice(0, 8).map(told).join(", ")}`); must(used.size > 0, "there is nothing to use"); });
+      // What is true of any program that keeps things, whatever it is for, and that no test of a rule of it says.
+      const records = (s) => { const out = []; const of = (x, path, d) => { if (!x || typeof x !== "object" || d > 4) return; if (Array.isArray(x)) { if (x.length && x.every((y) => y && typeof y === "object" && !Array.isArray(y))) out.push([path, x]); x.slice(0, 60).forEach((y, i) => of(y, `${path}[${i}]`, d + 1)); } else for (const k of Object.keys(x)) of(x[k], path ? `${path}.${k}` : k, d + 1); }; of(s, "", 0); return out; };
       // What is drawn as taking something away takes it, or asks first. LIVE 25 November 2026 the buttons that added a flatmate, a
       // plant and an expense were drawn so, and nothing that was tried said it.
       check("what is marked as taking something away does", () => { const seen = new Map(), size = (x) => (x && typeof x === "object" ? Object.values(x).reduce((n, y) => n + (Array.isArray(y) ? y.length : 0) + size(y), 0) : 0);
@@ -887,6 +927,62 @@ const Frame = (() => {
             const seenBefore = words(shown(s0)), seenAfter = words(shown(fill(copy(s2), sd))), same = (x, y) => JSON.stringify(x) === JSON.stringify(y); const tell = (x, y, path, d) => { if (typeof x === "number" && typeof y === "number" && x !== y) return `${path} is ${y} and was ${x}`; if (x && y && typeof x === "object" && typeof y === "object" && d < 3 && Array.isArray(x) === Array.isArray(y)) for (const f of new Set([...Object.keys(x), ...Object.keys(y)])) { if (same(x[f], y[f])) continue; const t = tell(x[f] ?? 0, y[f] ?? 0, path ? `${path}.${f}` : f, d + 1); if (t) return t; } return null; };
             const maps = (s) => Object.fromEntries(Object.entries(s).filter(([, v]) => v && typeof v === "object" && !Array.isArray(v) && Object.values(v).some((n) => typeof n === "number"))); const off = tell(maps(s0), maps(s2), "", 0);
             must(!off || seenBefore === words(shown(s2)) || seenBefore === seenAfter, `“${b.props["aria-label"] || words(b)}” and then “${c.props["aria-label"] || words(c)}” for what it put in leaves ${off}`); } } } });
+      // Each field, at the edges of what it takes: nothing, only spaces, a long run of letters, letters of other tongues and marks
+      // a page reads as its own; nought, less than nought, a part of one, more than anybody means, and each side of the least and
+      // the most its field says; a day long gone, one far off, a day that comes once in four years. Each is put in as its field
+      // would send it, where it opens and in what each button opens, then each button is pressed: nothing breaks, nothing odd is
+      // shown, and what is outside what its own field allows is not kept. Bryan, 6 December 2026: "boundaries. and things
+      // actually showing up/acting reliably and not breaking in app".
+      const bound = (x) => (x === undefined || x === null || x === "" || !Number.isFinite(Number(x)) ? null : Number(x));
+      const edgesOf = (n) => { if (n.props.type === "checkbox") return [true, false]; if (n.tag === "select") return n.kids.map((k) => k.props.value);
+        const least = bound(n.props.min), most = bound(n.props.max);
+        if (n.props.type === "range") return [least ?? 0, most ?? 100];
+        if (n.props.number || n.props.type === "number") return [0, -1, 0.5, 1e12, -1e12, ...(least !== null ? [least - 1, least] : []), ...(most !== null ? [most, most + 1] : [])];
+        if (n.props.type === "date") return ["", "1900-01-01", "2999-12-31", "2024-02-29"];
+        return ["", "   ", "x".repeat(400), "Zoë Ångström 東京 <b>&amp;</b> \"'", ...(n.tag === "textarea" ? ["one\ntwo"] : [])]; };
+      const toldOf = (v) => (v === "" ? "nothing" : typeof v === "string" && !v.trim() ? "only spaces" : typeof v === "string" && v.length > 30 ? `${v.length} letters` : String(v).replace(/\n/g, " "));
+      const listSizes = (s) => Object.fromEntries(Object.keys(s).filter((k) => Array.isArray(s[k])).map((k) => [k, s[k].length]));
+      // The one thing a press put into a list, and the list: where one list grew by one and no other changed in size.
+      const addedBy = (before, after) => { const a = listSizes(before), z = listSizes(after), grew = Object.keys(z).filter((k) => z[k] === (a[k] ?? 0) + 1);
+        if (grew.length !== 1 || Object.keys(z).some((k) => k !== grew[0] && z[k] !== a[k])) return null; const k = grew[0], it = after[k].find((x) => !(before[k] || []).some((y) => JSON.stringify(x) === JSON.stringify(y)));
+        return it && typeof it === "object" ? [k, it] : null; };
+      const pressOf = (b) => [b.props.do[0], b.props.do[1], b.props["aria-label"] || words(b)];
+      check("it holds at the edges of what can be put in", () => { seed = 7; const found = [], had = new Set(), from = [];
+        const add = (s) => { const k = JSON.stringify(s); if (!had.has(k)) { had.add(k); from.push(s); } };
+        const s0 = P.initial(); add(s0); for (const b of buttons(s0)) { try { add(apply(copy(s0), { type: "do", name: b.props.do[0], value: b.props.do[1] })); } catch (e) { /* what breaks on a press alone is told by another check */ } }
+        if (P.designed) add({ ...P.initial(), ...copy(P.designed) });
+        // And each with every other field filled in, as a person fills a form: one edge among things that will do reaches what is
+        // kept, where alone a field that is needed and empty turns it away first.
+        for (const s of [...from]) { try { add(fill(copy(s), 7)); } catch (e) { /* what breaks as it is filled is told by another check */ } }
+        const holds = (s, what) => { try { const w = wrong(s, "state", 0); if (w) throw new Error(w); shownAt(s); return true; } catch (e) { found.push(`${what}: ${String((e && e.message) || e).slice(0, 220)}`); return false; } };
+        for (const s of from) for (const n of every(shown(s)).filter((x) => x.props.in && !x.props.disabled)) { const label = n.props["aria-label"] || n.props.in;
+          for (const v of edgesOf(n)) { if (found.length >= 3) break; const put = `with ${toldOf(v)} put in ${label}`; let s1;
+            try { s1 = apply(copy(s), { type: "input", name: n.props.in, value: v }); } catch (e) { found.push(`${put}: ${String((e && e.message) || e).slice(0, 220)}`); continue; }
+            if (!holds(s1, put)) continue;
+            for (const [name, value, said] of [...buttons(s1).map(pressOf), ...(n.props.enter ? [[n.props.enter, null, "Enter"]] : [])]) { let s2;
+              try { s2 = apply(copy(s1), { type: "do", name, value }); } catch (e) { found.push(`${put}, ${said} pressed: ${String((e && e.message) || e).slice(0, 220)}`); continue; }
+              if (!holds(s2, `${put}, ${said} pressed`)) continue;
+              const least = bound(n.props.min), most = bound(n.props.max), added = typeof v === "number" && ((least !== null && v < least) || (most !== null && v > most)) ? addedBy(s1, s2) : null;
+              if (added && Object.values(added[1]).some((x) => x === v)) found.push(`${label} takes ${least ?? "any"} to ${most ?? "any"}, and ${said} kept ${v} in ${added[0]}`); } } }
+        must(!found.length, [...new Set(found)].slice(0, 3).join("; ")); });
+      // What is added is shown, by the words it was given, there or one press away. A thing kept and never seen is lost to whoever
+      // put it in.
+      check("what is added is shown", () => { const lost = []; for (let sd = 1; sd <= 2; sd++) { seed = sd; const s0 = P.initial(), from = [s0];
+          for (const b of buttons(s0)) { try { from.push(apply(copy(s0), { type: "do", name: b.props.do[0], value: b.props.do[1] })); } catch (e) { /* told by another check */ } }
+          for (const s of from) { const filled = fill(copy(s), sd); for (const b of buttons(filled)) { let s1; try { s1 = apply(copy(filled), { type: "do", name: b.props.do[0], value: b.props.do[1] }); } catch (e) { continue; }
+            const added = addedBy(filled, s1); if (!added) continue; const [k, it] = added;
+            // The words it was given are what was put in before it was pressed, and not what it made itself, as an id. Days are
+            // shown as people say them, and not as they are kept.
+            const typedIn = JSON.stringify(Object.fromEntries(Object.entries(filled).filter(([, v]) => !Array.isArray(v))));
+            const given = Object.values(it).filter((v) => typeof v === "string" && v.trim().length >= 3 && !/^\d{4}-\d\d-\d\d/.test(v) && typedIn.includes(JSON.stringify(v))); if (!given.length) continue;
+            const seen = (x) => { const w = words(shown(x)).toLowerCase(); return given.some((v) => w.includes(v.trim().toLowerCase())); };
+            // A field still shown that was filled in, as a search, is put back as it was before: a person clears what they typed
+            // into a search to find what they added, and filling every field filled that too.
+            const before = new Map(every(shown(s)).filter((x) => x.props.in).map((x) => [x.props.in, x.props.number ? Number(x.props.value || 0) : x.props.type === "checkbox" ? !!x.props.checked : x.props.value ?? ""]));
+            const back = (x) => { let y = copy(x); for (const f of every(shown(x)).filter((f) => f.props.in && before.has(f.props.in) && String(before.get(f.props.in)) !== String(f.props.number ? Number(f.props.value || 0) : f.props.type === "checkbox" ? !!f.props.checked : f.props.value ?? ""))) { try { y = apply(y, { type: "input", name: f.props.in, value: before.get(f.props.in) }); } catch (e) { /* a field that will not be put back is as it is */ } } return y; };
+            if (seen(s1) || seen(back(s1)) || buttons(s1).some((c) => { try { return seen(apply(copy(s1), { type: "do", name: c.props.do[0], value: c.props.do[1] })); } catch (e) { return false; } })) continue;
+            lost.push(`“${pressOf(b)[2]}” adds to ${k} what was given as “${given[0].slice(0, 40)}”, and it is shown nowhere, there or one press away`); } } }
+        must(!lost.length, [...new Set(lost)].slice(0, 2).join("; ")); });
       check("it is quick with a lot in it", () => { seed = 3; let s = P.initial(); if (!P.designed) return ""; const big = { ...s }; for (const k of Object.keys(P.designed)) if (Array.isArray(P.designed[k]) && P.designed[k].length && typeof P.designed[k][0] === "object" && Array.isArray(s[k])) big[k] = Array.from({ length: 300 }, (_, i) => ({ ...copy(P.designed[k][i % P.designed[k].length]), ...(P.designed[k][0].id !== undefined ? { id: typeof P.designed[k][0].id === "number" ? i + 1 : `x${i}` } : {}) })); const at = performance.now(); for (let i = 0; i < 4; i++) shown(big); const ms = (performance.now() - at) / 4; must(ms < 160, `with 300 of each thing in it, it takes ${Math.round(ms)} ms to show`); return `${Math.round(ms)} ms`; });
       check("what is in it is kept", () => { seed = 5; let s = P.initial(); for (let i = 0; i < 60; i++) s = act(s); must(words(shown(copy(s))) === words(shown(s)), "it is not the same after being closed and opened"); });
     }

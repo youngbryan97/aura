@@ -117,6 +117,12 @@ NEAR_TRIED = BELIEVED // 2
 WHAT_IT_BROKE = "what it broke read again"
 #: The check of an app or a game that reads its code as written (core/making/wrong_as_written.py).
 AS_WRITTEN = "each list is taken out of by its own places"
+#: How long a program is used as a person uses it as it is finished, in each browser, in seconds
+#: (core/rebuilding/used_as_a_person_uses_it.py). Used whole, 23 of her 25 kept programs took under 18 seconds, a flat share 34
+#: to 41 and a dinner planner 60 (MEASURED 6 December 2026, in Chromium and WebKit).
+USED_S = 30.0
+#: The check of any program, as it is finished, that a person can use it on its page and nothing in it breaks.
+IN_USE = "it can be used as a person uses it, and nothing in it breaks"
 
 
 @dataclass
@@ -237,6 +243,8 @@ class _Maker:
         self._guessed_at: set[str] = set()
         #: The programs what the engine can work out of what they keep has been tried with, each with its tests.
         self._kit_worked_for: set[str] = set()
+        # What using it as a person does showed, and how much of it was used, by the code it was of.
+        self._in_use: dict[str, tuple[list[str], list[str]]] = {}
         self._known: set[str] = set()
         self._said_of_it = ""
         #: Of each check that fails: why she read it as the program's fault, and the mends tried for it that were not kept, with
@@ -1980,7 +1988,11 @@ class _Maker:
                 if len(after) < len(before) and self._wrong(trial) <= self._wrong(self.trial):
                     self.work.says(f"Kept: {len(before)} things looked unfinished and {len(after)} do now.")
                     self.parts, self.trial, before = parts, trial, after
-        self.trial.generic.append(Result("nothing in it overlaps, is cut off or is hard to read", not before, "; ".join(before)[:400]))
+        in_use, used = self._in_use.get(_sha(self.parts.code()), ([], []))
+        looks = [found for found in before if found not in in_use]
+        self.trial.generic.append(Result("nothing in it overlaps, is cut off or is hard to read", not looks, "; ".join(looks)[:400]))
+        if used:
+            self.trial.generic.append(Result(IN_USE, not in_use, ("; ".join(in_use) or "used: " + "; ".join(used))[:400]))
 
     async def _screens(self, design: Design | None = None) -> list[Any]:
         """What it looks like, as her eyes see it; ``design`` is it with another look, where it is not the one it has."""
@@ -2154,9 +2166,10 @@ class _Maker:
         return before
 
     async def _unfinished(self, parts: Parts) -> list[str]:
-        from core.making.experiment_browser import open_trial
+        from core.making.experiment_browser import ExperimentBrowser, open_trial
         from core.rebuilding.her_build_writes import governed
         from core.rebuilding.how_finished_it_is import what_is_unfinished
+        from core.rebuilding.used_as_a_person_uses_it import a_webkit
 
         assert self.design is not None
         path = self.folder / "looked_at.html"
@@ -2169,7 +2182,11 @@ class _Maker:
             open_document = functools.partial(
                 open_trial, self.browser, source="making.maker.unfinished", timeout_ms=10_000,
             )
-            seen = await what_is_unfinished(path, browser=self.browser, open_document=open_document)
+            # Her apps open in WebKit, and they are used there as well (core/rebuilding/a_mac_app_shell.swift).
+            root = self.browser.root if self.preview_only else None
+            async with a_webkit((lambda webkit: ExperimentBrowser(webkit, root)) if root is not None else None) as webkit:
+                seen = await what_is_unfinished(path, browser=self.browser, open_document=open_document, used_for=USED_S, webkit=webkit)
+            self._in_use[_sha(parts.code())] = ([found for found in seen.found if found in seen.in_use], seen.used)
             return [*seen.found, *(f"the page says: {error}" for error in seen.errors)][:12]
         finally:
             await asyncio.to_thread(governed, "delete_file", path)
