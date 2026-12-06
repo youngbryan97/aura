@@ -85,6 +85,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
         from .nonparametric_memory import (
             _provenance_from_mapping,
             _streamed_keys_digest,
+            at_half_precision,
             identity_from_mapping,
             np,
             record_degradation,
@@ -154,7 +155,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
 
             capacity = min(max(64, count), self._max)
             new_keys = np.empty((capacity, self._dim), dtype=np.float32)
-            new_keys[:count] = np.asarray(keys[keep], dtype=np.float32)
+            new_keys[:count] = at_half_precision(np.asarray(keys[keep], dtype=np.float32))
             if not np.all(np.isfinite(new_keys[:count])):
                 raise ValueError("non-parametric memory persisted keys are non-finite")
             new_norms = np.empty(capacity, dtype=np.float32)
@@ -266,6 +267,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
         from .nonparametric_memory import (
             _fsync_directory,
             _keys_digest,
+            held_at_half_precision,
             np,
             record_degradation,
             tempfile,
@@ -277,6 +279,10 @@ class _KeepsItsStoreOnDiskAndInBounds:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
                 keys = self._keys[: self._size].copy()
+                # Kept in the file at half precision where every key is held at it, so the file reads back as held
+                # and is half the size; the digest is of the same numbers either way.
+                if held_at_half_precision(keys):
+                    keys = keys.astype(np.float16)
                 generation = int(self._content_generation)
                 meta = {
                     "schema_version": 3,
