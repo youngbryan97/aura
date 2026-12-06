@@ -1163,6 +1163,9 @@ def test_the_binder_can_compile_an_observed_written_expression_without_a_program
 def test_computed_readings_converge_by_value_with_independent_receipts():
     import hashlib
 
+    from core.cognition.semantic_argument_options import (
+        converge_computed_arguments, evaluate_argument_expression, evaluate_written_argument,
+    )
     from core.learning.semantic_program_ir import SemanticIRInstruction, SemanticProgramIR, TokenSpan
 
     class Sampling(BaseModel):
@@ -1194,6 +1197,21 @@ def test_computed_readings_converge_by_value_with_independent_receipts():
     conflict = bind("add")
     assert not conflict.ready and not conflict.given
     assert conflict.open == {"sample_count": "the grounded interpretations compute different argument values"}
+
+    options = {"source_id": "request:4", "character_span": span, "scope": ("owner", "session"), "tick": 4}
+    written = evaluate_written_argument(said, **options)
+    parsed = interpretation("sub")
+    program = evaluate_argument_expression(said, **options, program=parsed.program,
+                                           source_token_ids=parsed.source_token_ids,
+                                           offset_mapping=parsed.offset_mapping)
+    combined = agreed.came_from["sample_count"].computation
+    assert converge_computed_arguments((program, written)) == combined
+    assert converge_computed_arguments((combined, written, program)) == combined
+    for other in ({"source_id": "request:5"}, {"scope": ("owner", "elsewhere")}, {"tick": 5}):
+        separate = evaluate_written_argument(said, **(options | other))
+        assert separate.value == written.value
+        with pytest.raises(ValueError, match="different request spans or scopes"):
+            converge_computed_arguments((written, separate))
 
 
 def test_current_argument_can_be_an_invariant_of_unsupplied_integer_inputs():

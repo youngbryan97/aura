@@ -74,7 +74,17 @@ class ComputedArgument:
     floor_execution_digest: str
     request_digest: str
     character_span: tuple[int, int]
-    interpretation_receipts: tuple[str, ...] = ()
+    interpretations: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def interpretation_receipts(self) -> tuple[str, ...]:
+        return tuple(sorted({receipt for _, receipt in self.interpretations}))
+
+    @property
+    def custody(self) -> tuple[object, ...]:
+        owner = self.referent
+        return (owner.namespace, owner.source, owner.scope, owner.available_from, owner.available_until,
+                self.request_digest, self.character_span)
 
 
 def evaluate_argument_expression(
@@ -174,19 +184,26 @@ def evaluate_written_argument(
 
 def converge_computed_arguments(options: Sequence[ComputedArgument]) -> ComputedArgument:
     """Keep any shared value with receipts from every grounded interpretation."""
+    if not options:
+        raise ValueError("the argument has no grounded interpretations")
     first, *alternatives = options
+    if any(alternative.custody != first.custody for alternative in alternatives):
+        raise ValueError("the argument interpretations belong to different request spans or scopes")
     if any(
-        alternative.value != first.value or alternative.referent.type_name != first.referent.type_name
+        not _same_constant(alternative.value, first.value) or alternative.referent.type_name != first.referent.type_name
         for alternative in alternatives
     ):
         raise ValueError("the grounded interpretations compute different argument values")
-    identities = tuple(sorted({option.referent.identity for option in options}))
-    if len(identities) == 1:
+    members = tuple(sorted({
+        pair for option in options for pair in (
+            option.interpretations or ((option.referent.identity, option.floor_execution_digest),)
+        )
+    }))
+    if len(members) == 1:
         return first
-    receipts = tuple(sorted({option.floor_execution_digest for option in options}))
-    identity = _argument_digest("converged_argument.v1", identities)
+    identity = _argument_digest("converged_argument.v2", first.custody, members)
     referent = replace(first.referent, identity=identity, attributes={"interpretation_set_digest": identity})
-    return replace(first, referent=referent, interpretation_receipts=receipts)
+    return replace(first, referent=referent, floor_execution_digest=members[0][1], interpretations=members)
 
 
 def _argument_digest(*parts: object) -> str:
