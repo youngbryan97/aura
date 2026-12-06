@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, ExclusionContent, FilesystemPath, IntervalEndpoint, OperationField, OperationInput, PythonDistribution,
+    ArgumentRole, ArgumentType, ClauseContent, FilesystemPath, IntervalEndpoint, OperationField, OperationInput, PythonDistribution,
     SequenceComponent, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
@@ -1670,7 +1670,7 @@ def test_complete_inquiry_cannot_overwrite_a_separately_addressed_query(monkeypa
 
 
 class _RouteConstraints(BaseModel):
-    forbidden: Annotated[str | None, ExclusionContent()] = None
+    forbidden: Annotated[str | None, ClauseContent.EXCLUSION] = None
 
 
 @pytest.mark.parametrize("said", [
@@ -1706,7 +1706,7 @@ def test_competing_exclusions_require_a_single_representable_argument():
 def test_combined_exclusion_reserves_its_source_span_from_positive_fields():
     class Route(BaseModel):
         destination: str | None = None
-        forbidden: Annotated[str | None, ExclusionContent()] = None
+        forbidden: Annotated[str | None, ClauseContent.EXCLUSION] = None
 
     said = "Select a route, without tolls or bridges"
     near = lambda part, names: dict.fromkeys(names, 100) if "without" in part else {}
@@ -1758,3 +1758,75 @@ def test_unresolved_final_inquiry_qualifier_cannot_be_decided_by_slot_score(said
     )
     assert not bound.ready and not bound.given
     assert "qualifier" in bound.open["query"]
+
+
+
+@pytest.mark.parametrize("said, quoted", [
+    ("Send an email to alex@example.org saying 'Pickup at noon'", "Pickup at noon"),
+    ("Write a letter, saying 'The train has arrived'", "The train has arrived"),
+    ("Post a notice to the door, saying 'Water off'", "Water off"),
+])
+def test_quoted_payload_owns_its_content_independently_of_delivery_destination(said, quoted):
+    class WrittenMessage(BaseModel):
+        destination: Annotated[str | None, ArgumentType.MAILBOX_ADDRESS] = None
+        text: Annotated[str, ClauseContent.QUOTATION]
+
+    def ranks(_part, names):
+        # Let the existing binder place the known literal address. The
+        # quotation itself must not depend on semantic scoring.
+        return {name: 8.0 for name in names if name == "destination"}
+
+    bound = what_each_input_is(WrittenMessage, held_in(said), said=said, near=ranks, hers={"text"})
+    assert bound.ready and bound.given["text"] == quoted
+    assert said[slice(*bound.came_from["text"].at)] == f"'{quoted}'"
+    if "@" in said:
+        assert bound.given["destination"] == "alex@example.org"
+
+
+def test_separate_quote_and_subject_have_disjoint_custody():
+    class WrittenMessage(BaseModel):
+        text: Annotated[str, ClauseContent.QUOTATION]
+        subject: Annotated[str | None, ArgumentRole("subject")] = None
+
+    said = "Write a letter with 'Inspection' as the subject, saying 'Pickup at noon'"
+    ratings = lambda part, names: {name: 8.0 for name in names if name == "subject" and "subject" in part}
+    bound = what_each_input_is(WrittenMessage, held_in(said), said=said, near=ratings, hers={"text", "subject"})
+    assert bound.ready and bound.given == {"text": "Pickup at noon", "subject": "Inspection"}
+    assert not inputs._share(bound.came_from["text"], bound.came_from["subject"])
+
+
+@pytest.mark.parametrize("said", [
+    "Don't send a letter saying 'Go away'",
+    "She sent a letter saying 'Go away'.",
+    "Write a letter to the man saying 'Go away' now.",
+])
+def test_quotation_in_a_report_or_denied_request_does_not_supply_content(said):
+    from core.skills.email_adapter import EmailInput
+
+    bound = what_each_input_is(EmailInput, held_in(said), said=said, near=lambda *_: {}, hers={"body"})
+    assert "body" not in bound.given
+
+
+
+def test_an_explicit_auxiliary_scalar_cannot_take_over_the_content_subtree():
+    from core.skills.image_gen import ImageGenInput
+
+    said = "Make a picture with seed 42 of a lighthouse at dawn"
+    held = held_in(said)
+    assert any(item.value == "a lighthouse at dawn" and "seed" in item.part for item in held)
+
+    def rate(part, names):
+        return {name: 9.0 for name in names if name == "prompt" and part == "the words to make picture of"}
+
+    bound = what_each_input_is(ImageGenInput, held, said=said, near=rate)
+    assert bound.ready and bound.given == {"prompt": "a lighthouse at dawn", "seed": 42}
+    assert said[slice(*bound.came_from["prompt"].at)] == "a lighthouse at dawn"
+    assert said[slice(*bound.came_from["seed"].at)] == "42"
+
+
+def test_auxiliary_clause_repair_requires_a_uniquely_bound_value():
+    from core.skills.image_gen import ImageGenInput
+
+    said = 'Make a picture titled "with seed 42" of a lighthouse'
+    bound = what_each_input_is(ImageGenInput, held_in(said), said=said, near=lambda *_: {})
+    assert "seed" not in bound.given

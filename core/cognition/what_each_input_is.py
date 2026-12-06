@@ -46,8 +46,8 @@ there; a word that stands for a thing said before ("install it") is not read as 
 from __future__ import annotations
 
 import enum
-import logging
 import hashlib
+import logging
 import math
 import re
 import time
@@ -61,10 +61,6 @@ import numpy as np
 
 from core.engineering.units import QuantityInput, UnitMagnitude
 from core.language.english_grammar import parse
-from core.learning.semantic_argument_optimization import (
-    ArgumentOptimizationIncompleteError,
-    solve_factored_binary_assignment,
-)
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     requested_predicates,
@@ -73,8 +69,18 @@ from core.language.what_she_is_asked_to_do import (
     the_verbs_asked_of_her,
 )
 from core.language.words_of_the_language import is_a_word
+from core.learning.semantic_argument_optimization import (
+    ArgumentOptimizationIncompleteError,
+    solve_factored_binary_assignment,
+)
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, ExclusionContent, InquiryContent, IntervalEndpoint, OperationField, SequenceComponent,
+    ArgumentRole,
+    ArgumentType,
+    ClauseContent,
+    InquiryContent,
+    IntervalEndpoint,
+    OperationField,
+    SequenceComponent,
     operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
@@ -227,7 +233,7 @@ class Held:
     component_index: int | None = None
     component_spans: tuple[tuple[int, int], ...] = ()
     inquiry_source: ReferenceObservation | None = None
-    exclusion: bool = False
+    clause_content: ClauseContent | None = None
 
 
 @dataclass(frozen=True)
@@ -501,6 +507,39 @@ def held_in(said: str, source: str = "what was said", *, outside: bool = False) 
     return [replace(one, outside=outside, utterance_digest=digest) for one in _held_in(said, source)]
 
 
+def _is_quotative_complement(
+    token: Any, predicates: Collection[int], begins: Mapping[int, int], written: Sequence[tuple[str, str, int, int]],
+) -> bool:
+    """Read a literal quote as what the requested communication is to say."""
+    complement = token.head if token.dep_ == "conj" else token
+    speech = complement.head
+    if (len(predicates) != 1 or complement.dep_ not in ("dobj", "obj") or speech.tag_ != "VBG"
+            or speech.lemma_ != "say" or any(
+                word.dep_ in _WHO_DOES | {"neg", "aux", "auxpass", "mark"} for word in speech.children
+            )):
+        return False
+    owner = speech.head
+    if speech.dep_ == "advcl":
+        return owner.i in predicates and _requested_governor(owner, predicates) is not None
+    if speech.dep_ != "acl":
+        return False
+    if owner.dep_ in ("dobj", "obj"):
+        between = token.doc[owner.i + 1:speech.i]
+        return (owner.head.i in predicates and _requested_governor(owner.head, predicates) is not None
+                and all(word.is_punct for word in between))
+
+    # The parser only sees a nominal placeholder for the literal delivery
+    # address. The address is a transport argument and cannot own a speech
+    # clause. Recover that argument's governing action and its direct object.
+    locator = begins.get(owner.idx)
+    if (locator is None or written[locator][0] != "email address"
+            or owner.dep_ != "pobj" or owner.head.dep_ not in ("prep", "dative")):
+        return False
+    action = owner.head.head
+    return (action.i in predicates and _requested_governor(action, predicates) is not None
+            and sum(word.dep_ in ("obj", "dobj") for word in action.children) == 1)
+
+
 def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]] | None = None) -> list[Held]:
     if written is None:
         written = _written_in(said)
@@ -522,7 +561,7 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
                 _as_what_it_answers(token, sort, named=named, stands_in=stands_in, plainly=True))
 
     def of(words: Sequence[Any], parts: tuple[str, str], *, asks: bool = False, reserved_for: str = "",
-           exclusion: bool = False) -> None:
+           clause_content: ClauseContent | None = None) -> None:
         # Words with others between them are no one thing's, and neither are ones that nobody said. The parser gives a
         # word's own words out of order where one that asks is moved to the front: "what" in "what will it be like".
         words = sorted(words, key=lambda one: one.i)
@@ -534,10 +573,10 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
         end = next((to for _sort, _value, began, to in written if began == end and last > first and end > start), end)
         value = said[start:end].rstrip(" ?!.,;:")
         if value and not any(one.value == value and one.part == parts[0] and one.role_label == reserved_for
-                             and one.exclusion == exclusion for one in out):
+                             and one.clause_content is clause_content for one in out):
             out.append(Held(value, "words", parts[0], source, (start, start + len(value)), parts[1], asks,
-                            role_label=reserved_for, address_only=bool(reserved_for) or exclusion,
-                            exclusion=exclusion))
+                            role_label=reserved_for, address_only=bool(reserved_for) or clause_content is not None,
+                            clause_content=clause_content))
 
     for token in doc:
         number = begins.get(token.idx)
@@ -561,7 +600,10 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
         if (token.dep_ in ("appos", "nummod") and head.pos_ == "NOUN" and head.idx not in stands_in
                 and in_request(token)):
             role_label = _role_label(head, unit_at=token.i + 1 if measure is not None else None)
-        out.append(Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure, role_label=role_label))
+        literal = Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure, role_label=role_label)
+        out.append(literal)
+        if sort == "quoted words" and _is_quotative_complement(token, predicates, begins, written):
+            out.append(replace(literal, address_only=True, clause_content=ClauseContent.QUOTATION))
 
     for token in doc:
         if token.idx in begins:
@@ -605,7 +647,7 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
             operator.i < operator.head.i and after < operator.sent.end and doc[after].text == ","
         )
         if separated:
-            of(list(operand.subtree), parts_of(operand, "words"), exclusion=True)
+            of(list(operand.subtree), parts_of(operand, "words"), clause_content=ClauseContent.EXCLUSION)
     for token in doc:
         morphology = token.morph
         if (token.idx < ahead or token.pos_ != "PRON" or token.dep_ not in _ASKED_ABOUT
@@ -994,28 +1036,117 @@ def _addressed_arguments(
     return bound, unresolved, [one for observations in mentions.values() for one in observations]
 
 
-def _addressed_exclusions(
-    said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
+def _addressed_clause_content(
+    relation: ClauseContent, said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
 ) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
-    """Bind an exclusion only to a field which can preserve its meaning."""
-    targets = {name for name, info in fields.items() if name not in hers
-               and any(isinstance(item, ExclusionContent) for item in _argument_metadata(info))}
+    """Bind a literal under the relation declared by its destination field."""
+    targets = {name for name, info in fields.items() if relation in _argument_metadata(info)
+               and (name not in hers or relation is ClauseContent.QUOTATION)}
     if not targets or not said:
         return {}, {}, []
     digest = hashlib.sha256(said.encode()).hexdigest()
-    observations = [one for one in has if one.exclusion and not one.outside and not one.asks and not one.reference
-                    and one.computation is None and one.at is not None and one.utterance_digest == digest
-                    and one.value == said[slice(*one.at)]]
+    quoted = relation is ClauseContent.QUOTATION
+    literals = ({(start, end): value for sort, value, start, end in _written_in(said) if sort == "quoted words"}
+                if quoted else {})
+    observations = [one for one in has if one.clause_content is relation and not one.outside
+                    and not one.asks and not one.reference and one.computation is None and one.at is not None
+                    and one.utterance_digest == digest and one.value == (
+                        literals.get(one.at) if quoted else said[slice(*one.at)]
+                    )]
     if not observations:
         return {}, {}, []
     if len(targets) != 1 or len({(one.at, one.source) for one in observations}) != 1:
-        return {}, dict.fromkeys(targets, "the request does not establish one exclusion for this input"), observations
+        return {}, dict.fromkeys(targets, f"the request does not establish one {relation.value} for this input"), observations
     name, = targets
     first = observations[0]
     compatible, value = _could_be(first, fields[name], _semantic_type(fields[name]))
     if not compatible:
-        return {}, {name: "the exclusion does not fit the input contract"}, observations
+        return {}, {name: f"the {relation.value} does not fit the input contract"}, observations
     return {name: (value, first)}, {}, observations
+
+
+def _without_addressed_adjunct(
+    said: str, observations: list[Held], fields: Mapping[str, Any], addressed: Mapping[str, tuple[Any, Held]],
+) -> list[Held]:
+    """Recover argument roles across an already bound, independent scalar."""
+    adjuncts = [source for name, (_, source) in addressed.items() if source.sort == "number"
+                and source.computation is None and source.measure is None
+                and any(isinstance(rule, ArgumentRole) and rule.adjunct for rule in _argument_metadata(fields[name]))]
+    if len(adjuncts) != 1:
+        return observations
+    scalar, = adjuncts
+    if not said or scalar.at is None:
+        return observations
+    written = _written_in(said)
+    plain, begins = _in_plain_words(said, written)
+    parsed, ahead = _read_as_asked(plain)
+    if parsed is None:
+        return observations
+    numerals = [token for token in parsed if token.idx - ahead in begins
+                and tuple(written[begins[token.idx - ahead]][2:]) == scalar.at]
+    if len(numerals) != 1:
+        return observations
+    numeral, = numerals
+    label = numeral.head
+    operator = label.head
+    predicates = requested_predicates(parsed)
+    if (len(predicates) != 1 or numeral.dep_ != "nummod" or label.dep_ != "pobj"
+            or label.pos_ != "NOUN" or operator.dep_ != "prep" or operator.pos_ != "ADP"
+            or operator.head.i not in predicates or not operator.i < label.i < numeral.i
+            or any(word not in (operator, label, numeral) and word.dep_ not in _OF_ONE_THING
+                   for word in parsed[operator.i:numeral.i + 1])
+            or any(word.head.i not in range(operator.i, numeral.i + 1)
+                   for word in parsed[operator.i + 1:numeral.i + 1])):
+        return observations
+    begin = _back(written, operator.idx - ahead)
+    end = scalar.at[1]
+    # Keep source coordinates exact. Only observations wholly on one side
+    # of the removed adjunct can be preserved as the original literal.
+    while end < len(said) and said[end].isspace():
+        end += 1
+    shortened = said[:begin] + said[end:]
+    shorter_written = _written_in(shortened)
+    simpler, raised = _read_as_asked(_in_plain_words(shortened, shorter_written)[0])
+    if simpler is None:
+        return observations
+    removed = end - begin
+
+    def original_offset(at: int) -> int:
+        return at if at < begin else at + removed
+
+    def anchors(doc: Any, prefix: int, literals: Sequence[tuple[str, str, int, int]], *, restore: bool) -> set[tuple[int, str]]:
+        return {((original_offset(at) if restore else at), doc[index].lemma_) for index in requested_predicates(doc)
+                if (at := _back(literals, doc[index].idx - prefix)) >= 0}
+
+    if anchors(parsed, ahead, written, restore=False) != anchors(simpler, raised, shorter_written, restore=True):
+        return observations
+    readings: dict[tuple[tuple[int, int], Any], set[tuple[str, str]]] = {}
+    for item in _held_in(shortened, scalar.source, written=shorter_written):
+        if item.at is None or item.sort != "words" or item.address_only or item.asks:
+            continue
+        start, stop = item.at
+        if start < begin < stop:
+            continue
+        span = (start, stop) if stop <= begin else (original_offset(start), original_offset(stop))
+        if item.value == said[slice(*span)]:
+            readings.setdefault((span, item.value), set()).add((item.part, item.plainly))
+    out = []
+    reframed = set()
+    for item in observations:
+        alternatives = (
+            readings.get((item.at, item.value), ()) if item.sort == "words" and type(item.value) is str and not item.address_only
+            and not item.asks and not item.outside and item.source == scalar.source
+            and item.utterance_digest == scalar.utterance_digest else ()
+        )
+        if len(alternatives) == 1:
+            (part, plainly), = alternatives
+            key = item.at, item.value, part, plainly
+            if key in reframed:
+                continue
+            reframed.add(key)
+            item = replace(item, part=part, plainly=plainly)
+        out.append(item)
+    return out
 
 
 def _requested_governor(token: Any, predicates: Collection[int]) -> int | None:
@@ -1641,13 +1772,14 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         has = [one for one in has if one.result_group is None]
     addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers)
     address_groups: dict[str, frozenset[str]] = {}
-    exclusions, exclusion_gaps, exclusion_spans = _addressed_exclusions(said, has, named_fields, hers)
-    if exclusions or exclusion_gaps:
-        _merge_addressed_observations(
-            addressed, address_gaps, exclusions, address_groups, group=exclusions.keys() | exclusion_gaps.keys(),
-            reason="the exclusion conflicts with other addressed evidence", unresolved=exclusion_gaps,
-        )
-        reserved.extend(exclusion_spans)
+    for relation in ClauseContent:
+        content, gaps, spans = _addressed_clause_content(relation, said, has, named_fields, hers)
+        if content or gaps:
+            _merge_addressed_observations(
+                addressed, address_gaps, content, address_groups, group=content.keys() | gaps.keys(),
+                reason=f"the {relation.value} conflicts with other addressed evidence", unresolved=gaps,
+            )
+            reserved.extend(spans)
     if finds_out:
         inquiry, inquiry_gaps, inquiry_spans = _addressed_inquiry(said, has, named_fields, hers, references)
         _merge_addressed_observations(
@@ -1679,12 +1811,13 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                 if text:
                     has.append(replace(one, value=text, at=(start, start + len(text))))
         reserved.extend(written)
+    has = _without_addressed_adjunct(said, has, named_fields, addressed)
     for name, (value, source) in addressed.items():
         given[name], came_from[name] = value, source
     ambiguous.update(address_gaps)
     why.update(address_gaps)
     names = [name for name in names if name not in addressed and name not in address_gaps and name not in unspoken_bounds
-             and not any(isinstance(entry, ExclusionContent) or (isinstance(entry, ArgumentRole) and entry.requires_address)
+             and not any(entry is ClauseContent.EXCLUSION or (isinstance(entry, ArgumentRole) and entry.requires_address)
                          for entry in _argument_metadata(fields[name]))]
     has = [one for one in has if not one.address_only
            and not any(one.utterance_digest == span.utterance_digest and _share(one, span) for span in reserved)]

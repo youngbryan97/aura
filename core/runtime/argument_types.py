@@ -37,6 +37,8 @@ class ArgumentRole:
 
     label: str
     requires_address: bool = False
+    #: A named literal can be carried separately from the action's content.
+    adjunct: bool = False
 
     def __post_init__(self) -> None:
         label = " ".join(self.label.casefold().split())
@@ -59,9 +61,11 @@ class InquiryContent:
             raise ValueError("an inquiry source identity must be a nonempty canonical name")
 
 
-@dataclass(frozen=True, slots=True)
-class ExclusionContent:
-    """The explicit complement of an exclusion on the requested action."""
+class ClauseContent(Enum):
+    """A constituent whose scope is stated by a clause operator."""
+
+    EXCLUSION = "exclusion"
+    QUOTATION = "quotation"
 
 
 @dataclass(frozen=True, slots=True)

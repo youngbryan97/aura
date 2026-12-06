@@ -43,7 +43,7 @@ from pydantic import BaseModel, Field
 from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
 from core.being.welfare_transaction import WelfareTransaction
-from core.runtime.argument_types import ArgumentRole, ArgumentType
+from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -181,7 +181,7 @@ class EmailInput(BaseModel):
     mode: str = Field("check", description="Mode: 'send', 'check', 'read', 'reply', 'search'")
     to: Annotated[str | None, ArgumentType.MAILBOX_ADDRESS] = Field(None, description="Recipient email address (for 'send' mode)")
     subject: Annotated[str | None, ArgumentRole("subject line")] = Field(None, description="Email subject (for 'send' mode)")
-    body: str | None = Field(None, description="Email body (for 'send' / 'reply' mode)")
+    body: Annotated[str | None, ClauseContent.QUOTATION] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
     query: str | None = Field(None, description="IMAP search query (for 'search' mode)")
     limit: int = Field(10, description="Max results for 'check' / 'search'")

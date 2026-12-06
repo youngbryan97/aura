@@ -27,7 +27,7 @@ from core.config import config
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
-    ExclusionContent,
+    ClauseContent,
     SequenceComponent,
 )
 from core.runtime.errors import FallbackClassification, record_degradation
@@ -84,7 +84,7 @@ class ImageGenInput(BaseModel):
             data = {k: v for k, v in data.items() if k not in ("query", "text")}
         return data
 
-    negative_prompt: Annotated[str | None, ExclusionContent()] = Field(
+    negative_prompt: Annotated[str | None, ClauseContent.EXCLUSION] = Field(
         None,
         description="What to avoid in the image.",
     )
@@ -109,7 +109,9 @@ class ImageGenInput(BaseModel):
         le=20.0,
         description="Adherence to prompt (higher = more literal; 0 for turbo models).",
     )
-    seed: int | None = Field(None, description="Random seed for reproducibility.")
+    seed: Annotated[int | None, ArgumentRole("seed", adjunct=True)] = Field(
+        None, description="Random seed for reproducibility.",
+    )
     enhance: bool = Field(
         True,
         description=(
