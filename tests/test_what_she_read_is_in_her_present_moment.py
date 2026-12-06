@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -28,7 +29,12 @@ def _store(tmp_path, monkeypatch, rows):
 
 
 def _read(title, url, at, query="q"):
-    return {"query": query, "created_at": at, "citations": [{"title": title, "url": url}]}
+    excerpt = "An observed passage belonging to " + title
+    evidence = {
+        "title": title, "url": url, "text": excerpt, "fetched": True, "fetched_at": at,
+        "evidence_kind": "article_body", "document_sha256": sha256(excerpt.encode()).hexdigest(),
+    }
+    return {"query": query, "created_at": at, "citations": [{"title": title, "url": url}], "evidence": [evidence]}
 
 
 def test_the_last_days_reading_newest_first_each_page_once(tmp_path, monkeypatch):
@@ -66,3 +72,19 @@ def test_the_present_moment_carries_it(tmp_path, monkeypatch):
     _store(tmp_path, monkeypatch, [_read("World News | Reuters", "https://www.reuters.com/world/", now - 600)])
     block = present_moment.present_moment_block()
     assert "Read on the web in the last day" in block and "Reuters" in block
+
+
+def test_citations_and_drafts_do_not_establish_what_she_read(tmp_path, monkeypatch):
+    now = time.time()
+    legacy = {"query": "unrelated request", "created_at": now,
+              "citations": [{"title": "A citation", "url": "https://example.org/citation"}],
+              "answer": "A generated draft"}
+    snippet = _read("A search snippet", "https://example.org/snippet", now - 30)
+    snippet["evidence"][0].update(evidence_kind="search_snippet", fetched=False)
+    read = _read("Actually read", "https://example.org/observed", now - 90)
+    read.update(created_at=now, citations=legacy["citations"])
+    _store(tmp_path, monkeypatch, [legacy, snippet, read])
+
+    line = present_moment._read_lately_line(now)
+    assert "Actually read" in line
+    assert "A citation" not in line and "A search snippet" not in line and "unrelated request" not in line

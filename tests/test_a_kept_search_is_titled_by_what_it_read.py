@@ -65,11 +65,11 @@ def test_a_search_kept_from_now_on_is_titled_by_what_it_read(corpus, monkeypatch
     pipeline.artifact_store = []
     now = time.time()
     observed = "DMZ keys open locked rooms across the map."
-    passage = {**PAGE, "text": observed, "evidence_kind": "article_body", "fetched": True,
+    passage = {**PAGE, "text": observed, "evidence_kind": "article_body", "fetched": True, "fetched_at": now,
                "document_sha256": sha256(observed.encode()).hexdigest()}
     other = {"title": "Transport report", "url": "https://example.org/report"}
     other_text = "Cargo moved by train during the winter."
-    second = {**other, "text": other_text, "evidence_kind": "article_body", "fetched": True,
+    second = {**other, "text": other_text, "evidence_kind": "article_body", "fetched": True, "fetched_at": now,
               "document_sha256": sha256(other_text.encode()).hexdigest()}
     artifact = SearchArtifact(
         artifact_id="kept-after", query=ASKED, normalized_query=ASKED.lower(),

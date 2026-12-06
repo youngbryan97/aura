@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import html
 import re
+from typing import Any
+from urllib.parse import urlsplit
 
-__all__ = ["_html_to_text"]
+__all__ = ["_html_to_text", "observed_page_passages"]
 
 
 def _html_to_text(raw_html: str) -> str:
@@ -26,3 +28,25 @@ def _html_to_text(raw_html: str) -> str:
     ]
     lines = [line for line in lines if len(line) >= 3]
     return "\n".join(lines)
+
+
+def observed_page_passages(rows: object) -> list[dict[str, Any]]:
+    """Read passages with the fetch time, page origin and document digest intact."""
+    passages = []
+    for row in rows if isinstance(rows, (list, tuple)) else ():
+        if not isinstance(row, dict) or row.get("evidence_kind") != "article_body" or row.get("fetched") is not True:
+            continue
+        when, digest = row.get("fetched_at"), row.get("document_sha256")
+        if (type(when) not in (int, float) or not 0.0 < when < float("inf")
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            continue
+        if (not isinstance(row.get("url"), str) or not isinstance(row.get("title"), str)
+                or not isinstance(row.get("text"), str) or not row["text"].strip()):
+            continue
+        try:
+            address = urlsplit(row["url"])
+        except ValueError:
+            continue
+        if address.scheme in ("http", "https") and address.hostname:
+            passages.append(row)
+    return passages

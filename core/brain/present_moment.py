@@ -253,7 +253,9 @@ def _read_lately_line(now: float) -> str:
     own state to read and nothing she had read. A line of her present moment, as the clock and the machine's load are.
     """
     import json
-    from urllib.parse import urlparse
+    from urllib.parse import urlsplit
+
+    from core.search.page_text import observed_page_passages
 
     try:
         from core.config import config
@@ -262,7 +264,7 @@ def _read_lately_line(now: float) -> str:
         stat = path.stat()
     except (ImportError, AttributeError, OSError):
         return ""  # not a failure: no retained reading yet, so there is nothing read to show
-    key = f"{stat.st_size}:{stat.st_mtime_ns}"
+    key = (path, stat.st_size, stat.st_mtime_ns)
     if _READ_TAIL.get("key") != key:
         try:
             with path.open("rb") as handle:
@@ -280,24 +282,22 @@ def _read_lately_line(now: float) -> str:
             except ValueError:
                 continue  # not a failure: a line cut by the tail's start, or one being written, is not a reading
         _READ_TAIL.update(key=key, rows=rows)
+    passages = [
+        item for row in _READ_TAIL.get("rows", ()) if isinstance(row, dict)
+        for item in observed_page_passages(row.get("evidence"))
+        if 0.0 <= now - item["fetched_at"] <= 86400
+    ]
     seen: set[str] = set()
     read: list[str] = []
-    dated = []
-    for row in list(_READ_TAIL.get("rows") or []):
-        try:
-            dated.append((float(row.get("created_at") or 0.0), row))
-        except (TypeError, ValueError, AttributeError):
-            continue  # not a failure: a row with no time it was read is not a reading of the last day
-    for when, row in sorted(dated, key=lambda pair: pair[0], reverse=True):
-        if now - when > 86400 or when > now + 60:
+    for item in sorted(passages, key=lambda passage: passage["fetched_at"], reverse=True):
+        url = item["url"]
+        if url in seen:
             continue
-        cited = [c for c in (row.get("citations") or []) if isinstance(c, dict) and c.get("title")]
-        title = " ".join(str((cited[0] if cited else {}).get("title") or row.get("query") or "").split())[:90]
-        if not title or title.lower() in seen:
-            continue
-        seen.add(title.lower())
-        host = urlparse(str((cited[0] if cited else {}).get("url") or row.get("source") or "")).netloc
-        read.append(f"{title} ({host + ', ' if host else ''}{datetime.fromtimestamp(when).strftime('%H:%M')})")
+        seen.add(url)
+        host = urlsplit(url).hostname
+        title = " ".join(item["title"].split())[:90] or host
+        when = datetime.fromtimestamp(item["fetched_at"]).strftime("%H:%M")
+        read.append(f"{title} ({host}, {when})")
         if len(read) == 4:
             break
     return f"- Read on the web in the last day, newest first: {'; '.join(read)}." if read else ""

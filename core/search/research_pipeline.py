@@ -280,7 +280,7 @@ def query_requires_source_reading(query: str) -> bool:
     return False
 
 
-from core.search.page_text import _html_to_text  # noqa: E402,F401  (callers import it from here)
+from core.search.page_text import _html_to_text, observed_page_passages  # noqa: E402,F401  (callers import it from here)
 
 
 def _normalized_match_text(*parts: str) -> str:
@@ -1570,7 +1570,7 @@ class ResearchSearchPipeline:
     async def _retain_artifact(self, artifact: SearchArtifact, context: dict[str, Any]) -> str:
         self.artifact_store.append(artifact)
 
-        readings = self._observed_passages(artifact)
+        readings = observed_page_passages(artifact.evidence)
         if not readings:
             return "prior_search_only"
         citations = [{"title": row["title"], "url": row["url"]} for row in readings]
@@ -1694,20 +1694,6 @@ class ResearchSearchPipeline:
                 )
 
         return "page_observations"
-
-    @staticmethod
-    def _observed_passages(artifact: SearchArtifact) -> list[dict[str, Any]]:
-        """Read retained material that came from a fetch and has its document identity."""
-        return [
-            row for row in artifact.evidence
-            if row.get("evidence_kind") == "article_body"
-            and row.get("fetched") is True
-            and isinstance(row.get("url"), str) and row["url"]
-            and isinstance(row.get("title"), str)
-            and isinstance(row.get("text"), str) and row["text"]
-            and isinstance(row.get("document_sha256"), str)
-            and re.fullmatch(r"[0-9a-f]{64}", row["document_sha256"])
-        ]
 
     def _build_memory_note(self, artifact: SearchArtifact, readings: list[dict[str, Any]]) -> str:
         passages = "\n\n".join(f"[Passage {index}] {item['text']}" for index, item in enumerate(readings, 1))
