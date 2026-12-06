@@ -1922,6 +1922,31 @@ class TestStateManagerSnapshotRecovery(unittest.TestCase):
         data_bytes = json.dumps(snapshot).encode("utf-8")
         path.write_bytes((zlib.crc32(data_bytes) & 0xFFFFFFFF).to_bytes(4, "big") + data_bytes)
 
+    def test_valid_checksum_that_starts_with_a_brace_is_not_legacy_json(self):
+        from core.resilience.state_manager import StateManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = StateManager.__new__(StateManager)
+            manager.snapshot_dir = Path(tmp)
+            latest = manager.snapshot_dir / "latest_snapshot.json"
+            content = {"cycle_count": 673}
+            self._write_checked_snapshot(latest, content)
+            self.assertTrue(latest.read_bytes().startswith(b"{"))
+            self.assertEqual(manager.load_last_snapshot(), content)
+            self.assertTrue(latest.is_file())
+            self.assertFalse((manager.snapshot_dir / "autopsy").exists())
+
+    def test_legacy_payload_still_recovers_with_both_object_fields(self):
+        from core.resilience.state_manager import StateManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = StateManager.__new__(StateManager)
+            manager.snapshot_dir = Path(tmp)
+            latest = manager.snapshot_dir / "latest_snapshot.json"
+            data = {"cycle_count": 113}
+            latest.write_text(json.dumps({"meta": {}, "data": data}), encoding="utf-8")
+            self.assertEqual(manager.load_last_snapshot(), data)
+
     def test_unreadable_legacy_snapshot_is_quarantined_without_boot_failure(self):
         from core.resilience.state_manager import StateManager
 

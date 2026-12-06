@@ -217,33 +217,26 @@ class StateManager:
         return None
 
     def _load_from_path(self, path: Path) -> Optional[Dict[str, Any]]:
-        """Generic loader logic with Checksum verification."""
+        """Verify the framed format before considering legacy JSON."""
         try:
-            if not path.exists():
-                logger.debug("Snapshot path %s does not exist.", path)
-                return None
-                
-            with open(path, 'rb') as f:
-                header = f.read(4)
-                
-                # Fallback for old un-checksummed JSON strings (starts with '{' == 123)
-                if len(header) > 0 and header[0] == 123:
-                    f.seek(0)
-                    data_bytes = f.read()
-                    logger.warning("Loading unchecksummed legacy snapshot at %s", path)
-                else:
-                    checksum_from_file = int.from_bytes(header, 'big')
-                    data_bytes = f.read()
-                    calculated_checksum = zlib.crc32(data_bytes) & 0xffffffff # Force unsigned
-                    
-                    if checksum_from_file != calculated_checksum:
-                        self._initiate_autopsy(path)
-                        logger.error("State checksum mismatch in %s. Snapshot quarantined.", path.name)
-                        return None
-                        
+            with path.open("rb") as source:
+                header = source.read(4)
+                payload = source.read()
+            framed = len(header) == 4 and int.from_bytes(header, "big") == zlib.crc32(payload)
+            if not framed:
+                if not header.startswith(b"{"):
+                    self._initiate_autopsy(path)
+                    logger.error("State checksum mismatch in %s. Snapshot quarantined.", path.name)
+                    return None
+                payload = header + payload
             try:
-                snapshot = json.loads(data_bytes.decode('utf-8'))
-            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as decode_error:
+                snapshot = json.loads(payload.decode("utf-8"))
+                if not isinstance(snapshot, dict) or not isinstance(snapshot.get("data"), dict):
+                    raise ValueError("snapshot has no state object")
+                meta = snapshot.get("meta", {})
+                if not isinstance(meta, dict):
+                    raise ValueError("snapshot metadata is not an object")
+            except ValueError as decode_error:
                 self._initiate_autopsy(path)
                 record_degradation(
                     "state_manager_snapshot_decode",
@@ -254,13 +247,13 @@ class StateManager:
                 )
                 logger.error("Snapshot %s was unreadable and has been quarantined: %s", path, decode_error)
                 return None
-                
-            meta = snapshot.get("meta", {})
-            data = snapshot.get("data", {})
-            
-            logger.info("Loaded snapshot from %s (Reason: %s)", meta.get('iso_time'), meta.get('reason'))
-            return data
-            
+            if not framed:
+                logger.warning("Loading unchecksummed legacy snapshot at %s", path)
+            logger.info("Loaded snapshot from %s (Reason: %s)", meta.get("iso_time"), meta.get("reason"))
+            return snapshot["data"]
+        except FileNotFoundError:
+            logger.debug("Snapshot path %s does not exist.", path)
+            return None
         except (OSError, ConnectionError, TimeoutError, zlib.error, ValueError) as e:
             record_degradation('state_manager', e)
             logger.error("Failed to load snapshot from %s: %s", path, e)
