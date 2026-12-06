@@ -57,9 +57,29 @@ before, only the plant keeper's reads differently. Where it does no better: phra
 with tax" keeps a field called Tax; "the data used, in gigabytes" one called Gigabytes), and "in spring", which reads as a
 unit.
 
+What the asker did to a thing ("when I last watered them") was read by her encoder as worked out, and set aside. On 6
+December 2026, after BLIND v9 showed it: something said in the past, with the asker as who did it and a pronoun for the
+thing as what it was done to, is held against the things kept as a field of one, for what happened to one thing is no
+sum of what is kept; what the asker did to nothing named ("what we earned this month") is left as it was read. A pronoun
+for the things kept is said of one where a field is held against what was asked ("Each plant has when I last watered
+it"), and weighed beside the field as said. A field asked for by "when" is a day and by "where" is words, and a thing
+whose only words say where or when it is is given a field it is called by. Measured beside the reader as it was: on
+BLIND v10, written for it and run once with the first form of it, which took what was done to nothing named as well, 22
+of 25 fields found against 20, with no field more that is worked out; on BLIND v11, written after the band's earnings
+were read as kept and run once, 21 of 25 against 20, and five fields that were a yes or no or money read as a day or a
+place; on the keyed sets v2 to v6, 109 of 180 fields against 108 and 74 kinds right against 70; on BLIND v12, written
+before the kinds were run, 23 of 31 fields against 22, 22 kinds right against 16, and 5 of 7 things given what they are
+called against 3. Of 149 requests measured before, 7 read differently: 4 days that were numbers or words, the guitar
+strings read where nothing was, and a walk and a loaf given a name. The pronoun alone (BLIND v9) changed nothing, for
+the encoder had set those fields aside before it. Where it does no better: "Keep track of the board games I own and who
+I lent them to", which her entailment reader bears out of nothing however it is said; what is worked out and said in the
+past ("how much I spent last month"), read as kept before and after; "when I sowed it" and "when I froze it"; and things
+named two ways ("my sunglasses", "each pair").
+
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
 "every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
-before, "with" for what one thing is said with, "in" before a unit, and "which" before one of what is kept. Her model fills in none of it.
+before, "with" for what one thing is said with, "in" before a unit, "which" before one of what is kept, and "when" and
+"where" for a day and a place. Her model fills in none of it.
 """
 from __future__ import annotations
 
@@ -110,6 +130,9 @@ _COUNTING = frozenset({"many", "much"})
 _PEOPLE = ("one person", "many person")
 #: What a field that points at one of the things kept is, while it is read ("which child").
 _POINTS_AT = "one of a thing kept"
+#: The kind of a field said with the word that asks for it: a day for "when" ("when I last watered it"), and words for
+#: "where" ("where I left it").
+_ASKS_FOR = {"when": "date", "where": "words"}
 #: The longest name a field is given.
 _LONGEST_NAME = 40
 
@@ -284,6 +307,32 @@ def _named(rest: Sequence[Any], kind: str) -> str:
     return _named_as(" ".join(t.text for t in rest)[:_LONGEST_NAME])
 
 
+def _what_was_done(rest: Sequence[Any]) -> bool:
+    """Whether a piece says something the asker did to the thing it is of, as done and over ("when I last watered them",
+    "where I left it"): a verb in the past, said in full, with the asker as who did it and a pronoun for the thing as what
+    it was done to. What happened to one thing is no sum of what is kept, and an app knows it only where it is told. What
+    the asker did to nothing named ("what we earned this month") may be a sum of what is kept, and is left as it was read."""
+    return any(t.pos_ == "VERB" and t.morph.get("Tense") == ["Past"] and t.morph.get("VerbForm") == ["Fin"]
+               and any(c.dep_ in {"nsubj", "nsubjpass"} and _person(c) == "1" for c in t.children)
+               and any(d.pos_ == "PRON" and _person(d) == "3" and d.dep_ in {"dobj", "pobj", "dative"} for d in t.subtree)
+               for t in rest)
+
+
+def _of_one(rest: Sequence[Any]) -> str | None:
+    """A field said again of one of the things kept, where a pronoun in it may stand for them: said of many ("when I last
+    watered them"), it is said of one ("Each plant has when I last watered it"). None where no pronoun in it may. Whether
+    the pronoun stands for the thing or for someone else ("when they gave it back") is not decided here: the field is held
+    against what was asked both ways."""
+    said, changed = [], False
+    for t in rest:
+        if t.pos_ == "PRON" and _person(t) == "3" and (t.morph.get("Number") or [""])[0] == "Plur":
+            changed = True
+            said.append("its" if t.morph.get("Poss") == ["Yes"] else "itself" if t.morph.get("Reflex") == ["Yes"] else "it")
+        else:
+            said.append(t.text)
+    return " ".join(said) if changed else None
+
+
 def _best(row: Sequence[float]) -> int:
     return max(range(len(row)), key=lambda i: float(row[i]))
 
@@ -392,19 +441,30 @@ def read(asked: str) -> Kept | None:
     owners = list(kinds)
     fields: dict[str, list[dict[str, Any]]] = {k: [] for k in owners}
     worked: list[str] = []
+    kept_kinds = [i for i, name in enumerate(named) if name in FIELD_KINDS]
     for text, rest, row in zip(said, pieces, near, strict=True):
         what = named[_best(row)]
-        if what == "worked out":
+        # Read as worked out, something the asker did is held against the things kept as a field of one, of whatever kind
+        # of field it is nearest; where it is borne out of none, it is set aside as before.
+        done = what == "worked out" and _what_was_done(rest)
+        if done:
+            what = named[max(kept_kinds, key=lambda i: float(row[i]))]
+        elif what == "worked out":
             worked.append(text)
         if what in {"not kept", "worked out"}:
             continue
-        both = how_far_each_follows(asked, [f"Each {whole.get(k) or k} has {text}." for k in owners]
-                                    + [f"For each {whole.get(k) or k}, the app keeps {text}." for k in owners])
+        ways = [text] + [w for w in [_of_one(rest)] if w is not None]
+        said_of = [(k, way) for way in ways for k in owners if way == text or k not in people_kept]
+        both = how_far_each_follows(asked, [f"Each {whole.get(k) or k} has {way}." for k, way in said_of]
+                                    + [f"For each {whole.get(k) or k}, the app keeps {way}." for k, way in said_of])
         if both is None:
             return None
-        held = [max(a, b) for a, b in zip(both[:len(owners)], both[len(owners):], strict=True)]
+        held_as = [max(a, b) for a, b in zip(both[:len(said_of)], both[len(said_of):], strict=True)]
+        held = [max(h for (o, _w), h in zip(said_of, held_as, strict=True) if o == k) for k in owners]
         if held[_best(held)] >= HELD_AT_LEAST:
             fields[owners[_best(held)]].append({"kind": what, "rest": rest})
+        elif done:
+            worked.append(text)
     for piece, to in links:
         owners_of = [k for k in owners if k != to]
         text = " ".join(t.text for t in piece)
@@ -426,7 +486,8 @@ def read(asked: str) -> Kept | None:
     again = nearness_to([beside(k, f) for k, f in read_again], FIELD_KINDS) if read_again else None
     if again is not None:
         for (_k, f), row in zip(read_again, again, strict=True):
-            f["kind"] = list(FIELD_KINDS)[_best(row)]
+            f["kind"] = _ASKS_FOR.get(f["rest"][0].lower_) if f["rest"][0].tag_ == "WRB" else None
+            f["kind"] = f["kind"] or list(FIELD_KINDS)[_best(row)]
     people = any(f["kind"] in _PEOPLE for _k, f in owned)
     person = people_kept[0] if people_kept else "person"
     people_many = many(person).capitalize() if people_kept else _many_named(person)
@@ -444,7 +505,9 @@ def read(asked: str) -> Kept | None:
             name = _named(f["rest"], f["kind"])
             if name and name.lower() not in {x["name"].lower() for x in made_of}:
                 made_of.append({"name": name, "kind": kind})
-        if not any(f["kind"] == "words" for f in made_of):
+        # What a thing is called is words said of it ("its title", "the trail"), and never where it is or when ("where I
+        # bought it"), which is words too.
+        if not any(f["kind"] == "words" and f["rest"][0].tag_ != "WRB" for f in fs):
             made_of.insert(0, {"name": "Name" if k in people_kept else (whole.get(k) or k).capitalize(), "kind": "words"})
         out.append({"name": (whole.get(k) or k).capitalize(), "many": many(k).capitalize(), "fields": made_of[:10]})
     if people and not people_kept:

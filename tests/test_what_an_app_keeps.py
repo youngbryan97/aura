@@ -203,3 +203,39 @@ def test_a_unit_set_off_by_commas_measures_what_was_said_before_it(stand_ins):
     follows += [("book", "title"), ("book", "score")]
     books = keeps.read("Could you make an app for my books, each book with its title, with a score out of ten?")
     assert books is not None and _fields(books, "Book") == {"Title": "words", "Score out of ten": "stars"}
+
+
+def test_what_the_asker_did_to_the_thing_is_kept_of_it_and_asked_for_by_when_it_is_a_day(stand_ins):
+    """BLIND v10, 6 December 2026: "each filter with the machine it is in and when I last changed it" lost when it was last
+    changed, which her encoder read as worked out. What the asker did to one thing is no sum of what is kept; "what we
+    earned this month", done to nothing named, is."""
+    reads, follows, _seen = stand_ins
+    reads.update({"machine": "words", "last changed": "worked out"})
+    follows += [("filter", "machine"), ("filter", "last changed")]
+    kept = keeps.read("Make an app for my filters, each filter with the machine it is in and when I last changed it.")
+    assert kept is not None and _fields(kept, "Filter") == {"Machine": "words", "When I last changed it": "date"}
+    assert kept.worked == []
+    reads.update({"venue": "words", "date": "date", "were paid": "money", "earned": "worked out"})
+    follows += [("gig", "venue"), ("gig", "date"), ("gig", "were paid"), ("gig", "earned")]
+    gigs = keeps.read("Our band plays gigs. Keep each gig with the venue, the date and what we were paid, and show what we "
+                      "earned this month.")
+    assert gigs is not None and "What we earned this month" not in _fields(gigs, "Gig")
+    assert gigs.worked == ["what we earned this month"]
+
+
+def test_a_pronoun_for_the_things_kept_is_said_of_one_where_a_field_is_held_against_what_was_asked(stand_ins):
+    """"Each plant has when I last watered them" is no English: said of one plant, it is "watered it"."""
+    reads, follows, _seen = stand_ins
+    reads.update({"watered": "date"})
+    follows += [("plant", "watered it")]
+    kept = keeps.read("An app for my plants and when I last watered them.")
+    assert kept is not None and _fields(kept, "Plant") == {"Plant": "words", "When I last watered them": "date"}
+
+
+def test_where_a_thing_is_is_words_and_never_what_it_is_called(stand_ins):
+    """BLIND v11: "where I bought it" was read as money, and once read as words, the bottle had no field it was called by."""
+    reads, follows, _seen = stand_ins
+    reads.update({"year": "number", "bought": "money"})
+    follows += [("bottle", "year"), ("bottle", "bought")]
+    kept = keeps.read("Could you make an app for my wine bottles: each bottle with the year and where I bought it?")
+    assert kept is not None and _fields(kept, "Bottle") == {"Bottle": "words", "Year": "number", "Where I bought it": "words"}

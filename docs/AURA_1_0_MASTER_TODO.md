@@ -9357,6 +9357,11 @@ needs her 27B free (her app down, or her app's own influence trials).
         plant keeper was read with a field called Days and no name, and her model's tests and the kit's program named their
         fields two ways and were mended to each other. On 12 requests written for it and run once, fields that were only a
         word set off went from 12 to 3, with the same 29 of 37 found. Open: phrases set off that are no unit ("with tax").
+      - What the asker did to a thing ("when I last watered them") is a field of it, where her encoder had set it aside as
+        worked out, and a field asked for by "when" is a day and by "where" a place. On 12 requests written for it and
+        run once, 23 of 31 fields were found against 22, and the kinds of 22 were right against 16. Open: "Keep track of
+        the board games I own and who I lent them to", which her entailment reader bears out of nothing, and what is
+        worked out and said in the past ("how much I spent last month"), still read as kept.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.
