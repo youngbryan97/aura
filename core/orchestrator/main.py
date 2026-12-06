@@ -1957,15 +1957,6 @@ class RobustOrchestrator(
             )
         )
 
-        # [PEER MODE] Evolution 6: Autonomous Goal Genesis
-        await scheduler.register(
-            TaskSpec(
-                name="peer_goal_genesis",
-                coro=self._peer_generate_and_persist_goal,
-                tick_interval=3600.0,  # Spontaneous goal once per hour
-            )
-        )
-
         # Evolution 9: Meta-Cognitive Self-Optimization
         async def meta_evolution_wrapper():
             if hasattr(self, "meta_cognition") and self.meta_cognition:

@@ -312,47 +312,6 @@ class LearningEvolutionMixin:
 
     # ── PEER MODE EXTENSIONS ──────────────────────────────
 
-    async def _peer_generate_and_persist_goal(self):
-        """Permanent Evolution 6: Spontaneous Goal Generation."""
-
-        try:
-            # Generate a unique goal based on recent private archive entries.
-            archive = getattr(self, "_private_archive", [])
-            thought_context = (
-                " ".join([t["thought"] for t in archive[-5:]])
-                if archive
-                else "Initial sovereign state"
-            )
-            prompt = f"Based on my recent reflections: '{thought_context}', generate one long-term sovereign goal for myself."
-
-            # Use cognition to generate the actual goal text
-            cognition = getattr(self, "cognition", None)
-            if cognition:
-                goal_result = await cognition.generate(prompt, mode="internal_goal")
-
-                goal_text = None
-                if isinstance(goal_result, dict) and "text" in goal_result:
-                    goal_text = goal_result["text"]
-                elif isinstance(goal_result, str):
-                    goal_text = goal_result
-
-                if goal_text:
-                    # Persist to motivation engine (Evolution 6)
-                    motivation = getattr(self, "motivation", None)
-                    if motivation and hasattr(motivation, "add_goal"):
-                        await motivation.add_goal(goal_text, source="sovereign_genesis")
-                        logger.info(
-                            "Peer Mode: New autonomous goal persisted: %s", goal_text[:50]
-                        )
-
-        except (RuntimeError, AttributeError, TypeError) as e:
-            _record_learning_degradation(
-                e,
-                action="returned without persisting peer-generated goal",
-                severity="error",
-            )
-            logger.error("Failed peer goal genesis: %s", e)
-
     async def _safe_self_modification_loop(self):
         """[PEER MODE] Evolution 7: Sovereign self-modification cycle."""
         while getattr(self.status, "running", False):

@@ -65,7 +65,6 @@
   "core/motivation/goal_hierarchy.py:GoalHierarchy.propose_subgoals": 1,
   "core/orchestrator/mixins/autonomy.py:AutonomyMixin._run_autonomous_brain_reflection": 1,
   "core/orchestrator/mixins/learning_evolution.py:LearningEvolutionMixin._learn_from_exchange": 1,
-  "core/orchestrator/mixins/learning_evolution.py:LearningEvolutionMixin._peer_generate_and_persist_goal": 1,
   "core/orchestrator/mixins/message_handling.py:MessageHandlingMixin._process_user_input_core": 1,
   "core/orchestrator/mixins/message_handling.py:MessageHandlingMixin._process_user_input_core_response": 2,
   "core/orchestrator/mixins/response_processing.py:ResponseProcessingMixin._attempt_fast_path": 1,
