@@ -67,6 +67,15 @@ def integer_choices(values: Iterable[int]) -> IntegerChoices:
     raise ValueError("floor inputs need named, nonempty integer domains")
 
 
+def _intersection_work(left: IntegerChoices, right: IntegerChoices) -> int:
+    def size(values: IntegerChoices) -> int:
+        if isinstance(values, IntegerProgressions):
+            return len(values.pieces)
+        return len(values) if isinstance(values, frozenset) else 1
+
+    return size(left) + size(right)
+
+
 def _intersect_axis(left: IntegerChoices, right: IntegerChoices) -> IntegerChoices:
     if not left or not right:
         return range(0)
@@ -190,6 +199,25 @@ class IntegerPossibilities:
             for product, coefficient in self._terms.items()
             if (intersection := _intersect(product, axes)) is not None
         )
+
+    def intersection_count(self, other: IntegerPossibilities, *, max_work: int) -> tuple[int | None, int]:
+        """Count common retained worlds using signed products under a shared budget."""
+        if self.unknowns.keys() != other.unknowns.keys():
+            raise ValueError("possibility intersection requires the same axes")
+        used = count = 0
+        if self.term_count * other.term_count > max_work:
+            return None, used
+        for right, right_weight in other._terms.items():
+            axes = dict(right)
+            for left, left_weight in self._terms.items():
+                cost = 1 + sum(_intersection_work(values, axes[name]) for name, values in left)
+                if used + cost > max_work:
+                    return None, used
+                used += cost
+                intersection = _intersect(left, axes)
+                if intersection is not None:
+                    count += left_weight * right_weight * math.prod(choices_size(values) for _, values in intersection)
+        return count, used
 
     def conditioned(self, bindings: Mapping[str, int]) -> IntegerPossibilities:
         """Read a new exact possibility space conditioned on observed values."""

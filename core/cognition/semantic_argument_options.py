@@ -28,7 +28,7 @@ from core.cognition.floor_classes import (
     prove_floor_constant,
 )
 from core.cognition.integer_possibilities import (
-    IntegerPossibilities, IntegerProgressions, RetainedWorldsKey, _intersect_axis, choices_size,
+    IntegerPossibilities, RetainedWorldsKey, _intersect_axis, _intersection_work, choices_size,
 )
 from core.cognition.procedure import (
     Precondition,
@@ -480,6 +480,7 @@ class _EffectEvaluation:
         self.remaining = ENOUGH_STEPS
         self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...] | RetainedWorldsKey], FloorPartition] = {}
         self.constants: dict[OpenFloorProgram, list[tuple[tuple[IntegerChoices, ...], int]]] = {}
+        self.correlated_constants: dict[OpenFloorProgram, list[tuple[IntegerPossibilities, int]]] = {}
 
     def _specialize(self, program: OpenFloorProgram, current: tuple[IntegerChoices, ...]) -> FloorPartition | None:
         """Reuse a constant proof only by exact inclusion on every axis."""
@@ -488,12 +489,7 @@ class _EffectEvaluation:
             if not current:
                 return FloorPartition((FloorClass((), answer, "computed"),), 0)
             for narrower, wider in zip(current, domain, strict=True):
-                work = 1
-                for axis in (narrower, wider):
-                    if isinstance(axis, frozenset):
-                        work += len(axis)
-                    elif isinstance(axis, IntegerProgressions):
-                        work += len(axis.pieces)
+                work = _intersection_work(narrower, wider)
                 if self.remaining < work:
                     return None
                 self.remaining -= work
@@ -502,6 +498,28 @@ class _EffectEvaluation:
             else:
                 narrowed = tuple(zip(program.scope, current, strict=True))
                 return FloorPartition((FloorClass(narrowed, answer, "computed"),), started - self.remaining)
+        return None
+
+    def _specialize_retained(self, program: OpenFloorProgram, current: IntegerPossibilities) -> FloorPartition | None:
+        priors = self.correlated_constants.get(program, ())
+        if not priors or self.remaining <= current.term_count:
+            return None
+        started = self.remaining
+        self.remaining -= current.term_count
+        worlds = current.count()
+        if not worlds:
+            return None
+        for domain, answer in priors:
+            if self.remaining <= 0:
+                break
+            self.remaining -= 1
+            if current.unknowns.keys() != domain.unknowns.keys():
+                continue
+            included, work = current.intersection_count(domain, max_work=self.remaining)
+            self.remaining -= work
+            if included == worlds:
+                cell = FloorClass(tuple(current.unknowns.items()), answer, "computed", retained_size=worlds)
+                return FloorPartition((cell,), started - self.remaining)
         return None
 
     def evaluate(
@@ -528,8 +546,11 @@ class _EffectEvaluation:
             cached = None
         if cached is not None:
             return cached
-        if key is not None and not isinstance(inputs, IntegerPossibilities):
-            narrowed = self._specialize(program, choices)
+        if key is not None:
+            if isinstance(inputs, IntegerPossibilities):
+                narrowed = self._specialize_retained(program, inputs)
+            else:
+                narrowed = self._specialize(program, choices)
             if narrowed is not None:
                 self.proofs[key] = narrowed
                 return narrowed
@@ -542,8 +563,11 @@ class _EffectEvaluation:
         if prediction.complete and key is not None:
             self.proofs[key] = prediction
             counts = prediction.counts
-            if not isinstance(inputs, IntegerPossibilities) and len(counts) == 1:
-                self.constants.setdefault(program, []).append((choices, counts[0][0]))
+            if len(counts) == 1:
+                if isinstance(inputs, IntegerPossibilities):
+                    self.correlated_constants.setdefault(program, []).append((inputs.conditioned({}), counts[0][0]))
+                else:
+                    self.constants.setdefault(program, []).append((choices, counts[0][0]))
         return prediction
 
 

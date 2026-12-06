@@ -684,3 +684,41 @@ def test_an_input_outside_a_product_domain_does_not_refute_the_option():
 
     assert evidence(invalid).unique_option(options) is None
     assert evidence({"setting": 1, "enabled": False}).unique_option(options) == "expected"
+
+
+def test_a_correlated_proof_specializes_only_to_the_retained_subset(monkeypatch):
+    from core.cognition import semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import IF, N, SAME, V
+
+    program = OpenFloorProgram.from_expression(
+        IF(V("mode"), SAME(V("choice"), N(5)), SAME(V("choice"), N(3))), ("choice", "mode"),
+    )
+    extent = 10**30
+    prior = IntegerPossibilities({"choice": (3, 5), "mode": (0, 1), "context": range(extent)})
+    prior.exclude_products((
+        ({"choice": {5}, "mode": {0}}, "first relationship"),
+        ({"choice": {3}, "mode": {1}}, "second relationship"),
+    ))
+    subset = IntegerPossibilities({"context": range(1, extent, 2), "mode": (0,), "choice": (3,)})
+    rival = IntegerPossibilities({"choice": (5,), "mode": (0,), "context": range(1, extent, 2)})
+    assert subset.count() == rival.count()
+    assert prior.intersection_count(subset, max_work=300)[0] == subset.count()
+    assert prior.intersection_count(rival, max_work=300)[0] == 0
+    assert prior.intersection_count(subset, max_work=1) == (None, 0)
+
+    evaluate = options.classify_floor_program
+    calls = []
+
+    def measured(*args, **kwargs):
+        calls.append(args)
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(options, "classify_floor_program", measured)
+    evaluation = options._EffectEvaluation()
+    assert evaluation.evaluate(program, prior).counts == ((1, 2 * extent),)
+    assert evaluation.evaluate(program, subset).counts == ((1, extent // 2),)
+    assert len(calls) == 1
+    assert evaluation.evaluate(program, rival).counts == ((0, extent // 2),)
+    assert len(calls) == 2
