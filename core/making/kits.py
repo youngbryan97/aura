@@ -17,14 +17,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, create_model, model_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
 from core.runtime.page_gateway import PageScript, page_script
 
 __all__ = ["CATCHING", "FLYING", "WORLD", "WorldGame", "ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
            "AboveCourse", "Sums",
-           "BoardCourse", "Kit", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
-           "what_it_begins_as"]
+           "BoardCourse", "ENGINE", "ENGINE_APP", "EngineApp", "Kit", "ON_ONE_ENGINE", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
+           "engine_taken", "what_it_begins_as"]
 
 logger = logging.getLogger("Making.Kits")
 
@@ -39,6 +39,10 @@ WORLD = "world"
 #: The name of the kit an app is built on, and how such an app is used (Design.used).
 RECORDS, KEEPING = "records", "keeping things and what is so of each"
 RECKON, WORKING = "reckon", "working something out from what is put in"
+#: The one engine an app is built on whatever it is for (core/making/pieces/engine.js), and how an app on it is used: any way
+#: the two kits above are not. Nothing reads a request into it yet, so nothing chooses it; an app is built on it where it is
+#: made of it.
+ENGINE, ON_ONE_ENGINE = "engine", "something else"
 
 
 class SideGround(BaseModel):
@@ -610,6 +614,188 @@ def _reckon_said(data: dict[str, Any]) -> str:
     return "working out " + ", ".join(f["name"].lower() for f in data["found"]) + " from " + ", ".join(g["name"].lower() for g in data["given"])
 
 
+# ── one engine for apps ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+class EngineValue(BaseModel):
+    name: str = Field(max_length=60, description="what is put in or held, as a person says it: Retry, How much attention you owe the room")
+    kind: Literal["number", "money", "percent", "whole number", "words", "long words", "choice", "yes or no", "date"] = Field(description="what it holds")
+    start: float | str | bool | None = Field(None, description="what it begins at; nothing for its kind's own")
+    least: float | None = Field(None, description="the least it may be, where there is one")
+    most: float | None = Field(None, description="the most it may be, where there is one")
+    step: float | None = Field(None, description="how much it goes up by, where that matters")
+    choices: list[str] = Field(default_factory=list, max_length=12, description="for a choice, what can be chosen")
+    unit: str = Field("", max_length=12, description="what it is counted in")
+    shown: Literal["", "input", "slider", "toggle", "choice", "kept"] = Field("", description='how it is put in; "kept" where it is only held')
+    shown_if: str = Field("", max_length=200, description="a rule: it is shown only where this holds")
+    says: str = Field("", max_length=200, description="words under it, with {rule} in them")
+
+
+class EngineWorked(BaseModel):
+    name: str = Field(max_length=60, description="what is worked out, as a person says it: Balance, Settle up")
+    of: str = Field("", description="the many name of the kind it is worked out of each of; empty for one of the whole")
+    sum: str = Field(max_length=400, description="the rule it is worked out by")
+    kind: str = Field("", description="how it is shown: number, money, percent, words, or yes or no")
+    unit: str = Field("", max_length=12, description="what it is counted in")
+    tone: Literal["", "good", "bad", "warm"] = Field("", description="how it is marked where it is shown on each")
+    shown: bool = Field(True, description="whether it is shown, or only used by other rules")
+
+
+class EngineAdd(BaseModel):
+    kind: str = Field(description="the many name of the kind one is added to")
+    values: dict[str, str] = Field(default_factory=dict, description="each field of it by its name, and the rule it is set by")
+
+
+class EngineWhen(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    done: str = Field("", max_length=40, description="the words on the button that does it")
+    changed: str = Field("", description="the name of the value whose change does it")
+    every: bool = Field(False, description="whether it is done each moment, with dt the seconds since the last")
+    if_: str = Field("", alias="if", max_length=300, description="a rule: it is done only where this holds")
+    set: dict[str, str] = Field(default_factory=dict, description="what it sets: each name, and the rule worked out from before")
+    in_: str = Field("", alias="in", description="the many name of the kind whose things it sets, those where 'where' holds")
+    where: str = Field("", max_length=300, description="a rule each thing of 'in' is set where it holds of")
+    add: EngineAdd | None = None
+    says: str = Field("", max_length=200, description="what it says once done, with {rule} in it")
+
+
+class EngineWords(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    if_: str = Field("", alias="if", max_length=300, description="a rule: the words are shown only where this holds")
+    says: str = Field(max_length=400, description="the words, with {rule} in them")
+    under: str = Field("", max_length=60, description="the heading they are shown under")
+
+
+class EngineApp(BaseModel):
+    """What an app on the engine is made of (core/making/pieces/engine.js): what is put in or held, the things kept, what
+    is worked out, what doing something changes, and the words the rules choose."""
+
+    values: list[EngineValue] = Field(default_factory=list, max_length=12)
+    kinds: list[RecordKind] = Field(default_factory=list, max_length=3)
+    figures: list[RecordFigure] = Field(default_factory=list, max_length=4)
+    worked: list[EngineWorked] = Field(default_factory=list, max_length=12)
+    when: list[EngineWhen] = Field(default_factory=list, max_length=12)
+    words: list[EngineWords] = Field(default_factory=list, max_length=12)
+
+    @model_validator(mode="after")
+    def _has_something(self) -> EngineApp:
+        if not self.values and not self.kinds:
+            raise ValueError("an app on the engine keeps something or takes something in")
+        return self
+
+
+#: What a rule may call, as the rules piece (core/making/pieces/engine.js) has them, and the words it is written with.
+_RULE_CALLS = {"if", "round", "abs", "sqrt", "floor", "ceil", "fixed", "money", "min", "max", "sum", "avg", "count", "any", "all", "each", "names",
+               "first", "last", "sort", "at", "has", "shares", "common", "without", "unique", "join", "lower", "upper", "contains", "text",
+               "number", "today", "now", "days", "add_days", "weekday", "within", "clock", "settle"}
+_RULE_WORDS = {"where", "and", "or", "not", "true", "false", "it", "dt", "from", "to", "amount"}
+
+
+def _named_in(rule: str) -> set[str]:
+    """The names a rule reads: what is outside its quoted words and is no number, field after a dot, or call."""
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", " ", rule)
+    return {m.group(1).lower() for m in re.finditer(r"(?<![.\w])([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()", bare)}
+
+
+def _calls_in(rule: str) -> set[str]:
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", " ", rule)
+    return {m.group(1).lower() for m in re.finditer(r"(?<![.\w])([A-Za-z_][A-Za-z0-9_]*)\s*\(", bare)}
+
+
+def engine_taken(app: EngineApp) -> dict[str, Any]:
+    """What an app on the engine is made of, as the engine takes it. A rule that reads a name the app has nowhere, or calls
+    what the rules piece cannot do, is left out with what it was for, for it could only ever say it cannot be worked out."""
+    data = app.model_dump(by_alias=True)
+    if data["kinds"]:
+        data.update(records_taken(Records(kinds=app.kinds, figures=app.figures)))
+    names = ({_key(v["name"]) for v in data["values"]} | {_key(k["many"]) for k in data["kinds"]} | {_key(w["name"]) for w in data["worked"]}
+             | {_key(f["name"]) for k in data["kinds"] for f in k["fields"]} | _RULE_WORDS)
+
+    def reads(*rules: str) -> bool:
+        return all(_named_in(rule) <= names and _calls_in(rule) <= _RULE_CALLS for rule in rules if rule)
+
+    data["worked"] = [w for w in data["worked"] if reads(w["sum"])]
+    names |= {_key(w["name"]) for w in data["worked"]}
+    data["when"] = [w for w in data["when"] if reads(w["if"], w["where"], *w["set"].values(), *(w["add"] or {}).get("values", {}).values())
+                    and all(_key(n) in names for n in w["set"]) and (not w["changed"] or _key(w["changed"]) in names)]
+    data["words"] = [w for w in data["words"] if reads(w["if"], *re.findall(r"\{([^{}]*)\}", w["says"]))]
+    for v in data["values"]:
+        if v["shown_if"] and not reads(v["shown_if"]):
+            v["shown_if"] = ""
+    return data
+
+
+def engine_controls(data: dict[str, Any]) -> list[dict[str, str]]:
+    """Its controls, by their labels: each value put in, each kind's Add, and each button a rule is done by."""
+    put = [{"input": v["name"], "does": f"puts in {v['name'].lower()}"} for v in data.get("values") or [] if v.get("shown") != "kept"]
+    added = [{"input": f"Add {k['name'].lower()}", "does": f"opens the form to add a {k['name'].lower()}"} for k in data.get("kinds") or []]
+    done = list(dict.fromkeys(w["done"] for w in data.get("when") or [] if w.get("done")))
+    return put + added + [{"input": label, "does": "does what its rules say"} for label in done]
+
+
+def engine_program(data: dict[str, Any]) -> dict[str, str]:
+    """The program of an app on the engine, written whole from what it is made of; it ticks where any rule is done each moment."""
+    program = {
+        "initial": "initial() { return engine.begin(this.made()); }",
+        "made": "made() {\n    return " + json.dumps(data, indent=2, ensure_ascii=False).replace("\n", "\n    ") + ";\n  }",
+        "update": "update(s, e) { engine.step(s, e, this); }",
+        "view": "view(s, ui) { return engine.view(s, ui, this); }",
+        "derived": "derived(s) { return engine.derived(s, this); }",
+    }
+    if any(w.get("every") for w in data.get("when") or []):
+        program["ticks"] = "ticks: 10"
+    return program
+
+
+def _engine_said(data: dict[str, Any]) -> str:
+    parts = []
+    if data.get("kinds"):
+        parts.append(_records_said(data))
+    if values := [v["name"].lower() for v in data.get("values") or []]:
+        parts.append("holding " + ", ".join(values))
+    if worked := [w["name"].lower() for w in data.get("worked") or [] if w.get("shown", True)]:
+        parts.append("working out " + ", ".join(worked))
+    if done := [w["done"] for w in data.get("when") or [] if w.get("done")]:
+        parts.append("done by " + ", ".join(dict.fromkeys(done)))
+    return "; ".join(parts)
+
+
+def _value_in_use(value: dict[str, Any]) -> Any:
+    """What a value holds once somebody has put something in: another of its choices, the other side of a yes or no, or a number
+    other than its start and within what is allowed."""
+    kind, start = value["kind"], value.get("start")
+    if kind == "yes or no":
+        return not bool(start)
+    if kind == "choice":
+        choices = value.get("choices") or [""]
+        return choices[1] if len(choices) > 1 else choices[0]
+    if kind in _COUNTED:
+        least, most, begun = value.get("least"), value.get("most"), _begun_at(value)
+        for x in (begun * 2, begun + 1, (least or 0) + 1, least, most):
+            if x is not None and x != begun and (least is None or x >= least) and (most is None or x <= most):
+                return int(x) if kind == "whole number" else x
+        return begun
+    if kind == "date":
+        return datetime.date.today().isoformat()
+    return start if isinstance(start, str) and start else f"{value['name']} one"
+
+
+#: The kinds of value that are counted.
+_COUNTED = ("number", "money", "percent", "whole number")
+
+
+def _begun_at(value: dict[str, Any]) -> Any:
+    """What a value begins at, as the engine begins it (engine.start): its start, or its kind's own."""
+    start, kind = value.get("start"), value["kind"]
+    if kind in _COUNTED:
+        return start if isinstance(start, (int, float)) and not isinstance(start, bool) else 0
+    if start is not None:
+        return start
+    return False if kind == "yes or no" else ((value.get("choices") or [""])[0] if kind == "choice" else "")
+
+
 # ── the kits ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -695,11 +881,20 @@ KITS: dict[str, Kit] = {kit.played: kit for kit in (
 )}
 
 
+#: The app built on one engine. It is no kit of KITS: no reader yet reads a request into it, so it is no choice among them.
+ENGINE_APP = Kit(ENGINE, ON_ONE_ENGINE, "an app built on one engine: what is put in or held, the things kept, what is worked out from "
+                 "them, what doing something changes, and the words its rules choose", EngineApp, engine_taken, engine_controls,
+                 _engine_said, of="app", program=engine_program)
+
+
 def examples_of(kit: Kit, data: dict[str, Any]) -> dict[str, Any]:
     """One of each thing an app on a kit keeps, as its design's state has an example of everything it can hold: what the checks
     of an app try it with. Nothing for a game, whose kit makes its own."""
     if kit.name == RECKON:
         return {"values": {_key(g["name"]): _some_way_in(g) for g in data.get("given") or []}}
+    if kit.name == ENGINE:
+        held = {_key(v["name"]): (_value_in_use(v) if v.get("shown") != "kept" else _begun_at(v)) for v in data.get("values") or []}
+        return {**examples_of(kit_named(RECORDS), data), "values": held}
     if kit.name != RECORDS:
         return {}
     key = _key
@@ -730,7 +925,7 @@ def _some_way_in(given: dict[str, Any]) -> Any:
 
 def kit_named(name: str) -> Kit | None:
     """The kit of that name among the pieces, or None."""
-    return next((kit for kit in (*KITS.values(), *_FIRST) if kit.name == name), None)
+    return next((kit for kit in (*KITS.values(), *_FIRST, ENGINE_APP) if kit.name == name), None)
 
 
 def kit_for(design: Any) -> Kit | None:

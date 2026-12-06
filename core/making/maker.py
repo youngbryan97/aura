@@ -456,9 +456,11 @@ class _Maker:
             if name not in {p.name for p in pictures} and len(pictures) < 6:
                 pictures.append(Picture(name=name[:40], kind="thing", shows=f"{name}, {kit.seen}"[:200]))
         self.work.says(f"It is built on the {kit.name} kit: {kit.said(data)}.")
+        # An app whose program ticks is changed by time passing, whatever its design said.
+        moves = design.moves_by_itself or (kit.of == "app" and "ticks" in kit.written(data))
         return design.model_copy(update={"pieces": [kit.name], ("played" if kit.of == "game" else "used"): kit.played, "course": data,
                                          "state": {**state, **examples_of(kit, data)}, "pictures": pictures,
-                                         "controls": [Control(**c) for c in kit.controls(data)]})
+                                         "controls": [Control(**c) for c in kit.controls(data)], "moves_by_itself": moves})
 
     async def _her_ways(self, data: dict[str, Any], design: Design) -> dict[str, Any]:
         """Each way of moving a game asks for that the world engine was not built with (core/making/her_ways.py): one she made

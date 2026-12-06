@@ -59,7 +59,8 @@ const rules = {
     return tree;
   },
   check(src) { try { rules.parse(src); return ""; } catch (e) { return String(e.message || e); } },
-  names(src) { const out = new Set(), walk = (n) => { if (!n || typeof n !== "object") return; if (n.t === "name") out.add(n.n); for (const v of Object.values(n)) if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); }; walk(rules.parse(src)); return [...out]; },
+  names(src) { return [...rules.namesOf(rules.parse(src))]; },
+  namesOf(tree) { const out = new Set(), walk = (n) => { if (!n || typeof n !== "object") return; if (n.t === "name") out.add(n.n); for (const v of Object.values(n)) if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); }; walk(tree); return out; },
   // A name, from the thing in hand outward: its own field (what it points at, where it points), what is worked out of it, then outside.
   lookup(n, scope) {
     for (let at = scope; at; at = at.outer) {
@@ -76,16 +77,56 @@ const rules = {
     throw new Error(`there is nothing called ${n}`);
   },
   field(x, n, scope) {
+    // Nothing has nothing of anything: the field of what first(), last() or at() found none of is nothing too.
+    if (x === "" || x == null) return "";
     if (Array.isArray(x)) return x.map((y) => rules.field(y, n, scope));
     if (x && typeof x === "object") { if (Object.prototype.hasOwnProperty.call(x, n)) { const l = scope.linked ? scope.linked(x, n) : undefined; return l !== undefined ? l : x[n]; } const w = scope.worked ? scope.worked(x, n) : undefined; if (w !== undefined) return w; }
     throw new Error(`${rules.text(x, scope)} has nothing called ${n}`);
   },
-  within: (item, scope) => ({ item, outer: scope, linked: scope.linked, worked: scope.worked, called: scope.called }),
+  within: (item, scope) => ({ item, outer: scope, linked: scope.linked, worked: scope.worked, hasWorked: scope.hasWorked, called: scope.called, index: scope.index }),
   // A thing of a list a rule reads one by one: its fields are names first, and "it" is still the thing the rule is of.
-  among: (item, scope) => ({ ...rules.within(item, scope), inner: true }),
+  among: (item, scope) => ({ item, outer: scope, linked: scope.linked, worked: scope.worked, hasWorked: scope.hasWorked, called: scope.called, index: scope.index, inner: true }),
+  // The things of a list whose field is one given thing kept, or has it ("payments where paid_by = it", "payments where
+  // has(for, it)"), found from an index of the list by that field. The index is made once for what the rules read of one
+  // state (scope.index), as a database indexes a join, and each thing it finds is tested as the rule says. Only a thing with
+  // an id is looked up so, for nothing else can be the same as it; null where the test is of any other shape, or what it is
+  // given depends on the thing tested, and the list is then read one by one.
+  indexed(n, list, scope) {
+    const R = rules, t = n.test, cache = scope.index;
+    if (!cache || !list.length || !list.every((x) => x && typeof x === "object" && !Array.isArray(x))) return null;
+    const own = (f) => list.every((x) => Object.prototype.hasOwnProperty.call(x, f));
+    let field = "", given = null, many = false;
+    if (t.t === "bin" && t.op === "=") {
+      if (t.a.t === "name" && t.a.n !== "it" && own(t.a.n)) { field = t.a.n; given = t.b; } else if (t.b.t === "name" && t.b.n !== "it" && own(t.b.n)) { field = t.b.n; given = t.a; }
+    } else if (t.t === "call" && t.f === "has" && t.args.length === 2 && t.args[0].t === "name" && t.args[0].n !== "it" && own(t.args[0].n)) { field = t.args[0].n; given = t.args[1]; many = true; }
+    if (!field) return null;
+    let of = cache.get(list); if (!of) cache.set(list, (of = new Map()));
+    if (!of.has(given)) {
+      // What it is given is the same for every thing tested where it reads nothing of them: no field, and nothing worked out of them.
+      const names = [...R.namesOf(given)].filter((m) => m !== "it" && m !== "dt");
+      of.set(given, (!scope.worked || scope.hasWorked) && names.every((m) => list.every((x) => !Object.prototype.hasOwnProperty.call(x, m) && !(scope.hasWorked && scope.hasWorked(x, m)))));
+    }
+    if (!of.get(given)) return null;
+    const g = R.run(given, R.among(list[0], scope));
+    if (!g || typeof g !== "object" || Array.isArray(g) || !("id" in g)) return null;
+    const by = `${many ? "has" : "is"}:${field}`;
+    if (!of.has(by)) {
+      const ids = new Map(), loose = [];
+      list.forEach((x, i) => {
+        const seen = new Set();
+        for (const v of many ? R.list(R.lookup(field, R.among(x, scope))) : [R.lookup(field, R.among(x, scope))]) {
+          if (v && typeof v === "object" && !Array.isArray(v) && "id" in v) { const id = String(v.id); if (!seen.has(id)) { seen.add(id); if (!ids.has(id)) ids.set(id, []); ids.get(id).push(i); } }
+          else if (v && typeof v === "object") { if (!seen.has(loose)) { seen.add(loose); loose.push(i); } }
+        }
+      });
+      of.set(by, { ids, loose });
+    }
+    const { ids, loose } = of.get(by), at = [...new Set([...(ids.get(String(g.id)) || []), ...loose])].sort((a, b) => a - b);
+    return at.map((i) => list[i]).filter((x) => R.truth(R.run(t, R.among(x, scope))));
+  },
   num(v) { if (typeof v === "boolean") return v ? 1 : 0; if (v === "" || v == null) return 0; const n = Number(v); return Number.isFinite(n) ? n : NaN; },
   truth: (v) => (Array.isArray(v) ? v.length > 0 : !!v && v !== "0"),
-  same(a, b) { if (typeof a === "number" || typeof b === "number") return rules.num(a) === rules.num(b); if (typeof a === "string" && typeof b === "string") return a.trim().toLowerCase() === b.trim().toLowerCase(); if (a && b && typeof a === "object" && typeof b === "object") return a === b || JSON.stringify(a) === JSON.stringify(b); return a === b || (a == null && b === "") || (a === "" && b == null); },
+  same(a, b) { if (typeof a === "number" || typeof b === "number") return rules.num(a) === rules.num(b); if (typeof a === "string" && typeof b === "string") return a.trim().toLowerCase() === b.trim().toLowerCase(); if (a && b && typeof a === "object" && typeof b === "object") { if (a === b) return true; if ("id" in a && "id" in b && String(a.id) !== String(b.id)) return false; return JSON.stringify(a) === JSON.stringify(b); } return a === b || (a == null && b === "") || (a === "" && b == null); },
   text(v, scope) {
     if (v == null) return "";
     if (Array.isArray(v)) return v.map((x) => rules.text(x, scope)).filter((x) => x !== "").join(", ");
@@ -104,7 +145,7 @@ const rules = {
       case "name": return R.lookup(n.n, scope);
       case "get": return R.field(go(n.a), n.n, scope);
       case "idx": { const a = go(n.a), at = go(n.at); return Array.isArray(a) ? a[Math.floor(R.num(at))] : a && typeof a === "object" ? a[R.key(at)] : undefined; }
-      case "where": { const a = R.list(go(n.a)); return a.filter((x) => R.truth(R.run(n.test, R.among(x, scope)))); }
+      case "where": { const a = R.list(go(n.a)); return R.indexed(n, a, scope) || a.filter((x) => R.truth(R.run(n.test, R.among(x, scope)))); }
       case "not": return !R.truth(go(n.a));
       case "neg": return -R.num(go(n.a));
       case "bin": {
@@ -227,24 +268,42 @@ const engine = {
   start: (v) => (v.start !== undefined && v.start !== null ? v.start : v.kind === "yes or no" ? false : ["number", "money", "percent", "whole number"].includes(v.kind) ? 0 : v.kind === "choice" ? ((v.choices || [])[0] ?? "") : ""),
   // The kind each thing kept is of, and the field of it a key names.
   kindOf(s, c, item) { for (const k of c.kinds || []) if ((s[engine.key(k.many)] || []).includes(item)) return k; return null; },
+  // What the rules read of one state. Each thing's kind and each id are found once, and what a field points at and what is
+  // worked out of a thing are worked out once: the state does not change while it is read.
   scope(s, c, more) {
-    const names = { ...(s.values || {}) };
-    for (const k of c.kinds || []) names[engine.key(k.many)] = s[engine.key(k.many)] || [];
-    const kindOf = (item) => engine.kindOf(s, c, item), busy = new Set();
+    const names = { ...(s.values || {}) }, kindOfThing = new Map(), byId = new Map();
+    for (const k of c.kinds || []) {
+      const list = s[engine.key(k.many)] || [], ids = new Map();
+      names[engine.key(k.many)] = list;
+      for (const item of list) { if (!kindOfThing.has(item)) kindOfThing.set(item, k); if (!ids.has(String(item.id))) ids.set(String(item.id), item); }
+      byId.set(engine.key(k.many), ids);
+    }
+    const kindOf = (item) => kindOfThing.get(item) || null, busy = new Set(), had = new Map();
+    const workedOf = new Map((c.kinds || []).map((k) => [k, new Set((c.worked || []).filter((w) => w.of && (w.of === k.many || w.of === k.name)).map((w) => engine.key(w.name)))]));
+    const remembered = (item, key, work) => {
+      let of = had.get(item); if (!of) had.set(item, (of = new Map()));
+      if (!of.has(key)) { const v = work(); if (v === undefined) return v; of.set(key, v); }
+      return of.get(key);
+    };
     const scope = {
-      names, ...more,
+      names, ...more, index: new Map(),
+      hasWorked: (item, key) => { const k = kindOf(item); return !!k && workedOf.get(k).has(key); },
       called: (item) => { const k = kindOf(item); return k ? item[engine.key(records.title(k).name)] : item.name ?? item.from ?? ""; },
       linked: (item, key) => {
         const k = kindOf(item); if (!k) return undefined;
-        const f = (k.fields || []).find((x) => engine.key(x.name) === key), p = f && records.points(c, f); if (!p) return undefined;
-        const list = s[engine.key(p.k.many)] || [], ids = [].concat(item[key] ?? []).map(String);
-        return p.many ? list.filter((r) => ids.includes(String(r.id))) : list.find((r) => ids.includes(String(r.id))) || "";
+        return remembered(item, `>${key}`, () => {
+          const f = (k.fields || []).find((x) => engine.key(x.name) === key), p = f && records.points(c, f); if (!p) return undefined;
+          const ids = byId.get(engine.key(p.k.many)) || new Map(), found = [].concat(item[key] ?? []).map((id) => ids.get(String(id))).filter(Boolean);
+          return p.many ? found : found[0] || "";
+        });
       },
       worked: (item, key) => {
         const k = kindOf(item); if (!k) return undefined;
         const w = (c.worked || []).find((x) => engine.key(x.name) === key && x.of && (x.of === k.many || x.of === k.name)); if (!w) return undefined;
-        const mark = `${k.many}:${item.id}:${key}`; if (busy.has(mark)) throw new Error(`${w.name} is worked out from itself`);
-        busy.add(mark); try { return rules.value(w.sum, rules.within(item, scope)); } finally { busy.delete(mark); }
+        return remembered(item, `=${key}`, () => {
+          const mark = `${k.many}:${item.id}:${key}`; if (busy.has(mark)) throw new Error(`${w.name} is worked out from itself`);
+          busy.add(mark); try { return rules.value(w.sum, rules.within(item, scope)); } finally { busy.delete(mark); }
+        });
       },
     };
     // What is worked out of the whole, each in turn, so that one may use those before it.
@@ -319,8 +378,8 @@ const engine = {
     return ui.input(v.name, n, x);
   },
   // What the engine shows beside what is kept: what is worked out of the whole, the words the rules choose, what is put in, and what can be done.
-  parts(s, ui, c) {
-    const scope = engine.scope(s, c), out = [];
+  parts(s, ui, c, scope = engine.scope(s, c)) {
+    const out = [];
     const stats = (c.worked || []).filter((w) => !w.of && w.shown !== false).map((w) => ui.stat(w.name, engine.shown(w, scope.names[engine.key(w.name)], scope)));
     if (stats.length) out.push(ui.grid(...stats));
     const lines = new Map();
@@ -336,12 +395,13 @@ const engine = {
   view(s, ui, program) {
     const c = engine.made(program), scope = engine.scope(s, c);
     const noted = (st, many, r) => (c.worked || []).filter((w) => w.of && (w.of === many || records.kind(c, w.of).many === many) && w.shown !== false).map((w) => {
-      let v; try { v = rules.value(w.sum, rules.within(r, scope)); } catch (e) { return null; }
+      let v; try { v = st === s ? scope.worked(r, engine.key(w.name)) : rules.value(w.sum, rules.within(r, engine.scope(st, c))); } catch (e) { return null; }
+      if (v === undefined) return null;
       if (w.kind === "yes or no") return v ? [w.name, w.tone || "warm"] : null;
       const said = engine.shown(w, v, scope); return said ? [`${w.name}: ${said}`, w.tone || ""] : null;
     }).filter(Boolean).concat(program.noted ? program.noted(st, many, r) || [] : []);
-    if ((c.kinds || []).length) return records.view(s, ui, { ...program, kept: () => c, noted, more: (st, u) => [...engine.parts(st, u, c), ...(program.more ? [].concat(program.more(st, u) || []) : [])] });
-    return ui.column(...engine.parts(s, ui, c), ui.toast(s.said, "good"));
+    if ((c.kinds || []).length) return records.view(s, ui, { ...program, kept: () => c, noted, more: (st, u) => [...engine.parts(st, u, c, st === s ? scope : undefined), ...(program.more ? [].concat(program.more(st, u) || []) : [])] });
+    return ui.column(...engine.parts(s, ui, c, scope), ui.toast(s.said, "good"));
   },
 };
 //? (() => { const c = { values: [{ name: "Retry", kind: "yes or no", start: true, shown_if: "off_at = ''" }, { name: "Off at", kind: "words", shown: "kept" }], when: [{ changed: "Retry", if: "not retry and off_at = ''", set: { off_at: "'09:14'" } }], words: [{ if: "off_at <> ''", says: "You turned this off at {off_at}." }] }, P = { made: () => c }, s = engine.begin(c); engine.step(s, { type: "input", name: "value:retry", value: false }, P); engine.step(s, { type: "input", name: "value:retry", value: true }, P); return s.values.off_at === "09:14" && s.values.retry === true; })()
@@ -349,3 +409,4 @@ const engine = {
 //? (() => { const c = { values: [{ name: "Step", kind: "whole number", shown: "kept" }], kinds: [{ name: "Stage", many: "Stages", fields: [{ name: "Name", kind: "words" }] }], when: [{ done: "Next", set: { step: "(step + 1) % count(stages)" } }], words: [{ says: "Now: {at(stages, step).name}" }] }, P = { made: () => c }, s = engine.begin(c); s.stages.push({ id: 1, name: "Fetch" }, { id: 2, name: "Decode" }); engine.step(s, { type: "do", name: "when", value: "Next" }, P); engine.step(s, { type: "do", name: "when", value: "Next" }, P); return s.values.step === 0 && engine.value(s, P, "at(stages, step + 1).name") === "Decode"; })()
 //? (() => { const c = { values: [{ name: "Held", kind: "number", shown: "kept" }], when: [{ every: true, set: { held: "held + dt" } }] }, P = { made: () => c }, s = engine.begin(c); for (let i = 0; i < 5; i++) engine.step(s, { type: "tick", dt: 0.1 }, P); return Math.abs(s.values.held - 0.5) < 1e-9; })()
 //? (() => { const c = { kinds: [{ name: "Cell", many: "Cells", fields: [{ name: "Address", kind: "number" }, { name: "Value", kind: "number" }] }], values: [{ name: "Acc", kind: "number", start: 7 }, { name: "At", kind: "number", start: 1 }], when: [{ done: "Store", in: "Cells", where: "address = at", set: { value: "acc" } }] }, P = { made: () => c }, s = engine.begin(c); s.cells.push({ id: 1, address: 0, value: 0 }, { id: 2, address: 1, value: 0 }); engine.step(s, { type: "do", name: "when", value: "Store" }, P); return s.cells[1].value === 7 && s.cells[0].value === 0; })()
+//? (() => { const c = { kinds: [{ name: "Person", many: "People", fields: [{ name: "Name", kind: "words" }] }, { name: "Payment", many: "Payments", fields: [{ name: "Paid by", kind: "one Person" }, { name: "Amount", kind: "money" }, { name: "For", kind: "many People" }] }], worked: [{ name: "Owed", of: "People", sum: "sum(payments where paid_by = it, amount) - sum(payments where has(for, it), amount / count(for))" }] }, s = engine.begin(c); s.people.push({ id: 1, name: "Ann" }, { id: "b", name: "Bo" }); s.payments.push({ id: 1, paid_by: 1, amount: 30, for: [1, "b", 9] }, { id: 2, paid_by: "b", amount: 10, for: ["b"] }, { id: 3, paid_by: 7, amount: 5, for: [] }); const fast = engine.scope(s, c), keep = rules.indexed; rules.indexed = () => null; const plain = engine.scope(s, c), want = s.people.map((p) => plain.worked(p, "owed")); rules.indexed = keep; return want.join() === s.people.map((p) => fast.worked(p, "owed")).join() && want[0] === 15 && want[1] === -15 && fast.index.size > 0 && engine.value(s, { made: () => c }, "first(payments where amount > 99).paid_by") === ""; })()
