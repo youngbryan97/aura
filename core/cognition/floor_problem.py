@@ -18,7 +18,9 @@ from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
 )
-from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions, choices_size, integer_choices
+from core.cognition.integer_possibilities import (
+    IntegerChoices, IntegerPossibilities, IntegerProgressions, _axis_work, choices_size, integer_choices,
+)
 from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
 
 _MAX_BITS = 4096
@@ -103,9 +105,27 @@ class FloorRegimeProblem(_Request):
     successor: list[FloorTerm] = Field(min_length=1, max_length=16)
 
 
+class FloorAffineChange(_Request):
+    scale: int
+    offset: int
+
+
+class FloorSourceExclusion(_Request):
+    where: dict[_Name, _Choices] = Field(max_length=16)
+    because: str = Field(min_length=1, max_length=240)
+
+
+class FloorTransitionProblem(_Request):
+    kind: Literal["transition"]
+    state_space: dict[_Name, _Choices] = Field(min_length=1, max_length=16)
+    changes: dict[_Name, FloorAffineChange] = Field(max_length=16)
+    refutations: list[FloorSourceExclusion] = Field(default_factory=list, max_length=128)
+    observations: dict[_Name, int] = Field(default_factory=dict, max_length=16)
+
+
 class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
-    problem: Annotated[FloorGameProblem | FloorRegimeProblem, Field(discriminator="kind")]
+    problem: Annotated[FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem, Field(discriminator="kind")]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
     space: int = Field(default=1024, ge=1, le=8192)
 
@@ -256,6 +276,76 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         "reduction_rows": solved.reduction_rows,
         "largest_separator": solved.largest_separator,
         "peak_table_entries": solved.peak_table_entries,
+    }
+
+
+def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> dict[str, Any]:
+    known = problem.state_space.keys()
+    if (problem.changes.keys() | problem.observations.keys()) - known:
+        raise ValueError("transition fields and observations must belong to the state space")
+    changes = {name: (change.scale, change.offset) for name, change in problem.changes.items()}
+    if any(value.bit_length() > _MAX_BITS
+           for value in (*problem.observations.values(), *(value for pair in changes.values() for value in pair))):
+        raise ValueError("transition values exceed the Floor integer budget")
+    worlds = IntegerPossibilities({name: _choices(axis) for name, axis in problem.state_space.items()},
+                                  max_terms=request.space)
+    work = worlds.representation_work
+
+    def unresolved(reason: str) -> dict[str, Any]:
+        return {"status": "unresolved", "reason": reason, "work": min(work, request.fuel)}
+
+    if work > request.fuel:
+        return unresolved("state admission exceeded the computation budget")
+    for exclusion in problem.refutations:
+        if exclusion.where.keys() - known:
+            raise ValueError("a source refutation refers to an undeclared field")
+        axes = {name: _choices(values) for name, values in exclusion.where.items()}
+        cost = worlds.representation_work + (1 + worlds.term_count) * sum(_axis_work(axis) for axis in axes.values())
+        if work + cost > request.fuel:
+            return unresolved("source refutations exceeded the computation budget")
+        work += cost
+        worlds.exclude_products(((axes, exclusion.because),))
+        if worlds.deferred:
+            return unresolved("a source refutation exceeded the representation budget")
+    before = worlds.count()
+    image = worlds.transition_affine(changes, max_work=request.fuel - work)
+    work += image.work
+    if image.worlds is None:
+        return unresolved(image.reason)
+    advanced = image.worlds
+    cost = advanced.representation_work
+    if work + 2 * cost > request.fuel:
+        return unresolved("transition observations exceeded the computation budget")
+    work += 2 * cost
+    after = advanced.count()
+    observed = problem.observations
+    if observed and (any(value not in advanced.unknowns[name] for name, value in observed.items())
+                     or not advanced.count(**observed)):
+        return {
+            "status": "refuted", "reason": "the supplied observation has no predecessor in the specified state",
+            "source_count": _population(before), "transition_count": _population(after), "retained_count": "0",
+            "observations": dict(observed), "work": work,
+        }
+    retained = advanced.conditioned(observed) if observed else advanced
+    domain, products = retained.retained_worlds_key()
+    cost = retained.representation_work
+    if work + cost > request.fuel:
+        return unresolved("the resulting state exceeded the receipt budget")
+    work += cost
+    terms = [
+        {"weight": weight, "axes": {name: _domain(axis) for name, axis in product if axis != retained.unknowns[name]}}
+        for product, weight in products
+    ]
+    support = {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
+    size = 0
+    for chunk in json.JSONEncoder(separators=(",", ":")).iterencode(support):
+        size += len(chunk)
+        if size > 96_000:
+            return unresolved("the resulting state exceeded the receipt budget")
+    terms.sort(key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")))
+    return {
+        "status": "proved", "source_count": _population(before), "transition_count": _population(after),
+        "retained_count": _population(retained.count()), "support": support, "work": work,
     }
 
 
@@ -523,5 +613,10 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
     """Execute the typed problem and bind its result to the supplied input."""
     compiler = _Compiler()
     problem = request.problem
-    answer = _minimax(request, problem, compiler) if isinstance(problem, FloorGameProblem) else _regime(request, problem, compiler, memory)
+    if isinstance(problem, FloorGameProblem):
+        answer = _minimax(request, problem, compiler)
+    elif isinstance(problem, FloorTransitionProblem):
+        answer = _advance(request, problem)
+    else:
+        answer = _regime(request, problem, compiler, memory)
     return seal_floor_result(request, answer)

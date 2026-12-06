@@ -509,15 +509,31 @@ class _EffectEvaluation:
         worlds = current.count()
         if not worlds:
             return None
+        projection = None
+        scope = frozenset(program.scope)
         for domain, answer in priors:
             if self.remaining <= 0:
                 break
             self.remaining -= 1
+            target, source, population = current, domain, worlds
             if current.unknowns.keys() != domain.unknowns.keys():
-                continue
-            included, work = current.intersection_count(domain, max_work=self.remaining)
+                if projection is None:
+                    projection = current.project(scope, max_work=self.remaining)
+                    self.remaining -= projection.work
+                if projection.worlds is None:
+                    continue
+                old = domain.project(scope, max_work=self.remaining)
+                self.remaining -= old.work
+                if old.worlds is None:
+                    continue
+                target, source = projection.worlds, old.worlds
+                if self.remaining < target.term_count:
+                    continue
+                self.remaining -= target.term_count
+                population = target.count()
+            included, work = target.intersection_count(source, max_work=self.remaining)
             self.remaining -= work
-            if included == worlds:
+            if population and included == population:
                 cell = FloorClass(tuple(current.unknowns.items()), answer, "computed", retained_size=worlds)
                 return FloorPartition((cell,), started - self.remaining)
         return None

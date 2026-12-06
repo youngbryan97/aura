@@ -722,3 +722,32 @@ def test_a_correlated_proof_specializes_only_to_the_retained_subset(monkeypatch)
     assert len(calls) == 1
     assert evaluation.evaluate(program, rival).counts == ((0, extent // 2),)
     assert len(calls) == 2
+
+
+def test_effect_proof_crosses_different_context_axes_by_exact_projection(monkeypatch):
+    from core.cognition import semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import V
+
+    extent = 10**30
+    prior = IntegerPossibilities({"choice": (3, 5), "prior_context": range(extent)})
+    prior.exclude_products((({"choice": {5}}, "previous measurements"),))
+    current = IntegerPossibilities({"choice": (3,), "current_context": range(2 * extent)})
+    rival = IntegerPossibilities({"choice": (5,), "current_context": range(2 * extent)})
+
+    classify = options.classify_floor_program
+    calls = []
+
+    def measured(*args, **kwargs):
+        calls.append(args)
+        return classify(*args, **kwargs)
+
+    monkeypatch.setattr(options, "classify_floor_program", measured)
+    program = OpenFloorProgram.from_expression(V("choice"), ("choice",))
+    evaluation = options._EffectEvaluation()
+    assert evaluation.evaluate(program, prior).counts == ((3, extent),)
+    assert evaluation.evaluate(program, current).counts == ((3, 2 * extent),)
+    assert len(calls) == 1
+    assert evaluation.evaluate(program, rival).counts == ((5, 2 * extent),)
+    assert len(calls) == 2

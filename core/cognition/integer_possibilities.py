@@ -6,6 +6,7 @@ import math
 from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import chain
 from types import MappingProxyType
 
 
@@ -67,13 +68,14 @@ def integer_choices(values: Iterable[int]) -> IntegerChoices:
     raise ValueError("floor inputs need named, nonempty integer domains")
 
 
-def _intersection_work(left: IntegerChoices, right: IntegerChoices) -> int:
-    def size(values: IntegerChoices) -> int:
-        if isinstance(values, IntegerProgressions):
-            return len(values.pieces)
-        return len(values) if isinstance(values, frozenset) else 1
+def _axis_work(values: IntegerChoices) -> int:
+    if isinstance(values, IntegerProgressions):
+        return len(values.pieces)
+    return len(values) if isinstance(values, frozenset) else 1
 
-    return size(left) + size(right)
+
+def _intersection_work(left: IntegerChoices, right: IntegerChoices) -> int:
+    return _axis_work(left) + _axis_work(right)
 
 
 def _intersect_axis(left: IntegerChoices, right: IntegerChoices) -> IntegerChoices:
@@ -142,6 +144,21 @@ class IntegerRefutation:
     because: str
 
 
+@dataclass(frozen=True, slots=True)
+class IntegerProjection:
+    worlds: IntegerPossibilities | None
+    work: int
+    reason: str = ""
+
+
+class _ProjectionLimit(Exception):
+    pass
+
+
+def _volume(domain: Domain) -> int:
+    return math.prod(choices_size(choices) for _, choices in domain)
+
+
 class IntegerPossibilities:
     """Keep the exact remaining integer products implicitly.
 
@@ -173,11 +190,17 @@ class IntegerPossibilities:
     def term_count(self) -> int:
         return len(self._terms)
 
+    @property
+    def representation_work(self) -> int:
+        """Charge one pass over the base and retained product representations."""
+        return sum(1 + sum(_axis_work(values) for _, values in domain)
+                   for domain in chain((self._domain,), self._terms))
+
     def retained_worlds_key(self) -> RetainedWorldsKey:
         """An immutable key for the actual worlds used by a proof."""
         return self._domain, frozenset(self._terms.items())
 
-    def count(self, **bindings: int) -> int:
+    def count(self, /, **bindings: int) -> int:
         """Count retained worlds extending a partial assignment."""
         if bindings.keys() - self.unknowns.keys():
             raise KeyError("the assignment belongs to a different possibility space")
@@ -236,6 +259,147 @@ class IntegerPossibilities:
         conditioned._applied = self._applied.copy()
         conditioned._deferred = self._deferred
         return conditioned
+
+    def project(self, keep: Iterable[str], *, max_work: int) -> IntegerProjection:
+        """Count each surviving projected assignment once, irrespective of its predecessors."""
+        retained = frozenset(keep)
+        if retained - self.unknowns.keys():
+            raise KeyError("projection belongs to a different possibility space")
+        if type(max_work) is not int or max_work < 0:
+            raise ValueError("projection work must be a nonnegative integer")
+        base = tuple((name, values) for name, values in self._domain if name in retained)
+        work = 0
+
+        def spend(cost: int) -> None:
+            nonlocal work
+            if work + cost > max_work:
+                raise _ProjectionLimit("projection work budget exhausted")
+            work += cost
+
+        def complete(terms: dict[Domain, int]) -> IntegerProjection:
+            image = IntegerPossibilities(dict(base), max_terms=self._max_terms)
+            image._terms = terms
+            return IntegerProjection(image, work)
+
+        def intersection(left: Domain, right: dict[str, IntegerChoices]) -> Domain | None:
+            spend(1 + sum(_intersection_work(values, right[name]) for name, values in left))
+            return _intersect(left, right)
+
+        # Integrating the dropped coordinates gives the number of predecessors
+        # of each retained assignment. This function can exceed one.
+        try:
+            spend(1 + len(self._domain))
+            marginal: dict[Domain, int] = {}
+            for domain, coefficient in self._terms.items():
+                spend(1 + sum(_axis_work(values) for _, values in domain))
+                key = tuple((name, values) for name, values in domain if name in retained)
+                count = coefficient * math.prod(choices_size(values) for name, values in domain if name not in retained)
+                marginal[key] = marginal.get(key, 0) + count
+            universal = marginal.get(base, 0)
+            other = [weight for domain, weight in marginal.items() if domain != base]
+            if universal + sum(min(0, weight) for weight in other) > 0:
+                return complete({base: 1})
+            if universal + sum(max(0, weight) for weight in other) <= 0:
+                return complete({})
+
+            # Every assignment's tightest containing rectangle is an
+            # intersection of the marginal supports. Equal rectangles can
+            # arise from different progression decompositions.
+            volumes = {base: _volume(base)}
+            by_volume: dict[int, list[Domain]] = {volumes[base]: [base]}
+
+            def admit(domain: Domain) -> Domain:
+                spend(1 + len(domain))
+                if domain in volumes:
+                    return domain
+                size = _volume(domain)
+                axes = dict(domain)
+                for prior in by_volume.get(size, ()):
+                    meet = intersection(prior, axes)
+                    if meet is not None and _volume(meet) == size:
+                        return prior
+                if len(volumes) >= self._max_terms:
+                    raise _ProjectionLimit("projection intersection budget exhausted")
+                volumes[domain] = size
+                by_volume.setdefault(size, []).append(domain)
+                return domain
+
+            weights = {base: universal}
+            for domain, coefficient in marginal.items():
+                if domain == base or not coefficient:
+                    continue
+                spend(len(volumes))
+                earlier = tuple(volumes)
+                key = admit(domain)
+                weights[key] = weights.get(key, 0) + coefficient
+                axes = dict(key)
+                for prior in earlier:
+                    meet = intersection(prior, axes)
+                    if meet is not None:
+                        admit(meet)
+
+            spend(len(volumes) * max(1, len(volumes).bit_length()))
+            ordered = sorted(volumes, key=volumes.__getitem__, reverse=True)
+            result: dict[Domain, int] = {}
+            for index, domain in enumerate(ordered):
+                spend(index)
+                axes = dict(domain)
+                fiber_size = weights.get(domain, 0)
+                covered = 0
+                for superset in ordered[:index]:
+                    if volumes[superset] == volumes[domain]:
+                        continue
+                    meet = intersection(superset, axes)
+                    if meet is not None and _volume(meet) == volumes[domain]:
+                        fiber_size += weights.get(superset, 0)
+                        covered += result.get(superset, 0)
+                # Larger supports already contribute on this cell. Add only
+                # the difference from the desired Boolean membership.
+                adjustment = int(fiber_size > 0) - covered
+                if adjustment:
+                    result[domain] = adjustment
+            return complete(result)
+        except _ProjectionLimit as exc:
+            return IntegerProjection(None, work, str(exc))
+
+    def transition_affine(
+        self, changes: Mapping[str, tuple[int, int]], *, max_work: int,
+    ) -> IntegerProjection:
+        """Apply a coordinate-wise affine transition, merging reset predecessors exactly."""
+        if changes.keys() - self.unknowns.keys():
+            raise KeyError("the transition belongs to a different possibility space")
+        if type(max_work) is not int or max_work < 0:
+            raise ValueError("transition work must be a nonnegative integer")
+        if any(type(pair) is not tuple or len(pair) != 2 or any(type(value) is not int for value in pair)
+               for pair in changes.values()):
+            raise ValueError("affine transitions require integer scales and offsets: (scale, offset)")
+        fixed = {name: frozenset((offset,)) for name, (scale, offset) in changes.items() if not scale}
+        movable = {name: move for name, move in changes.items() if name not in fixed}
+        source, work = self, 0
+        if fixed:
+            projection = self.project(self.unknowns.keys() - fixed.keys(), max_work=max_work)
+            if projection.worlds is None:
+                return projection
+            source, work = projection.worlds, projection.work
+        domains = chain((source._domain,), source._terms,
+                        (refutation.domain for refutation in chain(source._applied, source._deferred)))
+        for domain in domains:
+            cost = 1 + len(fixed) + sum(_axis_work(values) for _, values in domain)
+            if work + cost > max_work:
+                return IntegerProjection(None, work, "transition work budget exhausted")
+            work += cost
+        moved = source.affine_image(movable)
+        if not fixed:
+            return IntegerProjection(moved, work)
+        names = tuple(self.unknowns)
+
+        def restore(domain: Domain) -> Domain:
+            axes = dict(domain) | fixed
+            return tuple((name, axes[name]) for name in names)
+
+        image = IntegerPossibilities(dict(restore(moved._domain)), max_terms=self._max_terms)
+        image._terms = {restore(domain): coefficient for domain, coefficient in moved._terms.items()}
+        return IntegerProjection(image, work)
 
     def affine_image(self, changes: Mapping[str, tuple[int, int]]) -> IntegerPossibilities:
         """Move each changed axis by `scale * value + offset`, preserving exact counts.

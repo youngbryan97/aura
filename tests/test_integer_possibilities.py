@@ -162,3 +162,28 @@ def test_disconnected_progressions_count_and_transform_without_expanding():
     reflected = shifted.unknowns["state"]
     assert -bound not in reflected and -bound - 4 in reflected and 0 in reflected
     assert shifted.count_product((("state", range(-bound - 4, -bound + 2)),)) == 2
+
+
+def test_a_reset_keeps_states_with_any_surviving_predecessor():
+    extent = 10**30
+    worlds = IntegerPossibilities({"previous": range(2), "level": range(extent), "source": range(extent)})
+    worlds.exclude_products((
+        ({"previous": {0}, "level": range(3 * extent // 4)}, "first predecessor ruled out"),
+        ({"previous": {1}, "level": range(extent // 4, extent)}, "second predecessor ruled out"),
+    ))
+    old_count = worlds.count()
+    transition = worlds.transition_affine({"previous": (0, 7), "level": (-3, 11)}, max_work=500)
+    assert transition.worlds is not None, transition.reason
+    current = transition.worlds
+    assert current.count() == extent**2 // 2
+    assert current.count(previous=7, level=11, source=0) == 1
+    assert current.count(previous=7, level=11 - 3 * (extent // 3), source=0) == 0
+    assert current.count(previous=7, level=11 - 3 * (extent - 1), source=0) == 1
+    assert worlds.count() == old_count
+    assert len(worlds.refutations) == 2 and not current.refutations
+    assert worlds.transition_affine({"previous": (0, 7)}, max_work=1).worlds is None
+    assert worlds.project((), max_work=100).worlds.count() == 1
+
+    worlds.exclude_products((({}, "all source states ruled out"),))
+    assert worlds.project((), max_work=100).worlds.count() == 0
+    assert worlds.transition_affine({"previous": (0, 7)}, max_work=100).worlds.count() == 0
