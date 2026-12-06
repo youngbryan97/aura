@@ -408,38 +408,63 @@ def post_drag(path: Sequence[tuple[float, float]], *, between_s: float) -> bool:
     quartz = _quartz()
     if quartz is None or len(path) < 2:
         return False
-    left = quartz.kCGMouseButtonLeft
+    button_may_be_down = False
+    last_posted: tuple[float, float] | None = None
+    release = None
     try:
-        moves = [(quartz.kCGEventMouseMoved, path[0]), (quartz.kCGEventLeftMouseDown, path[0]),
-                 *((quartz.kCGEventLeftMouseDragged, point) for point in path[1:]),
-                 (quartz.kCGEventLeftMouseUp, path[-1])]
+        left = quartz.kCGMouseButtonLeft
+        up, down = quartz.kCGEventLeftMouseUp, quartz.kCGEventLeftMouseDown
+        end_x, end_y = path[-1]
+        end = (float(end_x), float(end_y))
+        # Reserve the release before any press, even if allocation later fails.
+        release = quartz.CGEventCreateMouseEvent(None, up, end, left)
+        if release is None:
+            return False
+        quartz.CGEventSetIntegerValueField(release, quartz.kCGMouseEventClickState, 1)
+        moves = [(quartz.kCGEventMouseMoved, path[0]), (down, path[0]),
+                 *((quartz.kCGEventLeftMouseDragged, point) for point in path[1:])]
         for step, (kind, (x, y)) in enumerate(moves):
-            event = quartz.CGEventCreateMouseEvent(None, kind, (float(x), float(y)), left)
+            point = (float(x), float(y))
+            event = quartz.CGEventCreateMouseEvent(None, kind, point, left)
             if event is None:
                 return False
-            if kind in (quartz.kCGEventLeftMouseDown, quartz.kCGEventLeftMouseUp):
+            if kind == down:
                 quartz.CGEventSetIntegerValueField(event, quartz.kCGMouseEventClickState, 1)
+                button_may_be_down = True
             quartz.CGEventPost(quartz.kCGHIDEventTap, event)
-            if kind == quartz.kCGEventLeftMouseDragged and step < len(moves) - 2:
+            last_posted = point
+            if kind == quartz.kCGEventLeftMouseDragged and step < len(moves) - 1:
                 time.sleep(between_s)
+        quartz.CGEventPost(quartz.kCGHIDEventTap, release)
+        button_may_be_down = False
+        return True
     except (AttributeError, RuntimeError, TypeError, ValueError) as why:
-        # The button is let go however the drag ended: a press left held would drag everything after it.
-        _let_go(quartz, path[-1])
         logger.info("a drag was not posted from %s: %s", path[0], why)
         return False
-    her_hands_posted()
-    return True
+    finally:
+        if button_may_be_down:
+            _let_go(quartz, release, last_posted)
+        if last_posted is not None:
+            her_hands_posted()
 
 
-def _let_go(quartz: Any, point: tuple[float, float]) -> None:
+def _let_go(quartz: Any, reserved: Any, point: tuple[float, float] | None) -> None:
+    event = reserved
+    if point is not None:
+        try:
+            quartz.CGEventSetLocation(reserved, point)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            try:
+                here = quartz.CGEventCreateMouseEvent(None, quartz.kCGEventLeftMouseUp, point, quartz.kCGMouseButtonLeft)
+                if here is not None:
+                    quartz.CGEventSetIntegerValueField(here, quartz.kCGMouseEventClickState, 1)
+                    event = here
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                event = reserved
     try:
-        event = quartz.CGEventCreateMouseEvent(None, quartz.kCGEventLeftMouseUp, (float(point[0]), float(point[1])),
-                                               quartz.kCGMouseButtonLeft)
-        if event is not None:
-            quartz.CGEventPost(quartz.kCGHIDEventTap, event)
-    # not a failure: a button the window server will not let go of is not one this process can let go of either
-    except (AttributeError, RuntimeError, TypeError, ValueError):
-        return
+        quartz.CGEventPost(quartz.kCGHIDEventTap, event)
+    except (AttributeError, RuntimeError, TypeError, ValueError) as why:
+        logger.warning("the window server did not release the button after an interrupted drag: %s", why)
 
 
 def post_scroll(at: tuple[float, float] | None, steps: Sequence[tuple[float, float]], *, between_s: float) -> bool:
