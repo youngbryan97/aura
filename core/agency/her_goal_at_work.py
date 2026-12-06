@@ -1036,6 +1036,9 @@ _ORIGIN_SECONDS = 120.0
 def _replayed_on_origin(record: GoalRecord, commit: str) -> str | dict[str, Any]:
     """Her draft replayed onto origin's main in her workspace, and its tests run there: the new commit, or why not."""
     workspace = record.workspace
+    workspace_head = _git("rev-parse", "HEAD", cwd=workspace)
+    if workspace_head.returncode != 0 or workspace_head.stdout.strip() != commit:
+        return {"why": "her workspace no longer holds the commit approved for replay"}
     replayed = _git("-c", "user.name=Aura", "-c", "user.email=aura@localhost", "rebase", "origin/main", cwd=workspace,
                     effect="workspace")
     if replayed.returncode != 0:
@@ -1090,11 +1093,20 @@ def _onto_origin(record: GoalRecord, commit: str) -> dict[str, Any]:
     root = source_root()
     if _git("remote", "get-url", "origin", cwd=root).returncode != 0:
         return {}
+    offered = commit
+    saved = record.offer.get("origin_attempt") or {}
+    previous = saved.get("landing") if saved.get("offered") == offered else None
+    if previous:
+        commit = previous["landed"]
     refused = ""
-    for _attempt in range(2):  # a second time only after a push that lost a race to another
+    for attempt in range(3):  # two pushes at most, then verify the last outcome
         fetched = _git("fetch", "-q", "origin", "main", cwd=root, effect="fetch", timeout=_ORIGIN_SECONDS)
         if fetched.returncode != 0:
             return {"why": f"origin could not be read: {fetched.stderr.strip()[:240]}"}
+        if _git("merge-base", "--is-ancestor", commit, "origin/main", cwd=root).returncode == 0:
+            return previous or {"landed": commit}
+        if attempt == 2:
+            break
         doubted_again = False
         doubted_on: list[dict[str, Any]] = []
         if _git("merge-base", "--is-ancestor", "origin/main", commit, cwd=root).returncode != 0:
@@ -1110,11 +1122,22 @@ def _onto_origin(record: GoalRecord, commit: str) -> dict[str, Any]:
             if doubted_again and not record.offer.get("on_probation") and change_on_probation() is not None:
                 return {"why": "her draft, replayed on origin's main, is in doubt there, and another change of hers is "
                                "already on probation"}
-        pushed = _git("push", "-q", "origin", f"{commit}:refs/heads/main", cwd=root, effect="push",
-                      timeout=_ORIGIN_SECONDS)
+        landing = {"landed": commit}
+        if doubted_again:
+            landing.update(doubted_on_replay=True, what_it_changed=doubted_on)
+        elif previous and previous["landed"] == commit:
+            landing = previous
+        record.offer["origin_attempt"] = {"offered": offered, "landing": landing}
+        _write_now(record)
+        previous = landing
+        try:
+            pushed = _git("push", "-q", "origin", f"{commit}:refs/heads/main", cwd=root, effect="push",
+                          timeout=_ORIGIN_SECONDS)
+        except (OSError, subprocess.SubprocessError) as exc:
+            refused = str(exc)
+            continue
         if pushed.returncode == 0:
-            return {"landed": commit, **({"doubted_on_replay": True, "what_it_changed": doubted_on}
-                                         if doubted_again else {})}
+            return landing
         refused = pushed.stderr.strip()
     return {"why": f"origin did not take her draft: {refused[:240]}"}
 
@@ -1169,6 +1192,7 @@ def approve(slug: str, *, by: str = "Bryan", gates: dict[str, Any] | None = None
     record.offer["taken_by"] = by
     record.offer["commit"] = commit
     record.offer["on_origin"] = bool(landed)
+    record.offer.pop("origin_attempt", None)
     record.offer["on_disk"] = on_disk
     if gates is not None:
         record.offer["gates"] = gates  # the receipt of her own yes: what each gate said

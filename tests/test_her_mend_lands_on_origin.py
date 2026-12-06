@@ -119,6 +119,33 @@ def test_with_origin_moved_her_mend_is_replayed_onto_it_and_her_disk_waits(with_
         shipped["first"]([])  # and still refuses what it refused
     assert _git("rev-parse", "HEAD", cwd=source) == before, "her disk does not take someone else's commit"
     assert done["taken"]["on_origin"] and not done["taken"]["on_disk"]
+    assert done["loaded"]["commit"] == landed
+
+
+def test_origin_acceptance_with_lost_acknowledgement_uses_the_exact_candidate(with_origin, monkeypatch):
+    origin, source, other = with_origin
+    _someone_else_pushes(other, "NOTES.md", "an independent change\n")
+    git = goals._git
+    attempted = []
+
+    def lose_push_acknowledgement(*args, **kwargs):
+        result = git(*args, **kwargs)
+        if args[0] == "push":
+            assert result.returncode == 0
+            commit = args[-1].split(":")[0]
+            (slug,) = [record.slug for record in goals.all_records()]
+            assert goals.load(slug).offer["origin_attempt"]["landing"]["landed"] == commit
+            attempted.append(commit)
+            raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 0))
+        return result
+
+    monkeypatch.setattr(goals, "_git", lose_push_acknowledgement)
+    done = asyncio.run(mend(_the_fault(), proposals=80, seconds=900))
+    assert done["status"] == goals.MERGED, done
+    assert attempted == [done["taken"]["commit"]] == [_origin_main(origin)]
+    assert done["loaded"]["commit"] == attempted[0]
+    assert _git("rev-parse", "HEAD", cwd=source) != attempted[0]
+    assert "origin_attempt" not in goals.load(done["slug"]).offer
 
 
 def test_a_mend_that_no_longer_applies_on_origin_lands_nowhere(with_origin):

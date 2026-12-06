@@ -130,7 +130,7 @@ def test_a_draft_another_gate_refused_is_still_asked_again(her_source, monkeypat
     work._write_now(record)
     asked: list = []
 
-    async def taken(record, fault, mended):
+    async def taken(record, fault):
         asked.append(record.offer["commit"])
         return {"ok": False}
 

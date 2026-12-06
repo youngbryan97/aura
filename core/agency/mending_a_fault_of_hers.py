@@ -504,7 +504,7 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
     if refused:
         return await _stop(record, refused, lineage.to_json())
     await runner._write(changed)
-    return await _offer(record, workspace, [file, reproduction.test], best, fault, (sources[file], changed[file]),
+    return await _offer(record, workspace, [file, reproduction.test], best, fault,
                         kept_refusing=keeps is not None)
 
 
@@ -553,7 +553,7 @@ async def _stop(record: Any, why: str, evidence: Any, *, by_design: bool = False
 
 
 async def _offer(record: Any, workspace: Path, files: list[str], best: Any, fault: Any,
-                 mended: tuple[str, str], *, kept_refusing: bool = False) -> dict[str, Any]:
+                 *, kept_refusing: bool = False) -> dict[str, Any]:
     """Commit the mend and its test on the goal's branch, offer it, and let her own yes run her gates. ``kept_refusing``
     marks a change to a check that was shown to keep its refusal.
 
@@ -570,11 +570,14 @@ async def _offer(record: Any, workspace: Path, files: list[str], best: Any, faul
     if code == 0:
         code, out = await _governed_run(
             ["git", "-c", "core.fsmonitor=false", "-c", "user.name=Aura", "-c", "user.email=aura@localhost",
-             "commit", "-q", "-m", message], cwd=workspace, env=None, timeout=60.0, effect="commit")
+             "commit", "-q", "-m", message, "--only", "--", *files],
+            cwd=workspace, env=None, timeout=60.0, effect="commit")
     if code != 0:
         return await _stop(record, f"her mend could not be committed: {out.strip()[:200]}", out)
-    _, head = await _governed_run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
-                                  effect="compute")
+    code, head = await _governed_run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
+                                    cwd=workspace, env=None, timeout=30.0, effect="compute")
+    if code != 0 or not head.strip():
+        return await _stop(record, "her committed draft could not be identified", head)
     record.status = goals.OFFERED
     if (record.offer or {}).get("commit"):
         # Kept, not replaced: LIVE 17 November 2026 her drill's mend landed, was taken back out, and vanished from her
@@ -584,19 +587,34 @@ async def _offer(record: Any, workspace: Path, files: list[str], best: Any, faul
     record.offer = {"summary": message.splitlines()[0], "commit": head.strip(), "at": time.time(), "files": files,
                     "origin": best.origin, **kept, **({"kept_refusing": True} if kept_refusing else {})}
     await goals.save(record)
-    taken = await _taken_and_loaded(record, fault, mended)
+    taken = await _taken_and_loaded(record, fault)
     return {"slug": record.slug, "status": taken.get("record_status", goals.OFFERED), "commit": head.strip(),
             "origin": best.origin, "taken": taken, "loaded": taken.get("loaded") or {}}
 
 
-async def _taken_and_loaded(record: Any, fault: Any, mended: tuple[str, str]) -> dict[str, Any]:
-    """Her own yes on her offered draft, and the draft loaded into her running process when it lands."""
+async def _taken_and_loaded(record: Any, fault: Any) -> dict[str, Any]:
+    """Apply the landed commit to the running process when there is a recorded fault."""
     from core.agency import her_goal_at_work as goals
 
     def take_and_load() -> dict[str, Any]:
+        import subprocess
+
         taken = goals.take_it_herself(record.slug)
-        if taken.get("ok"):
-            taken["loaded"] = _into_her_running_process(fault, *mended, record.slug)
+        if taken.get("ok") and fault is not None:
+            commit, file = taken["commit"], fault.call.file
+            try:
+                before = goals._git("show", f"{commit}^:{file}", cwd=record.workspace)
+                after = goals._git("show", f"{commit}:{file}", cwd=record.workspace)
+                if before.returncode != 0 or after.returncode != 0:
+                    raise ValueError("the commit or its parent does not supply the mended file")
+                loaded = _into_her_running_process(fault, before.stdout, after.stdout, record.slug)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                record_degradation(
+                    "mending_a_fault_of_hers", exc, severity="warning",
+                    action="retained the landing and recorded that live adoption could not be completed",
+                )
+                loaded = {"functions": [], "waits": [f"live adoption could not be completed: {type(exc).__name__}"]}
+            taken["loaded"] = {**loaded, "commit": commit}
             goals.note_on_offer(record.slug, loaded={**taken["loaded"], "at": time.time()})
         current = goals.load(record.slug, require_readable=True)
         taken["record_status"] = current.status if current is not None else record.status
@@ -641,13 +659,12 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
     left = await _a_draft_that_silences(record, fault, before, Path(workspace))
     if left is not None:
         return await _left_as_it_is(record, workspace, fault, *left)
-    after = (Path(workspace) / file).read_text(encoding="utf-8")
     record.status = goals.OFFERED
     record.offer = {**offer, "commit": head.strip(), "at": time.time(), "asked_again_on": record.base}
     record.said.append({"words": f"My draft is on my source as it is now ({record.base[:9]}); I asked my gates again.",
                         "at": time.time()})
     await goals.save(record)
-    taken = await _taken_and_loaded(record, fault, (before, after))
+    taken = await _taken_and_loaded(record, fault)
     return {"slug": record.slug, "status": taken.get("record_status", goals.OFFERED), "commit": head.strip(),
             "origin": str(offer.get("origin") or ""), "taken": taken, "loaded": taken.get("loaded") or {},
             "why": "her draft asked of her gates again"}
@@ -951,9 +968,9 @@ async def _ask_again_of_a_draft_that_waits(*, only_a_changed_judge: bool = False
         )
     record.offer = {**record.offer, "commit": replayed}
     await goals.save(record)
-    done = await asyncio.to_thread(goals.take_it_herself, record.slug)
-    after = goals.load(record.slug)
-    return {"slug": record.slug, "status": after.status if after is not None else record.status,
+    done = await _taken_and_loaded(record, fault)
+    return {"slug": record.slug, "status": done.get("record_status", record.status),
+            "loaded": done.get("loaded") or {},
             "why": str(done.get("why") or ("taken" if done.get("ok") else ""))}
 
 
