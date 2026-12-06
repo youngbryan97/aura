@@ -22,7 +22,6 @@ from core.runtime.state_ownership import state_root
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
-from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.SearchPipeline")
 
@@ -616,7 +615,7 @@ class ResearchSearchPipeline:
         should_retain = self._should_retain(cleaned_query, deep=deep, retain=retain, context=ctx, result=result)
         if should_retain:
             artifact = self._result_to_artifact(result, freshness_seconds=freshness_seconds, request=query)
-            await self._retain_artifact(artifact, ctx)
+            result["retention_basis"] = await self._retain_artifact(artifact, ctx)
             result["retained"] = True
             result["artifact_id"] = artifact.artifact_id
 
@@ -1568,9 +1567,13 @@ class ResearchSearchPipeline:
             
         return answer, facts, round(confidence, 2)
 
-    async def _retain_artifact(self, artifact: SearchArtifact, context: dict[str, Any]) -> None:
+    async def _retain_artifact(self, artifact: SearchArtifact, context: dict[str, Any]) -> str:
         self.artifact_store.append(artifact)
 
+        readings = self._observed_passages(artifact)
+        if not readings:
+            return "prior_search_only"
+        citations = [{"title": row["title"], "url": row["url"]} for row in readings]
         metadata = {
             "source": "web_search",
             "intent_source": "autonomous_research",
@@ -1578,12 +1581,13 @@ class ResearchSearchPipeline:
             "artifact_id": artifact.artifact_id,
             "query": artifact.query,
             "current": artifact.current,
-            "confidence": artifact.confidence,
+            "retention_basis": "page_observations",
             "confidence_tier": "provisional",
             "requires_reconciliation": True,
-            "citations": artifact.citations[:3],
+            "citations": citations,
+            "document_digests": [row["document_sha256"] for row in readings],
         }
-        memory_text = self._build_memory_note(artifact)
+        memory_text = self._build_memory_note(artifact, readings)
         retained = False
         deferral_reason = ""
 
@@ -1610,9 +1614,6 @@ class ResearchSearchPipeline:
         # 2. Secondary: semantic/vector memory
         semantic_memory = context.get("semantic_memory")
         try:
-            if semantic_memory is None:
-                from core.container import ServiceContainer
-                semantic_memory = ServiceContainer.get("vector_memory_engine", default=None)
             if semantic_memory is not None and hasattr(semantic_memory, "store"):
                 result = semantic_memory.store(
                     content=memory_text,
@@ -1622,8 +1623,8 @@ class ResearchSearchPipeline:
                     metadata=metadata,
                 )
                 if hasattr(result, "__await__"):
-                    await result
-                retained = True
+                    result = await result
+                retained = bool(result) or retained
             elif semantic_memory is not None and hasattr(semantic_memory, "remember"):
                 result = semantic_memory.remember(memory_text, metadata)
                 if hasattr(result, "__await__"):
@@ -1634,92 +1635,30 @@ class ResearchSearchPipeline:
             record_degradation('research_pipeline', exc)
             logger.debug("Vector memory retention failed: %s", exc)
 
-        # 3b. Local knowledge corpus: verified retained knowledge becomes a
-        # permanently searchable reference document (source=web_retained) —
-        # the corpus accretes from lived research, not only dump snapshots.
+        # Each reference entry names the page that supplied its passage.
+        # A multi-source synthesis would give its first citation ownership
+        # of every other page's words when the corpus later returned it.
         try:
-            import asyncio as _asyncio
-
             from core.knowledge.local_corpus import get_local_corpus_store
 
-            _corpus = get_local_corpus_store()
-
-            def _corpus_writeback() -> None:
-                # The populated-guard AND the write both touch sqlite — the
-                # guard alone (a COUNT(*) full scan) ran ON the loop and was
-                # a fingerprinted 5s stall class at corpus scale. Everything
-                # sqlite happens on this worker thread.
-                if _corpus.has_documents():
-                    # Titled by what it read, not by what it was asked: a query worded as a claim, titling the note,
-                    # read as the page making it (core/conversation/what_the_world_says.py, what_a_kept_search_read).
-                    read = "; ".join(str(item.get("title") or "").strip() for item in artifact.citations[:3]
-                                     if str(item.get("title") or "").strip())
-                    _corpus.add_retained_document(
-                        (read or "notes a web search kept, with no page cited")[:300],
-                        memory_text,
-                        artifact_id=artifact.artifact_id,
+            def write_passages() -> None:
+                corpus = get_local_corpus_store()
+                if not corpus.has_documents():
+                    return
+                for row in readings:
+                    identity = json.dumps([row["url"], row["document_sha256"], row["text"]], ensure_ascii=False)
+                    corpus.add_retained_document(
+                        (row["title"] or row["url"])[:300],
+                        self._build_memory_note(artifact, [row]),
+                        artifact_id=hashlib.sha256(identity.encode("utf-8")).hexdigest(),
                     )
 
-            await _asyncio.to_thread(_corpus_writeback)
+            await asyncio.to_thread(write_passages)
         except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
             record_degradation(
                 "research_pipeline", exc, severity="debug",
                 action="corpus writeback skipped",
             )
-
-        # 3. Tertiary: update belief system with facts
-        try:
-            from core.container import ServiceContainer
-            belief_engine = ServiceContainer.get("belief_revision_engine", default=None)
-            if belief_engine and hasattr(belief_engine, "add_belief"):
-                for fact in artifact.facts[:5]:
-                    try:
-                        belief_engine.add_belief(
-                            content=fact,
-                            confidence=artifact.confidence,
-                            domain="learned_from_web",
-                            source=f"web_search:{artifact.query[:40]}",
-                        )
-                    except (RuntimeError, AttributeError, TypeError) as exc:
-                        # `retained` is set True below either way, so a
-                        # belief that never landed is reported as learned.
-                        logger.warning("Fact was not retained as a belief: %s", exc)
-                retained = True
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation('research_pipeline', exc)
-            logger.debug("Belief system retention failed: %s", exc)
-
-        # 4. Feed to WorldState as a salient learning event
-        try:
-            from core.world_state import get_world_state
-            ws = get_world_state()
-            ws.record_event(
-                f"Learned: {artifact.answer[:100]}",
-                source="web_search",
-                salience=0.4,
-                ttl=7200,
-            )
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            # not a failure while the workspace is down; named because a
-            # research result that never reached it leaves no other trace.
-            logger.debug("Research result did not reach the workspace: %s", exc)
-
-        # 5. Satisfy curiosity drive (learning something satisfies curiosity)
-        try:
-            from core.container import ServiceContainer
-            drive = ServiceContainer.get("drive_engine", default=None)
-            if drive:
-                try:
-                    get_task_tracker().create_task(
-                        drive.satisfy("curiosity", 20.0),
-                        name="research_pipeline.drive_curiosity",
-                    )
-                except RuntimeError as exc:
-                    # not a failure: no running loop to satisfy the drive on.
-                    logger.debug("Curiosity was not satisfied here: %s", exc)
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            # not a failure: no drive engine, so nothing to satisfy.
-            logger.debug("No drive engine to satisfy curiosity: %s", exc)
 
         if not retained:
             # A deferral is a "not now", and research that already cost real
@@ -1754,18 +1693,30 @@ class ResearchSearchPipeline:
                     "the artifact (%s).", deferral_reason or "no reason given",
                 )
 
-    def _build_memory_note(self, artifact: SearchArtifact) -> str:
-        fact_lines = "\n".join(f"- {fact}" for fact in artifact.facts[:4])
-        citation_lines = "\n".join(
-            f"- {item.get('title', '')}: {item.get('url', '')}"
-            for item in artifact.citations[:3]
-        )
+        return "page_observations"
+
+    @staticmethod
+    def _observed_passages(artifact: SearchArtifact) -> list[dict[str, Any]]:
+        """Read retained material that came from a fetch and has its document identity."""
+        return [
+            row for row in artifact.evidence
+            if row.get("evidence_kind") == "article_body"
+            and row.get("fetched") is True
+            and isinstance(row.get("url"), str) and row["url"]
+            and isinstance(row.get("title"), str)
+            and isinstance(row.get("text"), str) and row["text"]
+            and isinstance(row.get("document_sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", row["document_sha256"])
+        ]
+
+    def _build_memory_note(self, artifact: SearchArtifact, readings: list[dict[str, Any]]) -> str:
+        passages = "\n\n".join(f"[Passage {index}] {item['text']}" for index, item in enumerate(readings, 1))
+        citations = "\n".join(f"- {item['title']}: {item['url']}" for item in readings)
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(artifact.updated_at))
         return (
-            f"[WebLearning {timestamp}] Query: {artifact.query}\n"
-            f"Answer: {artifact.answer}\n"
-            f"Facts:\n{fact_lines or '- None extracted'}\n"
-            f"Sources:\n{citation_lines or '- No citations recorded'}"
+            f"[Web source readings {timestamp}]\n"
+            f"Observed passages:\n{passages}\n"
+            f"Sources:\n{citations}"
         )
 
     def _result_to_artifact(
@@ -1800,6 +1751,10 @@ class ResearchSearchPipeline:
                     "title": _normalize_text(str(item.get("title") or ""), limit=500),
                     "url": _normalize_text(str(item.get("url") or ""), limit=1000),
                     "text": _normalize_text(str(item.get("text") or ""), limit=15000),
+                    "evidence_kind": item.get("evidence_kind"),
+                    "fetched": item.get("fetched") is True,
+                    "fetched_at": item.get("fetched_at"),
+                    "document_sha256": item.get("document_sha256"),
                     "score": float(item.get("score", 0.0) or 0.0),
                 }
                 for item in list(result.get("chunks") or [])[:5]
@@ -1894,7 +1849,7 @@ class ResearchSearchPipeline:
             return True
         if _query_is_current(query):
             return True
-        return bool(result.get("facts"))
+        return any(row.get("fetched") is True for row in result.get("chunks", ()))
 
     async def _reason(
         self,

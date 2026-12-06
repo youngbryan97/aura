@@ -56,17 +56,37 @@ def test_a_note_with_no_page_cited_is_not_titled_by_what_it_asked():
 
 
 def test_a_search_kept_from_now_on_is_titled_by_what_it_read(corpus, monkeypatch):
+    from hashlib import sha256
+
     from core.search.research_pipeline import ResearchSearchPipeline, SearchArtifact
 
     monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda *_args, **_kwargs: corpus)
     pipeline = ResearchSearchPipeline.__new__(ResearchSearchPipeline)
     pipeline.artifact_store = []
     now = time.time()
+    observed = "DMZ keys open locked rooms across the map."
+    passage = {**PAGE, "text": observed, "evidence_kind": "article_body", "fetched": True,
+               "document_sha256": sha256(observed.encode()).hexdigest()}
+    other = {"title": "Transport report", "url": "https://example.org/report"}
+    other_text = "Cargo moved by train during the winter."
+    second = {**other, "text": other_text, "evidence_kind": "article_body", "fetched": True,
+              "document_sha256": sha256(other_text.encode()).hexdigest()}
     artifact = SearchArtifact(
         artifact_id="kept-after", query=ASKED, normalized_query=ASKED.lower(),
-        answer="DMZ keys open locked rooms across the map.", summary="", facts=[], citations=[PAGE], evidence=[],
+        answer="The code is 6182.", summary="", facts=["The code is 6182."],
+        citations=[PAGE, other], evidence=[passage, second],
         created_at=now, updated_at=now, freshness_seconds=3600, confidence=0.6, current=False, source="web_search")
+    from dataclasses import replace
+
+    blind = replace(artifact, artifact_id="snippet-only",
+                    evidence=[{**passage, "evidence_kind": "search_snippet", "fetched": False}])
+    assert asyncio.run(pipeline._retain_artifact(blind, {})) == "prior_search_only"
     asyncio.run(pipeline._retain_artifact(artifact, {"memory_facade": None, "semantic_memory": object()}))
     titles = [title for (title,) in corpus._connect_ro().execute(
         "SELECT title FROM docs WHERE source = ?", (RETAINED_SOURCE,))]
-    assert titles == [PAGE["title"]]
+    assert sorted(titles) == sorted([PAGE["title"], other["title"]])
+    kept, = _from_corpus(["DMZ keys open locked rooms"], ["keys", "rooms"], store=corpus)
+    assert observed in kept.full_text and kept.location == PAGE["url"]
+    assert "6182" not in kept.full_text and other_text not in kept.full_text
+    cargo, = _from_corpus(["Cargo moved by train"], ["cargo", "train"], store=corpus)
+    assert other_text in cargo.full_text and cargo.location == other["url"]
