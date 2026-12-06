@@ -106,7 +106,9 @@ def test_the_watchdog_tells_a_starved_loop_from_a_stuck_one(monkeypatch, caplog)
     with caplog.at_level(logging.WARNING):
         watchdog._report_starvation(10.0, share)
     assert watchdog._starved_stalls == 1
-    assert any("starved, not stuck" in r.getMessage() for r in caplog.records)
+    reports = [record.getMessage() for record in caplog.records if "starved, not stuck" in record.getMessage()]
+    assert len(reports) == 1 and "did not identify the cause" in reports[0]
+    assert "host is not scheduling" not in reports[0]
     assert reported == []
 
     # Blocked: no CPU at all since the last look.

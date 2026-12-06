@@ -230,8 +230,8 @@ class StallWatchdog(threading.Thread):
         # for 19 stalls whose real culprit was on-loop SQLite.
         self._loop_thread_id: int | None = None
         #: The loop thread's own CPU clock at its last heartbeat, and how many
-        #: stalls were the host not scheduling it rather than the loop being
-        #: stuck. Read with the loop thread's clock from this thread; see
+        #: stalls occurred while the loop accumulated little CPU time.
+        #: Read the loop thread's clock from this thread. See
         #: core/runtime/thread_cpu.py.
         self._loop_cpu_at_heartbeat: float | None = None
         # (monotonic, seconds late) for looks that fell short of the
@@ -855,8 +855,9 @@ class StallWatchdog(threading.Thread):
 
         None when the reading is unavailable. Zero means the thread accrued
         nothing: it is blocked, on a lock or a syscall, and the dump will say
-        which. A small share means the host is not scheduling it: the loop
-        is running, slowly, and there is nothing in the process to rescue.
+        which. A small share establishes that there was little loop work
+        during the delay. The thread clock cannot distinguish host contention,
+        contention within this process, and a thread waiting intermittently.
         A large share means the loop is doing work it should have yielded.
         """
         thread_id = self._loop_thread_id
@@ -885,10 +886,9 @@ class StallWatchdog(threading.Thread):
         places that report a stall. LIVE, 2026-09-21: the lateness-streak
         reporter added the same morning called ``_report_stall`` directly,
         and three stalls went into the feed as "8.0s on 3% of a core:
-        on-loop work". Three percent is not on-loop work — it is the share
-        a runnable thread gets when the host will not schedule it — and each
-        one cost a dump of every stack, which is GIL time taken from the
-        loop it was reporting on.
+        on-loop work". The report ascribed the full stall to the loop
+        even though the loop received little CPU. Each report also cost a
+        full stack dump, using time the loop needed.
         """
         return (
             share is not None
@@ -896,7 +896,7 @@ class StallWatchdog(threading.Thread):
         )
 
     def _report_starvation(self, elapsed: float, share: float) -> None:
-        """A stall that is the host's, said once a minute rather than dumped.
+        """Report a low-CPU delay without assigning a cause from one clock.
 
         LIVE 2026-09-16, load 34 on 18 cores: 33 dumps an hour of eighty
         stacks each, for a loop thread that was getting a fifth of a core
@@ -908,8 +908,8 @@ class StallWatchdog(threading.Thread):
             self._last_starvation_log_at = now
             logger.warning(
                 "[WATCHDOG] Event loop starved, not stuck: %.1fs since its heartbeat on "
-                "%.0f%% of a core (%d such stalls this run). The host is not scheduling "
-                "it; no dump, no recovery.",
+                "%.0f%% of a core (%d such stalls this run). The thread clock did not identify "
+                "the cause. The watchdog skipped its immediate dump and recovery.",
                 elapsed,
                 100.0 * share,
                 self._starved_stalls,
