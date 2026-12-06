@@ -9340,12 +9340,19 @@ needs her 27B free (her app down, or her app's own influence trials).
         program. Of the 393 rules of her 25 kept programs, that one changed.
       - Her pictures are painted again. From 5 December her painter's call had lost what her permission model reads before
         a lease is asked for, and 26 pictures were refused, waiting for a person who was not there.
+      - What a picture shows is not weighed as what painting it does. LIVE 6 December her outcome simulator held her plant
+        keeper's icon, "a blue water drop", at worst-case harm 0.80, for "drop" marks an act that cannot be undone. Where an
+        act's effect stays with her, what it paints or searches for is given to the simulator by its length alone. A
+        message, a post or what she says aloud is weighed whole, as before. Of 66 picture prompts her pictures module wrote,
+        it held 1, and now holds none.
       - What kind of program is asked for is asked of her mind before it is designed (`core/making/which_kind.py`): her
         entailment reader, where exactly one kind follows from what was asked. Her model designs it as that kind, and the
         kit is one of that kind. Measured before it was wired: on her own 26 requests it chose 14, each right, and with her
         model's kind where it chose none, 26 were right where her model alone had 25; on 32 written for it and run once it
-        chose 15, and 14 were right. Open: apps. Of the 6 in that set it chose one, wrongly, so most apps are still her
-        model's kind; and nothing tells her mind whether the kind made was the one wanted.
+        chose 15, and 14 were right. Her records reader now speaks for an app where it reads things the app is to keep: on
+        her own 26 it chose 19, each right, and on 24 written later and run once, 10, each right. Open: apps. Her records
+        reader read 1 of the last 8 apps written for it and none of the 6 before, so most apps are still her model's kind;
+        and nothing tells her mind whether the kind made was the one wanted.
       - A unit set off by commas ("how often it needs watering, in days,") goes with what it measures. LIVE 6 December her
         plant keeper was read with a field called Days and no name, and her model's tests and the kit's program named their
         fields two ways and were mended to each other. On 12 requests written for it and run once, fields that were only a
