@@ -208,9 +208,10 @@ def _regime(
     if choices_size(actions) > _ACTIONS:
         return {"status": "unresolved", "reason": "regime synthesis action set exceeds its finite search budget",
                 "work": discovery_steps}
-    family = _digest({"schema": "aura.floor_policy_family.v1", "state_arity": len(names),
-                      "legal": written_down(model.legal.code), "actions": _domain(actions),
-                      "successor": [written_down(term.code) for term in model.successor]})
+    dynamics_key = {"state_arity": len(names), "legal": written_down(model.legal.code),
+                    "successor": [written_down(term.code) for term in model.successor]}
+    family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v2",
+                      "disturbance_arity": len(disturbance_names)})
     if problem.state_space is None:
         found = discover_regime_domain(model, disturbances, actions, fuel=request.fuel - discovery_steps)
         discovery_steps += found.steps
@@ -227,10 +228,15 @@ def _regime(
     source = "synthesis"
     retained = "not_requested" if memory is None else "no_proof"
     reused = None
+    from_legacy = False
     reuse_steps = reuse_attempts = 0
     if memory is not None:
         try:
             candidates = memory.candidates(family)
+            if not candidates:
+                old_family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v1", "actions": _domain(actions)})
+                candidates = memory.candidates(old_family)
+                from_legacy = bool(candidates)
         except (sqlite3.Error, OSError, ValueError):
             candidates = ()
             retained = "read_unavailable"
@@ -271,7 +277,7 @@ def _regime(
         proof, last, status, steps, refinements = None, None, "unresolved", 0, 0
     invariant = written_down(proof.invariant.code) if proof else None
     policy = written_down(proof.witness.code) if proof else None
-    if proof is not None and reused is None and memory is not None:
+    if proof is not None and memory is not None and (reused is None or from_legacy):
         try:
             retained = "kept" if memory.keep(family, {"invariant": invariant, "policy": policy}) else "retention_budget"
         except (sqlite3.Error, OSError, ValueError):

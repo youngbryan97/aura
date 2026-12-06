@@ -138,11 +138,18 @@ def test_a_solved_regime_is_remembered_rebound_and_checked_on_a_new_model(tmp_pa
     # The same structural problem with a different state name and exit.
     transferred = _regime()
     transferred["problem"]["state"] = ["charge"]
+    transferred["problem"]["action_space"] = {"start": 0, "stop": 2}
     transferred["problem"]["exit"] = written_down(build(IF(BELOW(V("charge"), N(10**20)), N(0), N(1)), ("charge",)))
     result = solve(transferred)
     assert result["proof_source"] == "reverified_prior_policy"
     assert result["state_space"]["charge"]["stop"] == 10**20 + 1
     assert result["status"] == "proved"
+
+    prohibited = deepcopy(transferred)
+    prohibited["problem"]["action_space"] = [0]
+    changed = solve(prohibited)
+    assert changed["status"] != "proved" and changed["reuse_attempts"] == 1
+    assert changed["proof_source"] == "synthesis"
 
     transferred["problem"]["bad"] = written_down(build(BELOW(V("charge"), N(1)), ("charge",)))
     changed = solve(transferred)
@@ -171,6 +178,26 @@ def test_retained_policy_completes_an_unseen_entry_with_less_machinery(tmp_path)
     cold = solve_floor_problem(request)
     assert warm["status"] == cold["status"] == "proved"
     assert warm["proof_source"] == "reverified_prior_policy" and warm["work"] < cold["work"]
+
+
+def test_reverified_legacy_policy_becomes_available_under_the_new_family(tmp_path):
+    from core.cognition.floor_problem import _digest
+
+    raw = _regime()
+    problem = raw["problem"]
+    request = FloorProblemRequest.model_validate(raw)
+    learned = solve_floor_problem(request)
+    assert learned["status"] == "proved"
+    memory = FloorPolicyMemory(tmp_path / "policy.sqlite3")
+    legacy = _digest({"schema": "aura.floor_policy_family.v1", "state_arity": 1,
+                      "legal": problem["legal"], "actions": {"values": [0, 1]}, "successor": problem["successor"]})
+    assert memory.keep(legacy, {name: learned[name] for name in ("invariant", "policy")})
+
+    migrated = solve_floor_problem(request, memory=memory)
+    assert migrated["proof_source"] == "reverified_prior_policy" and migrated["retention"] == "kept"
+    problem["action_space"] = {"start": 0, "stop": 2}
+    transferred = solve_floor_problem(FloorProblemRequest.model_validate(raw), memory=memory)
+    assert transferred["proof_source"] == "reverified_prior_policy"
 
 
 def test_two_durable_policies_preserve_transfer_to_distinct_regimes(tmp_path):
