@@ -3281,7 +3281,12 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
     const laneText = !conversationReady && lane.state
         ? `; inference lane ${String(lane.state).replace(/_/g, ' ')}`
         : '';
-    const blockerText = blockers.length ? ` | blockers: ${blockers.slice(0, 3).join(', ')}` : '';
+    const namedBlockers = blockers.filter(blocker => /^(?:critical|important|probe):.+/.test(blocker));
+    const displayedBlockers = namedBlockers.concat(blockers.filter(blocker => !namedBlockers.includes(blocker)));
+    const remainder = displayedBlockers.length - 3;
+    const blockerText = displayedBlockers.length
+        ? ` | blockers: ${displayedBlockers.slice(0, 3).join(', ')}${remainder > 0 ? ` (+${remainder})` : ''}`
+        : '';
     const integrity = payload.integrity && typeof payload.integrity === 'object' ? payload.integrity : {};
     const integrityConcerns = Array.isArray(integrity.concerns) ? integrity.concerns : [];
     const proofBlockers = Array.isArray(integrity.proof_blockers) ? integrity.proof_blockers : [];

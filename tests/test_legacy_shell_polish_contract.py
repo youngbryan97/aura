@@ -324,11 +324,23 @@ publishHealthNeuralPulse({
     blockers: ['conversation_ready', 'conversation_reason:chat_dependencies_warming'],
     conversation_lane: {state: 'ready'}
 });
+publishHealthNeuralPulse({
+    blockers: ['healthy', 'runtime_contract_healthy', 'important:compute_orchestrator',
+        'important:unified_runtime_pressure'],
+    conversation_lane: {state: 'ready'},
+    runtime_probe_healthy: true,
+    proof_readiness_healthy: false,
+    integrity: {proof_blockers: ['integrity:runtime_tainted:L']}
+});
 """
     output = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
     assert "conversation not ready; inference lane ready" in output
     assert "conversation ready" not in output
     assert "probes unreported" in output
+    assert "probes pass" in output
+    assert "blockers: important:compute_orchestrator, important:unified_runtime_pressure" in output
+    assert "proof integrity degraded: runtime_tainted:L" in output
+    assert "blockers: healthy" not in output
 
 
 def test_nested_bootstrap_and_flat_health_use_the_same_reply_readiness():
