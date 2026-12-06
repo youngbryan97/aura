@@ -11,12 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.floor_domain_discovery import discover_action_domain, discover_regime_domain
+from core.cognition.floor_domain_discovery import discover_action_domain, discover_decision_choices, discover_regime_domain
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_regime import (
     FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
 )
-from core.cognition.integer_possibilities import choices_size, integer_choices
+from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions, choices_size, integer_choices
 from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
 
 _MAX_BITS = 4096
@@ -59,7 +59,8 @@ class FloorTerm(_Request):
 class FloorMove(_Request):
     variable: _Name
     objective: Literal["min", "max"]
-    choices: _Choices
+    choices: _Choices | None = None
+    where: FloorTerm | None = None
 
 
 class FloorGameProblem(_Request):
@@ -116,26 +117,50 @@ class _Compiler:
         return Code(term.head, children, term.value)
 
 
-def _domain(choices: frozenset[int] | range) -> dict[str, Any]:
+def _domain(choices: IntegerChoices) -> dict[str, Any]:
     if isinstance(choices, range):
         return {"start": choices.start, "stop": choices.stop, "step": choices.step}
+    if isinstance(choices, IntegerProgressions):
+        return {"progressions": [_domain(part) for part in choices.pieces]}
     return {"values": sorted(choices)}
 
 
 def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _Compiler) -> dict[str, Any]:
-    moves = tuple(FloorDecision(move.variable, move.objective, _choices(move.choices)) for move in problem.decisions)
+    moves = []
+    inferred = {}
+    work = 0
+    for move in problem.decisions:
+        choices = _choices(move.choices) if move.choices is not None else None
+        if move.where is not None:
+            if work >= request.fuel:
+                return {"status": "unresolved", "reason": "choice discovery consumed the computation budget", "work": work}
+            found = discover_decision_choices(compiler.program(move.where, (move.variable,)), choices,
+                                              fuel=request.fuel - work, max_cells=request.space)
+            work += found.steps
+            if not found.choices:
+                # An empty move domain is neither an optimum nor an
+                # executable policy. Keep it out of the game solver.
+                return {"status": "unresolved", "reason": found.reason, "blocked_decision": move.variable, "work": work}
+            choices = found.choices
+            inferred[move.variable] = _domain(choices)
+        if choices is None:
+            raise ValueError(f"{move.variable} needs a choice domain or a decision predicate")
+        moves.append(FloorDecision(move.variable, move.objective, choices))
     payoff = compiler.program(problem.payoff, tuple(move.name for move in moves))
     if len(problem.observed_prefix) > len(moves) or any(
         value not in move.choices for value, move in zip(problem.observed_prefix, moves)
     ):
         raise ValueError("an observed choice is outside the game")
-    solved = solve_factored_floor_game(moves, payoff, fuel=request.fuel, max_table_entries=request.space)
+    if work >= request.fuel:
+        return {"status": "unresolved", "reason": "choice discovery consumed the computation budget", "work": work}
+    solved = solve_factored_floor_game(moves, payoff, fuel=request.fuel - work, max_table_entries=request.space)
     return {
         "status": "proved" if solved.unresolved is None else "unresolved",
         "reason": solved.unresolved,
         "value": solved.value,
         "next_action": solved.next_action(problem.observed_prefix),
-        "work": solved.work,
+        "work": work + solved.work,
+        "discovered_choices": inferred,
         "possible_sequences": str(solved.possible_sequences) if solved.possible_sequences.bit_length() < 12_000 else None,
         "possible_sequences_bits": solved.possible_sequences.bit_length(),
         "payoff_evaluations": solved.payoff_evaluations,

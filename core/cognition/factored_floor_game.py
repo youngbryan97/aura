@@ -17,6 +17,7 @@ from core.cognition.floor_classes import (
     integer_choices,
 )
 from core.cognition.floor_monotonicity import monotone_extremizing_assignment
+from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS, Code, FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
 
 
@@ -83,7 +84,7 @@ class _Factor:
 
 
 def _ordered(choices: IntegerChoices) -> Iterable[int]:
-    return choices if isinstance(choices, range) else sorted(choices)
+    return choices if isinstance(choices, (range, IntegerProgressions)) else sorted(choices)
 
 
 def _additive_terms(code: Code, meter: _Meter) -> Iterable[Code]:

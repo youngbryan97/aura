@@ -167,3 +167,26 @@ async def test_native_chat_answers_a_complete_quantified_math_exercise():
     assert reply is not None and reply.status == "floor_proved"
     assert "exact minimax value is 4" in reply.text
     assert await _read_native_chat_answer("max x in [0, 4]: x + undeclared", None, floor_only=True) is None
+    bounded = await _read_native_chat_answer("max x ∈ {0 ≤ x ≤ 4 ∧ x ≠ 4}: x", None, floor_only=True)
+    assert bounded is not None and bounded.status == "floor_proved"
+    assert "exact minimax value is 3" in bounded.text
+
+
+def test_minimax_derives_a_huge_disconnected_action_space_from_its_predicate():
+    limit = 10**32
+    action = V("choice")
+    possible = IF(BELOW(action, N(0)), N(0),
+                  IF(BELOW(N(limit), action), N(0), IF(SAME(action, N(limit // 2)), N(0), N(1))))
+    raw = {"schema": "aura.floor_problem.v1", "space": 8, "problem": {
+        "kind": "minimax", "decisions": [{"variable": "choice", "objective": "max",
+                                           "where": written_down(build(possible, ("choice",)))}],
+        "payoff": written_down(build(action, ("choice",))),
+    }}
+    answer = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert answer["status"] == "proved", answer
+    assert answer["value"] == limit and answer["possible_sequences"] == str(limit)
+    assert answer["next_action"] == ("choice", limit)
+    assert answer["discovered_choices"]["choice"] == {"progressions": [
+        {"start": 0, "stop": limit // 2, "step": 1},
+        {"start": limit // 2 + 1, "stop": limit + 1, "step": 1},
+    ]}

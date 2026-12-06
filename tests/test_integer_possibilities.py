@@ -151,3 +151,14 @@ def test_an_affine_image_refuses_a_merge_and_preserves_deferred_exclusions():
     shifted = worlds.affine_image({"x": (1, 9)})
     assert shifted.count() == 20
     assert shifted.deferred[0].domain == (("x", range(9, 29, 2)),)
+def test_disconnected_progressions_count_and_transform_without_expanding():
+    from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
+
+    bound = 10**30
+    choices = IntegerProgressions((range(0, bound), range(bound + 4, 2 * bound + 4)))
+    worlds = IntegerPossibilities({"state": choices})
+    assert worlds.count_product((("state", range(bound - 1, bound + 5)),)) == 2
+    shifted = worlds.affine_image({"state": (-1, 0)})
+    reflected = shifted.unknowns["state"]
+    assert -bound not in reflected and -bound - 4 in reflected and 0 in reflected
+    assert shifted.count_product((("state", range(-bound - 4, -bound + 2)),)) == 2

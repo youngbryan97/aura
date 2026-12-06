@@ -3,16 +3,51 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from bisect import bisect_right
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
-IntegerChoices = frozenset[int] | range
+
+@dataclass(frozen=True, slots=True)
+class IntegerProgressions:
+    """A finite union of progressions with disjoint integer envelopes."""
+
+    pieces: tuple[range, ...]
+    starts: tuple[int, ...] = field(init=False, repr=False, compare=False)
+    count: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if type(self.pieces) is not tuple or not self.pieces or any(
+            not isinstance(part, range) or not part or part.step <= 0 for part in self.pieces
+        ):
+            raise ValueError("integer progressions must be nonempty and ascending")
+        if any(left[-1] >= right[0] for left, right in zip(self.pieces, self.pieces[1:])):
+            raise ValueError("integer progression envelopes must be ordered and disjoint")
+        object.__setattr__(self, "starts", tuple(part[0] for part in self.pieces))
+        object.__setattr__(self, "count", sum(choices_size(part) for part in self.pieces))
+
+    def __contains__(self, value: object) -> bool:
+        if type(value) is not int:
+            return False
+        part = bisect_right(self.starts, value) - 1
+        return part >= 0 and value in self.pieces[part]
+
+    def __iter__(self) -> Iterator[int]:
+        return (value for part in self.pieces for value in part)
+
+    def __reversed__(self) -> Iterator[int]:
+        return (value for part in reversed(self.pieces) for value in reversed(part))
+
+
+IntegerChoices = frozenset[int] | range | IntegerProgressions
 Domain = tuple[tuple[str, IntegerChoices], ...]
 RetainedWorldsKey = tuple[Domain, frozenset[tuple[Domain, int]]]
 
 
 def choices_size(choices: IntegerChoices) -> int:
+    if isinstance(choices, IntegerProgressions):
+        return choices.count
     if isinstance(choices, range):
         return max(0, (choices.stop - choices.start - 1) // choices.step + 1)
     return len(choices)
@@ -20,6 +55,8 @@ def choices_size(choices: IntegerChoices) -> int:
 
 def integer_choices(values: Iterable[int]) -> IntegerChoices:
     """Normalize a nonempty integer domain without expanding a progression."""
+    if isinstance(values, IntegerProgressions):
+        return values
     if isinstance(values, range):
         if values:
             return values if values.step > 0 else values[::-1]
@@ -31,6 +68,31 @@ def integer_choices(values: Iterable[int]) -> IntegerChoices:
 
 
 def _intersect_axis(left: IntegerChoices, right: IntegerChoices) -> IntegerChoices:
+    if not left or not right:
+        return range(0)
+    if isinstance(left, IntegerProgressions) and isinstance(right, (range, IntegerProgressions)):
+        rest = right.pieces if isinstance(right, IntegerProgressions) else (right,)
+        out = []
+        a = b = 0
+        while a < len(left.pieces) and b < len(rest):
+            first, second = left.pieces[a], rest[b]
+            overlap = _intersect_axis(first, second)
+            if isinstance(overlap, range) and overlap:
+                out.append(overlap)
+            elif overlap:
+                value = next(iter(overlap))
+                out.append(range(value, value + 1))
+            if first[-1] <= second[-1]:
+                a += 1
+            else:
+                b += 1
+        return IntegerProgressions(tuple(out)) if len(out) > 1 else out[0] if out else range(0)
+    if isinstance(right, IntegerProgressions) and isinstance(left, range):
+        return _intersect_axis(right, left)
+    if isinstance(left, IntegerProgressions):
+        return frozenset(value for value in right if value in left)
+    if isinstance(right, IntegerProgressions):
+        return frozenset(value for value in left if value in right)
     if not isinstance(left, range):
         return frozenset(value for value in left if value in right)
     if not isinstance(right, range):
@@ -170,10 +232,17 @@ class IntegerPossibilities:
                     mapped.append((name, values))
                     continue
                 scale, offset = change
-                if isinstance(values, range):
-                    step = values.step * scale
-                    first, last = values.start * scale + offset, values[-1] * scale + offset
-                    moved = integer_choices(range(first, last + step, step))
+                def transform(part: range) -> range:
+                    step = part.step * scale
+                    first, last = part.start * scale + offset, part[-1] * scale + offset
+                    result = range(first, last + step, step)
+                    return result if scale > 0 else result[::-1]
+
+                if isinstance(values, IntegerProgressions):
+                    parts = values.pieces if scale > 0 else reversed(values.pieces)
+                    moved = IntegerProgressions(tuple(transform(part) for part in parts))
+                elif isinstance(values, range):
+                    moved = transform(values)
                 else:
                     moved = frozenset(value * scale + offset for value in values)
                 mapped.append((name, moved))

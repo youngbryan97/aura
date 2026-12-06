@@ -1,15 +1,19 @@
 """Derive finite state products from Floor guards and successor envelopes."""
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import reduce
 
 from core.cognition.floor_classes import (
     IntegerChoices,
     OpenFloorProgram,
     bound_affine_floor_program,
+    classify_floor_program,
     unbounded_affine_form,
 )
+from core.cognition.integer_possibilities import IntegerProgressions, choices_size
 from core.cognition.floor_regime import FloorTransitionModel
 from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, _Meter
 
@@ -133,6 +137,89 @@ def discover_action_domain(model: FloorTransitionModel, *, fuel: int) -> tuple[r
     except (OutOfFuel, FloorResourceLimit):
         choices = None
     return (choices[model.action] if choices else None), meter.used
+
+
+@dataclass(frozen=True, slots=True)
+class FloorChoiceDiscovery:
+    choices: IntegerChoices | None
+    steps: int
+    reason: str = ""
+
+
+def discover_decision_choices(
+    guard: OpenFloorProgram, candidates: IntegerChoices | None, *, fuel: int, max_cells: int,
+) -> FloorChoiceDiscovery:
+    """Discover exactly the choices allowed by a single-decision predicate."""
+    (name,) = guard.scope
+    meter = _Meter(fuel, integer_bits=4096)
+    try:
+        if candidates is None:
+            possible, _ = _guard_products(guard, meter)
+            if possible is None:
+                return FloorChoiceDiscovery(frozenset(), meter.used, "the decision predicate has no choices")
+            envelope = _integer_product(possible, (name,))
+            if envelope is None:
+                return FloorChoiceDiscovery(None, meter.used, "the decision predicate has no proved finite envelope")
+            candidates = envelope[name]
+        if meter.used == meter.limit:
+            return FloorChoiceDiscovery(None, meter.used, "the choice proof exhausted its work budget")
+        truth = OpenFloorProgram(Code("if", (guard.code, Code("a number", value=1), Code("a number", value=0))), guard.scope)
+        partition = classify_floor_program(truth, {name: candidates}, fuel=meter.limit - meter.used,
+                                           max_cells=max_cells, integer_bits=4096)
+        meter.step(partition.steps)
+        if not partition.complete:
+            return FloorChoiceDiscovery(None, meter.used, "the decision predicate was unresolved on part of its domain")
+        count = dict(partition.counts).get(1, 0)
+        if not count:
+            return FloorChoiceDiscovery(frozenset(), meter.used, "the decision predicate has no choices")
+        if count == choices_size(candidates):
+            return FloorChoiceDiscovery(candidates, meter.used)
+        cells = []
+        for cell in partition.classes:
+            if cell.outcome == 1:
+                choices = cell.domain[0][1]
+                cells.extend(choices.pieces if isinstance(choices, IntegerProgressions) else (choices,))
+        low = high = None
+        stride = 0
+        for cell in cells:
+            if isinstance(cell, range):
+                meter.step(2)
+                first, last, step = cell[0], cell[-1], cell.step if choices_size(cell) > 1 else 0
+            else:
+                meter.step(3 * len(cell))
+                first, last = min(cell), max(cell)
+                step = reduce(math.gcd, (item - first for item in cell), 0)
+            if low is not None:
+                stride = math.gcd(stride, first - low)
+            stride = math.gcd(stride, step)
+            low = first if low is None else min(low, first)
+            high = last if high is None else max(high, last)
+        assert low is not None and high is not None
+        # Every accepted cell lies in this progression. Equal cardinality
+        # proves that there are no gaps, including between the cells.
+        progression = range(low, high + 1, stride or 1)
+        if choices_size(progression) == count:
+            return FloorChoiceDiscovery(progression, meter.used)
+        if len(cells) <= max_cells:
+            pieces = []
+            for cell in cells:
+                if isinstance(cell, range):
+                    pieces.append(cell)
+                elif len(cell) == 1:
+                    value = next(iter(cell))
+                    pieces.append(range(value, value + 1))
+                else:
+                    break
+            if len(pieces) == len(cells):
+                ordered = tuple(sorted(pieces, key=lambda part: part[0]))
+                if all(a[-1] < b[0] for a, b in zip(ordered, ordered[1:])):
+                    return FloorChoiceDiscovery(IntegerProgressions(ordered), meter.used)
+        if count <= max_cells:
+            meter.step(count)
+            return FloorChoiceDiscovery(frozenset(value for cell in cells for value in cell), meter.used)
+    except (OutOfFuel, FloorResourceLimit) as exc:
+        return FloorChoiceDiscovery(None, meter.used, str(exc))
+    return FloorChoiceDiscovery(None, meter.used, "the proved choice union exceeds its representation budget")
 
 
 def discover_regime_domain(

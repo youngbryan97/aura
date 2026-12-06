@@ -14,6 +14,7 @@ from core.cognition.floor_classes import (
     classify_floor_program,
     integer_choices,
 )
+from core.cognition.integer_possibilities import IntegerProgressions
 from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS, Code, V, build
 
 _FALSE = Code("a number", value=0)
@@ -38,6 +39,16 @@ def _call(program: OpenFloorProgram, given: tuple[Code, ...]) -> Code:
 def _membership(value: Code, choices: IntegerChoices) -> Code:
     def number(n: int) -> Code:
         return Code("a number", value=n)
+
+    if isinstance(choices, IntegerProgressions):
+        def members(first: int, last: int) -> Code:
+            if last - first == 1:
+                return _membership(value, choices.pieces[first])
+            middle = (first + last) // 2
+            split = Code("below", (value, number(choices.pieces[middle][0])))
+            return _if(split, members(first, middle), members(middle, last))
+
+        return members(0, len(choices.pieces))
 
     if isinstance(choices, range):
         low, high = number(choices.start), number(choices[-1])
@@ -64,7 +75,7 @@ def _membership(value: Code, choices: IntegerChoices) -> Code:
 def _state_guard(domain: Domain, state: tuple[str, ...], available: int) -> tuple[Code, Domain, int] | None:
     by_name = dict(domain)
     projected = tuple((name, by_name[name]) for name in state)
-    cost = len(state) + sum(len(values) for _, values in projected if isinstance(values, frozenset))
+    cost = len(state) + sum(_membership_size(values) for _, values in projected)
     if cost > available:
         return None
     guard = _TRUE
@@ -72,6 +83,12 @@ def _state_guard(domain: Domain, state: tuple[str, ...], available: int) -> tupl
         admitted = _membership(build(V(name), state), values)
         guard = _if(admitted, guard, _FALSE)
     return guard, projected, cost
+
+
+def _membership_size(values: IntegerChoices) -> int:
+    if isinstance(values, IntegerProgressions):
+        return len(values.pieces)
+    return len(values) if isinstance(values, frozenset) else 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,9 +215,7 @@ def check_floor_regime(
         InvariantObligation("legal_witness", read(_if(active, _if(legal, _TRUE, _FALSE), _TRUE), model.state)),
     ]
     preservation = None
-    domain_terms = sum(
-        len(domain[name]) for name in model.state if isinstance(domain[name], frozenset)
-    )
+    domain_terms = sum(_membership_size(domain[name]) for name in model.state)
     if fuel > domain_terms:
         fuel -= domain_terms
         # Check closure of the declared state space as well as the invariant.

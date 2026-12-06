@@ -35,6 +35,8 @@ from core.cognition.integer_possibilities import (
     Domain as Domain,
     IntegerChoices as IntegerChoices,
     IntegerPossibilities,
+    IntegerProgressions,
+    _intersect_axis,
     choices_size as _choices_size,
     integer_choices as integer_choices,
 )
@@ -301,6 +303,15 @@ def _affine_inputs(cell: Domain, meter: _Meter) -> tuple[_AffineFloor, dict[int,
             meter.step(2)
             bounds[index] = _IntegerBounds(meter.check_value(group.start), meter.check_value(group[-1]), group.step)
             values[index] = _Affine(0, ((index, 1),))
+        elif isinstance(group, IntegerProgressions):
+            meter.step(3 * len(group.pieces))
+            low = meter.check_value(group.pieces[0][0])
+            high = meter.check_value(group.pieces[-1][-1])
+            stride = 0
+            for part in group.pieces:
+                stride = math.gcd(stride, part[0] - low, part.step if _choices_size(part) > 1 else 0)
+            bounds[index] = _IntegerBounds(low, high, stride)
+            values[index] = _Affine(0, ((index, 1),))
         else:
             meter.step(3 * size)
             low = meter.check_value(min(group))
@@ -378,6 +389,18 @@ def _cut_choices(choices: range, cuts: tuple[int, ...]) -> tuple[range, ...]:
             indices.append(index)
     indices.append(size)
     return tuple(choices[left:right] for left, right in zip(indices[:-1], indices[1:], strict=True))
+
+
+def _split_at_boundaries(choices: IntegerChoices, cuts: tuple[int, ...], meter: _Meter) -> tuple[IntegerChoices, ...]:
+    if isinstance(choices, range):
+        return _cut_choices(choices, cuts)
+    if not isinstance(choices, IntegerProgressions):
+        return ()
+    low, end = choices.pieces[0][0], choices.pieces[-1][-1] + 1
+    edges = (low, *sorted({cut for cut in cuts if low < cut < end}), end)
+    meter.step(len(choices.pieces) * (len(edges) - 1))
+    return tuple(overlap for start, stop in zip(edges, edges[1:])
+                 if (overlap := _intersect_axis(choices, range(start, stop))))
 
 
 def classify_floor_program(
@@ -459,13 +482,17 @@ def classify_floor_program(
             remaining_cells = max_cells - len(classes) - len(pending)
             size = _choices_size(values)
             needs_abstraction = size > remaining_cells
-            if needs_abstraction or (isinstance(values, range) and size > 1):
+            if needs_abstraction or (isinstance(values, (range, IntegerProgressions)) and size > 1):
                 try:
                     outcome = _prove_large_class(read, cell, meter)
                 except _AffineBoundary as boundary:
                     split_at = len(cell) - 1 - boundary.index
                     _, choices = cell[split_at]
-                    pieces = _cut_choices(choices, boundary.cuts) if isinstance(choices, range) else ()
+                    try:
+                        pieces = _split_at_boundaries(choices, boundary.cuts, meter)
+                    except OutOfFuel:
+                        mark_unresolved(cell, population)
+                        break
                     if len(pieces) > 1:
                         try:
                             branches = branches_for(cell, split_at, reversed(pieces), read, suspend=True)
@@ -485,7 +512,7 @@ def classify_floor_program(
                     if affordable:
                         split_at = min(affordable, key=lambda index: (_choices_size(cell[index][1]), index))
                         choices = cell[split_at][1]
-                        ordered = reversed(choices) if isinstance(choices, range) else sorted(choices, reverse=True)
+                        ordered = reversed(choices) if isinstance(choices, (range, IntegerProgressions)) else sorted(choices, reverse=True)
                         try:
                             pending.extend(branches_for(
                                 cell, split_at, (frozenset({value}) for value in ordered), read, suspend=True,
@@ -503,7 +530,7 @@ def classify_floor_program(
                 if outcome is not None or needs_abstraction:
                     classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed", population))
                     continue
-            ordered = reversed(values) if isinstance(values, range) else sorted(values, reverse=True)
+            ordered = reversed(values) if isinstance(values, (range, IntegerProgressions)) else sorted(values, reverse=True)
             try:
                 pending.extend(branches_for(cell, at, (frozenset({value}) for value in ordered), read, suspend=False))
             except OutOfFuel:

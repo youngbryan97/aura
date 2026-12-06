@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.integer_possibilities import IntegerChoices
+from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions
 from core.cognition.the_floor_she_stands_on import ARITHMETIC, FloorResourceLimit, Stuck, _Meter, run
 
 _Bounds = tuple[int, int]
@@ -98,6 +98,8 @@ def monotone_extremizing_assignment(
     for name, choices in bounds.items():
         if isinstance(choices, range):
             pair = choices[0], choices[-1]
+        elif isinstance(choices, IntegerProgressions):
+            pair = choices.pieces[0][0], choices.pieces[-1][-1]
         else:
             meter.step(2 * len(choices))
             pair = min(choices), max(choices)
