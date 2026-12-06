@@ -111,3 +111,43 @@ def test_a_field_pointing_at_what_is_not_kept_is_left_out():
     assert [f["name"] for f in records_taken(lone)["kinds"][0]["fields"]] == ["Where"]
     with pytest.raises(ValueError):
         RecordField(name="Colour", kind="a colour")
+
+
+def test_what_one_thing_is_said_with_is_a_part_of_it_and_no_thing_kept(stand_ins):
+    reads, follows, _seen = stand_ins
+    reads.update({"total": "worked out", "pages": "number", "titles": "words", "owners": "words", "litres": "number", "kilometres": "number"})
+    follows += [("book", "pages"), ("book", "titles"), ("book", "owners"), ("fill-up", "litres"), ("fill-up", "kilometres")]
+    group = keeps.read("Could you make an app for my reading group: each book with its pages, and the total pages we've read this month?")
+    assert [k["name"] for k in group.kinds] == ["Book"], "pages said as a book's are no thing kept, wherever else they are said"
+    assert _fields(group, "Book").get("Pages") == "number" and any("total pages" in text for text in group.worked)
+    swap = keeps.read("I run a small book swap. Keep the books with their titles and owners.")
+    assert [k["name"] for k in swap.kinds] == ["Book"], "the books kept are not what is made, and their titles are theirs"
+    assert {"Titles", "Owners"} <= set(_fields(swap, "Book"))
+    fuel = keeps.read("Make me an app for my car: each fill-up with the litres and the kilometres driven.")
+    assert [(k["name"], k["many"]) for k in fuel.kinds] == [("Fill-up", "Fill-ups")], "a name joined by a hyphen is kept whole"
+    # "and the kilometres driven" is parsed as joined to the fill-up itself, not to its litres, and is not read as its.
+    assert "Litres" in _fields(fuel, "Fill-up")
+
+
+def test_a_thing_said_two_ways_is_one_and_which_one_points_at_it(stand_ins, monkeypatch):
+    from core.epistemics import what_her_record_refutes
+
+    reads, follows, _seen = stand_ins
+    reads.update({"how much": "money", "total": "worked out"})
+    follows += [("payment", "how much"), ("payment", "which child")]
+    asked_of = what_her_record_refutes.how_far_each_follows
+    # Kids are children and children kids, and both are people; a payment is none of them.
+    same = {("kids", "childs"), ("childs", "kids"), ("kids", "people"), ("childs", "people")}
+
+    def how_far_each_follows(premise, hypotheses):
+        if not premise.startswith("They are "):
+            return asked_of(premise, hypotheses)
+        said = premise.removeprefix("They are ").rstrip(".")
+        return [1.0 if h.removeprefix("They are ").rstrip(".") == said or (said, h.removeprefix("They are ").rstrip(".")) in same else -0.9 for h in hypotheses]
+
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", how_far_each_follows)
+    kept = keeps.read("A pocket money app for my kids: each payment with which child and how much, and the total each child has had.")
+    assert [(k["name"], k["many"]) for k in kept.kinds] == [("Payment", "Payments"), ("Child", "Kids")], \
+        "my kids and which child are one thing, named as each was said"
+    assert _fields(kept, "Payment").get("Which child") == "one Child", "which child points at one of them"
+    assert _fields(kept, "Child") == {"Name": "words"}, "a thing kept that is people is called by a name"

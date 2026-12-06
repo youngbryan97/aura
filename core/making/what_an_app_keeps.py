@@ -6,11 +6,16 @@ is read here, and the kit takes the reading.
 
 What was asked is cut where English cuts a list: at commas, colons, the ends of sentences and every "and" or "or". The
 things that may be kept are the nouns said of many ("the books I am reading") or of each one ("each run"), and whoever is
-said to do something ("who paid"). Each piece is read for what of the app it is by her encoder, beside examples of each
+said to do something ("who paid"). A noun said as a part of something is no thing kept, wherever else it is said: what
+something else has ("its pages", "their titles"), what one thing is said with ("each fill-up with the litres"), and the
+unit of a measure ("in minutes"). What a request makes is one new thing ("an app"); "keep the books" keeps them. Two
+names of one thing ("my kids" and "each child") are one thing where each said of them bears the other out, and "which
+child" points at one of them. Each piece is read for what of the app it is by her encoder, beside examples of each
 kind of field the records piece keeps and of what is worked out or is no part of what is kept. Each field is then held
 against each thing it may be of by her entailment reader ("Each run has a distance"), and is kept of the thing it is borne
 out of most, where it is borne out at all. Its kind is read again beside that thing, for "time" alone may be a day, and
-the time of a run is how long it took. A field that says who did something points at the people kept.
+the time of a run is how long it took. A field that says who did something points at the people kept: a thing kept
+that is borne out as people, or else people kept for it.
 
 The asker's own doing is left off a piece only where something is done to it: "where we put in who paid" keeps who paid,
 and in "when I last took it" the doing is what is kept. A clause that says which things are kept ("the books I am
@@ -24,9 +29,20 @@ fields; and the kind of 41 of the 45. Where it does no better: a thing named two
 field said only as something done ("I tap to say I've watered it"), and fields that are worked out of others, which are
 set aside here and are not yet read into what the engine works out.
 
+The same evening 15 more requests (BLIND v2, run once for what is worked out) showed it reading a thing's own parts as
+things kept ("its pages", "with the litres", "in minutes"), "keep the books" as making them, and "each cutting" as a verb;
+4 of the 15 were read as nothing. The rules above for parts, for what is made, and for two names of one thing came from
+them. On 15 more written before any of them and run once (BLIND v3), beside the reader as it was: 25 of 32 fields found
+against 23, and the kind of 20 against 19; the same 15 of 19 things, and the same two requests read as nothing ("Keep
+each meeting with its date", "my students and what each one owes me"). On the first 15, 51 fields against 50, and her
+own eight are read as before. Where it does no better: where the parser joins a part to the thing itself ("each fill-up
+with the litres and the kilometres driven"), and pieces her encoder reads as worked out that are kept ("when I last did
+it"). Asking her entailment reader whether such a piece is kept took "pace worked out" and "ones that are due" as kept,
+so it is not done.
+
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
-"every"), the quantifiers that count a field ("how many"), "who" for whoever does something, and "one" for a thing said
-before. Her model fills in none of it.
+"every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
+before, "with" for what one thing is said with, "in" before a unit, and "which" before one of what is kept. Her model fills in none of it.
 """
 from __future__ import annotations
 
@@ -74,6 +90,8 @@ _ONE_AT_A_TIME = frozenset({"each", "every"})
 _COUNTING = frozenset({"many", "much"})
 #: A field of one of these points at whoever is said to do something.
 _PEOPLE = ("one person", "many person")
+#: What a field that points at one of the things kept is, while it is read ("which child").
+_POINTS_AT = "one of a thing kept"
 #: The longest name a field is given.
 _LONGEST_NAME = 40
 
@@ -126,9 +144,25 @@ def _many(t: Any) -> str:
     return lemma + "s"
 
 
+def _a_part(t: Any, made: set[int]) -> bool:
+    """Whether a noun is said as a part of something rather than as things kept: what something else has ("its pages",
+    "their titles"), what one thing is said with ("each fill-up with the litres"), or the unit of a measure ("in minutes").
+    A noun joined to one of these by "and" is one too."""
+    while t.dep_ == "conj":
+        t = t.head
+    if any(c.dep_ == "poss" and _person(c) == "3" for c in t.children):
+        return True
+    if t.dep_ != "pobj":
+        return False
+    prep = t.head
+    if prep.lower_ == "with":
+        return prep.head.pos_ in {"NOUN", "PROPN"} and prep.head.i not in made
+    return prep.lower_ == "in" and not any(c.dep_ in {"det", "poss", "amod", "compound", "nummod"} for c in t.children)
+
+
 def _could_be_kept(t: Any, made: set[int]) -> bool:
-    """A noun more than one of which may be kept: said of many and not counted, or of each one."""
-    if t.pos_ != "NOUN" or t.i in made or t.lemma_ == "one":
+    """A noun more than one of which may be kept: said of many and not counted, or of each one, and no part of another."""
+    if t.pos_ != "NOUN" or t.i in made or t.lemma_ == "one" or _a_part(t, made):
         return False
     each = any(c.lower_ in _ONE_AT_A_TIME and all(x.pos_ in {"ADJ", "NOUN", "PROPN"} or x.dep_ in {"amod", "compound"} for x in c.doc[c.i + 1:t.i])
                for c in t.children if c.i < t.i)
@@ -182,13 +216,16 @@ def _said_of_it(piece: list[Any], kinds: dict[str, Any], also: dict[str, str]) -
     if at and at[-1] == len(piece) - 1:
         return []
     rest = piece[at[-1] + 1:] if at else piece
+    # The rest of a name joined by a hyphen ("fill-up") is the thing's, and no part of what is said of it.
+    if at and len(rest) > 1 and rest[0].text == "-" and not piece[at[-1]].whitespace_:
+        rest = rest[2:]
     if at:
         thing = piece[at[-1]]
         which = {d.i for c in thing.children if c.dep_ == "relcl"
                  and any(s.dep_ in {"nsubj", "nsubjpass"} and _person(s) in {"1", "2"} for s in c.children)
                  for d in c.subtree if not any(a.dep_ == "prep" and a.head.i == c.i and a.i > c.i for a in [d, *d.ancestors])}
         rest = [t for t in rest if t.i not in which]
-    while rest and (rest[0].pos_ in {"ADP", "PART", "DET", "CCONJ"} or rest[0].dep_ == "poss" or rest[0].lemma_ == "have"):
+    while rest and (rest[0].pos_ in {"ADP", "PART", "DET", "CCONJ", "PUNCT"} or rest[0].dep_ == "poss" or rest[0].lemma_ == "have"):
         rest = rest[1:]
     return rest
 
@@ -221,15 +258,21 @@ def read(asked: str) -> Kept | None:
     if doc is None:
         return None
     asked_with = [t for t in doc if t.pos_ == "VERB" and _asks(t)]
-    made = {c.i for v in asked_with for c in v.children if c.dep_ in {"dobj", "ccomp", "oprd"} and c.pos_ == "NOUN"}
+    made = {c.i for v in asked_with for c in v.children if c.dep_ in {"dobj", "ccomp", "oprd"} and c.pos_ == "NOUN" and c.tag_ == "NN"}
+    parts = {t.lemma_.lower() for t in doc if t.pos_ == "NOUN" and _a_part(t, made)}
     kinds: dict[str, Any] = {}
+    #: A thing's whole name, where it is said in two words joined by a hyphen ("fill-up").
+    whole: dict[str, str] = {}
     for t in doc:
-        if _could_be_kept(t, made):
+        if _could_be_kept(t, made) and t.lemma_.lower() not in parts:
             kinds.setdefault(t.lemma_.lower(), t)
         after = doc[t.i + 1] if t.i + 1 < len(doc) else None
         # "each run": what follows a word for each one of many is one of them, however the parse tagged it.
         if t.lower_ in _ONE_AT_A_TIME and after is not None and after.pos_ in {"NOUN", "VERB", "PROPN"} and after.i not in made and after.lemma_ != "one":
-            kinds.setdefault(after.lemma_.lower(), after)
+            name = after.lemma_.lower() if after.pos_ != "VERB" else after.lower_
+            kinds.setdefault(name, after)
+            if after.i + 2 < len(doc) and doc[after.i + 1].text == "-" and not doc[after.i + 1].whitespace_:
+                whole.setdefault(name, f"{after.lower_}-{doc[after.i + 2].lower_}")
     # A thing named one way inside another ("houseplants" and "plant") is one thing, kept by the longer name.
     also: dict[str, str] = {}
     for name in sorted(kinds, key=len, reverse=True):
@@ -239,18 +282,57 @@ def read(asked: str) -> Kept | None:
             kinds.pop(shorter)
     if not kinds:
         return None
+
+    #: More than one of a thing, as it was said where it was said so of the thing's other name ("my kids", "each child").
+    plural: dict[str, str] = {}
+
+    def many(k: str) -> str:
+        return f"{whole[k]}s" if k in whole else plural.get(k) or _many(kinds[k])
+
+    # Two names of one thing ("the people I'm buying for" and "each person", "my kids" and "which child") are one thing,
+    # where each said of them bears the other out; it is kept by the name said of one of them. And a thing kept that is
+    # borne out as people is who a field of people points at.
+    in_order = sorted(kinds, key=lambda k: kinds[k].i)
+    bears = {}
+    for k in in_order:
+        row = how_far_each_follows(f"They are {many(k)}.", [f"They are {many(o)}." for o in in_order] + ["They are people."])
+        if row is None:
+            return None
+        bears[k] = dict(zip([*in_order, " people"], row, strict=True))
+    named_too: dict[str, set[str]] = {k: {k} for k in in_order}
+    for i, a in enumerate(in_order):
+        for b in in_order[i + 1:]:
+            if a in kinds and b in kinds and min(bears[a][b], bears[b][a]) >= HELD_AT_LEAST:
+                keep, drop = (b, a) if kinds[b].tag_ == "NN" and kinds[a].tag_ != "NN" else (a, b)
+                if kinds[drop].tag_ == "NNS" and kinds[keep].tag_ != "NNS":
+                    plural[keep] = kinds[drop].text.lower()
+                also[drop] = keep
+                named_too[keep] |= named_too.pop(drop)
+                kinds.pop(drop)
+    people_kept = [k for k in in_order if k in kinds and max(bears[n][" people"] for n in named_too[k]) >= HELD_AT_LEAST]
     pieces: list[list[Any]] = []
+    links: list[tuple[list[Any], str]] = []
     for piece in _pieces(doc):
         # Of the piece a request is made in, only what is said after what it makes ("an app where we put in who paid").
         making = [i for i, t in enumerate(piece) if t.i in made]
+        asking = [i for i, t in enumerate(piece) if t in asked_with]
         if making:
             piece = piece[making[-1] + 1:]
-        elif any(t in asked_with for t in piece):
+        elif asking:
+            piece = piece[asking[-1] + 1:]
+        piece = _past_the_askers_doing(piece)
+        # "with which child", where children are kept: a field that points at one of them. Not "which episode is the
+        # longest", which asks which one, and is worked out.
+        which = next((i for i in range(len(piece) - 1) if piece[i].tag_ in {"WDT", "WP$"}
+                      and (piece[i + 1].lemma_.lower() in kinds or piece[i + 1].lemma_.lower() in also)
+                      and not any(t.pos_ in {"VERB", "AUX"} for t in piece[i + 2:])), None)
+        if which is not None:
+            links.append((piece[which:], also.get(piece[which + 1].lemma_.lower(), piece[which + 1].lemma_.lower())))
             continue
-        rest = _said_of_it(_past_the_askers_doing(piece), kinds, also)
+        rest = _said_of_it(piece, kinds, also)
         if any(t.pos_ in {"NOUN", "PROPN", "VERB", "ADJ", "NUM"} or t.tag_ in {"WP", "WRB", "WDT"} for t in rest):
             pieces.append(rest)
-    if not pieces:
+    if not pieces and not links:
         return None
     said = [" ".join(t.text for t in p) for p in pieces]
     choices = {**FIELD_KINDS, "not kept": NOT_KEPT, "worked out": WORKED_OUT}
@@ -267,43 +349,57 @@ def read(asked: str) -> Kept | None:
             worked.append(text)
         if what in {"not kept", "worked out"}:
             continue
-        both = how_far_each_follows(asked, [f"Each {k} has {text}." for k in owners] + [f"For each {k}, the app keeps {text}." for k in owners])
+        both = how_far_each_follows(asked, [f"Each {whole.get(k) or k} has {text}." for k in owners]
+                                    + [f"For each {whole.get(k) or k}, the app keeps {text}." for k in owners])
         if both is None:
             return None
         held = [max(a, b) for a, b in zip(both[:len(owners)], both[len(owners):], strict=True)]
         if held[_best(held)] >= HELD_AT_LEAST:
             fields[owners[_best(held)]].append({"kind": what, "rest": rest})
+    for piece, to in links:
+        owners_of = [k for k in owners if k != to]
+        text = " ".join(t.text for t in piece)
+        held = how_far_each_follows(asked, [f"Each {whole.get(k) or k} has {text}." for k in owners_of]) if owners_of else []
+        if held is None:
+            return None
+        if held and held[_best(held)] >= HELD_AT_LEAST:
+            fields[owners_of[_best(held)]].append({"kind": _POINTS_AT, "to": to, "rest": piece})
     owned = [(k, f) for k, fs in fields.items() for f in fs]
     if not owned:
         return None
+    linked = {f["to"] for _k, f in owned if f["kind"] == _POINTS_AT}
 
     def beside(k: str, f: dict[str, Any]) -> str:
-        words = " ".join(_many(kinds[k]) if t.lemma_ == "one" and t.tag_ == "NNS" else k if t.lemma_ == "one" else t.text for t in f["rest"])
+        words = " ".join(many(k) if t.lemma_ == "one" and t.tag_ == "NNS" else k if t.lemma_ == "one" else t.text for t in f["rest"])
         return f"the {words} of a {k}" if f["rest"][0].pos_ in {"NOUN", "ADJ", "DET"} and f["rest"][0].lemma_ != "one" else words
 
-    again = nearness_to([beside(k, f) for k, f in owned], FIELD_KINDS)
+    read_again = [(k, f) for k, f in owned if f["kind"] != _POINTS_AT]
+    again = nearness_to([beside(k, f) for k, f in read_again], FIELD_KINDS) if read_again else None
     if again is not None:
-        for (_k, f), row in zip(owned, again, strict=True):
+        for (_k, f), row in zip(read_again, again, strict=True):
             f["kind"] = list(FIELD_KINDS)[_best(row)]
     people = any(f["kind"] in _PEOPLE for _k, f in owned)
-    person = "person" if "person" not in kinds else "someone"
+    person = people_kept[0] if people_kept else "person"
+    people_many = many(person).capitalize() if people_kept else _many_named(person)
     out: list[dict[str, Any]] = []
     for k, fs in fields.items():
-        if not fs:
+        if not fs and not (people and k == person) and k not in linked:
             continue
         made_of: list[dict[str, str]] = []
         for f in fs:
             kind = f["kind"]
             if kind in _PEOPLE:
-                kind = f"one {person.capitalize()}" if kind == "one person" else f"many {_many_named(person)}"
+                kind = f"one {(whole.get(person) or person).capitalize()}" if kind == "one person" else f"many {people_many}"
+            elif kind == _POINTS_AT:
+                kind = f"one {(whole.get(f['to']) or f['to']).capitalize()}"
             name = _named(f["rest"], f["kind"])
             if name and name.lower() not in {x["name"].lower() for x in made_of}:
                 made_of.append({"name": name, "kind": kind})
         if not any(f["kind"] == "words" for f in made_of):
-            made_of.insert(0, {"name": k.capitalize(), "kind": "words"})
-        out.append({"name": k.capitalize(), "many": _many(kinds[k]).capitalize(), "fields": made_of[:10]})
-    if people:
-        out.append({"name": person.capitalize(), "many": _many_named(person), "fields": [{"name": "Name", "kind": "words"}]})
+            made_of.insert(0, {"name": "Name" if k in people_kept else (whole.get(k) or k).capitalize(), "kind": "words"})
+        out.append({"name": (whole.get(k) or k).capitalize(), "many": many(k).capitalize(), "fields": made_of[:10]})
+    if people and not people_kept:
+        out.append({"name": person.capitalize(), "many": people_many, "fields": [{"name": "Name", "kind": "words"}]})
     return Kept(kinds=out[:3], worked=worked)
 
 
