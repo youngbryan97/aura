@@ -1011,6 +1011,8 @@ const Frame = (() => {
   // list, nothing is said.
   // LIVE 5 December 2026 a reading log's tests put in books with pages and finished, where its own had how_many_pages_it_has
   // and finish_date, and every mend went to the program.
+  // Whether ``name`` is a name in ``code``, whole.
+  const aNameIn = (code, name) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(code);
   function rowsOfAnother(put) { if (!put || typeof put !== "object") return [];
     const own = Object.values(P).filter((f) => typeof f === "function").map((f) => String(f.inner || f)).join("\n"), kits = Object.entries(P).filter(([k, v]) => v && typeof v === "object" && !Array.isArray(v) && new RegExp(`(?<![\\w$.])${k}\\s*\\.`).test(own));
     const called = kits.flatMap(([k, v]) => Object.entries(v).filter(([m, f]) => typeof f === "function" && new RegExp(`(?<![\\w$.])${k}\\s*\\.\\s*${m}(?![\\w$])`).test(own)).map(([, f]) => String(f)));
@@ -1034,11 +1036,15 @@ const Frame = (() => {
     return [...found]; }
   // Which of the program's own functions each test ran, told with what it found: where the fault is likeliest is in what the tests
   // that fail ran and those that hold did not (core/making/maker.py, where_the_fault_is).
+  // Whether the program's functions are watched for what is thrown from within them (rules).
+  let watched = false;
   function rules(tests, nothing) {
     const own = Object.keys(P).filter((k) => typeof P[k] === "function" && !(P.beside || []).includes(k)), was = {}; let ran = null;
-    for (const k of own) { const f = P[k]; was[k] = f; P[k] = function (...a) { if (ran) ran.add(k); return f.apply(this, a); }; P[k].inner = f; }
-    try { return (tests || []).map(([name, body]) => { ran = new Set(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
-    finally { for (const k of own) P[k] = was[k]; ran = null; }
+    // What is thrown from within a function of the program is marked as it passes out of it: the program's code runs only in its own
+    // functions, and in what they call.
+    for (const k of own) { const f = P[k]; was[k] = f; P[k] = function (...a) { if (ran) ran.add(k); try { return f.apply(this, a); } catch (e) { if (e && typeof e === "object" && !e.ofTheProgram) { try { e.ofTheProgram = k; } catch (x) { /* a frozen throw is left as it is */ } } throw e; } }; P[k].inner = f; }
+    try { watched = true; return (tests || []).map(([name, body]) => { ran = new Set(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
+    finally { for (const k of own) P[k] = was[k]; ran = null; watched = false; }
   }
   function ruled(name, body, nothing) { const was = tryOne(name, () => once(body)); if (!was.ok && !was.broke && !was.theTest && !nothing) writtenToTheExample(name, body, was);
     if (!was.ok && !was.broke && !was.theTest && !nothing && !isGame()) pressedAnother(name, body, was); delete was.pressed;
@@ -1076,13 +1082,18 @@ const Frame = (() => {
   function asAnError(thrown) {
     try { if (thrown instanceof Error) { thrown.message += ""; return thrown; } } catch (x) { /* a message nothing can be added to */ }
     const e = new Error(thrown && thrown.message !== undefined ? String(thrown.message) : String(thrown));
-    if (thrown && typeof thrown === "object") { e.name = String(thrown.name || e.name); if (thrown.theTest) e.theTest = true; }
+    if (thrown && typeof thrown === "object") { e.name = String(thrown.name || e.name); if (thrown.theTest) e.theTest = true; if (thrown.ofTheProgram) e.ofTheProgram = thrown.ofTheProgram; }
     if (e.name === "SecurityError") { e.theTest = true; e.message += "; the test reaches for what a trial has not got, the browser's own storage, and an app's state is kept between openings by what it runs in"; }
     return e;
   }
   function once(body, named) { { waiting = []; const t = cameTo = tester(named); try { try { body(t); } catch (e) { judged(); throw e; } judged(); } catch (thrown) { const e = asAnError(thrown), t_ = t.__told; e.got = t_.did();
       // What a test made for itself not being what it takes it for is the test's own.
       const own = /^([A-Za-z_$][\w$]*)\.[\w$]+ is not a function/.exec(String(e && e.message)); if (own && own[1] !== "t" && !(own[1] in P) && new RegExp(`\\b(?:const|let|var)\\s+${own[1].replace(/\$/g, "\\$")}\\b|\\b${own[1].replace(/\$/g, "\\$")}\\s*=>`).test(String(body))) e.theTest = true;
+      // A name the test uses that is defined nowhere, reached for outside every function of the program, is the test's own. LIVE 6
+      // December 2026 a cycling log's test, written again by her model, began "constargs = ...", and every mend after it went to the
+      // program for "args is not defined".
+      const unknown = e instanceof ReferenceError && /^([A-Za-z_$][\w$]*) is not defined|^Can't find variable: ([A-Za-z_$][\w$]*)/.exec(String(e.message)), missing = unknown && (unknown[1] || unknown[2]);
+      if (missing && watched && !e.theTest && !e.ofTheProgram && aNameIn(String(body), missing)) { e.theTest = true; e.message += `; the test reaches for ${missing}, which it has not made, outside everything the program runs`; }
       const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; }
       const other = t_.rowsOfAnother(); if (other.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test puts into ${other.map(([k, odd, lacks]) => `${k} rows with ${odd.join(", ")}, which nothing in the program names, and without ${lacks.join(", ")}, which each of its own has`).join("; and into ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`;
         // Where each thing it looked for is shown, by the headings it is under: what is cut from "it shows" may be where it is.
