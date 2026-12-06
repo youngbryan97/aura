@@ -38,6 +38,10 @@ def _written_with(data: dict, renamed: dict[str, str]) -> str:
     return "made() {\n    return " + json.dumps(changed, indent=2) + ";\n  }"
 
 
+def _renames_said(made) -> list[str]:
+    return [row["words"] for row in made.work.seen()["happened"] if row.get("what") == "says" and "is called" in (row.get("words") or "")]
+
+
 def test_a_field_called_something_else_is_called_so_in_every_rule_that_read_it():
     data = engine_taken(EngineApp(**_RIDES))
     assert made_of_function(ENGINE_APP, data) == "made"
@@ -69,11 +73,17 @@ def test_a_program_whose_data_her_model_changed_is_whole_as_its_data_now_says(tm
         made = maker._Maker("rides", ask=ask, write=ask, work=Work("w", "rides"), folder=tmp_path, browser=browser)
         made.design = await made._begun_on(design, ENGINE_APP, data)
         await made.coded([r.says for r in made.design.rules])
+        one_way = made.parts.copy()
+        one_way.functions["made"] = _written_with(data, {"Cycling": "Name", "How far i went": "Distance"})
+        await made.tried(one_way, quiet=True)
+        said.append(len(_renames_said(made)))
         made.parts.functions["made"] = _written_with(data, {"Cycling": "Name", "How far i went": "Distance"})
         trial = await made.tried()
         return made, trial
 
+    said: list[int] = []
     made, trial = _in_a_browser(run)
+    assert said == [0] and len(_renames_said(made)) == 1, "a way of changing it that is tried is not said; the program as it stands is, once"
     got = made.design
     assert [f["name"] for f in got.course["kinds"][0]["fields"]] == ["Name", "Distance", "Date"]
     assert set(got.state["rides"][0]) >= {"name", "distance", "date"} and "how_far_i_went" not in got.state["rides"][0]

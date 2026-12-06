@@ -1219,7 +1219,10 @@ class _Maker:
         state = await what_it_begins_as(design.model_copy(update={"state": {}, "course": data}), parts.code(), self.browser)
         if not state:
             return design
-        if names:
+        # Said of the program as it stands, and not of each way of changing it that is tried. LIVE 5 December 2026 it was said
+        # twelve times in a minute of a reading log, once for each small edit tried. A change that is kept is said the next
+        # time the program is tried, for its design is the one that follows it then.
+        if names and parts is self.parts:
             self.work.says("What it is made of was changed: " + "; ".join(f"{a} is called {b}" for a, b in names.items())
                            + ", in every rule that read it too.")
         controls = [Control(**c) for c in kit.controls(data)] if kit.of == "app" else design.controls
