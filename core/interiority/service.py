@@ -1049,6 +1049,10 @@ def register_interiority(orchestrator: Any = None) -> InteriorityService:
             "interiority registered but is not retrievable from the container; "
             "every consumer will read None"
         )
+    # Its channels say how it stands from now, not from its first event.
+    from core.interiority import telemetry as _telemetry
+
+    _telemetry.at_rest(service)
     return service
 
 
