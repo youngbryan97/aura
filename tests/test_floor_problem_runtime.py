@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
-from core.cognition.floor_problem import FloorProblemRequest
+from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
 from core.cognition.floor_procedure import (
     FLOOR_REQUEST, FLOOR_STATUS, analyze_observed_floor_problem, floor_analysis_backend, register_floor_analysis,
 )
@@ -97,6 +97,29 @@ def test_a_solved_regime_is_remembered_rebound_and_checked_on_a_new_model(tmp_pa
     changed = solve(transferred)
     assert changed["status"] != "proved"
     assert changed["proof_source"] == "synthesis"
+
+
+def test_retained_policy_completes_an_unseen_entry_with_less_machinery(tmp_path):
+    model = _regime()
+    problem = model["problem"]
+    stage, action, demand = V("stock"), V("add"), V("consume")
+    transition = IF(SAME(stage, N(0)),
+                    IF(SAME(action, N(1)), N(1), IF(demand, N(-1), N(1))),
+                    IF(SAME(stage, N(1)), IF(SAME(action, N(0)), N(0), N(-1)),
+                       IF(SAME(stage, N(2)), N(3), N(-1))))
+    problem["state_space"] = {"stock": {"start": -1, "stop": 10**25}}
+    problem["exit"] = written_down(build(N(0)))
+    problem["successor"] = [written_down(build(transition, ("stock", "add", "consume")))]
+    memory = FloorPolicyMemory(tmp_path / "policy.sqlite3")
+    learned = solve_floor_problem(FloorProblemRequest.model_validate(model), memory=memory)
+    assert learned["status"] == "proved" and learned["refinements"] > 0
+
+    problem["entry"] = written_down(build(SAME(stage, N(1)), ("stock",)))
+    request = FloorProblemRequest.model_validate(model)
+    warm = solve_floor_problem(request, memory=FloorPolicyMemory(tmp_path / "policy.sqlite3"))
+    cold = solve_floor_problem(request)
+    assert warm["status"] == cold["status"] == "proved"
+    assert warm["proof_source"] == "reverified_prior_policy" and warm["work"] < cold["work"]
 
 
 def test_planner_cannot_promote_a_model_authored_problem_to_evidence():

@@ -18544,6 +18544,46 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
 
 
 @pytest.mark.asyncio
+async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(monkeypatch):
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    async def no_draft(*_args, **_kwargs):
+        pytest.fail("the Floor owns the exact request through delivery")
+
+    def no_semantic_work(*_args, **_kwargs):
+        pytest.fail("the complete problem already identifies its input contract")
+
+    monkeypatch.setattr("interface.routes.chat_what_is_asked.her_client", no_semantic_work)
+    monkeypatch.setattr("core.conversation.chat_preflight.inject_operational_self_context", no_draft)
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_draft)
+    patch_chat_lane(monkeypatch, "_repair_final_degraded_reply_with_provenance", no_draft)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_draft)
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message="max x in [0, 4] min y in [1, 3]: x*y", session_id="floor-arithmetic"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+
+    payload = json.loads(response.body)
+    assert response.status_code == 200
+    assert payload["status"] == "floor_proved"
+    assert payload["response"] == "The exact minimax value is 4. The policy chooses 4 for x at the supplied position."
+    contract = payload["live_turn_contract"]
+    assert contract["model_native_output"] is False
+    assert contract["semantic_completion_satisfied"] is True
+    assert contract["answer_delivery_proven"] is True
+    assert contract["final_text_authorship"] == "native_floor_receipt"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fresh", [True, False])
 async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypatch, fresh):
     import time

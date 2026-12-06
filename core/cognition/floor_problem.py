@@ -252,11 +252,25 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def floor_receipt_matches(receipt: dict[str, Any], request: FloorProblemRequest) -> bool:
+    """Check that the worker's receipt belongs to this exact admitted problem."""
+    body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
+    return (receipt.get("schema") == "aura.floor_analysis.v1"
+            and receipt.get("kind") == request.problem.kind
+            and receipt.get("status") in ("proved", "refuted", "unresolved", "invalid")
+            and receipt.get("request_sha256") == _digest(request.model_dump(mode="json", by_alias=True))
+            and receipt.get("receipt_sha256") == _digest(body))
+
+
+def seal_floor_result(request: FloorProblemRequest, answer: dict[str, Any]) -> dict[str, Any]:
+    receipt = {"schema": "aura.floor_analysis.v1", "kind": request.problem.kind,
+               "request_sha256": _digest(request.model_dump(mode="json", by_alias=True)), **answer}
+    return {**receipt, "receipt_sha256": _digest(receipt)}
+
+
 def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None) -> dict[str, Any]:
     """Execute the typed problem and bind its result to the supplied input."""
     compiler = _Compiler()
     problem = request.problem
     answer = _minimax(request, problem, compiler) if isinstance(problem, FloorGameProblem) else _regime(request, problem, compiler, memory)
-    receipt = {"schema": "aura.floor_analysis.v1", "kind": problem.kind,
-               "request_sha256": _digest(request.model_dump(mode="json", by_alias=True)), **answer}
-    return {**receipt, "receipt_sha256": _digest(receipt)}
+    return seal_floor_result(request, answer)

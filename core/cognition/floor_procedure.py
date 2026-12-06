@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
@@ -16,11 +17,27 @@ from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, observed_ro
 FLOOR_REQUEST = "floor:request"
 FLOOR_RESULT = "floor:result"
 FLOOR_STATUS = "floor:status"
+FLOOR_WAY = "proving an integer decision problem"
+FLOOR_PROBLEM = "floor"
 _CONTRACT = "aura.floor_problem.v1"
 _SIGNATURE = Signature(
     preconditions=(Precondition(FLOOR_REQUEST, "mapping"),),
     effects=(Effect(FLOOR_RESULT, "mapping"), Effect(FLOOR_STATUS, "string")),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedFloorProblem:
+    """A checked input contract and its originating observation."""
+
+    request: FloorProblemRequest
+    roots: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request, FloorProblemRequest):
+            raise TypeError("Floor problem needs a validated typed request")
+        if not self.roots or MODEL_ROOT in self.roots or UNKNOWN_ROOT in self.roots:
+            raise ValueError("Floor observation needs known non-model provenance")
 
 
 def register_floor_analysis(registry: ProcedureRegistry) -> Procedure:

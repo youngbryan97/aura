@@ -102,6 +102,21 @@ def _integer_product(bounds: _Product, names: tuple[str, ...]) -> dict[str, rang
     return values
 
 
+def _bound_successor(
+    program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], meter: _Meter,
+) -> tuple[int, int] | None:
+    """Bound each reachable result of a conditional transition."""
+    bounds = bound_affine_floor_program(program, domains, meter=meter)
+    if bounds is not None or program.code.head != "if":
+        return bounds
+    _, yes, no = program.code.parts
+    left = _bound_successor(OpenFloorProgram(yes, program.scope), domains, meter)
+    right = _bound_successor(OpenFloorProgram(no, program.scope), domains, meter)
+    if left is None or right is None:
+        return None
+    return min(left[0], right[0]), max(left[1], right[1])
+
+
 @dataclass(frozen=True, slots=True)
 class FloorDomainDiscovery:
     state: tuple[tuple[str, range], ...] | None
@@ -171,7 +186,7 @@ def discover_regime_domain(
             domains = {**inputs, **disturbances, model.action: actions}
             outputs = {}
             for name, term in zip(model.state, model.successor, strict=True):
-                output = bound_affine_floor_program(term, domains, meter=meter)
+                output = _bound_successor(term, domains, meter)
                 if output is None:
                     return unresolved(f"could not bound successor for {name}")
                 outputs[name] = _Bounds(*map(meter.check_value, output))

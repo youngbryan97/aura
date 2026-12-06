@@ -4,11 +4,19 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
 
 _SCHEMA = "aura.floor_problem.v1"
+
+
+@dataclass(frozen=True, slots=True)
+class FloorTurnInput:
+    data: dict[str, Any]
+    show_receipt: bool
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -20,12 +28,13 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-async def read_explicit_floor_problem(message: str) -> tuple[str, str] | None:
-    """Interpret the whole admitted message as data in a versioned language."""
+def floor_problem_from_message(message: str) -> FloorTurnInput | None:
+    """Recognize a whole, explicitly expressed mathematical problem."""
     text = message.strip()
     if len(text) > 96_000:
         return None
-    if text.startswith("{"):
+    is_document = text.startswith("{")
+    if is_document:
         try:
             row = json.loads(text, object_pairs_hook=_unique_object)
         except (ValueError, RecursionError):
@@ -36,21 +45,33 @@ async def read_explicit_floor_problem(message: str) -> tuple[str, str] | None:
         row = read_quantified_integer_problem(text)
     if not isinstance(row, dict) or row.get("schema") != _SCHEMA:
         return None
+    return FloorTurnInput(row, show_receipt=is_document)
 
-    from core.cognition.floor_policy_memory import floor_policy_memory
+
+async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | None = None) -> tuple[str, str] | None:
+    """Work out the admitted problem and keep the turn's checked result."""
+    admitted = admitted if admitted is not None else floor_problem_from_message(message)
+    if admitted is None:
+        return None
+
     from core.cognition.floor_problem import FloorProblemRequest
-    from core.cognition.floor_procedure import analyze_observed_floor_problem
-    from core.cognition.procedure import get_procedure_registry
+    from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
+    from core.cognition.her_ways_of_thinking import integer_decision_proof
+    from core.cognition.invoking_herself import Concern, record_closed_invocation
     from core.conversation.session_scope import record_solved_answer
     from core.conversation.turn_evidence_custody import record_turn_grounding
 
+    began = time.monotonic()
     try:
-        request = FloorProblemRequest.model_validate(row)
-        receipt = await asyncio.to_thread(
-            analyze_observed_floor_problem, request, get_procedure_registry(),
-            roots=frozenset({"operator-floor-request:" + hashlib.sha256(message.encode()).hexdigest()}),
-            memory=floor_policy_memory(),
+        request = FloorProblemRequest.model_validate(admitted.data)
+        observation = ObservedFloorProblem(
+            request, frozenset({"operator-floor-request:" + hashlib.sha256(message.encode()).hexdigest()}),
         )
+        concern = Concern(message, "integer decision proof", task="conversation", private=True,
+                          problems={FLOOR_PROBLEM: {"observation": observation}})
+        receipt = await integer_decision_proof(concern)
+        if receipt is None:
+            return "The Floor proof did not produce a checked result.", "floor_unresolved"
     except ValidationError as exc:
         problems = [f"{'.'.join(map(str, error['loc']))} {error['msg']}"
                     for error in exc.errors(include_input=False)[:6]]
@@ -60,6 +81,16 @@ async def read_explicit_floor_problem(message: str) -> tuple[str, str] | None:
 
     status = receipt["status"]
     record_turn_grounding(f"Floor {receipt['kind']} finished with {status} under receipt {receipt['receipt_sha256']}.")
+    if status == "invalid":
+        return f"I couldn't run the Floor request. {receipt['reason']}", "invalid_floor_request"
+    from core.runtime.errors import record_degradation
+
+    try:
+        await asyncio.to_thread(record_closed_invocation, concern, FLOOR_WAY, receipt, time.monotonic() - began,
+                                verified=status in {"proved", "refuted"})
+    except (OSError, ValueError, RuntimeError) as exc:
+        record_degradation("chat.floor_proof_outcome", exc, severity="warning",
+                           action="kept the proof result and reported that its activity could not be recorded")
     if receipt["kind"] == "minimax" and status == "proved":
         summary = f"The exact minimax value is {receipt['value']}."
         if receipt["next_action"] is not None:
@@ -75,6 +106,6 @@ async def read_explicit_floor_problem(message: str) -> tuple[str, str] | None:
         summary = "The proof is unresolved. " + (receipt.get("reason") or "Some proof obligations remain open.")
     if status in {"proved", "refuted"}:
         record_solved_answer(f"Floor {receipt['kind']} proof", summary)
-    if not text.startswith("{"):
+    if not admitted.show_receipt:
         return summary, "floor_" + status
     return f"{summary}\n\n```json\n{json.dumps(receipt, sort_keys=True, indent=2)}\n```", "floor_" + status

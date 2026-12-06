@@ -92,9 +92,13 @@ def install_contract_health() -> bool:
     existed, nobody did.
     """
     try:
+        from core.cognition.floor_procedure import register_floor_analysis
+        from core.cognition.procedure import get_procedure_registry
         from core.cognition.procedure_adapters import install_the_learners
 
-        install_the_learners()
+        registry = get_procedure_registry()
+        install_the_learners(registry)
+        register_floor_analysis(registry)
     except Exception as exc:  # noqa: BLE001 - the report still works without it
         logger.debug("could not install the procedure economy: %s", exc)
     return _register(FRAGMENT_NAME, contract_health_fragment)

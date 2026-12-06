@@ -42,6 +42,7 @@ class Worked:
     asked: str
     answer: str
     how: str
+    evidence: dict[str, Any] | None = None
 
     def __str__(self) -> str:
         return f"{self.asked}: {self.answer} ({self.how})"
@@ -340,11 +341,30 @@ def _how_many(given: Mapping[str, Any]) -> tuple[str, str, str]:
     return f"how many whole numbers {name} from {first} to {last} fit {rule}", str(came), how
 
 
+def _floor(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    from core.cognition.floor_policy_memory import floor_policy_memory
+    from core.cognition.floor_problem import FloorProblemRequest, seal_floor_result
+    from core.cognition.floor_procedure import analyze_observed_floor_problem
+    from core.cognition.procedure import get_procedure_registry
+
+    request = FloorProblemRequest.model_validate(given["request"])
+    roots = given["roots"]
+    if not isinstance(roots, list) or any(not isinstance(root, str) or not root for root in roots):
+        raise ValueError("a Floor problem needs known observation roots")
+    try:
+        receipt = analyze_observed_floor_problem(request, get_procedure_registry(), roots=frozenset(roots),
+                                                 memory=floor_policy_memory())
+    except ValueError as exc:
+        receipt = seal_floor_result(request, {"status": "invalid", "reason": str(exc)[:280]})
+    return request.problem.kind, receipt["status"], "checked by the integer Floor", receipt
+
+
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
-ENGINES: dict[str, Callable[[Mapping[str, Any]], tuple[str, str, str]]] = {
+_EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
+ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
-    "how many": _how_many, "how sure": _how_sure, "quantity": _quantity,
+    "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
 }
 
 
@@ -355,17 +375,21 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
     import subprocess
 
     from core.governance_context import local_internal_governed_scope
+    from core.runtime.state_ownership import state_root
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     logger = logging.getLogger("Aura.Cognition.WorkedApart")
     if engine not in ENGINES or within_s <= 0.0:
         return None
     problem = json.dumps({"engine": engine, "given": {**given, "within_s": within_s}})
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    if engine == "floor":
+        env["AURA_STATE_ROOT"] = str(state_root())
     try:
         with local_internal_governed_scope("cognition.worked_apart", domain="tool_execution", receipt_prefix="worked-apart",
                                            constraints={"artifact": "aura.worked_apart.v1", "operation": engine}):
             done = await get_subprocess_gateway().run_async(
-                [sys.executable, "-m", _MODULE], cwd=_ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                [sys.executable, "-m", _MODULE], cwd=_ROOT, env=env,
                 timeout=within_s, input=problem, source="cognition.worked_apart", accelerator_capability="none")
     except (TimeoutError, subprocess.TimeoutExpired):
         logger.info("%s was not worked out in the %.0f s there were", engine, within_s)
@@ -378,7 +402,9 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
     if "answer" not in came:
         logger.info("%s: none of its kind", engine)
         return None
-    return Worked(engine, str(came["asked"]), str(came["answer"]), str(came["how"]))
+    evidence = came.get("evidence")
+    return Worked(engine, str(came["asked"]), str(came["answer"]), str(came["how"]),
+                  evidence if isinstance(evidence, dict) else None)
 
 
 def _hold_it(within_s: float) -> None:
@@ -405,8 +431,10 @@ def main() -> int:
     problem = json.loads(sys.stdin.read())
     _hold_it(float(problem["given"]["within_s"]))
     try:
-        asked, answer, how = ENGINES[problem["engine"]](problem["given"])
-        came: dict[str, str] = {"asked": asked, "answer": answer, "how": how}
+        asked, answer, how, *evidence = ENGINES[problem["engine"]](problem["given"])
+        came: dict[str, Any] = {"asked": asked, "answer": answer, "how": how}
+        if evidence:
+            came["evidence"] = evidence[0]
     # Whatever an engine cannot take is none of its kind: what went wrong can quote the problem, so only its sort is said.
     except Exception as why:  # noqa: BLE001
         came = {"none": type(why).__name__}

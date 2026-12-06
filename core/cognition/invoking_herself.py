@@ -624,6 +624,14 @@ def came_of(invocation: Invoked | None, good: bool) -> None:
     came_of_it(invocation.heard, invocation.way, good)
 
 
+def record_closed_invocation(concern: Concern, way: str, found: Any, elapsed: float, *, verified: bool) -> None:
+    """Record a complete input's native execution in the shared activity and outcome channels."""
+    _note_took(way, elapsed, done=True)
+    _publish(concern, way, found)
+    if verified:
+        came_of(Invoked(concern, way, found, elapsed, heard=None), True)
+
+
 #: Where what each of her ways came to is kept, by the task she turned to it in.
 CAME_TO = "what-her-ways-came-to"
 

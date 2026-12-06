@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.worked_apart import Worked, worked_apart
 
@@ -186,6 +187,32 @@ def _grid_available(concern: Concern) -> bool:
     from core.reasoning.grid_puzzles import parse_grid_puzzle
 
     return parse_grid_puzzle(concern.what) is not None
+
+
+def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
+    packet = concern.problems.get(FLOOR_PROBLEM, {})
+    observation = packet.get("observation") if isinstance(packet, Mapping) else None
+    return observation if isinstance(observation, ObservedFloorProblem) else None
+
+
+@a_way_she_can(FLOOR_WAY, "proves a safety policy or exact minimax value from an observed integer model",
+              available=lambda concern: _floor_problem(concern) is not None, exact_input=True)
+async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
+    from core.cognition.floor_problem import floor_receipt_matches
+    from core.cognition.floor_procedure import register_floor_analysis
+    from core.cognition.procedure import get_procedure_registry
+
+    observed = _floor_problem(concern)
+    if observed is None:
+        return None
+    register_floor_analysis(get_procedure_registry())
+    result = await worked_apart(
+        FLOOR_PROBLEM, {"request": observed.request.model_dump(mode="json", by_alias=True),
+                        "roots": sorted(observed.roots)}, within_s=concern.has_s,
+    )
+    if result is None or result.evidence is None or not floor_receipt_matches(result.evidence, observed.request):
+        return None
+    return result.evidence
 
 
 @_exact_way("mathematics", _Mathematics, "working out mathematics exactly",

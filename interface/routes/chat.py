@@ -7248,7 +7248,7 @@ async def _lifted_execute_narrow_desktop_objective_before_cognition(
 
 
 
-async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request, calculation=None, asked_this_turn=None):
+async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request, calculation=None, asked_this_turn=None, floor_input=None):
     _grounded_recall_context: str = ""
     _relational_memory_control = getattr(
         getattr(request, "state", None),
@@ -7284,6 +7284,7 @@ async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_c
         _grounded_recall_context=_grounded_recall_context,
         raw_user_message=_original_user_message,
         calculation=calculation,
+        floor_input=floor_input,
         asked_this_turn=asked_this_turn,
     )
     record_latency("preparation", time.time() - _preflight_began)
@@ -7911,23 +7912,27 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
     read_started = time.monotonic()
     calculation = None
+    floor_input = None
     if not (is_benchmark or conversation_only_surface or body.attachments):
         from core.conversation.computable_math import complete_integer_arithmetic
+        from interface.routes.chat_floor_analysis import floor_problem_from_message
 
-        calculation = complete_integer_arithmetic(_semantic_user_message)
+        floor_input = floor_problem_from_message(_semantic_user_message)
+        if floor_input is None:
+            calculation = complete_integer_arithmetic(_semantic_user_message)
     # A complete expression already establishes the whole requested effect.
     # Everything else still needs its ordinary reading beside the conversation.
     _turns_session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)
     _asked_this_turn = await read_what_this_turn_asks(
         _semantic_user_message, session_id=_turns_session, attachments=list(body.attachments or []),
-        skip=is_benchmark, closed_request=calculation is not None,
+        skip=is_benchmark, closed_request=calculation is not None or floor_input is not None,
     )
     body.attachments = files_meant(_asked_this_turn, _turns_session, list(body.attachments or []))
     record_latency("preparation", time.monotonic() - read_started)
     _grounded_recall_context, _preflight = await _api_chat_turn__grounded_recall_context(
         _chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message,
         body, conversation_only_surface, is_benchmark, request,
-        calculation=calculation, asked_this_turn=_asked_this_turn,
+        calculation=calculation, asked_this_turn=_asked_this_turn, floor_input=floor_input,
     )
     if _preflight.early_response is not None:
         return _preflight.early_response
@@ -8771,22 +8776,26 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             status: str = "ok",
             *,
             assertion_response: Any = None,
+            native_answer: _chat_preflight._NativeChatAnswer | None = None,
         ):
             nonlocal pending_exchange_id
-            final_text = _never_an_ellipsis(reply_text)
-            try:
-                from core.reasoning.symbolic_bridge import SymbolicBridge
+            closed_floor_request = (native_answer is not None and native_answer.closed_floor_request
+                                    and native_answer.text == reply_text and native_answer.status == status)
+            final_text = reply_text if closed_floor_request else _never_an_ellipsis(reply_text)
+            if not closed_floor_request:
+                try:
+                    from core.reasoning.symbolic_bridge import SymbolicBridge
 
-                final_text, exact_repairs = SymbolicBridge().repair_arithmetic_claims(
-                    final_text
-                )
-                if exact_repairs:
-                    logger.warning(
-                        "Exact claim verifier corrected %d fast-path arithmetic assertion(s) before commit.",
-                        len(exact_repairs),
+                    final_text, exact_repairs = SymbolicBridge().repair_arithmetic_claims(
+                        final_text
                     )
-            except _CHAT_RECOVERABLE_ERRORS as exact_exc:
-                record_degradation("chat.exact_claim_repair", exact_exc)
+                    if exact_repairs:
+                        logger.warning(
+                            "Exact claim verifier corrected %d fast-path arithmetic assertion(s) before commit.",
+                            len(exact_repairs),
+                        )
+                except _CHAT_RECOVERABLE_ERRORS as exact_exc:
+                    record_degradation("chat.exact_claim_repair", exact_exc)
             # A question with ONE right answer gets checked here, whatever lane
             # produced the text. Run 7 served these for arithmetic turns:
             #   'Get bit by Anaconda. Spend extra time roaming around…'
@@ -8800,12 +8809,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             # each of them. Only the deterministic arithmetic verdict is used:
             # it is the one judgement that is right or wrong rather than a
             # matter of style, so it can be applied to every path safely.
-            final_text, status = _hold_a_reasoning_answer_to_its_contract(
-                _semantic_user_message=_semantic_user_message,
-                final_text=final_text,
-                status=status,
-            )
-            if _grounded_recall_context:
+            if not closed_floor_request:
+                final_text, status = _hold_a_reasoning_answer_to_its_contract(
+                    _semantic_user_message=_semantic_user_message, final_text=final_text, status=status,
+                )
+            if _grounded_recall_context and not closed_floor_request:
                 from core.conversation.grounded_recall import (
                     grounded_quote_from_context,
                     repair_grounded_recall_speaker_attribution,
@@ -8824,10 +8832,13 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             state_projection_authority = _verified_state_projection_authority(
                 proof_status
             )
-
-            _new_text, _new_status = await _apply_desktop_objective_chokepoint(
-                final_text, proof_status
-            )
+            if closed_floor_request:
+                state_projection_authority = ("native_floor_receipt", "the exact Floor request has a native result")
+                _new_text, _new_status = final_text, proof_status
+                if proof_status not in {"floor_proved", "floor_refuted"}:
+                    response_confidence = "scoped"
+            else:
+                _new_text, _new_status = await _apply_desktop_objective_chokepoint(final_text, proof_status)
             if _new_status != proof_status:
                 final_text = _new_text
                 proof_status = _new_status
@@ -8882,7 +8893,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         "live_mind_generation_required": False,
                         "semantic_completion_contract_expected": True,
                         "semantic_completion_receipt_present": True,
-                        "semantic_completion_satisfied": True,
+                        "semantic_completion_satisfied": (not closed_floor_request
+                                                          or proof_status in {"floor_proved", "floor_refuted"}),
                     }
                 )
 
@@ -9055,7 +9067,16 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     response_path="desktop_required_fastpath_quality_failed",
                 )
 
-            final_text, output_contract_proven = _enforce_main_requested_output_contract(final_text)
+            if closed_floor_request:
+                output_contract_proven = True
+                _live_turn_trace.update({
+                    "final_requested_output_contract_evaluated": True,
+                    "final_requested_output_contract_required": True,
+                    "final_requested_output_contract_satisfied": True,
+                    "final_requested_output_contract_reasons": [],
+                })
+            else:
+                final_text, output_contract_proven = _enforce_main_requested_output_contract(final_text)
             if not output_contract_proven:
                 return await _fail_closed_degraded_desktop_reply(
                     final_text,
@@ -9218,7 +9239,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
 
         if native_answer := _preflight.native_answer:
-            return await _finalize_fastpath(native_answer.text, status=native_answer.status)
+            return await _finalize_fastpath(native_answer.text, status=native_answer.status, native_answer=native_answer)
 
         if not _qualified_state_serialization_owner:
             try:
