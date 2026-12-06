@@ -42,6 +42,34 @@ def test_unrelated_write_behind_names_are_not_gateway_calls():
     assert _scan_tree_scoped(ast.parse(source), "core/example.py") == {}
 
 
+def test_effects_use_the_bound_receiver_instead_of_its_package_like_name():
+    tree = ast.parse(textwrap.dedent("""
+        import asyncio
+        import requests
+
+        def keep(utterances, new):
+            requests = [utterance for utterance in utterances]
+            if new:
+                requests.append(new)
+            return requests
+
+        def uncertain(use_library):
+            requests = []
+            if use_library:
+                import requests
+            requests.get("https://example.test")
+
+        def real():
+            requests.get("https://example.test")
+
+        async def delegated():
+            await asyncio.to_thread(requests.get, "https://example.test")
+    """))
+    effects = _scan_tree_scoped(tree, "core/example.py")
+    network_scopes = {scope for category, _, scope, _ in effects if category == "raw_network"}
+    assert network_scopes == {"<module>.real", "<module>.uncertain", "<module>.delegated"}
+
+
 def test_atomic_append_behind_is_inventoried():
     source = 'from core.runtime.atomic_writer import atomic_append_text_behind as append\nappend(path, "line")'
     buckets = _scan_tree_scoped(ast.parse(source), "core/example.py")

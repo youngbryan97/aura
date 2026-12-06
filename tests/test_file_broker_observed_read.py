@@ -88,6 +88,25 @@ async def test_rollback_is_bound_to_its_published_file_version(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_rollback_of_a_new_file_requires_the_gateway_to_remove_it(tmp_path, monkeypatch):
+    broker = file_broker.SandboxedFileBroker()
+    broker._expanded_roots = [tmp_path]
+    target = tmp_path / "new.txt"
+    assert (await broker.write_file(str(target), "original"))["success"]
+
+    gateway = file_broker.get_file_write_gateway()
+    with monkeypatch.context() as override:
+        override.setattr(gateway, "delete_file", lambda *_args, **_kwargs: False)
+        assert not (await broker.rollback_last())["success"]
+    assert target.read_bytes() == b"original"
+    assert broker.get_status()["operations"] == 1
+
+    assert (await broker.rollback_last())["success"]
+    assert not target.exists()
+    assert broker.get_status()["operations"] == 0
+
+
+@pytest.mark.asyncio
 async def test_overwrite_backups_are_bounded_and_released(tmp_path, monkeypatch):
     monkeypatch.setattr(file_broker, "_MAX_ROLLBACK_BYTES", 5)
     broker = file_broker.SandboxedFileBroker()

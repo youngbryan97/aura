@@ -92,7 +92,7 @@
       "callee": "core.runtime.action_executor.ActionExecutor.execute",
       "canonical_owner": true,
       "category": "action_executor",
-      "count": 6,
+      "count": 5,
       "path": "core/skills/file_operation.py",
       "scope": "<module>.FileOperationSkill.execute"
     },
@@ -221,6 +221,14 @@
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
       "count": 1,
+      "path": "core/adaptation/dynamic_value_graph.py",
+      "scope": "<module>.DynamicValueGraph._save"
+    },
+    {
+      "callee": "core.runtime.atomic_writer.atomic_write_text",
+      "canonical_owner": false,
+      "category": "direct_atomic_file_write",
+      "count": 1,
       "path": "core/adaptation/online_lora_governor.py",
       "scope": "<module>.OnlineLoRAGovernor.write_status"
     },
@@ -231,6 +239,14 @@
       "count": 1,
       "path": "core/adaptation/star_reasoner.py",
       "scope": "<module>.STaRReasoner._save_stats"
+    },
+    {
+      "callee": "core.runtime.atomic_writer.atomic_write_text",
+      "canonical_owner": false,
+      "category": "direct_atomic_file_write",
+      "count": 1,
+      "path": "core/adaptation/value_autopoiesis.py",
+      "scope": "<module>.ValueAutopoiesis._save_state"
     },
     {
       "callee": "core.runtime.atomic_writer.atomic_write_bytes",
@@ -567,22 +583,6 @@
       "count": 1,
       "path": "core/autonomy/memory_persister.py",
       "scope": "<module>.MemoryPersister.replay_queue"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_write_text",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/autonomy/research_triggers.py",
-      "scope": "<module>._maybe_truncate_ring"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_write_text",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/autonomy/research_triggers.py",
-      "scope": "<module>.mark_consumed"
     },
     {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
@@ -1921,6 +1921,14 @@
       "scope": "<module>.write_scar_court_policy"
     },
     {
+      "callee": "core.runtime.atomic_writer.atomic_write_text",
+      "canonical_owner": false,
+      "category": "direct_atomic_file_write",
+      "count": 1,
+      "path": "core/memory/scar_formation.py",
+      "scope": "<module>.ScarFormationSystem._commit"
+    },
+    {
       "callee": "_atomic_write_json",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
@@ -2497,18 +2505,10 @@
       "scope": "<module>.PostActionReceiptStore.record"
     },
     {
-      "callee": "core.runtime.atomic_writer.atomic_append_text",
-      "canonical_owner": true,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/runtime/receipts.py",
-      "scope": "<module>.PracticeCurriculumStore.persist"
-    },
-    {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
       "canonical_owner": true,
       "category": "direct_atomic_file_write",
-      "count": 2,
+      "count": 1,
       "path": "core/runtime/receipts.py",
       "scope": "<module>.PracticeCurriculumStore.persist"
     },
@@ -2518,7 +2518,7 @@
       "category": "direct_atomic_file_write",
       "count": 2,
       "path": "core/runtime/receipts.py",
-      "scope": "<module>.ReceiptStore.emit"
+      "scope": "<module>.ReceiptStore.emit_with_status"
     },
     {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
@@ -3062,15 +3062,15 @@
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/adaptation/finetune_pipe.py",
-      "scope": "<module>.FinetunePipe.flush._rotate_dataset"
+      "scope": "<module>.FinetunePipe._commit_entries"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/adaptation/finetune_pipe.py",
-      "scope": "<module>.FinetunePipe.flush._write_batch"
+      "scope": "<module>.FinetunePipe._keep_candidates"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
@@ -3113,7 +3113,7 @@
       "scope": "<module>.NightlyLoRATrainer.run"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text_async",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
@@ -3409,15 +3409,7 @@
       "scope": "<module>.PrivatePhenomenology._sync_write_pruned_reflections"
     },
     {
-      "callee": "<file_write_gateway>.ensure_directory",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/agency/reminders.py",
-      "scope": "<module>._save"
-    },
-    {
-      "callee": "<file_write_gateway>.write_text",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_json",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
@@ -3639,6 +3631,14 @@
       "count": 1,
       "path": "core/autonomy/research_history.py",
       "scope": "<module>.ResearchHistory.append"
+    },
+    {
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/autonomy/research_triggers.py",
+      "scope": "<module>._store"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
@@ -3929,6 +3929,14 @@
       "scope": "<module>.ProceduralMemory._persist"
     },
     {
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/brain/reasoning_self_improvement.py",
+      "scope": "<module>.ReasoningSelfImprovement._persist"
+    },
+    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -3964,52 +3972,36 @@
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes_async",
       "canonical_owner": false,
       "category": "file_write_gateway",
-      "count": 2,
-      "path": "core/capabilities/document_service.py",
-      "scope": "<module>.DocumentService.create_pdf"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text_async",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
       "count": 1,
       "path": "core/capabilities/document_service.py",
-      "scope": "<module>.DocumentService.create_pdf"
+      "scope": "<module>.DocumentService._publish"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text_async",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/capabilities/document_service.py",
-      "scope": "<module>.DocumentService.create_text"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes_async",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_file",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/capabilities/file_broker.py",
-      "scope": "<module>.SandboxedFileBroker.write_bytes"
+      "scope": "<module>.SandboxedFileBroker._apply_rollback"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text_async",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/capabilities/file_broker.py",
-      "scope": "<module>.SandboxedFileBroker.write_file"
+      "scope": "<module>.SandboxedFileBroker._apply_rollback"
+    },
+    {
+      "callee": "<file_write_gateway>.write_bytes",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/capabilities/file_broker.py",
+      "scope": "<module>.SandboxedFileBroker._publish"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().ensure_directory_async",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/capabilities/web_asset_handler.py",
-      "scope": "<module>.WebAssetHandler.download_image"
-    },
-    {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_bytes_async",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
@@ -4063,6 +4055,14 @@
       "count": 1,
       "path": "core/cognition/semantic_development.py",
       "scope": "<module>.SemanticDevelopment.save"
+    },
+    {
+      "callee": "<file_write_gateway>.ensure_directory",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/cognition/semantic_usage_store.py",
+      "scope": "<module>.SemanticUsageStore.__init__"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().ensure_directory",
@@ -4193,12 +4193,12 @@
       "scope": "<module>.CRSMLoopMonitor.mark_dataset_consumed"
     },
     {
-      "callee": "core.runtime.file_write_gateway.write_text_behind",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/consciousness/crsm_lora_bridge.py",
-      "scope": "<module>.CRSMLoraBridge._persist_buffer"
+      "scope": "<module>.CRSMLoraBridge._write_observation_snapshots"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().drain_text",
@@ -6630,15 +6630,15 @@
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/self_modification/her_real_calls.py",
-      "scope": "<module>._write"
+      "scope": "<module>._keep_real_calls"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text_async",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/self_modification/her_real_calls.py",
-      "scope": "<module>.keep_her_real_calls"
+      "scope": "<module>._write"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
@@ -6913,20 +6913,20 @@
       "scope": "<module>.CheckpointService.save"
     },
     {
-      "callee": "<file_write_gateway>.ensure_directory_async",
+      "callee": "<file_write_gateway>.ensure_directory",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/skill_management/forged_artifact.py",
-      "scope": "<module>.ForgeLedger._write_async"
+      "scope": "<module>.ForgeLedger._write"
     },
     {
-      "callee": "<file_write_gateway>.write_text_async",
+      "callee": "<file_write_gateway>.write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/skill_management/forged_artifact.py",
-      "scope": "<module>.ForgeLedger._write_async"
+      "scope": "<module>.ForgeLedger._write"
     },
     {
       "callee": "<file_write_gateway>.ensure_directory_async",
@@ -7534,7 +7534,7 @@
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/understanding/requests_of_her.py",
-      "scope": "<module>.RequestsOfHer.keep"
+      "scope": "<module>.RequestsOfHer._write_snapshot"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
@@ -9409,22 +9409,6 @@
       "scope": "<module>.DynamicValueGraph._save"
     },
     {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/adaptation/dynamic_value_graph.py",
-      "scope": "<module>.DynamicValueGraph._save"
-    },
-    {
-      "callee": "pathlib.Path().unlink",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/adaptation/dynamic_value_graph.py",
-      "scope": "<module>.DynamicValueGraph._save"
-    },
-    {
       "callee": "self.data_dir.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -9569,22 +9553,6 @@
       "scope": "<module>.ValueAutopoiesis._save_state"
     },
     {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/adaptation/value_autopoiesis.py",
-      "scope": "<module>.ValueAutopoiesis._save_state"
-    },
-    {
-      "callee": "pathlib.Path().unlink",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/adaptation/value_autopoiesis.py",
-      "scope": "<module>.ValueAutopoiesis._save_state"
-    },
-    {
       "callee": "self.root.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -9711,14 +9679,6 @@
       "count": 1,
       "path": "core/agency/private_phenomenology.py",
       "scope": "<module>.PrivatePhenomenology.__init__"
-    },
-    {
-      "callee": "_PROJECT_DIR.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/agency/projects.py",
-      "scope": "<module>"
     },
     {
       "callee": "self.path.parent.mkdir",
@@ -10031,38 +9991,6 @@
       "count": 1,
       "path": "core/autonomy/research_cycle.py",
       "scope": "<module>.ResearchCycle.__init__"
-    },
-    {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/autonomy/research_triggers.py",
-      "scope": "<module>._maybe_truncate_ring"
-    },
-    {
-      "callee": "resolved_path.open",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/autonomy/research_triggers.py",
-      "scope": "<module>.emit_research_trigger"
-    },
-    {
-      "callee": "resolved_path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/autonomy/research_triggers.py",
-      "scope": "<module>.emit_research_trigger"
-    },
-    {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/autonomy/research_triggers.py",
-      "scope": "<module>.mark_consumed"
     },
     {
       "callee": "_DATA_DIR.mkdir",
@@ -10469,30 +10397,6 @@
       "canonical_owner": false,
       "category": "raw_file_mutation",
       "count": 1,
-      "path": "core/brain/reasoning_self_improvement.py",
-      "scope": "<module>.ReasoningSelfImprovement._persist"
-    },
-    {
-      "callee": "os.unlink",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/brain/reasoning_self_improvement.py",
-      "scope": "<module>.ReasoningSelfImprovement._persist"
-    },
-    {
-      "callee": "self._path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/brain/reasoning_self_improvement.py",
-      "scope": "<module>.ReasoningSelfImprovement._persist"
-    },
-    {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
       "path": "core/brain/reasoning_solved_cache.py",
       "scope": "<module>.ReasoningSolvedCache._persist"
     },
@@ -10628,28 +10532,12 @@
       "callee": "os.remove",
       "canonical_owner": false,
       "category": "raw_file_mutation",
-      "count": 2,
+      "count": 1,
       "path": "core/capabilities/file_broker.py",
       "scope": "<module>.SandboxedFileBroker._apply_rollback"
     },
     {
       "callee": "pathlib.Path().rmdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/capabilities/file_broker.py",
-      "scope": "<module>.SandboxedFileBroker._apply_rollback"
-    },
-    {
-      "callee": "pathlib.Path().unlink",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/capabilities/file_broker.py",
-      "scope": "<module>.SandboxedFileBroker._apply_rollback"
-    },
-    {
-      "callee": "shutil.copy2",
       "canonical_owner": false,
       "category": "raw_file_mutation",
       "count": 1,
@@ -10663,14 +10551,6 @@
       "count": 1,
       "path": "core/capabilities/file_broker.py",
       "scope": "<module>.SandboxedFileBroker._apply_rollback"
-    },
-    {
-      "callee": "shutil.copy2",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/capabilities/file_broker.py",
-      "scope": "<module>.SandboxedFileBroker._backup_for_overwrite"
     },
     {
       "callee": "dst.parent.mkdir",
@@ -10847,14 +10727,6 @@
       "count": 2,
       "path": "core/consciousness/closed_loop.py",
       "scope": "<module>.ClosedCausalLoop._setup_save_dir"
-    },
-    {
-      "callee": "PERSIST_PATH.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/consciousness/crsm_lora_bridge.py",
-      "scope": "<module>.CRSMLoraBridge.__init__"
     },
     {
       "callee": "NARRATIVE_PATH.parent.mkdir",
@@ -11657,14 +11529,6 @@
       "scope": "<module>._run_generated_solver"
     },
     {
-      "callee": "root.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/learning/compounding_scheduler.py",
-      "scope": "<module>.CompoundingScheduler._state_path"
-    },
-    {
       "callee": "self.work_dir.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -12455,38 +12319,6 @@
       "count": 1,
       "path": "core/memory/scar_court.py",
       "scope": "<module>.ScarCourt._record"
-    },
-    {
-      "callee": "_DATA_DIR.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/memory/scar_formation.py",
-      "scope": "<module>.ScarFormationSystem.__init__"
-    },
-    {
-      "callee": "_DATA_DIR.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/memory/scar_formation.py",
-      "scope": "<module>.ScarFormationSystem._save"
-    },
-    {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/memory/scar_formation.py",
-      "scope": "<module>.ScarFormationSystem._save"
-    },
-    {
-      "callee": "pathlib.Path().unlink",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/memory/scar_formation.py",
-      "scope": "<module>.ScarFormationSystem._save"
     },
     {
       "callee": "self.storage_file.parent.mkdir",
@@ -15913,20 +15745,20 @@
       "scope": "<module>.CapabilityDiscovery._discover_network"
     },
     {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
+      "count": 1,
+      "path": "core/capabilities/clipboard_manager.py",
+      "scope": "<module>.ClipboardManager._write"
+    },
+    {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
       "count": 1,
       "path": "core/capabilities/clipboard_manager.py",
       "scope": "<module>.ClipboardManager.get"
-    },
-    {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
-      "canonical_owner": false,
-      "category": "subprocess_gateway",
-      "count": 1,
-      "path": "core/capabilities/clipboard_manager.py",
-      "scope": "<module>.ClipboardManager.set"
     },
     {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
@@ -16001,28 +15833,12 @@
       "scope": "<module>.open_for_the_person"
     },
     {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
       "count": 1,
       "path": "core/capabilities/os_settings.py",
-      "scope": "<module>.OSSettingsAdapter.get_appearance_mode"
-    },
-    {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
-      "canonical_owner": false,
-      "category": "subprocess_gateway",
-      "count": 1,
-      "path": "core/capabilities/os_settings.py",
-      "scope": "<module>.OSSettingsAdapter.get_volume"
-    },
-    {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
-      "canonical_owner": false,
-      "category": "subprocess_gateway",
-      "count": 1,
-      "path": "core/capabilities/os_settings.py",
-      "scope": "<module>.OSSettingsAdapter.get_wallpaper"
+      "scope": "<module>.OSSettingsAdapter._read_setting"
     },
     {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
@@ -17441,7 +17257,7 @@
       "scope": "<module>._MacOSSayWrapper.speak"
     },
     {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
       "count": 1,
@@ -17794,6 +17610,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "a8266132bf3ae2e89b48f9a369b823d8262b85fe459504604a373bbee704d51e",
+  "inventory_sha256": "b8a16ea5f9a89b310aafc425652875807bc98beaea156c32e488664305d3a9a8",
   "schema_version": 1
 }

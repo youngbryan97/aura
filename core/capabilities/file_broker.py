@@ -488,7 +488,8 @@ class SandboxedFileBroker:
             if op.published is None or not op.published.matches_current_version(target):
                 return {"success": False, "error": "write target changed after publication"}
             if op.backup is None or op.replaced is None:
-                target.unlink()
+                if not get_file_write_gateway().delete_file(target, source="file_broker.rollback_last"):
+                    return {"success": False, "error": "written file disappeared before rollback"}
                 return {"success": True, "rolled_back": f"removed {target}"}
 
             op.backup.seek(0)

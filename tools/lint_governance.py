@@ -598,6 +598,7 @@ class EffectVisitor(ast.NodeVisitor):
         self.binding_scopes: list[dict[str, str]] = [{}]
         self.receiver_type_scopes: list[dict[str, str]] = [{}]
         self.scope_parts: list[str] = ["<module>"]
+        self.syntax_scopes: list[ast.AST] = []
         self.calls: list[tuple[str, str, int]] = []
         self.local_functions: set[str] = set()
         self.shared_memory_names: set[str] = set()
@@ -705,6 +706,7 @@ class EffectVisitor(ast.NodeVisitor):
 
     def _visit_scoped(self, node: ast.AST, name: str) -> None:
         self.scope_parts.append(name)
+        self.syntax_scopes.append(node)
         self.binding_scopes.append({})
         self.receiver_type_scopes.append({})
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -719,6 +721,7 @@ class EffectVisitor(ast.NodeVisitor):
             self.visit(child)
         self.receiver_type_scopes.pop()
         self.binding_scopes.pop()
+        self.syntax_scopes.pop()
         self.scope_parts.pop()
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -780,6 +783,48 @@ class EffectVisitor(ast.NodeVisitor):
             return "aiohttp.ClientSession()"
         return None
 
+    def _has_proven_collection_receiver(self, node: ast.Call) -> bool:
+        """Disambiguate a package-like name bound to a literal local collection."""
+        if not self.syntax_scopes or not isinstance(node.func, ast.Attribute):
+            return False
+        scope = self.syntax_scopes[-1]
+        receiver = node.func.value
+        if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) or not isinstance(receiver, ast.Name):
+            return False
+        name = receiver.id
+        # A direct assignment dominates subsequent statements, including their
+        # branches. Any competing binding keeps the effect in the inventory.
+        initializer = None
+        for statement in scope.body:
+            if statement.end_lineno >= node.lineno:
+                break
+            if isinstance(statement, ast.Assign):
+                targets = statement.targets
+            elif isinstance(statement, ast.AnnAssign):
+                targets = [statement.target]
+            else:
+                continue
+            if isinstance(statement.value, (ast.List, ast.ListComp, ast.Dict, ast.DictComp, ast.Set, ast.SetComp, ast.Tuple)):
+                for target in targets:
+                    if isinstance(target, ast.Name) and target.id == name:
+                        initializer = target
+        if initializer is None:
+            return False
+        for binding in ast.walk(scope):
+            if binding is initializer:
+                continue
+            if isinstance(binding, ast.Name) and binding.id == name and not isinstance(binding.ctx, ast.Load):
+                return False
+            if isinstance(binding, (ast.Global, ast.Nonlocal)) and name in binding.names:
+                return False
+            if isinstance(binding, ast.alias) and (binding.asname or binding.name.split(".", 1)[0]) == name:
+                return False
+            if isinstance(binding, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and binding.name == name:
+                return False
+            if isinstance(binding, ast.MatchMapping) and binding.rest == name:
+                return False
+        return True
+
     def _classify_call(self, node: ast.Call, callee: str) -> str | None:
         method = callee.rsplit(".", 1)[-1] if callee else ""
 
@@ -813,7 +858,7 @@ class EffectVisitor(ast.NodeVisitor):
         if _matches_exact(callee, _NETWORK_EXACT_CALLS) or any(
             _strip_project_prefix(callee).startswith(prefix) for prefix in _NETWORK_PREFIXES
         ):
-            return "raw_network"
+            return None if self._has_proven_collection_receiver(node) else "raw_network"
         stripped_callee = _strip_project_prefix(callee)
         if (
             (stripped_callee.startswith("pyautogui.") and method in _DESKTOP_MUTATION_METHODS)
@@ -921,10 +966,13 @@ def _delegated_call(node: ast.Call, callee: str) -> ast.Call | None:
     target = node.args[callable_index]
     if not isinstance(target, (ast.Attribute, ast.Name)):
         return None
-    return ast.Call(
-        func=target,
-        args=list(node.args[callable_index + 1 :]),
-        keywords=list(node.keywords),
+    return ast.copy_location(
+        ast.Call(
+            func=target,
+            args=list(node.args[callable_index + 1 :]),
+            keywords=list(node.keywords),
+        ),
+        target,
     )
 
 
