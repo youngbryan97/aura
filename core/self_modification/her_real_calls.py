@@ -43,7 +43,7 @@ from types import CodeType, FrameType, ModuleType
 from typing import Any
 
 from core.runtime.a_call_that_failed import FailedCall, a_call_written_back, path_in_her_source
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_lock, checked_thread_semaphore
 
 logger = logging.getLogger("Aura.SelfModification.RealCalls")
 
@@ -173,7 +173,7 @@ class HerRealCalls:
         self.kept = kept
         self._draw = draw
         self._lock = checked_lock("her_real_calls")
-        self._write_lock = checked_lock("her_real_calls.write")
+        self._write_lane = checked_thread_semaphore("her_real_calls.write", budget_s=30.0)
         self._tool: int | None = None
         self._watched: dict[int, str] = {}
         self._codes: dict[str, CodeType] = {}
@@ -371,19 +371,27 @@ _SAMPLE_LOCK = checked_lock("her_real_calls.sample")
 def her_real_calls() -> HerRealCalls:
     """The one sample in this process, with what earlier runs kept taken up."""
     with _SAMPLE_LOCK:
-        if not _THE_SAMPLE:
-            sample = HerRealCalls()
-            path = where_her_real_calls_are_kept()
-            try:
-                if path.exists():
-                    sample.take_up(json.loads(path.read_text(encoding="utf-8")))
-            except (OSError, ValueError) as exc:
-                from core.runtime.errors import record_degradation
+        if _THE_SAMPLE:
+            return _THE_SAMPLE[0]
+    sample = HerRealCalls()
+    path = where_her_real_calls_are_kept()
+    try:
+        if path.exists():
+            sample.take_up(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
+        from core.runtime.errors import record_degradation
 
-                record_degradation("her_real_calls", exc, severity="warning",
-                                   action=f"could not read {path}; her real calls are kept from this run on")
+        record_degradation("her_real_calls", exc, severity="warning",
+                           action=f"could not read {path}; her real calls are kept from this run on")
+    with _SAMPLE_LOCK:
+        if not _THE_SAMPLE:
             _THE_SAMPLE.append(sample)
         return _THE_SAMPLE[0]
+
+
+def returned_calls_of(file: str, qualname: str, source: str) -> int:
+    """Read the count for this exact function version, opening the sample if needed."""
+    return her_real_calls().came_back(file, qualname, source)
 
 
 def _keep_real_calls() -> bool:
@@ -391,7 +399,9 @@ def _keep_real_calls() -> bool:
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     sample = her_real_calls()
-    with sample._write_lock:
+    if not sample._write_lane.acquire():
+        raise TimeoutError("the real-call sample writer is still busy")
+    try:
         snapshot = sample._corpus_snapshot(only_changed=True)
         if snapshot is None:
             return False
@@ -402,6 +412,8 @@ def _keep_real_calls() -> bool:
                                                 source="her_real_calls")
         sample.mark_kept(changes)
         return True
+    finally:
+        sample._write_lane.release()
 
 
 async def keep_her_real_calls() -> bool:

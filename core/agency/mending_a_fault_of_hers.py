@@ -145,7 +145,7 @@ async def _why_it_is_left(fault: Any, rests: Any, workspace: Path, source: str) 
     import subprocess
 
     from core.agency import her_goal_at_work as goals
-    from core.self_modification.her_real_calls import her_real_calls
+    from core.self_modification.her_real_calls import returned_calls_of
     from core.self_modification.what_gets_past_a_check import (
         pytest_invocation,
         what_got_past,
@@ -156,7 +156,7 @@ async def _why_it_is_left(fault: Any, rests: Any, workspace: Path, source: str) 
         return "it reports what it found, and goes on"
     if not rests.could_be_the_check:
         return "nothing in it shows that its check is what is wrong"
-    came_back = await asyncio.to_thread(her_real_calls().came_back, call.file, call.qualname, source)
+    came_back = await asyncio.to_thread(returned_calls_of, call.file, call.qualname, source)
     if came_back:
         return f"its check lets others by: {came_back} of my calls have come back from it as it is now"
     tests = await asyncio.to_thread(goals.tests_that_touch, [call.file], Path(workspace))
@@ -650,10 +650,10 @@ async def _a_draft_that_silences(record: Any, fault: Any, source: str, root: Pat
         return None
     if not (record.offer or {}).get("kept_refusing"):
         return rests, "the draft was not shown to keep what it refuses"
-    from core.self_modification.her_real_calls import her_real_calls
+    from core.self_modification.her_real_calls import returned_calls_of
 
     # No call was known to get past it when the draft was made. One of hers may have since.
-    came_back = await asyncio.to_thread(her_real_calls().came_back, fault.call.file, fault.call.qualname, source)
+    came_back = await asyncio.to_thread(returned_calls_of, fault.call.file, fault.call.qualname, source)
     return (rests, f"its check lets others by: {came_back} of my calls have come back from it as it is now") if came_back else None
 
 

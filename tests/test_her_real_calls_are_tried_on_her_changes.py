@@ -488,8 +488,9 @@ def test_the_judge_writes_its_verdict_and_not_applicable_when_no_call_reached_th
 def test_call_sample_save_keeps_new_arrivals_dirty_until_next_write(monkeypatch, tmp_path):
     import threading
 
-    from core.runtime import file_write_gateway
+    from core.runtime import file_write_gateway, lockdep
 
+    monkeypatch.setattr(lockdep, "_VALIDATOR", lockdep.LockdepValidator())
     sample = real.HerRealCalls()
     sample._changes = 1
     sample._functions["f"] = {"calls": [{"value": "old"}]}
@@ -500,6 +501,7 @@ def test_call_sample_save_keeps_new_arrivals_dirty_until_next_write(monkeypatch,
 
     def write(_path, data, **_kwargs):
         assert threading.get_ident() != owner
+        assert lockdep.assert_no_locks_held("fsync", strict=True) == []
         written.append(json.loads(data))
         if len(written) == 1:
             with sample._lock:
