@@ -279,6 +279,8 @@ class MissionState:
             f"Mission created: {objective[:100]} ({graph.total_steps} steps)"
         )
 
+        if issues := graph.validate():
+            self._hold_invalid_plan(mission, issues)
         self._persist_mission(mission)
         self._active_missions[mission.mission_id] = mission
 
@@ -340,6 +342,17 @@ class MissionState:
             return None
 
         graph = mission.graph
+        if issues := graph.validate():
+            previous_error = mission.error_summary
+            self._hold_invalid_plan(mission, issues)
+            try:
+                self._persist_mission(mission)
+            except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError):
+                mission.status = MissionStatus.ACTIVE
+                mission.error_summary = previous_error
+                mission.narration_log.pop()
+                raise
+            return None
         node = self.next_mission_step(mission)
         if node is not None and node.status is TaskStatus.AWAITING_VERIFICATION:
             self._persist_mission(mission)
@@ -414,6 +427,13 @@ class MissionState:
             await self._complete_mission(mission)
 
         return node
+
+    @staticmethod
+    def _hold_invalid_plan(mission: Mission, issues: list[str]) -> None:
+        detail = ". ".join(issues)
+        mission.status = MissionStatus.PAUSED
+        mission.error_summary = f"The mission needs a valid plan. {detail}."
+        mission.narration_log.append(mission.error_summary)
 
     @staticmethod
     def _hold_unresolved_effect(mission: Mission, node: TaskNode, reason: str) -> None:
@@ -1084,7 +1104,7 @@ class MissionState:
 
     async def _complete_mission(self, mission: Mission) -> None:
         """Mark a mission as complete and generate proof bundle."""
-        if not mission.graph:
+        if mission.graph is None or not mission.graph.is_complete:
             return
 
         previous_status = mission.status

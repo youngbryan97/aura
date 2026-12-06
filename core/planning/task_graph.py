@@ -20,6 +20,7 @@ import logging
 import time
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any
 
@@ -167,7 +168,7 @@ class TaskGraph:
         self._execution_order: list[str] = []  # topological order cache
 
     def add_node(self, node: TaskNode) -> None:
-        """Add a node to the graph. Validates no cycles."""
+        """Add a node before validating the assembled dependency graph."""
         if node.task_id in self.nodes:
             raise ValueError(f"Duplicate task_id: {node.task_id}")
 
@@ -259,19 +260,20 @@ class TaskGraph:
 
     @property
     def is_complete(self) -> bool:
-        """True if all nodes are in a terminal state."""
-        return all(
+        """Whether an admitted plan has reached a terminal state."""
+        return bool(self.nodes) and all(
             n.status in (TaskStatus.SUCCEEDED, TaskStatus.SKIPPED, TaskStatus.FAILED, TaskStatus.ROLLED_BACK)
             for n in self.nodes.values()
         )
 
     @property
     def is_successful(self) -> bool:
-        """True if all critical nodes succeeded."""
-        return all(
-            n.status == TaskStatus.SUCCEEDED
-            for n in self.nodes.values()
-            if n.critical
+        """Whether a valid plan finished with its required work accomplished."""
+        return (
+            self.is_complete
+            and not self.validate()
+            and any(node.status is TaskStatus.SUCCEEDED for node in self.nodes.values())
+            and all(node.status is TaskStatus.SUCCEEDED for node in self.nodes.values() if node.critical)
         )
 
     @property
@@ -330,10 +332,15 @@ class TaskGraph:
 
     def get_proof_bundle(self) -> dict[str, Any]:
         """Generate a proof bundle with all receipts and artifacts."""
+        status = "incomplete"
+        if self.is_successful:
+            status = "success"
+        elif self.has_failures or self.is_complete:
+            status = "failed"
         return {
             "mission_id": self.mission_id,
             "objective": self.objective,
-            "status": "success" if self.is_successful else "failed" if self.has_failures else "incomplete",
+            "status": status,
             "total_steps": self.total_steps,
             "completed": self.completed_steps,
             "failed": self.failed_steps,
@@ -349,7 +356,7 @@ class TaskGraph:
         """Honest failure summary for narration."""
         failures = [n for n in self.nodes.values() if n.status == TaskStatus.FAILED]
         if not failures:
-            return ""
+            return "No task completed successfully." if self.is_complete and not self.is_successful else ""
         parts = []
         for f in failures:
             parts.append(f"Step '{f.description or f.action}' failed: {f.error}")
@@ -413,41 +420,22 @@ class TaskGraph:
     # ------------------------------------------------------------------
 
     def validate(self) -> list[str]:
-        """Check graph for issues. Returns list of warnings."""
-        warnings = []
-        # Check for missing preconditions
+        """Return structural issues that prevent the plan from being run."""
+        if not self.nodes:
+            return ["Empty task graph"]
+
+        issues = []
         for node in self.nodes.values():
             for pre in node.preconditions:
                 if pre not in self.nodes:
-                    warnings.append(f"Node '{node.task_id}' depends on unknown '{pre}'")
+                    issues.append(f"Node '{node.task_id}' depends on unknown '{pre}'")
 
-        # Check for cycles (simple DFS)
-        visited: set[str] = set()
-        in_stack: set[str] = set()
+        try:
+            TopologicalSorter({node.task_id: node.preconditions for node in self.nodes.values()}).prepare()
+        except CycleError as exc:
+            issues.append("Cycle detected: " + " → ".join(exc.args[1]))
 
-        def _dfs(tid: str) -> bool:
-            if tid in in_stack:
-                return True  # cycle
-            if tid in visited:
-                return False
-            visited.add(tid)
-            in_stack.add(tid)
-            node = self.nodes.get(tid)
-            if node:
-                for pre in node.preconditions:
-                    if pre in self.nodes and _dfs(pre):
-                        warnings.append(f"Cycle detected involving '{tid}'")
-                        return True
-            in_stack.discard(tid)
-            return False
-
-        for tid in self.nodes:
-            _dfs(tid)
-
-        if not self.nodes:
-            warnings.append("Empty task graph")
-
-        return warnings
+        return issues
 
     def __repr__(self) -> str:
         return (

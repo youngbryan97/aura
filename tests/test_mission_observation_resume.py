@@ -30,6 +30,49 @@ def install(state, node):
 
 
 @pytest.mark.asyncio
+async def test_an_empty_plan_waits_instead_of_reporting_completed_work(state, monkeypatch):
+    graph = TaskGraph("unplanned", "work that has no grounded next step")
+    decomposer = SimpleNamespace(decompose=AsyncMock(return_value=graph))
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: decomposer
+                        if name == "task_decomposer" else default)
+
+    mission = await state.create_mission(graph.objective)
+
+    assert mission.status is MissionStatus.PAUSED
+    assert "Empty task graph" in mission.error_summary
+    assert graph.get_proof_bundle()["status"] == "incomplete"
+    assert not graph.is_complete and not graph.is_successful
+    assert await state.advance_mission(mission.mission_id) is None
+    assert state.list_all_missions()[0]["status"] == "paused"
+
+
+@pytest.mark.asyncio
+async def test_an_invalid_dependency_cannot_run_an_unrelated_ready_step(state):
+    mission = install(state, TaskNode("ready", "read_report"))
+    mission.graph.add_node(TaskNode("first", "summarize_report", preconditions=["second"]))
+    mission.graph.add_node(TaskNode("second", "check_summary", preconditions=["first"]))
+    state._execute_node = AsyncMock()
+
+    assert await state.advance_mission(mission.mission_id) is None
+
+    state._execute_node.assert_not_awaited()
+    assert mission.status is MissionStatus.PAUSED
+    assert "Cycle detected" in mission.error_summary
+    assert mission.graph.nodes["ready"].status is TaskStatus.PENDING
+    assert state.list_all_missions()[0]["status"] == "paused"
+
+
+def test_terminal_skips_do_not_make_a_mission_successful():
+    graph = TaskGraph("skipped", "inspect")
+    graph.add_node(TaskNode("inspect", "read_report", critical=False))
+    assert not graph.is_successful
+    graph.mark_skipped("inspect")
+    assert graph.is_complete
+    assert graph.get_proof_bundle()["status"] == "failed"
+    assert graph.get_failure_summary() == "No task completed successfully."
+
+
+@pytest.mark.asyncio
 async def test_real_file_verification_survives_restart_without_repeating_effect(state, tmp_path, monkeypatch):
     target = tmp_path / "report.txt"
     expected = "full-content-" * 100

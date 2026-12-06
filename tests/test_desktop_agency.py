@@ -286,7 +286,7 @@ class TestTaskDecomposer(unittest.TestCase):
         from core.planning.task_decomposer import TaskDecomposer
         d = TaskDecomposer()
         steps = d._heuristic_decompose("do something completely vague", {})
-        self.assertTrue(len(steps) > 0)  # Should produce observation + clarification
+        self.assertEqual(steps, [])
 
 
 class TestFileBroker(unittest.TestCase):

@@ -617,20 +617,6 @@ class TaskDecomposer:
                 "critical": True,
             })
 
-        # If nothing matched, create a generic observation step
-        if not steps:
-            steps.append({
-                "id": _next_id(),
-                "action": "get_screen_text",
-                "params": {},
-                "depends_on": [],
-                "verify": "true",
-                "description": "Observe current desktop state",
-                "risk": "low",
-                "critical": False,
-            })
-
-
         return steps
 
     @staticmethod
