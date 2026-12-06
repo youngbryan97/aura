@@ -274,6 +274,65 @@ def test_chat_intake_retry_flushes_after_write_failure(tmp_path, monkeypatch):
     assert len(restored.usage_events) == 1
 
 
+def test_usage_rows_migrate_and_survive_without_rewriting_hypotheses(tmp_path, monkeypatch):
+    from core.cognition import semantic_development
+
+    monkeypatch.setattr(semantic_development, "_MAX_USAGE", 2)
+    original = _engine(tmp_path)
+    first = UsageEvent.from_text("first", "scope", "nova blue sky", observed_at=1)
+    original.observe_usage(first)
+    original.observe_meaning_feedback(MeaningFeedback(
+        "interpretation", first.source_id, "nova", "star", "observed_referent",
+    ))
+    original.save()
+    original_bytes = original.state_path.read_bytes()
+
+    engine = SemanticDevelopment(state_path=original.state_path, durable_usage=True)
+    monkeypatch.setattr(semantic_runtime, "get_semantic_development", lambda: engine)
+    assert set(engine.usage_events) == {"first"}
+    assert set(engine.meaning_feedback) == {"interpretation"}
+    assert semantic_runtime.record_chat_usage("A grounded observation", session_id="scope", turn_id="second")
+    assert not semantic_runtime.record_chat_usage("A grounded observation", session_id="scope", turn_id="second")
+    assert semantic_runtime.record_chat_usage("One other grounded observation", session_id="scope", turn_id="third")
+
+    restored = SemanticDevelopment(state_path=original.state_path, durable_usage=True)
+    assert restored.usage_observation_count == 3
+    assert len(restored.usage_events) == 2
+    assert first.source_id not in restored.usage_events
+    assert not restored.meaning_feedback
+    assert original.state_path.read_bytes() == original_bytes
+
+
+def test_usage_write_failure_leaves_an_event_available_for_retry(tmp_path, monkeypatch):
+    engine = SemanticDevelopment(state_path=tmp_path / "development.json", durable_usage=True)
+    monkeypatch.setattr(semantic_runtime, "get_semantic_development", lambda: engine)
+    store = engine._usage_store
+
+    def fail(*args, **kwargs):
+        raise OSError("transient write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "add_usage", fail)
+        with pytest.raises(OSError, match="transient write failure"):
+            semantic_runtime.record_chat_usage("A grounded observation", session_id="scope", turn_id="retry")
+    assert not engine.usage_events
+    assert semantic_runtime.record_chat_usage("A grounded observation", session_id="scope", turn_id="retry")
+    restored = SemanticDevelopment(state_path=engine.state_path, durable_usage=True)
+    assert restored.usage_observation_count == 1
+
+
+def test_independent_writer_cannot_overwrite_the_usage_projection(tmp_path):
+    path = tmp_path / "development.json"
+    first = SemanticDevelopment(state_path=path, durable_usage=True)
+    other = SemanticDevelopment(state_path=path, durable_usage=True)
+    first.observe_usage(UsageEvent.from_text("first", "scope", "an observation"))
+    with pytest.raises(RuntimeError, match="different active writer"):
+        other.observe_usage(UsageEvent.from_text("other", "scope", "a different observation"))
+    restored = SemanticDevelopment(state_path=path, durable_usage=True)
+    assert set(restored.usage_events) == {"first"}
+    assert restored.usage_observation_count == 1
+
+
 def test_contextual_rank_uses_contrast_not_shared_background(tmp_path):
     engine = _engine(tmp_path)
     for index in range(6):

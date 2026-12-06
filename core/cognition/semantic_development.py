@@ -51,6 +51,7 @@ from core.runtime.state_ownership import state_root
 from core.security.structural_redaction import redact_text
 
 from .semantic_development_senses import _ReadsSensesInContext
+from .semantic_usage_store import SemanticUsageStore
 
 _MAX_FEATURES = 64
 _MAX_CASES = 4096
@@ -275,7 +276,7 @@ class SemanticDevelopment(_ReadsSensesInContext):
 
     def __init__(self, *, registry: ConceptRegistry | None = None,
                  concept_engine: Any = None, state_path: Path | None = None,
-                 min_support: int = 8) -> None:
+                 min_support: int = 8, durable_usage: bool = False) -> None:
         self.registry = registry or ConceptRegistry()
         self.concept_engine = concept_engine
         self.state_path = Path(state_path) if state_path is not None else (
@@ -284,6 +285,9 @@ class SemanticDevelopment(_ReadsSensesInContext):
         self._lock = checked_lock("core.cognition.semantic_development.state", reentrant=True)
         self._save_lane = checked_thread_semaphore(
             "core.cognition.semantic_development.save", budget_s=120.0)
+        self._usage_lane = checked_thread_semaphore(
+            "core.cognition.semantic_development.usage", budget_s=30.0)
+        self._usage_store: SemanticUsageStore | None = None
         self.cases: dict[str, SemanticCase] = {}
         self.usage_events: dict[str, UsageEvent] = {}
         self.meaning_feedback: dict[str, MeaningFeedback] = {}
@@ -300,6 +304,17 @@ class SemanticDevelopment(_ReadsSensesInContext):
         self.failed: list[dict[str, Any]] = []
         if self.state_path.exists():
             self.load()
+        if durable_usage:
+            store = SemanticUsageStore(self.state_path.with_suffix(".usage.sqlite3"))
+            self.usage_events, self.meaning_feedback, self._usage_observed_count = store.restore(
+                legacy_events=self.usage_events, legacy_feedback=self.meaning_feedback,
+                legacy_count=self._usage_observed_count,
+            )
+            self._usage_store = store
+
+    @property
+    def retains_usage_incrementally(self) -> bool:
+        return self._usage_store is not None
 
     @_serialized
     def observe(self, case: SemanticCase) -> bool:
@@ -355,56 +370,72 @@ class SemanticDevelopment(_ReadsSensesInContext):
             self.predictions[identity] = replace(self.predictions[identity], status="unobserved")
         return bool(pending)
 
-    @_serialized
     def observe_usage(self, event: UsageEvent) -> bool:
         """Retain exposure without treating co-use or delivery as a definition."""
         if _contains_sensitive_value(event.to_dict()):
             raise ValueError("contextual usage contains sensitive evidence")
-        prior = self.usage_events.get(event.source_id)
-        if prior is not None:
-            retry = (replace(event, observed_at=prior.observed_at)
-                     if not event.cues and not prior.cues else event)
-            if not prior.source_text_sha256:
-                retry = replace(retry, source_text_sha256="")
-            if prior != retry:
-                raise ValueError("one usage source changed its observation")
-            return False
-        if len(self.usage_events) >= _MAX_USAGE:
-            oldest = min(self.usage_events,
-                         key=lambda source: self.usage_events[source].observed_at)
-            del self.usage_events[oldest]
-            self.meaning_feedback = {source: feedback
-                                     for source, feedback in self.meaning_feedback.items()
-                                     if feedback.usage_source_id != oldest}
-        self.usage_events[event.source_id] = event
-        self._usage_observed_count += 1
-        return True
+        if not self._usage_lane.acquire():
+            raise TimeoutError("contextual usage writer is still busy")
+        try:
+            with self._lock:
+                prior = self.usage_events.get(event.source_id)
+                if prior is not None:
+                    retry = (replace(event, observed_at=prior.observed_at)
+                             if not event.cues and not prior.cues else event)
+                    if not prior.source_text_sha256:
+                        retry = replace(retry, source_text_sha256="")
+                    if prior != retry:
+                        raise ValueError("one usage source changed its observation")
+                    return False
+                oldest = None
+                if len(self.usage_events) >= _MAX_USAGE:
+                    oldest = min(self.usage_events, key=lambda key: self.usage_events[key].observed_at)
+            if self._usage_store is not None:
+                self._usage_store.add_usage(event, evict=oldest)
+            with self._lock:
+                if oldest is not None:
+                    del self.usage_events[oldest]
+                    self.meaning_feedback = {source: feedback for source, feedback in self.meaning_feedback.items()
+                                             if feedback.usage_source_id != oldest}
+                self.usage_events[event.source_id] = event
+                self._usage_observed_count += 1
+            return True
+        finally:
+            self._usage_lane.release()
 
     @property
     def usage_observation_count(self) -> int:
         with self._lock:
             return self._usage_observed_count
 
-    @_serialized
     def observe_meaning_feedback(self, feedback: MeaningFeedback) -> bool:
         """Keep the correction separate from the use it interprets."""
         if _contains_sensitive_value(feedback.to_dict()):
             raise ValueError("meaning feedback contains sensitive evidence")
-        event = self.usage_events.get(feedback.usage_source_id)
-        if event is None or feedback.term.casefold() not in (
-                *event.terms, *event.referents):
-            raise ValueError("meaning feedback has no retained matching usage")
-        prior = self.meaning_feedback.get(feedback.source_id)
-        if prior is not None:
-            if prior != feedback:
-                raise ValueError("one meaning feedback source changed its claim")
-            return False
-        if len(self.meaning_feedback) >= _MAX_USAGE:
-            oldest = min(self.meaning_feedback,
-                         key=lambda source: self.meaning_feedback[source].observed_at)
-            del self.meaning_feedback[oldest]
-        self.meaning_feedback[feedback.source_id] = feedback
-        return True
+        if not self._usage_lane.acquire():
+            raise TimeoutError("contextual usage writer is still busy")
+        try:
+            with self._lock:
+                event = self.usage_events.get(feedback.usage_source_id)
+                if event is None or feedback.term.casefold() not in (*event.terms, *event.referents):
+                    raise ValueError("meaning feedback has no retained matching usage")
+                prior = self.meaning_feedback.get(feedback.source_id)
+                if prior is not None:
+                    if prior != feedback:
+                        raise ValueError("one meaning feedback source changed its claim")
+                    return False
+                oldest = None
+                if len(self.meaning_feedback) >= _MAX_USAGE:
+                    oldest = min(self.meaning_feedback, key=lambda key: self.meaning_feedback[key].observed_at)
+            if self._usage_store is not None:
+                self._usage_store.add_feedback(feedback, evict=oldest)
+            with self._lock:
+                if oldest is not None:
+                    del self.meaning_feedback[oldest]
+                self.meaning_feedback[feedback.source_id] = feedback
+            return True
+        finally:
+            self._usage_lane.release()
 
     @_serialized
     def require_retained_usage(self, events: tuple[UsageEvent, ...]) -> None:
@@ -1060,12 +1091,13 @@ class SemanticDevelopment(_ReadsSensesInContext):
         self.cases = {case.identity: case for case in (
             SemanticCase(**{**raw, "candidate_dependencies": tuple(
                 raw.get("candidate_dependencies", ()))}) for raw in body["cases"])}
-        self.usage_events = {event.source_id: event for event in (
-            UsageEvent.from_dict(raw) for raw in body.get("usage_events", ())) }
-        self._usage_observed_count = max(len(self.usage_events),
-                                         int(body.get("usage_observed_count", 0)))
-        self.meaning_feedback = {item.source_id: item for item in (
-            MeaningFeedback(**raw) for raw in body.get("meaning_feedback", ())) }
+        if self._usage_store is None:
+            self.usage_events = {event.source_id: event for event in (
+                UsageEvent.from_dict(raw) for raw in body.get("usage_events", ())) }
+            self._usage_observed_count = max(len(self.usage_events),
+                                             int(body.get("usage_observed_count", 0)))
+            self.meaning_feedback = {item.source_id: item for item in (
+                MeaningFeedback(**raw) for raw in body.get("meaning_feedback", ())) }
         self._case_slots = {
             (case.source_id, case.context_id, case.outcome_name): case.identity
             for case in self.cases.values()}

@@ -23,13 +23,15 @@ from core.cognition.indirect_meaning import (
 from core.cognition.indirect_meaning_proposals import consult_indirect_meaning
 from core.cognition.semantic_development import SemanticCase, SemanticDevelopment
 from core.language.contextual_usage import MeaningFeedback, UsageEvent, lexical_terms
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_thread_semaphore
 from core.security.structural_redaction import redact_text
 
 logger = logging.getLogger("Aura.SemanticDevelopment")
 _OUTCOME = "skill_terminal_adapter_return"
 _SERVICE: SemanticDevelopment | None = None
-_SERVICE_LOCK = checked_lock("core.cognition.semantic_runtime.singleton")
+_SERVICE_INIT = checked_thread_semaphore(
+    "core.cognition.semantic_runtime.singleton", budget_s=30.0,
+)
 _SAVE_EVERY = 16
 _DISCOVER_EVERY = 32
 
@@ -48,13 +50,18 @@ def get_semantic_development() -> SemanticDevelopment:
     global _SERVICE
     if _SERVICE is not None:
         return _SERVICE
-    with _SERVICE_LOCK:
+    if not _SERVICE_INIT.acquire():
+        raise TimeoutError("semantic development is still opening its evidence")
+    try:
         if _SERVICE is None:
             _SERVICE = SemanticDevelopment(
                 registry=get_concept_registry(),
                 concept_engine=get_concept_formation_engine(),
+                durable_usage=True,
             )
         return _SERVICE
+    finally:
+        _SERVICE_INIT.release()
 
 
 def record_chat_usage(text: str, *, session_id: str, turn_id: str = "") -> bool:
@@ -73,7 +80,8 @@ def record_chat_usage(text: str, *, session_id: str, turn_id: str = "") -> bool:
     event = UsageEvent.from_text(source_id, context_id, text,
                                  setting="conversation", speaker="user")
     added = service.observe_usage(event)
-    service.save()
+    if not service.retains_usage_incrementally:
+        service.save()
     return added
 
 
@@ -81,7 +89,8 @@ def record_contextual_usage(event: UsageEvent) -> bool:
     """Persist typed observations from another sensor or action owner."""
     service = get_semantic_development()
     added = service.observe_usage(event)
-    service.save()
+    if not service.retains_usage_incrementally:
+        service.save()
     return added
 
 
@@ -89,7 +98,8 @@ def record_attributed_meaning(feedback: MeaningFeedback) -> bool:
     """Persist a later reading without converting it to an objective fact."""
     service = get_semantic_development()
     added = service.observe_meaning_feedback(feedback)
-    service.save()
+    if not service.retains_usage_incrementally:
+        service.save()
     return added
 
 
