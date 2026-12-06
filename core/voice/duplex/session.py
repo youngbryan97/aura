@@ -278,6 +278,7 @@ class DuplexVoiceSession:
         self._state = SessionState.IDLE
         self._muted = False
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
 
         self._turn_task: asyncio.Task[None] | None = None
         self._partial_task: asyncio.Task[None] | None = None
@@ -394,9 +395,15 @@ class DuplexVoiceSession:
         await self._set_state(SessionState.LISTENING)
 
     async def close(self) -> None:
-        if self._closed:
-            return
+        """Quiesce the session once, even after its transport has gone away."""
         self._closed = True
+        if self._close_task is None:
+            self._close_task = get_task_tracker().create_task(
+                self._finish_close(), name=f"VoiceSession:{self._id}:close",
+            )
+        await asyncio.shield(self._close_task)
+
+    async def _finish_close(self) -> None:
         self._cancel_playback()
         self._stop_fillers()
         owned_tasks = {
@@ -422,7 +429,11 @@ class DuplexVoiceSession:
                     timeout=TASK_QUIESCENCE_TIMEOUT_S,
                 )
         if self._owns_tts:
-            self._tts.shutdown()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    asyncio.to_thread(self._tts.shutdown),
+                    timeout=TASK_QUIESCENCE_TIMEOUT_S,
+                )
         self._state = SessionState.CLOSED
         await self._mind.publish("session_ended", {})
 

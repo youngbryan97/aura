@@ -758,6 +758,48 @@ def test_replacement_turn_fails_closed_when_prior_task_will_not_quiesce(
     asyncio.run(exercise())
 
 
+@pytest.mark.asyncio
+async def test_voice_transport_disconnect_still_quiesces_the_owned_session(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from starlette.websockets import WebSocketDisconnect
+
+    async def disconnected(_payload):
+        raise WebSocketDisconnect()
+
+    watch_stopping = asyncio.Event()
+    finish_watch = asyncio.Event()
+
+    async def stop_watch():
+        watch_stopping.set()
+        await finish_watch.wait()
+
+    mind = SimpleNamespace(stop_activity_watch=AsyncMock(side_effect=stop_watch), publish=AsyncMock())
+    session = DuplexVoiceSession(
+        session_id="lost-transport", send_json=disconnected, send_binary=disconnected, mind=mind,
+    )
+    end_asr, end_tts = Mock(), Mock()
+    monkeypatch.setattr(session._asr, "shutdown", end_asr)
+    monkeypatch.setattr(session._tts, "shutdown", end_tts)
+    task = session._spawn(asyncio.Event().wait())
+
+    await session._send_json({"type": "state"})
+    first_waiter = asyncio.create_task(session.close())
+    await asyncio.wait_for(watch_stopping.wait(), timeout=1.0)
+    first_waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first_waiter
+
+    finish_watch.set()
+    await asyncio.wait_for(session.close(), timeout=2.0)
+
+    assert task.cancelled()
+    end_asr.assert_called_once()
+    end_tts.assert_called_once()
+    mind.stop_activity_watch.assert_awaited_once()
+    mind.publish.assert_awaited_once_with("session_ended", {})
+
+
 def test_stop_cancels_cognition_and_close_prevents_late_transport_sends():
     async def exercise() -> None:
         sends: list[dict[str, object]] = []
