@@ -10,7 +10,9 @@ from core.cognition.floor_procedure import (
 )
 from core.cognition.procedure import Backend, ProcedureRegistry
 from core.cognition.procedure_execution import execute_procedure
-from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, PLUS, SAME, TIMES, V, build, written_down
+from core.cognition.the_floor_she_stands_on import (
+    BELOW, IF, LEFTOVER, MINUS, N, PLUS, SAME, TIMES, V, build, read_back, run, written_down,
+)
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from interface.routes.chat_floor_analysis import floor_problem_from_message, read_explicit_floor_problem
 
@@ -436,3 +438,48 @@ def test_a_related_policy_transfers_across_named_domains_and_is_checked_again(tm
     unsafe = solve_floor_problem(problem("queue", "allocate", 13, unsafe=True), memory=FloorPolicyMemory(path))
     assert unsafe["status"] == "refuted" and unsafe["policy"] is None
     assert unsafe["reuse_attempts"] >= 1
+
+
+def test_wide_action_domain_composes_locally_verified_witnesses():
+    raw = _regime()
+    stock, action = V("stock"), V("add")
+    problem = raw["problem"]
+    problem.update(
+        action_space={"start": 0, "stop": 10**30},
+        state_space={"stock": {"start": 0, "stop": 10**22}},
+        exit=written_down(build(N(0))),
+        legal=written_down(build(
+            IF(SAME(stock, N(0)), SAME(action, PLUS(stock, N(7))), SAME(action, PLUS(stock, N(11)))),
+            ("stock", "add"),
+        )),
+        successor=[written_down(build(stock, ("stock", "add", "consume")))],
+    )
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+
+    assert result["status"] == "proved", result
+    assert result["action_search"] == "symbolic_witnesses"
+    assert result["witness_candidates"] < 10
+    assert result["work"] < 5_000
+    assert all(status == "proved" for status in result["obligations"].values())
+    policy = read_back(result["policy"])
+    assert run(policy, (0,)) == 7
+    assert run(policy, (1,)) == 12
+    assert run(policy, (10**22 - 1,)) == 10**22 + 10
+
+
+def test_a_failed_witness_search_cannot_refute_unvisited_actions():
+    raw = _regime()
+    problem = raw["problem"]
+    problem.update(
+        action_space={"start": 0, "stop": 13 * 10**30},
+        state_space={"stock": {"start": 0, "stop": 10**22}},
+        exit=written_down(build(N(0))),
+        legal=written_down(build(SAME(LEFTOVER(V("add"), N(13)), N(5)), ("stock", "add"))),
+        successor=[written_down(build(V("stock"), ("stock", "add", "consume")))],
+    )
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+
+    assert result["status"] == "unresolved", result
+    assert result["action_search"] == "symbolic_witnesses"
+    assert result["obligations"]["legal_witness"] == "refuted"
+    assert result["policy"] is None

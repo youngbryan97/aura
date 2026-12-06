@@ -15,7 +15,7 @@ from core.cognition.floor_classes import (
 )
 from core.cognition.integer_possibilities import IntegerProgressions, _intersect_axis, choices_size
 from core.cognition.floor_regime import FloorTransitionModel
-from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, _Meter
+from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, V, _Meter, build
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +201,68 @@ def discover_action_domain(model: FloorTransitionModel, *, fuel: int) -> tuple[I
     if not pieces:
         return None, meter.used
     return (pieces[0] if len(pieces) == 1 else IntegerProgressions(tuple(pieces))), meter.used
+
+
+def discover_action_witnesses(
+    model: FloorTransitionModel, actions: IntegerChoices, *, fuel: int, max_candidates: int,
+) -> tuple[tuple[OpenFloorProgram, ...], int]:
+    """Derive state-only witness proposals from affine action boundaries."""
+    meter = _Meter(fuel, integer_bits=4096)
+    scope = model.legal.scope
+    proposals: dict[Code, None] = {}
+
+    def number(value: int) -> Code:
+        return Code("a number", value=meter.check_value(value))
+
+    pending = [model.legal.code]
+    try:
+        while pending and len(proposals) < max_candidates:
+            term = pending.pop()
+            meter.step()
+            if term.head in {"given a thing", "as it is written"}:
+                continue
+            pending.extend(reversed(term.parts))
+            if term.head not in {"same as", "below"}:
+                continue
+            difference = OpenFloorProgram(Code("minus", term.parts), scope)
+            affine = unbounded_affine_form(difference, meter=meter)
+            if affine is None:
+                continue
+            offset, coefficients = affine
+            coefficient = coefficients.pop(model.action, 0)
+            if not coefficient:
+                continue
+            other = number(offset)
+            for name in model.state:
+                if (factor := coefficients.get(name, 0)):
+                    meter.step()
+                    read = build(V(name), model.state)
+                    part = read if factor == 1 else Code("times", (number(factor), read))
+                    other = Code("plus", (other, part))
+            if term.head == "same as":
+                top, divisor = Code("minus", (number(0), other)), coefficient
+            elif coefficient > 0:
+                top, divisor = Code("minus", (number(-1), other)), coefficient
+            else:
+                top, divisor = Code("plus", (other, number(-coefficient))), -coefficient
+            witness = top if divisor == 1 else Code("over", (top, number(divisor)))
+            proposals.setdefault(witness, None)
+
+        pieces = actions.pieces if isinstance(actions, IntegerProgressions) else (actions,)
+        for piece in pieces:
+            if len(proposals) == max_candidates:
+                break
+            meter.step(2 if isinstance(piece, range) else len(piece))
+            endpoints = (piece[0], piece[-1]) if isinstance(piece, range) else (min(piece), max(piece))
+            for value in endpoints:
+                proposals.setdefault(number(value), None)
+                if len(proposals) == max_candidates:
+                    break
+    except (OutOfFuel, FloorResourceLimit):
+        # Completed proposals retain their meaning if further discovery was refused.
+        return tuple(OpenFloorProgram(code, model.state) for code in proposals), meter.used
+
+    return tuple(OpenFloorProgram(code, model.state) for code in proposals), meter.used
 
 
 @dataclass(frozen=True, slots=True)

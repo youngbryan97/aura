@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.floor_domain_discovery import discover_action_domain, discover_decision_choices, discover_regime_domain
+from core.cognition.floor_domain_discovery import (
+    discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
+)
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_regime import (
     FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
@@ -231,9 +233,7 @@ def _regime(
                     "work": discovery_steps}
     else:
         actions = _choices(problem.action_space)
-    if choices_size(actions) > _ACTIONS:
-        return {"status": "unresolved", "reason": "regime synthesis action set exceeds its finite search budget",
-                "work": discovery_steps}
+    wide_actions = choices_size(actions) > _ACTIONS
     dynamics_key = {"state_arity": len(names), "legal": written_down(model.legal.code),
                     "successor": [written_down(term.code) for term in model.successor]}
     family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v2",
@@ -254,6 +254,15 @@ def _regime(
     source = "synthesis"
     retained = "not_requested" if memory is None else "no_proof"
     reused = None
+    current = model
+
+    if wide_actions or memory is not None:
+        scope = model.legal.scope
+        membership = _membership(build(V(model.action), scope), actions)
+        current = replace(model, legal=OpenFloorProgram(
+            _if(membership, model.legal.code, Code("a number", value=0)), scope,
+        ))
+
     from_legacy = False
     reuse_steps = reuse_attempts = 0
     structure = None
@@ -273,9 +282,6 @@ def _regime(
         if exact or related:
             # Candidate reuse always runs on the model and action choices
             # in this request, including when the terms have the same shape.
-            scope = model.legal.scope
-            membership = _membership(build(V(model.action), scope), actions)
-            current = replace(model, legal=OpenFloorProgram(_if(membership, model.legal.code, Code("a number", value=0)), scope))
             reuse_budget = available // 2
             for recipes, by_analogy in ((exact, False), (related, True)):
                 for index, recipe in enumerate(recipes):
@@ -309,14 +315,23 @@ def _regime(
                 if reused is not None:
                     break
 
+    witness_steps = 0
+    witnesses: tuple[OpenFloorProgram, ...] = ()
+    reason = ""
     if reused is not None:
         proof, last, status, steps, refinements = reused, reused, "proved", 0, 0
-    elif available > reuse_steps:
-        solved = synthesize_floor_regime(model, world, tuple(sorted(actions)),
-                                         fuel=available - reuse_steps, max_cells=request.space)
-        proof, last, status, steps, refinements = solved.proof, solved.last_attempt, solved.status, solved.steps, solved.refinements
     else:
-        proof, last, status, steps, refinements = None, None, "unresolved", 0, 0
+        remaining = available - reuse_steps
+        if wide_actions:
+            witnesses, witness_steps = discover_action_witnesses(
+                model, actions, fuel=remaining // 4, max_candidates=min(_ACTIONS, request.space),
+            )
+        solved = synthesize_floor_regime(
+            current if wide_actions else model, world, None if wide_actions else tuple(sorted(actions)),
+            witnesses=witnesses, fuel=remaining - witness_steps, max_cells=request.space,
+        )
+        proof, last, status, steps, refinements = solved.proof, solved.last_attempt, solved.status, solved.steps, solved.refinements
+        reason = solved.reason
     invariant = written_down(proof.invariant.code) if proof else None
     policy = written_down(proof.witness.code) if proof else None
     if proof is not None and memory is not None and (reused is None or from_legacy or source == "reverified_analogue"):
@@ -331,8 +346,11 @@ def _regime(
         "state_space_source": "discovered" if problem.state_space is None else "declared",
         "actions": _domain(actions),
         "action_space_source": "discovered" if problem.action_space is None else "declared",
-        "discovery_work": discovery_steps,
-        "work": discovery_steps + steps + reuse_steps,
+        "discovery_work": discovery_steps + witness_steps,
+        "work": discovery_steps + witness_steps + steps + reuse_steps,
+        "action_search": "symbolic_witnesses" if wide_actions else "enumerated_domain",
+        "witness_candidates": len(witnesses),
+        **({"reason": reason} if reason else {}),
         "refinements": refinements,
         "reuse_attempts": reuse_attempts,
         "reuse_work": reuse_steps,
