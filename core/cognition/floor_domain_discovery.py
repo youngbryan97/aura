@@ -13,7 +13,7 @@ from core.cognition.floor_classes import (
     classify_floor_program,
     unbounded_affine_form,
 )
-from core.cognition.integer_possibilities import IntegerProgressions, choices_size
+from core.cognition.integer_possibilities import IntegerProgressions, _intersect_axis, choices_size
 from core.cognition.floor_regime import FloorTransitionModel
 from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, _Meter
 
@@ -106,6 +106,33 @@ def _integer_product(bounds: _Product, names: tuple[str, ...]) -> dict[str, rang
     return values
 
 
+def _restrict_product(
+    domains: Mapping[str, IntegerChoices], bounds: _Product, meter: _Meter,
+) -> Mapping[str, IntegerChoices] | None:
+    if bounds is None:
+        return None
+    restricted = dict(domains)
+    for name, bound in bounds.items():
+        choices = domains[name]
+        if isinstance(choices, range):
+            meter.step()
+            first, last = choices[0], choices[-1]
+        elif isinstance(choices, IntegerProgressions):
+            meter.step(len(choices.pieces))
+            first, last = choices.pieces[0][0], choices.pieces[-1][-1]
+        else:
+            meter.step(3 * len(choices))
+            first, last = min(choices), max(choices)
+        low = max(first, bound.low) if bound.low is not None else first
+        high = min(last, bound.high) if bound.high is not None else last
+        if (low, high) != (first, last):
+            overlap = _intersect_axis(choices, range(low, high + 1))
+            if not overlap:
+                return None
+            restricted[name] = overlap
+    return restricted
+
+
 def _bound_successor(
     program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], meter: _Meter,
 ) -> tuple[int, int] | None:
@@ -113,12 +140,20 @@ def _bound_successor(
     bounds = bound_affine_floor_program(program, domains, meter=meter)
     if bounds is not None or program.code.head != "if":
         return bounds
-    _, yes, no = program.code.parts
-    left = _bound_successor(OpenFloorProgram(yes, program.scope), domains, meter)
-    right = _bound_successor(OpenFloorProgram(no, program.scope), domains, meter)
-    if left is None or right is None:
+    condition, yes, no = program.code.parts
+    guards = _guard_products(OpenFloorProgram(condition, program.scope), meter)
+    reachable = []
+    for term, guard in zip((yes, no), guards, strict=True):
+        region = _restrict_product(domains, guard, meter)
+        if region is None:
+            continue
+        branch = _bound_successor(OpenFloorProgram(term, program.scope), region, meter)
+        if branch is None:
+            return None
+        reachable.append(branch)
+    if not reachable:
         return None
-    return min(left[0], right[0]), max(left[1], right[1])
+    return min(low for low, _ in reachable), max(high for _, high in reachable)
 
 
 @dataclass(frozen=True, slots=True)

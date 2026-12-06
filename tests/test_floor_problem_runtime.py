@@ -10,7 +10,7 @@ from core.cognition.floor_procedure import (
 )
 from core.cognition.procedure import Backend, ProcedureRegistry
 from core.cognition.procedure_execution import execute_procedure
-from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, PLUS, SAME, V, build, written_down
+from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, PLUS, SAME, TIMES, V, build, written_down
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from interface.routes.chat_floor_analysis import floor_problem_from_message, read_explicit_floor_problem
 
@@ -57,6 +57,24 @@ def test_unknown_entries_never_become_an_assumed_small_domain():
     assert result["status"] == "unresolved"
     assert "entry predicate" in result["reason"]
     assert "policy" not in result
+
+
+def test_domain_discovery_bounds_conditional_successors_only_where_their_guard_allows():
+    raw = _regime()
+    stock, cap = V("stock"), N(10**30)
+    body = IF(BELOW(cap, stock), TIMES(stock, stock), PLUS(stock, N(1)))
+    raw["problem"].update(
+        exit=written_down(build(N(0))),
+        bad=written_down(build(IF(BELOW(stock, N(0)), N(1), BELOW(cap, stock)), ("stock",))),
+        successor=[written_down(build(IF(BELOW(stock, cap), body, cap), ("stock", "add", "consume")))],
+    )
+    result = analyze_observed_floor_problem(
+        FloorProblemRequest.model_validate(raw), ProcedureRegistry(), roots=frozenset({"observed model"}),
+    )
+    assert result["status"] == "proved", result
+    assert result["state_space"] == {"stock": {"start": 0, "stop": 10**30 + 1, "step": 1}}
+    assert all(status == "proved" for status in result["obligations"].values())
+    assert result["work"] < 2_000
 
 
 def test_action_envelope_is_derived_without_an_action_list():
