@@ -684,6 +684,10 @@ class AutonomousOutputGate:
             )
             logger.error("OutputGate: %s", failure)
             return None
+        if metadata.get("keep_in_transcript") is True:
+            from core.conversation.said_unasked import she_said_unasked
+
+            await she_said_unasked(content, origin=origin)
         try:
             from core.epistemics.epistemic_reach import (
                 acknowledge_epistemic_correction_delivery,

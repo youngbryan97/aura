@@ -20,13 +20,13 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.Conversation.SaidUnasked")
 
-__all__ = ["keep_with", "she_said_unasked"]
+__all__ = ["keep_with", "primary_remark_delivered", "she_said_unasked"]
 
 #: Keeps one thing she said unasked: (words, origin, when) -> whether it was kept.
 Keeper = Callable[[str, str, float], Awaitable[bool]]
@@ -38,6 +38,15 @@ def keep_with(keeper: Keeper) -> None:
     """Register ``keeper`` as where what she says unasked is kept. Registering it twice keeps it once."""
     if keeper not in _KEEPERS:
         _KEEPERS.append(keeper)
+
+
+def primary_remark_delivered(decision: object) -> bool:
+    """A background release and an attempted emission are both distinct from chat delivery."""
+    if not isinstance(decision, Mapping):
+        return False
+    receipt = decision.get("output_receipt_id")
+    return (decision.get("action") == "released" and decision.get("target") == "primary"
+            and isinstance(receipt, str) and bool(receipt))
 
 
 async def she_said_unasked(words: str, *, origin: str) -> bool:

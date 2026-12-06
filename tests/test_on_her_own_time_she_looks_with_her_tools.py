@@ -180,16 +180,14 @@ async def test_sharing_a_retained_finding_only_asks_the_voice(monkeypatch, findi
 
     async def emit(words, **kwargs):
         assert kwargs["origin"] == ORIGIN
-        return {"ok": True}
-
-    async def remember(words, **kwargs):
+        assert kwargs["metadata"]["keep_in_transcript"] is True
         delivered.append((words, kwargs["origin"]))
+        return {"ok": True, "action": "released", "target": "primary", "output_receipt_id": "kept"}
 
     monkeypatch.setattr(turn, "_on_her_lane", on_lane)
     monkeypatch.setattr("core.together.remarks.said_since", lambda began: [])
     monkeypatch.setattr("core.understanding.her_model_between_turns.nobody_waiting", wait)
     monkeypatch.setattr("core.runtime.service_access.resolve_orchestrator", lambda: SimpleNamespace(emit_spontaneous_message=emit))
-    monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", remember)
 
     assert await _tell(finding)
     empty, evidence = asked["messages"]
@@ -213,16 +211,13 @@ async def test_a_reflection_cannot_rewrite_the_account_of_her_own_action(monkeyp
         pass
 
     async def emit(words, **kwargs):
+        assert kwargs["metadata"]["keep_in_transcript"] is True
         delivered.append(words)
-        return {"ok": True}
-
-    async def remember(*args, **kwargs):
-        pass
+        return {"ok": True, "action": "released", "target": "primary", "output_receipt_id": "kept"}
 
     monkeypatch.setattr(turn, "her_turn_on", unexpected)
     monkeypatch.setattr("core.understanding.her_model_between_turns.nobody_waiting", wait)
     monkeypatch.setattr("core.runtime.service_access.resolve_orchestrator", lambda: SimpleNamespace(emit_spontaneous_message=emit))
-    monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", remember)
     found = {"about": "check the stored record", "what": "I didn't do this. You spend", "thought": True,
              "outcome": {"what_you_did": "check the stored record", "why_you_did_it": "It ranked first.",
                          "what_came_of_it": "one source was checked"}}

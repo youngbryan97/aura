@@ -73,7 +73,7 @@ def test_a_remark_is_commentary_the_person_asked_for_not_a_second_answer(monkeyp
     class _Orchestrator:
         async def emit_spontaneous_message(self, words, **kwargs):
             sent.append(kwargs)
-            return {"ok": True}
+            return {"ok": True, "action": "released", "target": "primary", "output_receipt_id": "kept"}
 
     monkeypatch.setattr("core.container.ServiceContainer.get",
                         staticmethod(lambda name, default=None: _Orchestrator() if name == "orchestrator" else default))

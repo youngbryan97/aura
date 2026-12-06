@@ -937,8 +937,13 @@ class ExecutiveAuthority:
         if release_target == "primary":
             merged_meta.setdefault("spontaneous", True)
             merged_meta.setdefault("force_user", True)
-            await gate.emit(content, origin=source, target="primary", metadata=merged_meta)
+            receipt_id = await gate.emit(content, origin=source, target="primary", metadata=merged_meta)
             self._recent_fingerprints[fingerprint] = now
+            if not isinstance(receipt_id, str) or not receipt_id:
+                return self._record(
+                    "deferred", "primary_delivery_unconfirmed",
+                    source=source, content=content, target="primary",
+                )
             self._record_constitutional_decision(
                 kind="expression",
                 source=source,
@@ -948,7 +953,10 @@ class ExecutiveAuthority:
                 target="primary",
                 payload={"urgency": urgency, "metadata": merged_meta},
             )
-            return self._record("released", reason, source=source, content=content, target="primary")
+            return {
+                **self._record("released", reason, source=source, content=content, target="primary"),
+                "output_receipt_id": receipt_id,
+            }
 
         merged_meta.setdefault("spontaneous", False)
         await gate.emit(content, origin=source, target="secondary", metadata=merged_meta)

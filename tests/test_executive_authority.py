@@ -110,8 +110,9 @@ async def test_executive_authority_reroutes_low_urgency_output_to_secondary(serv
 
 
 @pytest.mark.asyncio
-async def test_executive_authority_allows_high_urgency_primary_release(service_container):
-    gate = SimpleNamespace(emit=AsyncCallFixture())
+@pytest.mark.parametrize("receipt", ["accepted-output", None])
+async def test_executive_authority_requires_a_primary_delivery_receipt(service_container, receipt):
+    gate = SimpleNamespace(emit=AsyncCallFixture(return_value=receipt))
     orch = SimpleNamespace(
         output_gate=gate,
         _last_user_interaction_time=time.time() - 300.0,
@@ -140,8 +141,10 @@ async def test_executive_authority_allows_high_urgency_primary_release(service_c
         metadata={"voice": True},
     )
 
-    assert result["ok"] is True
+    assert result["ok"] is bool(receipt)
     assert result["target"] == "primary"
+    assert result.get("output_receipt_id") == receipt
+    assert result["action"] == ("released" if receipt else "deferred")
     gate.emit.assert_awaited_once()
     _, kwargs = gate.emit.await_args
     assert kwargs["target"] == "primary"

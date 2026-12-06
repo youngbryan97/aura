@@ -148,7 +148,7 @@ def test_machinery_is_not_said_or_kept_as_said(monkeypatch):
     class Orchestrator:
         async def emit_spontaneous_message(self, words, **_kwargs):
             emitted.append(words)
-            return {"ok": True}
+            return {"ok": True, "action": "released", "target": "primary", "output_receipt_id": "kept"}
 
     monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda name, default=None: Orchestrator()))
     lost = "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."

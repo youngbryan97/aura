@@ -207,7 +207,7 @@ async def _tell(find: dict[str, Any]) -> bool:
     """Say something she found to whoever is here, in her words, where her Will says it may be said; whether it was said."""
     from core.agency.her_own_time import recorded_action_account
     from core.brain.her_unprompted_turn import her_turn_on
-    from core.conversation.said_unasked import she_said_unasked
+    from core.conversation.said_unasked import primary_remark_delivered
     from core.runtime.service_access import resolve_orchestrator
     from core.understanding.her_model_between_turns import nobody_waiting
 
@@ -234,11 +234,13 @@ async def _tell(find: dict[str, Any]) -> bool:
                                   origin=ORIGIN, least_s=60.0, runtime_evidence=True)
     if not words:
         return False
-    decision = await orchestrator.emit_spontaneous_message(words, origin=ORIGIN, urgency=0.6)
-    if not isinstance(decision, dict) or not decision.get("ok"):
-        logger.info("What she found was not said: %s", (decision or {}).get("reason") if isinstance(decision, dict) else decision)
+    decision = await orchestrator.emit_spontaneous_message(
+        words, origin=ORIGIN, urgency=0.6, metadata={"keep_in_transcript": True},
+    )
+    if not primary_remark_delivered(decision):
+        logger.info("What she found did not reach chat: %s",
+                    decision.get("reason") if isinstance(decision, dict) else decision)
         return False
-    await she_said_unasked(words, origin=ORIGIN)
     return True
 
 

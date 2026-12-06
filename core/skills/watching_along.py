@@ -1000,15 +1000,13 @@ async def say_it(words: str) -> bool:
         return False
     # A commentary the person asked for: LIVE 20 October 2026 every remark was withheld from the chat as a second
     # answer to the request that started the watching (interface/event_bridge.py), and Bryan saw none of them.
-    decision = await orchestrator.emit_spontaneous_message(words, modality="both", origin=ORIGIN,
-                                                           metadata={"visible_presence": True, "narration": True})
-    said = not (isinstance(decision, dict) and decision.get("ok") is False)
-    if said:
-        # Said in the chat, so said in the conversation she keeps (core/conversation/said_unasked.py).
-        from core.conversation.said_unasked import she_said_unasked
+    from core.conversation.said_unasked import primary_remark_delivered
 
-        await she_said_unasked(words, origin=ORIGIN)
-    return said
+    decision = await orchestrator.emit_spontaneous_message(
+        words, modality="both", origin=ORIGIN,
+        metadata={"visible_presence": True, "narration": True, "keep_in_transcript": True},
+    )
+    return primary_remark_delivered(decision)
 
 
 def into_her_senses(seen: str, read: str) -> None:

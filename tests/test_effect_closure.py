@@ -58,7 +58,15 @@ async def test_primary_output_sink_blocks_ungoverned_access_when_runtime_live(se
 
 
 @pytest.mark.asyncio
-async def test_primary_output_sink_accepts_constitutional_receipt_shape(service_container):
+async def test_primary_output_sink_accepts_constitutional_receipt_shape(service_container, monkeypatch):
+    from core.conversation import said_unasked
+
+    remarks = []
+    async def keep(words, origin, _at):
+        remarks.append((words, origin))
+        return True
+
+    monkeypatch.setattr(said_unasked, "_KEEPERS", [keep])
     _live_runtime(service_container)
     queue = _ReplyQueue()
     gate = AutonomousOutputGate(orchestrator=SimpleNamespace(reply_queue=queue, conversation_history=[]))
@@ -75,11 +83,12 @@ async def test_primary_output_sink_accepts_constitutional_receipt_shape(service_
         receipt_id = await gate._send_to_primary(
             "hello",
             "system",
-            {"suppress_bus": True},
+            {"suppress_bus": True, "keep_in_transcript": True},
         )
 
     assert queue.items == ["hello"]
     assert receipt_id
+    assert remarks == [("hello", "system")]
 
 
 @pytest.mark.asyncio
@@ -129,12 +138,16 @@ async def test_primary_output_sink_withholds_confirmation_when_receipt_persisten
     async def fail_receipt(*_args, **_kwargs):
         return None
 
+    async def cannot_keep(*args, **kwargs):
+        pytest.fail("an unconfirmed message was kept in the transcript")
+
     monkeypatch.setattr(gate, "_emit_output_receipt", fail_receipt)
+    monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", cannot_keep)
     async with governed_scope(decision):
         receipt_id = await gate._send_to_primary(
             "hello",
             "system",
-            {"suppress_bus": True, "voice": False},
+            {"suppress_bus": True, "voice": False, "keep_in_transcript": True},
         )
 
     assert queue.items == ["hello"]
