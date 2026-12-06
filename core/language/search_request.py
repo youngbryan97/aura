@@ -66,7 +66,7 @@ __all__ = [
 #: The opening of an instruction to search. The object follows it.
 _INSTRUCTION = re.compile(
     r"^\s*(?:(?:please|can you|could you|would you|will you|go|and)\s+)*"
-    r"(?:google|bing|search(?:\s+(?:the\s+)?(?:web|internet|online))?(?:\s+for)?|"
+    r"(?:(?P<engine>google|bing)|search(?:\s+(?:the\s+)?(?P<web_source>web|internet|online))?(?:\s+for)?|"
     r"look\s+(?:it|this|that|them|him|her)\s+up|look\s+up|look\s+into|"
     r"find\s+out(?:\s+about)?)"
     r"\b[\s:,]*",
@@ -482,6 +482,8 @@ def read_search_request(text: str, previous_request: str = "") -> SearchRequest:
     rest: list[str] = []
     instructed = False
     target = ""
+    target_has_web_source = False
+    source_context = message
     for sentence in sentences:
         match = _INSTRUCTION.match(sentence)
         if match is None:
@@ -492,13 +494,17 @@ def read_search_request(text: str, previous_request: str = "") -> SearchRequest:
         found = sentence[match.end():].strip(" .!?") if sought is None else sought
         if found and not _POINTS_BACK.match(found) and not target:
             target = re.sub(r"\s+(?:up|for me|please)$", "", found, flags=re.IGNORECASE)
-    place = _local_place(message)
+            target_has_web_source = bool(match["engine"] or match["web_source"])
+            source_context = sentence
     if instructed:
         query = target or " ".join(rest).strip(" .!?") or str(previous_request or "").strip()
+        # The governing instruction fixes the source of its own query. A
+        # source word inside that query is part of what was asked about.
+        place = "" if target_has_web_source else _local_place(source_context)
         return SearchRequest(True, query, place, "instruction")
     learned = _finds_out_by_meaning(message)
     if learned:
-        return SearchRequest(True, message, place, "learned")
+        return SearchRequest(True, message, _local_place(message), "learned")
     return SearchRequest(False)
 
 

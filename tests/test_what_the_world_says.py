@@ -164,6 +164,34 @@ def test_finding_something_out_is_research_unless_an_app_or_her_own_place_is_nam
     assert looks_like_desktop_objective("search my files for the budget spreadsheet")
 
 
+@pytest.mark.parametrize(("instruction", "topic"), [
+    ("Search the web for", "how human memory works"),
+    ("Google", "the history of file systems"),
+    ("Search online for", "how displays handle colors"),
+])
+def test_a_lookup_target_cannot_override_the_source_addressed_by_its_instruction(instruction, topic, judge):
+    request = f"{instruction} {topic}"
+    asked = read_search_request(request)
+    assert asked.about_the_world and asked.query == topic
+    calls = []
+
+    async def search(query):
+        calls.append(query)
+        return []
+
+    asyncio.run(gather_world_evidence(request, store=_Corpus(), search=search))
+    assert calls == [topic]
+
+
+def test_another_clause_cannot_loan_its_source_to_the_selected_lookup():
+    asked = read_search_request("Search my files for the receipt. Search the web for how email works.")
+    assert asked.local_place == "file" and not asked.about_the_world
+    external = read_search_request("Find out who won. My email is private.")
+    assert external.about_the_world and external.query == "who won"
+    separate = read_search_request("Search the web. What did my doctor email me?")
+    assert separate.local_place == "email" and not separate.about_the_world
+
+
 def test_the_sources_travel_beside_the_message_and_reach_only_her_reply() -> None:
     """Appended to the message they were read as material the person supplied."""
     from core.brain.inference_gate_turn_serving import _ServesTheTurn
