@@ -13,6 +13,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, replace
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
@@ -64,6 +65,11 @@ class CRSMLoraBridge:
         self._pending: dict[str, CapturedMoment] = {}
         self._capture_count = 0
         self._flush_count = 0
+        self._completed_flushes = 0
+        self._flush_active = False
+        self._flush_again = False
+        self._last_flush_failure: ComponentHealth | None = None
+        self._capture_health = ComponentHealth(None, "No inference turn has yielded both observations")
         self._expired_by_retention = 0
         self._status_cache: tuple[float, dict] | None = None
 
@@ -78,6 +84,8 @@ class CRSMLoraBridge:
         if not turn_id or not _capture_enabled():
             return
         if not all(math.isfinite(number) for number in (surprise_magnitude, hedonic_score, crsm_hidden_norm)):
+            with self._lock:
+                self._capture_health = ComponentHealth(0.0, "A before-inference observation was nonfinite").at_sample()
             return
         moment = CapturedMoment(time.time(), surprise_magnitude, hedonic_score, hedonic_score, crsm_hidden_norm)
         with self._lock:
@@ -88,13 +96,18 @@ class CRSMLoraBridge:
     def post_inference_capture(self, *, turn_id: str, hedonic_after: float) -> None:
         with self._lock:
             moment = self._pending.pop(turn_id, None)
-            if moment is None or not math.isfinite(hedonic_after):
+            if moment is None:
+                return
+            if not math.isfinite(hedonic_after):
+                self._capture_health = ComponentHealth(0.0, "An after-inference observation was nonfinite").at_sample()
                 return
             self._buffer.append(replace(moment, hedonic_after=hedonic_after))
             self._capture_count += 1
+            self._capture_health = ComponentHealth(1.0, "The inference turn supplied both finite observations").at_sample()
             self._status_cache = None
-            if self._capture_count % FLUSH_EVERY == 0:
-                self._persist_buffer()
+            should_flush = self._capture_count % FLUSH_EVERY == 0
+        if should_flush:
+            self._persist_buffer()
 
     def recent_observations(self) -> tuple[CapturedMoment, ...]:
         with self._lock:
@@ -102,8 +115,16 @@ class CRSMLoraBridge:
 
     def flush_all(self) -> None:
         with self._lock:
-            if self._buffer:
-                self._persist_buffer()
+            has_observations = bool(self._buffer)
+        if has_observations:
+            self._persist_buffer()
+
+    def observe_health(self) -> ComponentHealth:
+        """Report the bridge's paired observations and its own write failures."""
+        if not _capture_enabled():
+            return ComponentHealth(None, "Inference observation capture is disabled")
+        with self._lock:
+            return self._last_flush_failure or self._capture_health
 
     def _status_cache_ttl_s(self) -> float:
         default = 0.0 if os.environ.get("PYTEST_CURRENT_TEST") else 5.0
@@ -128,6 +149,8 @@ class CRSMLoraBridge:
                 "buffer_size": len(self._buffer),
                 "capture_count": self._capture_count,
                 "observation_flushes_queued": self._flush_count,
+                "observation_snapshots_written": self._completed_flushes,
+                "observation_snapshot_pending": self._flush_active,
                 "expired_by_retention": self._expired_by_retention,
                 "retention_days": TRAINING_RETENTION_DAYS,
                 "observation_capture_enabled": _capture_enabled(),
@@ -180,42 +203,59 @@ class CRSMLoraBridge:
             self._expired_by_retention,
         )
 
-    def _persist_buffer(self):
-        """Keep affect measurements for diagnostics without retaining drafts."""
-        try:
-            self._expire_stale_moments()
-            recent = list(self._buffer)[-100:]  # last 100 moments
-            lines = []
-            for m in recent:
-                lines.append(
-                    json.dumps({
-                        "timestamp": m.timestamp,
-                        "surprise": m.surprise_magnitude,
-                        "hedonic_before": m.hedonic_before,
-                        "hedonic_after": m.hedonic_after,
-                        "crsm_hidden_norm": m.crsm_hidden_norm,
-                    })
-                )
-            from core.governance_context import local_internal_governed_scope
-            from core.runtime.file_write_gateway import write_text_behind
+    def _persist_buffer(self) -> None:
+        """Request a serial snapshot without holding the observations lock."""
+        from core.runtime.executors import behind_the_loop
 
-            # Inside the scope her own maintenance writes are governed by. Bare,
-            # the live runtime refused it as a governance violation when her
-            # emergency protocol flushed the bridge on a full disk (day run,
-            # 1 November), and the refusal escalated as a critical fault of the
-            # emergency protocol. Behind the loop, since a flush can come from
-            # a coroutine.
-            with local_internal_governed_scope("crsm_lora_bridge.persist_buffer"):
-                queued = write_text_behind(
-                    PERSIST_PATH,
-                    "\n".join(lines) + ("\n" if lines else ""),
-                    source="crsm_lora_bridge.persist_buffer",
-                )
-            if queued:
-                self._flush_count += 1
-        except (json.JSONDecodeError, TypeError, ValueError, OSError) as e:
-            record_degradation('crsm_lora_bridge', e)
-            logger.debug("CRSMLoraBridge persist failed: %s", e)
+        with self._lock:
+            self._flush_count += 1
+            self._status_cache = None
+            if self._flush_active:
+                self._flush_again = True
+                return
+            self._flush_active = True
+        try:
+            behind_the_loop(f"crsm_lora_bridge.snapshot:{id(self)}", self._write_observation_snapshots)
+        except (OSError, RuntimeError, ValueError) as exc:
+            with self._lock:
+                self._flush_active = self._flush_again = False
+                self._last_flush_failure = ComponentHealth(0.0, "The observation writer could not run").at_sample()
+                self._status_cache = None
+            record_degradation("crsm_lora_bridge", exc, action="retained the observation snapshot in memory")
+
+    def _write_observation_snapshots(self) -> None:
+        from core.governance_context import local_internal_governed_scope
+        from core.runtime.file_write_gateway import get_file_write_gateway
+
+        while True:
+            with self._lock:
+                self._flush_again = False
+                self._expire_stale_moments()
+                recent = tuple(self._buffer)[-100:]
+            failure = None
+            try:
+                lines = [json.dumps({
+                    "timestamp": moment.timestamp,
+                    "surprise": moment.surprise_magnitude,
+                    "hedonic_before": moment.hedonic_before,
+                    "hedonic_after": moment.hedonic_after,
+                    "crsm_hidden_norm": moment.crsm_hidden_norm,
+                }) for moment in recent]
+                with local_internal_governed_scope("crsm_lora_bridge.persist_buffer", domain="file_write"):
+                    get_file_write_gateway().write_text(
+                        PERSIST_PATH, "\n".join(lines) + ("\n" if lines else ""), source="crsm_lora_bridge.persist_buffer",
+                    )
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                failure = ComponentHealth(0.0, "The observation snapshot could not be written").at_sample()
+                record_degradation("crsm_lora_bridge", exc, action="retained the observation snapshot in memory")
+            with self._lock:
+                self._last_flush_failure = failure
+                if failure is None:
+                    self._completed_flushes += 1
+                self._status_cache = None
+                if not self._flush_again:
+                    self._flush_active = False
+                    return
 
 
 # ── Singleton ──────────────────────────────────────────────────────────────────
