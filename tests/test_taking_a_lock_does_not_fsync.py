@@ -29,6 +29,16 @@ from core.runtime.atomic_writer import (
 )
 
 
+def test_file_lock_can_keep_caller_directory_mode(tmp_path):
+    parent = tmp_path / "caller"
+    parent.mkdir()
+    parent.chmod(0o750)
+    lock = parent / "existing-directory.lock"
+    with interprocess_file_lock(lock, private_parent=False):
+        assert parent.stat().st_mode & 0o777 == 0o750
+        assert lock.stat().st_mode & 0o777 == 0o600
+
+
 @pytest.fixture
 def counted_fsync(monkeypatch):
     """Count every fsync, wherever it is reached from."""

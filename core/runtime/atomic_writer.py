@@ -178,13 +178,16 @@ def confirm_file_durability(path: PathLike, *, max_bytes: int, power_safe: bool 
         _fsync_dir(target.parent, full=power_safe, require_sync=True)
 
 
-def ensure_private_directory(path: PathLike, *, durable: bool = True) -> Path:
+def ensure_private_directory(path: PathLike, *, durable: bool = True, restrict_existing: bool = True) -> Path:
     """Create a durability directory and restrict it to the current user.
 
     ``durable=False`` skips the fsync of the parent. Use it when the directory
     holds nothing worth recovering — a lock file, a probe, a cache — because
     the fsync is a blocking disk operation and callers reach this while
     holding locks.
+
+    With ``restrict_existing=False``, keep the mode of a directory supplied
+    by the caller. A newly created directory remains private.
     """
 
     directory = Path(path)
@@ -195,7 +198,8 @@ def ensure_private_directory(path: PathLike, *, durable: bool = True) -> Path:
     # thread (live, 2026-09-19).
     created = not directory.is_dir()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    directory.chmod(0o700)
+    if restrict_existing:
+        directory.chmod(0o700)
     if durable and created:
         _fsync_dir(directory.parent)
     return directory
@@ -228,10 +232,7 @@ def interprocess_file_lock(path: PathLike, *, private_parent: bool = True) -> It
             # put a blocking disk operation inside every first acquisition —
             # and callers reach here already holding their own locks, which is
             # how lockdep found it.
-            if private_parent:
-                ensure_private_directory(target.parent, durable=False)
-            else:
-                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            ensure_private_directory(target.parent, durable=False, restrict_existing=private_parent)
             flags = os.O_RDWR | os.O_CREAT
             if hasattr(os, "O_CLOEXEC"):
                 flags |= os.O_CLOEXEC
