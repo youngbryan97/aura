@@ -266,7 +266,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
         """
         from .nonparametric_memory import (
             _fsync_directory,
-            _keys_digest,
+            _streamed_keys_digest,
             held_at_half_precision,
             np,
             record_degradation,
@@ -279,10 +279,6 @@ class _KeepsItsStoreOnDiskAndInBounds:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
                 keys = self._keys[: self._size].copy()
-                # Kept in the file at half precision where every key is held at it, so the file reads back as held
-                # and is half the size; the digest is of the same numbers either way.
-                if held_at_half_precision(keys):
-                    keys = keys.astype(np.float16)
                 generation = int(self._content_generation)
                 meta = {
                     "schema_version": 3,
@@ -290,7 +286,6 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     "dim": self._dim,
                     "identity": self._identity.to_dict(),
                     "saved_at": time.time(),
-                    "keys_sha256": _keys_digest(keys),
                     "token_ids": list(self._token_ids),
                     "tokens": list(self._tokens),
                     "weights": list(self._weights),
@@ -301,15 +296,27 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     "exact_tolerance": self._exact_tolerance,
                     "exact_observations": int(self._exact_observations),
                 }
+            # Snapshot once under the lock. Digest and storage conversion
+            # operate on bounded blocks while readers and learners continue.
+            rows_per_block = 512
+            starts = range(0, len(keys), rows_per_block)
+            compact = all(held_at_half_precision(keys[i:i + rows_per_block]) for i in starts)
+            dtype = np.dtype(np.float16 if compact else np.float32)
+            meta["keys_sha256"] = _streamed_keys_digest(keys, rows_per_block=rows_per_block)
             keys_path = self._path.with_suffix(".keys.npy")
             meta_path = self._path.with_suffix(".meta.json")
             with tempfile.NamedTemporaryFile(
                 dir=self._path.parent, suffix=".npy", delete=False
             ) as handle:
-                np.save(handle, keys)
+                temporary_keys = Path(handle.name)
+                np.lib.format.write_array_header_2_0(handle, {
+                    "descr": np.lib.format.dtype_to_descr(dtype), "fortran_order": False, "shape": keys.shape,
+                })
+                for i in starts:
+                    block = np.ascontiguousarray(keys[i:i + rows_per_block], dtype=dtype)
+                    handle.write(memoryview(block).cast("B"))
                 handle.flush()
                 os.fsync(handle.fileno())
-                temporary_keys = Path(handle.name)
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=self._path.parent,
                 suffix=".json", delete=False

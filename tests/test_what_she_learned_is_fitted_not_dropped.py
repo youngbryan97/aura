@@ -61,3 +61,24 @@ def test_a_part_that_cannot_be_shortened_is_kept_beside_and_the_rest_in_the_reco
     assert back["places"] == record["places"]
     assert len(next(kept_in.glob("*.json")).read_text()) <= 2_000
     assert "places (" in caplog.text and "kept beside" in caplog.text, "what was kept beside is named"
+
+
+def test_recall_reopens_a_revision_when_its_sidecars_were_retired(kept_in, monkeypatch):
+    monkeypatch.setattr(what_she_learned, "_MOST_KEPT", 200)
+    old, new = {"revision": 1, "note": "x" * 400}, {"revision": 2, "note": "y" * 400}
+    assert what_she_learned.remember("shared", old)
+    [previous_part] = kept_in.glob("shared.part-*")
+    contents = what_she_learned._record_contents
+    observed = []
+
+    def concurrently_replace(header, key, directory):
+        observed.append(header["revision"])
+        if header["revision"] == 1:
+            assert what_she_learned.remember("shared", new)
+            assert not previous_part.exists()
+        return contents(header, key, directory)
+
+    monkeypatch.setattr(what_she_learned, "_record_contents", concurrently_replace)
+    assert what_she_learned.recall("shared") == new
+    assert what_she_learned.recall("shared") == new
+    assert observed == [1, 2]

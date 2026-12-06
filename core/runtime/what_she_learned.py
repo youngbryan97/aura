@@ -760,21 +760,26 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
         encoded, roots = cached
         note_evidence(roots)
         return json.loads(encoded)
-    try:
-        with path.open("rb") as record:
-            revision = _file_revision(os.fstat(record.fileno()))
-            held = json.load(record)
-            if _file_revision(os.fstat(record.fileno())) != revision:
+    for _ in range(3):
+        try:
+            with path.open("rb") as record:
+                revision = _file_revision(os.fstat(record.fileno()))
+                held = json.load(record)
+                if _file_revision(os.fstat(record.fileno())) != revision:
+                    continue
+            if not isinstance(held, dict):
                 return {}
-    except (OSError, ValueError, TypeError):
+            # The header can be replaced and its sidecars retired while
+            # another process is reading them. Only publish or cache a
+            # snapshot from the same on-disk generation throughout.
+            held, roots = _record_contents(held, key, path.parent)
+            if _file_revision(path.stat()) != revision:
+                continue
+        except (OSError, ValueError, TypeError):
+            return {}
+        break
+    else:
         return {}
-    if not isinstance(held, dict):
-        return {}
-    # Older records kept the name under "world", which is also what the
-    # pursuit calls the model of what the world does on its own. A name there
-    # is not a model, and every reader of it already refuses a string, so it
-    # is left alone rather than guessed at.
-    held, roots = _record_contents(held, key, _kept_in())
     note_evidence(roots)
     checked = validate_indexed_state(held, indexed_tables=indexed_tables)
     try:
