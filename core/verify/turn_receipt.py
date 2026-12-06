@@ -52,7 +52,9 @@ __all__ = [
     "record_response_path",
     "record_latency",
     "record_floor_class_work",
+    "record_floor_problem_outcome",
     "recent_floor_class_completion",
+    "recent_floor_problem_completion",
     "record_model_generation",
     "record_reached",
     "record_stopped",
@@ -112,6 +114,7 @@ class TurnReceipt:
     #: Why a turn that served no answer stopped, in the runtime's own word for it; "" when it served one.
     stopped: str = ""
     floor_class_work: FloorClassWork = field(default_factory=FloorClassWork)
+    floor_problem_outcomes: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def full_pipeline_ran(self) -> bool:
@@ -156,6 +159,8 @@ class TurnReceipt:
             "stopped": self.stopped,
             "notes": list(self.notes),
             **({"floor_class_work": self.floor_class_work.as_dict()} if self.floor_class_work.attempts else {}),
+            **({"floor_problem_outcomes": [dict(outcome) for outcome in self.floor_problem_outcomes]}
+               if self.floor_problem_outcomes else {}),
         }
 
     @property
@@ -455,6 +460,29 @@ def recent_floor_class_completion() -> float | None:
         attempts = sum(receipt.floor_class_work.attempts for receipt in _RECENT)
         completed = sum(receipt.floor_class_work.completed for receipt in _RECENT)
     return completed / attempts if attempts else None
+
+
+def record_floor_problem_outcome(*, kind: str, status: str, work: int | None = None,
+                                 reused: bool = False, receipt_sha256: str = "") -> None:
+    """Count a bounded solver invocation once in the parent turn."""
+    receipt = _CURRENT.get()
+    if receipt is None or kind not in ("minimax", "regime") or status not in (
+        "proved", "refuted", "unresolved", "invalid", "unavailable",
+    ):
+        return
+    with _RECENT_LOCK:
+        if receipt.finished_at is not None:
+            return
+        receipt.floor_problem_outcomes.append({"kind": kind, "status": status, "work": work,
+                                              "reused": reused, "receipt_sha256": receipt_sha256})
+
+
+def recent_floor_problem_completion() -> float | None:
+    """Measure settled requests without converting invalid inputs to failures."""
+    with _RECENT_LOCK:
+        statuses = [outcome["status"] for receipt in _RECENT for outcome in receipt.floor_problem_outcomes
+                    if outcome["status"] != "invalid"]
+    return sum(status in ("proved", "refuted") for status in statuses) / len(statuses) if statuses else None
 
 
 def current_receipt() -> TurnReceipt | None:

@@ -162,10 +162,15 @@ async def test_explicit_chat_runs_the_planned_solver_and_publishes_its_receipt()
 
 async def test_native_chat_answers_a_complete_quantified_math_exercise():
     from interface.routes.chat_preflight import _read_native_chat_answer
+    from core.verify.turn_receipt import recording_turn
 
-    reply = await _read_native_chat_answer("max x ∈ [0, 4] min y in [1, 3]: x × y", None, floor_only=True)
+    with recording_turn("quantified-exercise", phases_available=()) as turn:
+        reply = await _read_native_chat_answer("max x ∈ [0, 4] min y in [1, 3]: x × y", None, floor_only=True)
     assert reply is not None and reply.status == "floor_proved"
     assert "exact minimax value is 4" in reply.text
+    [observed] = turn.as_dict()["floor_problem_outcomes"]
+    assert observed["kind"] == "minimax" and observed["status"] == "proved" and observed["work"] > 0
+    assert len(observed["receipt_sha256"]) == 64 and not turn.model_generation
     assert await _read_native_chat_answer("max x in [0, 4]: x + undeclared", None, floor_only=True) is None
     bounded = await _read_native_chat_answer("max x ∈ {0 ≤ x ≤ 4 ∧ x ≠ 4}: x", None, floor_only=True)
     assert bounded is not None and bounded.status == "floor_proved"

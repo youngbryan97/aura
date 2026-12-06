@@ -201,6 +201,7 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
     from core.cognition.floor_problem import floor_receipt_matches
     from core.cognition.floor_procedure import register_floor_analysis
     from core.cognition.procedure import get_procedure_registry
+    from core.verify.turn_receipt import record_floor_problem_outcome
 
     observed = _floor_problem(concern)
     if observed is None:
@@ -211,8 +212,13 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
                         "roots": sorted(observed.roots)}, within_s=concern.has_s,
     )
     if result is None or result.evidence is None or not floor_receipt_matches(result.evidence, observed.request):
+        record_floor_problem_outcome(kind=observed.request.problem.kind, status="unavailable")
         return None
-    return result.evidence
+    receipt = result.evidence
+    record_floor_problem_outcome(kind=receipt["kind"], status=receipt["status"], work=receipt.get("work"),
+                                 reused=receipt.get("proof_source") == "reverified_prior_policy",
+                                 receipt_sha256=receipt["receipt_sha256"])
+    return receipt
 
 
 @_exact_way("mathematics", _Mathematics, "working out mathematics exactly",

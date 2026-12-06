@@ -150,3 +150,24 @@ def test_metacognition_reads_actual_class_completion_without_counting_members_as
         assert evidence["steps"] > 0
     finally:
         reset_turn_receipts_for_test()
+
+
+def test_metacognition_counts_worker_proofs_separately_from_their_subproblems(registry):
+    from core.verify.turn_receipt import (
+        record_floor_problem_outcome,
+        recording_turn,
+        reset_turn_receipts_for_test,
+    )
+
+    faculty = registry.get("exact_class_computation")
+    probe = next(metric.probe for metric in faculty.metrics if metric.metric_id == "proof_request_completion_rate")
+    reset_turn_receipts_for_test()
+    try:
+        assert probe() is None
+        with recording_turn("worker-proofs", phases_available=()):
+            record_floor_problem_outcome(kind="regime", status="refuted", work=5)
+            record_floor_problem_outcome(kind="minimax", status="unavailable")
+            record_floor_problem_outcome(kind="minimax", status="invalid")
+        assert probe() == 0.5
+    finally:
+        reset_turn_receipts_for_test()

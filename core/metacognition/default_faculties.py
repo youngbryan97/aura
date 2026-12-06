@@ -174,6 +174,12 @@ def _floor_class_completion() -> float | None:
     return recent_floor_class_completion()
 
 
+def _floor_problem_completion() -> float | None:
+    from core.verify.turn_receipt import recent_floor_problem_completion
+
+    return recent_floor_problem_completion()
+
+
 def declare_default_faculties(registry: FacultyRegistry | None = None) -> FacultyRegistry:
     """Declare Aura's faculties into ``registry`` (idempotent)."""
     target = registry if registry is not None else get_faculty_registry()
@@ -321,6 +327,11 @@ def declare_default_faculties(registry: FacultyRegistry | None = None) -> Facult
                     target=1.0,
                     ceiling=1.0,
                     description="Share of recent class computations that resolved their entire supplied domain.",
+                ),
+                ImprovementMetric(
+                    metric_id="proof_request_completion_rate", unit="", direction="higher_is_better",
+                    probe=_floor_problem_completion, floor=0.0, target=1.0, ceiling=1.0,
+                    description="Share of recent admitted Floor problems that concluded with a proof or a refutation.",
                 ),
             ),
         )
