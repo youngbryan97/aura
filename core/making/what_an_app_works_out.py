@@ -44,7 +44,8 @@ from core.making.what_an_app_keeps import in_a_sentence
 
 logger = logging.getLogger("Making.WhatAnAppWorksOut")
 
-__all__ = ["FRAME", "HELD_AT_LEAST", "SPANS", "Working", "as_read", "engine_app", "key", "nominal", "read", "workings"]
+__all__ = ["FRAME", "HELD_AT_LEAST", "SPANS", "Working", "as_read", "borne_by", "engine_app", "key", "nominal", "read", "with_working",
+           "workings"]
 
 #: The spans of days the engine reads a day within (core/making/pieces/engine.js ``within``).
 SPANS = ("today", "this week", "last week", "this month", "last month")
@@ -204,6 +205,55 @@ def read(asked: str, kinds: list[dict[str, Any]]) -> list[Working] | None:
         if float(b) >= HELD_AT_LEAST and all(w.worked != p.worked for p in picked):
             picked.append(w)
     return picked
+
+
+def borne_by(rules: dict[str, list[Working]]) -> dict[tuple[str, str], float] | None:
+    """How far the words of each rule bear out each working, -1 to 1, by (rule, what the working is said as); None where
+    her entailment reader cannot read now. A rule is a sentence of what the program does, as a request often is not. Not on
+    the event loop: it may load."""
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    out: dict[tuple[str, str], float] = {}
+    for rule, works in rules.items():
+        said = list(dict.fromkeys(w.said for w in works))
+        if not said:
+            continue
+        borne = how_far_each_follows(rule, [FRAME.format(s) for s in said])
+        if borne is None:
+            return None
+        out.update({(rule, s): float(b) for s, b in zip(said, borne, strict=True)})
+    return out
+
+
+def with_working(data: dict[str, Any], working: Working | None) -> dict[str, Any] | None:
+    """What an app on the records kit or the engine is made of (``data``, as its kit took it), on the engine, which keeps
+    things as the records kit does, and working out ``working`` as well, each field it needs added to its kind. With no
+    working, the same on the engine. None where it works that out already, or the engine cannot take it."""
+    from core.making.kits import EngineApp, EngineWorked, RecordField, engine_taken
+
+    try:
+        app = EngineApp.model_validate(data)
+    except ValueError:
+        return None
+    new: list[dict[str, Any]] = []
+    if working is not None:
+        had = {key(w.name) for w in app.worked}
+        new = [one for one in working.worked if key(one["name"]) not in had]
+        if not new:
+            return None
+        for kind_name, field_name, field_kind in working.adds:
+            kind = next((k for k in app.kinds if k.name == kind_name), None)
+            if kind is not None and field_name.lower() not in {f.name.lower() for f in kind.fields}:
+                kind.fields.append(RecordField(name=field_name, kind=field_kind))
+        app.worked += [EngineWorked(**one) for one in new]
+    try:
+        taken = engine_taken(EngineApp.model_validate(app.model_dump(by_alias=True)))
+    except ValueError:
+        return None
+    # A rule the engine could not read is left out as it is taken, and what was to be worked out then is not.
+    if not {key(one["name"]) for one in new} <= {key(w["name"]) for w in taken["worked"]}:
+        return None
+    return taken
 
 
 def engine_app(kept: Any, works: list[Working]) -> Any:

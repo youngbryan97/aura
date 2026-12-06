@@ -235,6 +235,8 @@ class _Maker:
         #: What nothing reaches and was tried taken out, which left it worse.
         self._kept_in: set[str] = set()
         self._guessed_at: set[str] = set()
+        #: The programs what the engine can work out of what they keep has been tried with, each with its tests.
+        self._kit_worked_for: set[str] = set()
         self._known: set[str] = set()
         self._said_of_it = ""
         #: Of each check that fails: why she read it as the program's fault, and the mends tried for it that were not kept, with
@@ -1364,7 +1366,8 @@ class _Maker:
         a chance to learn what works and what does not. MEASURED that day over her kept works: a search kept 21% of what it
         tried in 20 seconds, small edits 8% in 71, and her model's mends 11% in 85."""
         assert self.design is not None
-        ways = {"searched": self._a_searched_mend, "her own": self._her_own_mend, "small edits": self._small_edits}
+        ways = {"searched": self._a_searched_mend, "her own": self._her_own_mend, "small edits": self._small_edits,
+                "what its kit works out": self._worked_out_by_its_kit}
         for way in await asyncio.to_thread(get_kept().first_ways, self.design.kind, self._against(failing), list(ways)):
             began, looked = time.monotonic(), self._looked_for()
             kept = await ways[way](failing)
@@ -1377,7 +1380,7 @@ class _Maker:
 
     def _looked_for(self) -> tuple[int, int, int]:
         """How many ways the program has been searched, looked at by her own Python, and guessed at: what grows when one of them is tried."""
-        return len(self._searched), len(self._looked_at), len(self._guessed_at)
+        return len(self._searched), len(self._looked_at), len(self._guessed_at) + len(self._kit_worked_for)
 
     def _against(self, failing: list[Result]) -> str:
         """The sort of failure mended first: a check of any program by its name; any rule of its own as one."""
@@ -1689,6 +1692,94 @@ class _Maker:
         self.work.says(f"Kept a mend of her own, written without her model: {says}. {len(failing)} things failed before it and {len(trial.failing())} do now.")
         self.trial = trial
         self.work.tried("Trying it with that", [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*trial.generic, *trial.rules]])
+        await self.kept()
+        return True
+
+    async def _worked_out_by_its_kit(self, failing: list[Result]) -> bool:
+        """An app that keeps things, tried on the engine (which keeps them as the records kit does) with each thing the engine
+        can work out of what it keeps added to what it is made of (core/making/what_an_app_works_out.py ``workings``), and with
+        nothing added, its program as the kit writes it from what it is made of. Whichever leaves least wrong is kept, where that
+        is less than now; whether one was. Her model writes none of it.
+
+        What is worked out is kept only where, of everything the engine can work out of what it keeps (what it works out already
+        among them), it is what the words of a rule whose test it makes hold bear out most, and as much as her entailment reader
+        holds anything to: a test that looks for a number holds of anything that shows it. Replayed on her kept cycling log, 5 and
+        6 December 2026, the total of last month and then the total of all rides held a test of the total of last week that
+        reckoned its two rides wrongly, and her reader bore all rides out of the previous week at +0.93, last week at +0.98.
+
+        LIVE 5 December 2026 a reading log asked for "how many pages I've read this month" was built on the records kit, for her
+        reader did not bear the total of this month out of so few words, and nothing it was made of could hold it. Her model's
+        mends wrote the kit's view and figures over by hand."""
+        from core.making import what_an_app_works_out as works_out
+        from core.making.kits import ENGINE_APP, RECORDS, examples_of, what_it_begins_as
+
+        design = self.design
+        assert design is not None
+        kit = next((k for name in design.pieces if (k := kit_named(name))), None)
+        if kit is None or kit.name not in {RECORDS, ENGINE_APP.name} or not (design.course or {}).get("kinds") or self.browser is None:
+            return False
+        key = _sha(self.parts.code() + self.parts.tests)
+        if key in self._kit_worked_for:
+            return False
+        self._kit_worked_for.add(key)
+        kinds = [{"name": k["name"], "many": k["many"], "fields": [{"name": f["name"], "kind": f["kind"]} for f in k["fields"]]}
+                 for k in design.course["kinds"]]
+        self.work.step("Trying what the engine can work out of what it keeps, each against its tests")
+        own = set(kit.written(design.course))
+        tried: list[tuple[works_out.Working | None, Design, Parts, Trial]] = []
+        for working in [None, *works_out.workings(kinds)]:
+            data = works_out.with_working(design.course, working)
+            if data is None:
+                continue
+            parts = self.parts.copy()
+            parts.functions = {**{n: code for n, code in parts.functions.items() if n not in own}, **ENGINE_APP.written(data)}
+            on_it = design.model_copy(update={"pieces": [ENGINE_APP.name], "used": ENGINE_APP.played, "course": data, "state": {}})
+            begun = await what_it_begins_as(on_it, parts.code(), self.browser)
+            if not begun:
+                continue
+            on_it = on_it.model_copy(update={"state": {**begun, **examples_of(ENGINE_APP, data)},
+                                             "controls": [Control(**c) for c in ENGINE_APP.controls(data)]})
+            self.design = on_it
+            try:
+                trial = await self.tried(parts, quiet=True)
+            finally:
+                self.design = design
+            tried.append((working, on_it, parts, trial))
+        # Weighed once every way has been tried, each beside every check any of them got as far as.
+        wrong = [self._wrong(trial) for *_rest, trial in tried]
+        before = self._wrong(self.trial)
+        was_failing = {r.name for r in self.trial.rules if not r.ok}
+
+        def now_held(trial: Trial) -> set[str]:
+            # A test that sets a state and looks at what is shown holds where nothing happens, and is had as hollow where it holds.
+            return {rule_of(name) for name in {*(r.name for r in trial.rules if r.ok), *trial.hollow} if name in was_failing}
+
+        # Each rule a working makes hold is read against everything the engine can work out of what it keeps, what it works out
+        # already among them: the working is the rule's only where it is what the rule bears out most.
+        everything = works_out.workings(kinds)
+        rules = {rule for working, *_rest, trial in tried if working is not None for rule in now_held(trial)}
+        borne = await asyncio.to_thread(works_out.borne_by, dict.fromkeys(rules, everything)) if rules else {}
+        most = {rule: max(borne[(rule, w.said)] for w in everything) for rule in rules} if borne else {}
+
+        def bears(i: int) -> float:
+            working = tried[i][0]
+            if working is None:
+                return 1.0
+            return max((b for rule in now_held(tried[i][3]) if (b := borne.get((rule, working.said), -1.0)) >= most[rule]), default=-1.0) if borne else -1.0
+
+        held = [i for i in range(len(tried)) if bears(i) >= works_out.HELD_AT_LEAST]
+        best = min(held, key=lambda i: (wrong[i], -bears(i)), default=None)
+        if best is None or wrong[best] >= before:
+            unborne = sum(1 for i in range(len(tried)) if wrong[i] < before and i not in held)
+            self.work.says(f"Tried {len(tried)} ways of it on the engine, with what it can work out of what it keeps and with nothing added: none left "
+                           "less wrong" + (f" that what its rules say bears out ({unborne} did, of what no rule it held says)" if unborne else "")
+                           + (", and her reader could not read whether its rules say it" if borne is None else "") + ".")
+            return False
+        working, on_it, parts, trial = tried[best]
+        self.design, self.parts, self.trial = on_it, parts, trial
+        self.work.happened("design", design=on_it.model_dump())
+        self.work.says((f"It works out {working.said} as well" if working is not None else "It is written whole by its kit again, from what it is made of")
+                       + f", on the engine: {len(failing)} things failed before and {len(trial.failing())} do now.")
         await self.kept()
         return True
 
