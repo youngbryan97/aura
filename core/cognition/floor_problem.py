@@ -324,7 +324,7 @@ def _regime(
         remaining = available - reuse_steps
         if wide_actions:
             witnesses, witness_steps = discover_action_witnesses(
-                model, actions, fuel=remaining // 4, max_candidates=min(_ACTIONS, request.space),
+                model, actions, world, fuel=remaining // 4, max_candidates=min(_ACTIONS, request.space),
             )
         solved = synthesize_floor_regime(
             current if wide_actions else model, world, None if wide_actions else tuple(sorted(actions)),

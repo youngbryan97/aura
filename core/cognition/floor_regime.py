@@ -457,8 +457,9 @@ def synthesize_floor_regime(
 
     In one round, an action loses on a state class if its legality fails or
     even one allowed disturbance leaves the region. Only states lost by all
-    declared actions are cut. With only symbolic witness proposals the region
-    stays intact. The assembled state-only policy must pass the original verifier.
+    declared actions are ruled out. A witness subset can propose a narrower
+    invariant that preserves all entries. It cannot refute the full action set.
+    The assembled state-only policy must pass the original verifier.
     """
     if any(type(value) is not int or value < 1 for value in (fuel, max_refinements, max_cells, integer_bits)):
         raise ValueError("joint regime budgets must be positive integers")
@@ -466,6 +467,8 @@ def synthesize_floor_regime(
         not isinstance(actions, tuple) or not actions or any(type(action) is not int for action in actions)
     ):
         raise ValueError("joint regime synthesis needs a declared tuple of integer actions")
+    if actions is not None and witnesses:
+        raise ValueError("choose exhaustive actions or symbolic witness proposals")
     if any(witness.scope != model.state for witness in witnesses):
         raise ValueError("each witness may only read the declared state")
     candidates = tuple(dict.fromkeys([
@@ -506,8 +509,10 @@ def synthesize_floor_regime(
                 return result(reading)
             if any(check.status == "refuted" and check.name in {"entry_exists", "initiation"}
                    for check in reading.obligations):
-                # Every earlier cut was proved losing for the full action set.
-                return result(entry_refuted=True)
+                # A symbolic cut tests a candidate region. It says nothing
+                # about other policies that could survive the discarded states.
+                complete = actions is not None or refinements == 0
+                return result(entry_refuted=complete, reason="" if complete else "the candidate region lost an entry")
             regions = _policy_regions(reading, available)
             if regions is None:
                 return result(reason="the witness projections exceeded the proof budget")
@@ -518,26 +523,27 @@ def synthesize_floor_regime(
 
         if available <= 0:
             return result(reason="the witness checks used the proof budget")
-        if actions is not None:
-            lost = _if(candidate, _if(model.exit.code, _FALSE, loses_under_all), _FALSE)
-            losses = classify_floor_program(
-                OpenFloorProgram(lost, model.state), {name: fixed_domain[name] for name in model.state},
-                fuel=available, max_cells=max_cells, integer_bits=integer_bits,
+        lost = _if(candidate, _if(model.exit.code, _FALSE, loses_under_all), _FALSE)
+        if actions is None:
+            lost = _if(model.entry.code, _FALSE, lost)
+        losses = classify_floor_program(
+            OpenFloorProgram(lost, model.state), {name: fixed_domain[name] for name in model.state},
+            fuel=available, max_cells=max_cells, integer_bits=integer_bits,
+        )
+        available -= losses.steps
+        if dict(losses.counts).get(1, 0):
+            if refinements >= max_refinements:
+                return result(reason="the candidate regions reached the refinement limit")
+            cut = _compile_state_cells(
+                (cell.domain for cell in losses.classes if cell.outcome == 1), model.state, available,
             )
-            available -= losses.steps
-            if dict(losses.counts).get(1, 0):
-                if refinements >= max_refinements:
-                    return result(reason="the proved losing regions reached the refinement limit")
-                cut = _compile_state_cells(
-                    (cell.domain for cell in losses.classes if cell.outcome == 1), model.state, available,
-                )
-                if cut is None:
-                    return result(reason="the losing regions exceeded the proof budget")
-                excluded, cost = cut
-                available -= cost
-                candidate = _if(excluded, _FALSE, candidate)
-                refinements += 1
-                continue
+            if cut is None:
+                return result(reason="the candidate regions exceeded the proof budget")
+            excluded, cost = cut
+            available -= cost
+            candidate = _if(excluded, _FALSE, candidate)
+            refinements += 1
+            continue
         if available <= 0:
             return result(reason="the witness checks used the proof budget")
 

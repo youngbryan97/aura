@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import reduce
 
@@ -25,6 +25,7 @@ class _Bounds:
 
 
 _Product = dict[str, _Bounds] | None  # None denotes an empty product.
+_AffineForm = tuple[int, dict[str, int]]
 
 
 def _intersection(left: _Product, right: _Product) -> _Product:
@@ -203,65 +204,129 @@ def discover_action_domain(model: FloorTransitionModel, *, fuel: int) -> tuple[I
     return (pieces[0] if len(pieces) == 1 else IntegerProgressions(tuple(pieces))), meter.used
 
 
+def _choice_bounds(choices: IntegerChoices, meter: _Meter) -> tuple[int, int]:
+    if isinstance(choices, IntegerProgressions):
+        meter.step(2)
+        return choices.pieces[0][0], choices.pieces[-1][-1]
+    if isinstance(choices, range):
+        meter.step(2)
+        return choices[0], choices[-1]
+    meter.step(2 * len(choices))
+    return min(choices), max(choices)
+
+
+def _affine_boundaries(program: OpenFloorProgram, meter: _Meter) -> Iterator[tuple[str, _AffineForm]]:
+    pending = [program.code]
+    while pending:
+        term = pending.pop()
+        meter.step()
+        if term.head in {"given a thing", "as it is written"}:
+            continue
+        pending.extend(reversed(term.parts))
+        if term.head in {"same as", "below"}:
+            difference = OpenFloorProgram(Code("minus", term.parts), program.scope)
+            if (form := unbounded_affine_form(difference, meter=meter)) is not None:
+                yield term.head, form
+
+
+def _successor_boundaries(
+    model: FloorTransitionModel, inputs: Mapping[str, IntegerChoices], meter: _Meter,
+) -> Iterator[tuple[str, _AffineForm]]:
+    successors = {
+        name: unbounded_affine_form(program, meter=meter)
+        for name, program in zip(model.state, model.successor, strict=True)
+    }
+    for predicate in (model.bad, model.exit):
+        for comparison, (offset, fields) in _affine_boundaries(predicate, meter):
+            combined: dict[str, int] = {}
+            for field, weight in fields.items():
+                form = successors[field]
+                if form is None:
+                    break
+                constant, coefficients = form
+                offset = meter.check_value(offset + weight * constant)
+                for name, coefficient in coefficients.items():
+                    meter.step()
+                    combined[name] = meter.check_value(combined.get(name, 0) + weight * coefficient)
+            else:
+                if combined.get(model.action):
+                    yield comparison, (offset, combined)
+    for field, form in successors.items():
+        if form is not None and form[1].get(model.action):
+            for endpoint in dict.fromkeys(_choice_bounds(inputs[field], meter)):
+                yield "same as", (meter.check_value(form[0] - endpoint), form[1])
+
+
 def discover_action_witnesses(
-    model: FloorTransitionModel, actions: IntegerChoices, *, fuel: int, max_candidates: int,
+    model: FloorTransitionModel, actions: IntegerChoices, inputs: Mapping[str, IntegerChoices],
+    *, fuel: int, max_candidates: int,
 ) -> tuple[tuple[OpenFloorProgram, ...], int]:
-    """Derive state-only witness proposals from affine action boundaries."""
+    """Invert affine legality and successor boundaries into state-only witnesses."""
     meter = _Meter(fuel, integer_bits=4096)
-    scope = model.legal.scope
     proposals: dict[Code, None] = {}
 
     def number(value: int) -> Code:
         return Code("a number", value=meter.check_value(value))
 
-    pending = [model.legal.code]
-    try:
-        while pending and len(proposals) < max_candidates:
-            term = pending.pop()
-            meter.step()
-            if term.head in {"given a thing", "as it is written"}:
-                continue
-            pending.extend(reversed(term.parts))
-            if term.head not in {"same as", "below"}:
-                continue
-            difference = OpenFloorProgram(Code("minus", term.parts), scope)
-            affine = unbounded_affine_form(difference, meter=meter)
-            if affine is None:
-                continue
-            offset, coefficients = affine
-            coefficient = coefficients.pop(model.action, 0)
-            if not coefficient:
-                continue
-            other = number(offset)
+    def propose(comparison: str, offset: int, coefficients: dict[str, int]) -> None:
+        factor = coefficients.get(model.action, 0)
+        if not factor:
+            return
+        low = high = offset
+        for name in model.disturbance:
+            if (weight := coefficients.get(name, 0)):
+                first, last = _choice_bounds(inputs[name], meter)
+                lower, upper = sorted((weight * first, weight * last))
+                low = meter.check_value(low + lower)
+                high = meter.check_value(high + upper)
+
+        for constant in dict.fromkeys((low, high)):
+            other = number(constant)
             for name in model.state:
-                if (factor := coefficients.get(name, 0)):
+                if (weight := coefficients.get(name, 0)):
                     meter.step()
                     read = build(V(name), model.state)
-                    part = read if factor == 1 else Code("times", (number(factor), read))
+                    part = read if weight == 1 else Code("times", (number(weight), read))
                     other = Code("plus", (other, part))
-            if term.head == "same as":
-                top, divisor = Code("minus", (number(0), other)), coefficient
-            elif coefficient > 0:
-                top, divisor = Code("minus", (number(-1), other)), coefficient
+            if comparison == "same as":
+                numerator, denominator = Code("minus", (number(0), other)), factor
+            elif factor > 0:
+                numerator, denominator = Code("minus", (number(-1), other)), factor
             else:
-                top, divisor = Code("plus", (other, number(-coefficient))), -coefficient
-            witness = top if divisor == 1 else Code("over", (top, number(divisor)))
-            proposals.setdefault(witness, None)
+                numerator, denominator = Code("plus", (other, number(-factor))), -factor
+            boundary = numerator if denominator == 1 else Code("over", (numerator, number(denominator)))
+            # For a strict comparison the truth value changes between adjacent integers.
+            choices = (boundary,) if comparison == "same as" else (
+                boundary, Code("plus", (boundary, number(1 if factor > 0 else -1))),
+            )
+            for value in choices:
+                meter.step()
+                proposals.setdefault(value, None)
+                if len(proposals) >= max_candidates:
+                    return
 
-        pieces = actions.pieces if isinstance(actions, IntegerProgressions) else (actions,)
-        for piece in pieces:
-            if len(proposals) == max_candidates:
+    def add_boundaries(boundaries: Iterator[tuple[str, _AffineForm]]) -> None:
+        for comparison, (offset, coefficients) in boundaries:
+            propose(comparison, offset, coefficients)
+            if len(proposals) >= max_candidates:
                 break
-            meter.step(2 if isinstance(piece, range) else len(piece))
-            endpoints = (piece[0], piece[-1]) if isinstance(piece, range) else (min(piece), max(piece))
-            for value in endpoints:
-                proposals.setdefault(number(value), None)
-                if len(proposals) == max_candidates:
+
+    try:
+        add_boundaries(_affine_boundaries(model.legal, meter))
+        if len(proposals) < max_candidates:
+            add_boundaries(_successor_boundaries(model, inputs, meter))
+        if len(proposals) < max_candidates:
+            pieces = actions.pieces if isinstance(actions, IntegerProgressions) else (actions,)
+            for piece in pieces:
+                for value in _choice_bounds(piece, meter):
+                    proposals.setdefault(number(value), None)
+                    if len(proposals) >= max_candidates:
+                        break
+                if len(proposals) >= max_candidates:
                     break
     except (OutOfFuel, FloorResourceLimit):
-        # Completed proposals retain their meaning if further discovery was refused.
-        return tuple(OpenFloorProgram(code, model.state) for code in proposals), meter.used
-
+        # Earlier candidates still require the original verifier.
+        pass
     return tuple(OpenFloorProgram(code, model.state) for code in proposals), meter.used
 
 
