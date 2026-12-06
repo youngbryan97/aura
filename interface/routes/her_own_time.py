@@ -328,6 +328,7 @@ def begin_what_she_does_unasked() -> None:
     ServiceContainer.register_instance("her_own_time", hers)
 
     async def go_on() -> None:
+        await hers.restore()
         taken = await take_up_what_was_left(tell=tell_them, told=tell_what_it_came_to, asks=ask_them, ready=lambda: her_client() is not None)
         if taken:
             logger.info("Taken up again after a restart: %s", "; ".join(r.said[:80] for r in taken))
@@ -341,6 +342,8 @@ async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
     from core.agency.her_own_time import get_her_own_time
 
     hers = get_her_own_time()
+    if not await hers.restore():
+        return JSONResponse({"status": "unavailable", "reason": "the own-time journal could not be read"}, status_code=503)
     learned = await asyncio.to_thread(hers.chooser.how_she_chooses)
     choices = await asyncio.to_thread(hers.chooser.choices, 30)
     return JSONResponse({

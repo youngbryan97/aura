@@ -163,7 +163,8 @@ class HerOwnTime:
                 return None
             self._going = True
         try:
-            await asyncio.to_thread(self._load)
+            if not await self.restore():
+                return None
             await asyncio.to_thread(self.reads_what_her_agents_found)
             options = await self.options()
             picked = await asyncio.to_thread(self.chooser.choose, options)
@@ -374,29 +375,51 @@ class HerOwnTime:
             self._path = state_root() / "data" / "agency" / "her_own_time.json"
         return Path(self._path)
 
-    def _load(self) -> None:
+    def _load(self) -> bool:
         with self._lock:
             if self._loaded:
-                return
-            self._loaded = True
+                return True
         try:
-            kept = json.loads(self._where().read_text(encoding="utf-8")) if self._where().is_file() else {}
-        except (OSError, ValueError) as exc:
+            try:
+                kept = json.loads(self._where().read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                kept = {}
+            if not isinstance(kept, dict):
+                raise ValueError("the own-time journal is not an object")
+            found = list(kept.get("found") or [])
+            read = {str(page): float(at) for page, at in dict(kept.get("read") or {}).items()}
+            inquiries = {str(key): Inquiry.of(row) for key, row in dict(kept.get("inquiries") or {}).items()}
+            thoughts = list(kept.get("thoughts") or [])
+            agents_read_until = float(kept.get("agents_read_until") or 0.0)
+            doing = dict(kept.get("doing") or {})
+            before = dict(kept.get("before") or {})
+            if doing:
+                before = {**doing, "came": "left off when she was closed", "got": 0.0, "ended": float(kept.get("at") or 0.0)}
+        except (OSError, TypeError, ValueError) as exc:
             record_degradation("her_own_time", exc, severity="warning", action="what she was doing before this start is not held")
-            kept = {}
-        self.found = [*list(kept.get("found") or []), *self.found][-HELD:]
-        self._read = {**{str(page): float(at) for page, at in dict(kept.get("read") or {}).items()}, **self._read}
-        held = {str(of): Inquiry.of(one) for of, one in dict(kept.get("inquiries") or {}).items()}
-        self.inquiries = {**{of: one for of, one in held.items() if one is not None}, **self.inquiries}
-        self.thoughts = [*list(kept.get("thoughts") or []), *self.thoughts][-THOUGHTS:]
-        self.agents_read_until = max(self.agents_read_until, float(kept.get("agents_read_until") or 0.0))
-        doing = dict(kept.get("doing") or {})
-        self.before = {**doing, "came": "left off when she was closed", "got": 0.0, "ended": float(kept.get("at") or 0.0)} if doing else dict(kept.get("before") or {})
+            return False
+        with self._lock:
+            if self._loaded:
+                return True
+            self.found = [*found, *self.found][-HELD:]
+            self._read = {**read, **self._read}
+            self.inquiries = {**{key: one for key, one in inquiries.items() if one is not None}, **self.inquiries}
+            self.thoughts = [*thoughts, *self.thoughts][-THOUGHTS:]
+            self.agents_read_until = max(self.agents_read_until, agents_read_until)
+            self.before = self.before or before
+            self._loaded = True
+        return True
+
+    async def restore(self) -> bool:
+        """Restore continuity for readers without waiting for an own-time action."""
+        return self._loaded or await asyncio.to_thread(self._load)
 
     async def keep(self) -> None:
         """Write what she is doing and has found."""
         from core.rebuilding.her_build_writes import governed
 
+        if not self._loaded and not await self.restore():
+            return
         with self._lock:
             kept = {"at": time.time(), "doing": self.doing.copy(), "before": self.before.copy(),
                     "found": self.found.copy(), "read": self._read.copy(), "thoughts": self.thoughts.copy(),

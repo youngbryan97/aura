@@ -251,6 +251,32 @@ def test_what_she_is_finding_out_is_kept_when_she_is_closed(tmp_path, monkeypatc
     assert again.inquiry("want:limpets", "limpets in winter").questions == [], "another thing to find out is begun from nothing"
 
 
+@pytest.mark.asyncio
+async def test_the_own_time_view_restores_the_journal_before_any_action(tmp_path, monkeypatch):
+    import json
+
+    from core.agency import her_own_time
+    from interface.routes import her_own_time as route
+
+    journal = tmp_path / "own-time.json"
+    original = {"inquiries": {"want:limpets": Inquiry(QUESTION, [Question(QUESTION, QUESTION)]).kept()}}
+    journal.write_text(json.dumps(original), encoding="utf-8")
+    hers = HerOwnTime(WhatSheDoesNext(tmp_path / "chooser.json"), journal)
+    monkeypatch.setattr(her_own_time, "get_her_own_time", lambda: hers)
+
+    first, second = await asyncio.gather(route.her_own_time(), route.her_own_time())
+    assert json.loads(first.body)["finding_out"] == json.loads(second.body)["finding_out"]
+    assert json.loads(first.body)["finding_out"][0]["questions"][0]["question"] == QUESTION
+    assert json.loads(journal.read_bytes()) == original
+
+    journal.write_text("{", encoding="utf-8")
+    missing = HerOwnTime(WhatSheDoesNext(tmp_path / "chooser.json"), journal)
+    monkeypatch.setattr(her_own_time, "get_her_own_time", lambda: missing)
+    assert (await route.her_own_time()).status_code == 503
+    await missing.keep()
+    assert journal.read_text() == "{"
+
+
 def test_the_inquiries_kept_are_the_ones_last_worked_on(tmp_path, monkeypatch):
     from core.agency import her_own_time
 
