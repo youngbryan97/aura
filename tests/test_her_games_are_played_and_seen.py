@@ -240,7 +240,8 @@ def test_what_mending_found_and_tried_is_kept_with_the_program(tmp_path):
     asyncio.run(made.kept())
     diagnosed, tried, stood = maker._mending_of(tmp_path)
     assert diagnosed == made._diagnosed and tried == {"a puddle touched ends it": ["mend 2", "mend 3", "mend 4"]}
-    assert stood == {"code": maker._sha(made.parts.code()), "failing": ["a puddle touched ends it"], "again": 0, "rewritten": "", "engine": maker.engine()}
+    assert stood == {"code": maker._sha(made.parts.code()), "failing": ["a puddle touched ends it"], "again": 0, "rewritten": "", "engine": maker.engine(),
+                     "exhausted_search": ""}
     # Kept again as it was, from where it was left: once more that changed nothing; twice, and it is at its end.
     made.came_from = stood
     asyncio.run(made.kept())
