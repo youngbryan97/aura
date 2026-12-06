@@ -200,29 +200,49 @@ class HerOwnTime:
                 came = CameOf(got=0.0, what=f"it broke off: {type(exc).__name__}: {exc}"[:200])
             if not came.seconds:
                 came = dataclasses.replace(came, seconds=time.monotonic() - began)
-            # What it was worth to her is read off her as it ends, before she is asked for words of it, and counts beside
-            # how far it got. Where it was put down, or somebody spoke to her meanwhile, how she is may not be its doing,
-            # and where she did nothing of it there is nothing to read.
-            if came.worth is None and not (came.put_down or came.declined) and self._spoken_to == spoken_to:
-                worth = await asyncio.to_thread(what_it_was_worth, as_it_began, await asyncio.to_thread(as_she_is))
-                came = dataclasses.replace(came, worth=worth)
-            thought = await self._thought_of(chosen, came)
-            reward = await asyncio.to_thread(self.chooser.learn, chosen, came, cost_s=option.cost_s)
+            completed = {**self.doing, "came": came.what, "got": came.got, "ended": time.time()}
+            checkpoint = asyncio.create_task(self._keep_completed(
+                chosen, came, completed, cost_s=option.cost_s, spoken_to=spoken_to, as_it_began=as_it_began,
+            ))
+            try:
+                came, reward = await asyncio.shield(checkpoint)
+            except asyncio.CancelledError:
+                # The action has already returned. Finish its checkpoint before handing off the action slot.
+                await checkpoint
+                raise
             # Where she put something down for what she did next, what this came to is what putting it down came to.
             from core.agency.in_the_middle_of_something import what_came_next
 
             await asyncio.to_thread(what_came_next, reward)
             logger.info("What came of it (%s): %s; %s", "put down" if reward is None else f"{reward:+.2f}", came.what[:200] or "nothing that can be seen", option.what[:120])
-            self.before = {**self.doing, "came": came.what, "got": came.got, "ended": time.time()}
-            self.doing = {}
-            await self.keep()
+            thought = await self._thought_of(chosen, came, completed)
+            if thought is not None and thought["thinks"]:
+                await self.keep()
             return {"what": option.what, "kind": option.kind, "why": chosen.says(), "came": came.what, "got": came.got, "reward": reward,
                     "thinks": thought["thinks"] if thought is not None else ""}
         finally:
             with self._lock:
                 self._going = False
 
-    async def _thought_of(self, chosen: Chosen, came: CameOf) -> dict[str, Any] | None:
+    async def _keep_completed(
+        self, chosen: Chosen, came: CameOf, completed: dict[str, Any], *,
+        cost_s: float, spoken_to: int, as_it_began: dict[str, float] | None,
+    ) -> tuple[CameOf, float | None]:
+        """Persist the observed result and its learned value before asking for reflection."""
+        try:
+            if came.worth is None and not (came.put_down or came.declined) and self._spoken_to == spoken_to:
+                worth = await asyncio.to_thread(what_it_was_worth, as_it_began, await asyncio.to_thread(as_she_is))
+                came = dataclasses.replace(came, worth=worth)
+            reward = await asyncio.to_thread(self.chooser.learn, chosen, came, cost_s=cost_s)
+        finally:
+            # An accounting failure cannot undo a completed action.
+            with self._lock:
+                self.before = completed
+                self.doing = {}
+            await self.keep()
+        return came, reward
+
+    async def _thought_of(self, chosen: Chosen, came: CameOf, completed: dict[str, Any]) -> dict[str, Any] | None:
         """What she makes of what she did, where she makes anything of it: kept, and where she would tell somebody, among what
         she would tell. None where she was not asked or said nothing that could be read."""
         if self.reflects is None or came.declined or came.put_down:
@@ -230,7 +250,7 @@ class HerOwnTime:
         # What came of it is given in words. How far it got is her chooser's reckoning, and is not handed to her model as a number to
         # read: LIVE 4 December 2026 "how_far_it_got": 0.0 beside "16 of 17 things asked of it are so" came back to Bryan as "the
         # metric is a binary gate ... the whole thing reads as 0.0 to whatever's tracking it".
-        facts = {"what_you_did": chosen.what, "why_you_did_it": self.doing["why"], "what_came_of_it": came.what}
+        facts = {"what_you_did": chosen.what, "why_you_did_it": completed["why"], "what_came_of_it": came.what}
         try:
             got = await asyncio.wait_for(self.reflects(facts), timeout=THINKING_S)
         except (TimeoutError, *_RECOVERABLE) as exc:
@@ -239,7 +259,7 @@ class HerOwnTime:
         if got is None:
             return None
         thinks = _complete_excerpt(got.thinks, THOUGHT_CHARS)
-        outcome = {**facts, "decision": self.doing["decision"]}
+        outcome = {**facts, "decision": completed["decision"]}
         thought = {"at": time.time(), "of": chosen.what, "kind": chosen.kind, "thinks": thinks, "worth": came.worth,
                    "outcome": outcome}
         if thinks:
@@ -377,7 +397,8 @@ class HerOwnTime:
         from core.rebuilding.her_build_writes import governed
 
         with self._lock:
-            kept = {"at": time.time(), "doing": self.doing, "before": self.before, "found": self.found, "read": self._read, "thoughts": self.thoughts,
+            kept = {"at": time.time(), "doing": self.doing.copy(), "before": self.before.copy(),
+                    "found": self.found.copy(), "read": self._read.copy(), "thoughts": self.thoughts.copy(),
                     "agents_read_until": self.agents_read_until,
                     "inquiries": {of: one.kept() for of, one in self.inquiries.items()}}
 

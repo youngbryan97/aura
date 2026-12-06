@@ -179,6 +179,95 @@ def test_what_she_chooses_is_done_and_what_came_of_it_is_learned_and_kept(tmp_pa
     assert finding["what"] == "There is something left to explore."
     assert finding["outcome"]["what_came_of_it"] == "three steps further"
     assert finding["got"] == 0.75 and "how_far_it_got" not in finding["outcome"], "kept beside what is told of it, and not among it"
+    assert finding["outcome"]["decision"] == again.before["decision"]
+
+
+async def test_completed_inquiry_and_reward_survive_interrupted_reflection(tmp_path):
+    hers = _hers(tmp_path)
+    reflecting = asyncio.Event()
+
+    async def does():
+        inquiry = hers.inquiry("observation", "What did the sensor observe?")
+        inquiry.questions.append(Question("What did the sensor observe?", "sensor"))
+        inquiry.questions[0].readings["instrument:sample"] = "sample-digest"
+        return CameOf(got=0.75, what="measured one observation")
+
+    async def reflect(_facts):
+        reflecting.set()
+        await asyncio.Event().wait()
+
+    hers.reflects = reflect
+    hers.offers("facts", lambda: [_option("find_out", does=does)])
+    async with asyncio.timeout(10):
+        running = asyncio.create_task(hers.once())
+        await reflecting.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    restored = _hers(tmp_path)
+    restored._load()
+    [chosen] = restored.chooser.choices()
+    assert restored.doing == {}
+    assert restored.before["came"] == "measured one observation"
+    assert restored.before["decision"]["at"] == chosen.at
+    assert chosen.came["got"] == 0.75 and chosen.reward is not None
+    assert restored.inquiries["observation"].questions[0].readings == {"instrument:sample": "sample-digest"}
+    assert restored.thoughts == []
+
+
+async def test_cancelling_a_completed_act_waits_for_its_checkpoint(tmp_path, monkeypatch):
+    hers = _hers(tmp_path)
+    saving, release = asyncio.Event(), asyncio.Event()
+    keep = hers.keep
+
+    async def does():
+        return CameOf(got=1.0, what="finished")
+
+    async def blocked_checkpoint():
+        if hers.before.get("came") == "finished":
+            saving.set()
+            await release.wait()
+        await keep()
+
+    monkeypatch.setattr(hers, "keep", blocked_checkpoint)
+    hers.offers("goals", lambda: [_option("goal", does=does)])
+    async with asyncio.timeout(10):
+        running = asyncio.create_task(hers.once())
+        await saving.wait()
+        running.cancel()
+        await asyncio.sleep(0)
+        try:
+            assert await hers.once() is None
+            assert not running.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    restored = _hers(tmp_path)
+    restored._load()
+    assert restored.before["came"] == "finished"
+
+
+async def test_learning_failure_does_not_turn_an_observed_result_into_an_unfinished_act(tmp_path, monkeypatch):
+    hers = _hers(tmp_path)
+
+    async def does():
+        return CameOf(got=1.0, what="finished")
+
+    def unavailable(*_args, **_kwargs):
+        raise RuntimeError("choice accounting unavailable")
+
+    monkeypatch.setattr(hers.chooser, "learn", unavailable)
+    hers.offers("goals", lambda: [_option("goal", does=does)])
+    with pytest.raises(RuntimeError, match="choice accounting unavailable"):
+        await hers.once()
+
+    restored = _hers(tmp_path)
+    restored._load()
+    assert restored.before["came"] == "finished"
+    assert restored.chooser.choices()[0].reward is None
 
 
 def test_what_she_was_in_the_middle_of_when_she_was_closed_is_known_when_she_is_opened(tmp_path):
