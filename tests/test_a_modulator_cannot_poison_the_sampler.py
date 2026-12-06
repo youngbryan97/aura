@@ -23,7 +23,9 @@ these had none, so the claims came down and the mechanisms stayed.
 """
 from __future__ import annotations
 
+import ast
 import inspect
+import textwrap
 
 import pytest
 
@@ -146,12 +148,17 @@ def test_a_unity_report_with_no_causes_still_supplies_its_verdict():
 
     _name, source = function_containing(gate_mod, "safe_to_self_report = bool(")
 
-    assert "if unity_report is not None:" in source
-    index_verdict = source.index('safe_to_self_report = bool(')
-    index_causes = source.index('if unity_report and getattr(unity_report, "top_causes", None):')
-    assert index_verdict < index_causes, (
-        "the verdict is still read only when causes were listed"
+    tree = ast.parse(textwrap.dedent(source))
+    present = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.If) and ast.unparse(node.test) == "unity_report is not None"
     )
+    assert any(
+        isinstance(statement, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "safe_to_self_report"
+                for target in statement.targets)
+        for statement in present.body
+    ), "the report's verdict must be read without requiring any explanation"
 
 
 def test_a_failed_unity_probe_suppresses_the_self_report():
