@@ -37,59 +37,37 @@ class TestWeightChangeMagnitude:
         )
 
 
-class TestCausalLearning:
-    """Pre-before-post must cause LTP (long-term potentiation)."""
+@pytest.mark.parametrize("sequence", [([0.9, 0.0], [0.0, 0.9]), ([0.0, 0.9], [0.9, 0.0])])
+def test_spike_order_assigns_opposite_signs_to_the_two_directions(sequence):
+    from core.consciousness.stdp_learning import A_MINUS, A_PLUS, TAU_MINUS, TAU_PLUS
 
-    def test_pre_before_post_potentiates(self, stdp):
-        """Neuron A fires consistently before neuron B → W[A,B] should increase."""
-        A, B = 10, 20
-
-        for cycle in range(50):
-            # A fires first
-            act_a = np.zeros(64)
-            act_a[A] = 0.9
-            stdp.record_spikes(act_a, t=float(cycle * 100))
-
-            # B fires 10ms later (within STDP window)
-            act_b = np.zeros(64)
-            act_b[B] = 0.9
-            stdp.record_spikes(act_b, t=float(cycle * 100 + 10))
-
-        dw = stdp.deliver_reward(surprise=0.5, prediction_error=0.3)
-
-        # The eligibility trace for A→B should be positive (potentiation)
-        assert stdp._eligibility[A, B] > 0 or dw[A, B] > 0, (
-            f"Pre-before-post did not potentiate: "
-            f"eligibility[A,B]={stdp._eligibility[A, B]:.6f}, dw[A,B]={dw[A, B]:.6f}"
-        )
+    engine = STDPEngine(n_neurons=2)
+    earlier, later = sequence
+    engine.record_spikes(np.array(earlier), t=0.0)
+    assert not engine._eligibility.any(), "an unobserved prior spike is no evidence"
+    engine.record_spikes(np.array(later), t=10.0)
+    pre, post = int(np.argmax(earlier)), int(np.argmax(later))
+    assert engine._eligibility[pre, post] == pytest.approx(A_PLUS * np.exp(-10.0 / TAU_PLUS))
+    assert engine._eligibility[post, pre] == pytest.approx(-A_MINUS * np.exp(-10.0 / TAU_MINUS))
+    delta = engine.deliver_worth(1.0)
+    assert delta[pre, post] > 0.0 > delta[post, pre]
 
 
-class TestAntiCausalDepression:
-    """Post-before-pre must cause LTD (long-term depression)."""
-
-    def test_post_before_pre_depresses(self, stdp):
-        """Neuron B fires consistently before neuron A → W[A,B] should decrease."""
-        A, B = 10, 20
-
-        for cycle in range(50):
-            # B fires first (post fires before pre)
-            act_b = np.zeros(64)
-            act_b[B] = 0.9
-            stdp.record_spikes(act_b, t=float(cycle * 100))
-
-            # A fires 10ms later
-            act_a = np.zeros(64)
-            act_a[A] = 0.9
-            stdp.record_spikes(act_a, t=float(cycle * 100 + 10))
-
-        dw = stdp.deliver_reward(surprise=0.5, prediction_error=0.3)
-
-        # Depression: A→B eligibility should be negative or zero
-        # (A fired AFTER B, so this is anti-causal)
-        assert stdp._eligibility[A, B] <= 0 or dw[A, B] <= 0, (
-            f"Post-before-pre should cause depression: "
-            f"eligibility[A,B]={stdp._eligibility[A, B]:.6f}"
-        )
+def test_out_of_order_and_invalid_samples_cannot_change_eligibility_or_lock_a_weight():
+    engine = STDPEngine(n_neurons=2)
+    assert engine.observe_health().score is None
+    engine.record_spikes(np.array([1.0, 0.0]), t=0.0)
+    engine.record_spikes(np.array([0.0, 1.0]), t=10.0)
+    assert engine.observe_health().score == 1.0
+    before = engine._eligibility.copy()
+    engine.record_spikes(np.array([1.0, 1.0]), t=5.0)
+    assert engine.observe_health().score == 0.0
+    assert np.array_equal(before, engine._eligibility)
+    with pytest.raises(ValueError, match="nonfinite"):
+        engine.deliver_worth(1.0, surprise=float("nan"))
+    for _ in range(210):
+        assert not engine.deliver_worth(0.0).any()
+    assert not engine._mesu_count.any()
 
 
 class TestWeightBounds:

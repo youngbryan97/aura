@@ -18,10 +18,10 @@ PLASTICITY_EVERY = 100
 class _HowTheSubstrateLearns:
     """Lifted whole out of LiquidSubstrate; see liquid_substrate.py."""
 
-    async def _learn_from_this_tick(self) -> None:
-        await asyncio.to_thread(self._learn_from_this_tick_sync)
+    async def _learn_from_this_tick(self, sampled_at_ms: float) -> None:
+        await asyncio.to_thread(self._learn_from_this_tick_sync, sampled_at_ms)
 
-    def _learn_from_this_tick_sync(self) -> None:
+    def _learn_from_this_tick_sync(self, sampled_at_ms: float | None = None) -> None:
         """Hebbian learning from this tick's coactivity, at a tick's share of the rate.
 
         The coactivity used to be read once every `PLASTICITY_EVERY` ticks and
@@ -32,10 +32,18 @@ class _HowTheSubstrateLearns:
         integrated tick by tick learns what the activity did, not where it
         happened to be when the counter came round.
         """
-        from .liquid_substrate import np
+        from .liquid_substrate import logger, np, record_degradation
 
         share = self.config.hebbian_rate / PLASTICITY_EVERY
         with self.sync_lock:
+            if sampled_at_ms is not None:
+                try:
+                    stdp = self._stdp_engine()
+                    if stdp is not None:
+                        stdp.record_spikes(self.x, t=sampled_at_ms)
+                except (ImportError, AttributeError, RuntimeError) as exc:
+                    record_degradation("liquid_substrate", exc, action="kept Hebbian learning after spike capture failed")
+                    logger.debug("STDP spike capture skipped: %s", exc)
             # Numerical Stability: Use tanh on coactivity to prevent runaway growth
             coactivity = np.tanh(np.outer(self.x, self.x))
             self.W += share * coactivity
@@ -112,11 +120,10 @@ class _HowTheSubstrateLearns:
         )
 
         with self.sync_lock:
-            # Spike timing into the eligibility traces (from BrainCog research)
+            # Slow weight regulation is separate from individual spike samples.
             try:
                 stdp = self._stdp_engine()
                 if stdp is not None:
-                    stdp.record_spikes(self.x, t=self.tick_count * 50.0)
                     self.W = stdp.regulate(self.W)
             except (ImportError, AttributeError, RuntimeError) as e:
                 record_degradation("liquid_substrate", e)
@@ -179,8 +186,12 @@ class _HowTheSubstrateLearns:
                 if current is not None:
                     surprise = float(getattr(current, "surprise", 0.0) or 0.0)
                 dw = stdp.deliver_worth(modulator, surprise)
+                if not dw.any():
+                    return {"modulator": float(stdp._last_reward), "surprise": surprise, "moved": 0.0}
+                # The dynamics compute W @ x. Its rows are postsynaptic,
+                # while the eligibility engine exposes pre-by-post deltas.
                 before = self.W.copy()
-                self.W = stdp.apply_to_connectivity(self.W, dw)
+                self.W = stdp.apply_to_connectivity(self.W, dw.T)
                 self._cached_connectivity_norm = float(np.linalg.norm(self.W))
                 self._mark_weight_cache_dirty()
                 return {

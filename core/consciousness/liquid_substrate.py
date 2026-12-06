@@ -484,9 +484,9 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                     if self.tick_count % 5 == 0:  # Every 5th tick (~4Hz)
                         await self._recurrent_self_model(dt)
 
-                    # 4. Hebbian Learning, every tick; the plasticity step's
-                    # spike timing and bounds every PLASTICITY_EVERY ticks.
-                    await self._learn_from_this_tick()
+                    # Learn from the observed activity every tick, using the
+                    # actual elapsed time. The heavier bounds check runs less often.
+                    await self._learn_from_this_tick(time.monotonic() * 1000.0)
                     if self.tick_count % PLASTICITY_EVERY == 0:
                         await self._apply_plasticity()
 

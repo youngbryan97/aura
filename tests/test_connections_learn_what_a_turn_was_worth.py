@@ -129,9 +129,11 @@ def test_the_substrate_plasticity_step_no_longer_locks_every_synapse():
     )
     substrate = LiquidSubstrate(config=SubstrateConfig(neuron_count=16))
     rng = np.random.default_rng(7)
-    for _ in range(700):
+    for tick in range(700):
         substrate.x = rng.uniform(-1.0, 1.0, 16).astype(substrate.x.dtype)
-        substrate._apply_plasticity_sync()
+        substrate._learn_from_this_tick_sync(50.0 * tick)
+        if tick % 100 == 0:
+            substrate._apply_plasticity_sync()
     engine = substrate._stdp_engine()
     assert int(engine._mesu_locked.sum()) == 0
     before = substrate.W.copy()
@@ -210,3 +212,23 @@ def test_the_sources_that_won_the_turn_are_credited_with_it():
     assert lessons["global_workspace"] == {"memory": 1.0}
     assert what_winning_earned.get_credit_ledger().earned("memory") > 0.0
     what_winning_earned.reset_for_test()
+
+
+def test_taught_transition_follows_the_actual_recurrent_matrix_direction():
+    substrate = LiquidSubstrate(config=SubstrateConfig(neuron_count=9, hebbian_rate=0.0))
+    engine = STDPLearningEngine(n_neurons=9)
+    ServiceContainer.register_instance("stdp_engine", engine)
+    substrate.W.fill(0.0)
+
+    substrate.x.fill(0.0)
+    substrate.x[0] = 0.9
+    substrate._learn_from_this_tick_sync(0.0)
+    substrate.x.fill(0.0)
+    substrate.x[1] = 0.9
+    substrate._learn_from_this_tick_sync(10.0)
+    lesson = substrate.teach(1.0)
+
+    assert lesson["moved"] > 0.0
+    assert substrate.W[1, 0] > 0.0 > substrate.W[0, 1]
+    stimulus = np.eye(9)[0]
+    assert (substrate.W @ stimulus)[1] > 0.0

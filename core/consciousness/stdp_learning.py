@@ -43,6 +43,7 @@ import threading
 import numpy as np
 
 from core.container import ServiceContainer
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.STDPLearning")
@@ -52,7 +53,8 @@ TAU_PLUS = 20.0          # Potentiation time constant (ms)
 TAU_MINUS = 20.0         # Depression time constant (ms)
 A_PLUS = 0.005           # Potentiation amplitude
 A_MINUS = 0.005 * 1.05   # Depression amplitude (slightly stronger for stability)
-ELIGIBILITY_DECAY = 0.95  # Eligibility trace decay per tick
+ELIGIBILITY_DECAY = 0.95  # Eligibility retained after one nominal sample interval
+ELIGIBILITY_REFERENCE_MS = 50.0
 BASE_LEARNING_RATE = 0.001
 MAX_LEARNING_RATE = 0.01
 MIN_LEARNING_RATE = 0.0001
@@ -98,7 +100,10 @@ class STDPLearningEngine:
         self._eligibility = np.zeros((n_neurons, n_neurons), dtype=np.float32)
 
         # Spike timing records (last spike time per neuron)
-        self._last_spike_time = np.full(n_neurons, -1000.0, dtype=np.float32)
+        self._last_spike_time = np.full(n_neurons, -np.inf, dtype=np.float64)
+        self._last_sample_ms = -np.inf
+        self._spike_health = ComponentHealth(None, "No valid spike observation has arrived")
+        self._reward_health: ComponentHealth | None = None
 
         # Current modulated learning rate
         self._learning_rate = BASE_LEARNING_RATE
@@ -126,62 +131,39 @@ class STDPLearningEngine:
         self._locked_count = 0
         self._mesu_mean_uncertainty = 0.0
 
+    def observe_health(self) -> ComponentHealth:
+        """Observe spike/reward admission without rescanning the weight matrix."""
+        reward = self._reward_health
+        if reward is not None and reward.score == 0.0:
+            return reward
+        return self._spike_health
+
     def record_spikes(self, activations: np.ndarray, t: float):
-        """Record which neurons fired and update eligibility traces.
-
-        Vectorized implementation: uses NumPy broadcasting to compute
-        all pairwise STDP contributions in O(N) instead of O(N²).
-
-        Args:
-            activations: Current activation vector (n_neurons,). Values > 0.5
-                        are considered "spikes".
-            t: Current time in milliseconds.
-        """
-        threshold = 0.5
-        spiking = activations > threshold
-        spike_indices = np.where(spiking)[0]
-
-        if len(spike_indices) == 0:
-            # Still decay eligibility even with no spikes
-            self._eligibility *= ELIGIBILITY_DECAY
+        """Accumulate directed eligibility in [presynaptic, postsynaptic] order."""
+        if (activations.shape != self._last_spike_time.shape or not np.isfinite(activations).all()
+                or not np.isfinite(t) or t <= self._last_sample_ms):
+            self._spike_health = ComponentHealth(0.0, "A spike sample was invalid or out of order").at_sample()
             return
 
-        # Vectorized STDP: compute dt for all (pre, post) pairs at once
-        # dt_matrix[i, j] = t - last_spike_time[i] for post neuron j
-        # Potentiation: pre fires before post (dt > 0)
-        # Depression: post fires before pre (dt < 0)
-        dt_vec = t - self._last_spike_time  # (N,) time since each neuron last fired
+        if np.isfinite(self._last_sample_ms):
+            elapsed = float(t - self._last_sample_ms)
+            self._eligibility *= ELIGIBILITY_DECAY ** (elapsed / ELIGIBILITY_REFERENCE_MS)
+        age = t - self._last_spike_time
+        spiking = np.flatnonzero(activations > 0.5)
+        if len(spiking):
+            # Old presynaptic activity benefits a postsynaptic spike now.
+            # A presynaptic spike now also meets earlier postsynaptic activity
+            # on the opposite directed edge. Neither uses a hypothetical
+            # previous spike when the previous time is negative infinity.
+            potentiation = (A_PLUS * np.exp(-age / TAU_PLUS)).astype(np.float32)
+            depression = (A_MINUS * np.exp(-age / TAU_MINUS)).astype(np.float32)
+            self._eligibility[:, spiking] += potentiation[:, np.newaxis]
+            self._eligibility[spiking, :] -= depression[np.newaxis, :]
+            self._last_spike_time[spiking] = t
+            np.fill_diagonal(self._eligibility, 0.0)
 
-        # Create spike mask for broadcasting
-        post_mask = spiking.astype(np.float32)  # (N,) 1 where post fired
-
-        # Potentiation contribution: for each pre neuron, if any post fired
-        # dt_vec[pre] > 0 means pre fired before now (causal)
-        pot_contribution = A_PLUS * np.exp(-np.clip(dt_vec, 0, 200) / TAU_PLUS)
-        # Shape: (N_pre,) x (N_post,) -> outer product
-        pot_matrix = np.outer(pot_contribution, post_mask)
-
-        # Depression contribution: for post neurons that fired,
-        # their prior spike was at t (they just fired), so for pre neurons
-        # that fired AFTER, dt < 0 -> depression
-        # We use the negative dt for pre neurons that fired recently
-        dep_dt = -dt_vec  # negative = post before pre
-        dep_contribution = -A_MINUS * np.exp(np.clip(dep_dt, -200, 0) / TAU_MINUS)
-        dep_matrix = np.outer(np.ones(self.n, dtype=np.float32), post_mask) * dep_contribution[:, np.newaxis]
-
-        self._eligibility += pot_matrix + dep_matrix
-
-        # Zero self-connections
-        np.fill_diagonal(self._eligibility, 0.0)
-
-        # Update last spike times
-        self._last_spike_time[spiking] = t
-
-        # Decay eligibility traces
-        self._eligibility *= ELIGIBILITY_DECAY
-
-        # NaN guard
-        self._eligibility = np.nan_to_num(self._eligibility, nan=0.0)
+        self._last_sample_ms = t
+        self._spike_health = ComponentHealth(1.0, "A finite, ordered spike sample was integrated").at_sample()
 
     def deliver_reward(self, surprise: float, prediction_error: float) -> np.ndarray:
         """Apply reward-modulated weight update with MESU uncertainty scaling.
@@ -196,7 +178,8 @@ class STDPLearningEngine:
         # Reward signal: negative prediction error (lower error = less
         # negative reward). Surprise changes step size below; this signed
         # reward decides whether eligible traces are reinforced or depressed.
-        return self._deliver(-np.tanh(prediction_error), surprise)
+        reward = -np.tanh(prediction_error) if np.isfinite(prediction_error) else float("nan")
+        return self._deliver(reward, surprise)
 
     def deliver_worth(self, modulator: float, surprise: float = 0.0) -> np.ndarray:
         """What the eligible synapses earn from a turn's worth: better strengthens, worse weakens.
@@ -207,13 +190,20 @@ class STDPLearningEngine:
         well rather than from how well it was predicted; surprise still sets
         the step size, and the identity locks still hold.
         """
-        modulator = float(modulator) if np.isfinite(modulator) else 0.0
-        return self._deliver(float(np.clip(modulator, -1.0, 1.0)), surprise)
+        finite = float(np.clip(modulator, -1.0, 1.0)) if np.isfinite(modulator) else float("nan")
+        return self._deliver(finite, surprise)
 
     def _deliver(self, reward: float, surprise: float) -> np.ndarray:
         """Turn a signed reward into a weight change over the eligible synapses."""
+        if not np.isfinite(reward) or not np.isfinite(surprise):
+            self._reward_health = ComponentHealth(0.0, "A reward or surprise observation was nonfinite").at_sample()
+            raise ValueError(self._reward_health.reason)
         self._last_reward = float(reward)
         self._last_surprise = float(surprise)
+        self._reward_health = ComponentHealth(1.0, "Finite reward and surprise were received").at_sample()
+        if reward == 0.0:
+            # A neutral outcome is no evidence that any synapse has settled.
+            return np.zeros_like(self._eligibility)
 
         # Modulate global learning rate by surprise. High surprise increases the
         # magnitude of corrective plasticity; the reward sign above still
