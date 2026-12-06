@@ -366,6 +366,18 @@ def _recorded_since(before):
     return [(record.error_type, getattr(record, "raised_in", None)) for record in _records() if id(record) not in before]
 '''
 
+_COMPLETE_CALL = '''
+
+def _complete_call(value):
+    """Wait for the replayed call to finish before checking its result."""
+    if inspect.isawaitable(value):
+        async def wait():
+            return await value
+
+        return asyncio.run(wait())
+    return value
+'''
+
 #: Past the five seconds Python's sqlite3 waits for a held database by default (sqlite3.connect's ``timeout``).
 _HELD_SECONDS = 6.0
 
@@ -412,7 +424,8 @@ def test_source(fault: HeardFault) -> str:
         f"Raised at {call.file}:{call.line}. Written by core/self_modification/faults_she_can_reproduce.py.\n"
         '"""\n'
     )
-    imports = ["import os\nimport sqlite3\nimport threading\n\n" if held else "",
+    imports = ["import asyncio\nimport inspect\n",
+               "import os\nimport sqlite3\nimport threading\n\n" if held else "",
                "try:\n    from core.runtime.errors import get_degradation_tracker\n"
                "except ImportError:  # a workspace without her runtime keeps no records\n"
                "    get_degradation_tracker = None\n"]
@@ -423,12 +436,12 @@ def test_source(fault: HeardFault) -> str:
         imports.append(f"from {call.receiver_module} import {root}\n")
         made = (f"    receiver = {call.receiver_class}.__new__({call.receiver_class})\n"
                 f"    receiver.__dict__.update({state})\n"
-                f"    {call.call_source('receiver.' + call.qualname.rsplit('.', 1)[-1])}\n")
+                f"    _complete_call({call.call_source('receiver.' + call.qualname.rsplit('.', 1)[-1])})\n")
     else:
         imports.append(f"from {call.module} import {owner}\n")
-        made = f"    {call.call_source(callee)}\n"
+        made = f"    _complete_call({call.call_source(callee)})\n"
     return (
-        head + "".join(imports) + _RECORDED_AGAIN + (_HELD_BY_ANOTHER if held else "") + "\n\n"
+        head + "".join(imports) + _RECORDED_AGAIN + _COMPLETE_CALL + (_HELD_BY_ANOTHER if held else "") + "\n\n"
         f"def {Path(name_of(fault)).stem}({'monkeypatch' if held else ''}):\n"
         + ("    monkeypatch.setattr(sqlite3, \"connect\", _held_by_another())\n" if held else "")
         + "    before = {id(record) for record in _records()}\n"
@@ -489,7 +502,7 @@ def _refuses(call, code):
     before = sys.gettrace()
     sys.settrace(calls)
     try:
-        call()
+        _complete_call(call())
     except (Exception, _Over):
         pass
     finally:
@@ -532,12 +545,12 @@ def still_refuses_source(fault: HeardFault, rests: Any) -> str:
     return (
         f'"""What {call.module}.{call.qualname} refuses, it still refuses some of. Written by\n'
         'core/self_modification/faults_she_can_reproduce.py, for her own search, and never committed.\n"""\n'
-        f"import inspect\nimport sys\n\n{imported}\n"
+        f"import asyncio\nimport inspect\nimport sys\n\n{imported}\n"
         f"MADE_AT = {tuple(rests.made_at)!r}\n"
         f"POSITIONAL = {tuple(call.positional_names)!r}\n"
         "GIVEN = {" + ", ".join(f"{name!r}: {value}" for name, value in made.items()) + "}\n"
         "FIELDS = {" + ", ".join(f"{name!r}: {value}" for name, value in held.items()) + "}\n"
-        + _TRIED_WITH + "\n\n"
+        + _COMPLETE_CALL + _TRIED_WITH + "\n\n"
         "def _refuses_with(given, fields):\n" + receiver +
         "    values = {**{name: make() for name, make in GIVEN.items()}, **given}\n"
         "    positional = [values.pop(name) for name in POSITIONAL]\n"

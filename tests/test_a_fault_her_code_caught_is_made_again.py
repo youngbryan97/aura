@@ -53,12 +53,22 @@ _ERRORS = textwrap.dedent('''
                                         (frame.f_globals["__name__"], frame.f_code.co_qualname)))
 ''')
 _PLANTED = textwrap.dedent('''
+    import asyncio
     import sqlite3
 
     from core.runtime.errors import record_degradation
 
 
     def count_in(text):
+        try:
+            return int(text)
+        except ValueError as exc:
+            record_degradation("planted", exc)
+            return None
+
+
+    async def count_later(text):
+        await asyncio.sleep(0)
         try:
             return int(text)
         except ValueError as exc:
@@ -121,11 +131,13 @@ def _raised(call):
     raise AssertionError("the planted call did not raise")
 
 
-def test_a_fault_her_code_caught_and_recorded_is_made_again_when_it_records_it_again(workspace):
+@pytest.mark.parametrize("function", ["count_in", "count_later"])
+def test_a_fault_her_code_caught_and_recorded_is_made_again_when_it_records_it_again(workspace, function):
     tree, planted = workspace
-    assert planted.count_in("many") is None, "it raises nothing: it catches the fault and records it"
+    result = getattr(planted, function)("many")
+    assert (asyncio.run(result) if function == "count_later" else result) is None
     # The call as her degradation record keeps it: raised in count_in, where int() failed and was caught.
-    call = a_call_that_failed.FailedCall(module="planted_pkg.planted", qualname="count_in", file="planted_pkg/planted.py",
+    call = a_call_that_failed.FailedCall(module="planted_pkg.planted", qualname=function, file="planted_pkg/planted.py",
                                          line=8, error_type="builtins.ValueError", error_message="invalid literal",
                                          keywords=(("text", "'many'"),))
     heard = faults.HeardFault(call, "planted", 0.0, 0.0)

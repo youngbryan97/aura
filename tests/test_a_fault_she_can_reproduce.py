@@ -21,7 +21,15 @@ from core.self_modification import faults_she_can_reproduce as faults
 pytestmark = pytest.mark.unit
 
 _PLANTED = textwrap.dedent('''
+    import asyncio
+
+
     def share(total, parts, *, rounding=2):
+        return round(total / parts, rounding)
+
+
+    async def share_later(total, parts, *, rounding=2):
+        await asyncio.sleep(0)
         return round(total / parts, rounding)
 
 
@@ -152,12 +160,14 @@ def test_the_test_written_for_a_fault_makes_the_same_call(planted):
     source = faults.test_source(heard)
     ast.parse(source)
     assert "from planted_pkg.planted import share" in source
-    assert "    share(total=10, parts=0, rounding=2)" in source
+    assert "_complete_call(share(total=10, parts=0, rounding=2))" in source
 
 
-def test_a_fault_is_reproduced_when_its_test_raises_what_she_raised(planted, tmp_path):
+@pytest.mark.parametrize("async_call", [False, True])
+def test_a_fault_is_reproduced_when_its_test_raises_what_she_raised(planted, tmp_path, async_call):
     """Run for real: the written test in a pytest process of its own, in the tree that holds the planted module."""
-    heard = faults.HeardFault(the_call_that_failed(_raised(lambda: planted.share(10, 0))), "planted", 0.0, 0.0)
+    capture = (lambda: asyncio.run(planted.share_later(10, 0))) if async_call else (lambda: planted.share(10, 0))
+    heard = faults.HeardFault(the_call_that_failed(_raised(capture)), "planted", 0.0, 0.0)
     reproduced = asyncio.run(faults.reproduce(heard, tmp_path))
     assert reproduced.reproduced, reproduced.output
     defect = faults.as_defect(reproduced)
