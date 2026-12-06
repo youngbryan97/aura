@@ -39,6 +39,8 @@ class ArgumentRole:
     requires_address: bool = False
     #: A named literal can be carried separately from the action's content.
     adjunct: bool = False
+    #: A name mentioned as an attribute needs a scoped identity observation.
+    requires_identity: bool = False
 
     def __post_init__(self) -> None:
         label = " ".join(self.label.casefold().split())

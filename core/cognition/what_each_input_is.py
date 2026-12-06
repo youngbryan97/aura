@@ -172,6 +172,28 @@ class ReferenceFrame:
         matching = self._current(kind, finds_out=finds_out)
         return next(iter(matching.values())) if len(matching) == 1 else None
 
+    def resolve_named(self, kind: ArgumentType, name: str, *, finds_out: bool = False) -> ReferenceObservation | None:
+        """Resolve a label against a scoped type inventory, preserving its identity."""
+        def key(value: str) -> str:
+            if not isinstance(value, str):
+                return ""
+            if kind is ArgumentType.PYTHON_DISTRIBUTION:
+                from packaging.utils import InvalidName, canonicalize_name
+
+                try:
+                    return canonicalize_name(value, validate=True)
+                except InvalidName:
+                    return ""
+            return " ".join(value.casefold().split()) if kind in (
+                ArgumentType.ENTITY_NAME, ArgumentType.INQUIRY_SOURCE,
+            ) else value
+
+        named = key(name)
+        if not named:
+            return None
+        matches = [one for one in self._current(kind, finds_out=finds_out).values() if key(one.value) == named]
+        return matches[0] if len(matches) == 1 else None
+
     def resolve_inquiry_source(self, name: str, predicate: str, preposition: str = "") -> ReferenceObservation | None:
         """Match a named source's observed inquiry relation in the current scope."""
         candidates = self._current(ArgumentType.INQUIRY_SOURCE, finds_out=False).values()
@@ -864,6 +886,22 @@ def _source_qualified_inquiry(
             if len(sources) == 1:
                 candidates.extend((predicate, sources[0], topic, locator.lemma_.casefold()) for topic in topics)
 
+        # A result noun can name the collection and topic together. The
+        # locator must be a separate sibling before the complete topic.
+        for result in children:
+            if result.dep_ not in ("dobj", "obj") or result.pos_ not in ("NOUN", "PROPN"):
+                continue
+            modifiers = [word for word in result.children if word.dep_ == "prep" and word.pos_ == "ADP"]
+            if len(modifiers) != 2:
+                continue
+            locator, subject = modifiers
+            if not result.i < locator.i <= locator.right_edge.i < subject.i:
+                continue
+            sources = [word for word in locator.children if word.dep_ == "pobj" and word.pos_ in ("NOUN", "PROPN")]
+            topics = [word for word in subject.children if word.dep_ in ("pobj", "pcomp")]
+            if len(sources) == len(topics) == 1:
+                candidates.append((predicate, sources[0], topics[0], locator.lemma_.casefold()))
+
     if not candidates:
         return None
 
@@ -992,13 +1030,18 @@ def _addressed_inquiry(
 
 def _addressed_arguments(
     said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
+    references: ReferenceFrame | None, *, finds_out: bool,
 ) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
     """Bind grammatical addresses declared by a schema before ranking unnamed roles."""
     by_label: dict[str, list[str]] = {}
+    requires_identity: set[str] = set()
     for name, info in fields.items():
         roles = [entry for entry in _argument_metadata(info) if isinstance(entry, ArgumentRole)]
         if len(roles) == 1:
-            by_label.setdefault(roles[0].label, []).append(name)
+            role, = roles
+            by_label.setdefault(role.label, []).append(name)
+            if role.requires_identity:
+                requires_identity.add(name)
     if not by_label or not said:
         return {}, {}, []
     digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
@@ -1018,15 +1061,25 @@ def _addressed_arguments(
             unresolved[name] = "the same words address more than one argument"
             continue
         info = fields[name]
+        kind = _semantic_type(info)
         readings: list[tuple[Any, Held]] = []
-        bad_quantity = False
+        bad_quantity = missing_identity = False
         for one in observations:
-            compatible, value = _could_be(one, info, _semantic_type(info))
+            if name in requires_identity:
+                identity = (references.resolve_named(kind, one.value, finds_out=finds_out)
+                            if references and kind is not None and isinstance(one.value, str) else None)
+                if identity is None:
+                    missing_identity = True
+                    continue
+                one = replace(one, antecedent=identity, outside=identity.outside)
+            compatible, value = _could_be(one, info, kind)
             if compatible and (name not in hers or one.sort == "quoted words"):
                 readings.append((value, one))
             elif one.measure is not None and any(isinstance(entry, QuantityInput) for entry in _argument_metadata(info)):
                 bad_quantity = True
-        if len(readings) != len(observations):
+        if missing_identity:
+            unresolved[name] = "the named argument needs one observed identity of the declared type"
+        elif len(readings) != len(observations):
             unresolved[name] = ("the observed quantity does not fit the input's unit or limits" if bad_quantity
                                 else "a value explicitly addressed to this input does not fit its contract")
         elif any(not _same_value(readings[0][0], value) for value, _one in readings[1:]):
@@ -1770,7 +1823,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     grouped = [one for one in has if one.result_group is not None]
     if grouped:
         has = [one for one in has if one.result_group is None]
-    addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers)
+    addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers, references, finds_out=finds_out)
     address_groups: dict[str, frozenset[str]] = {}
     for relation in ClauseContent:
         content, gaps, spans = _addressed_clause_content(relation, said, has, named_fields, hers)

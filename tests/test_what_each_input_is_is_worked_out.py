@@ -1830,3 +1830,57 @@ def test_auxiliary_clause_repair_requires_a_uniquely_bound_value():
     said = 'Make a picture titled "with seed 42" of a lighthouse'
     bound = what_each_input_is(ImageGenInput, held_in(said), said=said, near=lambda *_: {})
     assert "seed" not in bound.given
+
+
+
+@pytest.mark.parametrize("said, kind, name, label", [
+    ("Get the scikit-learn package set up", ArgumentType.PYTHON_DISTRIBUTION, "scikit_learn", "package"),
+    ("Calibrate the Orion camera", ArgumentType.ENTITY_NAME, "Orion", "camera"),
+])
+def test_nominal_labels_resolve_inside_an_observed_type_inventory(said, kind, name, label):
+    from core.cognition.what_each_input_is import ReferenceFrame, ReferenceObservation
+
+    role = ArgumentRole(label, requires_identity=True)
+
+    class Form(BaseModel):
+        name: Annotated[str, kind, role]
+
+    observation = ReferenceObservation(
+        "inventory-1", kind, name, "owner", "session", 2.0, frozenset({"typed-inventory"}),
+    )
+    frame = ReferenceFrame("owner", "session", 3.0, (observation,))
+    bound = what_each_input_is(Form, held_in(said), said=said, near=lambda *_: {}, references=frame)
+    assert bound.ready and bound.given == {"name": name.replace("_", "-")}
+    assert bound.came_from["name"].antecedent is observation
+    assert said[slice(*bound.came_from["name"].at)] == bound.given["name"]
+
+    collision = replace(observation, identity="inventory-2")
+    for observed in ((), (replace(observation, session="other"),), (observation, collision)):
+        frame = replace(frame, observations=observed)
+        missing = what_each_input_is(Form, held_in(said), said=said, near=lambda *_: {"name": 100.0}, references=frame)
+        assert not missing.ready and not missing.given
+        assert "identity" in missing.open["name"]
+
+
+def test_valid_identifier_characters_do_not_make_a_package_attribute_a_name():
+    from core.skills.install_package import InstallPackageParams
+
+    said = "Get the local package set up"
+    bound = what_each_input_is(InstallPackageParams, held_in(said), said=said, near=lambda *_: {"package_name": 100.0})
+    assert not bound.ready and not bound.given
+    assert "identity" in bound.open["package_name"]
+
+
+
+def test_an_observed_collection_and_its_topic_can_share_a_result_noun():
+    from core.skills.local_reference import LocalReferenceInput
+
+    said = "Find 3 entries in your library on glaciers"
+    context = _inquiry_frame(value="your library", inquiry_predicate="find", inquiry_preposition="in")
+    bound = what_each_input_is(
+        LocalReferenceInput, held_in(said), said=said,
+        references=context, finds_out=True, near=lambda *_: {},
+    )
+    assert bound.ready and bound.given == {"query": "glaciers", "limit": 3}
+    assert said[slice(*bound.came_from["query"].at)] == "glaciers"
+    assert bound.came_from["query"].inquiry_source is context.observations[0]
