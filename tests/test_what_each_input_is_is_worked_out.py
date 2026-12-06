@@ -1342,6 +1342,77 @@ def test_typed_interval_projects_its_endpoints_with_literal_custody():
     }
 
 
+@pytest.mark.parametrize("said", [
+    "Don't use samples 5 through 12.",
+    "Sam used samples 5 through 12. Record the calibration.",
+    "If it uses samples 5 through 12, record the calibration.",
+    'Record the phrase "Use samples 5 through 12."',
+])
+def test_an_interval_in_a_report_condition_or_denial_cannot_supply_requested_values(said):
+    class SampleRange(BaseModel):
+        initial: Annotated[int, IntervalEndpoint("sample", "lower")]
+        terminal: Annotated[int, IntervalEndpoint("sample", "upper")]
+
+    def strongly_fits(_part, fields):
+        return dict.fromkeys(fields, 8.0)
+
+    bound = what_each_input_is(SampleRange, held_in(said), said=said, near=strongly_fits)
+    assert bound.given == {}
+    assert set(bound.open) == {"initial", "terminal"}
+
+
+def test_a_request_to_use_an_interval_protects_both_ends_from_a_reported_rival():
+    class SampleRange(BaseModel):
+        initial: Annotated[int, IntervalEndpoint("sample", "lower")]
+        terminal: Annotated[int, IntervalEndpoint("sample", "upper")]
+
+    said = "Sam used samples 5 through 12. Could you use samples 15 through 20?"
+    bound = what_each_input_is(SampleRange, held_in(said), said=said, near=lambda *_: {})
+    assert bound.ready and bound.given == {"initial": 15, "terminal": 20}
+    assert tuple(said[slice(*source.at)] for source in bound.came_from.values()) == ("15", "20")
+
+
+def test_one_numeral_cannot_supply_an_explicit_role_and_an_interval_endpoint():
+    class SampleRange(BaseModel):
+        initial: Annotated[int, IntervalEndpoint("sample", "lower")]
+        terminal: Annotated[int, IntervalEndpoint("sample", "upper")]
+        reference: Annotated[int | None, ArgumentRole("sample")] = None
+
+    said = "Use sample 5 through 12."
+    bound = what_each_input_is(SampleRange, held_in(said), said=said, near=lambda *_: {})
+    assert bound.given == {}
+    assert set(bound.open) == {"initial", "terminal", "reference"}
+
+
+@pytest.mark.parametrize("boundary", [5, 7])
+def test_interval_and_independently_addressed_value_must_agree(boundary):
+    class SampleRange(BaseModel):
+        initial: Annotated[int, ArgumentRole("sample"), IntervalEndpoint("sample", "lower")]
+        terminal: Annotated[int, IntervalEndpoint("sample", "upper")]
+
+    said = f"Use samples 5 through 12. Use sample {boundary}."
+    held = held_in(said)
+    assert any(mention.role_label == "sample" and mention.value == str(boundary) for mention in held)
+    bound = what_each_input_is(SampleRange, held, said=said, near=lambda *_: {})
+    if boundary == 5:
+        assert bound.ready and bound.given == {"initial": 5, "terminal": 12}
+    else:
+        assert bound.given == {}
+        assert set(bound.open) == {"initial", "terminal"}
+
+
+def test_a_typed_file_interval_keeps_custody_across_an_opaque_path():
+    from core.skills.file_operation import FileOpInput
+
+    said = "Print lines 5 through 12 of /tmp/poem.txt"
+    near = lambda _part, fields: {name: 8.0 for name in fields if name == "path"}
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=near)
+    assert bound.given["start_line"] == 5
+    assert bound.given["end_line"] == 12
+    assert bound.given["path"] == "/tmp/poem.txt"
+    assert said[slice(*bound.came_from["end_line"].at)] == "12"
+
+
 def test_an_open_upper_endpoint_is_not_filled_from_another_number():
     from core.skills.file_operation import FileOpInput
 
