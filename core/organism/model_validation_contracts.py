@@ -82,19 +82,17 @@ def _install_repair_executor_claims(suite):
 
 
 def _rlc_capability_evidence_contract_holds() -> bool:
-    import hashlib
-
     from core.brain.capability_evidence_context import (
         build_current_turn_capability_evidence,
     )
 
     objective = "Use Python to calculate the exact checksum total."
-    objective_sha256 = hashlib.sha256(objective.encode("utf-8")).hexdigest()
     admitted = build_current_turn_capability_evidence(
         {
             "last_skill_run": "run_code",
             "last_skill_ok": True,
-            "last_skill_objective_hash": objective_sha256,
+            "evidence_turn_marker": "this-turn",
+            "last_skill_turn_marker": "this-turn",
             "last_skill_result_payload": {
                 "ok": True,
                 "stdout": "checksum_total=4182",
@@ -107,7 +105,8 @@ def _rlc_capability_evidence_contract_holds() -> bool:
         {
             "last_skill_run": "run_code",
             "last_skill_ok": True,
-            "last_skill_objective_hash": "0" * 64,
+            "evidence_turn_marker": "this-turn",
+            "last_skill_turn_marker": "previous-turn",
             "last_skill_result_payload": {
                 "ok": True,
                 "stdout": "stale=1",

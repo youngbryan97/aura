@@ -1,4 +1,3 @@
-import hashlib
 
 import pytest
 
@@ -123,9 +122,8 @@ async def test_foreground_latent_runner_executes_full_stack_with_typed_ingress(
         capability_modifiers={
             "last_skill_run": "run_code",
             "last_skill_ok": True,
-            "last_skill_objective_hash": hashlib.sha256(
-                b"Compare both designs."
-            ).hexdigest(),
+            "evidence_turn_marker": "current-turn",
+            "last_skill_turn_marker": "current-turn",
             "last_skill_result_payload": {
                 "ok": True,
                 "stdout": "measured delta=0.42",
