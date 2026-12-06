@@ -8231,3 +8231,158 @@ body.theme-light .skill-card::before {
 }
 
 .imagine-kind { font-family: var(--font-stream); font-size: 0.58rem; letter-spacing: .08em; text-transform: uppercase; color: var(--primary-bright); margin-right: 4px; }
+
+/* ── Readings: panels a visitor can follow ───────────────────
+   A reading is a short lead, labelled rows, small meters and lists, drawn
+   by drawReading() in aura.js from what the server read from her records.
+   It replaces the italic blocks of text written for her model. */
+.section-sub {
+    margin: -4px 0 12px;
+    font-size: 0.72rem;
+    line-height: 1.45;
+    color: var(--text-dim);
+}
+
+.reading {
+    margin: 0 0 12px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--d-ring, var(--border));
+    background: var(--d-s2, rgba(255, 255, 255, 0.02));
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text);
+    font-style: normal;
+}
+.panel-section > .reading:last-child { margin-bottom: 0; }
+.reading-inner { border-left: 2px solid var(--accent); }
+
+.reading-lead {
+    margin: 0 0 10px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text);
+}
+.reading-waiting,
+.reading-empty {
+    margin: 0;
+    color: var(--text-dim);
+    font-size: 0.74rem;
+}
+.reading-empty { margin-bottom: 8px; }
+
+.reading-rows { margin: 0 0 8px; }
+.reading-row {
+    display: grid;
+    grid-template-columns: minmax(96px, 38%) 1fr;
+    gap: 10px;
+    padding: 5px 0;
+    border-top: 1px solid var(--d-ring, var(--border));
+}
+.reading-row:first-child { border-top: 0; padding-top: 0; }
+.reading-row dt {
+    color: var(--text-dim);
+    font-size: 0.7rem;
+}
+.reading-row dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.reading-hint {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.66rem;
+    color: var(--text-dim);
+}
+
+.reading-title {
+    margin: 10px 0 6px;
+    font-size: 0.6rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+}
+
+.reading-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.reading-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    padding: 6px 0;
+    border-top: 1px solid var(--d-ring, var(--border));
+}
+.reading-list li:first-child { border-top: 0; }
+.reading-who {
+    flex: none;
+    min-width: 46px;
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+}
+.reading-list li.said-by-user .reading-who { color: var(--text-dim); }
+.reading-said {
+    flex: 1 1 60%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.reading-aside {
+    flex: 1 0 100%;
+    font-size: 0.66rem;
+    color: var(--text-dim);
+}
+
+.reading-meter {
+    display: grid;
+    grid-template-columns: minmax(80px, 34%) 1fr 40px;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 0;
+}
+.reading-meter-label {
+    font-size: 0.7rem;
+    color: var(--text-dim);
+    overflow-wrap: anywhere;
+}
+.reading-meter-track {
+    height: 5px;
+    border-radius: 999px;
+    background: var(--d-ring, rgba(255, 255, 255, 0.08));
+    overflow: hidden;
+}
+.reading-meter-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--primary), var(--accent));
+}
+.reading-meter-value {
+    font-size: 0.7rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.reading-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+.reading-chip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--d-ring, var(--border));
+    font-size: 0.7rem;
+}
+
+.reading-note {
+    margin: 10px 0 0;
+    font-size: 0.66rem;
+    color: var(--text-dim);
+}

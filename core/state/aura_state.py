@@ -276,6 +276,63 @@ class PhenomenalField:
         return self.claim
 
 
+#: How the summary of older conversation is written, and so how it is read back. Each line is a speaker's prefix and the
+#: first ``_SUMMARY_SNIPPET`` characters of what was said; ``Earlier:`` and ``Recent:`` join an older summary to a newer.
+_SUMMARY_SPEAKERS = {"User focused on: ": "user", "Aura responded with: ": "assistant", "Internal transition: ": "thought"}
+_SUMMARY_SNIPPET = 160
+_SUMMARY_JOIN = " | "
+_SUMMARY_EARLIER = "Earlier: "
+_SUMMARY_RECENT = " Recent: "
+_SUMMARY_MOST = 2000
+_SUMMARY_EARLIER_MOST = 600
+_SUMMARY_RECENT_MOST = 800
+
+
+def exchanges_in_summary(summary: str) -> list[dict[str, Any]]:
+    """What was said in her summary of older conversation, in order: who said it, the words, and whether they were cut.
+
+    Read with the same prefixes, joins and length the summary is written with. Anything else in it (a state line put
+    there when she was restored, say) was not said by anyone and is left out.
+    """
+    text = str(summary or "")  # as written, so each length below is the length it was cut at
+    if not text.strip():
+        return []
+    starts = sorted(
+        (index, prefix)
+        for prefix in _SUMMARY_SPEAKERS
+        for index in (match.start() for match in re.finditer(re.escape(prefix), text))
+    )
+    ends = (_SUMMARY_JOIN.rstrip(), _SUMMARY_RECENT.strip())
+    recent_at = text.find(_SUMMARY_RECENT) if text.startswith(_SUMMARY_EARLIER) else -1
+    said: list[dict[str, Any]] = []
+    for position, (index, prefix) in enumerate(starts):
+        stop = starts[position + 1][0] if position + 1 < len(starts) else len(text)
+        words = text[index + len(prefix):stop].strip()
+        for end in ends:
+            if words.endswith(end):
+                words = words[: -len(end)].rstrip()
+        if len(words) > _SUMMARY_SNIPPET:
+            # More than one snippet's length runs on into something nobody said, which starts at a join; the first
+            # one is taken, since what people say seldom holds the join itself.
+            join = words.find(_SUMMARY_JOIN, 0, _SUMMARY_SNIPPET + len(_SUMMARY_JOIN))
+            words = words[:join] if join > 0 else words[:_SUMMARY_SNIPPET]
+        if words:
+            said.append(
+                {"speaker": _SUMMARY_SPEAKERS[prefix], "text": words, "cut": len(words) >= _SUMMARY_SNIPPET, "at": index}
+            )
+    # Each half of the summary, and the whole, is cut at its length; the last line before a cut is cut with it.
+    if recent_at != -1 and recent_at - len(_SUMMARY_EARLIER) >= _SUMMARY_EARLIER_MOST:
+        before = [item for item in said if item["at"] < recent_at]
+        if before:
+            before[-1]["cut"] = True
+    recent_length = len(text) - (recent_at + len(_SUMMARY_RECENT)) if recent_at != -1 else 0
+    if said and (len(text) >= _SUMMARY_MOST or recent_length >= _SUMMARY_RECENT_MOST):
+        said[-1]["cut"] = True
+    for item in said:
+        del item["at"]
+    return said
+
+
 def phenomenal_text(value: Any) -> str:
     if isinstance(value, PhenomenalField):
         return value.claim
@@ -1514,16 +1571,13 @@ class AuraState:
             content = " ".join(str(msg.get("content", "") or "").split())
             if not content:
                 continue
-            snippet = content[:160]
-            if role == "user":
-                lines.append(f"User focused on: {snippet}")
-            elif role == "assistant":
-                lines.append(f"Aura responded with: {snippet}")
-            elif role == "thought":
-                lines.append(f"Internal transition: {snippet}")
+            snippet = content[:_SUMMARY_SNIPPET]
+            said_by = {speaker: prefix for prefix, speaker in _SUMMARY_SPEAKERS.items()}
+            if role in said_by:
+                lines.append(f"{said_by[role]}{snippet}")
         if not lines:
             return ""
-        return " | ".join(lines[-max_items:])[:2200]
+        return _SUMMARY_JOIN.join(lines[-max_items:])[:2200]
 
     def get_continuity_hash(self) -> str:
         """Stable identity/continuity fingerprint excluding volatile ids and timestamps."""
@@ -1691,17 +1745,19 @@ class AuraState:
             # Strip any existing "Earlier:" prefix to prevent infinite nesting
             # ("Earlier: Earlier: Earlier: ..." fossilizes stale context forever)
             stripped = existing_summary
-            if stripped.startswith("Earlier: "):
+            if stripped.startswith(_SUMMARY_EARLIER):
                 # Extract only the "Recent:" portion from the old summary if present
-                recent_idx = stripped.find(" Recent: ")
+                recent_idx = stripped.find(_SUMMARY_RECENT)
                 if recent_idx != -1:
-                    stripped = stripped[recent_idx + len(" Recent: "):]
+                    stripped = stripped[recent_idx + len(_SUMMARY_RECENT):]
                 else:
-                    stripped = stripped[len("Earlier: "):]
-            combined_summary = f"Earlier: {stripped[:600]} Recent: {new_summary[:800]}"
+                    stripped = stripped[len(_SUMMARY_EARLIER):]
+            combined_summary = (
+                f"{_SUMMARY_EARLIER}{stripped[:_SUMMARY_EARLIER_MOST]}{_SUMMARY_RECENT}{new_summary[:_SUMMARY_RECENT_MOST]}"
+            )
         else:
             combined_summary = existing_summary or new_summary
-        combined_summary = combined_summary[:2000]
+        combined_summary = combined_summary[:_SUMMARY_MOST]
         self.cognition.rolling_summary = combined_summary
 
         summary_entry = {

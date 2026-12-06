@@ -1594,6 +1594,17 @@ def _runtime_revision_response_projection(
         return payload
 
     result = dict(payload)
+    panels = result.get("panels")
+    if isinstance(panels, dict) and isinstance(panels.get("carrying_forward"), dict):
+        # What was said to her and what she promised is the owner's to read, as the conversation itself is.
+        result["panels"] = {
+            **panels,
+            "carrying_forward": {
+                key: value
+                for key, value in panels["carrying_forward"].items()
+                if key not in {"aim", "conversation", "promises"}
+            },
+        }
     if isinstance(revision, dict):
         required = revision.get("required") is True
         verified = revision.get("verified") is True
@@ -2824,26 +2835,29 @@ def _collect_skill_catalog_health() -> dict[str, Any]:
         }
 
 
+def _commitment_summary_of(engine: Any) -> dict[str, Any]:
+    active = engine.get_active_commitments()
+    return {
+        "active_count": len(active),
+        "reliability_score": round(float(engine.reliability_score), 4),
+        "active": [
+            {
+                "id": item.id,
+                "description": item.description,
+                "outcome": item.outcome,
+                "status": item.status.value if hasattr(item.status, "value") else str(item.status),
+                "hours_remaining": round(float(item.hours_remaining()), 2),
+            }
+            for item in active[:5]
+        ],
+    }
+
+
 def _collect_commitment_summary() -> dict[str, Any]:
     try:
         from core.agency.commitment_engine import get_commitment_engine
 
-        engine = get_commitment_engine()
-        active = engine.get_active_commitments()
-        return {
-            "active_count": len(active),
-            "reliability_score": round(float(engine.reliability_score), 4),
-            "active": [
-                {
-                    "id": item.id,
-                    "description": item.description,
-                    "outcome": item.outcome,
-                    "status": item.status.value if hasattr(item.status, "value") else str(item.status),
-                    "hours_remaining": round(float(item.hours_remaining()), 2),
-                }
-                for item in active[:5]
-            ],
-        }
+        return _commitment_summary_of(get_commitment_engine())
     except _SYSTEM_RECOVERABLE_ERRORS as exc:
         record_degradation('system', exc)
         logger.debug("Commitment summary collection failed: %s", exc)
@@ -5011,6 +5025,57 @@ async def _collect_api_health_payload_circadian_state(allow_owner_loop_reads):
         logger.debug("Consolidator status failed: %s", e)
     return circadian_data, substrate_data
 
+async def _collect_plain_panels(orch: Any, substrate_data: dict[str, Any], allow_owner_loop_reads: bool) -> dict[str, Any]:
+    """The records behind five inner panels, read by interface/what_the_panels_show.py. A panel whose record cannot
+    be read is left out, and the page says it is waiting rather than showing something else."""
+    # Only what already exists is read: a health read must never build a service.
+    from interface import what_the_panels_show as show
+
+    panels: dict[str, Any] = {}
+    try:
+        constitution = ServiceContainer.peek("constitutional_core", default=None)
+        current = getattr(getattr(orch, "state_repo", None), "_current", None)
+        if constitution is not None and current is not None:
+            from core.agency import commitment_engine
+
+            promises = getattr(commitment_engine, "_engine", None)
+            panels["carrying_forward"] = show.carrying_forward(
+                constitution.snapshot(current), _commitment_summary_of(promises) if promises is not None else None
+            )
+    except _SYSTEM_RECOVERABLE_ERRORS as exc:
+        record_degradation("system", exc)
+        logger.debug("Carrying-forward panel failed: %s", exc)
+    for name, key, read, panel in (
+        ("phenomenological_experiencer", "inner_moment", "get_status", show.inner_moment),
+        ("temporal_binding", "present", "get_present", show.present_moment),
+    ):
+        service = ServiceContainer.peek(name, default=None)
+        if service is None or not callable(getattr(service, read, None)):
+            continue
+        status = await _optional_threaded_status(
+            name, getattr(service, read), timeout_s=0.18, offload=allow_owner_loop_reads
+        )
+        if not status.get("_stale"):
+            panels[key] = panel(status)
+    try:
+        from core.consciousness import experience_consolidator
+
+        engine = ServiceContainer.peek("canonical_self_engine", default=None)
+        consolidator = getattr(experience_consolidator, "_consolidator", None)
+        if engine is not None or consolidator is not None:
+            panels["who_she_is"] = show.who_she_is(
+                engine.get_self() if engine is not None else None,
+                consolidator.narrative if consolidator is not None else None,
+            )
+    except _SYSTEM_RECOVERABLE_ERRORS as exc:
+        record_degradation("system", exc)
+        logger.debug("Who-she-is panel failed: %s", exc)
+    bridge = substrate_data.get("lora_bridge")
+    if isinstance(bridge, dict) and not bridge.get("_stale"):
+        panels["learning"] = show.learning(bridge)
+    return panels
+
+
 def _collect_api_health_payload_payload(payload):
     payload = _apply_runtime_revision_truth(payload)
     shutdown = _shutdown_health_status()
@@ -5190,6 +5255,7 @@ async def _collect_api_health_payload(
     mhaf_data, security_data = _collect_api_health_payload_part_4(pneuma_data)
 
     circadian_data, substrate_data = await _collect_api_health_payload_circadian_state(allow_owner_loop_reads)
+    panels_data = await _collect_plain_panels(orch, substrate_data, allow_owner_loop_reads)
 
     # ── Morphogenesis Status ──
     morphogenesis_data = _collect_morphogenesis_status()
@@ -5306,6 +5372,7 @@ async def _collect_api_health_payload(
             "security":       security_data,
             "circadian":      circadian_data,
             "substrate":      substrate_data,
+            "panels":         panels_data,
             "morphogenesis":  morphogenesis_data,
             "terminal":       terminal_data,
             "desktop_access": desktop_access_data,

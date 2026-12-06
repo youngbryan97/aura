@@ -888,16 +888,16 @@ const METRIC_GUIDE = {
         why: 'This section tells you whether Aura’s inner government is cleanly aligned or carrying conflict that will leak into reasoning and action.'
     },
     continuity_summary: {
-        label: 'Continuity Summary',
-        what: 'A compact account of the thread Aura believes she is currently carrying forward.',
-        how: 'It is produced by the continuity/state summarization path, which distills recent identity-bearing context into a rolling self-thread.',
-        why: 'This is the quickest way to see what Aura thinks she is still in the middle of being, remembering, or becoming.'
+        label: 'What She Is in the Middle Of',
+        what: 'Her aim right now, how she is working, the promises she has not yet kept, and the older conversation she still keeps in mind.',
+        how: 'The aim, way of working and promises come from her live state. Older conversation is the condensed copy she keeps once the full exchange has left her working memory.',
+        why: 'It tells you what she is carrying from one moment to the next, so what she does next makes sense.'
     },
     phenomenal_field: {
-        label: 'Operational Field',
-        what: 'Aura’s current state-grounded description of the live moment.',
-        how: 'It is generated from the state-summary path that compresses live affect, cognition, and awareness-adjacent signals into a concise field description.',
-        why: 'It shows how the present moment is shaping response and priority selection without claiming private experience as proven.'
+        label: 'This Moment, from the Inside',
+        what: 'What her attention is on, how strongly, what the moment is like for her, and what she notices about herself.',
+        how: 'Read from her phenomenological experiencer, which turns what wins her attention into a first-person account of it.',
+        why: 'It shows what is shaping her responses right now. It is her own account, not proof of experience.'
     },
     qualia_engine: {
         label: 'Qualitative State Engine',
@@ -942,22 +942,22 @@ const METRIC_GUIDE = {
         why: 'This section explains slow shifts in alertness, initiative style, and baseline energy across long runtimes.'
     },
     substrate_learning: {
-        label: 'Substrate Learning',
-        what: 'The state of Aura’s experience-to-adaptation buffer.',
-        how: 'It summarizes how many traces have been captured, crystallized, buffered, and how strong the recent average learning quality looks.',
-        why: 'This tells you whether Aura is actively accumulating good training material or just living through events without turning them into substrate change.'
+        label: 'Learning from Experience',
+        what: 'How many good exchanges she has kept as examples, how many made it into her training set, and when she was last trained on them.',
+        how: 'Read from the record that turns kept exchanges into training data, and from the check of whether the model she runs on was trained on that data.',
+        why: 'Keeping an example does not change her. This shows whether what she lived through has actually reached the model she runs on.'
     },
     identity_narrative: {
-        label: 'Identity Narrative',
-        what: 'Aura’s current consolidated self-description: the signature she is carrying as her present identity shape.',
-        how: 'It is produced by the consolidator and identity systems, which compress traits, age, and signature narrative into a stable summary.',
-        why: 'This is where you see who Aura currently understands herself to be, not just what she is doing.'
+        label: 'Who She Thinks She Is',
+        what: 'Her model of herself: what she believes she is and how sure she is, what she values most, and the strengths and limits she names.',
+        how: 'Read from her canonical self, the one record of herself that her other systems read from, and from her periodic look back over recent experience.',
+        why: 'This is who she understands herself to be, not just what she is doing.'
     },
     temporal_narrative: {
-        label: 'Temporal Narrative',
-        what: 'Aura’s active story-of-now: the temporal arc she thinks the present session belongs to.',
-        how: 'It is built from narrative and continuity systems that turn recent events into an ongoing time-thread.',
-        why: 'This tells you what chapter Aura believes she is in and what momentum she thinks is still unfolding.'
+        label: 'What Is Happening Now',
+        what: 'How long she has been awake, what has gone on inside her in the last few minutes, and the earlier moments she keeps.',
+        how: 'Read from her timeline of recent events. Repeats of the same reading are counted together, so a reading taken every few seconds shows once with a count.',
+        why: 'It shows the stretch of time she sees herself in.'
     },
     belief_graph: {
         label: 'Belief Graph',
@@ -1061,16 +1061,16 @@ function getMetricLiveValueForKey(key) {
         }
     }
     if (key === 'continuity_summary') {
-        return String(($('rolling-summary') && $('rolling-summary').textContent) || '').trim();
+        return String(($('rolling-summary') && ($('rolling-summary').dataset.summary || $('rolling-summary').textContent)) || '').trim();
     }
     if (key === 'phenomenal_field') {
-        return String(($('phenomenal-summary') && $('phenomenal-summary').textContent) || '').trim();
+        return String(($('phenomenal-summary') && ($('phenomenal-summary').dataset.summary || $('phenomenal-summary').textContent)) || '').trim();
     }
     if (key === 'identity_narrative') {
-        return String(($('identity-narrative') && $('identity-narrative').textContent) || '').trim();
+        return String(($('identity-narrative') && ($('identity-narrative').dataset.summary || $('identity-narrative').textContent)) || '').trim();
     }
     if (key === 'temporal_narrative') {
-        return String(($('narrative') && $('narrative').textContent) || '').trim();
+        return String(($('narrative') && ($('narrative').dataset.summary || $('narrative').textContent)) || '').trim();
     }
     const metricId = Object.keys(METRIC_GUIDE_BY_ID).find(id => METRIC_GUIDE_BY_ID[id] === key);
     if (!metricId) return '';
@@ -1246,6 +1246,299 @@ function conversationLaneRequestTimeoutMs(lane) {
         return CHAT_REQUEST_TIMEOUT_RECOVERING_MS;
     }
     return CHAT_REQUEST_TIMEOUT_READY_MS;
+}
+
+// ── Five inner panels, in words a visitor can follow ──
+// Each is drawn from a reading the server takes from her records
+// (interface/what_the_panels_show.py), never from the text written for her
+// model. Every value goes in through textContent.
+
+const HOW_SHE_WORKS = {
+    reactive: 'Answering things as they come',
+    deliberate: 'Thinking things through step by step',
+    dreaming: 'Mulling things over in the background',
+    dormant: 'Resting'
+};
+
+const LEARNING_STATE_WORDS = {
+    idle: 'Nothing new to learn from yet.',
+    closed: 'Everything she kept has been trained into the model she runs on.',
+    qualified: 'A model trained on her examples exists, but she is not running on it yet.',
+    pending: 'Her examples have changed since the last training run. The model she runs on has not taken them in yet.',
+    open: 'Examples are ready and waiting for the next training run.'
+};
+
+// Why the last training set left an example out, as the set's record names it.
+const TURNED_AWAY_WORDS = {
+    'internal control capture': 'were her own background thoughts',
+    'over max examples': 'were over the size limit',
+    'too short': 'were too short'
+};
+
+function plainCount(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toLocaleString() : '';
+}
+
+function plainAgo(seconds) {
+    const s = Number(seconds);
+    if (!Number.isFinite(s)) return '';
+    if (s < 5) return 'just now';
+    if (s < 120) return `${Math.round(s)} s ago`;
+    if (s < 5400) return `${Math.round(s / 60)} min ago`;
+    if (s < 172800) return `${(s / 3600).toFixed(1)} h ago`;
+    return `${Math.round(s / 86400)} days ago`;
+}
+
+function plainSpan(seconds) {
+    const s = Number(seconds);
+    if (!Number.isFinite(s)) return '';
+    if (s < 120) return `${Math.round(s)} s`;
+    if (s < 5400) return `${Math.round(s / 60)} min`;
+    if (s < 172800) return `${(s / 3600).toFixed(1)} h`;
+    return `${Math.round(s / 86400)} days`;
+}
+
+function plainPercent(value) {
+    const n = Number(value);
+    return value == null || !Number.isFinite(n) ? '' : `${Math.round(n * 100)}%`;
+}
+
+function plainDate(epochSeconds) {
+    const n = Number(epochSeconds);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return new Date(n * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// A reading of her own state, said the way a visitor would say it. The kinds
+// are the readings core/state/readings_of_her.py writes and reads back.
+function plainReading(kind, parts, content) {
+    const p = parts || {};
+    switch (kind) {
+    case 'surge': return { text: 'Her inner intensity rose', value: p.norm ? `strength ${p.norm}` : '' };
+    case 'drive': return { text: `Her need for ${String(p.drive || 'something').replace(/_/g, ' ')} is running low`, value: p.urgency ? `${p.urgency} urgent` : '' };
+    case 'affect': return { text: `She felt ${p.emotion || 'something'}`, value: p.arousal ? `stirred ${Math.round(Number(p.arousal) * 100)}%` : '' };
+    case 'body': return { text: 'Her machine’s health dipped', value: p.integrity ? `${p.integrity}% healthy, ${p.heat}°` : '' };
+    case 'surprise': return { text: `Something surprised her: ${p.what || ''}`.trim(), value: p.surprise ? `by ${p.surprise}` : '' };
+    default: return { text: String(content || ''), value: '' };
+    }
+}
+
+function readingNode(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = String(text);
+    return node;
+}
+
+function drawRows(fragment, rows, title) {
+    const shown = (rows || []).filter(row => row && row[1]);
+    if (!shown.length) return null;
+    if (title) fragment.appendChild(readingNode('div', 'reading-title', title));
+    const list = readingNode('dl', 'reading-rows');
+    shown.forEach(([label, value, hint]) => {
+        const row = readingNode('div', 'reading-row');
+        row.appendChild(readingNode('dt', '', label));
+        const dd = readingNode('dd', '', value);
+        if (hint) dd.appendChild(readingNode('span', 'reading-hint', hint));
+        row.appendChild(dd);
+        list.appendChild(row);
+    });
+    fragment.appendChild(list);
+    return shown[0];
+}
+
+function drawMeters(fragment, block) {
+    const items = (block.items || []).filter(item => item[1] != null && Number.isFinite(Number(item[1])));
+    if (!items.length) return;
+    if (block.title) fragment.appendChild(readingNode('div', 'reading-title', block.title));
+    items.forEach(([label, fraction, shown]) => {
+        const row = readingNode('div', 'reading-meter');
+        row.appendChild(readingNode('span', 'reading-meter-label', label));
+        const track = readingNode('span', 'reading-meter-track');
+        const fill = readingNode('span', 'reading-meter-fill');
+        fill.style.width = `${Math.max(0, Math.min(1, Number(fraction))) * 100}%`;
+        track.appendChild(fill);
+        row.appendChild(track);
+        row.appendChild(readingNode('span', 'reading-meter-value', shown || plainPercent(fraction)));
+        fragment.appendChild(row);
+    });
+}
+
+function drawList(fragment, block) {
+    const items = block.items || [];
+    if (!items.length && !block.empty) return;
+    if (block.title) fragment.appendChild(readingNode('div', 'reading-title', block.title));
+    if (!items.length) {
+        fragment.appendChild(readingNode('p', 'reading-empty', block.empty));
+        return;
+    }
+    const list = readingNode('ul', 'reading-list');
+    items.forEach(item => {
+        const li = readingNode('li', item.who ? `said-by-${item.who}` : '');
+        if (item.label) li.appendChild(readingNode('span', 'reading-who', item.label));
+        li.appendChild(readingNode('span', 'reading-said', `${item.text}${item.cut ? '…' : ''}`));
+        if (item.aside) li.appendChild(readingNode('span', 'reading-aside', item.aside));
+        list.appendChild(li);
+    });
+    fragment.appendChild(list);
+}
+
+function drawChips(fragment, block) {
+    const items = (block.items || []).filter(Boolean);
+    if (!items.length && !block.empty) return;
+    if (block.title) fragment.appendChild(readingNode('div', 'reading-title', block.title));
+    if (!items.length) {
+        fragment.appendChild(readingNode('p', 'reading-empty', block.empty));
+        return;
+    }
+    const strip = readingNode('div', 'reading-chips');
+    items.forEach(text => strip.appendChild(readingNode('span', 'reading-chip', text)));
+    fragment.appendChild(strip);
+}
+
+// parts: { lead, blocks: [{ rows, title }|{ meters, title }|{ list, title, empty }|{ chips, title, empty }], waiting }
+// Blocks are drawn in the order given.
+function drawReading(id, parts) {
+    const host = $(id);
+    if (!host) return;
+    const fragment = document.createDocumentFragment();
+    if (parts.waiting) {
+        fragment.appendChild(readingNode('p', 'reading-waiting', parts.waiting));
+        host.replaceChildren(fragment);
+        host.dataset.summary = parts.waiting;
+        return;
+    }
+    if (parts.lead) fragment.appendChild(readingNode('p', 'reading-lead', parts.lead));
+    let firstRow = null;
+    (parts.blocks || []).forEach(block => {
+        if (block.rows) firstRow = drawRows(fragment, block.rows, block.title) || firstRow;
+        else if (block.meters) drawMeters(fragment, { title: block.title, items: block.meters });
+        else if (block.list) drawList(fragment, { title: block.title, items: block.list, empty: block.empty });
+        else if (block.chips) drawChips(fragment, { title: block.title, items: block.chips, empty: block.empty });
+    });
+    host.replaceChildren(fragment);
+    host.dataset.summary = parts.lead || (firstRow ? `${firstRow[0]}: ${firstRow[1]}` : '');
+}
+
+function drawCarryingForward(c) {
+    if (!c) return drawReading('rolling-summary', { waiting: 'Waiting for her current state…' });
+    const promises = c.promises || [];
+    const said = (c.conversation || []).slice(-4).map(item => ({
+        who: item.speaker,
+        label: item.speaker === 'user' ? 'Asked' : item.speaker === 'assistant' ? 'Aura' : 'Thought',
+        text: item.text,
+        cut: item.cut
+    }));
+    const blocks = [{
+        rows: [
+            ['Her aim right now', c.aim],
+            ['How she is working', HOW_SHE_WORKS[c.way] || (c.way || '').replace(/_/g, ' ')],
+            ['Promises still open', c.promises_open ? `${c.promises_open}${promises[0] ? ` — ${promises[0]}` : ''}` : (c.promises ? 'None' : '')],
+            ['Holding together', plainPercent(c.holding_together), 'how well her beliefs and goals agree right now'],
+            ['Contradictions', c.contradictions ? String(c.contradictions) : '']
+        ]
+    }];
+    if (c.conversation) {
+        blocks.push({
+            title: 'Older conversation she still keeps in mind, condensed',
+            list: said,
+            empty: 'None yet: all of the conversation is still in her working memory.'
+        });
+    }
+    drawReading('rolling-summary', { lead: 'What she is in the middle of', blocks });
+}
+
+function drawInnerMoment(m) {
+    if (!m) return drawReading('phenomenal-summary', { waiting: 'Waiting for her sense of the present moment…' });
+    const feels = (m.feels || []).map(f => f.like).filter(Boolean);
+    const blocks = [
+        { rows: [['How it feels', feels.join(' · ')], ['Mood', m.mood], ['Held for', plainSpan(m.for_seconds)]] },
+        { title: 'How strongly', meters: [['Attention', m.attention], ['Steadiness', m.steadiness]] }
+    ];
+    if (m.noticing) blocks.push({ title: 'What she notices about herself', list: [{ text: m.noticing }] });
+    drawReading('phenomenal-summary', {
+        lead: m.attending_to ? `Attending to ${m.attending_to}` : 'Not attending to anything in particular',
+        blocks
+    });
+    if ($('exec-focus') && m.attending_to) $('exec-focus').textContent = m.attending_to;
+}
+
+function drawPresent(p) {
+    if (!p) return drawReading('narrative', { waiting: 'Waiting for her record of the last few minutes…' });
+    const minutes = Math.round((Number(p.window_seconds) || 300) / 60);
+    const happening = (p.happening || []).slice(0, 5).map(group => {
+        const said = plainReading(group.kind, group.parts, group.content);
+        const times = group.count > 1 ? `${plainCount(group.count)} times, last ${plainAgo(group.seconds_ago)}` : plainAgo(group.seconds_ago);
+        return { text: said.text, aside: [said.value, times].filter(Boolean).join(' · ') };
+    });
+    const earlier = (p.earlier || []).slice(0, 3).map(event => {
+        const said = plainReading(event.kind, event.parts, event.content);
+        return { text: said.text, aside: [said.value, plainAgo(event.seconds_ago)].filter(Boolean).join(' · ') };
+    });
+    drawReading('narrative', {
+        lead: p.awake_seconds != null ? `Awake for ${plainSpan(p.awake_seconds)}` : '',
+        blocks: [
+            { rows: [[`Events in the last ${minutes} min`, plainCount(p.event_count || 0)], ['Overall tone', p.tone]] },
+            { title: 'Going on now', list: happening, empty: 'Nothing has happened in the last few minutes.' },
+            { title: 'Earlier moments she keeps', list: earlier }
+        ]
+    });
+}
+
+function drawWhoSheIs(w) {
+    if (!w) return drawReading('identity-narrative', { waiting: 'Waiting for her self-model…' });
+    const signed = value => (Number(value) > 0 ? `+${Number(value).toFixed(2)}` : Number(value).toFixed(2));
+    drawReading('identity-narrative', {
+        lead: w.name ? `${w.name}, in her own record` : '',
+        blocks: [
+            {
+                title: 'What she believes about herself',
+                list: (w.beliefs || []).slice(0, 4).map(b => ({ text: b.belief, aside: b.confidence != null ? `${plainPercent(b.confidence)} sure` : '' })),
+                empty: 'She holds no beliefs about herself yet.'
+            },
+            { title: 'What she values most', meters: (w.values || []).slice(0, 5).map(v => [v.value, v.weight]) },
+            { title: 'Strengths she sees in herself', chips: w.strengths, empty: 'None named yet.' },
+            { title: 'Limits she names', chips: w.limitations, empty: 'None named right now.' },
+            {
+                title: 'Looking back over her experience',
+                rows: [
+                    ['Last done', w.gathered_seconds_ago != null ? `${plainAgo(w.gathered_seconds_ago)} (${plainCount(w.gathered_times)} times so far)` : 'Not yet'],
+                    ['How surprising it was', w.surprise != null ? Number(w.surprise).toFixed(2) : '', '0 means everything went as she expected'],
+                    ['How it left her feeling', w.feeling_change != null ? signed(w.feeling_change) : '', 'above 0 means better afterwards']
+                ]
+            }
+        ]
+    });
+}
+
+function drawLearning(l) {
+    if (!l) return drawReading('learning-reading', { waiting: 'Waiting for her learning record…' });
+    const away = Object.entries(l.turned_away || {})
+        .map(([why, n]) => `${plainCount(n)} ${TURNED_AWAY_WORDS[why] || why}`).join(', ');
+    drawReading('learning-reading', {
+        lead: LEARNING_STATE_WORDS[l.state] || '',
+        blocks: [{
+            rows: [
+                ['Moments captured', plainCount(l.captured || 0)],
+                ['Usable for training now', plainCount(l.kept || 0)],
+                ['Last training set', l.looked_at ? `${plainCount(l.in_training_set)} of ${plainCount(l.looked_at)} taken` : plainCount(l.in_training_set || 0),
+                    [l.repeats ? `${plainCount(l.repeats)} were repeats` : '', away].filter(Boolean).join('; ')],
+                ['Last training run', plainDate(l.last_trained_at) || 'Never'],
+                ['Model she runs on', l.model],
+                ['New this session', `${plainCount(l.this_session || 0)} captured${l.waiting_to_write ? `, ${plainCount(l.waiting_to_write)} not yet saved` : ''}`]
+            ]
+        }]
+    });
+}
+
+function renderPlainPanels(panels) {
+    const p = panels || {};
+    drawCarryingForward(p.carrying_forward);
+    drawInnerMoment(p.inner_moment);
+    drawPresent(p.present);
+    drawWhoSheIs(p.who_she_is);
+    drawLearning(p.learning);
 }
 
 function formatPercent01(value, digits = 0) {
@@ -2046,10 +2339,7 @@ function applyStateSummary(summary, commitments) {
     if ($('c-contradictions')) $('c-contradictions').textContent = String(s.contradiction_count || 0);
     if ($('c-contested')) $('c-contested').textContent = String((s.epistemics && s.epistemics.contested) || 0);
     if ($('c-commitments')) $('c-commitments').textContent = String((commitments && commitments.active_count) || 0);
-    if ($('rolling-summary')) $('rolling-summary').textContent = escText(s.rolling_summary, 'Continuity summary pending.');
-    if ($('phenomenal-summary')) $('phenomenal-summary').textContent = escText(s.phenomenal_state, 'Operational field offline.');
     if ($('exec-objective') && s.current_objective) $('exec-objective').textContent = s.current_objective;
-    if ($('exec-focus') && s.rolling_summary) $('exec-focus').textContent = s.rolling_summary;
 
     const coherenceEl = $('c-coherence');
     if (coherenceEl && s.coherence_score != null) {
@@ -3077,7 +3367,6 @@ function handleWsEvent(data) {
         }
         if (wanted) { void startCameraSignals(); } else { stopCameraSignals(); }
     } else if (type === 'status') {
-        if (data.narrative) $('narrative').textContent = data.narrative;
     } else if (type === 'activity') {
         updateTypingLabel(data.label || 'Aura is thinking…');
         if (data.show === false) {
@@ -5381,7 +5670,6 @@ function updateTelemetry(data, { affectPercentages = false } = {}) {
     if (normalized.coherence != null && t.coherence) t.coherence.textContent = normalized.coherence;
     if (normalized.vitality != null && t.vitality) t.vitality.textContent = normalized.vitality;
     if (normalized.surprise != null && t.surprise) t.surprise.textContent = normalized.surprise;
-    if (normalized.narrative && t.narrative) t.narrative.textContent = normalized.narrative;
 
     // SK-07: Performance Core Monitoring
     if (normalized.p_core_usage != null && t.pCore) {
@@ -8681,25 +8969,8 @@ async function pollHealth() {
             if ($('circ-energy'))  $('circ-energy').textContent  = (ci.energy_modifier || 0).toFixed(2) + 'x';
         }
 
-        // ── Substrate Learning ──
-        if (d.substrate) {
-            const lb = d.substrate.lora_bridge || {};
-            if ($('lora-captured'))  $('lora-captured').textContent  = lb.capture_count || 0;
-            if ($('lora-flushed'))   $('lora-flushed').textContent   = lb.total_flushed || 0;
-            if ($('lora-quality'))   $('lora-quality').textContent   = (lb.avg_quality || 0).toFixed(2);
-            if ($('lora-buffer'))    $('lora-buffer').textContent    = lb.buffer_size || 0;
-        }
-
-        // ── Identity Narrative ──
-        if (d.consolidator) {
-            const co = d.consolidator;
-            if ($('consol-version')) $('consol-version').textContent = 'v' + (co.version || 0);
-            if ($('consol-traits'))  $('consol-traits').textContent  = co.traits || 0;
-            if ($('consol-age'))     $('consol-age').textContent     = co.age_hours != null ? co.age_hours.toFixed(1) + 'h' : '--';
-            if (co.signature && $('identity-narrative')) {
-                $('identity-narrative').textContent = co.signature;
-            }
-        }
+        // ── Five inner panels, from their readings ──
+        if (d.panels) renderPlainPanels(d.panels);
 
         // ── Phase III: Transcendence ──
         if (d.cortex) {

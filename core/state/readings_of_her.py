@@ -13,7 +13,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from math import isfinite
 
-__all__ = ["DriveReserve", "affect_reading", "body_reading", "drive_reading", "is_a_reading_of_her", "surge_reading", "surprise_reading"]
+__all__ = [
+    "DriveReserve", "affect_reading", "body_reading", "drive_reading", "is_a_reading_of_her", "read_reading", "surge_reading",
+    "surprise_reading",
+]
 
 _DRIVE = "Drive alert: {drive} is depleted ({urgency:.0%} urgency)"
 _AFFECT = "Affective state: {emotion} (arousal={arousal:.2f})"
@@ -24,15 +27,23 @@ _SURGE = "Phenomenal surge: qualia intensity ||q||={norm:.2f}"
 _SURGE_BEFORE = "Phenomenal Surge: High qualia intensity (||q||={norm:.2f})"
 
 
-def _as_read(pattern: str) -> str:
+def _as_read(pattern: str, *, named: bool = False) -> str:
     """The pattern with each slot open: a number where it is written as one, and words where it is not."""
     return "".join(
-        re.escape(before) + ("" if name is None else r"-?\d+(?:\.\d+)?%?" if spec else r".{1,80}?")
+        re.escape(before)
+        + (
+            ""
+            if name is None
+            else (f"(?P<{name}>" if named else "(?:") + (r"-?\d+(?:\.\d+)?%?" if spec else r".{1,80}?") + ")"
+        )
         for before, name, spec, _conversion in string.Formatter().parse(pattern)
     )
 
 
 _READ = re.compile("^(?:" + "|".join(_as_read(p) for p in (_DRIVE, _AFFECT, _BODY, _SURPRISE, _SURGE, _SURGE_BEFORE)) + r")\.?$", re.IGNORECASE)
+#: Each reading by what it is of, so one can be read back into its parts.
+_KINDS = (("drive", _DRIVE), ("affect", _AFFECT), ("body", _BODY), ("surprise", _SURPRISE), ("surge", _SURGE), ("surge", _SURGE_BEFORE))
+_READ_EACH = tuple((kind, re.compile("^" + _as_read(p, named=True) + r"\.?$", re.IGNORECASE)) for kind, p in _KINDS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,3 +108,13 @@ def surge_reading(norm: float) -> str:
 def is_a_reading_of_her(words: object) -> bool:
     """Whether these words are one of the readings above, so a state she was in and nothing to be done."""
     return bool(_READ.match(" ".join(str(words or "").split())))
+
+
+def read_reading(words: object) -> tuple[str, dict[str, str]] | None:
+    """Which reading these words are and what each of its slots said, or None when they are not one of the readings."""
+    text = " ".join(str(words or "").split())
+    for kind, pattern in _READ_EACH:
+        found = pattern.match(text)
+        if found:
+            return kind, {name: value for name, value in found.groupdict().items() if value is not None}
+    return None

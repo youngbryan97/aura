@@ -38,6 +38,11 @@ class TemporalEvent:
         return f"[{when} | {valence_str} | sig={self.significance:.1f}] {self.content[:80]}"
 
 
+def _tone(valence: float) -> str:
+    """The affective tone of a stretch of events, from their mean valence, as the narrative says it."""
+    return "positive" if valence > 0.2 else "negative" if valence < -0.2 else "neutral"
+
+
 # ---------------------------------------------------------------------------
 # Main class
 # ---------------------------------------------------------------------------
@@ -66,6 +71,7 @@ class TemporalBindingEngine:
         self._lock = asyncio.Lock()
         self._events: deque = deque(maxlen=self._MAX_EVENTS)
         self._anchors: List[str] = []          # Compressed summaries of older events
+        self._earlier: List[TemporalEvent] = []  # The events those summaries were made from, in the same order
         self._current_narrative: str = ""
         self._narrative_age: float = 0.0
         self._tick_count: int = 0
@@ -124,6 +130,30 @@ class TemporalBindingEngine:
             ),
         }
 
+    def get_present(self) -> Dict[str, Any]:
+        """The present as its events, for a reader that is not her model: how long she has been up, each event of the
+        last five minutes with how long ago it was, and the earlier events kept as anchors."""
+        now = time.time()
+
+        def _event(event: TemporalEvent) -> Dict[str, Any]:
+            return {
+                "content": event.content,
+                "source": event.source,
+                "valence": round(float(event.valence), 3),
+                "significance": round(float(event.significance), 3),
+                "seconds_ago": round(max(0.0, now - event.timestamp), 1),
+            }
+
+        events = list(self._events)
+        present = [e for e in events if now - e.timestamp < self._PRESENT_WINDOW_SECS]
+        return {
+            "awake_seconds": round(now - self._birth_time, 1),
+            "window_seconds": self._PRESENT_WINDOW_SECS,
+            "tone": _tone(sum(e.valence for e in present) / len(present)) if present else "neutral",
+            "present": [_event(e) for e in present],
+            "earlier": [_event(e) for e in list(self._earlier)],
+        }
+
     def get_most_significant(self, n: int = 5) -> List[TemporalEvent]:
         """Return the N most significant recent events — used by sleep consolidation."""
         present = [e for e in self._events if e.age_seconds() < self._PRESENT_WINDOW_SECS]
@@ -160,24 +190,25 @@ class TemporalBindingEngine:
                     if anchor not in self._anchors:
                         if len(self._anchors) < self._MAX_ANCHORS:
                             self._anchors.append(anchor)
+                            self._earlier.append(ep)
                         else:
                             # Replace the least significant existing anchor if this one is presumably better
                             # (Simulated here by replacing the oldest anchor)
                             self._anchors.pop(0)
                             self._anchors.append(anchor)
+                            if self._earlier:
+                                self._earlier.pop(0)
+                            self._earlier.append(ep)
                 
                 # Ensure we stay capped
                 if len(self._anchors) > self._MAX_ANCHORS:
                     self._anchors = self._anchors[-self._MAX_ANCHORS:]
+                self._earlier = self._earlier[-len(self._anchors):] if self._anchors else []
 
             # Compute affective summary
             if present_events:
                 avg_valence = sum(e.valence for e in present_events) / len(present_events)
-                affect_desc = (
-                    "positive" if avg_valence > 0.2
-                    else "negative" if avg_valence < -0.2
-                    else "neutral"
-                )
+                affect_desc = _tone(avg_valence)
                 dominant = max(present_events, key=lambda e: e.significance)
                 dominant_desc = dominant.content[:80]
             else:
