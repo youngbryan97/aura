@@ -278,8 +278,16 @@ async def test_critical_pressure_uses_idle_ownership_and_rechecks_after_release(
 async def test_critical_pressure_reclaims_cache_without_killing_an_unowned_worker(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
+    from core.container import ServiceContainer
     from core.resilience import memory_governor
 
+    root = SimpleNamespace(force_compiler_wake=Mock())
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: root
+                        if name == "platform_root" else default)
+    following = Mock(return_value=SimpleNamespace(
+        observation_available=True, critical=True, level="critical", process_rss_gb=52.2,
+    ))
+    monkeypatch.setattr(memory_governor, "get_memory_pressure_snapshot", following)
     router = SimpleNamespace(unload_models=AsyncMock())
     nucleus = SimpleNamespace(unload_models=AsyncMock())
     governor = MemoryGovernor(SimpleNamespace(llm_router=router, cognitive_engine=SimpleNamespace(nucleus=nucleus)))
@@ -300,10 +308,17 @@ async def test_critical_pressure_reclaims_cache_without_killing_an_unowned_worke
     reclaim.assert_called_once()
     governor._prune_memory.assert_awaited_once()
     gate._shed_background_workers_for_memory_pressure.assert_awaited_once_with(reason="protected_foreground_shed")
-    assert "'background_workers_shed': 1" in governor._cleanup_events[-1]["detail"]
+    outcome = governor._cleanup_events[-1]
+    assert "'background_workers_shed': 1" in outcome["detail"]
+    assert outcome["status"] == "still_critical"
+    assert "52.20 GB" in outcome["detail"]
+    following.assert_called_once_with(force_refresh=True)
+    root.force_compiler_wake.assert_not_called()
 
     await governor._critical_cleanup(reason="shutdown")
     worker.kill.assert_called_once()
+    following.assert_called_once()
+    root.force_compiler_wake.assert_not_called()
 
 
 @pytest.mark.asyncio

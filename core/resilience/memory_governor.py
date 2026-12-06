@@ -17,7 +17,7 @@ from core.runtime.lockdep import checked_async_lock
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.service_access import resolve_inference_gate
 from core.utils.exceptions import capture_and_log
-from core.utils.memory_monitor import process_memory_bytes
+from core.utils.memory_monitor import get_memory_pressure_snapshot, process_memory_bytes
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.Resilience.MemoryGovernor")
@@ -980,23 +980,25 @@ class MemoryGovernor:
             )
             capture_and_log(e, {'module': __name__})
 
-        # v50 Hardening: Reclaim Metal Compiler Context immediately after purge
-        try:
-            from core.container import ServiceContainer
-            root = ServiceContainer.get("platform_root", default=None)
-            if root and hasattr(root, "force_compiler_wake"):
-                logger.info("[MEMORY GOVERNOR] Reclaiming Metal context post-purge...")
-                root.force_compiler_wake()
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
-            self._record_degradation(
-                e,
-                severity="warning",
-                action="completed critical cleanup without platform-root compiler pulse",
-            )
-            logger.error("Failed to pulse platform root: %s", e)
+        # The allocator can be reclaimed without rebinding Metal. Let the
+        # device owner wake the compiler if a later operation needs it.
+        status = "ok"
+        observation = ""
+        if reason != "shutdown":
+            status = "pressure_unobserved"
+            try:
+                following = await asyncio.to_thread(get_memory_pressure_snapshot, force_refresh=True)
+                if following.observation_available:
+                    status = "still_critical" if following.critical else "below_critical"
+                    observation = f" after={following.process_rss_gb:.2f} GB ({following.level})"
+            except _RSS_SAMPLE_ERRORS as exc:
+                self._record_degradation(
+                    exc, action="recorded cleanup without a fresh pressure observation",
+                )
+
         self._remember_cleanup_event(
             "critical_cleanup",
-            "ok",
-            f"killed={killed} gc={collected} unload={unload_result} prune={prune_result}",
-            performed_cleanup=True,
+            status,
+            f"killed={killed} gc={collected}{observation} unload={unload_result} prune={prune_result}",
+            performed_cleanup=bool(killed or collected),
         )
