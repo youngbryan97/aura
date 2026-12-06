@@ -321,7 +321,7 @@ def test_a_draft_her_gates_refused_is_asked_again_on_her_source_as_it_now_is(her
     gates = {"governance-lint": {"passed": False, "tail": "NEW raw_file_mutation | somewhere else"}}
     monkeypatch.setattr(goals, "the_gates_her_yes_asks", lambda record: dict(gates))
     first = asyncio.run(mend(_fault(lambda: rows.first([1, 2])), proposals=80, seconds=900))
-    assert first["status"] == goals.OFFERED and goals.load(first["slug"]).status == goals.WORKING, first
+    assert first["status"] == goals.WORKING and goals.load(first["slug"]).status == goals.WORKING, first
     (her_source / "NOTES.md").write_text("the red mended elsewhere\n")
     _git("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A", cwd=her_source)
     _git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "moved", cwd=her_source)
@@ -364,3 +364,35 @@ def test_her_mend_starts_with_nobody_yet_spoken_to_her(monkeypatch):
     monkeypatch.setattr(module, "resolve_orchestrator", lambda: None)
     asyncio.run(asyncio.wait_for(Engine._monitoring_loop(engine), timeout=5))
     assert started == [True] and asked[0]["allow_no_user_anchor"] is True and asked[0]["needs_the_model"] is False
+
+
+def test_conflicted_mend_does_not_ask_gates_on_the_stale_draft(her_source, monkeypatch):
+    import planted_pkg.rows as rows
+
+    checked = []
+
+    def ask(record):
+        checked.append(record.base)
+        return {"lint": {"passed": False, "tail": "unrelated lint failure"}}
+
+    monkeypatch.setattr(goals, "the_gates_her_yes_asks", ask)
+    fault = _fault(lambda: rows.first([1, 2]))
+    first = asyncio.run(mend(fault, proposals=80, seconds=900))
+    old = goals.load(first["slug"])
+    assert old.status == goals.WORKING
+    assert checked == [old.base]
+
+    changed = her_source / "planted_pkg" / "rows.py"
+    changed.write_text(_ROWS.replace("if len(rows) > 0:", "if not rows:"))
+    _git("add", "--", str(changed), cwd=her_source)
+    _git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "restore row access", cwd=her_source)
+    current = goals.source_head()
+
+    again = asyncio.run(mend(fault, proposals=80, seconds=900))
+    stopped = goals.load(first["slug"])
+    assert again["status"] == stopped.status == goals.STALLED
+    assert checked == [old.base]
+    assert stopped.stalled_on == current
+    assert stopped.offer["commit"] == old.offer["commit"]
+    assert _git("rev-parse", "HEAD", cwd=stopped.workspace).strip() == old.offer["commit"]
+    assert any("workspace could not be brought up" in item["words"] for item in stopped.said)

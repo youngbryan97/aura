@@ -129,6 +129,14 @@ def proposals_without_a_model(failure: str, sources: Mapping[str, str], repo: Pa
     from core.self_modification.code_that_looks_wrong import applied, what_looks_wrong
     from core.self_modification.repairing_by_behaviour import _candidates
 
+    if error_type.rsplit(".", 1)[-1] == AttributeError.__name__ and ranked:
+        from core.self_modification.attribute_path_repair import attribute_path_changes
+
+        (path, line), _ = ranked[0]
+        if path in sources:
+            for changed in attribute_path_changes(sources[path], repo, line):
+                yield "declared_attribute_path", _whole(path, sources[path], changed)
+
     for path, source in sources.items():
         for name in dict.fromkeys(_UNDEFINED.findall(failure)):
             statement = import_for(name, repo)

@@ -414,6 +414,15 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         # LIVE 16 November 2026 her drill's retry ran in the workspace of the try before, on the old source.
         record.status = goals.WORKING
     workspace = await asyncio.to_thread(goals.ensure_workspace, record)
+    source_head = await asyncio.to_thread(goals.source_head)
+    if not source_head or record.base != source_head:
+        # A replay conflict leaves the draft intact on its previous source.
+        # Neither its reproduction nor its gates can describe today's code.
+        return await _stop(
+            record,
+            "the draft's workspace could not be reconciled with the running source",
+            {"workspace_base": record.base, "source_head": source_head, "draft": record.offer.get("commit")},
+        )
     await goals.save(record)
     again = await _her_draft_asked_again(record, workspace, fault)
     if again is not None:
@@ -576,7 +585,7 @@ async def _offer(record: Any, workspace: Path, files: list[str], best: Any, faul
                     "origin": best.origin, **kept, **({"kept_refusing": True} if kept_refusing else {})}
     await goals.save(record)
     taken = await _taken_and_loaded(record, fault, mended)
-    return {"slug": record.slug, "status": "merged" if taken.get("ok") else goals.OFFERED, "commit": head.strip(),
+    return {"slug": record.slug, "status": taken.get("record_status", goals.OFFERED), "commit": head.strip(),
             "origin": best.origin, "taken": taken, "loaded": taken.get("loaded") or {}}
 
 
@@ -589,6 +598,8 @@ async def _taken_and_loaded(record: Any, fault: Any, mended: tuple[str, str]) ->
         if taken.get("ok"):
             taken["loaded"] = _into_her_running_process(fault, *mended, record.slug)
             goals.note_on_offer(record.slug, loaded={**taken["loaded"], "at": time.time()})
+        current = goals.load(record.slug, require_readable=True)
+        taken["record_status"] = current.status if current is not None else record.status
         return taken
 
     try:
@@ -637,7 +648,7 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
                         "at": time.time()})
     await goals.save(record)
     taken = await _taken_and_loaded(record, fault, (before, after))
-    return {"slug": record.slug, "status": "merged" if taken.get("ok") else goals.OFFERED, "commit": head.strip(),
+    return {"slug": record.slug, "status": taken.get("record_status", goals.OFFERED), "commit": head.strip(),
             "origin": str(offer.get("origin") or ""), "taken": taken, "loaded": taken.get("loaded") or {},
             "why": "her draft asked of her gates again"}
 
@@ -933,11 +944,11 @@ async def _ask_again_of_a_draft_that_waits(*, only_a_changed_judge: bool = False
                            action="her waiting draft was not asked again: its workspace could not be brought up")
         return {"slug": record.slug, "status": record.status, "why": f"{type(exc).__name__}: {exc}"[:240]}
     if not replayed:
-        record.status = goals.WORKING
-        record.said.append({"words": "My draft could not be carried onto my source as it is now, so it is mine to make "
-                                     "again there.", "at": time.time()})
-        await goals.save(record)
-        return {"slug": record.slug, "status": record.status, "why": "her draft could not be carried onto her source"}
+        return await _stop(
+            record,
+            "the draft's workspace could not be reconciled with the running source",
+            {"workspace_base": record.base, "source_head": head, "draft": record.offer.get("commit")},
+        )
     record.offer = {**record.offer, "commit": replayed}
     await goals.save(record)
     done = await asyncio.to_thread(goals.take_it_herself, record.slug)
