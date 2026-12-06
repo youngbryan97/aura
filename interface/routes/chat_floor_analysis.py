@@ -99,7 +99,8 @@ async def work_out_floor_problem(
         record_degradation("floor_proof_outcome", exc, severity="warning",
                            action="kept the proof result and reported that its activity could not be recorded")
     if receipt["kind"] == "minimax" and status == "proved":
-        summary = f"The exact minimax value is {receipt['value']}."
+        position = " at the observed position" if receipt.get("observed_prefix") else ""
+        summary = f"The exact minimax value{position} is {receipt['value']}."
         if receipt["next_action"] is not None:
             name, value = receipt["next_action"]
             summary += f" The policy chooses {value} for {name} at the supplied position."

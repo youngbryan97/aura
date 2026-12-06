@@ -73,21 +73,29 @@ class FloorGameResult:
     unresolved: str | None
     decisions: tuple[FloorDecision, ...]
     payoff: OpenFloorProgram
+    observed_prefix: tuple[int, ...] = ()
 
     def next_action(self, observed_prefix: Sequence[int]) -> tuple[str, int] | None:
         """Apply the proved policy after a sequence of actual legal choices."""
-        if len(observed_prefix) > len(self.decisions):
-            raise ValueError("the observed history extends past the game")
-        observed = {}
-        for index, value in enumerate(observed_prefix):
-            decision = self.decisions[index]
-            if type(value) is not int or value not in decision.choices:
-                raise ValueError(f"the observation is outside the decision domain for {decision.name}")
-            observed[decision.name] = value
+        observed = _observed_choices(self.decisions, observed_prefix)
+        origin = len(self.observed_prefix)
+        if tuple(observed_prefix[:origin]) != self.observed_prefix:
+            raise ValueError("the history does not extend this proof's observed position")
         if self.unresolved is not None or len(observed_prefix) == len(self.decisions):
             return None
-        rule = self.policy[len(observed_prefix)]
+        rule = self.policy[len(observed_prefix) - origin]
         return rule.variable, rule.action(observed)
+
+
+def _observed_choices(decisions: Sequence[FloorDecision], prefix: Sequence[int]) -> dict[str, int]:
+    if len(prefix) > len(decisions):
+        raise ValueError("the observed history extends past the game")
+    bound = {}
+    for decision, value in zip(decisions, prefix):
+        if type(value) is not int or value not in decision.choices:
+            raise ValueError(f"the observation is outside the decision domain for {decision.name}")
+        bound[decision.name] = value
+    return bound
 
 
 @dataclass(slots=True)
@@ -154,6 +162,7 @@ def solve_factored_floor_game(
     decisions: Sequence[FloorDecision],
     payoff: OpenFloorProgram,
     *,
+    observed_prefix: Sequence[int] = (),
     fuel: int = ENOUGH_STEPS,
     max_table_entries: int = 100_000,
     integer_bits: int = 4096,
@@ -163,7 +172,8 @@ def solve_factored_floor_game(
     The terminal payoff is a mathematical integer sum. Compilation reads its
     additive structure and free inputs. Elimination proceeds in reverse decision
     order, so max and min never commute across a shared dependency. The returned
-    policies only read variables already chosen. Budgets apply to this evaluation
+    policies only read variables already chosen. Observed choices are fixed
+    before reducing the remaining game. Budgets apply to this evaluation
     and do not predict the cost of running the original expression in each state.
     """
     if any(type(value) is not int or value < 1 for value in (fuel, max_table_entries, integer_bits)):
@@ -173,7 +183,14 @@ def solve_factored_floor_game(
     position_by_name = {name: index for index, name in enumerate(names)}
     if len(names) != len(position_by_name) or set(payoff.scope) != position_by_name.keys():
         raise ValueError("the declared decisions must cover the payoff scope exactly")
+    observed_prefix = tuple(observed_prefix)
+    origin = len(observed_prefix)
+    observed = _observed_choices(decisions, observed_prefix)
+    decisions = tuple(FloorDecision(decision.name, decision.objective, (observed[decision.name],))
+                      if decision.name in observed else decision for decision in decisions)
     domains = tuple(integer_choices(decision.choices) for decision in decisions)
+    fixed = {name: next(iter(domain)) for name, domain in zip(names, domains, strict=True)
+             if _choices_size(domain) == 1}
     sizes = tuple(_choices_size(domain) for domain in domains)
     leaves = math.prod(sizes)
     meter = _Meter(fuel, integer_bits=integer_bits)
@@ -205,7 +222,7 @@ def solve_factored_floor_game(
     phase = "compiling the payoff"
     try:
         large_axes = frozenset(name for name, size in zip(names, sizes, strict=True) if size > max_table_entries)
-        terms = _payoff_factors(payoff, large_axes, meter)
+        terms = [(term, needed - fixed.keys()) for term, needed in _payoff_factors(payoff, large_axes, meter)]
         uses = Counter(name for _, needed in terms for name in needed)
         for term, needed in terms:
             meter.step(len(needed))
@@ -214,7 +231,8 @@ def solve_factored_floor_game(
             if table_entries + count > max_table_entries:
                 partition = classify_floor_program(
                     OpenFloorProgram(term, payoff.scope),
-                    {name: domains[position_by_name[name]] if name in needed else (0,) for name in payoff.scope},
+                    {name: domains[position_by_name[name]] if name in needed else (fixed.get(name, 0),)
+                     for name in payoff.scope},
                     fuel=max(1, meter.limit - meter.used), max_cells=1, integer_bits=integer_bits,
                 )
                 meter.step(partition.steps)
@@ -222,7 +240,7 @@ def solve_factored_floor_game(
                     total = meter.check_value(total + partition.counts[0][0])
                     abstract_factors += 1
                     continue
-                if len(decisions) <= max_table_entries:
+                if len(decisions) - origin <= max_table_entries:
                     domain_by_name = dict(zip(names, domains, strict=True))
                     objectives = {choice.name: choice.objective == "max" for choice in decisions}
                     extreme = affine_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
@@ -242,10 +260,10 @@ def solve_factored_floor_game(
                         value, assignment = extreme
                         buckets.clear()
                         policy = tuple(FloorDecisionRule(name, (), MappingProxyType({(): assignment[name]}))
-                                       for name in names)
+                                       for name in names[origin:])
                         return FloorGameResult(value, policy, leaves, payoff_evaluations + witnessed, abstract_factors + 1,
                                                reduction_rows, meter.used, max(peak_table_entries, len(policy)),
-                                               largest_separator, None, decisions, payoff)
+                                               largest_separator, None, decisions, payoff, observed_prefix)
                 # An axis that no other factor reads can be eliminated in
                 # its own objective, regardless of where its turn falls.
                 if len(decisions) > 1 and len(positions) == 1:
@@ -256,7 +274,7 @@ def solve_factored_floor_game(
                         settled = piecewise_integer_extremum(
                             OpenFloorProgram(term, payoff.scope), choices,
                             name=decision.name,
-                            fixed=dict.fromkeys((name for name in payoff.scope if name != decision.name), 0),
+                            fixed={name: fixed.get(name, 0) for name in payoff.scope if name != decision.name},
                             maximize=decision.objective == "max", meter=meter,
                         )
                         if settled is not None:
@@ -272,7 +290,7 @@ def solve_factored_floor_game(
             input_names = tuple(names[index] for index in positions)
             for row in rows(positions):
                 meter.step()
-                assignment = dict(zip(input_names, row, strict=True))
+                assignment = fixed | dict(zip(input_names, row, strict=True))
                 outcome = run(term, tuple(assignment.get(name, 0) for name in reversed(payoff.scope)), meter=meter)
                 payoff_evaluations += 1
                 if type(outcome) is not int:
@@ -281,7 +299,8 @@ def solve_factored_floor_game(
             store(_Factor(positions, table))
             del table
 
-        for index, decision in reversed(tuple(enumerate(decisions))):
+        for index in range(len(decisions) - 1, origin - 1, -1):
+            decision = decisions[index]
             phase = f"eliminating {decision.name}"
             meter.step()
             bucket = buckets[index]
@@ -326,6 +345,6 @@ def solve_factored_floor_game(
 
     except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return FloorGameResult(None, (), leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
-                               peak_table_entries, largest_separator, f"{phase}: {exc}", decisions, payoff)
+                               peak_table_entries, largest_separator, f"{phase}: {exc}", decisions, payoff, observed_prefix)
     return FloorGameResult(total, tuple(reversed(rules)), leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
-                           peak_table_entries, largest_separator, None, decisions, payoff)
+                           peak_table_entries, largest_separator, None, decisions, payoff, observed_prefix)

@@ -162,17 +162,17 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
             raise ValueError(f"{move.variable} needs a choice domain or a decision predicate")
         moves.append(FloorDecision(move.variable, move.objective, choices))
     payoff = compiler.program(problem.payoff, tuple(move.name for move in moves))
-    if len(problem.observed_prefix) > len(moves) or any(
-        value not in move.choices for value, move in zip(problem.observed_prefix, moves)
-    ):
-        raise ValueError("an observed choice is outside the game")
     if work >= request.fuel:
         return {"status": "unresolved", "reason": "choice discovery consumed the computation budget", "work": work}
-    solved = solve_factored_floor_game(moves, payoff, fuel=request.fuel - work, max_table_entries=request.space)
+    solved = solve_factored_floor_game(
+        moves, payoff, observed_prefix=problem.observed_prefix,
+        fuel=request.fuel - work, max_table_entries=request.space,
+    )
     return {
         "status": "proved" if solved.unresolved is None else "unresolved",
         "reason": solved.unresolved,
         "value": solved.value,
+        "observed_prefix": problem.observed_prefix,
         "next_action": solved.next_action(problem.observed_prefix),
         "work": work + solved.work,
         "discovered_choices": inferred,

@@ -204,3 +204,35 @@ def test_algebraic_cancellation_discovers_independent_decisions_inside_a_coupled
     small = solve_factored_floor_game((FloorDecision("x", "min", small_xs), FloorDecision("y", "max", small_ys)),
                                      payoff, max_table_entries=2, fuel=2000)
     assert small.unresolved is None and small.value == expected
+
+
+
+def test_a_lower_value_at_an_observed_position_replaces_the_root_value():
+    names = ("offer", "reply")
+    decisions = (FloorDecision("offer", "max", range(8)), FloorDecision("reply", "min", range(4)))
+    payoff = OpenFloorProgram.from_expression(MINUS(TIMES(N(5), V("offer")), V("reply")), names)
+    root = solve_factored_floor_game(decisions, payoff)
+    current = solve_factored_floor_game(decisions, payoff, observed_prefix=(2,))
+    assert root.value == 32 and current.value == 7
+    assert current.possible_sequences == 4
+    assert len(current.policy) == 1 and current.next_action((2,)) == ("reply", 3)
+    assert current.next_action((2, 0)) is None
+    with pytest.raises(ValueError, match="observed position"):
+        current.next_action(())
+    with pytest.raises(ValueError, match="outside the decision domain"):
+        current.next_action((7,))
+
+    terminal = solve_factored_floor_game(decisions, payoff, observed_prefix=(2, 0), max_table_entries=1)
+    assert terminal.value == 10 and terminal.possible_sequences == 1 and not terminal.policy
+
+
+def test_observing_an_earlier_move_settles_a_large_coupling():
+    names = ("x", "y")
+    domain = range(-10**25, 10**25)
+    decisions = (FloorDecision("x", "max", domain), FloorDecision("y", "min", domain))
+    payoff = OpenFloorProgram.from_expression(TIMES(V("x"), V("y")), names)
+    assert solve_factored_floor_game(decisions, payoff, max_table_entries=2, fuel=400).unresolved
+    current = solve_factored_floor_game(decisions, payoff, observed_prefix=(-2,), max_table_entries=2, fuel=400)
+    assert current.unresolved is None
+    assert current.value == -2 * (domain.stop - 1)
+    assert current.next_action((-2,)) == ("y", domain.stop - 1)

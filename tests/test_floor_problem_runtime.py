@@ -374,3 +374,28 @@ def test_minimax_derives_a_huge_disconnected_action_space_from_its_predicate():
     transferred = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert transferred["status"] == "proved" and transferred["value"] == 0
     assert transferred["possible_sequences"] == answer["possible_sequences"]
+
+
+
+def test_the_runtime_receipt_binds_value_and_witness_to_the_same_observed_history():
+    from core.cognition.floor_problem import floor_receipt_matches
+
+    def at(value):
+        return FloorProblemRequest.model_validate({
+            "schema": "aura.floor_problem.v1",
+            "problem": {
+                "kind": "minimax",
+                "decisions": [
+                    {"variable": "x", "objective": "max", "choices": [1, 9]},
+                    {"variable": "y", "objective": "min", "choices": [0, 2]},
+                ],
+                "observed_prefix": [value],
+                "payoff": written_down(build(MINUS(V("x"), V("y")), ("x", "y"))),
+            },
+        })
+
+    current = at(1)
+    receipt = solve_floor_problem(current)
+    assert receipt["status"] == "proved"
+    assert receipt["observed_prefix"] == [1] and receipt["value"] == -1 and receipt["next_action"] == ("y", 2)
+    assert floor_receipt_matches(receipt, current) and not floor_receipt_matches(receipt, at(9))
