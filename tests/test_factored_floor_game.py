@@ -131,6 +131,51 @@ def test_nonmonotone_payoff_refines_around_its_integer_extremum():
     assert result.unresolved is None
     assert result.value == (center - expected) ** 2
     assert result.next_action(()) == ("x", expected)
-    assert result.payoff_evaluations < 150
-    limited = solve_factored_floor_game((decision,), payoff, max_table_entries=2, fuel=100)
+    assert result.payoff_evaluations <= 4
+    assert result.work < 300
+    limited = solve_factored_floor_game((decision,), payoff, max_table_entries=2, fuel=15)
     assert limited.unresolved and not limited.policy and limited.value is None
+
+@pytest.mark.parametrize("maximize", [False, True])
+@pytest.mark.parametrize("quadratic,linear", [(-3, -5), (-2, 1), (2, 1), (1, -4), (0, 0)])
+def test_polynomial_extrema_on_disconnected_progressions_match_enumeration(maximize, quadratic, linear):
+    from core.cognition.floor_monotonicity import piecewise_integer_extremum
+    from core.cognition.integer_possibilities import IntegerProgressions
+    from core.cognition.the_floor_she_stands_on import _Meter
+
+    choices = IntegerProgressions((range(-16, -2, 3), range(1, 28, 4)))
+    x = V("x")
+    payoff = OpenFloorProgram.from_expression(
+        PLUS(TIMES(TIMES(N(quadratic), x), x), PLUS(TIMES(N(linear), x), V("fixed"))),
+        ("fixed", "x"),
+    )
+    score = lambda point: quadratic * point**2 + linear * point + 3
+    ranked = max if maximize else min
+    winner = ranked(choices, key=score)
+    solved = piecewise_integer_extremum(
+        payoff, choices, name="x", fixed={"fixed": 3}, maximize=maximize, meter=_Meter(500, integer_bits=4096),
+    )
+    assert solved is not None
+    answer, assignment, evaluations = solved
+    assert (answer, assignment) == (score(winner), {"fixed": 3, "x": winner})
+    assert evaluations <= 8
+
+
+def test_an_independent_huge_quadratic_factor_preserves_a_coupled_game_policy():
+    names = ("target", "offer", "response")
+    target = V(names[0])
+    choices = range(-10**25, 10**27, 3)
+    centre = choices[10**21]
+    difference = MINUS(target, N(centre))
+    payoff = OpenFloorProgram.from_expression(
+        PLUS(TIMES(difference, difference), SAME(V("offer"), V("response"))), names,
+    )
+    decisions = (FloorDecision("target", "min", choices), FloorDecision("offer", "max", range(2)),
+                 FloorDecision("response", "min", range(2)))
+
+    solved = solve_factored_floor_game(decisions, payoff, fuel=1000, max_table_entries=16)
+    assert solved.unresolved is None and solved.value == 0
+    assert solved.next_action(()) == ("target", centre)
+    assert solved.next_action((choices[0], 0)) == ("response", 1)
+    assert solved.next_action((choices[-1], 1)) == ("response", 0)
+    assert solved.payoff_evaluations <= 8

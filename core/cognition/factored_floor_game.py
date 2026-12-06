@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -146,6 +147,7 @@ def solve_factored_floor_game(
     meter = _Meter(fuel, integer_bits=integer_bits)
     buckets: list[list[_Factor]] = [[] for _ in decisions]
     rules: list[FloorDecisionRule] = []
+    independent_choices: dict[int, int] = {}
     payoff_evaluations = abstract_factors = reduction_rows = 0
     table_entries = peak_table_entries = largest_separator = total = 0
 
@@ -170,9 +172,11 @@ def solve_factored_floor_game(
 
     phase = "compiling the payoff"
     try:
-        for term in _additive_terms(payoff.code, meter):
-            needed = _dependencies(term, payoff.scope, meter)
-            positions = tuple(index for index, name in enumerate(names) if name in needed)
+        terms = [(term, _dependencies(term, payoff.scope, meter)) for term in _additive_terms(payoff.code, meter)]
+        uses = Counter(name for _, needed in terms for name in needed)
+        for term, needed in terms:
+            meter.step(len(needed))
+            positions = tuple(sorted(position_by_name[name] for name in needed))
             count = math.prod(sizes[position] for position in positions)
             if table_entries + count > max_table_entries:
                 partition = classify_floor_program(
@@ -207,6 +211,26 @@ def solve_factored_floor_game(
                         return FloorGameResult(value, policy, leaves, payoff_evaluations + witnessed, abstract_factors + 1,
                                                reduction_rows, meter.used, max(peak_table_entries, len(policy)),
                                                largest_separator, None, decisions, payoff)
+                # An axis that no other factor reads can be eliminated in
+                # its own objective, regardless of where its turn falls.
+                if len(decisions) > 1 and len(positions) == 1:
+                    index, = positions
+                    decision = decisions[index]
+                    choices = domains[index]
+                    if uses[decision.name] == 1 and isinstance(choices, (range, IntegerProgressions)):
+                        settled = piecewise_integer_extremum(
+                            OpenFloorProgram(term, payoff.scope), choices,
+                            name=decision.name,
+                            fixed=dict.fromkeys((name for name in payoff.scope if name != decision.name), 0),
+                            maximize=decision.objective == "max", meter=meter,
+                        )
+                        if settled is not None:
+                            value, assignment, witnessed = settled
+                            total = meter.check_value(total + value)
+                            independent_choices[index] = assignment[decision.name]
+                            payoff_evaluations += witnessed
+                            abstract_factors += 1
+                            continue
                 raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
             reserve(count)
             table = {}
@@ -228,8 +252,10 @@ def solve_factored_floor_game(
             bucket = buckets[index]
             if not bucket:
                 reserve(1)
-                default = next(iter(_ordered(domains[index])))
-                rules.append(FloorDecisionRule(decision.name, (), MappingProxyType({(): default})))
+                selected = independent_choices.get(index)
+                if selected is None:
+                    selected = next(iter(_ordered(domains[index])))
+                rules.append(FloorDecisionRule(decision.name, (), MappingProxyType({(): selected})))
                 continue
             earlier = tuple(sorted({position for factor in bucket for position in factor.positions if position != index}))
             largest_separator = max(largest_separator, len(earlier))
