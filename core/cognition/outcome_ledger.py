@@ -35,12 +35,12 @@ import asyncio
 import json
 import logging
 import math
-import queue
 import sqlite3
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field, replace
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -49,7 +49,6 @@ from core.runtime.errors import record_degradation
 from core.runtime.executors import submit_blocking_io
 from core.runtime.lockdep import LockRank, checked_condition
 from core.runtime.sqlite_support import connecting
-from core.runtime.wall_clock import monotonic_time
 from core.verify.invariants import invariant
 
 logger = logging.getLogger("Cognition.OutcomeLedger")
@@ -212,8 +211,7 @@ class OutcomeLedger:
         # INSERT does not have to happen on the caller's thread — and on
         # 2026-09-15 it happened on the loop thread for 5.5s (stall dump:
         # initiative arbiter -> preference learner -> open -> _persist).
-        self._write_queue: "queue.SimpleQueue[tuple[Any, ...]]" = queue.SimpleQueue()
-        self._writes_in_flight = 0
+        self._outstanding_rows: dict[str, tuple[Any, ...]] = {}
         self._writes_cv = checked_condition("outcome_ledger.writes", rank=LockRank.LEAF)
         self._writer: threading.Thread | None = None
         self._init_schema()
@@ -306,31 +304,20 @@ class OutcomeLedger:
         )
 
     def _persist(self, r: OutcomeReceipt) -> None:
-        """Write the receipt's row — inline off the loop, queued on it.
-
-        On the loop thread the row is snapshotted and handed to the writer
-        thread. Off the loop the write is inline as it always was, after any
-        queued rows, so rows land in the order they were made. Every reader
-        of the table calls ``_flush_writes`` first, so nothing reads past a
-        write it made.
-        """
-        row = self._row_of(r)
-        if _on_a_running_loop():
+        """Give the writer the receipt's latest pending snapshot."""
+        with self._lock:
+            row = self._row_of(r)
             with self._writes_cv:
-                self._writes_in_flight += 1
-            self._write_queue.put(row)
-            self._ensure_writer()
-            return
-        self._flush_writes()
-        self._write_rows([row])
+                self._outstanding_rows[r.receipt_id] = row
+                self._writes_cv.notify_all()
+        self._ensure_writer()
+        if not _on_a_running_loop():
+            self._flush_writes(receipt_id=r.receipt_id)
 
     def _write_rows(self, rows: list[tuple[Any, ...]]) -> None:
-        try:
-            with connecting(self._connect()) as conn:
-                conn.executemany(self._INSERT_SQL, rows)
-                conn.commit()
-        except (sqlite3.Error, OSError) as e:
-            record_degradation("outcome_ledger", e)
+        with connecting(self._connect()) as conn:
+            conn.executemany(self._INSERT_SQL, rows)
+            conn.commit()
 
     def _ensure_writer(self) -> None:
         with self._writes_cv:
@@ -346,42 +333,44 @@ class OutcomeLedger:
             _flush_at_shutdown(self._flush_writes, name="outcome_ledger")
 
     def _drain_writes(self) -> None:
+        previously_failed = False
         while True:
+            with self._writes_cv:
+                if not self._writes_cv.wait_for(lambda: self._outstanding_rows, timeout=30.0):
+                    self._writer = None
+                    return
+                batch = list(islice(self._outstanding_rows.items(), 256))
             try:
-                first = self._write_queue.get(timeout=30.0)
-            except queue.Empty:
-                with self._writes_cv:
-                    if self._writes_in_flight == 0:
-                        self._writer = None
-                        return
+                self._write_rows([row for _, row in batch])
+            except (sqlite3.Error, OSError) as exc:
+                if not previously_failed:
+                    record_degradation(
+                        "outcome_ledger", exc, action="retained pending receipt writes for another attempt",
+                    )
+                previously_failed = True
+                time.sleep(0.25)
                 continue
-            rows = [first]
-            while True:
-                try:
-                    rows.append(self._write_queue.get_nowait())
-                except queue.Empty:
-                    break
-            try:
-                self._write_rows(rows)
-            finally:
-                with self._writes_cv:
-                    self._writes_in_flight -= len(rows)
-                    self._writes_cv.notify_all()
+            previously_failed = False
+            with self._writes_cv:
+                for key, row in batch:
+                    if self._outstanding_rows.get(key) is row:
+                        del self._outstanding_rows[key]
+                self._writes_cv.notify_all()
 
-    def _flush_writes(self, timeout_s: float = 10.0) -> bool:
-        """Wait for every queued row to reach the table. False on timeout."""
+    def _flush_writes(self, timeout_s: float = 10.0, *, receipt_id: str | None = None) -> bool:
+        """Wait for durable publication within the caller's wait budget."""
+        def drained() -> bool:
+            rows = self._outstanding_rows
+            return not rows if receipt_id is None else receipt_id not in rows
+
         with self._writes_cv:
-            if self._writes_in_flight == 0:
+            if drained():
                 return True
+            if threading.current_thread() is self._writer:
+                return False
         self._ensure_writer()
-        deadline = monotonic_time() + timeout_s
         with self._writes_cv:
-            while self._writes_in_flight > 0:
-                remaining = deadline - monotonic_time()
-                if remaining <= 0:
-                    return False
-                self._writes_cv.wait(remaining)
-        return True
+            return self._writes_cv.wait_for(drained, timeout=timeout_s)
 
     def _load_pending(self) -> None:
         try:
@@ -578,8 +567,8 @@ class OutcomeLedger:
             self._open_index[
                 (category, action, self._collapse_context_key(receipt.context))
             ] = (receipt.receipt_id, now)
-            self._persist(receipt)
             self._pending_db_count += 1
+        self._persist(receipt)
         return receipt.receipt_id
 
     def _collapse_open(
@@ -607,9 +596,10 @@ class OutcomeLedger:
                 return None
             receipt.repeat_count += 1
             self._collapsed_opens += 1
-            if receipt.repeat_count % 100 == 0:
-                self._persist(receipt)
-            return receipt_id
+            needs_checkpoint = receipt.repeat_count % 100 == 0
+        if needs_checkpoint:
+            self._persist(receipt)
+        return receipt_id
 
     @staticmethod
     def _collapse_context_key(context: Dict[str, Any]) -> str:
@@ -901,9 +891,12 @@ class OutcomeLedger:
         return out
 
     def stats(self) -> Dict[str, Any]:
+        with self._writes_cv:
+            pending_writes = len(self._outstanding_rows)
         with self._lock:
             return {
                 "pending": len(self._pending),
+                "pending_write_count": pending_writes,
                 "pending_db_count": self._pending_db_count,
                 "startup_expired_count": self._startup_expired_count,
                 "pending_load_truncated": self._pending_load_truncated,

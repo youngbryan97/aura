@@ -50,6 +50,26 @@ async def test_the_flush_writes_what_was_queued(tmp_path, coordinator):
     assert count >= 1
 
 
+@pytest.mark.asyncio
+async def test_outcome_receipt_waits_for_sqlite_writer_contention(tmp_path, coordinator, monkeypatch):
+    import sqlite3
+
+    from core.cognition.outcome_ledger import OutcomeLedger
+
+    path = str(tmp_path / "outcomes.db")
+    ledger = OutcomeLedger(db_path=path)
+    monkeypatch.setattr(ledger, "_connect", lambda: sqlite3.connect(path, timeout=0.01))
+    with connecting(sqlite3.connect(path)) as blocker:
+        blocker.execute("BEGIN IMMEDIATE")
+        receipt = ledger.open("measured soon", 0.5)
+        assert not await asyncio.to_thread(ledger._flush_writes, 0.1)
+        assert blocker.execute("SELECT receipt_id FROM outcome_receipts").fetchall() == []
+        blocker.rollback()
+    assert await asyncio.to_thread(ledger._flush_writes, 3)
+    with connecting(sqlite3.connect(path)) as reader:
+        assert reader.execute("SELECT receipt_id FROM outcome_receipts").fetchall() == [(receipt,)]
+
+
 def test_both_ledgers_name_the_memory_commit_phase(monkeypatch):
     """Each ledger hands its flush to the shutdown coordinator for the phase that runs before state is vaulted."""
     from types import SimpleNamespace
