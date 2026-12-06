@@ -482,10 +482,13 @@ def test_a_failed_witness_search_cannot_refute_unvisited_actions():
     assert result["status"] == "unresolved", result
     assert result["action_search"] == "symbolic_witnesses"
     assert result["obligations"]["legal_witness"] == "refuted"
+    rejected = result["last_candidate_evidence"]["legal_witness"]
+    assert rejected["counterexample"] == {"stock": 0}
+    assert rejected["populations"]["fails"]["count"] == "1"
     assert result["policy"] is None
 
 
-def test_wide_witness_uses_safety_and_disturbance_extrema():
+async def test_wide_witness_uses_safety_and_disturbance_extrema():
     raw = _regime()
     stock, action, loss = V("stock"), V("add"), V("consume")
     worst_loss = 10**17
@@ -500,11 +503,14 @@ def test_wide_witness_uses_safety_and_disturbance_extrema():
         legal=written_down(build(N(1))),
         successor=[written_down(build(MINUS(MINUS(action, stock), loss), ("stock", "add", "consume")))],
     )
-    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
-
+    reply, status = await read_explicit_floor_problem(json.dumps(raw))
+    assert status == "floor_proved"
+    result = json.loads(reply.split("```json\n", maxsplit=1)[1].rsplit("\n```", maxsplit=1)[0])
     assert result["status"] == "proved", result
     assert result["action_search"] == "symbolic_witnesses"
     assert result["obligations"]["preservation"] == "proved"
+    evidence = result["last_candidate_evidence"]["preservation"]
+    assert evidence["populations"]["holds"]["count"] == str(10**22 * (worst_loss + 1))
     assert result["work"] < 10_000
     policy = read_back(result["policy"])
     assert run(policy, (lower,)) == lower + upper

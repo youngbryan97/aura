@@ -16,7 +16,7 @@ from core.cognition.floor_domain_discovery import (
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_regime import (
-    FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
+    FloorRegimeReading, FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
 )
 from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions, choices_size, integer_choices
 from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
@@ -142,6 +142,10 @@ def _domain(choices: IntegerChoices) -> dict[str, Any]:
     return {"values": sorted(choices)}
 
 
+def _population(count: int) -> str | None:
+    return str(count) if count.bit_length() < 12_000 else None
+
+
 def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _Compiler) -> dict[str, Any]:
     moves = []
     inferred = {}
@@ -178,9 +182,11 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         "next_action": solved.next_action(problem.observed_prefix),
         "work": work + solved.work,
         "discovered_choices": inferred,
-        "possible_sequences": str(solved.possible_sequences) if solved.possible_sequences.bit_length() < 12_000 else None,
+        "possible_sequences": _population(solved.possible_sequences),
         "possible_sequences_bits": solved.possible_sequences.bit_length(),
         "payoff_evaluations": solved.payoff_evaluations,
+        "abstract_factors": solved.abstract_factors,
+        "reduction_rows": solved.reduction_rows,
         "largest_separator": solved.largest_separator,
         "peak_table_entries": solved.peak_table_entries,
     }
@@ -210,6 +216,30 @@ def _rebind_policy_term(term: Code, parameters: dict[int, int]) -> Code:
     if not term.parts or term.head == "as it is written":
         return term
     return Code(term.head, tuple(_rebind_policy_term(part, parameters) for part in term.parts), term.value)
+
+
+def _obligation_evidence(reading: FloorRegimeReading) -> dict[str, Any]:
+    details: dict[str, Any] = {}
+    for check in reading.obligations:
+        if (partition := check.partition) is None:
+            details[check.name] = {"measured": False}
+            continue
+        counts: dict[str, int] = {}
+        example = None
+        for cell in partition.classes:
+            category = cell.status if cell.outcome is None else "holds" if cell.outcome else "fails"
+            counts[category] = counts.get(category, 0) + cell.size
+            if example is None and cell.outcome == 0 and not check.existential and cell.retained_size is None:
+                example = {name: next(iter(values)) for name, values in cell.domain}
+        evidence: dict[str, Any] = {
+            "measured": True,
+            "populations": {kind: {"count": _population(count), "bits": count.bit_length()}
+                            for kind, count in counts.items()},
+        }
+        if example is not None:
+            evidence["counterexample"] = example
+        details[check.name] = evidence
+    return details
 
 
 def _regime(
@@ -360,6 +390,7 @@ def _regime(
         "proof_source": source,
         "retention": retained,
         "obligations": {check.name: check.status for check in last.obligations} if last else {},
+        "last_candidate_evidence": _obligation_evidence(last) if last else {},
         "invariant": invariant,
         "policy": policy,
         "excludes_a_state": proof.excludes_a_state if proof else None,
