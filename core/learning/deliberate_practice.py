@@ -46,7 +46,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -56,6 +55,7 @@ from typing import Any, cast
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.flags import FlagKind, declare
+from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.DeliberatePractice")
 
@@ -160,10 +160,10 @@ class PracticeDirector:
         self._ledger_path = self._dir / _LEDGER_NAME
         self._seen_path = self._dir / _SEEN_NAME
         self._now = now
-        self._lock = threading.Lock()
-        self._load_lane = threading.Lock()
-        self._harvest_lane = threading.Lock()
-        self._write_lane = threading.Lock()
+        self._lock = checked_lock("learning.deliberate_practice.state")
+        self._load_lane = checked_lock("learning.deliberate_practice.load")
+        self._harvest_lane = checked_lock("learning.deliberate_practice.harvest")
+        self._write_lane = checked_lock("learning.deliberate_practice.write")
         self._observations: list[_Observation] = []
         self._pending: list[_Observation] = []
         self._seen_receipts: dict[str, float] = {}
@@ -655,7 +655,7 @@ class PracticeDirector:
 # ── singleton ────────────────────────────────────────────────────────────
 
 _director: PracticeDirector | None = None
-_director_lock = threading.Lock()
+_director_lock = checked_lock("learning.deliberate_practice.director")
 
 
 def get_practice_director() -> PracticeDirector:

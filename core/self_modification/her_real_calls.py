@@ -36,7 +36,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -174,7 +173,7 @@ class HerRealCalls:
         self.kept = kept
         self._draw = draw
         self._lock = checked_lock("her_real_calls")
-        self._write_lock = threading.Lock()
+        self._write_lock = checked_lock("her_real_calls.write")
         self._tool: int | None = None
         self._watched: dict[int, str] = {}
         self._codes: dict[str, CodeType] = {}

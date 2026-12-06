@@ -20,6 +20,7 @@ from typing import Any
 from core.runtime import resource_psutil as psutil
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
+from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.MetabolicMonitor")
 
@@ -98,8 +99,8 @@ class MetabolicMonitor:
         self.max_latency_history = 10
 
         self._last_snapshot: MetabolismSnapshot | None = None
-        self._lock = threading.RLock()
-        self._pressure_lock = threading.Lock()
+        self._lock = checked_lock("ops.metabolic_monitor.state", reentrant=True)
+        self._pressure_lock = checked_lock("ops.metabolic_monitor.pressure")
         self._running = False
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -584,7 +585,7 @@ class PersistentComputeCostTracker:
         self.total_ergs = 0.0
         self.session_start = time.time()
         self.cost_history: list[dict[str, Any]] = []
-        self._lock = threading.RLock()
+        self._lock = checked_lock("ops.metabolic_monitor.tracker", reentrant=True)
         self._ops_since_save = 0
         self._last_saved_total = 0.0
         self._load_state()

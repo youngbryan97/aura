@@ -227,6 +227,9 @@ def _receiver_name(value: ast.expr) -> str:
 def _counting_constructions(
     value: ast.expr, rel_path: str, scope: list[str]
 ) -> list[RawLock]:
+    # `globals().get(name) or threading.Semaphore(n)` keeps one semaphore across a module reload; it is still made here.
+    if isinstance(value, ast.BoolOp):
+        return [raw for one in value.values for raw in _counting_constructions(one, rel_path, scope)]
     if not isinstance(value, ast.Call):
         return []
     func = value.func

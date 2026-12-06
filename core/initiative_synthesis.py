@@ -32,7 +32,6 @@ Not:
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import inspect
 import json
@@ -52,6 +51,7 @@ from core.conversation.word_markers import names_any
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.InitiativeSynthesis")
@@ -190,7 +190,7 @@ class InitiativeSynthesizer:
         self._recent_fingerprints: OrderedDict[str, float] = OrderedDict()
         self._synthesis_history: deque[SynthesisResult] = deque(maxlen=self._MAX_HISTORY)
         self._started = False
-        self._synthesis_lock = asyncio.Lock()
+        self._synthesis_lock = checked_async_lock("initiative_synthesis.cycle")
         self._last_adjudication = ComponentHealth(None, "no impulse batch has been adjudicated")
 
         # ── Unresolved Tension Tracking ──────────────────────────────

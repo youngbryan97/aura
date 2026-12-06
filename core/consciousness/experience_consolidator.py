@@ -22,6 +22,7 @@ import numpy as np
 from core.governance_context import local_internal_governed_scope
 from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.service_access import resolve_inference_gate
 from core.runtime.state_ownership import state_root
 from core.utils.concurrency import cancel_and_join
@@ -122,7 +123,7 @@ class ExperienceConsolidator:
     """
 
     def __init__(self, cognitive_engine=None):
-        self._cycle_lock = asyncio.Lock()
+        self._cycle_lock = checked_async_lock("consciousness.experience_consolidator.cycle")
         self._cycle_health = ComponentHealth(None, "no consolidation cycle has completed")
         self._narrative: IdentityNarrative | None = None
         self._last_run: float = 0.0

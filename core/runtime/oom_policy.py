@@ -41,12 +41,12 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.runtime.lockdep import checked_lock
 from core.runtime.taint import TaintFlag, taint
 
 logger = logging.getLogger("Aura.OOM")
@@ -106,8 +106,8 @@ class OomPolicy:
     """The registry, the scoring, and the shed ladder."""
 
     def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self._pass_lock = threading.Lock()
+        self._lock = checked_lock("runtime.oom_policy.state", reentrant=True)
+        self._pass_lock = checked_lock("runtime.oom_policy.pass")
         self._organs: dict[str, OrganPolicy] = {}
         self._events: list[ShedEvent] = []
         self._restart_requested = False

@@ -34,7 +34,6 @@ import hashlib
 import json
 import logging
 import os
-import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -429,7 +428,7 @@ class ProjectLedger:
 
 
 _LEDGER: Optional[ProjectLedger] = None
-_LEDGER_INIT = threading.Lock()
+_LEDGER_INIT = checked_lock("agency.projects.ledger_init")
 
 
 def get_ledger() -> ProjectLedger:

@@ -12,6 +12,7 @@ from typing import Any
 from core.exceptions import ContainerError
 from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.resource_observation import get_resource_observer
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -127,7 +128,7 @@ class ComputeOrchestrator:
         self._state: ResourceState | None = None
         self._last_update: float = 0.0
         self._updated_at_monotonic = 0.0
-        self._sample_lock = asyncio.Lock()
+        self._sample_lock = checked_async_lock("agency.compute_orchestrator.sample")
         self._task: asyncio.Task[Any] | None = None
         self._started = False
         self._health = ComponentHealth(None, "no compute sample has been taken yet")

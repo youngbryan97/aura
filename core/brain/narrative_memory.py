@@ -7,6 +7,7 @@ from typing import Any
 
 from core.memory.episodic_memory import get_episodic_memory
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.service_registry import get_runtime_service
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -70,7 +71,7 @@ class NarrativeEngine:
         self.orchestrator = orchestrator
         self.running = False
         self._task = None
-        self._journal_lock = asyncio.Lock()
+        self._journal_lock = checked_async_lock("brain.narrative_memory.journal")
         self._journal_signature: tuple[tuple[str, ...], str] | None = None
         self._journal_context = ""
         self._last_consolidation = time.time()
@@ -103,7 +104,8 @@ class NarrativeEngine:
                 if time.time() - self._last_consolidation >= self.interval:
                     await self.consolidate_episodes()
                     
-            except (RuntimeError, AttributeError, TypeError, ValueError) as e:
+            # TimeoutError: the journal could not be taken within lockdep's budget, which lockdep has reported.
+            except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as e:
                 record_degradation('narrative_memory', e)
                 logger.error("Narrative loop error: %s", e)
                 await asyncio.sleep(60)

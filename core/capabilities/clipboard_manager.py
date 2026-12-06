@@ -4,7 +4,6 @@ Manages clipboard state for paste operations with undo/restore.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import subprocess
 from collections import deque
@@ -12,6 +11,7 @@ from typing import Any, Deque, Dict, Optional
 
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.service_registry import register_runtime_service
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 
@@ -24,7 +24,7 @@ class ClipboardManager:
     def __init__(self, max_history: int = 20) -> None:
         self._history: Deque[tuple[str, str]] = deque(maxlen=max_history)
         self._started = False
-        self._mutation_lane = asyncio.Lock()
+        self._mutation_lane = checked_async_lock("capabilities.clipboard_manager.mutation")
         self._health = ComponentHealth(None, "no clipboard operation has been observed")
 
     async def start(self) -> None:

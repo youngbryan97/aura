@@ -13,6 +13,7 @@ from typing import Any
 from core.resilience.runaway_budget import RunawayPolicy, RunawayVerdict, get_runaway_budget
 from core.runtime import resource_psutil as psutil
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.service_access import resolve_inference_gate
 from core.utils.exceptions import capture_and_log
@@ -87,7 +88,7 @@ class MemoryGovernor:
         self.orchestrator = orchestrator
         self.is_running = False
         self._task: asyncio.Task | None = None
-        self._policy_lane = asyncio.Lock()
+        self._policy_lane = checked_async_lock("resilience.memory_governor.policy")
         self._proc = psutil.Process(os.getpid())
 
         # Thresholds in MB. These intentionally sit below the out-of-band
@@ -598,7 +599,8 @@ class MemoryGovernor:
                 await asyncio.sleep(self.check_interval)
             except asyncio.CancelledError:
                 break
-            except (RuntimeError, AttributeError, TypeError, ValueError) as e:
+            # TimeoutError: the policy lane could not be taken within lockdep's budget, which lockdep has reported.
+            except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as e:
                 self._loop_failure_count += 1
                 self._record_degradation(
                     e,

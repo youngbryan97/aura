@@ -44,6 +44,7 @@ from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.executors import off_the_loop
+from core.runtime.lockdep import checked_async_lock
 from core.utils.concurrency import cancel_and_join
 
 logger = logging.getLogger("Aura.SelfPlayFlywheel")
@@ -92,7 +93,7 @@ class SelfPlayFlywheel:
         self._task: asyncio.Task | None = None
         self._active = False
         self._practice_requested = asyncio.Event()
-        self._burst_lane = asyncio.Lock()
+        self._burst_lane = checked_async_lock("learning.selfplay_flywheel.burst")
         self._checkpoint_task: asyncio.Task[bool] | None = None
         self.burst_tasks = _env_int("AURA_SELFPLAY_BURST_TASKS", 4)
         self.attempts_per_task = _env_int("AURA_SELFPLAY_ATTEMPTS", 3)
