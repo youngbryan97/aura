@@ -215,7 +215,7 @@ def _choice_bounds(choices: IntegerChoices, meter: _Meter) -> tuple[int, int]:
     return min(choices), max(choices)
 
 
-def _affine_boundaries(program: OpenFloorProgram, meter: _Meter) -> Iterator[tuple[str, _AffineForm]]:
+def _comparisons(program: OpenFloorProgram, meter: _Meter) -> Iterator[Code]:
     pending = [program.code]
     while pending:
         term = pending.pop()
@@ -224,9 +224,83 @@ def _affine_boundaries(program: OpenFloorProgram, meter: _Meter) -> Iterator[tup
             continue
         pending.extend(reversed(term.parts))
         if term.head in {"same as", "below"}:
-            difference = OpenFloorProgram(Code("minus", term.parts), program.scope)
-            if (form := unbounded_affine_form(difference, meter=meter)) is not None:
-                yield term.head, form
+            yield term
+
+
+def _affine_boundaries(program: OpenFloorProgram, meter: _Meter) -> Iterator[tuple[str, _AffineForm]]:
+    for term in _comparisons(program, meter):
+        difference = OpenFloorProgram(Code("minus", term.parts), program.scope)
+        if (form := unbounded_affine_form(difference, meter=meter)) is not None:
+            yield term.head, form
+
+
+def _write_affine(state: tuple[str, ...], offset: int, coefficients: dict[str, int], meter: _Meter) -> Code:
+    term = Code("a number", value=meter.check_value(offset))
+    for name in state:
+        if (weight := coefficients.get(name, 0)):
+            meter.step()
+            read = build(V(name), state)
+            if weight != 1:
+                read = Code("times", (read, Code("a number", value=meter.check_value(weight))))
+            term = Code("plus", (term, read))
+    return term
+
+
+def _modular_witnesses(
+    model: FloorTransitionModel, actions: IntegerChoices, meter: _Meter,
+) -> Iterator[Code]:
+    if isinstance(actions, range):
+        pieces = (actions,)
+    elif isinstance(actions, IntegerProgressions):
+        pieces = actions.pieces
+    else:
+        return
+
+    scope = model.legal.scope
+
+    def number(value: int) -> Code:
+        return Code("a number", value=meter.check_value(value))
+
+    for check in _comparisons(model.legal, meter):
+        if check.head != "same as":
+            continue
+        left, right = check.parts
+        if right.head == "left over":
+            left, right = right, left
+        if left.head != "left over":
+            continue
+        dividend, modulus = left.parts
+        reduced_modulus = unbounded_affine_form(OpenFloorProgram(modulus, scope), meter=meter)
+        if reduced_modulus is None or reduced_modulus[1] or reduced_modulus[0] == 0:
+            continue
+        magnitude = abs(reduced_modulus[0])
+        difference = OpenFloorProgram(Code("minus", (right, dividend)), scope)
+        affine = unbounded_affine_form(difference, meter=meter)
+        if affine is None:
+            continue
+        offset, coefficients = affine
+        if not (factor := -coefficients.get(model.action, 0)):
+            continue
+
+        for piece in pieces:
+            meter.step()
+            # For action = start + step * k, solve the remaining
+            # linear congruence for k modulo a reduced modulus.
+            stride_factor = meter.check_value(factor * piece.step)
+            divisor = math.gcd(stride_factor, magnitude)
+            period = magnitude // divisor
+            inverse = pow(stride_factor // divisor, -1, period)
+            constant = meter.check_value(offset - factor * piece.start)
+            needed = _write_affine(model.state, constant, coefficients, meter)
+            quotient = needed if divisor == 1 else Code("over", (needed, number(divisor)))
+            unwrapped = quotient if inverse == 1 else Code("times", (quotient, number(inverse)))
+            first = Code("left over", (unwrapped, number(period)))
+            limit = number(choices_size(piece) - 1)
+            periods = Code("over", (Code("minus", (limit, first)), number(period)))
+            last = Code("plus", (first, Code("times", (periods, number(period)))))
+            for index in (first, last):
+                meter.step()
+                yield Code("plus", (number(piece.start), Code("times", (number(piece.step), index))))
 
 
 def _successor_boundaries(
@@ -261,7 +335,7 @@ def discover_action_witnesses(
     model: FloorTransitionModel, actions: IntegerChoices, inputs: Mapping[str, IntegerChoices],
     *, fuel: int, max_candidates: int,
 ) -> tuple[tuple[OpenFloorProgram, ...], int]:
-    """Invert affine legality and successor boundaries into state-only witnesses."""
+    """Invert supported legality and successor constraints into state-only witnesses."""
     meter = _Meter(fuel, integer_bits=4096)
     proposals: dict[Code, None] = {}
 
@@ -281,13 +355,7 @@ def discover_action_witnesses(
                 high = meter.check_value(high + upper)
 
         for constant in dict.fromkeys((low, high)):
-            other = number(constant)
-            for name in model.state:
-                if (weight := coefficients.get(name, 0)):
-                    meter.step()
-                    read = build(V(name), model.state)
-                    part = read if weight == 1 else Code("times", (number(weight), read))
-                    other = Code("plus", (other, part))
+            other = _write_affine(model.state, constant, coefficients, meter)
             if comparison == "same as":
                 numerator, denominator = Code("minus", (number(0), other)), factor
             elif factor > 0:
@@ -313,6 +381,11 @@ def discover_action_witnesses(
 
     try:
         add_boundaries(_affine_boundaries(model.legal, meter))
+        if len(proposals) < max_candidates:
+            for witness in _modular_witnesses(model, actions, meter):
+                proposals.setdefault(witness, None)
+                if len(proposals) >= max_candidates:
+                    break
         if len(proposals) < max_candidates:
             add_boundaries(_successor_boundaries(model, inputs, meter))
         if len(proposals) < max_candidates:

@@ -474,7 +474,7 @@ def test_a_failed_witness_search_cannot_refute_unvisited_actions():
         action_space={"start": 0, "stop": 13 * 10**30},
         state_space={"stock": {"start": 0, "stop": 10**22}},
         exit=written_down(build(N(0))),
-        legal=written_down(build(SAME(LEFTOVER(V("add"), N(13)), N(5)), ("stock", "add"))),
+        legal=written_down(build(SAME(LEFTOVER(TIMES(V("add"), V("add")), N(13)), N(12)), ("stock", "add"))),
         successor=[written_down(build(V("stock"), ("stock", "add", "consume")))],
     )
     result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
@@ -519,7 +519,7 @@ def test_wide_witness_can_narrow_an_invariant_without_declaring_other_states_imp
         state_space={"stock": {"start": 0, "stop": 10**22}},
         exit=written_down(build(N(0))),
         legal=written_down(build(
-            IF(SAME(stock, N(0)), SAME(action, N(123)), SAME(LEFTOVER(action, N(13)), N(5))),
+            IF(SAME(stock, N(0)), SAME(action, N(123)), SAME(LEFTOVER(TIMES(action, action), N(13)), N(12))),
             ("stock", "add"),
         )),
         successor=[written_down(build(stock, ("stock", "add", "consume")))],
@@ -529,3 +529,27 @@ def test_wide_witness_can_narrow_an_invariant_without_declaring_other_states_imp
     assert result["refinements"] == 1 and result["excludes_a_state"] is True
     assert run(read_back(result["policy"]), (0,)) == 123
     assert run(read_back(result["invariant"]), (1,)) == 0
+
+
+def test_wide_witness_solves_affine_congruence_on_declared_progressions():
+    raw = _regime()
+    action = V("add")
+    start = 10**30 + 1
+    raw["problem"].update(
+        action_space={"progressions": [
+            {"start": 0, "stop": 10**30, "step": 6},
+            {"start": start, "stop": 10**31, "step": 5},
+        ]},
+        state_space={"stock": {"start": 0, "stop": 10**22}},
+        exit=written_down(build(N(0))),
+        legal=written_down(build(SAME(LEFTOVER(TIMES(N(4), action), N(18)), N(8)), ("stock", "add"))),
+        successor=[written_down(build(V("stock"), ("stock", "add", "consume")))],
+    )
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+
+    assert result["status"] == "proved", result
+    assert result["obligations"]["legal_witness"] == "proved"
+    assert result["work"] < 5_000
+    selected = run(read_back(result["policy"]), (0,))
+    assert start <= selected < start + 9 * 5
+    assert (selected - start) % 5 == 0 and (4 * selected) % 18 == 8
