@@ -15,7 +15,12 @@ from urllib.parse import urlsplit, urlunsplit
 from core.cognition.asking_her_sources import MODEL, WEB, read_local_sources, told_about
 from core.cognition.what_could_still_be import WhatCouldStillBe
 from core.config import config
-from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer, checked_passage_answer
+from core.epistemics.checked_answer import (
+    AnswerEvidence,
+    Reading,
+    checked_answer,
+    checked_passage_answer,
+)
 from core.epistemics.what_she_has_verified import SourceReading, her_verified_facts
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.background_policy import (

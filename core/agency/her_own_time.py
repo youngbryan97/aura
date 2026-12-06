@@ -200,7 +200,7 @@ class HerOwnTime:
                 came = CameOf(got=0.0, what=f"it broke off: {type(exc).__name__}: {exc}"[:200])
             if not came.seconds:
                 came = dataclasses.replace(came, seconds=time.monotonic() - began)
-            completed = {**self.doing, "came": came.what, "got": came.got, "ended": time.time()}
+            completed = {**self.doing, "came": came.what, "got": came.got, "advanced": came.advanced, "ended": time.time()}
             checkpoint = asyncio.create_task(self._keep_completed(
                 chosen, came, completed, cost_s=option.cost_s, spoken_to=spoken_to, as_it_began=as_it_began,
             ))
@@ -218,7 +218,8 @@ class HerOwnTime:
             thought = await self._thought_of(chosen, came, completed)
             if thought is not None and thought["thinks"]:
                 await self.keep()
-            return {"what": option.what, "kind": option.kind, "why": chosen.says(), "came": came.what, "got": came.got, "reward": reward,
+            return {"what": option.what, "kind": option.kind, "why": chosen.says(), "came": came.what, "got": came.got,
+                    "advanced": came.advanced, "reward": reward,
                     "thinks": thought["thinks"] if thought is not None else ""}
         finally:
             with self._lock:

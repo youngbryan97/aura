@@ -171,8 +171,9 @@ async def _pages(words: str) -> list[Any]:
             return None
         page = found[0]
         read_on = time.strftime("%Y-%m-%d", time.localtime(page.fetched_at))
-        return Page(page.resolved_url or page.url, page.title, page.text, source_text_digest(page.text),
-                    page.canonical_url, read_on)
+        address = page.resolved_url or page.url
+        redirects = (url,) if url != address else ()
+        return Page(address, page.title, page.text, source_text_digest(page.text), page.canonical_url, read_on, redirects)
 
     return [*(lambda url=url: read(url) for url in found),
             *(lambda doc_id=doc_id, title=title: page_from_her_library(doc_id, title) for doc_id, title in kept.items())]
