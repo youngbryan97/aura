@@ -390,6 +390,7 @@ class _DurableConversationWrite:
     writer_started_at: float | None = None
     writer_finished_at: float | None = None
     wait_budget_exceeded: bool = False
+    covers_user_turn: bool = False
 
     def timings(self) -> dict[str, float]:
         marks = (self.started_at, self.writer_started_at, self.writer_finished_at, self.finished_at)
@@ -476,9 +477,9 @@ def _settle_durable_conversation_write(
     if operation_kind == "exchange" and terminal_state == "committed":
         with _DURABLE_CONVERSATION_WRITES_LOCK:
             user_record = _DURABLE_CONVERSATION_WRITES.get(f"{exchange_id}:user")
-            if user_record is not None and user_record.state == "failed":
+            if record.covers_user_turn and user_record is not None and user_record.state == "failed":
                 user_record.state = "superseded"
-                user_record.error = "superseded_by_atomic_exchange"
+                user_record.error = "superseded_by_committed_exchange"
         _schedule_chat_turn_memory_log()
     # Completion callbacks execute on the owning event loop. Updating these
     # scalar receipt fields in place lets operators see a late write settle;
@@ -491,6 +492,9 @@ def _settle_durable_conversation_write(
             entry["user_persisted"] = terminal_state == "committed"
         else:
             entry["durability_state"] = terminal_state
+            if terminal_state == "committed" and record.covers_user_turn:
+                entry["user_persistence_state"] = "committed"
+                entry["user_persisted"] = True
         break
 
 
@@ -568,6 +572,7 @@ def _start_durable_conversation_write(
     operation_id: str,
     payload: dict[str, Any],
     operation: Callable[[], Any],
+    covers_user_turn: bool = False,
 ) -> _DurableConversationWrite:
     """Start or reuse one idempotent durable write with retained ownership."""
     safe_operation_id = str(operation_id or "")[:160]
@@ -591,6 +596,7 @@ def _start_durable_conversation_write(
             operation_id=safe_operation_id,
             payload_sha256=payload_sha256,
             attempt=attempt,
+            covers_user_turn=covers_user_turn,
         )
         writer_context = copy_context()
 
@@ -846,9 +852,12 @@ async def _complete_logged_exchange(
         user_write = _durable_conversation_write_snapshot(
             f"{str(target.get('id') or exchange_id or '')[:64]}:user"
         )
-        if user_write is not None:
+        if durability_state == "committed":
+            target["user_persistence_state"] = "committed"
+            target["user_persisted"] = True
+        elif user_write is not None:
             target["user_persistence_state"] = str(user_write.get("state") or "failed")
-            target["user_persisted"] = user_write.get("state") == "committed"
+            target["user_persisted"] = user_write.get("state") in {"committed", "superseded"}
 
     _record_unified_transcript_exchange(
         recorded_user,
@@ -1402,6 +1411,7 @@ async def _persist_completed_conversation_exchange(
                 "scope": scope_kwargs,
             },
             operation=_commit,
+            covers_user_turn=True,
         )
         state = await _await_durable_conversation_write(record)
         if state == "failed":

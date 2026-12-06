@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from contextlib import nullcontext
+import sqlite3
+import threading
+from contextlib import closing, nullcontext
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -12,6 +14,56 @@ from fastapi.responses import JSONResponse
 from core.runtime.chat_delivery_journal import ChatDeliveryJournal
 from interface.routes import chat, chat_delivery, chat_preflight
 from tests.test_chat_delivery_journal import _patch_route_identity, _payload, _request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late", [False, True])
+async def test_committed_exchange_recovers_failed_pending_user_turn(tmp_path, monkeypatch, late):
+    from core.conversation.persistence import ConversationPersistence
+
+    path = tmp_path / "conversation.sqlite3"
+    persistence = ConversationPersistence(path)
+    original = persistence.record_exchange
+    release = threading.Event()
+
+    def fail_pending(*args, **kwargs):
+        raise sqlite3.OperationalError("pending write unavailable")
+
+    def commit_exchange(*args, **kwargs):
+        if late and not release.wait(5):
+            raise TimeoutError("the test did not release its writer")
+        return original(*args, **kwargs)
+
+    def resolve(name, default=None):
+        return persistence if name == "persistence" else default
+
+    monkeypatch.setattr(persistence, "record_turn", fail_pending)
+    monkeypatch.setattr(persistence, "record_exchange", commit_exchange)
+    monkeypatch.setattr(chat_preflight.ServiceContainer, "get", staticmethod(resolve))
+    monkeypatch.setattr(chat_preflight, "_conversation_log", [])
+    monkeypatch.setattr(chat_preflight, "_record_unified_transcript_exchange", lambda *args, **kwargs: None)
+    exchange_id = await chat_preflight._begin_logged_exchange("Keep the original turn.", session_id="original")
+    entry, = chat_preflight._conversation_log
+    assert not entry["user_persisted"]
+    if late:
+        monkeypatch.setattr(chat_preflight, "_DURABLE_CONVERSATION_WRITE_TIMEOUT_S", 0.02)
+    try:
+        state = await chat_preflight._complete_logged_exchange(
+            exchange_id, "Keep the original turn.", "Kept.", record_experience=False,
+        )
+        assert state == ("pending" if late else "committed")
+        assert entry["user_persisted"] is not late
+    finally:
+        release.set()
+        await chat_preflight._drain_durable_conversation_writes()
+    assert entry["durability_state"] == entry["user_persistence_state"] == "committed"
+    assert entry["user_persisted"] is True
+    receipt = chat_preflight._durable_conversation_write_snapshot(f"{exchange_id}:user")
+    assert receipt["state"] == "superseded"
+    with closing(sqlite3.connect(path)) as database:
+        assert database.execute("SELECT role, content FROM turns ORDER BY created_at, rowid").fetchall() == [
+            ("user", "Keep the original turn."), ("aura", "Kept."),
+        ]
 
 
 @pytest.fixture
