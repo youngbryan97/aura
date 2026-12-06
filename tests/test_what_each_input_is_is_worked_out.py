@@ -90,9 +90,33 @@ def test_address_evidence_cannot_be_reused_in_another_request():
         servings: Annotated[int, ArgumentRole("serving")] = 4
 
     old = held_in("Prepare 2 servings")
-    result = what_each_input_is(Recipe, old, said="Prepare dinner", near=lambda *_args: {})
+    result = what_each_input_is(Recipe, old, said="Prepare dinner", near=lambda *_args: {"servings": 100})
 
     assert result.given == {} and result.ready
+
+
+def test_previous_literals_cannot_reenter_the_current_assignment_as_unnamed_values():
+    class Instrument(BaseModel):
+        samples: int
+
+    old = held_in("Collect 32 samples.", source="chat")
+    said = "Hold for the run."
+    near = lambda _part, roles: dict.fromkeys(roles, 100.0)
+
+    stale = what_each_input_is(Instrument, old, said=said, near=near)
+    assert not stale.ready and not stale.given
+    observed = found({"samples": 8}, "read_sample_plan", outside=False)
+    bound = what_each_input_is(Instrument, [*old, *observed], said=said, near=near)
+    assert bound.ready and bound.given == {"samples": 8}
+    assert bound.came_from["samples"].source == "read_sample_plan.samples"
+
+
+def test_distinct_readings_with_coincident_offsets_do_not_share_words():
+    old, = held_in("23", source="reader", outside=True)
+    current, = held_in("17", source="reader")
+    assert old.at == current.at
+    assert not inputs._share(old, current)
+    assert inputs._share(current, current)
 
 
 def test_participial_descriptions_remain_content_and_do_not_become_configuration():

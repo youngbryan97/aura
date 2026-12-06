@@ -1390,20 +1390,30 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
     find things out, so a question can be what it is given. Optional effect evidence
     must already be grounded for these exact words. It can exclude compatible
-    forms by proof and carries no authority to dispatch the result."""
+    forms by proof and carries no authority to dispatch the result.
+
+    Literal observations of earlier requests need a current, scoped reference
+    before they can supply an input. Separately observed results retain their
+    own source and outside status.
+    """
+    has = tuple(has)
     if computations is not None and (computations.expressions or computations.arithmetic_spans):
         try:
             has = _read_computations(said, has, computations)
         except ValueError as exc:
             fields = getattr(form, "model_fields", None) or {}
             return Inputs(open=dict.fromkeys(fields, str(exc)), assignment_complete=False)
-    else:
-        has = tuple(has)
-        if any(item.computation is not None or item.result_group is not None or item.component_index is not None or item.component_spans
-               for item in has):
-            fields = getattr(form, "model_fields", None) or {}
-            return Inputs(open=dict.fromkeys(fields, "the computed argument has no current request custody"),
-                          assignment_complete=False)
+    elif any(item.computation is not None or item.result_group is not None or item.component_index is not None or item.component_spans
+             for item in has):
+        fields = getattr(form, "model_fields", None) or {}
+        return Inputs(open=dict.fromkeys(fields, "the computed argument has no current request custody"),
+                      assignment_complete=False)
+    if said:
+        request_digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
+        has = tuple(
+            one for one in has
+            if one.outside or one.utterance_digest in ("", request_digest)
+        )
     try:
         return _bind_inputs(form, has, hers=hers, said=said, finds_out=finds_out, near=near, order=order,
                             references=references, operation_effects=operation_effects)
@@ -1748,7 +1758,9 @@ def _with_operation_constraints(
 
 def _share(one: Held, other: Held) -> bool:
     """Whether two things are in some of the same words."""
-    return (one.source == other.source and one.at is not None and other.at is not None
+    same_reading = not (one.utterance_digest and other.utterance_digest
+                        and one.utterance_digest != other.utterance_digest)
+    return (same_reading and one.source == other.source and one.at is not None and other.at is not None
             and one.at[0] < other.at[1] and other.at[0] < one.at[1])
 
 
