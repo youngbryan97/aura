@@ -5,6 +5,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 from unicodedata import normalize
 
@@ -105,19 +106,26 @@ def _asserted_proposition(question: str) -> str:
     return " ".join(claim.split())
 
 
-def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
-    """Check visible assertions in fresh, independently read publications.
+def _reading_day(raw: str, today: str) -> bool:
+    try:
+        return date.fromisoformat(raw).isoformat() == raw <= today
+    except (TypeError, ValueError):
+        return False
 
-    The grammar admits a typed proposition. Exact sentence equality supplies
-    the support. Publisher policy and material ancestry establish independence.
-    Other passages stay open for interpretation.
+
+def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
+    """Check a literal proposition against independent, applicable publications.
+
+    A reading can establish the proposition on its observation day. A caller
+    with evidence that the proposition is timeless may declare that scope.
+    Only an independent basis of timeless readings gives a lasting answer.
     """
     from core.epistemics.what_she_has_verified import (
         INCONCLUSIVE,
         SUPPORTED,
         VERIFIED,
         Attestation,
-        Fact,
+        _assess,
         _web_identity,
         her_verified_facts,
     )
@@ -128,15 +136,18 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
         return None
     today = time.strftime("%Y-%m-%d")
     assertion = claim + "."
-    observed = []
+    observed: list[Attestation] = []
+    timeless: list[Attestation] = []
     for reading in readings:
-        if (reading.read_at != today or not isinstance(reading.material_digest, str)
+        if (reading.scope not in ("read_day", "timeless") or not _reading_day(reading.read_at, today)
+                or not isinstance(reading.material_digest, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", reading.material_digest)
                 or not isinstance(reading.url, str) or not _web_identity(reading.url)):
             continue
+        applicable = reading.scope == "timeless" or reading.read_at == today
         excerpt = " ".join(normalize("NFC", reading.excerpt[:9_000]).split())
         quote = ""
-        if assertion in excerpt and (document := parse(excerpt)) is not None:
+        if applicable and assertion in excerpt and (document := parse(excerpt)) is not None:
             quotations = quotation_spans(excerpt)
             for sentence in document.sents:
                 if sentence.text != assertion:
@@ -145,24 +156,33 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
                     continue
                 quote = sentence.text
                 break
-        observed.append(Attestation(
+        row = Attestation(
             reading.url, SUPPORTED if quote else INCONCLUSIVE, quote, reading.read_at,
             reading.material_digest, canonical_url=reading.canonical_url, related_urls=reading.related_urls,
-        ))
-    assessment = Fact(question, observed).assessment(today)
-    if assessment.status != VERIFIED:
+        )
+        observed.append(row)
+        timeless.append(row if reading.scope == "timeless" else replace(row, verdict=INCONCLUSIVE))
+
+    if _assess(observed).status != VERIFIED:
         return None
     retained = her_verified_facts().get(question)
     if retained is not None:
-        # Earlier support can connect copies but cannot make up the fresh
-        # pair. Retained opposition still bears on this exact proposition.
+        # Prior readings can connect copies or raise a dispute. The current
+        # pair of supporting sources comes from the supplied observations.
         history = [replace(row, verdict=INCONCLUSIVE) if row.verdict == SUPPORTED else row
                    for row in retained.readings_on(today)]
-        assessment = Fact(question, [*observed, *history]).assessment(today)
-        if assessment.status != VERIFIED:
-            return None
+        observed.extend(history)
+        timeless.extend(history)
+    assessment = _assess(observed)
+    if assessment.status != VERIFIED:
+        return None
+    lasting = _assess(timeless)
+    if lasting.status == VERIFIED:
+        assessment, valid_on = lasting, ""
+    else:
+        valid_on = today
     evidence = tuple(Reading(row.url, row.source_digest, row.quote, row.read_at) for row in assessment.basis)
     return AnswerEvidence(
-        question, f"Independent sources support this claim. {evidence[0].excerpt}", evidence, today,
+        question, f"Independent sources support this claim. {evidence[0].excerpt}", evidence, valid_on,
         claim_value="holds",
     )

@@ -106,3 +106,66 @@ def test_a_retained_independent_contradiction_keeps_the_inquiry_open(monkeypatch
     monkeypatch.setattr(verified, "her_verified_facts", lambda: SimpleNamespace(get=lambda _: historical))
 
     assert checked_passage_answer(CLAIM, independent_readings()) is None
+
+
+@pytest.mark.asyncio
+async def test_own_time_keeps_a_timeless_basis_after_midnight_and_reload(monkeypatch):
+    from dataclasses import replace
+
+    from core.agency.her_inquiries import Inquiry, Page, Question
+    from interface.routes.her_own_time import _looks
+
+    day = ["2026-12-06"]
+    monkeypatch.setattr(time, "strftime", lambda *args: day[0])
+    first, second = independent_readings()
+    inquiry = Inquiry(CLAIM, [Question(CLAIM, CLAIM, material=[
+        Page(first.url, "First", first.excerpt, first.material_digest,
+             read_at="2026-12-05", scope="timeless"),
+        Page(second.url, "Second", second.excerpt, second.material_digest,
+             read_at=day[0], scope="timeless"),
+    ])])
+
+    result = await _looks(inquiry, lambda _: None)
+    assert result.got == 1.0 and inquiry.is_done
+    evidence = inquiry.questions[0].evidence
+    assert evidence.valid_on == ""
+    assert {row.read_on for row in evidence.readings} == {"2026-12-05", "2026-12-06"}
+
+    day[0] = "2026-12-07"
+    restored = Inquiry.of(inquiry.kept())
+    assert restored.questions[0].credit == 1.0
+    assert restored.is_done
+    assert not restored.next()
+
+    first, second = (replace(row, scope="timeless", read_at=day[0]) for row in (first, second))
+    assert checked_passage_answer(CLAIM, (first, replace(second, read_at="2026-12-08"))) is None
+    assert checked_passage_answer(CLAIM, (first, replace(second, read_at="2026-12-XX"))) is None
+
+
+@pytest.mark.asyncio
+async def test_a_read_day_basis_keeps_its_archive_without_current_credit(monkeypatch):
+    from dataclasses import replace
+
+    from core.agency.her_inquiries import Inquiry, Question, investigate_one
+
+    day = ["2026-12-06"]
+    monkeypatch.setattr(time, "strftime", lambda *args: day[0])
+    first, second = independent_readings()
+    stable = replace(first, scope="timeless", read_at="2026-12-05")
+    snapshot = replace(second, read_at=day[0])
+    answer = checked_passage_answer(CLAIM, (stable, snapshot))
+    assert answer.valid_on == "2026-12-06"
+
+    inquiry = Inquiry(CLAIM, [Question(CLAIM, CLAIM, "answered", evidence=answer)])
+    assert inquiry.is_done
+    day[0] = "2026-12-07"
+    assert not inquiry.is_done
+    assert checked_passage_answer(CLAIM, (stable, snapshot)) is None
+
+    async def unresolved(_question):
+        return None
+
+    await investigate_one(inquiry, resolve=unresolved, resources=(), seen=lambda _: None)
+    restored = Inquiry.of(inquiry.kept())
+    assert restored.questions[0].credit == 0.0
+    assert restored.questions[0].last_checked == answer

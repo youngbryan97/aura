@@ -30,6 +30,7 @@ import tokenize
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Literal
 from unicodedata import normalize
 from urllib.parse import urlparse
 
@@ -98,6 +99,9 @@ def source_text_digest(text: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest() if normalized else ""
 
 
+PassageScope = Literal["read_day", "timeless"]
+
+
 @dataclass(frozen=True, slots=True)
 class SourceReading:
     """Material received from a source and the excerpt examined for a claim."""
@@ -108,13 +112,14 @@ class SourceReading:
     canonical_url: str = ""
     read_at: str = ""
     related_urls: tuple[str, ...] = ()
+    scope: PassageScope = "read_day"
 
     @classmethod
     def from_material(cls, material: str, url: str, *, excerpt: str | None = None,
                       canonical_url: str = "", read_at: str = "",
-                      related_urls: tuple[str, ...] = ()) -> SourceReading:
+                      related_urls: tuple[str, ...] = (), scope: PassageScope = "read_day") -> SourceReading:
         return cls(material if excerpt is None else excerpt, url, source_text_digest(material),
-                   canonical_url, read_at, related_urls)
+                   canonical_url, read_at, related_urls, scope)
 
 
 def tier_of(url: str) -> str:

@@ -12,6 +12,7 @@ from dataclasses import InitVar, asdict, dataclass, field, replace
 from typing import Any
 
 from core.epistemics.checked_answer import AnswerEvidence, Reading
+from core.epistemics.what_she_has_verified import PassageScope
 
 __all__ = ["AnswerEvidence", "Answered", "Inquiry", "InquiryResource", "LET_GO_AFTER", "NotNowError", "Page", "Pages",
            "Question", "Reading", "investigate_one", "look_into_one", "page_from_her_library"]
@@ -38,6 +39,7 @@ class Page:
     canonical_url: str = ""
     read_at: str = ""
     related_urls: tuple[str, ...] = ()
+    scope: PassageScope = "read_day"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "related_urls", tuple(self.related_urls))
@@ -77,12 +79,14 @@ class Question:
     readings: dict[str, str] = field(default_factory=dict)
     resources: dict[str, ResourceUse] = field(default_factory=dict)
     material: list[Page] = field(default_factory=list)
+    last_checked: AnswerEvidence | None = None
 
     @staticmethod
     def of(kept: dict[str, Any]) -> Question:
         body = dict(kept)
-        if body.get("evidence") is not None:
-            body["evidence"] = AnswerEvidence.of(body["evidence"])
+        for key in ("evidence", "last_checked"):
+            if body.get(key) is not None:
+                body[key] = AnswerEvidence.of(body[key])
         if "resources" not in body and body.get("stands") == LET_GO:
             body.update(stands=OPEN, tries=0)
         body["resources"] = {key: ResourceUse(**record) for key, record in body.get("resources", {}).items()}
@@ -203,9 +207,7 @@ async def look_into_one(inquiry: Inquiry, *, resolve: Resolve, pages: Pages,
         if found and not read:
             raise NotNowError("the pages found for the question could not be read")
         if question.stands == ANSWERED:
-            question.stands, question.tries = OPEN, 0
-            question.evidence = None
-            question.answer = question.quote = question.where = ""
+            _reopen(question)
         question.tries += 1
         if question.tries >= LET_GO_AFTER:
             question.stands = LET_GO
@@ -261,9 +263,7 @@ async def investigate_one(
 
     if question.stands == ANSWERED:
         question.resources.clear()
-        question.tries = 0
-        question.evidence = None
-        question.answer = question.quote = question.where = ""
+        _reopen(question)
     resource = _next_resource(question, resources)
     if resource is None:
         question.stands = LET_GO
@@ -305,6 +305,14 @@ async def investigate_one(
         question.stands = LET_GO
     return Answered(question, read, credit_before, resource.name, expanded or (completed and pending),
                     waiting=not completed and pending)
+
+
+def _reopen(question: Question) -> None:
+    question.stands, question.tries = OPEN, 0
+    if question.evidence is not None:
+        question.last_checked = question.evidence
+    question.evidence = None
+    question.answer = question.quote = question.where = ""
 
 
 def _resolved(question: Question, evidence: AnswerEvidence) -> None:

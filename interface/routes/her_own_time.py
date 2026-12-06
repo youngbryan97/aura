@@ -211,7 +211,7 @@ async def _looks(
 
     async def assess(question: str, pages: Sequence[Page]) -> AnswerEvidence | None:
         readings = tuple(SourceReading(page.text, page.url, page.material_digest, page.canonical_url,
-                                       page.read_at, page.related_urls) for page in pages if page.read_at)
+                                       page.read_at, page.related_urls, page.scope) for page in pages if page.read_at)
         return await asyncio.to_thread(checked_passage_answer, question, readings)
 
     async def web(question: str) -> tuple[Page, ...]:
