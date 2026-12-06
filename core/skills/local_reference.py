@@ -17,12 +17,12 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentRole
+from core.runtime.argument_types import ArgumentRole, InquiryContent
 from core.skills.base_skill import BaseSkill
 
 
 class LocalReferenceInput(BaseModel):
-    query: str = Field(
+    query: Annotated[str, InquiryContent("local_corpus")] = Field(
         ..., min_length=1, max_length=500, description="Question or subject to look up in the local reference corpus.",
         json_schema_extra={"aura_evidence": "local_inquiry"},
     )

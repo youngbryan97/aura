@@ -121,6 +121,8 @@ class ReferenceObservation:
     roots: frozenset[str]
     valid_until: float | None = None
     outside: bool = False
+    #: A source interface relation supplied by the caller's observation.
+    inquiry_predicate: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,9 +134,9 @@ class ReferenceFrame:
     admitted_at: float
     observations: tuple[ReferenceObservation, ...]
 
-    def resolve(self, kind: ArgumentType, *, finds_out: bool) -> ReferenceObservation | None:
+    def _current(self, kind: ArgumentType, *, finds_out: bool) -> dict[tuple[str, str, str], ReferenceObservation]:
         if not self.principal or not self.session or not math.isfinite(self.admitted_at):
-            return None
+            return {}
         latest: dict[str, list[ReferenceObservation]] = {}
         for item in self.observations:
             if (item.kind is not kind or (item.principal, item.session) != (self.principal, self.session)
@@ -149,15 +151,25 @@ class ReferenceFrame:
                 previous.append(item)
         # A revision closes its predecessor's authority at observation time.
         # When that revision expires, the earlier value cannot become current again.
-        matching = {
-            (item.identity, item.value): item
+        return {
+            (item.identity, item.value, item.inquiry_predicate): item
             for revision in latest.values()
             for item in revision
             if item.valid_until is None or (
                 math.isfinite(item.valid_until) and self.admitted_at < item.valid_until
             )
         }
+    def resolve(self, kind: ArgumentType, *, finds_out: bool) -> ReferenceObservation | None:
+        matching = self._current(kind, finds_out=finds_out)
         return next(iter(matching.values())) if len(matching) == 1 else None
+
+    def resolve_inquiry_source(self, name: str, predicate: str) -> ReferenceObservation | None:
+        """Match a named source's observed inquiry relation in the current scope."""
+        candidates = self._current(ArgumentType.INQUIRY_SOURCE, finds_out=False).values()
+        matching = [item for item in candidates if " ".join(item.value.casefold().split()) == name]
+        if len({item.identity for item in matching}) != 1:
+            return None
+        return next((item for item in matching if item.inquiry_predicate == predicate), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +222,7 @@ class Held:
     result_group: str | None = None
     component_index: int | None = None
     component_spans: tuple[tuple[int, int], ...] = ()
+    inquiry_source: ReferenceObservation | None = None
 
 
 @dataclass(frozen=True)
@@ -743,16 +756,97 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
         return False, None
 
 
+def _source_question(
+    said: str, observations: Sequence[Held], digest: str,
+) -> tuple[tuple[str, str] | None, Held | None, list[Held]] | None:
+    """Read a source subject and topic as distinct constituents of a question."""
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    doc = parse(plain)
+    if doc is None:
+        return None
+    sentences = tuple(doc.sents)
+    requested = requested_predicates(doc)
+    candidates = []
+    for sentence in sentences:
+        predicate = sentence.root
+        if not sentence.text.rstrip().endswith("?"):
+            continue
+        children = tuple(predicate.children)
+        if not any(word.dep_ in ("dobj", "obj") and word.tag_ == "WP" for word in children):
+            continue
+        subjects = [word for word in children if word.dep_ == "nsubj" and word.pos_ in ("NOUN", "PROPN")]
+        topics = [word for edge in children if edge.dep_ == "prep" and edge.lemma_ == "about"
+                  for word in edge.children if word.dep_ in ("pobj", "pcomp")]
+        if len(subjects) == 1 and topics:
+            candidates.extend((predicate, subjects[0], topic) for topic in topics)
+
+    if not candidates:
+        return None
+
+    current = [item for item in observations if item.at is not None
+               and not item.outside and item.utterance_digest == digest and item.computation is None]
+
+    def spans(token: Any) -> tuple[int, int]:
+        first, last = token.left_edge, token.right_edge
+        return _back(written, first.idx), _back(written, last.idx + len(last.text))
+
+    def evidence(span: tuple[int, int]) -> Held | None:
+        start, end = span
+        value = next((value for _, value, begin, finish in written if (begin, finish) == span), said[start:end])
+        matches = [item for item in current if item.at == span and item.value == value
+                   and not item.asks and not item.reference]
+        return matches[0] if len({item.source for item in matches}) == 1 else None
+
+    regions = {spans(token) for _, subject, topic in candidates for token in (subject, topic)}
+    reserved = [item for item in current if any(
+        item.at[0] < end and start < item.at[1] for start, end in regions
+    )]
+    if len(candidates) != 1 or len(sentences) != 1:
+        return None, None, reserved
+    (predicate, subject, topic), = candidates
+    trailing = predicate.doc[topic.right_edge.i + 1:predicate.sent.end]
+    if (predicate.i not in requested or any(not word.is_space and not word.is_punct for word in trailing)
+            or any(child.dep_ == "conj" and child.pos_ in ("VERB", "AUX") for child in predicate.children)):
+        return None, None, reserved
+
+    subject_span, topic_span = spans(subject), spans(topic)
+    subject_observation, topic_observation = evidence(subject_span), evidence(topic_span)
+    if (subject_observation is None or topic_observation is None
+            or subject_observation.source != topic_observation.source):
+        return None, None, reserved
+
+    # Strip the subject's article. Possessives and identifying modifiers
+    # remain part of the source name supplied to the scoped reference frame.
+    subject_name = " ".join(word.text.casefold() for word in subject.subtree
+                            if word.dep_ != "det" or word.head.i != subject.i)
+    return (subject_name, predicate.lemma_.casefold()), topic_observation, [subject_observation, topic_observation]
+
+
 def _addressed_inquiry(
     said: str, observations: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
+    references: ReferenceFrame | None,
 ) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
-    """Carry a direct question across an explicit, separate direction to look."""
-    targets = [name for name, info in fields.items() if name not in hers
-               and any(isinstance(rule, InquiryContent) for rule in _argument_metadata(info))]
+    """Project a question under its declared source or a separate direction to look."""
+    targets = [(name, rule) for name, info in fields.items() if name not in hers
+               for rule in _argument_metadata(info) if isinstance(rule, InquiryContent)]
     if len(targets) != 1 or not said:
         return {}, {}, []
-    name, = targets
+    (name, contract), = targets
     digest = hashlib.sha256(said.encode()).hexdigest()
+    if contract.source_identity is not None:
+        reading = _source_question(said, observations, digest)
+        if reading is None:
+            return {}, {}, []
+        relation, topic, reserved = reading
+        source = references.resolve_inquiry_source(*relation) if relation and references else None
+        if source is None or topic is None or source.identity != contract.source_identity:
+            return {}, {name: "the request does not establish this inquiry's source or scope"}, reserved
+        topic = replace(topic, inquiry_source=source)
+        compatible, value = _could_be(topic, fields[name], _semantic_type(fields[name]))
+        if not compatible:
+            return {}, {name: "the source-qualified topic does not fit the query contract"}, reserved
+        return {name: (value, topic)}, {}, reserved
     direct = [item for item in observations if item.asks and item.part == _A_QUESTION
               and not item.outside and item.utterance_digest == digest and item.at is not None]
     if len(direct) != 1:
@@ -1446,7 +1540,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers)
     address_groups: dict[str, frozenset[str]] = {}
     if finds_out:
-        inquiry, inquiry_gaps, inquiry_spans = _addressed_inquiry(said, has, named_fields, hers)
+        inquiry, inquiry_gaps, inquiry_spans = _addressed_inquiry(said, has, named_fields, hers, references)
         _merge_addressed_observations(
             addressed, address_gaps, inquiry, address_groups, group=inquiry.keys() | inquiry_gaps.keys(),
             reason="the complete question conflicts with other addressed evidence", unresolved=inquiry_gaps,

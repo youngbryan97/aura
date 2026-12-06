@@ -1378,6 +1378,93 @@ def test_unsettled_lookup_subject_stays_unbound(said):
     assert set(bound.open) == {"query"}
 
 
+def _inquiry_frame(*, identity="local_corpus", value="Watershed Atlas", **changes):
+    from core.cognition.what_each_input_is import ReferenceFrame, ReferenceObservation
+
+    defaults = dict(principal="owner", session="field-work", observed_at=12.0,
+                    roots=frozenset({"catalogue"}), inquiry_predicate="say")
+    source = ReferenceObservation(identity, ArgumentType.INQUIRY_SOURCE, value, **(defaults | changes))
+    return ReferenceFrame("owner", "field-work", 14.0, (source,))
+
+
+@pytest.mark.parametrize("topic", [
+    "geothermal springs",
+    "wells and cisterns",
+    "algae in shallow rivers",
+    "the Watershed Atlas",
+    "https://example.org/field-guide",
+])
+def test_a_scoped_lookup_source_owns_its_topic_without_scoring(topic):
+    from core.skills.local_reference import LocalReferenceInput
+
+    said = f"What does the Watershed Atlas say about {topic}?"
+    frame = _inquiry_frame()
+    bound = what_each_input_is(
+        LocalReferenceInput, held_in(said), said=said, finds_out=True,
+        references=frame, near=lambda *_: {},
+    )
+    assert bound.ready and bound.given == {"query": topic}
+    assert said[slice(*bound.came_from["query"].at)] == topic
+    assert bound.came_from["query"].inquiry_source is frame.observations[0]
+
+
+@pytest.mark.parametrize("changes", [
+    {"identity": "other_corpus"},
+    {"value": "Maintenance Manual"},
+    {"inquiry_predicate": "index"},
+    {"principal": "somebody_else"},
+    {"session": "another_session"},
+    {"observed_at": 19.0},
+    {"valid_until": 13.0},
+    {"outside": True},
+])
+def test_a_source_qualified_question_with_unowned_source_stays_open(changes):
+    from core.skills.local_reference import LocalReferenceInput
+
+    said = "What does the Watershed Atlas say about geothermal springs?"
+    bound = what_each_input_is(
+        LocalReferenceInput, held_in(said), said=said, finds_out=True,
+        references=_inquiry_frame(**changes), near=lambda _part, fields: dict.fromkeys(fields, 20.0),
+    )
+    assert not bound.given
+    assert set(bound.open) == {"query"}
+
+
+def test_source_name_collision_or_model_evidence_cannot_settle_the_lookup():
+    from dataclasses import replace
+
+    from core.runtime.evidence_ancestry import MODEL_ROOT
+    from core.skills.local_reference import LocalReferenceInput
+
+    said = "What does the Watershed Atlas say about geothermal springs?"
+    frame = _inquiry_frame()
+    rival = replace(frame.observations[0], identity="other_corpus")
+    for references in (None, replace(frame, observations=(*frame.observations, rival)),
+                       _inquiry_frame(roots=frozenset({MODEL_ROOT}))):
+        bound = what_each_input_is(
+            LocalReferenceInput, held_in(said), said=said, finds_out=True, references=references,
+            near=lambda _part, fields: dict.fromkeys(fields, 20.0),
+        )
+        assert not bound.given
+        assert set(bound.open) == {"query"}
+
+
+@pytest.mark.parametrize("remainder", [
+    " and what does the Site Manual say about tidal flow?",
+    "? What does the Site Manual say about tidal flow?",
+])
+def test_a_single_inquiry_field_cannot_silently_discard_a_second_request(remainder):
+    from core.skills.local_reference import LocalReferenceInput
+
+    said = "What does the Watershed Atlas say about geothermal springs" + remainder
+    bound = what_each_input_is(
+        LocalReferenceInput, held_in(said), said=said, finds_out=True,
+        references=_inquiry_frame(), near=lambda _part, fields: dict.fromkeys(fields, 20.0),
+    )
+    assert not bound.given
+    assert set(bound.open) == {"query"}
+
+
 def test_typed_interval_projects_its_endpoints_with_literal_custody():
     class SampleRange(BaseModel):
         terminal: Annotated[int | None, IntervalEndpoint("sample", "upper")] = None

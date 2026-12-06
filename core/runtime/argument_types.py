@@ -23,6 +23,7 @@ class ArgumentType(Enum):
     MAILBOX_ADDRESS = "mailbox address"
     PYTHON_DISTRIBUTION = "Python distribution name"
     ENTITY_NAME = "entity name"
+    INQUIRY_SOURCE = "inquiry source"
 
 
 FilesystemPath = Annotated[str, ArgumentType.FILESYSTEM_PATH]
@@ -47,6 +48,15 @@ class ArgumentRole:
 @dataclass(frozen=True, slots=True)
 class InquiryContent:
     """A question to submit to the capability's existing lookup source."""
+
+    source_identity: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.source_identity is not None and (
+            not isinstance(self.source_identity, str) or not self.source_identity.strip()
+            or self.source_identity != self.source_identity.strip()
+        ):
+            raise ValueError("an inquiry source identity must be a nonempty canonical name")
 
 
 @dataclass(frozen=True, slots=True)
