@@ -378,12 +378,12 @@ def test_metabolic_monitor_dispatches_pressure_mitigation(monkeypatch):
             return SimpleNamespace(rss=2048 * 1024 * 1024)
 
     class _Governor:
-        def execute_eviction(self, tier) -> int:
+        def reclaim(self, tier):
             from core.runtime.lockdep import assert_no_locks_held
 
             assert assert_no_locks_held("fsync", strict=True) == []
             actions.append(tier.value)
-            return 1
+            return governor_module.EvictionOutcome(1, ())
 
     monkeypatch.setattr(metabolic_module.psutil, "Process", lambda *_args, **_kwargs: _Process())
     monkeypatch.setattr(
@@ -454,7 +454,7 @@ async def test_metabolic_reads_and_repairs_do_not_sample_on_the_conversation_loo
         return True
 
     monkeypatch.setattr(monitor, "_sample_now", sample)
-    monkeypatch.setattr(monitor, "reduce_load", reclaim)
+    monkeypatch.setattr(monitor, "_measure_reclamation", reclaim)
     initial = monitor.get_current_metabolism()
     assert initial.sample_valid is False
     async with asyncio.timeout(5):

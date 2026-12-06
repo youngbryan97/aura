@@ -2165,6 +2165,8 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
 
         artifact = response.selected_artifact
         verification_report = verification_report or {}
+        if verification_report.get("status") == "effect_unmeasured":
+            return 0
         verified_success = bool(verification_report.get("verified_success", artifact.success))
         raw_success = bool(verification_report.get("raw_success", artifact.success))
         health_delta = max(0.0, float(verification_report.get("health_delta", 0.0) or 0.0))
@@ -2535,6 +2537,12 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                     notes=f"unsupported strategy for {artifact.kind.value}",
                 )
             result = await autopoiesis.request_repair(artifact.component, strategy)
+            effect = getattr(result, "effect", None)
+            if effect is not None and effect.change is None:
+                artifact.notes = effect.detail
+                return self._default_verification_report(
+                    status="effect_unmeasured", coverage_ratio=coverage_ratio, notes=artifact.notes,
+                )
             artifact.executed = True
             raw_success = bool(getattr(result, "success", False))
             health_before = self._coerce_optional_float(getattr(result, "health_before", None))
@@ -2567,6 +2575,10 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                 ),
                 "raw_success": raw_success,
                 "verified_success": verified_success,
+                "measured_effect": (
+                    {"target": effect.target, "change": effect.change, "unit": effect.unit}
+                    if effect is not None else None
+                ),
                 "health_before": self._round_optional(health_before),
                 "health_after": self._round_optional(health_after),
                 "health_delta": round(
@@ -2587,7 +2599,11 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                 "notes": artifact.notes or "",
             }
             if raw_success and not verified_success and not artifact.notes:
-                artifact.notes = "repair executed but could not be verified as durable"
+                artifact.notes = (
+                    f"Measured {effect.change} {effect.unit} of improvement to {effect.target}; "
+                    "durable recovery has not been verified"
+                    if effect is not None else "repair executed but could not be verified as durable"
+                )
                 verification_report["notes"] = artifact.notes
             return verification_report
         except (ImportError, AttributeError, RuntimeError) as exc:

@@ -406,18 +406,25 @@ def test_load_asked_of_the_whole_of_her_is_shed_by_her_metabolism():
 
 def test_her_metabolism_sheds_through_its_own_controls(monkeypatch):
     from core.ops.metabolic_monitor import MetabolicMonitor
+    from core.runtime.recovery_effect import RecoveryEffect
 
     monitor = MetabolicMonitor.__new__(MetabolicMonitor)
-    monitor._pressure_actions_total = 0
-    looked = []
-    monkeypatch.setattr(monitor, "get_current_metabolism", lambda: "now", raising=False)
+    samples = []
+    controls = []
 
-    def controls(snapshot):
-        looked.append(snapshot)
-        monitor._pressure_actions_total += 1
+    def sample(*, apply_pressure):
+        samples.append(apply_pressure)
+        return "now"
 
-    monkeypatch.setattr(monitor, "_apply_pressure_controls", controls, raising=False)
-    assert monitor.reduce_load() is True and looked == ["now"]
+    def reclaim(snapshot):
+        controls.append(snapshot)
+        return RecoveryEffect("cache", "bytes", 4096, "one cache receipt")
+
+    monkeypatch.setattr(monitor, "_sample_now", sample)
+    monkeypatch.setattr(monitor, "_apply_pressure_controls", reclaim)
+    assert monitor.reduce_load()
+    assert samples == [False]
+    assert controls == ["now"]
 
 
 @pytest.mark.asyncio

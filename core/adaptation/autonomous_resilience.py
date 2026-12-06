@@ -513,13 +513,15 @@ class IntegrationAuditor:
         # nineteen boots of 21 November 2026.
         metabolism = ready.get("metabolic_monitor")
         shed = getattr(metabolism, "recover_memory_pressure", None)
+        measure = None
         if not callable(shed):
             shed = getattr(metabolism, "reduce_load", None)
+            measure = host_memory_headroom
         if callable(shed):
             wire = self._wires.setdefault(("metabolic_monitor", "global"), _WiredService("metabolic_monitor", metabolism))
             try:
                 if self._wire_repair(autopoiesis, "global", wire, RepairStrategy.REDUCE_LOAD, shed,
-                                     measure=host_memory_headroom):
+                                     measure=measure):
                     repair_added.append("global:reduce_load")
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation('autonomous_resilience', exc)

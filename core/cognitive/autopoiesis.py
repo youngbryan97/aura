@@ -47,6 +47,7 @@ from typing import Any
 
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, record_degradation
+from core.runtime.recovery_effect import RecoveryEffect
 from core.runtime.shared_read import SharedRead, SharedReadBusy
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -179,6 +180,7 @@ class RepairResult:
     governance_approved: bool = True
     error_message: str = ""
     duration_ms: float = 0.0
+    effect: RecoveryEffect | None = None
 
     @property
     def health_delta(self) -> float | None:
@@ -1130,7 +1132,7 @@ class AutopoiesisEngine:
 
         # -- Execute the handler --
         error_msg = ""
-        success = False
+        execution: bool | RecoveryEffect = False
         try:
             logger.info(
                 "Executing repair: %s on %s (health_before=%s)",
@@ -1138,7 +1140,7 @@ class AutopoiesisEngine:
                 component,
                 health_before,
             )
-            success = await self._run_repair_handler(handler)
+            execution = await self._run_repair_handler(handler)
         except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
             _record_autopoiesis_degradation(
                 exc,
@@ -1157,7 +1159,8 @@ class AutopoiesisEngine:
             await self._observe_repair_health(probe, component, strategy, after=handler_completed_at)
             if probe_is_current() else None
         )
-        if not probe_is_current():
+        binding_current = probe_is_current() and self._repair_handlers[strategy].get(component) is handler
+        if not binding_current:
             health_after = None
             if not error_msg:
                 error_msg = "the health provider changed during the repair"
@@ -1168,7 +1171,9 @@ class AutopoiesisEngine:
         delta = health_after - health_before if health_before is not None and health_after is not None else None
         comparable = delta is not None
         improved = delta is not None and delta > 0.0
-        effective = success and improved
+        effect = execution if isinstance(execution, RecoveryEffect) else None
+        success = effect.improved if effect is not None else execution is True
+        effective = binding_current and success and (effect is not None or improved)
 
         result = RepairResult(
             component=component,
@@ -1177,13 +1182,21 @@ class AutopoiesisEngine:
             health_before=health_before,
             health_after=health_after,
             governance_approved=True,
-            error_message=error_msg or ("repair effect could not be measured" if not comparable else ""),
+            error_message=error_msg or (
+                effect.detail if effect is not None and not effect.improved else
+                "repair effect could not be measured" if effect is None and not comparable else ""
+            ),
             duration_ms=duration_ms,
+            effect=effect,
         )
         self._repair_history.append(result)
         self._last_repair_time[component] = time.time()
 
-        if success and not comparable:
+        if effect is not None and (effect.change is None or not binding_current):
+            logger.info("Repair outcome unavailable: %s on %s (%s)", strategy.value, component, result.error_message)
+            return result
+
+        if effect is None and success and not comparable:
             logger.info("Repair %s on %s finished without comparable health observations", strategy.value, component)
             return result
 
@@ -1197,35 +1210,31 @@ class AutopoiesisEngine:
         # Update repair attempt counter.
         if effective:
             self._repair_attempts[component] = 0
-            # Mark matching error signatures as resolved.
-            self._mark_signatures_resolved(component, strategy)
-            logger.info(
-                "Repair SUCCEEDED: %s on %s (%.3f -> %.3f, +%.3f)",
-                strategy.value,
-                component,
-                health_before,
-                health_after,
-                result.health_delta,
-            )
+            if effect is not None:
+                logger.info("Repair measured progress: %s on %s (%s %s, %s)",
+                            strategy.value, component, effect.change, effect.unit, effect.target)
+            else:
+                self._mark_signatures_resolved(component, strategy)
+                logger.info("Repair SUCCEEDED: %s on %s (%.3f -> %.3f, +%.3f)",
+                            strategy.value, component, health_before, health_after, result.health_delta)
         else:
             self._repair_attempts[component] = self._repair_attempts.get(component, 0) + 1
             # The first that did not help is news; the same again, waited longer for each time, is what she already knows.
             (logger.warning if self._repair_attempts[component] == 1 else logger.info)(
-                "Repair INEFFECTIVE: %s on %s (%s -> %s), attempt #%d",
+                "Repair INEFFECTIVE: %s on %s (%s), attempt #%d",
                 strategy.value,
                 component,
-                health_before,
-                health_after,
+                effect.detail if effect is not None else f"{health_before} -> {health_after}",
                 self._repair_attempts[component],
             )
 
         return result
 
-    async def _run_repair_handler(self, handler: Callable[[], Any]) -> bool:
+    async def _run_repair_handler(self, handler: Callable[[], Any]) -> bool | RecoveryEffect:
         ret = handler()
         if inspect.isawaitable(ret):
             ret = await asyncio.wait_for(ret, timeout=self._REPAIR_HANDLER_TIMEOUT)
-        return True if ret is None else bool(ret)
+        return ret if isinstance(ret, RecoveryEffect) else ret is None or bool(ret)
 
     def _request_governance_approval(
         self, component: str, strategy: RepairStrategy

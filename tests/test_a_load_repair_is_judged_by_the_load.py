@@ -77,3 +77,25 @@ def test_her_load_is_measured_as_what_is_left_of_the_hosts_memory():
 
     reading = host_memory_headroom()
     assert 0.0 <= reading <= 1.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("released", [None, 0, 4096])
+async def test_action_owned_effect_is_independent_of_global_headroom(monkeypatch, released):
+    from core.runtime.recovery_effect import RecoveryEffect
+
+    engine = AutopoiesisEngine()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    effect = RecoveryEffect("owned cache", "bytes", released, "reclamation receipt")
+    engine.register_repair_handler(RepairStrategy.REDUCE_LOAD, "global", lambda: effect, measure=lambda: 0.151)
+
+    result = await engine.request_repair("global", RepairStrategy.REDUCE_LOAD)
+
+    assert result.health_delta == 0.0
+    assert result.effect is effect
+    assert result.success is (released == 4096)
+    assert engine._strategy_success[RepairStrategy.REDUCE_LOAD] == (
+        [] if released is None else [released == 4096]
+    )
+    if released is None:
+        assert await engine.request_repair("global", RepairStrategy.REDUCE_LOAD) is result

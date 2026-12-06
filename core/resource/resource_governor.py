@@ -19,10 +19,13 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.resource_observation import ResourceObserver, get_resource_observer
+
+if TYPE_CHECKING:
+    from core.runtime.oom_policy import ShedEvent
 
 logger = logging.getLogger("Aura.Resource.Governor")
 
@@ -41,6 +44,18 @@ class EvictionTier(enum.Enum):
     SOFT = "soft"        # Drop caches, trim histories
     MODERATE = "moderate" # Evict non-essential services
     AGGRESSIVE = "aggressive"  # Shed background tasks, force GC
+
+
+@dataclass(frozen=True, slots=True)
+class EvictionOutcome:
+    """The callbacks and organ receipts belonging to a single eviction pass."""
+
+    callbacks_invoked: int
+    attempts: tuple[ShedEvent, ...]
+
+    @property
+    def reclaimed_bytes(self) -> int:
+        return sum(max(0, event.freed_bytes) for event in self.attempts)
 
 
 @dataclass
@@ -392,10 +407,10 @@ class ResourceGovernor:
             EvictionTier.AGGRESSIVE: self.MEMORY_AGGRESSIVE_THRESHOLD,
         }.get(tier, 100.0)
 
-    def _shed_the_order(self, tier: EvictionTier) -> int:
-        """Ask the registered organs to free memory. Returns how many shed."""
+    def _shed_the_order(self, tier: EvictionTier) -> tuple[ShedEvent, ...]:
+        """Ask the registered organs for reclamation receipts."""
         if tier == EvictionTier.NONE:
-            return 0
+            return ()
         try:
             from core.runtime.oom_policy import get_oom_policy
             from core.runtime.resource_observation import get_resource_observer
@@ -404,7 +419,7 @@ class ResourceGovernor:
                 "resource_governor", exc, severity="debug",
                 action="skipped the shed order; the OOM policy is unavailable",
             )
-            return 0
+            return ()
         observer = self._observer or get_resource_observer()
 
         def free_bytes_now() -> int:
@@ -415,7 +430,7 @@ class ResourceGovernor:
             reading = observer.memory()
             total = int(getattr(reading, "total_bytes", 0) or 0)
             if total <= 0:
-                return 0
+                return ()
             head_room = 1.0 - (self._threshold_for(tier) / 100.0)
             steps = [
                 EvictionTier.SOFT, EvictionTier.MODERATE, EvictionTier.AGGRESSIVE,
@@ -426,22 +441,23 @@ class ResourceGovernor:
                 reason=f"resource_governor:{tier.value}",
                 max_victims=steps.index(tier) + 1 if tier in steps else 1,
             )
-            return sum(event.freed_bytes > 0 for event in events)
+            return tuple(events)
         except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "resource_governor", exc, severity="warning",
                 action="continued after the shed order failed",
                 extra={"tier": tier.value},
             )
-            return 0
+            return ()
 
     def execute_eviction(self, tier: EvictionTier) -> int:
-        """Execute memory eviction at the specified tier.
+        """Execute eviction and return the legacy callback count."""
+        return self.reclaim(tier).callbacks_invoked
 
-        Returns number of callbacks invoked.
-        """
+    def reclaim(self, tier: EvictionTier) -> EvictionOutcome:
+        """Execute eviction and return the evidence from this pass."""
         if tier == EvictionTier.NONE:
-            return 0
+            return EvictionOutcome(0, ())
 
         invoked = 0
         for cb in self._eviction_callbacks:
@@ -499,11 +515,11 @@ class ResourceGovernor:
         # comes from the line that fired: shed until usage is back under this
         # tier's own threshold, and stop as soon as it is. The victim cap is the
         # escalation itself — one at the first tier, one more at each step.
-        shed = self._shed_the_order(tier)
+        outcome = EvictionOutcome(invoked, self._shed_the_order(tier))
         logger.log(
             logging.WARNING if tier != getattr(self, "_tier_reported", None) else logging.INFO,
-            "ResourceGovernor: Eviction tier=%s, callbacks=%d, shed=%d",
-            tier.value, invoked, shed,
+            "ResourceGovernor: Eviction tier=%s, callbacks=%d, organ attempts=%d, reclaimed_bytes=%d",
+            tier.value, invoked, len(outcome.attempts), outcome.reclaimed_bytes,
         )
         self._tier_reported = tier
 
@@ -521,7 +537,7 @@ class ResourceGovernor:
             except (ImportError, AttributeError, RuntimeError) as _exc:
                 logger.debug("Suppressed %s in core.resource.resource_governor: %s", type(_exc).__name__, _exc)
 
-        return invoked
+        return outcome
 
     def get_snapshot(self) -> ResourceSnapshot | None:
         """Get the latest snapshot (may sample if stale)."""

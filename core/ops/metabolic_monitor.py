@@ -21,6 +21,7 @@ from core.runtime import resource_psutil as psutil
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import checked_lock
+from core.runtime.recovery_effect import RecoveryEffect
 
 logger = logging.getLogger("Aura.MetabolicMonitor")
 
@@ -254,7 +255,7 @@ class MetabolicMonitor:
             behind_the_loop(f"metabolic_monitor.sample:{id(self)}", self._sample_now)
         return snapshot if snapshot is not None else self._unmeasured_snapshot("Metabolic sampling is pending")
 
-    def _sample_now(self) -> MetabolismSnapshot:
+    def _sample_now(self, *, apply_pressure: bool = True) -> MetabolismSnapshot:
         """Collect and apply a physical pressure observation off the loop."""
         try:
             self._refresh_process()
@@ -306,7 +307,8 @@ class MetabolicMonitor:
                 self._last_snapshot = snapshot
 
             self._sync_registry(snapshot)
-            self._apply_pressure_controls(snapshot)
+            if apply_pressure:
+                self._apply_pressure_controls(snapshot)
             return snapshot
         except _METABOLIC_ERRORS as exc:
             self._remember_error(exc)
@@ -439,19 +441,23 @@ class MetabolicMonitor:
             logger.debug("Registry sync failed in metabolism: %s", exc)
 
     def reduce_load(self) -> bool:
-        """Shed load where there is load to shed, as her pressure controls would at their next look, cooldown and
-        all: the repair her immune system asks of the whole of her as reduce_load/global. Whether a shed was made."""
-        before = self._pressure_actions_total
-        self._apply_pressure_controls(self.get_current_metabolism())
-        return self._pressure_actions_total > before
+        """Return whether this call measurably reduced Aura's owned allocation."""
+        return self._measure_reclamation().improved
 
-    async def recover_memory_pressure(self) -> bool:
-        """Complete the physical repair before returning its result."""
-        return await asyncio.to_thread(self.reduce_load)
+    async def recover_memory_pressure(self) -> RecoveryEffect:
+        """Complete the physical repair off-loop and return its effect."""
+        return await asyncio.to_thread(self._measure_reclamation)
 
-    def _apply_pressure_controls(self, snapshot: MetabolismSnapshot) -> None:
+    def _measure_reclamation(self) -> RecoveryEffect:
+        return self._apply_pressure_controls(self._sample_now(apply_pressure=False))
+
+    @staticmethod
+    def _reclamation_effect(change: int | None, detail: str) -> RecoveryEffect:
+        return RecoveryEffect("Aura-managed memory allocation", "bytes", change, detail)
+
+    def _apply_pressure_controls(self, snapshot: MetabolismSnapshot) -> RecoveryEffect:
         if not snapshot.sample_valid:
-            return
+            return self._reclamation_effect(None, "Memory observation unavailable")
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -459,57 +465,48 @@ class MetabolicMonitor:
         else:
             from core.runtime.executors import behind_the_loop
 
-            # Resample after crossing the boundary. An old read does not
-            # authorize a delayed change to the live cache.
+            # A delayed change needs its own fresh measurement.
             behind_the_loop(f"metabolic_monitor.sample:{id(self)}", self._sample_now)
-            return
+            return self._reclamation_effect(None, "Pressure controls deferred to the sampling thread")
         with self._lock:
             if self._pressure_in_flight:
-                return
+                return self._reclamation_effect(None, "Another pressure check owns this pass")
             self._pressure_in_flight = True
         try:
-            self._apply_observed_pressure(snapshot)
+            return self._apply_observed_pressure(snapshot)
         finally:
             with self._lock:
                 self._pressure_in_flight = False
 
-    def _apply_observed_pressure(self, snapshot: MetabolismSnapshot) -> None:
+    def _apply_observed_pressure(self, snapshot: MetabolismSnapshot) -> RecoveryEffect:
         if snapshot.pressure_state == "nominal":
-            if getattr(self, "_mitigating", False):
+            if self._mitigating:
                 logger.info("Metabolic pressure is over after %d mitigations.", self._pressure_actions_total)
             self._mitigating = False
-            return
-        if not self._eviction_pressure_present(snapshot):
-            logger.debug(
-                "Metabolic pressure observed without eviction pressure: state=%s cpu=%.1f ram=%.1f rss=%.1f disk=%.1f",
-                snapshot.pressure_state,
-                snapshot.cpu_percent,
-                snapshot.ram_percent,
-                snapshot.ram_rss_mb,
-                snapshot.disk_usage_percent,
-            )
-            return
-        # On her clock, which in a measurement run is the run's own and is
-        # rewound with everything else, so how many times she sheds load in a
-        # strain condition does not depend on how fast the machine ran.
+        if snapshot.pressure_state == "nominal" or not self._eviction_pressure_present(snapshot):
+            return self._reclamation_effect(None, "No measured memory pressure authorizes eviction")
+
         now = time.time()
         if now - self._last_pressure_action_at < self._pressure_action_cooldown_s:
-            return
+            return self._reclamation_effect(None, "Memory pressure controls are between samples")
         try:
             from core.resource.resource_governor import EvictionTier, get_resource_governor
 
             tier = EvictionTier.AGGRESSIVE if snapshot.pressure_state == "critical" else EvictionTier.MODERATE
-            invoked = get_resource_governor().execute_eviction(tier)
             self._last_pressure_action_at = now
+            outcome = get_resource_governor().reclaim(tier)
             self._pressure_actions_total += 1
             logger.log(
-                logging.INFO if getattr(self, "_mitigating", False) else logging.WARNING,
-                "Metabolic pressure mitigation executed: state=%s tier=%s callbacks=%d",
-                snapshot.pressure_state,
-                tier.value,
-                invoked,
+                logging.INFO if self._mitigating else logging.WARNING,
+                "Metabolic pressure checked: state=%s tier=%s organ_attempts=%d reclaimed_bytes=%d",
+                snapshot.pressure_state, tier.value, len(outcome.attempts), outcome.reclaimed_bytes,
             )
             self._mitigating = True
+            if not outcome.attempts:
+                return self._reclamation_effect(None, "The pressure pass returned no organ receipts")
+            return self._reclamation_effect(
+                outcome.reclaimed_bytes, f"{len(outcome.attempts)} organ reclamation receipts",
+            )
         except _METABOLIC_ERRORS as exc:
             _record_metabolic_degradation(
                 exc,
@@ -517,6 +514,7 @@ class MetabolicMonitor:
                 severity="degraded",
                 extra={"pressure_state": snapshot.pressure_state},
             )
+            return self._reclamation_effect(None, f"Memory pressure controls failed: {type(exc).__name__}")
 
     def _fallback_snapshot(self, exc: BaseException) -> MetabolismSnapshot:
         fault = f"{type(exc).__name__}: {exc}"
