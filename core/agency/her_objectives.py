@@ -133,7 +133,7 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
     stands, shown = await asyncio.to_thread(doers.stands, milestone.kind, key)
     # A pass something else stopped is not one that came to nothing.
     counted = not came.put_down
-    fruitless = 0 if came.got > 0.0 or stands == DONE or not counted else milestone.fruitless + 1
+    fruitless = 0 if came.got > 0.0 or came.advanced or stands == DONE or not counted else milestone.fruitless + 1
 
     def keep() -> None:
         ledger.milestone_changed(project_id, milestone_id, key=key, tries=milestone.tries + int(counted), fruitless=fruitless,

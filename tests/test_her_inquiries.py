@@ -9,10 +9,12 @@ from core.agency.her_inquiries import (
     LET_GO_AFTER,
     AnswerEvidence,
     Inquiry,
+    InquiryResource,
     NotNowError,
     Page,
     Question,
     Reading,
+    investigate_one,
     look_into_one,
 )
 from core.agency.her_own_time import HerOwnTime
@@ -112,6 +114,59 @@ def test_unreadable_pages_do_not_consume_an_attempt():
     for _ in range(LET_GO_AFTER):
         _pass(inquiry, _of(None, HOMING)[0])
     assert inquiry.next() is None and not inquiry.is_done
+
+
+@pytest.mark.asyncio
+async def test_investigation_changes_resources_with_one_goal_and_checks_new_material():
+    actions = []
+
+    async def unresolved(_question):
+        return None
+
+    async def unavailable(query):
+        actions.append(("first", query))
+        raise NotNowError("busy")
+
+    async def observed(query):
+        actions.append(("second", query))
+        return (HOMING,)
+
+    async def assess(question, material):
+        assert question == QUESTION
+        return CHECKED if material[0].url == HOMING.url else None
+
+    resources = [InquiryResource("an observed endpoint", unavailable, 1.0), InquiryResource("a publication", observed, 1.0)]
+    inquiry = Inquiry(QUESTION)
+    first = await investigate_one(inquiry, resolve=unresolved, assess=assess, resources=resources, seen=lambda _: None)
+    assert first.waiting and first.got == 0
+    resumed = Inquiry.of(inquiry.kept())
+    second = await investigate_one(resumed, resolve=unresolved, assess=assess, resources=resources, seen=lambda _: None)
+    assert second.got == 1 and resumed.is_done and first.question.question == second.question.question
+    assert actions == [("first", QUESTION), ("second", QUESTION)]
+
+
+@pytest.mark.asyncio
+async def test_distinct_sources_can_make_progress_without_an_answer_or_a_repeat():
+    fired = []
+
+    async def unresolved(_question):
+        return None
+
+    def source(name, page):
+        async def read(question):
+            fired.append((name, question))
+            return (page,)
+        return InquiryResource(name, read, 1.0)
+
+    resources = [source("one", PRICES), source("another", PRICES)]
+    inquiry = Inquiry(QUESTION)
+    first = await investigate_one(inquiry, resolve=unresolved, resources=resources, seen=lambda _: None)
+    second = await investigate_one(inquiry, resolve=unresolved, resources=resources, seen=lambda _: None)
+    assert first.advanced and first.got == 0
+    assert not second.advanced and second.got == 0
+    assert await investigate_one(inquiry, resolve=unresolved, resources=resources, seen=lambda _: None) is None
+    assert not inquiry.is_done and inquiry.known() == []
+    assert fired == [("one", QUESTION), ("another", QUESTION)]
 
 
 def test_live_own_time_wires_exact_computation_without_source_search(monkeypatch, tmp_path):

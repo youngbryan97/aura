@@ -11,6 +11,7 @@ import logging
 import math
 import time
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -148,7 +149,8 @@ async def _search(words: str) -> dict[str, Any]:
 async def _pages(words: str) -> list[Any]:
     """The pages her search finds for some words, each read when it is come to."""
     from core.agency.her_inquiries import NotNowError, Page, page_from_her_library
-    from core.understanding.carriers.finding import page_at
+    from core.epistemics.what_she_has_verified import source_text_digest
+    from core.search.pages_read_whole import pages_from_browser_results
 
     result = await _search(words)
     if result.get("ok") is not True:
@@ -160,21 +162,51 @@ async def _pages(words: str) -> list[Any]:
             and c.get("provenance") == "local_corpus" and isinstance(c.get("doc_id"), int)}
 
     async def read(url: str) -> Page | None:
-        says, _why = await page_at(url)
-        return Page(url, says.title, says.text) if says is not None else None
+        try:
+            found = await pages_from_browser_results([(url, "", "")])
+        except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+            record_degradation(ORIGIN, exc, severity="info", action="the source page could not be read")
+            return None
+        if not found:
+            return None
+        page = found[0]
+        read_on = time.strftime("%Y-%m-%d", time.localtime(page.fetched_at))
+        return Page(page.resolved_url or page.url, page.title, page.text, source_text_digest(page.text),
+                    page.canonical_url, read_on)
 
     return [*(lambda url=url: read(url) for url in found),
             *(lambda doc_id=doc_id, title=title: page_from_her_library(doc_id, title) for doc_id, title in kept.items())]
 
 
 async def _looks(inquiry: Any, seen: Any) -> Any:
-    """Resolve a question or retain attributable source material for it."""
-    from core.agency.her_inquiries import look_into_one
+    """Take one reading step within the resources available for the question."""
+    from core.agency.her_inquiries import PAGES, InquiryResource, NotNowError, Page, investigate_one
+    from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
+    from core.security.search_query_privacy import has_private_search_address
 
     async def resolve(question: str) -> AnswerEvidence | None:
         return await asyncio.to_thread(_checked_answer, question)
 
-    return await look_into_one(inquiry, resolve=resolve, pages=_pages, seen=seen)
+    async def web(question: str) -> tuple[Page, ...]:
+        if has_private_search_address(question):
+            raise NotNowError("the query is addressed to a local resource")
+        candidates = (await _pages(question))[:PAGES]
+        pages = tuple(page for page in await asyncio.gather(*(read() for read in candidates)) if page is not None)
+        if candidates and not pages:
+            raise NotNowError("the pages found for the question could not be read")
+        return pages
+
+    async def local(question: str, source: str) -> tuple[Page, ...]:
+        result = await read_local_source(question, source)
+        if not result.completed:
+            raise NotNowError(f"{source} could not be read now")
+        return tuple(Page(piece.address or f"{source}: {piece.where}", piece.where, piece.words, piece.material_digest)
+                     for piece in result.told)
+
+    resources = [InquiryResource(source, partial(local, source=source), WITHIN_S[source]) for source in (LIBRARY, MEMORY)]
+    if not has_private_search_address(inquiry.about):
+        resources.insert(0, InquiryResource(WEB, web, WITHIN_S[WEB]))
+    return await investigate_one(inquiry, resolve=resolve, resources=resources, seen=seen)
 
 
 async def _asks(goal: str) -> str:

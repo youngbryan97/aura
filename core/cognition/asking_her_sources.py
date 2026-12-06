@@ -352,6 +352,14 @@ async def read_local_sources(question: str) -> tuple[SourceRead, ...]:
     return tuple(await _from((LIBRARY, MEMORY), question, ""))
 
 
+async def read_local_source(question: str, source: str) -> SourceRead:
+    """Try one local reading operation without widening the question's scope."""
+    if source not in (LIBRARY, MEMORY):
+        raise ValueError("a local inquiry resource must stay on the host")
+    result, = await _from((source,), question, "")
+    return result
+
+
 def _prior_readings(question: str, scope: str, selected: tuple[str, ...]) -> dict[str, SourceRead]:
     """Reuse completed attempts for the exact same source request."""
     for row in reversed(_recalled().get("questions") or []):

@@ -8,13 +8,13 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import InitVar, asdict, dataclass, field
+from dataclasses import InitVar, asdict, dataclass, field, replace
 from typing import Any
 
 from core.epistemics.checked_answer import AnswerEvidence, Reading
 
-__all__ = ["AnswerEvidence", "Answered", "Inquiry", "LET_GO_AFTER", "NotNowError", "Page", "Pages",
-           "Question", "Reading", "look_into_one", "page_from_her_library"]
+__all__ = ["AnswerEvidence", "Answered", "Inquiry", "InquiryResource", "LET_GO_AFTER", "NotNowError", "Page", "Pages",
+           "Question", "Reading", "investigate_one", "look_into_one", "page_from_her_library"]
 
 logger = logging.getLogger("Aura.HerInquiries")
 
@@ -34,10 +34,34 @@ class Page:
     url: str
     title: str
     text: str
+    material_digest: str = ""
+    canonical_url: str = ""
+    read_at: str = ""
+    related_urls: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "related_urls", tuple(self.related_urls))
 
 
 Pages = Callable[[str], Awaitable[Sequence[Callable[[], Awaitable[Page | None]]]]]
 Resolve = Callable[[str], Awaitable[AnswerEvidence | None]]
+Assess = Callable[[str, Sequence[Page]], Awaitable[AnswerEvidence | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class InquiryResource:
+    """One admitted reading operation and its work bound."""
+
+    name: str
+    read: Callable[[str], Awaitable[Sequence[Page]]]
+    timeout_s: float
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceUse:
+    attempts: int = 0
+    completed: bool = False
+    seconds: float = 0.0
 
 
 @dataclass
@@ -51,12 +75,18 @@ class Question:
     tries: int = 0
     evidence: AnswerEvidence | None = None
     readings: dict[str, str] = field(default_factory=dict)
+    resources: dict[str, ResourceUse] = field(default_factory=dict)
+    material: list[Page] = field(default_factory=list)
 
     @staticmethod
     def of(kept: dict[str, Any]) -> Question:
         body = dict(kept)
         if body.get("evidence") is not None:
             body["evidence"] = AnswerEvidence.of(body["evidence"])
+        if "resources" not in body and body.get("stands") == LET_GO:
+            body.update(stands=OPEN, tries=0)
+        body["resources"] = {key: ResourceUse(**record) for key, record in body.get("resources", {}).items()}
+        body["material"] = [Page(**page) for page in body.get("material", [])[-2 * PAGES:]]
         return Question(**body)
 
     @property
@@ -66,7 +96,7 @@ class Question:
     @property
     def can_retry(self) -> bool:
         return (self.stands == ANSWERED and not self.verified
-                or self.stands in (OPEN, PARTLY) and self.tries < LET_GO_AFTER)
+                or self.stands in (OPEN, PARTLY) and (bool(self.resources) or self.tries < LET_GO_AFTER))
 
     @property
     def credit(self) -> float:
@@ -81,6 +111,9 @@ class Answered:
     read: tuple[str, ...] = ()
     credit_before: InitVar[float] = 0.0
     got: float = field(init=False)
+    resource: str = ""
+    advanced: bool = False
+    waiting: bool = False
 
     def __post_init__(self, credit_before: float) -> None:
         object.__setattr__(self, "got", max(0.0, self.question.credit - credit_before))
@@ -159,11 +192,7 @@ async def look_into_one(inquiry: Inquiry, *, resolve: Resolve, pages: Pages,
     evidence = await resolve(question.question)
     read: list[str] = []
     if evidence is not None and evidence.matches(question.question):
-        question.stands = ANSWERED
-        question.evidence = evidence
-        question.answer = evidence.answer
-        question.quote = evidence.readings[0].excerpt
-        question.where = evidence.readings[0].address
+        _resolved(question, evidence)
     else:
         found = list(await pages(question.search))[:PAGES]
         for open_page in found:
@@ -184,3 +213,90 @@ async def look_into_one(inquiry: Inquiry, *, resolve: Resolve, pages: Pages,
     inquiry.changed_at = time.time()
     logger.info("She asked %r: %s, from %d pages", question.question[:160], question.stands, len(read))
     return Answered(question, tuple(read), credit_before)
+
+
+def _next_resource(question: Question, resources: Sequence[InquiryResource]) -> InquiryResource | None:
+    pending = [(question.resources.get(resource.name, ResourceUse()), resource) for resource in resources]
+    eligible = ((use, resource) for use, resource in pending if not use.completed and use.attempts < LET_GO_AFTER)
+    selected = min(eligible, key=lambda entry: entry[0].attempts, default=None)
+    return selected[1] if selected is not None else None
+
+
+def _keep_material(question: Question, pages: Sequence[Page]) -> tuple[tuple[str, ...], bool]:
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    seen_material = set(question.readings.values())
+    read = {}
+    for page in pages[:PAGES]:
+        digest = page.material_digest or source_text_digest(page.text)
+        if page.url and page.text.strip() and digest:
+            read[page.url] = digest
+            kept = [past for past in question.material if past.url != page.url]
+            question.material = [*kept, replace(page, text=page.text[:PAGE_ROOM], material_digest=digest)][-2 * PAGES:]
+    question.readings.update(read)
+    return tuple(read), bool(set(read.values()) - seen_material)
+
+
+async def investigate_one(
+    inquiry: Inquiry, *, resolve: Resolve, resources: Sequence[InquiryResource],
+    seen: Callable[[Iterable[str]], Any], assess: Assess | None = None,
+) -> Answered | None:
+    """Take a reproducible observation, then keep the remaining paths open."""
+    import asyncio
+
+    if not inquiry.questions and inquiry.about.strip():
+        inquiry.questions.append(Question(inquiry.about.strip(), inquiry.about.strip()))
+    question = inquiry.next()
+    if question is None:
+        return None
+    credit_before = question.credit
+    evidence = await resolve(question.question)
+    if evidence is None and assess is not None and question.material:
+        evidence = await assess(question.question, tuple(question.material))
+    if evidence is not None and evidence.matches(question.question):
+        _resolved(question, evidence)
+        inquiry.changed_at = time.time()
+        return Answered(question, credit_before=credit_before)
+
+    if question.stands == ANSWERED:
+        question.resources.clear()
+        question.tries = 0
+        question.evidence = None
+        question.answer = question.quote = question.where = ""
+    resource = _next_resource(question, resources)
+    if resource is None:
+        question.stands = LET_GO
+        inquiry.changed_at = time.time()
+        return Answered(question, credit_before=credit_before)
+
+    history = question.resources.get(resource.name, ResourceUse())
+    began = time.monotonic()
+    try:
+        async with asyncio.timeout(resource.timeout_s):
+            pages = await resource.read(question.search)
+    except (NotNowError, TimeoutError):
+        pages, completed = (), False
+    else:
+        completed = True
+    question.resources[resource.name] = ResourceUse(history.attempts + 1, completed, time.monotonic() - began)
+    question.tries += 1
+    read, expanded = _keep_material(question, pages)
+    pending = _next_resource(question, resources) is not None
+    question.stands = (PARTLY if question.material else OPEN) if pending else LET_GO
+    inquiry.changed_at = time.time()
+    if read:
+        seen(read)
+        if assess is not None:
+            evidence = await assess(question.question, tuple(question.material))
+    if evidence is not None and evidence.matches(question.question):
+        _resolved(question, evidence)
+    return Answered(question, read, credit_before, resource.name, expanded or (completed and pending),
+                    waiting=not completed and pending)
+
+
+def _resolved(question: Question, evidence: AnswerEvidence) -> None:
+    question.stands = ANSWERED
+    question.evidence = evidence
+    question.answer = evidence.answer
+    question.quote = evidence.readings[0].excerpt
+    question.where = evidence.readings[0].address

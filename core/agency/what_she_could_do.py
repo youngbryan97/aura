@@ -190,7 +190,9 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
         hers.finds(question.question, evidence.answer, ", ".join(r.address for r in evidence.readings),
                    outcome={"inquiry_evidence": dataclasses.asdict(evidence)})
     result = "it is answered" if question.credit else "it remains unresolved"
-    return CameOf(got=one.got, what=f"asked “{_whole(question.question)}”, and {result}; {len(one.read)} pages read, {len(new)} new"), inquiry
+    source = f" from {one.resource}" if one.resource else ""
+    return CameOf(got=one.got, advanced=one.advanced, put_down=one.waiting,
+                  what=f"asked “{_whole(question.question)}”, and {result}. Read {len(one.read)} pages{source}, {len(new)} new"), inquiry
 
 
 
@@ -213,7 +215,7 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
             if came.put_down or came.declined:
                 return came
             await asyncio.to_thread(lambda: record.went(want.thing, FIND_OUT, label=want.label))
-            if came.got <= 0.0:
+            if came.got <= 0.0 and not came.advanced:
                 await asyncio.to_thread(record.failed, want.thing)
             return came
 
