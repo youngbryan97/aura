@@ -9245,6 +9245,32 @@ needs her 27B free (her app down, or her app's own influence trials).
       the best of three ways of asking read 16 of 21 of those same requests right and still took five of that kind away.
       Nothing of it is built in: taking a word that is asked from a program is worse than leaving one that is not. Open:
       telling the words given to a work that are not of it, for those given before 4 December.
+    - 5 December, afternoon, Bryan: "are those kitts fully general, transferrable, cross-domain, and not specific to only a
+      few things?", then "lets build the general version". They were not: records, reckon, the world engine and the board
+      are fixed shapes, and of the 21 programs she was asked for, 8 fit none of them (the lighthouse, the flat share, the
+      instruction cycle, the coin, the settings menu, the failure companion and three explorers). Those were the builds
+      that stalled. What was built:
+      - Which kit a program is built on is weighed by her own system (`core/making/which_kit.py`, F25 on a model decision):
+        each kit, and building by hand, is an option weighed from what was read of the request. 57aaf39da.
+      - One engine for apps (`core/making/pieces/engine.js`): values put in or held, things kept with links between them
+        and lists in them, what is worked out by rules, what doing something or time passing changes, and the words the
+        rules choose. Written by hand as the engine takes them, her 8 programs that no kit held hold on it
+        (`tests/test_one_engine_holds_her_programs.py`). 4572527f6.
+      - What an app that keeps things keeps is read by her own readers (`core/making/what_an_app_keeps.py`) and no longer
+        filled in by her model: the things kept, each one's fields, the kind of each, and who did something as a link to
+        the people kept. On 15 requests written for it and run once: 15 of 15 things, 45 of 55 fields, 41 of 45 kinds.
+        377423096.
+      - An app can be built on the engine as on a kit (ENGINE_APP in `core/making/kits.py`), and five apps written by hand
+        hold every check of an app in a page. A flat share of 300 people and 300 payments took 2,329 ms to show against a
+        bar of 160; the engine now reads each state once and answers "payments where paid_by = it" from an index of the
+        list, as a database indexes a join, and shows it in 17 ms (in node). fa6c54c27.
+      - What could be of a game naming many things is held exactly (`core/cognition/held_apart.py`): each thing's
+        unknowns are held apart around how the player moves and whether it jumps, the only unknowns they share. The kite
+        request naming seven things took 72.6 s held as joint blocks to 10,000, weighed roughly past them; held apart it
+        takes 10.8 s and every share is exact. 6753635c5.
+      Open: no reader yet turns a request into the engine, so it is chosen for nothing; what is worked out ("the fewest
+      payments that settle everyone up", "how this week compares with last week") is read as words and set aside; what
+      kind of program is asked for, and the reckon kit's sums, are still her model's.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
