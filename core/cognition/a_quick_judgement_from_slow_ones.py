@@ -18,10 +18,14 @@ Aura_Cognition_5 92% of a core at a_quick_judgement_from_slow_ones.py:61 _dense"
 """
 from __future__ import annotations
 
-import io
 import logging
+import os
+import subprocess
 import sys
+import tempfile
+from zipfile import BadZipFile
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -44,6 +48,8 @@ PULL = 1e-5
 BATCH = 1024
 #: The unit the layer's output is learned in, in the judgement's own units: the layer is fitted on numbers near one.
 UNIT = 100.0
+#: The background operation owns at most thirty minutes, including its child.
+FIT_WORKER_BUDGET_S = 1800.0
 
 
 @dataclass
@@ -127,17 +133,25 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
     narrowest first. None where too few occasions to hold any back, or where no layer foretells what it was not fitted
     on better than the glance alone.
 
-    Fitted in a child process, which this waits on without holding the interpreter. Where no child can be had, it is
-    fitted here, and that is recorded."""
-    # Indices travel as int32, half the bytes this thread packs: a part's index is below ``inputs``.
-    asked = _packed(parts=np.asarray(parts, dtype=np.int32), glance=np.asarray(glance, dtype=np.float64),
-                    slow=np.asarray(slow, dtype=np.float64), occasions=np.asarray(occasions),
-                    inputs=np.array(int(inputs)), scale=np.array(float(scale)), seed=np.array(int(seed)),
-                    widths=np.array([int(w) for w in widths], dtype=np.int64))
-    answer = _in_a_process_of_its_own(asked)
-    if answer is None:
+    Fitted in a child process. A live runtime can keep its existing judgement
+    if that fit is unavailable; offline callers may complete the fit locally."""
+    asked = {
+        "parts": np.asarray(parts, dtype=np.int32),
+        "glance": np.asarray(glance, dtype=np.float64),
+        "slow": np.asarray(slow, dtype=np.float64),
+        "occasions": np.asarray(occasions),
+        "inputs": np.array(int(inputs)),
+        "scale": np.array(float(scale)),
+        "seed": np.array(int(seed)),
+        "widths": np.asarray(widths, dtype=np.int64),
+    }
+    found = _in_a_process_of_its_own(asked)
+    if found is None:
+        from core.runtime.state_ownership import RuntimeProfile, runtime_profile
+
+        if runtime_profile() is RuntimeProfile.LIVE:
+            return None
         return _learned_here(parts, glance, slow, occasions, inputs=inputs, scale=scale, seed=seed, widths=widths)
-    found = _unpacked(answer)
     if not bool(found["learned"]):
         return None
     return LearnedJudgement(first=found["first"], first_bias=found["first_bias"], out=found["out"],
@@ -145,66 +159,47 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
                             held_out_after=float(found["held_out_after"]))
 
 
-def _packed(**arrays: np.ndarray) -> bytes:
-    buffer = io.BytesIO()
-    np.savez(buffer, **arrays)
-    return buffer.getvalue()
+def _in_a_process_of_its_own(asked: dict[str, np.ndarray]) -> dict[str, np.ndarray] | None:
+    """Give the child seekable files so the caller only waits for completion."""
+    from core.governance_context import GovernanceViolation
+    from core.runtime.errors import record_degradation
+    from core.runtime.subprocess_gateway import get_subprocess_gateway
 
-
-def _unpacked(data: bytes) -> dict[str, np.ndarray]:
-    with np.load(io.BytesIO(data), allow_pickle=False) as found:
-        return {name: found[name] for name in found.files}
-
-
-def _in_a_process_of_its_own(asked: bytes) -> bytes | None:
-    """The child's answer to ``asked``, or None, recorded, when no child could be had or it gave none."""
-    import os  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-
-    from core.governance_context import GovernanceViolation  # noqa: PLC0415
-    from core.runtime.errors import record_degradation  # noqa: PLC0415
-    from core.runtime.subprocess_gateway import get_subprocess_gateway  # noqa: PLC0415
-
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    root = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
-    environment["PYTHONPATH"] = root + os.pathsep + environment.get("PYTHONPATH", "")
-    # One thread of numerics, as core/agency/working_out_what_matters.py gives its child: the fit took one core here.
+    environment["PYTHONPATH"] = str(root) + os.pathsep + environment.get("PYTHONPATH", "")
     for threads in ("OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS"):
         environment[threads] = "1"
     try:
-        child = get_subprocess_gateway().spawn(
-            [sys.executable, "-m", "core.cognition.a_quick_judgement_from_slow_ones"],
-            cwd=root,
-            env=environment,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=False,
-            start_new_session=False,
-            read_only=True,
-            source="cognition.a_quick_judgement_from_slow_ones",
-            accelerator_capability="none",
-            preexec_fn=lambda: os.nice(10),
+        with tempfile.TemporaryFile() as request, tempfile.TemporaryFile() as result, tempfile.TemporaryFile() as errors:
+            np.savez(request, **asked)
+            request.seek(0)
+            child = get_subprocess_gateway().spawn(
+                [sys.executable, "-m", "core.cognition.a_quick_judgement_from_slow_ones"],
+                cwd=root, env=environment, stdin=request, stdout=result, stderr=errors,
+                text=False, start_new_session=False, read_only=True,
+                source="cognition.a_quick_judgement_from_slow_ones",
+                accelerator_capability="none",
+            )
+            try:
+                child.wait(timeout=FIT_WORKER_BUDGET_S)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                raise
+            if child.returncode != 0:
+                errors.seek(max(0, errors.tell() - 600))
+                tail = errors.read(600).decode("utf-8", "replace")
+                raise RuntimeError(f"exit {child.returncode}: {tail}")
+            result.seek(0)
+            with np.load(result, allow_pickle=False) as found:
+                return {name: found[name] for name in found.files}
+    except (BadZipFile, GovernanceViolation, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        record_degradation(
+            "cognition.a_quick_judgement_from_slow_ones", exc, severity="warning",
+            action="the isolated fit gave no result; the existing judgement stays in service",
         )
-    except (OSError, ValueError, GovernanceViolation) as why:
-        record_degradation("cognition.a_quick_judgement_from_slow_ones", why, severity="warning",
-                           action="fitted on a thread of her runtime: no process of its own could be had")
         return None
-    try:
-        said, complaint = child.communicate(asked)
-    except (OSError, ValueError) as why:
-        child.kill()
-        child.wait()
-        record_degradation("cognition.a_quick_judgement_from_slow_ones", why, severity="warning",
-                           action="fitted on a thread of her runtime: its process stopped answering")
-        return None
-    if child.returncode != 0 or not said:
-        tail = (complaint or b"").decode("utf-8", "replace")[-600:]
-        record_degradation("cognition.a_quick_judgement_from_slow_ones",
-                           RuntimeError(f"exit {child.returncode}: {tail}"), severity="warning",
-                           action="fitted on a thread of her runtime: its process gave no answer")
-        return None
-    return said
 
 
 def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
@@ -240,18 +235,21 @@ def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occas
 
 
 def _answer_one() -> int:
-    """The child: what was asked on stdin, fitted, and the answer on stdout."""
-    asked = _unpacked(sys.stdin.buffer.read())
-    learned = _learned_here(asked["parts"].astype(np.int64), asked["glance"], asked["slow"], asked["occasions"],
-                            inputs=int(asked["inputs"]), scale=float(asked["scale"]), seed=int(asked["seed"]),
-                            widths=tuple(int(w) for w in asked["widths"]))
+    """Read one private request file and leave the fitted result in another."""
+    if hasattr(os, "nice"):
+        os.nice(10)
+    with np.load(sys.stdin.buffer, allow_pickle=False) as asked:
+        learned = _learned_here(asked["parts"].astype(np.int64), asked["glance"], asked["slow"], asked["occasions"],
+                                inputs=int(asked["inputs"]), scale=float(asked["scale"]), seed=int(asked["seed"]),
+                                widths=tuple(int(w) for w in asked["widths"]))
     if learned is None:
-        sys.stdout.buffer.write(_packed(learned=np.array(False)))
+        np.savez(sys.stdout.buffer, learned=np.array(False))
     else:
-        sys.stdout.buffer.write(_packed(
-            learned=np.array(True), first=learned.first, first_bias=learned.first_bias, out=learned.out,
-            out_bias=np.array(learned.out_bias), held_out_before=np.array(learned.held_out_before),
-            held_out_after=np.array(learned.held_out_after)))
+        np.savez(
+            sys.stdout.buffer, learned=np.array(True), first=learned.first, first_bias=learned.first_bias,
+            out=learned.out, out_bias=np.array(learned.out_bias),
+            held_out_before=np.array(learned.held_out_before), held_out_after=np.array(learned.held_out_after),
+        )
     sys.stdout.buffer.flush()
     return 0
 

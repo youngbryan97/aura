@@ -59,7 +59,7 @@ def test_the_child_answers_and_the_thread_that_asked_does_not_do_the_fit(monkeyp
     assert spent_asking < spent_here / 2, (spent_asking, spent_here)
 
 
-def test_where_no_child_can_be_had_it_is_fitted_here_and_that_is_recorded(monkeypatch):
+def test_offline_fit_can_run_here_when_no_child_is_available(monkeypatch):
     from core.runtime import subprocess_gateway
 
     recorded: list[str] = []
@@ -76,4 +76,18 @@ def test_where_no_child_can_be_had_it_is_fitted_here_and_that_is_recorded(monkey
     here = quick._learned_here(parts, glance, slow, game, inputs=inputs, scale=200.0, widths=(8, 16))
     assert learned is not None and here is not None
     assert learned.held_out_after == pytest.approx(here.held_out_after)
-    assert recorded and "fitted on a thread of her runtime" in recorded[0]
+    assert recorded and "isolated fit gave no result" in recorded[0]
+
+
+def test_live_fit_failure_does_not_move_work_back_into_the_runtime(monkeypatch):
+    from core.runtime import state_ownership
+
+    monkeypatch.setattr(state_ownership, "runtime_profile", lambda: state_ownership.RuntimeProfile.LIVE)
+    monkeypatch.setattr(quick, "_in_a_process_of_its_own", lambda _asked: None)
+
+    def unsafe_fallback(*args, **kwargs):
+        pytest.fail("the live runtime tried the heavy fit in its own interpreter")
+
+    monkeypatch.setattr(quick, "_learned_here", unsafe_fallback)
+    parts, glance, slow, game, inputs = _problem(32)
+    assert quick.learned_from_slow_ones(parts, glance, slow, game, inputs=inputs, scale=200.0) is None
