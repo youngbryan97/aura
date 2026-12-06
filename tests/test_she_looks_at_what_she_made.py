@@ -314,7 +314,7 @@ def test_what_she_would_have_changed_and_does_not_hold_is_let_go_and_what_was_as
 
     made, built = _a_maker(tmp_path, _VIEW, None)
     phantom = "Fix the rendering bug where the Add button appears twice"
-    made.design.rules += [Rule(says=phantom)]
+    made.design.rules = [Rule(says="a dish can be added", of="Dishes to cook"), Rule(says=phantom, of="")]
     made.has = ["a dish can be added", phantom]
     made.last_view = {"code": "x", "thinks": "", "would_change": [phantom], "came": ""}
     made.parts.tests = 'test("a dish can be added", t => {});\n\ntest("' + phantom + '", t => {});\n\ntest("' + phantom + ', tested again", t => {});'
@@ -329,6 +329,29 @@ def test_what_she_would_have_changed_and_does_not_hold_is_let_go_and_what_was_as
     assert phantom not in made.parts.tests and 'test("a dish can be added"' in made.parts.tests and built == ["kept"]
     assert any("I let go" in (row.get("words") or "") for row in made.work.seen()["happened"])
     assert [r.name for r in made.trial.failing()] == ["a dish can be added"], "what was asked still has to hold"
+
+
+def test_what_nobody_asked_for_is_had_where_it_holds_and_let_go_where_mending_could_not_make_it_hold(tmp_path):
+    """LIVE 5 December 2026 a cycling log circled for over an hour on "A week is defined as starting on Monday and ending on
+    Sunday", which her model had given its design as what anybody would expect, while its own checks held 23 of 24."""
+    from core.making.trying import Result, Trial
+
+    made, built = _a_maker(tmp_path, _VIEW, None)
+    asked, expected, holds = "a dish can be added", "A week starts on Monday", "a dish can be taken out"
+    made.design.rules = [Rule(says=asked, of="dishes to cook"), Rule(says=expected), Rule(says=holds)]
+    made.has = [asked, expected, holds]
+    made.parts.tests = "\n\n".join(f'test("{r}", t => {{}});' for r in made.has)
+    made.trial = Trial(rules=[Result(asked, False, "no"), Result(expected, False, "Sunday"), Result(holds, True)])
+
+    async def tried(*_a, **_k):
+        return Trial(rules=[Result(asked, False, "no"), Result(holds, True)])
+
+    made.tried = tried
+    assert made.her_own() == {expected, holds}
+    asyncio.run(made.her_own_that_do_not_hold_let_go())
+    assert [r.says for r in made.design.rules] == [asked, holds], "what was asked stays, and what nobody asked for stays where it holds"
+    assert expected not in made.parts.tests and built == ["kept"]
+    assert any("What nobody asked of it" in (row.get("words") or "") for row in made.work.seen()["happened"])
 
 
 def test_what_she_thinks_of_having_told_something_is_kept_and_not_one_more_thing_to_tell(tmp_path):

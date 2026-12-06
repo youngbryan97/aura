@@ -1902,9 +1902,16 @@ class _Maker:
         return await as_she_saw_it(await looked_at(design, self.parts.code(), self.parts.tests, self.browser, pictures=pictures), self.eyes)
 
     def her_own(self) -> set[str]:
-        """The rules of it that were hers and not anybody's asking: what her model would have changed of it as she looked at it, in a
-        program made before 5 December 2026, when it was asked to choose that (core/making/her_view.py)."""
-        return {str(c).strip() for c in self.last_view.get("would_change") or []}
+        """The rules of it that nobody asked for: those its design was given as what anybody would expect of a program of its kind,
+        in no words of whoever asked (``Rule.of`` empty), and what her model would have changed of it as she looked at it, in a
+        program made before 5 December 2026. Her model chose each of them; what anybody would expect of any finished program is
+        her own checks of it.
+
+        LIVE 5 December 2026 a cycling log circled for over an hour on "A week is defined as starting on Monday and ending on
+        Sunday" and on keeping rides "in local storage", which nobody had asked for, while its own checks held 23 of 24."""
+        design = self.design
+        mine = {rule.says for rule in design.rules if not rule.of} if design is not None else set()
+        return mine | {str(c).strip() for c in self.last_view.get("would_change") or []}
 
     async def _what_adds(self, asks: list[str], design: Design) -> list[str]:
         """Of what they asked, what the design made no rule of and that asks for something its rules do not already make so,
@@ -1950,8 +1957,8 @@ class _Maker:
         await self.kept()
 
     async def her_own_that_do_not_hold_let_go(self) -> None:
-        """What she would have changed of it and does not hold once it has been mended, let go of, with its tests: what was asked
-        and what any finished program is holds, and what she chose to add to it is had only where it holds too. LIVE 28 November
+        """What nobody asked of it (``her_own``) and does not hold once it has been mended, let go of, with its tests: what was asked
+        and what any finished program is holds, and what her model chose to add to it is had only where it holds too. LIVE 28 November
         2026 a vocabulary trainer was held to "Fix the rendering bug where 'Add a New Word' and 'Start Quiz' buttons appear
         twice", which her eyes had seen and was not so, and it could never be done."""
         design = self.design
@@ -1966,7 +1973,7 @@ class _Maker:
         self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for name, text in found if rule_of(name) not in says)]).strip()
         design.rules = [rule for rule in design.rules if rule.says not in says]
         self.has = [rule for rule in self.has if rule not in says]
-        self.work.says("What I would have changed of it and could not make hold, I let go: " + "; ".join(sorted(says))[:600] + ".")
+        self.work.says("What nobody asked of it and could not be made to hold, I let go: " + "; ".join(sorted(says))[:600] + ".")
         self.trial = await self.tried(what="Trying it without what I let go")
         await self.kept()
 

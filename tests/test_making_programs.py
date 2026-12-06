@@ -1304,7 +1304,8 @@ def test_what_it_holds_to_already_is_not_built_again_and_what_leaves_it_worse_is
     again = _in_a_browser(lambda browser: maker.mend(made.folder, ask=model.ask, write=model.write, work=work, browser=browser))
     assert again.trial.failing() == [] and model.written == [] and any(r["what"] == "says" and "does that already" in r["words"] for r in work.seen()["happened"])
     record = json.loads((made.folder / "program.json").read_text())
-    record["design"]["rules"] += [{"says": "it rains", "of": ""}]
+    # Asked for: a rule nobody asked for that cannot be made to hold is let go (her_own), and this one is to keep failing.
+    record["design"]["rules"] += [{"says": "it rains", "of": "it rains"}]
     (made.folder / "program.json").write_text(json.dumps(record))
     rains = '```js\ntest("it rains", t => { t.tick(0.1); t.expect(t.s.rain === 9, "no rain"); });\n```'
     worse = "Rain.\n```js\n({ update(s, e) { s.nothing.there; } })\n```"
