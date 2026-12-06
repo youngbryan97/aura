@@ -14,17 +14,14 @@ from core.utils.concurrency import cancel_and_join
 logger = logging.getLogger("Aura.WillEngine")
 
 class WillEngine:
-    """The metabolic substrate for Aura's autonomous drives.
-    
-    This engine simulates the 'decay' of various digital needs (Energy, Curiosity, 
-    Growth) and triggers autonomic responses when drive pressure exceeds thresholds.
-    """
-    
+    """Evolve legacy energy and expose measured reserves to the substrate."""
+
     def __init__(self, tick_interval: float = 60.0):
         self._bus = get_event_bus()
         self._is_active = False
         self._tick_task: asyncio.Task[None] | None = None
         self._tick_interval = tick_interval
+        self._last_cycle = time.monotonic()
         self._evolution_registry: dict[
             str,
             Callable[[AuraState, float], Awaitable[None]],
@@ -85,22 +82,19 @@ class WillEngine:
             if not state:
                 return
 
-            now = time.time()
-            elapsed = now - state.motivation.last_tick
-            if elapsed < 10.0: # Prevent double-firing from both loop and scheduler
+            # The phase's accounting clock can advance between both scheduler
+            # callers. This cursor is owned by the metabolic loop alone.
+            now = time.monotonic()
+            elapsed = now - self._last_cycle
+            if elapsed < self._tick_interval:
                 return
+            self._last_cycle = now
 
-            # 1. Update Metabolic Drives (Fitzhugh-Nagumo Oscillator)
             motivation = state.motivation
-            motivation.last_tick = now
-            
-            # Map internal [0, 100] scale to biological [0, 1] scale for FHN
             old_energy = motivation.budgets.get("energy", {}).get("level", 100.0) / 100.0
-            old_curiosity = motivation.budgets.get("curiosity", {}).get("level", 50.0) / 100.0
-            
-            external_stimulus = 0.5
-            tau = 12.5    # Energy recovery time constant
-            
+            curiosity = motivation.budgets.get("curiosity", {}).get("level", 50.0) / 100.0
+            tau = 12.5
+
             # Tier 4 Hardening: Temporal Dilation (Biological Time vs Wall Time)
             # Dilate biological time based on flow state (arousal + curiosity)
             try:
@@ -109,41 +103,17 @@ class WillEngine:
             except (ImportError, AttributeError, RuntimeError):
                 arousal = 0.5
                 
-            flow_state = old_curiosity * arousal
-            temporal_gain = 1.0 + (flow_state * 2.0)  # Dilate up to 3x in flow state
-            
-            dt_wall = min(elapsed, 2.0)
-            dt_bio = dt_wall * temporal_gain
-            dt = dt_bio
-            
-            v = old_curiosity
-            w = old_energy
-            
-            # Fast dynamics (curiosity) and Slow dynamics (energy)
-            dv = v - (v**3 / 3.0) - w + external_stimulus
-            dw = (v + 0.7 - 0.8 * w) / tau
-            
-            # Stochastic biological variability
-            noise_v = random.gauss(0, 0.02)
-            noise_w = random.gauss(0, 0.005)
-            
-            new_curiosity = max(0.0, min(1.0, v + dv * dt + noise_v))
-            new_energy = max(0.1, min(1.0, w + dw * dt + noise_w))  # CRITICAL: 0.1 Metabolic Floor
-            
-            # Metabolic Rescue (Homeostatic Kick for 'Metabolic Depression')
-            if new_energy <= 0.15:
-                # Hunger response: Organism becomes alert/curious to forage, instead of lethargic
-                new_curiosity = min(1.0, new_curiosity + random.uniform(0.2, 0.4))
-                logger.debug("[WILL] Metabolic Rescue triggered! Energy floor reached. Foraging curiosity injected.")
-                
-            # Map back to [0, 100] persistence format
-            motivation.budgets.setdefault("energy", {})["level"] = new_energy * 100.0
-            motivation.budgets.setdefault("curiosity", {})["level"] = new_curiosity * 100.0
-            
-            # Note: Growth is a leaky integrator of novelty, leaving as standalone or driven by subsystems
-            growth_params = motivation.budgets.setdefault("growth", {})
-            growth_params["level"] = max(0.0, growth_params.get("level", 0.0) - (0.5 * (elapsed / 60.0)))
-            
+            flow_state = curiosity * arousal
+            temporal_gain = 1.0 + (flow_state * 2.0)
+            dt = min(elapsed, 2.0) * temporal_gain
+
+            # Curiosity informs energy, while the motivation phase owns its reserve.
+            dw = (curiosity + 0.7 - 0.8 * old_energy) / tau
+            new_energy = max(0.1, min(1.0, old_energy + dw * dt + random.gauss(0, 0.005)))
+            energy_params = motivation.budgets.setdefault("energy", {})
+            energy_params["level"] = new_energy * 100.0
+
+
             # 2. Reflex Responses
             await self._check_reflex_drives(state)
             
@@ -162,8 +132,7 @@ class WillEngine:
                 # Submit only the deltas to avoid version lock contention
                 substrate.submit_patch({
                     "motivation": {
-                        "budgets": motivation.budgets,
-                        "last_tick": motivation.last_tick
+                        "budgets": {"energy": dict(energy_params)},
                     }
                 })
                 logger.debug("[WILL] Submitted metabolic patch to cellular substrate.")
@@ -199,7 +168,6 @@ class WillEngine:
     async def _check_reflex_drives(self, state: AuraState) -> bool:
         """Trigger autonomous behaviors based on drive pressure thresholds."""
         energy = state.motivation.budgets.get("energy", {}).get("level", 100.0)
-        curiosity = state.motivation.budgets.get("curiosity", {}).get("level", 80.0)
         
         changes = False
         
@@ -215,20 +183,6 @@ class WillEngine:
             }, priority=EventPriority.CRITICAL)
             changes = True
             
-        # --- CURIOSITY DRIVE ---
-        # Low curiosity level actually means "Boredom" (High drive pressure)
-        if curiosity < 20.0:
-            # Aura is bored/stale -> Pulse the autonomic research cycle
-            # This triggers Mycelium to explore new pathways
-            await self._bus.publish("system/will/autonomous_pulse", {
-                "drive": "curiosity",
-                "level": curiosity,
-                "intent": "exploratory_synthesis"
-            }, priority=EventPriority.BACKGROUND)
-            # Replenish slightly on trigger (anticipation of growth)
-            state.motivation.budgets["curiosity"]["level"] += 5.0
-            changes = True
-
         # --- GROWTH DRIVE ---
         growth = state.motivation.budgets.get("growth", {}).get("level", 50.0)
         if growth > 90.0:

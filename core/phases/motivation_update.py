@@ -122,10 +122,8 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         next_state = state
         
         # 1. Budget Ticking (Metabolism)
-        now = time.time()
-        dt = now - mot.last_tick
-        if dt > 300:
-            dt = 300  # Cap delta
+        now = max(time.time(), mot.last_tick)
+        dt = min(now - mot.last_tick, 300.0)
         
         # Conversation energy slows social drive decay — active engagement satisfies social need
         conv_energy = getattr(state.cognition, "conversation_energy", 0.0)
@@ -165,7 +163,7 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         before = MotivationUpdatePhase._budget_total(mot)
 
         for name, budget in mot.budgets.items():
-            if legacy_metabolism_active and name in {"energy", "curiosity"}:
+            if legacy_metabolism_active and name == "energy":
                 continue
             decay = budget.get("decay", 0.0)
             level = budget.get("level", 100.0)

@@ -406,10 +406,20 @@ class TestDriveSatisfaction:
         assert "satisfy" in source
         assert "social" in source
 
-    def test_response_policy_satisfies_competence(self):
-        """Completing objectives should satisfy competence drive."""
-        import inspect
-        from core.runtime.response_policy import clear_background_generation
-        source = inspect.getsource(clear_background_generation)
-        assert "satisfy" in source
-        assert "competence" in source
+    def test_suppressed_background_draft_does_not_reward_unfinished_work(self, monkeypatch):
+        from unittest.mock import Mock
+
+        from core.runtime import response_policy
+
+        reward = Mock()
+        drive = SimpleNamespace(satisfy=reward)
+        monkeypatch.setattr(response_policy, "get_runtime_service", lambda *a, **kw: drive, raising=False)
+        monkeypatch.setattr(response_policy, "get_task_tracker", lambda: Mock(), raising=False)
+        monkeypatch.setattr(response_policy, "is_shutdown_requested", lambda: False, raising=False)
+        objective = "Researching whether a result is repeatable"
+        cognition = SimpleNamespace(current_objective=objective, last_response="unfinished draft")
+        response_policy.clear_background_generation(SimpleNamespace(cognition=cognition), objective)
+
+        assert cognition.last_response == ""
+        assert cognition.current_objective == ""
+        reward.assert_not_called()
