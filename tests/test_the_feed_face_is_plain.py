@@ -115,3 +115,35 @@ def test_the_share_of_the_feed_with_a_plain_face_does_not_fall():
     baseline = json.loads(tool.BASELINE.read_text(encoding="utf-8"))["share"]
     assert measured["share"] + 1e-9 >= baseline, (measured["share"], baseline, measured["missing"][:5])
     assert time.monotonic() - started < 120
+
+
+
+def test_structured_records_keep_the_owned_plain_face_and_technical_detail():
+    import json
+
+    from structlog.processors import JSONRenderer
+    from structlog.stdlib import PositionalArgumentsFormatter
+
+    from core.observability.logging_config import _preserve_feed_face, _redact_processor, _with_feed_face
+
+    row = next(row for row in ROWS if row["says"].startswith("UI log buffer at capacity"))
+    record = {"logger": row["logger"], "event": row["says"], "positional_args": (1, 8, 1553), "level": "info"}
+    formatter = PositionalArgumentsFormatter()
+    labelled = _preserve_feed_face(None, "info", record)
+    rendered = _with_feed_face(JSONRenderer())(None, "info", _redact_processor(None, "info", formatter(None, "info", labelled)))
+    assert rendered["extra"]["plain"] == plain_feed.plain_face(row["logger"], row["says"], (1, 8, 1553))
+    raw = json.loads(rendered["msg"])
+    assert raw["event"] == row["says"] % (1, 8, 1553)
+    assert "_aura_feed_face" not in raw
+
+
+def test_uncatalogued_structured_events_show_the_redacted_text_at_the_surface():
+    from structlog.processors import JSONRenderer
+
+    from core.observability.logging_config import _preserve_feed_face, _redact_processor, _with_feed_face
+
+    event = {"logger": "Aura.Example", "event": "Service response token=H1ABCDEF1234", "seconds": 12}
+    labelled = _preserve_feed_face(None, "info", event)
+    rendered = _with_feed_face(JSONRenderer())(None, "info", _redact_processor(None, "info", labelled))
+    assert rendered["extra"]["plain"] == "Service response token=[REDACTED_TOKEN]"
+    assert "H1ABCDEF1234" not in rendered["msg"]

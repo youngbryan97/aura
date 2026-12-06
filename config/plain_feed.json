@@ -1,6 +1,31 @@
 {
  "lines": [
   {
+   "logger": "Aura.FaultTaxonomy",
+   "says": "FAULT %s [%s] in %s: %s%s",
+   "plain": "She recorded a {1} fault in {2}. {3}"
+  },
+  {
+   "logger": "Memory.Episodic",
+   "says": "[EngramPlasticity] recall homeostatic pressure high (%.2f) — one attractor dominating; competition damping it.",
+   "plain": "One memory pattern was dominating recall. The recall system reduced its influence."
+  },
+  {
+   "logger": "Aura.Mycelium",
+   "says": "[MYCELIUM] Neural Root owner-attested: %s",
+   "plain": "The runtime verified the owner of a connected process ({0})."
+  },
+  {
+   "logger": "core.state.state_repository",
+   "says": "✓ [STATE] Proxy Attached and Synced from Shared Memory",
+   "plain": "She connected to shared memory and read the current state."
+  },
+  {
+   "logger": "Aura.CapabilityEngine",
+   "says": "✓ CapabilityEngine online (catalog loads on first access)",
+   "plain": "The capability engine is available. It loads the tool catalog on first use."
+  },
+  {
    "logger": "Aura.Will",
    "says": "UnifiedWill: outcome reinforced for receipt %s: outcome=%s, reward=%.3f, updated assertiveness=%.3f",
    "plain": "Her will noted how one of her decisions turned out ({1}) and adjusted how readily she acts."
@@ -197,8 +222,8 @@
   },
   {
    "logger": "Consciousness.SubstrateAuthority",
-   "says": "SubstrateAuthority: neurochemical %s began (%s); events still moving her cortisol: %s.",
-   "plain": "A {0} response began in her simulated body chemistry ({1})."
+   "says": "SubstrateAuthority: neurochemical %s began (%s); recent measured changes to %s when applied: %s.",
+   "plain": "A {0} response began in her simulated body chemistry ({1}). Recorded changes to {2} came from {3}."
   },
   {
    "logger": "Brain.HealthRouter",
@@ -218,7 +243,7 @@
   {
    "logger": "Aura.Server",
    "says": "UI log buffer at capacity: rotated out %d warning+ records since last report (session totals: %d warning+, %d all levels); newest records preserved.",
-   "plain": "The feed's replay buffer is full, so its oldest lines are let go. Everything in it was shown when it happened."
+   "plain": "The feed kept its newest lines. The replay buffer dropped {0} warnings or errors since the last report."
   },
   {
    "logger": "Aura.AdaptiveImmunity",
@@ -297,8 +322,8 @@
   },
   {
    "logger": "Aura.WhatSheGaveMeaning",
-   "says": "kept %d meaning(s) and %d derived word(s) in %d way(s) of building",
-   "plain": "Saved {0} meanings she has given things and {1} words she made from them."
+   "says": "Saved %d meanings, %d derived addressings and operations, %d constructors, and %d other definitions.",
+   "plain": "Saved {0} meanings, {1} derived references and operations, {2} ways to construct things, and {3} other definitions."
   },
   {
    "logger": "Aura.DreamCoordinator",
@@ -672,8 +697,8 @@
   },
   {
    "logger": "Cognition.Narrative",
-   "says": "[NARRATIVE] Journal held back (%s): no entry written; it is tried again in five minutes.",
-   "plain": "No journal entry this time ({0}); she tries again in five minutes."
+   "says": "[NARRATIVE] Episode index write was not confirmed; will retry.",
+   "plain": "She will retry saving the index of recent experiences after the write came back unconfirmed."
   },
   {
    "logger": "core.utils.task_tracker",

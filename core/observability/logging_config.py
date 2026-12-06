@@ -60,6 +60,29 @@ def _redact_processor(_: Any, __: Any, event_dict: dict[str, Any]) -> dict[str, 
     return event_dict
 
 
+def _preserve_feed_face(_: Any, __: Any, event: dict[str, Any]) -> dict[str, Any]:
+    """Read an owned log message before rendering drops its format arguments."""
+    from core.observability.plain_feed import plain_face
+
+    declared = event.get("plain")
+    face = declared if isinstance(declared, str) and declared.strip() else plain_face(
+        str(event.get("logger") or ""), event.get("event"), event.get("positional_args", ()),
+    )
+    if face:
+        event["_aura_feed_face"] = face
+    return event
+
+
+def _with_feed_face(renderer: Any) -> Any:
+    """Send the rendered record and its readable event through the stdlib bridge."""
+    def render(log: Any, level: str, event: dict[str, Any]) -> dict[str, Any]:
+        chosen = event.pop("_aura_feed_face", None) or event.get("event")
+        rendered = renderer(log, level, event)
+        extra = {"plain": chosen} if isinstance(chosen, str) and chosen.strip() else {}
+        return {"msg": rendered, "extra": extra}
+    return render
+
+
 class JsonLineFormatter(logging.Formatter):
     """Render every record — structlog or plain stdlib — as one redacted JSON object per line.
 
@@ -282,12 +305,13 @@ def setup_logging(
             structlog.contextvars.merge_contextvars,
             structlog.stdlib.add_logger_name,
             structlog.stdlib.add_log_level,
+            _preserve_feed_face,
             structlog.stdlib.PositionalArgumentsFormatter(),
             structlog.processors.TimeStamper(fmt="iso"),
             structlog.processors.StackInfoRenderer(),
             structlog.processors.format_exc_info,
             _redact_processor,
-            renderer
+            _with_feed_face(renderer),
         ],
         context_class=dict,
         logger_factory=structlog.stdlib.LoggerFactory(),
