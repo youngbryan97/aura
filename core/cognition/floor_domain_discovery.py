@@ -358,7 +358,7 @@ def _successor_boundaries(
 
 
 def discover_action_witnesses(
-    model: FloorTransitionModel, actions: IntegerChoices, inputs: Mapping[str, IntegerChoices],
+    model: FloorTransitionModel, actions: IntegerChoices | None, inputs: Mapping[str, IntegerChoices],
     *, fuel: int, max_candidates: int,
 ) -> tuple[tuple[OpenFloorProgram, ...], int]:
     """Invert supported legality and successor constraints into state-only witnesses."""
@@ -407,14 +407,14 @@ def discover_action_witnesses(
 
     try:
         add_boundaries(_affine_boundaries(model.legal, meter))
-        if len(proposals) < max_candidates:
+        if actions is not None and len(proposals) < max_candidates:
             for witness in _modular_witnesses(model, actions, meter):
                 proposals.setdefault(witness, None)
                 if len(proposals) >= max_candidates:
                     break
         if len(proposals) < max_candidates:
             add_boundaries(_successor_boundaries(model, inputs, meter))
-        if len(proposals) < max_candidates:
+        if actions is not None and len(proposals) < max_candidates:
             pieces = actions.pieces if isinstance(actions, IntegerProgressions) else (actions,)
             for piece in pieces:
                 for value in _choice_bounds(piece, meter):
@@ -515,16 +515,16 @@ def discover_decision_choices(
 def discover_regime_domain(
     model: FloorTransitionModel,
     disturbances: Mapping[str, IntegerChoices],
-    actions: IntegerChoices,
+    actions: IntegerChoices | None,
     *,
     fuel: int,
     integer_bits: int = 4096,
 ) -> FloorDomainDiscovery:
-    """Enclose the entries and every successor of a safe, active legal state.
+    """Find a candidate finite state product containing all entries.
 
-    Guard bounds accelerate closure of the abstract iteration. The entry
-    envelope and successor inclusion discharge separate proof obligations.
-    The discovered product is passed to the original invariant verifier.
+    With a finite action envelope, widen using every possible successor.
+    Otherwise derive a candidate from the state guards and let the invariant
+    verifier decide successor closure under a particular policy.
     """
     if set(disturbances) != set(model.disturbance):
         raise ValueError("domain discovery requires a contract for every disturbance")
@@ -552,7 +552,7 @@ def discover_regime_domain(
                     min(entry.low, guard.low) if guard.low is not None else entry.low,
                     max(entry.high, guard.high) if guard.high is not None else entry.high,
                 )
-        while True:
+        while actions is not None:
             meter.step(len(model.state))
             current = _intersection(envelope, active)
             if current is None:

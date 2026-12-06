@@ -118,12 +118,14 @@ def test_action_discovery_preserves_disjoint_state_dependent_choices():
     assert result["obligations"]["legal_witness"] == "proved"
     assert result["work"] < 5_000
 
-    # A second branch with no action bound cannot be dropped from the envelope.
+    # The second branch has no finite envelope. The common action is still
+    # a valid witness under both branches of the actual legality predicate.
     problem["legal"] = written_down(build(IF(SAME(stock, N(0)), SAME(action, N(-distant)), N(1)),
                                          ("stock", "add")))
-    unknown = solve_floor_problem(FloorProblemRequest.model_validate(raw))
-    assert unknown["status"] == "unresolved"
-    assert "no finite action envelope" in unknown["reason"]
+    guarded = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert guarded["status"] == "proved"
+    assert guarded["action_space_source"] == "legality_guard" and guarded["actions"] is None
+    assert run(read_back(guarded["policy"]), (1,)) == -distant
 
 
 def test_a_solved_regime_is_remembered_rebound_and_checked_on_a_new_model(tmp_path):
@@ -594,3 +596,32 @@ def test_coupled_legality_discovers_wide_actions_without_a_declared_state_or_act
     declared = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert declared["status"] == "proved", declared
     assert declared["actions"] == answer["actions"]
+
+
+def test_safety_and_successors_can_prove_one_policy_without_bounding_all_legal_actions():
+    raw = _regime()
+    stock, action, loss = V("stock"), V("add"), V("consume")
+    width = 10**17
+    lower, upper = 10, 10 + width
+    del raw["problem"]["action_space"]
+    raw["problem"].update(
+        disturbances={"consume": {"start": 0, "stop": width + 1}},
+        entry=written_down(build(SAME(stock, N(lower)), ("stock",))),
+        exit=written_down(build(N(0))),
+        bad=written_down(build(IF(BELOW(stock, N(lower)), N(1), BELOW(N(upper), stock)), ("stock",))),
+        legal=written_down(build(N(1))),
+        successor=[written_down(build(MINUS(MINUS(action, stock), loss), ("stock", "add", "consume")))],
+    )
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    assert result["status"] == "proved", result
+    assert result["action_space_source"] == "legality_guard" and result["actions"] is None
+    assert result["state_space"] == {"stock": {"start": lower, "stop": upper + 1, "step": 1}}
+    assert all(status == "proved" for status in result["obligations"].values())
+    assert run(read_back(result["policy"]), (lower,)) == lower + upper
+
+    # The same candidate state space must not stand in for a closure proof.
+    raw["problem"]["successor"] = [written_down(build(PLUS(stock, N(1)), ("stock", "add", "consume")))]
+    changed = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert changed["status"] == "unresolved", changed
+    assert changed["policy"] is None

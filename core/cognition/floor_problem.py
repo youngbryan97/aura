@@ -263,12 +263,12 @@ def _regime(
         declared_state = {name: _choices(values) for name, values in problem.state_space.items()}
     if problem.action_space is None:
         actions, discovery_steps = discover_action_domain(model, fuel=request.fuel, state=declared_state)
-        if actions is None or discovery_steps >= request.fuel:
-            return {"status": "unresolved", "reason": "no finite action envelope was proved by the legality guard",
+        if discovery_steps >= request.fuel:
+            return {"status": "unresolved", "reason": "action envelope discovery exhausted the proof budget",
                     "work": discovery_steps}
     else:
         actions = _choices(problem.action_space)
-    wide_actions = choices_size(actions) > _ACTIONS
+    wide_actions = actions is None or choices_size(actions) > _ACTIONS
     dynamics_key = {"state_arity": len(names), "legal": written_down(model.legal.code),
                     "successor": [written_down(term.code) for term in model.successor]}
     family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v2",
@@ -289,7 +289,7 @@ def _regime(
     reused = None
     current = model
 
-    if wide_actions or memory is not None:
+    if actions is not None and (wide_actions or memory is not None):
         scope = model.legal.scope
         membership = _membership(build(V(model.action), scope), actions)
         current = replace(model, legal=OpenFloorProgram(
@@ -304,7 +304,7 @@ def _regime(
         structure, parameters = _transition_structure(model)
         try:
             exact = memory.candidates(family)
-            if not exact:
+            if not exact and actions is not None:
                 old_family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v1", "actions": _domain(actions)})
                 exact = memory.candidates(old_family)
                 from_legacy = bool(exact)
@@ -359,8 +359,9 @@ def _regime(
             witnesses, witness_steps = discover_action_witnesses(
                 model, actions, world, fuel=remaining // 4, max_candidates=min(_ACTIONS, request.space),
             )
+        enumerated = tuple(sorted(actions)) if actions is not None and not wide_actions else None
         solved = synthesize_floor_regime(
-            current if wide_actions else model, world, None if wide_actions else tuple(sorted(actions)),
+            current if wide_actions else model, world, enumerated,
             witnesses=witnesses, fuel=remaining - witness_steps, max_cells=request.space,
         )
         proof, last, status, steps, refinements = solved.proof, solved.last_attempt, solved.status, solved.steps, solved.refinements
@@ -377,8 +378,10 @@ def _regime(
         "status": status,
         "state_space": {name: _domain(values) for name, values in domain.items()},
         "state_space_source": "discovered" if problem.state_space is None else "declared",
-        "actions": _domain(actions),
-        "action_space_source": "discovered" if problem.action_space is None else "declared",
+        "actions": _domain(actions) if actions is not None else None,
+        "action_space_source": (
+            "legality_guard" if actions is None else "discovered" if problem.action_space is None else "declared"
+        ),
         "discovery_work": discovery_steps + witness_steps,
         "work": discovery_steps + witness_steps + steps + reuse_steps,
         "action_search": "symbolic_witnesses" if wide_actions else "enumerated_domain",
