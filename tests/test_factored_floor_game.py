@@ -7,22 +7,23 @@ from core.cognition.floor_classes import OpenFloorProgram
 from core.cognition.the_floor_she_stands_on import IF, MINUS, N, PLUS, SAME, TIMES, V, run
 
 
-def test_additive_rounds_are_discovered_from_the_payoff_term():
-    scope = tuple(name for index in range(75) for name in (f"offer{index}", f"response{index}"))
-    decisions = [
-        FloorDecision(name, "max" if index % 2 == 0 else "min", (0, 1)) for index, name in enumerate(scope)
-    ]
+@pytest.mark.parametrize("interleaved", [False, True])
+def test_additive_rounds_are_discovered_from_the_payoff_term(interleaved):
+    pairs = tuple((f"offer{index}", f"response{index}") for index in range(75))
+    scope = tuple(name for pair in (zip(*pairs, strict=True) if interleaved else pairs) for name in pair)
+    objectives = {name: objective for offer, response in pairs for name, objective in ((offer, "max"), (response, "min"))}
+    decisions = [FloorDecision(name, objectives[name], (0, 1)) for name in scope]
     rewards = []
-    for offer, response in zip(scope[::2], scope[1::2], strict=True):
+    for offer, response in pairs:
         rewards.append(IF(SAME(V(offer), N(1)), MINUS(N(3), V(response)), V(response)))
     payoff = OpenFloorProgram.from_expression(reduce(PLUS, rewards), scope)
-    solved = solve_factored_floor_game(decisions, payoff, max_table_entries=500, fuel=10_000)
+    solved = solve_factored_floor_game(decisions, payoff, max_table_entries=230, fuel=10_000)
     assert solved.unresolved is None and solved.value == 150
     assert solved.possible_sequences == 4**75
     assert solved.payoff_evaluations == 300
     assert solved.reduction_rows == 450
     assert solved.largest_separator == 1
-    assert solved.peak_table_entries <= 500
+    assert solved.peak_table_entries <= 230
     play = {}
     for rule in solved.policy:
         assert set(rule.observes) <= play.keys()
@@ -236,3 +237,26 @@ def test_observing_an_earlier_move_settles_a_large_coupling():
     assert current.unresolved is None
     assert current.value == -2 * (domain.stop - 1)
     assert current.next_action((-2,)) == ("y", domain.stop - 1)
+
+
+def test_conditioning_regroups_payoff_terms_on_their_remaining_axis():
+    names = ("capacity", "amount", "offer", "reply")
+    quantity = MINUS(V("amount"), N(10**12))
+    payoff = OpenFloorProgram.from_expression(
+        PLUS(
+            PLUS(TIMES(quantity, quantity), TIMES(V("capacity"), quantity)),
+            SAME(V("offer"), V("reply")),
+        ),
+        names,
+    )
+    decisions = (
+        FloorDecision("capacity", "max", range(-10, 10)),
+        FloorDecision("amount", "min", range(10**30)),
+        FloorDecision("offer", "max", range(2)),
+        FloorDecision("reply", "min", range(2)),
+    )
+    current = solve_factored_floor_game(decisions, payoff, observed_prefix=(6,), fuel=2_000, max_table_entries=16)
+
+    assert current.unresolved is None and current.value == -9
+    assert current.next_action((6,)) == ("amount", 10**12 - 3)
+    assert current.next_action((6, 10**12, 0)) == ("reply", 1)
