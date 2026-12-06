@@ -9308,6 +9308,21 @@ needs her 27B free (her app down, or her app's own influence trials).
         reader on 41, with opposite errors: her model calls elaborations asked, her reader misses asked rules
         and would let them go. Whether an ask adds anything beyond the rules: on 20 cases written blind, her
         entailment reader agreed on 11, a constant on 10.
+      - What the engine can work out of what an app keeps is tried before her model mends it, as one of the ways of
+        mending her record orders (4dde533b5). It is kept only where a rule whose test it makes hold bears it out most of
+        all that the engine can work out. Replayed on her three kept apps on these kits, it kept nothing and did no better
+        than what it replaces: the reading log's tests fill in books by names its kind does not have, and her reader bears
+        the total of this month out of its own rule at +0.01.
+      - Bryan, 6 December 2026: "boundaries. and things actually showing up/acting reliably and not breaking in app". Any
+        app is held at the edges of what can be put in, to show what it adds, and to have each control do something by
+        what it says and what it sends; any game, at the edges of where play goes; and any program is used on its own
+        page as a person uses it as it is finished, in WebKit as well, which her apps open in. Her 15 kept apps tried
+        again: the cycling log's form cannot add a ride (its Add ride sends "Save"), the reading log's Add book does
+        nothing, and the plant tracker keeps a watering interval of -1 days. Used on their pages, her 25 kept programs
+        showed two faults of the window every program of hers runs in: a game's Pause could not be pressed with the mouse
+        while its figures changed, and the help panel lay over Start over with nothing to say a dialog held the page.
+        Both are mended. Her 10 kept games hold at the edges of where play goes. Open: her model's tests are still the
+        yardstick each check of a rule is held to, and the three faults above are hers to mend.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; what kind of program is
       asked for, and the reckon kit's sums, are still her model's.
