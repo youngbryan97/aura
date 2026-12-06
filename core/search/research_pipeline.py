@@ -338,6 +338,7 @@ class SearchArtifact:
     current: bool
     source: str
     skill: str = "web_search"
+    request_sha256: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -412,40 +413,17 @@ class SearchArtifactStore:
     ) -> SearchArtifact | None:
         if force_refresh:
             return None
-        normalized_query = _normalize_query(query)
-        if not normalized_query:
+        if not query:
             return None
-        query_tokens = set(_tokenize(normalized_query))
-        if not query_tokens:
-            return None
-
         freshest = freshness_seconds if freshness_seconds is not None else _freshness_window(query)
         now = _now()
-        best: SearchArtifact | None = None
-        best_score = 0.0
-
-        for artifact in reversed(self._read_all()):
-            if not allow_stale and (now - float(artifact.updated_at or artifact.created_at)) > freshest:
-                continue
-
-            artifact_tokens = set(_tokenize(" ".join([artifact.query, artifact.answer, " ".join(artifact.facts)])))
-            if not artifact_tokens:
-                continue
-
-            overlap = len(query_tokens & artifact_tokens) / max(1, len(query_tokens))
-            if artifact.normalized_query == normalized_query:
-                overlap += 1.0
-            elif normalized_query in artifact.normalized_query or artifact.normalized_query in normalized_query:
-                overlap += 0.4
-
-            recency = max(0.0, 1.0 - ((now - float(artifact.updated_at or artifact.created_at)) / max(1, freshest)))
-            score = overlap + (recency * 0.25)
-            if score > best_score:
-                best_score = score
-                best = artifact
-
-        # Component A5: Raise confidence threshold to avoid serving garbage
-        return best if (best_score >= 0.55 and (best.confidence >= 0.4 or allow_stale)) else None
+        request_digest = hashlib.sha256(query.encode("utf-8")).hexdigest()
+        exact = (
+            artifact for artifact in self._read_all()
+            if (artifact.request_sha256 == request_digest if artifact.request_sha256 else artifact.query == query)
+            and (allow_stale or 0.0 <= now - artifact.updated_at <= freshest)
+        )
+        return max(exact, key=lambda artifact: artifact.updated_at, default=None)
 
 
 class ResearchSearchPipeline:
@@ -489,9 +467,17 @@ class ResearchSearchPipeline:
             return {"ok": False, "error": "No search query provided."}
 
         freshness_seconds = _freshness_window(cleaned_query)
-        cached = self.artifact_store.find_best(cleaned_query, freshness_seconds=freshness_seconds, force_refresh=force_refresh)
+        evidence_only = bool(ctx.get("evidence_only"))
+        recent_days = max(0, int(ctx.get("recent_days") or 0))
+        # A cached answer is a prior rendering. When the caller requires
+        # source evidence or has changed the retrieval scope, read again.
+        cached = None
+        if not (evidence_only or deep or recent_days or force_refresh):
+            cached = await asyncio.to_thread(
+                self.artifact_store.find_best, query, freshness_seconds=freshness_seconds,
+            )
         if cached is not None:
-            emitter.emit("Knowledge Retrieved", f"Found verified answers for '{cleaned_query}' in persistent memory.", level="success", category="Research")
+            emitter.emit("Search Reopened", f"Retrieved an earlier search for '{cleaned_query}'.", category="Research")
             result = self._artifact_to_result(cached, cached=True)
             if retain:
                 result["retained"] = True
@@ -500,13 +486,11 @@ class ResearchSearchPipeline:
         emitter.emit("Searching...", f"Gathering sources for: {cleaned_query}", category="Research")
         stage_started = time.perf_counter()
         expanded_queries = await self._expand_queries(cleaned_query, ctx)
-        recent_days = max(0, int(ctx.get("recent_days") or 0))  # a turn about the world now asks for this week's pages
         timing_ms["query_expansion"] = round(
             (time.perf_counter() - stage_started) * 1000.0,
             1,
         )
         source_reading = query_requires_source_reading(cleaned_query)
-        evidence_only = bool(ctx.get("evidence_only"))
         candidate_count = (
             max(1, num_results)
             if evidence_only and source_reading
@@ -631,7 +615,7 @@ class ResearchSearchPipeline:
 
         should_retain = self._should_retain(cleaned_query, deep=deep, retain=retain, context=ctx, result=result)
         if should_retain:
-            artifact = self._result_to_artifact(result, freshness_seconds=freshness_seconds)
+            artifact = self._result_to_artifact(result, freshness_seconds=freshness_seconds, request=query)
             await self._retain_artifact(artifact, ctx)
             result["retained"] = True
             result["artifact_id"] = artifact.artifact_id
@@ -1784,14 +1768,18 @@ class ResearchSearchPipeline:
             f"Sources:\n{citation_lines or '- No citations recorded'}"
         )
 
-    def _result_to_artifact(self, result: dict[str, Any], *, freshness_seconds: int) -> SearchArtifact:
+    def _result_to_artifact(
+        self, result: dict[str, Any], *, freshness_seconds: int, request: str | None = None,
+    ) -> SearchArtifact:
         query = str(result.get("query") or "").strip()
         citations = list(result.get("citations") or [])
-        digest_source = query + "|" + "|".join(str(item.get("url") or "") for item in citations[:5])
+        request_digest = hashlib.sha256((query if request is None else request).encode("utf-8")).hexdigest()
+        digest_source = request_digest + "|" + "|".join(str(item.get("url") or "") for item in citations[:5])
         artifact_id = hashlib.sha256(digest_source.encode("utf-8")).hexdigest()[:16]
         now = _now()
         return SearchArtifact(
             artifact_id=artifact_id,
+            request_sha256=request_digest,
             query=query,
             normalized_query=_normalize_query(query),
             answer=_normalize_text(str(result.get("answer") or ""), limit=25000),
@@ -1851,6 +1839,7 @@ class ResearchSearchPipeline:
             "chunks": artifact.evidence,
             "content": "\n\n".join(str(item.get("text") or "") for item in artifact.evidence[:3]),
             "cached": cached,
+            "synthesis_mode": "replayed_prior_search",
             "artifact_id": artifact.artifact_id,
         }
         result["result"] = result["answer"] or result["content"] or self._format_hits(hits)

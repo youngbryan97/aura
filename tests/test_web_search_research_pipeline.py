@@ -145,6 +145,50 @@ async def test_search_pipeline_cached_artifact_reports_retained_when_requested(t
     assert result["artifact_id"] == "artifact-retained"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("context", [{"evidence_only": True}, {"recent_days": 1}])
+async def test_an_evidence_scope_change_cannot_reuse_an_answer_draft(tmp_path, monkeypatch, context):
+    store = SearchArtifactStore(tmp_path / "web_artifacts.jsonl")
+    pipeline = ResearchSearchPipeline(store)
+    query = "where does the sediment settle"
+    store.append(pipeline._result_to_artifact({
+        "query": query, "answer": "This answer has no observed source.",
+        "facts": ["sediment settles in the atmosphere"], "confidence": 1.0,
+    }, freshness_seconds=3600))
+    searched = []
+
+    async def search(queries, **_):
+        searched.extend(queries)
+        return []
+
+    async def expand(query, _context):
+        return [query]
+
+    monkeypatch.setattr(pipeline, "_expand_queries", expand)
+    monkeypatch.setattr(pipeline, "_search_candidates", search)
+    result = await pipeline.search(query, context=context)
+
+    assert searched == [query]
+    assert not result["ok"]
+    assert "answer" not in result
+    assert store.find_best(query).answer == "This answer has no observed source."
+
+
+def test_a_related_earlier_search_is_not_an_exact_replay(tmp_path):
+    store = SearchArtifactStore(tmp_path / "web_artifacts.jsonl")
+    pipeline = ResearchSearchPipeline(store)
+    asked = "where is the battery made"
+    artifact = pipeline._result_to_artifact({
+        "query": asked, "answer": "The battery is made in Germany.",
+        "facts": ["made in Germany"], "confidence": 1.0,
+    }, freshness_seconds=3600)
+    store.append(artifact)
+
+    assert store.find_best(asked) == artifact
+    assert store.find_best("where was the battery made before moving to germany") is None
+    assert store.find_best(f'"{asked}"') is None
+
+
 class _FakeSemanticMemory:
     def __init__(self):
         self.entries = []
