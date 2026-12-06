@@ -208,7 +208,7 @@ async def async_ensure_private_directory(path: PathLike) -> Path:
 
 
 @contextmanager
-def interprocess_file_lock(path: PathLike) -> Iterator[None]:
+def interprocess_file_lock(path: PathLike, *, private_parent: bool = True) -> Iterator[None]:
     """Serialize a multi-file transaction across threads and processes.
 
     ``flock`` semantics for separately opened descriptors vary by platform and
@@ -228,7 +228,10 @@ def interprocess_file_lock(path: PathLike) -> Iterator[None]:
             # put a blocking disk operation inside every first acquisition —
             # and callers reach here already holding their own locks, which is
             # how lockdep found it.
-            ensure_private_directory(target.parent, durable=False)
+            if private_parent:
+                ensure_private_directory(target.parent, durable=False)
+            else:
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             flags = os.O_RDWR | os.O_CREAT
             if hasattr(os, "O_CLOEXEC"):
                 flags |= os.O_CLOEXEC

@@ -188,7 +188,7 @@ class CuriosityScheduler:
     def record_attempt(self, decision: SchedulingDecision, outcome: str) -> None:
         """Hook for the orchestrator to tell the scheduler an item was started/finished/etc.
         Used to mark research triggers consumed when fulfilled."""
-        if decision.triggered_by:
+        if decision.triggered_by and outcome == "completed":
             try:
                 research_triggers.mark_consumed(decision.triggered_by)
             except _CURIOSITY_TRIGGER_ERRORS as exc:

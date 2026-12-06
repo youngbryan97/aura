@@ -349,6 +349,63 @@ def test_research_trigger_payload_is_json_safe(tmp_path) -> None:
     assert trigger.payload_hint["nested"]["set"] == "{1, 2}"
 
 
+def test_research_enqueue_and_acknowledge_commit_without_losing_either(tmp_path, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from core.autonomy import research_triggers as triggers
+
+    path = tmp_path / "research-triggers.jsonl"
+    monkeypatch.setattr(triggers, "RING_LIMIT", 3)
+    for index in range(3):
+        triggers.emit_research_trigger("pending", str(index), path=path)
+    writing, release, enqueue_started = Event(), Event(), Event()
+    original = triggers._store
+
+    def store(path, lines):
+        if any(json.loads(line)["consumed_at"] for line in lines):
+            writing.set()
+            assert release.wait(5)
+        original(path, lines)
+
+    def enqueue():
+        enqueue_started.set()
+        triggers.emit_research_trigger("new", "3", path=path)
+
+    monkeypatch.setattr(triggers, "_store", store)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ack = pool.submit(triggers.mark_consumed, "1", path)
+        try:
+            assert writing.wait(5)
+            producer = pool.submit(enqueue)
+            assert enqueue_started.wait(5)
+        finally:
+            release.set()
+        ack.result(timeout=5)
+        producer.result(timeout=5)
+
+    held = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [item["source_intent_id"] for item in held] == ["1", "2", "3"]
+    assert held[0]["consumed_at"] is not None
+    assert [item.source_intent_id for item in triggers.drain_pending_triggers(path)] == ["2", "3"]
+
+
+def test_research_scheduler_acknowledges_only_completed_engagement(tmp_path, monkeypatch) -> None:
+    from core.autonomy import research_triggers as triggers
+    from core.autonomy.curiosity_scheduler import CuriosityScheduler, SchedulingDecision
+
+    path = tmp_path / "research-triggers.jsonl"
+    monkeypatch.setenv("AURA_RESEARCH_TRIGGER_PATH", str(path))
+    triggers.emit_research_trigger("pending", "source")
+    scheduler = CuriosityScheduler()
+    decision = SchedulingDecision(item=_content_item("A source"), top_priority_level=6, score=1, triggered_by="source")
+    for outcome in ("abandoned", "persist_failed", "shallow_engagement", "error"):
+        scheduler.record_attempt(decision, outcome)
+        assert [item.source_intent_id for item in triggers.drain_pending_triggers()] == ["source"]
+    scheduler.record_attempt(decision, "completed")
+    assert triggers.drain_pending_triggers() == []
+
+
 def test_research_trigger_default_path_is_runtime_state() -> None:
     from core.autonomy import research_triggers
 

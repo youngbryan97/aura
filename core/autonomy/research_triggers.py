@@ -21,13 +21,17 @@ import json
 import logging
 import os
 import time
+from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from core.runtime.atomic_writer import atomic_write_text
+from core.governance_context import local_internal_governed_scope
+from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.errors import record_degradation
-from core.runtime.state_ownership import state_root
+from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.state_ownership import assert_state_path_allowed, state_root
 
 logger = logging.getLogger("research_triggers")
 
@@ -57,6 +61,25 @@ def _resolve_trigger_path(path: Path | None) -> Path:
     return Path(path).expanduser() if path is not None else _default_trigger_path()
 
 
+def _store(path: Path, lines: Iterable[str]) -> None:
+    with local_internal_governed_scope(
+        "research_triggers.store", domain="state_mutation",
+        receipt_prefix="research-triggers",
+        constraints={"artifact": "aura.research_triggers.v1", "operation": "replace"},
+    ):
+        get_file_write_gateway().write_text(path, "".join(lines), source="research_triggers.store")
+
+
+def _locked_path(path: Path) -> Path:
+    assert_state_path_allowed(path)
+    return path.with_name(f"{path.name}.lock")
+
+
+def _recent_lines(path: Path) -> deque[str]:
+    with path.open(encoding="utf-8") as current:
+        return deque((line.rstrip("\n") + "\n" for line in current), maxlen=RING_LIMIT)
+
+
 @dataclass(frozen=True)
 class ResearchTrigger:
     topic: str
@@ -81,7 +104,7 @@ def emit_research_trigger(
     """
     resolved_path = _resolve_trigger_path(path)
     try:
-        resolved_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved_path = resolved_path.resolve()
         safe_payload = _json_safe_payload(payload_hint or {})
         if _contains_blocked_payload_surface(topic) or _contains_blocked_payload_surface(safe_payload):
             logger.warning(
@@ -98,9 +121,13 @@ def emit_research_trigger(
             "emitted_at": time.time(),
             "consumed_at": None,
         }
-        with resolved_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
-        _maybe_truncate_ring(resolved_path)
+        with interprocess_file_lock(_locked_path(resolved_path), private_parent=False):
+            try:
+                lines = _recent_lines(resolved_path)
+            except FileNotFoundError:
+                lines = deque(maxlen=RING_LIMIT)
+            lines.append(json.dumps(record) + "\n")
+            _store(resolved_path, lines)
     except _TRIGGER_PERSISTENCE_ERRORS as exc:
         record_degradation("research_triggers", exc)
         logger.warning("Failed to persist research trigger at %s: %s", resolved_path, exc)
@@ -128,7 +155,7 @@ def drain_pending_triggers(
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if rec.get("consumed_at") is not None:
+            if not isinstance(rec, dict) or rec.get("consumed_at") is not None:
                 continue
             if _contains_blocked_payload_surface(rec.get("topic", "")) or _contains_blocked_payload_surface(
                 rec.get("payload_hint", {})
@@ -146,7 +173,7 @@ def drain_pending_triggers(
                     consumed_at=None,
                 )
             )
-    except (OSError, ConnectionError, TimeoutError) as exc:
+    except _TRIGGER_PERSISTENCE_ERRORS as exc:
         record_degradation("research_triggers", exc)
         return []
     return out
@@ -156,54 +183,31 @@ def mark_consumed(
     source_intent_id: str,
     path: Path | None = None,
 ) -> None:
-    """Mark a trigger as consumed by rewriting the file with the consumed_at
-    timestamp set. Best-effort; concurrent producers may race but the worst
-    case is a duplicate trigger, which the scheduler should be idempotent on.
-    """
+    """Acknowledge matching triggers in the same transaction as the read."""
     resolved_path = _resolve_trigger_path(path)
-    if not resolved_path.exists():
-        return
     try:
-        lines = resolved_path.read_text(encoding="utf-8").splitlines()
-        now = time.time()
-        new_lines = []
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if rec.get("source_intent_id") == source_intent_id and rec.get("consumed_at") is None:
-                rec["consumed_at"] = now
-            new_lines.append(json.dumps(rec))
-        tmp = resolved_path.with_suffix(resolved_path.suffix + ".tmp")
-        atomic_write_text(tmp, "\n".join(new_lines) + ("\n" if new_lines else ""), encoding="utf-8")
-        os.replace(tmp, resolved_path)
-    except (OSError, ConnectionError, TimeoutError) as exc:
+        resolved_path = resolved_path.resolve()
+        if not resolved_path.exists():
+            return
+        with interprocess_file_lock(_locked_path(resolved_path), private_parent=False):
+            lines = list(_recent_lines(resolved_path))
+            now = time.time()
+            changed = False
+            for index, line in enumerate(lines):
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if (isinstance(rec, dict) and rec.get("source_intent_id") == source_intent_id
+                        and rec.get("consumed_at") is None):
+                    rec["consumed_at"] = now
+                    lines[index] = json.dumps(rec) + "\n"
+                    changed = True
+            if changed:
+                _store(resolved_path, lines)
+    except _TRIGGER_PERSISTENCE_ERRORS as exc:
         record_degradation("research_triggers", exc)
         logger.debug("Failed to mark research trigger consumed at %s: %s", resolved_path, exc)
-
-
-def _maybe_truncate_ring(path: Path) -> None:
-    """If the file exceeds RING_LIMIT lines, keep the most recent RING_LIMIT."""
-    try:
-        with path.open("r", encoding="utf-8") as f:
-            lines = f.readlines()
-        if len(lines) > RING_LIMIT:
-            keep = lines[-RING_LIMIT:]
-            tmp = path.with_suffix(path.suffix + ".tmp")
-            atomic_write_text(tmp, "".join(keep), encoding="utf-8")
-            os.replace(tmp, path)
-    except OSError as exc:
-        record_degradation(
-            "research_triggers",
-            exc,
-            severity="warning",
-            action="left the append-only queue intact so the next emission can retry bounded compaction",
-        )
-        logger.debug("Failed to truncate research trigger ring at %s: %s", path, exc)
 
 
 def _json_safe_payload(payload: dict[str, Any]) -> dict[str, Any]:

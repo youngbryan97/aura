@@ -323,7 +323,7 @@ class AutonomousResearchOrchestrator:
             if not execution.successful:
                 result.error = "no fetch attempt succeeded"
                 result.completed_at = time.time()
-                self._record_scheduler_attempt(decision, outcome="abandoned", session_id=session_id)
+                await self._record_scheduler_attempt(decision, outcome="abandoned", session_id=session_id)
                 self._save_session(session_path, {
                     "phase": "abandoned",
                     "result": result.to_dict(),
@@ -349,7 +349,7 @@ class AutonomousResearchOrchestrator:
             if not comprehension.checkpoints:
                 result.error = "comprehension produced no checkpoints"
                 result.completed_at = time.time()
-                self._record_scheduler_attempt(decision, outcome="abandoned", session_id=session_id)
+                await self._record_scheduler_attempt(decision, outcome="abandoned", session_id=session_id)
                 self._save_session(session_path, {"phase": "abandoned", "result": result.to_dict(),
                                                   "comprehension": {
                                                       "checkpoints": len(comprehension.checkpoints),
@@ -451,7 +451,7 @@ class AutonomousResearchOrchestrator:
             else:
                 outcome = "shallow_engagement"
             result.persisted = persisted_ok
-            self._record_scheduler_attempt(decision, outcome=outcome, session_id=session_id)
+            await self._record_scheduler_attempt(decision, outcome=outcome, session_id=session_id)
 
             self._save_session(
                 session_path,
@@ -479,7 +479,7 @@ class AutonomousResearchOrchestrator:
             result.completed_at = time.time()
             logger.error("engagement crashed for %r: %s\n%s",
                          decision.item.title, e, traceback.format_exc())
-            self._record_scheduler_attempt(decision, outcome="error", session_id=session_id)
+            await self._record_scheduler_attempt(decision, outcome="error", session_id=session_id)
             self._save_session(session_path, {"phase": "error", "result": result.to_dict()})
         finally:
             if self._on_complete:
@@ -637,7 +637,7 @@ class AutonomousResearchOrchestrator:
             "intent_ids": list(receipt.intent_ids),
         }
 
-    def _record_scheduler_attempt(
+    async def _record_scheduler_attempt(
         self,
         decision: SchedulingDecision,
         *,
@@ -645,7 +645,7 @@ class AutonomousResearchOrchestrator:
         session_id: str,
     ) -> None:
         try:
-            self._scheduler.record_attempt(decision, outcome=outcome)
+            await asyncio.to_thread(self._scheduler.record_attempt, decision, outcome=outcome)
         except (RuntimeError, AttributeError, TypeError, ValueError) as e:
             _record_research_degradation(
                 e,
