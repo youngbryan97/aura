@@ -307,3 +307,48 @@ def test_nothing_that_works_a_goal_could_ask_her_model_where_to_go():
         named = {node.attr if isinstance(node, ast.Attribute) else node.id for node in ast.walk(tree) if isinstance(node, (ast.Attribute, ast.Name))}
         assert {name for name in named if "model" in name.lower() and not name.startswith("model_")} <= allowed, module.__name__
         assert "think_and_act" not in named
+
+
+
+@pytest.mark.asyncio
+async def test_change_milestones_distinguish_observation_draft_and_landing(monkeypatch):
+    from core.agency import her_objectives as objectives
+    from core.agency import what_she_could_do as could
+    from core.agency.her_own_time import HerOwnTime
+
+    record = goals.GoalRecord(goal=GOAL, slug=goals.slug_of(GOAL))
+    monkeypatch.setattr(goals, "load", lambda key: record if key == record.slug else None)
+    doers = could.doers_of_her_objectives(HerOwnTime(), None, None)
+    observations = [
+        {"tool": "check", "result": "everything succeeded", "observed": {"ok": False}},
+        {"tool": "inspect", "result": "measured the error", "observed": {"ok": True}},
+    ]
+
+    async def measured(_goal):
+        record.steps.extend(observations)
+        return record
+
+    monkeypatch.setattr(goals, "work_a_while", measured)
+    key, pass_result = await doers.does["change"](record.slug, GOAL, [])
+    assert key == record.slug and pass_result.advanced and pass_result.got == 0.0
+    assert "1 observed" in pass_result.what
+
+    async def drafts(_goal):
+        record.status = goals.OFFERED
+        record.offer = {"commit": "draft-revision"}
+        return record
+
+    monkeypatch.setattr(goals, "work_a_while", drafts)
+    # The before and after records are separate disk snapshots in production.
+    from copy import deepcopy
+    monkeypatch.setattr(goals, "load", lambda key: deepcopy(record) if key == record.slug else None)
+    _, draft = await doers.does["change"](record.slug, GOAL, [])
+    assert draft.advanced and draft.put_down and draft.got == 0.0
+    assert doers.stands("change", record.slug) == (objectives.WAITS, "")
+    _, repeat = await doers.does["change"](record.slug, GOAL, [])
+    assert not repeat.advanced and repeat.put_down
+
+    record.status = goals.MERGED
+    assert doers.stands("change", record.slug) == (objectives.DONE, "commit draft-revision")
+    record.offer["undone"] = True
+    assert doers.stands("change", record.slug) == (objectives.WAITS, "")

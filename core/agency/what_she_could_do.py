@@ -635,10 +635,15 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         held = await asyncio.to_thread(goals.load, key) if key else None
         steps = len(held.steps) if held is not None else 0
         after = await goals.work_a_while(what)
-        done = [s for s in after.steps[steps:] if "error" not in str(s.get("result") or "")[:80].lower()]
-        got = 1.0 if after.status not in {goals.WORKING, goals.STALLED} else len(done) / max(1, goals.CALLS_A_PASS)
+        observed = after.observed_progress_since(steps)
+        offered = after.status == goals.OFFERED and bool(after.offer.get("commit")) and (
+            held is None or held.offer.get("commit") != after.offer.get("commit")
+        )
         said = str(after.came_of_it.get("words") or "")
-        return after.slug, CameOf(got=min(1.0, got), what=f"{len(done)} steps further; it is {after.status}" + (f": {_short(said, 300)}" if said else ""))
+        return after.slug, CameOf(
+            got=0.0, advanced=observed > 0 or offered, put_down=after.status == goals.OFFERED,
+            what=f"{observed} observed steps further. The record is {after.status}." + (f" {_short(said, 300)}" if said else ""),
+        )
 
     async def act(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
         request = get_requests_of_her().get(key) if key else None
@@ -670,7 +675,10 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         if record is None:
             return objectives.GOING, ""
         if record.status == goals.MERGED:
-            return objectives.DONE, f"commit {record.offer.get('commit') or ''}".strip()
+            commit = record.offer.get("commit")
+            if commit and not (record.offer.get("undone") or record.offer.get("reverted")):
+                return objectives.DONE, f"commit {commit}"
+            return objectives.WAITS, ""
         if record.status == goals.DONE:
             return objectives.DONE, str(record.came_of_it.get("words") or "ended with nothing to change")
         # An offered draft waits on her own yes and its gates, or on Bryan's word.
