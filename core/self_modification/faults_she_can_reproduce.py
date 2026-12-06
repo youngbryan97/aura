@@ -371,7 +371,8 @@ def _recorded_since(before):
         where = getattr(record, "raised_in", None)
         if where and getattr(saved, "file", None):
             yield {"kind": kind, "module": where[0], "function": where[1],
-                   "file": saved.file, "line": saved.line, "recorded": True}
+                   "file": saved.file, "line": saved.line, "recorded": True,
+                   "causes": getattr(saved, "causes", None), "codes": getattr(saved, "codes", None)}
 '''
 
 _COMPLETE_CALL = '''
@@ -594,10 +595,15 @@ async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
         await gateway.write_text_async(path, test_source(fault), source="faults_she_can_reproduce")
     test_failed, output, witness = await asyncio.to_thread(_run_the_test, test, Path(workspace))
     call = fault.call
-    reproduced = (
+    same_call = (
         test_failed and witness.get("kind") == call.error_type and witness.get("file") == call.file
         and witness.get("module") == call.module and witness.get("function") == call.qualname
     )
+    reproduced = same_call and (witness.get("causes"), witness.get("codes")) == (
+        list(call.causes), [list(code) for code in call.codes],
+    )
+    if same_call and not reproduced:
+        output = f"The same function raised the same outer exception with different or missing causal evidence.\n{output}"
     line = witness.get("line")
     return Reproduction(fault, test, reproduced, output, line if reproduced and type(line) is int else None)
 

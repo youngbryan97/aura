@@ -32,7 +32,7 @@ _ERRORS = textwrap.dedent('''
             self.error_type = type(error).__qualname__
             self.exception_class = f"{type(error).__module__}.{type(error).__qualname__}"
             self.raised_in = raised_in
-            self.failed_call = SimpleNamespace(file=file, line=line)
+            self.failed_call = SimpleNamespace(file=file, line=line, causes=(), codes=())
 
 
     class _Tracker:

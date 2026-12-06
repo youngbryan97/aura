@@ -9,9 +9,16 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import traceback
 from pathlib import Path
 from typing import Any
+
+# Load only the standard-library helper from the runner's checkout. Importing
+# the core package here would interfere with the subject checkout's imports.
+_exception_evidence = runpy.run_path(str(Path(__file__).resolve().parents[1] / "core/runtime/exception_evidence.py"))[
+    "exception_evidence"
+]
 
 
 def pytest_exception_interact(node: Any, call: Any, report: Any) -> None:
@@ -25,6 +32,7 @@ def pytest_exception_interact(node: Any, call: Any, report: Any) -> None:
         evidence = exception.evidence
     else:
         root = Path.cwd().resolve()
+        causes, codes = _exception_evidence(exception)
         evidence = {}
         for frame, line in reversed(list(traceback.walk_tb(exception.__traceback__))):
             try:
@@ -40,6 +48,8 @@ def pytest_exception_interact(node: Any, call: Any, report: Any) -> None:
                 "file": path.as_posix(),
                 "line": line,
                 "recorded": False,
+                "causes": causes,
+                "codes": codes,
             }
             break
     if evidence:

@@ -11,6 +11,7 @@ import asyncio
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,7 @@ pytestmark = pytest.mark.unit
 
 _PLANTED = textwrap.dedent('''
     import asyncio
+    import sqlite3
 
 
     def share(total, parts, *, rounding=2):
@@ -31,6 +33,12 @@ _PLANTED = textwrap.dedent('''
     async def share_later(total, parts, *, rounding=2):
         await asyncio.sleep(0)
         return round(total / parts, rounding)
+
+
+    def save_record():
+        cause = sqlite3.OperationalError("storage refused the write")
+        cause.sqlite_errorcode = 19
+        raise RuntimeError("could not write") from cause
 
 
     def nested():
@@ -105,6 +113,20 @@ def test_a_function_and_its_plain_arguments_are_kept(planted):
     assert (kept.module, kept.qualname, kept.file) == ("planted_pkg.planted", "share", "planted_pkg/planted.py")
     assert kept.error_type == "builtins.ZeroDivisionError"
     assert kept.call_source("share") == "share(total=10, parts=0, rounding=3)"
+
+
+@pytest.mark.parametrize("replacement", ["cause.sqlite_errorcode = 20", "cause = ValueError('different cause')"])
+def test_same_outer_exception_at_the_same_function_needs_the_same_cause(planted, tmp_path, replacement):
+    kept = the_call_that_failed(_raised(planted.save_record))
+    assert isinstance(kept, FailedCall)
+    fault = faults.HeardFault(kept, "planted", 0.0, 0.0)
+    assert asyncio.run(faults.reproduce(fault, tmp_path)).reproduced
+
+    source = Path(planted.__file__)
+    source.write_text(_PLANTED.replace("cause.sqlite_errorcode = 19", replacement) + "\n", encoding="utf-8")
+    replayed = asyncio.run(faults.reproduce(fault, tmp_path))
+    assert not replayed.reproduced
+    assert "RuntimeError: could not write" in replayed.output
 
 
 @pytest.mark.parametrize("call, why", [
