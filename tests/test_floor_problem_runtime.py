@@ -91,6 +91,39 @@ def test_action_envelope_is_derived_without_an_action_list():
     assert result["status"] == "proved"
 
 
+def test_action_discovery_preserves_disjoint_state_dependent_choices():
+    raw = _regime()
+    stock, action = V("stock"), V("add")
+    distant = 10**30
+    problem = raw["problem"]
+    del problem["action_space"]
+    problem.update(
+        entry=written_down(build(IF(BELOW(stock, N(0)), N(0), BELOW(stock, N(2))), ("stock",))),
+        exit=written_down(build(N(0))),
+        bad=written_down(build(IF(BELOW(stock, N(0)), N(1), BELOW(N(1), stock)), ("stock",))),
+        legal=written_down(build(IF(SAME(stock, N(0)), SAME(action, N(-distant)), SAME(action, N(distant))),
+                                 ("stock", "add"))),
+        successor=[written_down(build(stock, ("stock", "add", "consume")))],
+    )
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    assert result["status"] == "proved", result
+    assert result["action_space_source"] == "discovered"
+    assert result["actions"] == {"progressions": [
+        {"start": -distant, "stop": -distant + 1, "step": 1},
+        {"start": distant, "stop": distant + 1, "step": 1},
+    ]}
+    assert result["obligations"]["legal_witness"] == "proved"
+    assert result["work"] < 5_000
+
+    # A second branch with no action bound cannot be dropped from the envelope.
+    problem["legal"] = written_down(build(IF(SAME(stock, N(0)), SAME(action, N(-distant)), N(1)),
+                                         ("stock", "add")))
+    unknown = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert unknown["status"] == "unresolved"
+    assert "no finite action envelope" in unknown["reason"]
+
+
 def test_a_solved_regime_is_remembered_rebound_and_checked_on_a_new_model(tmp_path):
     path = tmp_path / "policy.sqlite3"
 

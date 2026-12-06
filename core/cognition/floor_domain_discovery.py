@@ -163,15 +163,44 @@ class FloorDomainDiscovery:
     reason: str = ""
 
 
-def discover_action_domain(model: FloorTransitionModel, *, fuel: int) -> tuple[range | None, int]:
-    """Read a finite envelope for every legal action from the model's guard."""
-    meter = _Meter(fuel)
+def discover_action_domain(model: FloorTransitionModel, *, fuel: int) -> tuple[IntegerChoices | None, int]:
+    """Project each accepting path onto the action axis, retaining gaps between paths."""
+    meter = _Meter(fuel, integer_bits=4096)
+    scope = model.legal.scope
+    pending: list[tuple[Code, dict[str, _Bounds]]] = [(model.legal.code, {})]
+    intervals = []
     try:
-        legal, _ = _guard_products(model.legal, meter)
-        choices = _integer_product(legal, (model.action,))
+        while pending:
+            term, region = pending.pop()
+            meter.step(1 + len(region))
+            if term.head == "if":
+                condition, yes, no = term.parts
+                guards = _guard_products(OpenFloorProgram(condition, scope), meter)
+                for branch, guard in zip((yes, no), guards, strict=True):
+                    admitted = _intersection(region, guard)
+                    if admitted is not None:
+                        pending.append((branch, admitted))
+                continue
+            allowed, _ = _guard_products(OpenFloorProgram(term, scope), meter)
+            legal = _intersection(region, allowed)
+            if legal is None:
+                continue
+            action = legal.get(model.action, _Bounds())
+            if action.low is None or action.high is None:
+                return None, meter.used
+            intervals.append((meter.check_value(action.low), meter.check_value(action.high)))
+        meter.step(len(intervals) * max(1, len(intervals).bit_length()))
     except (OutOfFuel, FloorResourceLimit):
-        choices = None
-    return (choices[model.action] if choices else None), meter.used
+        return None, meter.used
+    pieces: list[range] = []
+    for low, high in sorted(intervals):
+        if pieces and low <= pieces[-1].stop:
+            pieces[-1] = range(pieces[-1].start, max(high + 1, pieces[-1].stop))
+        else:
+            pieces.append(range(low, high + 1))
+    if not pieces:
+        return None, meter.used
+    return (pieces[0] if len(pieces) == 1 else IntegerProgressions(tuple(pieces))), meter.used
 
 
 @dataclass(frozen=True, slots=True)
