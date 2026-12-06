@@ -32,11 +32,11 @@ out of the others.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 import numpy as np
 
-__all__ = ["AHEAD", "EVERYDAY", "FITS", "SURELY_AHEAD", "how_each_fits", "what_fits"]
+__all__ = ["AHEAD", "EVERYDAY", "FITS", "SURELY_AHEAD", "how_each_fits", "how_parts_fit", "what_fits"]
 
 #: How far above how near everyday thoughts are to it something must be to fit, in their deviations; and how far the best
 #: must be ahead of the next. Both were settled on half of the concerns, and measured on the other.
@@ -68,22 +68,35 @@ def how_each_fits(what: str, purposes: Mapping[str, str]) -> dict[str, float]:
     """How much nearer ``what`` is to what each of ``purposes`` is for than everyday thoughts are, in deviations of them;
     {} where her encoder is not there to say. What she is thinking about and each purpose is read once, and kept by what
     holds her encoder."""
+    return how_parts_fit((what,), purposes).get(what, {})
+
+
+def how_parts_fit(parts: Iterable[str], purposes: Mapping[str, str]) -> dict[str, dict[str, float]]:
+    """Read all distinct parts against one observation of the same purposes."""
     from core.cognition.evidence_relevance import vectors_if_ready
 
+    observed = list(dict.fromkeys(part for part in parts if part.strip()))
     names = list(purposes)
-    if not what.strip() or not names:
+    if not observed or not names:
         return {}
-    vectors = vectors_if_ready([what, *EVERYDAY, *(purposes[name] for name in names)])
-    if len(vectors) != 1 + len(EVERYDAY) + len(names):
+    count = len(observed)
+    boundary = count + len(EVERYDAY)
+    vectors = vectors_if_ready([*observed, *EVERYDAY, *(purposes[name] for name in names)])
+    if len(vectors) != boundary + len(names):
         return {}
     matrix = np.asarray(vectors, dtype=np.float64)
     if not np.isfinite(matrix).all():
         return {}
     matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
-    near = matrix[1 + len(EVERYDAY):] @ matrix[: 1 + len(EVERYDAY)].T
-    everyday = near[:, 1:]
+    near = matrix[boundary:] @ matrix[:boundary].T
+    everyday = near[:, count:]
     spread = everyday.std(axis=1)
-    return {name: float((near[at, 0] - everyday[at].mean()) / spread[at]) for at, name in enumerate(names) if spread[at] > 1e-9}
+    average = everyday.mean(axis=1)
+    admitted = [(at, name) for at, name in enumerate(names) if spread[at] > 1e-9]
+    return {
+        part: {name: float((near[at, index] - average[at]) / spread[at]) for at, name in admitted}
+        for index, part in enumerate(observed)
+    }
 
 
 def what_fits(what: str, purposes: Mapping[str, str], *, ahead: float = AHEAD) -> tuple[str, float] | None:

@@ -1305,6 +1305,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                  near: Near | None, order: Order | None, references: ReferenceFrame | None,
                  operation_effects: OperationEffectEvidence | None) -> Inputs:
     fields = dict(getattr(form, "model_fields", None) or {})
+    use_batch = near is None
     near, order = near or _by_her_encoder, order or _either_way(said)
     everything = list(has)
     has = [one for one in everything if finds_out or not one.outside]
@@ -1402,6 +1403,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     # their sort, so the part only has to bear it out. Where there are two of either, the part has to say which.
     quoted = [one for one in has if one.sort == "quoted words"]
     only_quoted = len(quoted) == 1 and len([name for name in names if name in hers]) == 1
+    compatible_rows: list[dict[str, Any]] = []
     for row, one in enumerate(has):
         could: dict[str, Any] = {}
         for column, name in enumerate(names):
@@ -1437,10 +1439,26 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     if containers & expected:
                         incompatible_computations.append((one, name))
         # What is for her own words is somebody's only where they say it in so many words.
-        could = {name: value for name, value in could.items() if name not in hers or one.sort == "quoted words"}
-        fits = near(one.part, {name: for_what[name] for name in could}) if could else {}
+        compatible_rows.append({
+            name: value for name, value in could.items() if name not in hers or one.sort == "quoted words"
+        })
+
+    batch_fits: dict[str, dict[str, float]] = {}
+    if use_batch:
+        from core.cognition.what_fits import how_parts_fit
+
+        columns = {name for could in compatible_rows for name in could}
+        batch_fits = how_parts_fit(
+            (one.part for one, could in zip(has, compatible_rows, strict=True) if could),
+            {name: purpose for name, purpose in for_what.items() if name in columns},
+        )
+    indices = {name: index for index, name in enumerate(names)}
+    for row, (one, could) in enumerate(zip(has, compatible_rows, strict=True)):
+        if not could:
+            continue
+        fits = batch_fits.get(one.part, {}) if use_batch else near(one.part, {name: for_what[name] for name in could})
         for name, value in could.items():
-            column = names.index(name)
+            column = indices[name]
             as_taken[row, column] = value
             if name in fits and math.isfinite(fits[name]):
                 worth[row, column] = fits[name] - (FITS_HER_WORDS if name in hers and only_quoted else FITS)

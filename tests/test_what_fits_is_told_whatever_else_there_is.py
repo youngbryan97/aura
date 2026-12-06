@@ -69,6 +69,28 @@ def test_two_that_fit_alike_are_left_to_the_rest_of_her_mind(placed):
     assert what_fits("a thought", {k: v for k, v in purposes.items() if k != "way 1"})[0] == "way 0"
 
 
+def test_joint_role_reading_uses_one_encoder_observation_with_the_same_scores(placed, monkeypatch):
+    from core.cognition import evidence_relevance
+
+    purposes = _ways(placed, 9)
+    parts = ("a thought", "another thought", "a thought", "")
+    expected = {part: how_each_fits(part, purposes) for part in parts if part}
+    original = evidence_relevance.vectors_if_ready
+    reads = []
+
+    def read(texts):
+        reads.append(tuple(texts))
+        return original(texts)
+
+    monkeypatch.setattr(evidence_relevance, "vectors_if_ready", read)
+    actual = fits.how_parts_fit(parts, purposes)
+    assert list(actual) == list(expected)
+    for part in expected:
+        assert actual[part] == pytest.approx(expected[part], abs=1e-12)
+    assert len(reads) == 1
+    assert reads[0].count("a thought") == 1
+
+
 def test_nothing_fits_where_nothing_is_near_or_nothing_is_thought_of_or_there_is_nothing_to_fit(placed):
     purposes = {f"way {i}": f"elsewhere {i}" for i in range(20)}
     assert what_fits("a thought", purposes) is None
