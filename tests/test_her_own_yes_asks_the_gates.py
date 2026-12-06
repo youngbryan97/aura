@@ -51,6 +51,7 @@ def test_her_yes_takes_a_draft_that_passes_every_gate_and_keeps_what_they_said(h
     record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.MERGED
     gates = work.load(record.slug).offer["gates"]
+    assert work.load(record.slug).offer["gates_commit"] == record.offer["commit"]
     assert list(gates) == ["tests", "smoke", "lint", "layering", "writing", "governance-lint", "deps-check"], \
         "in the order given"
     assert all(gate["passed"] for gate in gates.values())
@@ -76,6 +77,51 @@ def test_the_outside_check_is_asked_last_and_its_refusal_sends_the_draft_back(he
     assert record.status == work.WORKING and not (her_source / "core" / "more_notes.py").exists()
     assert "outside-check failed" in record.said[-1]["words"] and "gives another value" in record.said[-1]["words"]
     assert any(part.endswith("verify_change.py") for part in asked[-1]), "after every other gate"
+
+
+def test_gates_read_the_offered_bytes_when_the_draft_workspace_changes(her_source, monkeypatch):
+    work.MEASURING_HOLD.write_text("measuring")
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
+    work.MEASURING_HOLD.unlink()
+    offered = record.offer["commit"]
+    (record.workspace / "core" / "more_notes.py").write_text("MORE = ['uncommitted']\n")
+    (record.workspace / "tests" / "test_uncommitted.py").write_text("raise RuntimeError()\n")
+    checkouts = []
+
+    def run(argv, *, cwd, env, seconds=0.0):
+        checkouts.append(cwd)
+        assert work._git("rev-parse", "HEAD", cwd=cwd).stdout.strip() == offered
+        assert (cwd / "core" / "more_notes.py").read_text() == "MORE = []\n"
+        assert not (cwd / "tests" / "test_uncommitted.py").exists()
+        return True, ""
+
+    monkeypatch.setattr(work, "_run_a_gate", run)
+    assert work.take_it_herself(record.slug)["ok"]
+    assert checkouts and all(not path.exists() for path in checkouts)
+    assert (record.workspace / "core" / "more_notes.py").read_text() == "MORE = ['uncommitted']\n"
+    assert (her_source / "core" / "more_notes.py").read_text() == "MORE = []\n"
+
+
+def test_a_replaced_offer_cannot_inherit_passing_gates(her_source, monkeypatch):
+    work.MEASURING_HOLD.write_text("measuring")
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
+    work.MEASURING_HOLD.unlink()
+    _git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "new offer",
+         cwd=record.workspace)
+    changed = work._git("rev-parse", "HEAD", cwd=record.workspace).stdout.strip()
+
+    def finish_check(stale):
+        assert stale.offer["commit"] != changed
+        latest = work.load(record.slug)
+        latest.offer["commit"] = changed
+        work._write_now(latest)
+        return {"tests": {"passed": True, "finished": True}}
+
+    monkeypatch.setattr(work, "the_gates_her_yes_asks", finish_check)
+    answer = work.take_it_herself(record.slug)
+    assert answer["ok"] is False
+    assert work.load(record.slug).offer["commit"] == changed
+    assert not (her_source / "core" / "more_notes.py").exists()
 
 
 def test_a_gate_that_fails_sends_the_draft_back_to_her_with_its_words(her_source, gates_asked):

@@ -775,7 +775,12 @@ def take_it_herself(slug: str) -> dict[str, Any]:
                             "at": time.time()})
         _write_now(record)
         logger.info("her draft for '%s' carried onto her source as it is now (%s)", record.goal[:60], replayed[:9])
+    checked_commit = str(record.offer.get("commit") or "")
     gates = the_gates_her_yes_asks(record)
+    current = load(slug, require_readable=True)
+    if current is None or current.status != OFFERED or current.offer.get("commit") != checked_commit:
+        return {"ok": False, "why": "the offer changed while the gates were checking it", "gates": gates}
+    record = current
     stopped = next((name for name, gate in gates.items() if gate.get("finished") is False), "")
     if stopped:
         # Judged nothing: the draft stays offered, and her yes asks again on her next pass.
@@ -784,11 +789,10 @@ def take_it_herself(slug: str) -> dict[str, Any]:
     failed = next((name for name, gate in gates.items() if not gate["passed"]), "")
     if failed:
         # Back to her with what failed, in the words of the gate: her next pass reads it.
-        record = load(slug, require_readable=True) or record
         record.status, record.quiet_passes = WORKING, 0
         record.said.append({"words": f"My own yes asked the gates first, and {failed} failed:\n"
                                      f"{gates[failed]['tail']}", "at": time.time()})
-        record.offer = {**record.offer, "gates": gates}
+        record.offer = {**record.offer, "gates": gates, "gates_commit": checked_commit}
         _write_now(record)
         logger.warning("her draft for '%s' did not pass %s; it is hers to mend", record.goal[:60], failed)
         return {"ok": False, "why": f"{failed} failed", "gates": gates}
@@ -797,19 +801,18 @@ def take_it_herself(slug: str) -> dict[str, Any]:
     standing = change_on_probation()
     if doubted and standing is not None:
         # Kept, so it is not asked of every gate again until that probation settles.
-        record = load(slug, require_readable=True) or record
-        record.offer = {**record.offer, "gates": gates, "waited_behind": standing.slug}
+        record.offer = {**record.offer, "gates": gates, "gates_commit": checked_commit, "waited_behind": standing.slug}
         _write_now(record)
         logger.info("her draft for '%s' waits: '%s' is still on probation", record.goal[:60], standing.goal[:60])
         return {"ok": False, "why": f"another change of hers is on probation: {standing.slug}"}
-    record.offer = {**record.offer, "on_probation": doubted}
     # Watched, not obeyed: Bryan, 18 November 2026, wants her landing changes while the benchmarks are read beside them.
     said = what_the_outside_bar_says()
-    record.offer = {**record.offer, "outside_bar_at_landing": said or "nothing against it"}
-    _write_now(record)
     if said:
         logger.warning("her draft for '%s' lands with this on its record: %s", record.goal[:60], said)
-    return approve(slug, by="herself", gates=gates)
+    return approve(
+        slug, by="herself", gates=gates, checked_commit=checked_commit,
+        on_probation=doubted, outside_bar=said or "nothing against it",
+    )
 
 
 #: How long one gate may take, in seconds: the bound the repository's own test runner gives one pytest process
@@ -924,7 +927,28 @@ def _run_a_gate(argv: list[str], *, cwd: Path, env: dict[str, str], seconds: flo
 
 
 def the_gates_her_yes_asks(record: GoalRecord) -> dict[str, dict[str, Any]]:
-    """What her own yes asks of a draft before it goes into the source she runs on, in her workspace (F05).
+    """Run the gates on an independent checkout of the exact offered commit."""
+    import tempfile
+
+    commit = str(record.offer.get("commit") or "")
+    if not commit:
+        return {"checkout": {"passed": False, "finished": False, "tail": "the offer has no commit to check"}}
+    with tempfile.TemporaryDirectory(prefix="her-gate-checkout-") as temporary:
+        workspace = Path(temporary) / "source"
+        original = record.workspace
+        made = _git("worktree", "add", "-q", "--detach", str(workspace), commit, cwd=original, effect="workspace")
+        if made.returncode != 0:
+            return {"checkout": {"passed": False, "finished": False, "tail": made.stderr.strip()[-400:]}}
+        try:
+            return _ask_gates_in_checkout(record, workspace)
+        finally:
+            removed = _git("worktree", "remove", "--force", str(workspace), cwd=original, effect="workspace")
+            if removed.returncode != 0:
+                logger.warning("Could not remove the gate checkout: %s", removed.stderr.strip()[-400:])
+
+
+def _ask_gates_in_checkout(record: GoalRecord, workspace: Path) -> dict[str, dict[str, Any]]:
+    """What her own yes asks of a draft before it goes into the source she runs on (F05).
 
     Her check_draft runs the test files her draft changed or named, so a draft that changed only a module and named no
     test passed on its compile and lint alone. Before she takes one herself it now passes the tests that name each
@@ -935,7 +959,6 @@ def the_gates_her_yes_asks(record: GoalRecord) -> dict[str, dict[str, Any]]:
     import sys
     import tempfile
 
-    workspace = record.workspace
     from core.self_modification.a_checks_environment import a_checks_environment
 
     # A developer's environment, not her runtime's: under her production governance 20 tests fail that pass at a shell.
@@ -1158,7 +1181,10 @@ def _onto_disk(commit: str) -> bool:
     return _git("merge", "--ff-only", commit, cwd=root, effect="merge").returncode == 0
 
 
-def approve(slug: str, *, by: str = "Bryan", gates: dict[str, Any] | None = None) -> dict[str, Any]:
+def approve(
+    slug: str, *, by: str = "Bryan", gates: dict[str, Any] | None = None,
+    checked_commit: str | None = None, on_probation: bool = False, outside_bar: str = "",
+) -> dict[str, Any]:
     """A yes, Bryan's or her own: her offered draft lands on origin's main and in the source she runs on.
 
     Her source must not have moved past the draft. When her source has an origin, the draft lands there first, so her
@@ -1169,6 +1195,12 @@ def approve(slug: str, *, by: str = "Bryan", gates: dict[str, Any] | None = None
         return {"ok": False, "why": f"no draft of hers waits under {slug}"}
     root = source_root()
     commit = str(record.offer.get("commit") or "")
+    if by == "herself":
+        if not checked_commit or checked_commit != commit or not gates or any(
+            gate.get("passed") is not True for gate in gates.values()
+        ):
+            return {"ok": False, "why": "the offered commit no longer matches its passing gates"}
+        record.offer.update(gates_commit=checked_commit, on_probation=on_probation, outside_bar_at_landing=outside_bar)
     moved = _git("merge-base", "--is-ancestor", "HEAD", commit, cwd=root)
     if moved.returncode != 0:
         return {"ok": False, "why": "the source she runs on moved since her draft; she has to bring her draft up to it"}

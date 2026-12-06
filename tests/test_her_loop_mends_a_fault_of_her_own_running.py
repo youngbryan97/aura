@@ -127,7 +127,7 @@ def test_a_fault_of_her_running_is_mended_and_taken_into_her_source(her_source):
     done = asyncio.run(mend(_fault(lambda: rows.first([1, 2])), proposals=80, seconds=900))
     assert done["status"] == "merged", done
     assert done["origin"].startswith(("template:", "looks_wrong:", "semantic:"))
-    assert done["loaded"] == {"functions": ["first"], "waits": []}
+    assert done["loaded"] == {"functions": ["first"], "waits": [], "commit": goals.source_head()}
     assert rows.first([1, 2]) == 1, "the process she is running runs the mend without a restart"
     mended = (her_source / "planted_pkg" / "rows.py").read_text()
     namespace: dict = {}
@@ -329,7 +329,7 @@ def test_a_draft_her_gates_refused_is_asked_again_on_her_source_as_it_now_is(her
 
     again = asyncio.run(mend(_fault(lambda: rows.first([1, 2])), proposals=80, seconds=900))
     assert again["status"] == "merged" and again["why"] == "her draft asked of her gates again", again
-    assert again["loaded"] == {"functions": ["first"], "waits": []}
+    assert again["loaded"] == {"functions": ["first"], "waits": [], "commit": goals.source_head()}
     assert rows.first([1, 2]) == 1
     assert _git("log", "--format=%s", "-1", cwd=her_source).startswith("Mend planted_pkg.rows.first")
     assert any("asked my gates again" in said["words"] for said in goals.load(first["slug"]).said)
