@@ -14,7 +14,6 @@ from core.brain.metacognitive_monitor import MetacognitiveMonitor
 from core.config import get_config
 from core.container import ServiceContainer  # noqa: F401  (read at call time by the lifted module)
 from core.health.degraded_events import record_degraded_event  # noqa: F401  (read at call time by the lifted module)
-from core.predictive.trajectory_predictor import TrajectoryPredictor
 from core.runtime.errors import record_degradation
 from core.runtime.pipeline_blueprint import instantiate_legacy_runtime_phases
 from core.runtime.progress_bound import run_on_a_thread_while_it_works  # noqa: F401  (read at call time by the lifted module)
@@ -286,8 +285,6 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         
         # Cognitive Deepening Components
         self.metacognitive_monitor = MetacognitiveMonitor()
-        self.trajectory_predictor = TrajectoryPredictor(ServiceContainer)
-        self._last_trajectory_time = 0.0
         self._last_audit_time = 0.0
         
         # Circuit Breakers for fault isolation
@@ -772,20 +769,6 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                                 decision.get("reason", "initiative_promoted"),
                             )
                 
-                if hasattr(self, 'trajectory_predictor') and self.trajectory_predictor:
-                    reasoning_pause = self._background_reasoning_pause_reason(state)
-                    if not reasoning_pause and time.time() - self._last_trajectory_time > 60.0: # Every minute
-                        self._active_tick_stage = "trajectory_predictor"
-                        self._mark_loop_progress("trajectory_predictor")
-                        _schedule_mind_task(
-                            self.trajectory_predictor.predict_path(
-                                state.cognition.current_objective or "General Processing",
-                                state,
-                            ),
-                            name="MindTick.trajectory_predict",
-                        )
-                        self._last_trajectory_time = time.time()
-
                 # 3. Execute all registered phases within a Mycelial rooted_flow.
                 mycelium = ServiceContainer.get("mycelium", default=None)
                 

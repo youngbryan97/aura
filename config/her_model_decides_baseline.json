@@ -81,7 +81,6 @@
   "core/planning/strategic_planner.py:StrategicPlanner.analyze_and_plan": 1,
   "core/planning/strategic_planner.py:StrategicPlanner.replan_project": 1,
   "core/planning/task_decomposer.py:TaskDecomposer._llm_decompose": 1,
-  "core/predictive/trajectory_predictor.py:TrajectoryPredictor.predict_path": 1,
   "core/reasoning/critic_engine.py:CriticEngine.critique_plan": 2,
   "core/science/scientist.py:Scientist.run_scientific_cycle": 1,
   "core/security/ice_sentinel.py:IntrusionSentinel.deep_inspect_input": 1,

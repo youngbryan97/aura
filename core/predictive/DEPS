@@ -6,7 +6,7 @@
 # `make deps-generate`; replace this file with a written one when this
 # package earns a real architectural rule, the way core/runtime/DEPS has.
 #
-# 4 outbound edges when this was generated.
+# 2 outbound edges when this was generated.
 
 description = "core.predictive: may import only what it already imports; every new edge is an edit here."
 
@@ -14,8 +14,6 @@ include_rules = [
     "+core.predictive",
 
     # What this package reaches for today.
-    "+core.brain",
-    "+core.event_bus",
     "+core.runtime",
     "+core.utils",
 

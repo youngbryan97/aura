@@ -716,7 +716,6 @@
   "core/pneuma/precision_engine.py",
   "core/pneuma/topological_memory.py",
   "core/predictive/predictive_self_model.py",
-  "core/predictive/trajectory_predictor.py",
   "core/promotion/behavioral_contracts.py",
   "core/promotion/dynamic_benchmark.py",
   "core/promotion/gate.py",
