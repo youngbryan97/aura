@@ -3,8 +3,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 
-import pytest
-
+from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import (
     FLOOR_REQUEST, FLOOR_STATUS, analyze_observed_floor_problem, floor_analysis_backend, register_floor_analysis,
@@ -60,6 +59,46 @@ def test_unknown_entries_never_become_an_assumed_small_domain():
     assert "policy" not in result
 
 
+def test_action_envelope_is_derived_without_an_action_list():
+    raw = _regime()
+    del raw["problem"]["action_space"]
+    raw["problem"]["legal"] = written_down(build(
+        IF(BELOW(V("add"), N(0)), N(0), BELOW(V("add"), N(2))), ("stock", "add"),
+    ))
+    result = analyze_observed_floor_problem(
+        FloorProblemRequest.model_validate(raw), ProcedureRegistry(), roots=frozenset({"observed model"}),
+    )
+    assert result["action_space_source"] == "discovered"
+    assert result["actions"] == {"start": 0, "stop": 2, "step": 1}
+    assert result["status"] == "proved"
+
+
+def test_a_solved_regime_is_remembered_rebound_and_checked_on_a_new_model(tmp_path):
+    path = tmp_path / "policy.sqlite3"
+
+    def solve(raw):
+        return analyze_observed_floor_problem(
+            FloorProblemRequest.model_validate(raw), ProcedureRegistry(), roots=frozenset({"observed model"}),
+            memory=FloorPolicyMemory(path),
+        )
+
+    learned = solve(_regime())
+    assert learned["proof_source"] == "synthesis" and learned["retention"] == "kept"
+    # The same structural problem with a different state name and exit.
+    transferred = _regime()
+    transferred["problem"]["state"] = ["charge"]
+    transferred["problem"]["exit"] = written_down(build(IF(BELOW(V("charge"), N(10**20)), N(0), N(1)), ("charge",)))
+    result = solve(transferred)
+    assert result["proof_source"] == "reverified_prior_policy"
+    assert result["state_space"]["charge"]["stop"] == 10**20 + 1
+    assert result["status"] == "proved"
+
+    transferred["problem"]["bad"] = written_down(build(BELOW(V("charge"), N(1)), ("charge",)))
+    changed = solve(transferred)
+    assert changed["status"] != "proved"
+    assert changed["proof_source"] == "synthesis"
+
+
 def test_planner_cannot_promote_a_model_authored_problem_to_evidence():
     registry = ProcedureRegistry()
     procedure = register_floor_analysis(registry)
@@ -96,3 +135,12 @@ async def test_explicit_chat_runs_the_planned_solver_and_publishes_its_receipt()
     _, status = await read_explicit_floor_problem(json.dumps(invalid))
     assert status == "invalid_floor_request"
     assert await read_explicit_floor_problem("Here is its schema: " + json.dumps(problem)) is None
+
+
+async def test_native_chat_answers_a_complete_quantified_math_exercise():
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    reply = await _read_native_chat_answer("max x ∈ [0, 4] min y in [1, 3]: x × y", None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    assert "exact minimax value is 4" in reply.text
+    assert await _read_native_chat_answer("max x in [0, 4]: x + undeclared", None, floor_only=True) is None

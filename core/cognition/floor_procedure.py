@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
+from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
 from core.cognition.procedure import Backend, Effect, Precondition, Procedure, ProcedureRegistry, Reversibility, Signature
 from core.cognition.procedure_execution import BackendResult
@@ -30,6 +32,7 @@ def register_floor_analysis(registry: ProcedureRegistry) -> Procedure:
 
 def floor_analysis_backend(
     procedure: Procedure, state: Mapping[str, Any], context: Mapping[str, Any],
+    *, memory: FloorPolicyMemory | None = None,
 ) -> BackendResult:
     if procedure.program != _CONTRACT or procedure.signature != _SIGNATURE:
         raise ValueError("unknown Floor procedure contract")
@@ -38,12 +41,13 @@ def floor_analysis_backend(
     if not roots or MODEL_ROOT in roots or UNKNOWN_ROOT in roots:
         raise ValueError("Floor analysis needs an observed request with known provenance")
     request = FloorProblemRequest.model_validate(payload)
-    receipt = solve_floor_problem(request)
+    receipt = solve_floor_problem(request, memory=memory)
     return BackendResult({FLOOR_RESULT: receipt, FLOOR_STATUS: receipt["status"]}, evidence=receipt)
 
 
 def analyze_observed_floor_problem(
     request: FloorProblemRequest, registry: ProcedureRegistry, *, roots: frozenset[str],
+    memory: FloorPolicyMemory | None = None,
 ) -> dict[str, Any]:
     """Plan and execute a proof from an already admitted observation."""
     if not roots or MODEL_ROOT in roots or UNKNOWN_ROOT in roots:
@@ -53,7 +57,7 @@ def analyze_observed_floor_problem(
     goal = Precondition(FLOOR_RESULT, "mapping")
     plan = plan_procedure(registry, initial, (goal,), eligible=(procedure.procedure_id,), max_steps=1, max_expansions=1)
     worked = execute_procedure_plan(
-        registry, plan, initial, backends={Backend.FLOOR: floor_analysis_backend}, closed_types=True,
+        registry, plan, initial, backends={Backend.FLOOR: partial(floor_analysis_backend, memory=memory)}, closed_types=True,
         state_sources={FLOOR_REQUEST: roots},
     )
     if worked.execution is None:

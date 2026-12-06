@@ -3,16 +3,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.floor_domain_discovery import discover_regime_domain
-from core.cognition.floor_regime import FloorTransitionModel, synthesize_floor_regime
+from core.cognition.floor_domain_discovery import discover_action_domain, discover_regime_domain
+from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.cognition.floor_regime import (
+    FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
+)
 from core.cognition.integer_possibilities import choices_size, integer_choices
-from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, written_down
+from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
 
 _MAX_BITS = 4096
 _ACTIONS = 128
@@ -68,7 +73,7 @@ class FloorRegimeProblem(_Request):
     kind: Literal["regime"]
     state: list[_Name] = Field(min_length=1, max_length=16)
     action: _Name
-    action_space: _Choices
+    action_space: _Choices | None = None
     disturbances: dict[_Name, _Choices] = Field(default_factory=dict, max_length=16)
     state_space: dict[_Name, _Choices] | None = Field(default=None, max_length=16)
     entry: FloorTerm
@@ -139,7 +144,9 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
     }
 
 
-def _regime(request: FloorProblemRequest, problem: FloorRegimeProblem, compiler: _Compiler) -> dict[str, Any]:
+def _regime(
+    request: FloorProblemRequest, problem: FloorRegimeProblem, compiler: _Compiler, memory: FloorPolicyMemory | None,
+) -> dict[str, Any]:
     names = tuple(problem.state)
     disturbance_names = tuple(sorted(problem.disturbances))
     dynamics = (*names, problem.action, *disturbance_names)
@@ -150,47 +157,106 @@ def _regime(request: FloorProblemRequest, problem: FloorRegimeProblem, compiler:
         tuple(compiler.program(term, dynamics) for term in problem.successor),
     )
     disturbances = {name: _choices(problem.disturbances[name]) for name in disturbance_names}
-    actions = _choices(problem.action_space)
-    if choices_size(actions) > _ACTIONS:
-        return {"status": "unresolved", "reason": "regime synthesis action set exceeds its finite search budget"}
     discovery_steps = 0
+    if problem.action_space is None:
+        actions, discovery_steps = discover_action_domain(model, fuel=request.fuel)
+        if actions is None or discovery_steps >= request.fuel:
+            return {"status": "unresolved", "reason": "no finite action envelope was proved by the legality guard",
+                    "work": discovery_steps}
+    else:
+        actions = _choices(problem.action_space)
+    if choices_size(actions) > _ACTIONS:
+        return {"status": "unresolved", "reason": "regime synthesis action set exceeds its finite search budget",
+                "work": discovery_steps}
+    family = _digest({"schema": "aura.floor_policy_family.v1", "state_arity": len(names),
+                      "legal": written_down(model.legal.code), "actions": _domain(actions),
+                      "successor": [written_down(term.code) for term in model.successor]})
     if problem.state_space is None:
-        found = discover_regime_domain(model, disturbances, actions, fuel=request.fuel)
-        if found.state is None or found.steps == request.fuel:
+        found = discover_regime_domain(model, disturbances, actions, fuel=request.fuel - discovery_steps)
+        discovery_steps += found.steps
+        if found.state is None or discovery_steps >= request.fuel:
             return {"status": "unresolved", "reason": found.reason or "domain discovery exhausted the work budget",
-                    "work": found.steps}
+                    "work": discovery_steps}
         domain = dict(found.state)
-        discovery_steps = found.steps
     else:
         if problem.state_space.keys() != set(names):
             raise ValueError("the supplied state space must cover exactly the state fields")
         domain = {name: _choices(values) for name, values in problem.state_space.items()}
-    solved = synthesize_floor_regime(
-        model, {**domain, **disturbances}, tuple(sorted(actions)),
-        fuel=request.fuel - discovery_steps, max_cells=request.space,
-    )
-    last = solved.proof or solved.last_attempt
+    world = {**domain, **disturbances}
+    available = request.fuel - discovery_steps
+    source = "synthesis"
+    retained = "not_requested" if memory is None else "no_proof"
+    reused = None
+    reuse_steps = 0
+    if memory is not None:
+        try:
+            candidate = memory.get(family)
+        except (sqlite3.Error, OSError, ValueError):
+            candidate = None
+            retained = "read_unavailable"
+        if candidate is not None:
+            # A previous policy is only a proposal. Add action-space membership
+            # so a persisted policy must meet both the current model and the
+            # finite contract used by synthesis.
+            scope = model.legal.scope
+            membership = _membership(build(V(model.action), scope), actions)
+            current = replace(model, legal=OpenFloorProgram(_if(membership, model.legal.code, Code("a number", value=0)), scope))
+            try:
+                seed = _Compiler()
+                invariant = seed.program(FloorTerm.model_validate(candidate.get("invariant")), names)
+                policy = seed.program(FloorTerm.model_validate(candidate.get("policy")), names)
+                checked = check_floor_regime(current, invariant, policy, world,
+                                             fuel=max(1, available // 2), max_cells=request.space)
+            except (ValidationError, ValueError):
+                checked = None
+            if checked is not None:
+                reuse_steps = checked.steps
+                if checked.status == "proved":
+                    reused = checked
+                    source, retained = "reverified_prior_policy", "kept"
+
+    if reused is not None:
+        proof, last, status, steps, refinements = reused, reused, "proved", 0, 0
+    elif available > reuse_steps:
+        solved = synthesize_floor_regime(model, world, tuple(sorted(actions)),
+                                         fuel=available - reuse_steps, max_cells=request.space)
+        proof, last, status, steps, refinements = solved.proof, solved.last_attempt, solved.status, solved.steps, solved.refinements
+    else:
+        proof, last, status, steps, refinements = None, None, "unresolved", 0, 0
+    invariant = written_down(proof.invariant.code) if proof else None
+    policy = written_down(proof.witness.code) if proof else None
+    if proof is not None and reused is None and memory is not None:
+        try:
+            retained = "kept" if memory.keep(family, {"invariant": invariant, "policy": policy}) else "retention_budget"
+        except (sqlite3.Error, OSError, ValueError):
+            retained = "write_unavailable"
     return {
-        "status": solved.status,
+        "status": status,
         "state_space": {name: _domain(values) for name, values in domain.items()},
         "state_space_source": "discovered" if problem.state_space is None else "declared",
+        "actions": _domain(actions),
+        "action_space_source": "discovered" if problem.action_space is None else "declared",
         "discovery_work": discovery_steps,
-        "work": discovery_steps + solved.steps,
-        "refinements": solved.refinements,
+        "work": discovery_steps + steps + reuse_steps,
+        "refinements": refinements,
+        "proof_source": source,
+        "retention": retained,
         "obligations": {check.name: check.status for check in last.obligations} if last else {},
-        "invariant": written_down(solved.proof.invariant.code) if solved.proof else None,
-        "policy": written_down(solved.proof.witness.code) if solved.proof else None,
-        "excludes_a_state": solved.proof.excludes_a_state if solved.proof else None,
+        "invariant": invariant,
+        "policy": policy,
+        "excludes_a_state": proof.excludes_a_state if proof else None,
     }
 
 
-def solve_floor_problem(request: FloorProblemRequest) -> dict[str, Any]:
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None) -> dict[str, Any]:
     """Execute the typed problem and bind its result to the supplied input."""
     compiler = _Compiler()
     problem = request.problem
-    answer = _minimax(request, problem, compiler) if isinstance(problem, FloorGameProblem) else _regime(request, problem, compiler)
-    canonical = json.dumps(request.model_dump(mode="json", by_alias=True), sort_keys=True, separators=(",", ":"))
+    answer = _minimax(request, problem, compiler) if isinstance(problem, FloorGameProblem) else _regime(request, problem, compiler, memory)
     receipt = {"schema": "aura.floor_analysis.v1", "kind": problem.kind,
-               "request_sha256": hashlib.sha256(canonical.encode()).hexdigest(), **answer}
-    encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
-    return {**receipt, "receipt_sha256": hashlib.sha256(encoded.encode()).hexdigest()}
+               "request_sha256": _digest(request.model_dump(mode="json", by_alias=True)), **answer}
+    return {**receipt, "receipt_sha256": _digest(receipt)}

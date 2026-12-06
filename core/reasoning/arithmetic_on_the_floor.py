@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from core.cognition.the_floor_she_stands_on import Code
 
 
-def compile_open_integer_expression(expression: str) -> OpenFloorProgram | None:
+def compile_open_integer_expression(expression: str, *, scope: tuple[str, ...] | None = None) -> OpenFloorProgram | None:
     """Lower bounded integer notation and infer its free integer inputs."""
     from core.cognition.floor_classes import OpenFloorProgram
     from core.cognition.the_floor_she_stands_on import LEFTOVER, LET, MINUS, N, OVER, PLUS, TIMES, V, build
@@ -23,7 +23,9 @@ def compile_open_integer_expression(expression: str) -> OpenFloorProgram | None:
         if sum(1 for _ in ast.walk(tree)) > 128:
             return None
         bindings = []
-        symbols: dict[str, str] = {}
+        symbols = {name: f"input_{index}" for index, name in enumerate(scope or ())}
+        if scope is not None and len(symbols) != len(scope):
+            return None
 
         def bind(value: Any) -> Any:
             name = f"number_{len(bindings)}"
@@ -32,6 +34,8 @@ def compile_open_integer_expression(expression: str) -> OpenFloorProgram | None:
 
         def compile_node(node: ast.AST) -> Any:
             if isinstance(node, ast.Name):
+                if scope is not None and node.id not in symbols:
+                    raise ValueError("undeclared integer input")
                 return V(symbols.setdefault(node.id, f"input_{len(symbols)}"))
             if isinstance(node, ast.Constant) and type(node.value) is int and node.value.bit_length() <= 4096:
                 return bind(N(node.value))

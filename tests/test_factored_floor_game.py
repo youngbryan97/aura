@@ -96,3 +96,21 @@ def test_nonconstant_affine_payoff_proves_a_policy_across_huge_integer_progressi
     assert solved.payoff_evaluations == 1 and solved.reduction_rows == 0
     assert solved.possible_sequences > 10**95
     assert solved.work < 200 and solved.peak_table_entries == 3
+
+
+def test_coupled_payoff_uses_a_discrete_difference_proof():
+    names = ("allocation", "conversion")
+    allocation = range(0, 10**31)
+    conversion = range(3, 10**29, 2)
+    payoff = OpenFloorProgram.from_expression(TIMES(V(names[0]), V(names[1])), names)
+    decisions = (FloorDecision(names[0], "max", allocation), FloorDecision(names[1], "min", conversion))
+    solved = solve_factored_floor_game(decisions, payoff, fuel=500, max_table_entries=2)
+
+    assert solved.value == allocation[-1] * 3
+    assert solved.next_action(()) == ("allocation", allocation[-1])
+    assert solved.next_action((allocation[5],)) == ("conversion", 3)
+    assert solved.payoff_evaluations == 1 and solved.reduction_rows == 0
+
+    crossing = (FloorDecision(names[0], "max", range(-10**31, 10**31)), decisions[1])
+    limited = solve_factored_floor_game(crossing, payoff, fuel=500, max_table_entries=2)
+    assert limited.unresolved and limited.value is None and not limited.policy

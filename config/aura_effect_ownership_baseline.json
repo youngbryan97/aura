@@ -4009,6 +4009,14 @@
       "scope": "<module>.WebAssetHandler.download_image"
     },
     {
+      "callee": "<file_write_gateway>.ensure_directory",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/cognition/floor_policy_memory.py",
+      "scope": "<module>.FloorPolicyMemory.keep"
+    },
+    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().ensure_directory",
       "canonical_owner": true,
       "category": "file_write_gateway",
@@ -17698,6 +17706,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "e37bfe926258ed318799ef66aff68aab90a8c1f37e5d7772b653ad4a1ff8c1e4",
+  "inventory_sha256": "71538a32b96263bb27c74c95a33711aa9087ce52f89dbfd3f1e557a3e258dab5",
   "schema_version": 1
 }

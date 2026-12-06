@@ -2312,7 +2312,16 @@ async def _resolve_play_request_off_the_loop(message: str) -> Any | None:
         return None
 
 
-async def _read_native_chat_answer(message: str, calculation: ComputedNumber | None) -> _NativeChatAnswer | None:
+async def _read_native_chat_answer(
+    message: str, calculation: ComputedNumber | None, *, floor_only: bool = False,
+) -> _NativeChatAnswer | None:
+    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
+
+    floor_reply = await read_explicit_floor_problem(message)
+    if floor_reply is not None:
+        return _NativeChatAnswer(*floor_reply)
+    if floor_only:
+        return None
     if calculation is not None:
         from core.conversation.session_scope import record_solved_answer
         from core.conversation.turn_evidence_custody import record_turn_grounding
@@ -2320,12 +2329,6 @@ async def _read_native_chat_answer(message: str, calculation: ComputedNumber | N
         record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
         record_solved_answer("computed arithmetic", f"{calculation.value}.")
         return _NativeChatAnswer(str(calculation.value), "verified_integer_arithmetic")
-
-    from interface.routes.chat_floor_analysis import read_explicit_floor_problem
-
-    floor_reply = await read_explicit_floor_problem(message)
-    if floor_reply is not None:
-        return _NativeChatAnswer(*floor_reply)
 
     from interface.routes.chat_self_reply import read_usual_condition
 
@@ -2423,8 +2426,8 @@ async def _run_chat_preflight(
                     },
                 )
 
-        if not (is_benchmark or conversation_only_surface or _state_native_owner or body.attachments):
-            native_answer = await _read_native_chat_answer(_original_user_message, calculation)
+        if not (is_benchmark or conversation_only_surface or body.attachments):
+            native_answer = await _read_native_chat_answer(_original_user_message, calculation, floor_only=_state_native_owner)
             if native_answer is not None:
                 _finish_timing("native_answer")
                 _timing_ms["total"] = _timing_ms["native_answer"]

@@ -109,6 +109,17 @@ class FloorDomainDiscovery:
     reason: str = ""
 
 
+def discover_action_domain(model: FloorTransitionModel, *, fuel: int) -> tuple[range | None, int]:
+    """Read a finite envelope for every legal action from the model's guard."""
+    meter = _Meter(fuel)
+    try:
+        legal, _ = _guard_products(model.legal, meter)
+        choices = _integer_product(legal, (model.action,))
+    except (OutOfFuel, FloorResourceLimit):
+        choices = None
+    return (choices[model.action] if choices else None), meter.used
+
+
 def discover_regime_domain(
     model: FloorTransitionModel,
     disturbances: Mapping[str, IntegerChoices],

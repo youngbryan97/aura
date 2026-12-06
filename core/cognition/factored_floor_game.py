@@ -16,6 +16,7 @@ from core.cognition.floor_classes import (
     classify_floor_program,
     integer_choices,
 )
+from core.cognition.floor_monotonicity import monotone_extremizing_assignment
 from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS, Code, FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
 
 
@@ -184,12 +185,14 @@ def solve_factored_floor_game(
                     abstract_factors += 1
                     continue
                 if len(decisions) <= max_table_entries:
-                    extreme = affine_extremizing_assignment(
-                        payoff, dict(zip(names, domains, strict=True)),
-                        {choice.name: choice.objective == "max" for choice in decisions}, meter=meter,
-                    )
+                    domain_by_name = dict(zip(names, domains, strict=True))
+                    objectives = {choice.name: choice.objective == "max" for choice in decisions}
+                    extreme = affine_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
+                    if extreme is None:
+                        extreme = monotone_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
                     if extreme is not None:
                         value, assignment = extreme
+                        buckets.clear()
                         policy = tuple(FloorDecisionRule(name, (), MappingProxyType({(): assignment[name]}))
                                        for name in names)
                         return FloorGameResult(value, policy, leaves, payoff_evaluations + 1, abstract_factors + 1,
