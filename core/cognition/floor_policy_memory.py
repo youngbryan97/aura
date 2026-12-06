@@ -44,6 +44,10 @@ class FloorPolicyMemory:
                 rows = db.execute("SELECT body, digest FROM floor_policy WHERE family = ?", (key,)).fetchall()
             else:
                 return ()
+        return self._valid_recipes(rows)
+
+    @staticmethod
+    def _valid_recipes(rows: list[tuple[str, str]]) -> tuple[dict[str, Any], ...]:
         admitted = []
         for body, digest in rows:
             if not isinstance(body, str) or len(body) > _MAX_RECIPE_BYTES:
@@ -59,7 +63,22 @@ class FloorPolicyMemory:
                 admitted.append(recipe)
         return tuple(admitted)
 
-    def keep(self, key: str, recipe: dict[str, Any]) -> bool:
+    def analogues(self, key: str, structure: str) -> tuple[dict[str, Any], ...]:
+        """Read distinct prior families with the same typed transition structure."""
+        if not self._path.is_file():
+            return ()
+        with connecting(sqlite3.connect(self._path, timeout=0.2)) as db:
+            columns = {column[1] for column in db.execute("PRAGMA table_info(floor_policy_candidates)")}
+            if "structure" not in columns:
+                return ()
+            rows = db.execute(
+                "SELECT body, digest FROM floor_policy_candidates WHERE structure = ? AND family <> ? "
+                "ORDER BY revision DESC LIMIT ?",
+                (structure, key, _MAX_PER_FAMILY),
+            ).fetchall()
+        return self._valid_recipes(rows)
+
+    def keep(self, key: str, recipe: dict[str, Any], *, structure: str | None = None) -> bool:
         body = json.dumps(recipe, sort_keys=True, separators=(",", ":"))
         encoded = body.encode()
         if len(encoded) > _MAX_RECIPE_BYTES:
@@ -77,12 +96,16 @@ class FloorPolicyMemory:
             tables = self._tables(db)
             db.execute("CREATE TABLE IF NOT EXISTS floor_policy_candidates ("
                        "revision INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT NOT NULL, "
-                       "body TEXT NOT NULL, digest TEXT NOT NULL, UNIQUE (family, digest))")
+                       "body TEXT NOT NULL, digest TEXT NOT NULL, structure TEXT, UNIQUE (family, digest))")
+            columns = {column[1] for column in db.execute("PRAGMA table_info(floor_policy_candidates)")}
+            if "structure" not in columns:
+                db.execute("ALTER TABLE floor_policy_candidates ADD COLUMN structure TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS floor_policy_structure ON floor_policy_candidates (structure, revision)")
             if "floor_policy" in tables and "floor_policy_candidates" not in tables:
                 db.execute("INSERT INTO floor_policy_candidates (family, body, digest) "
                            "SELECT family, body, digest FROM floor_policy ORDER BY revision")
-            db.execute("INSERT OR REPLACE INTO floor_policy_candidates (family, body, digest) VALUES (?, ?, ?)",
-                       (key, body, digest))
+            db.execute("INSERT OR REPLACE INTO floor_policy_candidates (family, body, digest, structure) VALUES (?, ?, ?, ?)",
+                       (key, body, digest, structure))
             db.execute("DELETE FROM floor_policy_candidates WHERE revision IN (SELECT revision FROM floor_policy_candidates "
                        "WHERE family = ? ORDER BY revision DESC LIMIT -1 OFFSET ?)", (key, _MAX_PER_FAMILY))
             db.execute("DELETE FROM floor_policy_candidates WHERE revision IN (SELECT revision FROM floor_policy_candidates "

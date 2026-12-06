@@ -106,8 +106,8 @@ async def work_out_floor_problem(
             summary += f" The policy chooses {value} for {name} at the supplied position."
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
-        if receipt["proof_source"] == "reverified_prior_policy":
-            summary = "I reused a policy from an earlier problem and checked it against this model. All safety obligations held."
+        if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:
+            summary = "I checked a policy from a related problem against this model. All safety obligations held."
     elif status == "refuted":
         summary = "The proposed regime cannot meet its entry obligations under this transition model."
     else:

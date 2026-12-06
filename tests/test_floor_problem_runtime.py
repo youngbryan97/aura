@@ -399,3 +399,40 @@ def test_the_runtime_receipt_binds_value_and_witness_to_the_same_observed_histor
     assert receipt["status"] == "proved"
     assert receipt["observed_prefix"] == [1] and receipt["value"] == -1 and receipt["next_action"] == ("y", 2)
     assert floor_receipt_matches(receipt, current) and not floor_receipt_matches(receipt, at(9))
+
+
+def test_a_related_policy_transfers_across_named_domains_and_is_checked_again(tmp_path):
+    path = tmp_path / "policy.sqlite3"
+
+    def problem(name, action, amount, *, unsafe=False):
+        state = (name,)
+        let_in = SAME(V(name), N(0))
+        legal = SAME(V(action), N(amount))
+        successor = IF(legal, V(name), N(-1))
+        return FloorProblemRequest.model_validate({
+            "schema": "aura.floor_problem.v1",
+            "problem": {
+                "kind": "regime", "state": list(state), "state_space": {name: [0, 1]},
+                "action": action, "action_space": [amount], "entry": written_down(build(let_in, state)),
+                "exit": written_down(build(N(0), state)),
+                "bad": written_down(build(let_in if unsafe else BELOW(V(name), N(0)), state)),
+                "legal": written_down(build(legal, (*state, action))),
+                "successor": [written_down(build(successor, (*state, action)))],
+            },
+        })
+
+    warehouse = solve_floor_problem(problem("inventory", "order", 7), memory=FloorPolicyMemory(path))
+    assert warehouse["status"] == "proved" and warehouse["proof_source"] == "synthesis"
+
+    workload = problem("queue", "allocate", 11)
+    staged = solve_floor_problem(workload, memory=FloorPolicyMemory(path))
+    assert staged["status"] == "proved" and staged["proof_source"] == "reverified_analogue"
+    assert staged["policy"] == written_down(build(N(11), ("queue",)))
+    assert staged["reuse_attempts"] == 1
+
+    warm = solve_floor_problem(workload, memory=FloorPolicyMemory(path))
+    assert warm["status"] == "proved" and warm["proof_source"] == "reverified_prior_policy"
+
+    unsafe = solve_floor_problem(problem("queue", "allocate", 13, unsafe=True), memory=FloorPolicyMemory(path))
+    assert unsafe["status"] == "refuted" and unsafe["policy"] is None
+    assert unsafe["reuse_attempts"] >= 1

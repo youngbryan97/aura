@@ -216,7 +216,7 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
         return None
     receipt = result.evidence
     record_floor_problem_outcome(kind=receipt["kind"], status=receipt["status"], work=receipt.get("work"),
-                                 reused=receipt.get("proof_source") == "reverified_prior_policy",
+                                 reused=receipt.get("proof_source") in {"reverified_prior_policy", "reverified_analogue"},
                                  receipt_sha256=receipt["receipt_sha256"])
     return receipt
 

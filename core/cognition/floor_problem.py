@@ -184,6 +184,32 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
     }
 
 
+def _transition_structure(model: FloorTransitionModel) -> tuple[str, tuple[int, ...]]:
+    """Read the shared roles and literal equalities from executable terms."""
+    parameters: dict[int, int] = {}
+
+    def shape(term: Code) -> tuple:
+        if term.head == "a number":
+            return term.head, parameters.setdefault(term.value, len(parameters))
+        if term.head == "as it is written":
+            return term.head, written_down(term)
+        return term.head, term.value, tuple(shape(part) for part in term.parts)
+
+    key = _digest([
+        "aura.floor_policy_structure.v1", len(model.state), len(model.disturbance),
+        shape(model.legal.code), [shape(program.code) for program in model.successor],
+    ])
+    return key, tuple(parameters)
+
+
+def _rebind_policy_term(term: Code, parameters: dict[int, int]) -> Code:
+    if term.head == "a number":
+        return Code(term.head, value=parameters.get(term.value, term.value))
+    if not term.parts or term.head == "as it is written":
+        return term
+    return Code(term.head, tuple(_rebind_policy_term(part, parameters) for part in term.parts), term.value)
+
+
 def _regime(
     request: FloorProblemRequest, problem: FloorRegimeProblem, compiler: _Compiler, memory: FloorPolicyMemory | None,
 ) -> dict[str, Any]:
@@ -230,41 +256,57 @@ def _regime(
     reused = None
     from_legacy = False
     reuse_steps = reuse_attempts = 0
+    structure = None
+    parameters: tuple[int, ...] = ()
     if memory is not None:
+        structure, parameters = _transition_structure(model)
         try:
-            candidates = memory.candidates(family)
-            if not candidates:
+            exact = memory.candidates(family)
+            if not exact:
                 old_family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v1", "actions": _domain(actions)})
-                candidates = memory.candidates(old_family)
-                from_legacy = bool(candidates)
+                exact = memory.candidates(old_family)
+                from_legacy = bool(exact)
+            related = memory.analogues(family, structure)
         except (sqlite3.Error, OSError, ValueError):
-            candidates = ()
+            exact = related = ()
             retained = "read_unavailable"
-        if candidates:
-            # A previous policy is only a proposal. Add action-space membership
-            # so a persisted policy must meet both the current model and the
-            # finite contract used by synthesis.
+        if exact or related:
+            # Candidate reuse always runs on the model and action choices
+            # in this request, including when the terms have the same shape.
             scope = model.legal.scope
             membership = _membership(build(V(model.action), scope), actions)
             current = replace(model, legal=OpenFloorProgram(_if(membership, model.legal.code, Code("a number", value=0)), scope))
             reuse_budget = available // 2
-            for index, candidate in enumerate(candidates):
-                left = reuse_budget - reuse_steps
-                if left <= 0:
-                    break
-                share = max(1, left // (len(candidates) - index))
-                try:
-                    seed = _Compiler()
-                    invariant = seed.program(FloorTerm.model_validate(candidate.get("invariant")), names)
-                    policy = seed.program(FloorTerm.model_validate(candidate.get("policy")), names)
-                except (ValidationError, ValueError):
-                    continue
-                checked = check_floor_regime(current, invariant, policy, world, fuel=share, max_cells=request.space)
-                reuse_attempts += 1
-                reuse_steps += checked.steps
-                if checked.status == "proved":
-                    reused = checked
-                    source, retained = "reverified_prior_policy", "kept"
+            for recipes, by_analogy in ((exact, False), (related, True)):
+                for index, recipe in enumerate(recipes):
+                    left = reuse_budget - reuse_steps
+                    if left <= 0:
+                        break
+                    share = max(1, left // (len(recipes) - index))
+                    try:
+                        seed = _Compiler()
+                        invariant = seed.program(FloorTerm.model_validate(recipe.get("invariant")), names)
+                        policy = seed.program(FloorTerm.model_validate(recipe.get("policy")), names)
+                        if by_analogy:
+                            prior = recipe.get("parameters")
+                            if (type(prior) is not list or len(prior) != len(parameters)
+                                    or any(type(value) is not int or value.bit_length() > _MAX_BITS for value in prior)
+                                    or len(set(prior)) != len(prior)):
+                                continue
+                            substitutions = dict(zip(prior, parameters, strict=True))
+                            invariant = OpenFloorProgram(_rebind_policy_term(invariant.code, substitutions), names)
+                            policy = OpenFloorProgram(_rebind_policy_term(policy.code, substitutions), names)
+                    except (ValidationError, ValueError):
+                        continue
+                    checked = check_floor_regime(current, invariant, policy, world, fuel=share, max_cells=request.space)
+                    reuse_attempts += 1
+                    reuse_steps += checked.steps
+                    if checked.status == "proved":
+                        reused = checked
+                        source = "reverified_analogue" if by_analogy else "reverified_prior_policy"
+                        retained = "kept"
+                        break
+                if reused is not None:
                     break
 
     if reused is not None:
@@ -277,9 +319,10 @@ def _regime(
         proof, last, status, steps, refinements = None, None, "unresolved", 0, 0
     invariant = written_down(proof.invariant.code) if proof else None
     policy = written_down(proof.witness.code) if proof else None
-    if proof is not None and memory is not None and (reused is None or from_legacy):
+    if proof is not None and memory is not None and (reused is None or from_legacy or source == "reverified_analogue"):
         try:
-            retained = "kept" if memory.keep(family, {"invariant": invariant, "policy": policy}) else "retention_budget"
+            recipe = {"invariant": invariant, "policy": policy, "parameters": parameters}
+            retained = "kept" if memory.keep(family, recipe, structure=structure) else "retention_budget"
         except (sqlite3.Error, OSError, ValueError):
             retained = "write_unavailable"
     return {
