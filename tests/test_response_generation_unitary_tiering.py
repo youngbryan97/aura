@@ -10,6 +10,13 @@ from core.state.aura_state import AuraState
 from tests.support.amplifier_doubles import amplified_answer
 
 
+def _ran_this_turn(modifiers: dict) -> None:
+    """Mark the skill result set on ``modifiers`` as one run in this turn, as every skill run marks it: since
+    c4eb44e0d only a result carrying the turn's marker is current."""
+    modifiers.setdefault("evidence_turn_marker", "this turn")
+    modifiers["last_skill_turn_marker"] = modifiers["evidence_turn_marker"]
+
+
 class AsyncCallProbe:
     def __init__(self, return_value=None, side_effect=None):
         self.return_value = return_value
@@ -85,6 +92,7 @@ def test_strict_proof_task_reply_uses_fresh_run_code_stdout():
             },
         }
     )
+    _ran_this_turn(state.response_modifiers)
 
     reply = UnitaryResponsePhase._build_structured_proof_task_reply(
         state,
@@ -984,6 +992,7 @@ async def test_unitary_response_uses_direct_clock_skill_reply_without_llm(monkey
         "readable": "Tuesday, April 07, 2026 06:40 PM",
     }
 
+    _ran_this_turn(state.response_modifiers)
     llm = SimpleNamespace(think=AsyncCallProbe(return_value="I should not be called."))
     kernel = SimpleNamespace(organs={})
     phase = UnitaryResponsePhase(kernel)
@@ -1057,6 +1066,7 @@ async def test_a_research_turn_is_answered_by_her_model_from_what_the_search_fou
             }
         ],
     }
+    _ran_this_turn(state.response_modifiers)
 
     hers = "From the release notes: Python 3.12 brought PEP 695 type parameters and a faster interpreter."
     llm = SimpleNamespace(think=AsyncCallProbe(return_value=hers))
@@ -1088,6 +1098,7 @@ async def test_unitary_response_uses_direct_computer_use_reply_without_llm(monke
         "action": "open_url",
         "url": "https://duckduckgo.com/?q=aliens",
     }
+    _ran_this_turn(state.response_modifiers)
 
     llm = SimpleNamespace(think=AsyncCallProbe(return_value="I should not be called."))
     kernel = SimpleNamespace(organs={})
