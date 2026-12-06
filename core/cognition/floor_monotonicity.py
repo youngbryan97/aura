@@ -5,8 +5,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from core.cognition.floor_classes import OpenFloorProgram
+from core.cognition.floor_polynomial import polynomial_floor_form
 from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions, choices_size
-from core.cognition.the_floor_she_stands_on import ARITHMETIC, FloorResourceLimit, Stuck, _Meter, run
+from core.cognition.the_floor_she_stands_on import (
+    ARITHMETIC,
+    FloorResourceLimit,
+    OutOfFuel,
+    Stuck,
+    _Meter,
+    run,
+)
 
 _Bounds = tuple[int, int]
 
@@ -137,72 +145,23 @@ def monotone_extremizing_assignment(
     return (value, result) if type(value) is int else None
 
 
-_Polynomial = tuple[int, int, int]
-
-
-@dataclass(frozen=True, slots=True)
-class _Quadratic:
-    coefficients: _Polynomial
-
-
-@dataclass(frozen=True, slots=True)
-class _QuadraticAlgebra:
-    meter: _Meter
-
-    @staticmethod
-    def coefficients(value: object) -> _Polynomial:
-        if type(value) is int:
-            return value, 0, 0
-        if isinstance(value, _Quadratic):
-            return value.coefficients
-        raise _UnprovedExtremum
-
-    def truth(self, value: object) -> bool:
-        constant, linear, squared = self.coefficients(value)
-        if linear or squared:
-            raise _UnprovedExtremum
-        return constant != 0
-
-    def compute(self, head: str, left: object, right: object) -> int | _Quadratic:
-        if type(left) is int and type(right) is int:
-            return ARITHMETIC[head](left, right)
-        a, b = self.coefficients(left), self.coefficients(right)
-        self.meter.step()
-        if head == "plus":
-            coefficients = tuple(x + y for x, y in zip(a, b, strict=True))
-        elif head == "minus":
-            coefficients = tuple(x - y for x, y in zip(a, b, strict=True))
-        elif head == "times":
-            product = [0] * 5
-            for i, x in enumerate(a):
-                for j, y in enumerate(b):
-                    product[i + j] += x * y
-            if any(product[3:]):
-                raise _UnprovedExtremum
-            coefficients = tuple(product[:3])
-        else:
-            if a[1:] != (0, 0) or b[1:] != (0, 0):
-                raise _UnprovedExtremum
-            return ARITHMETIC[head](a[0], b[0])
-        return _Quadratic(tuple(map(self.meter.check_value, coefficients)))
-
-
 def _quadratic_extremum(
     program: OpenFloorProgram, pieces: tuple[range, ...], *, name: str, fixed: Mapping[str, int],
     maximize: bool, meter: _Meter,
 ) -> tuple[int, dict[str, int], int] | None:
     """Prove a degree bound and check only endpoints and integers beside the vertex."""
-    algebra = _QuadraticAlgebra(meter)
-    meter.step(len(program.scope))
+    # Reserve work for the piecewise route if normalizing the polynomial grows too large.
+    probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
     try:
-        meter.algebra = algebra
-        value = run(program.code, tuple(_Quadratic((0, 1, 0)) if key == name else fixed[key]
-                                       for key in reversed(program.scope)), meter=meter)
-        _, slope, curvature = algebra.coefficients(value)
-    except (_UnprovedExtremum, FloorResourceLimit, Stuck):
+        values = tuple(None if key == name else fixed[key] for key in reversed(program.scope))
+        form = polynomial_floor_form(program.code, values, meter=probe)
+    except OutOfFuel:
         return None
     finally:
-        meter.algebra = None
+        meter.step(probe.used)
+    if form is None or any(power > 2 for (power,) in form):
+        return None
+    slope, curvature = form.get((1,), 0), form.get((2,), 0)
 
     best: tuple[int, int] | None = None
     evaluations = 0

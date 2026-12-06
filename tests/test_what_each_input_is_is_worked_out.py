@@ -1210,7 +1210,14 @@ def test_current_argument_can_be_an_invariant_of_unsupplied_integer_inputs():
                                   near=lambda _part, fields: dict.fromkeys(fields, 6.0))
 
     assert bind("(baseline + adjustment) - baseline - adjustment + 4").given == {"sample_count": 4}
+    assert bind("(baseline + adjustment)**2 - baseline**2 - 2*baseline*adjustment - adjustment**2 + 4").given == {
+        "sample_count": 4,
+    }
+    assert bind("(6*baseline**2 + 5)//3 - 2*baseline**2").given == {"sample_count": 1}
+    assert bind("(6*baseline**2 + 5) % 3").given == {"sample_count": 2}
     assert not bind("baseline + adjustment").ready
+    assert not bind("baseline**2 - adjustment**2").ready
+    assert not bind("(baseline**2 // adjustment) - (baseline**2 // adjustment)").ready
 
 
 @pytest.fixture

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import reduce
 from typing import Literal
 
+from core.cognition.floor_polynomial import polynomial_floor_form
 from core.cognition.the_floor_she_stands_on import (
     ARITHMETIC,
     ENOUGH_STEPS,
@@ -264,16 +265,20 @@ def prove_floor_constant(
     """Prove a constant over mathematical integer inputs without a supplied domain.
 
     This proves the result, independent of concrete execution resource use.
-    Unsupported nonlinear operations, unknown branches and failed work abstain.
+    Unsupported operations, unknown branches and failed work abstain.
     """
     if any(type(value) is not int or value < 1 for value in (fuel, integer_bits)):
         raise ValueError("floor proof budgets must be positive integers")
     meter = _Meter(fuel, integer_bits=integer_bits)
     try:
         result = unbounded_affine_form(program, meter=meter)
+        if result is not None:
+            return result[0] if not result[1] else None
+        terms = polynomial_floor_form(program.code, (None,) * len(program.scope), meter=meter)
     except OutOfFuel:
         return None
-    return result[0] if result is not None and not result[1] else None
+    constant = (0,) * len(program.scope)
+    return terms.get(constant, 0) if terms is not None and not (terms.keys() - {constant}) else None
 
 
 def unbounded_affine_form(

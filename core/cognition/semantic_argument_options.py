@@ -155,7 +155,7 @@ def evaluate_written_argument(
         raise ValueError("the observed span is outside the written integer grammar")
     if program.scope:
         result = prove_floor_constant(program, fuel=10000)
-        evidence = ("affine_identity", program.scope)
+        evidence = ("integer_identity", program.scope)
     else:
         proof = classify_floor_program(program, {}, fuel=10000)
         result = proof.classes[0].outcome
