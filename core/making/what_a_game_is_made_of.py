@@ -448,30 +448,28 @@ FAMILIES: dict[str, tuple[str, ...]] = {
 }
 
 
-#: The most blocks of ways held apart at once (core/cognition/what_could_still_be.py, ``most_blocks``): past it the least
-#: likely are set aside, and each later reading still weighs them. It bounds the memory of what is held. LIVE 5 December 2026
-#: a request naming seven things (a kite over rooftops, with chimneys, gusts and crows) split into blocks that took 23 GB
-#: before it was stopped, beside her 27B. Held to this, the same request took 2.4 GB with her readers loaded, and 21 s. Every
-#: request read that day that names three things or fewer held fewer than 7,800 blocks, and is weighed exactly as before.
-#: Where much is set aside, what is left can be wrong: a hedgehog naming six things read as moving left and right. Holding
-#: each thing's unknowns apart from the others', which share only how the player moves and whether it jumps, would weigh
-#: them exactly; that is not built.
-HELD_AT_MOST = 10_000
-
-
 def held(reading: Reading, played: str = "") -> Any:
     """Every way the engine could make the game ``reading`` asks for, held at once, weighed by what was read and with what
     the engine's rules make impossible ruled out; and where ``played`` says how the game is played, every way that does not
-    keep to it ruled out. None where what was read cannot be weighed."""
+    keep to it ruled out. None where what was read cannot be weighed.
+
+    Each thing's unknowns (whether it is a thing or a place, what it is to the player, how it moves) are joined to another
+    thing's only by how the player moves and whether it jumps, so each thing is held apart around those two
+    (core/cognition/held_apart.py), and every way is weighed exactly however many things are named. LIVE 5 December 2026 a
+    request naming seven things (a kite over rooftops, with chimneys, gusts and crows) held as joint blocks took 23 GB before
+    it was stopped, and held to 10,000 blocks it was weighed only roughly past them. Measured the same day on her nine
+    requests for games, held apart beside held to 10,000 blocks: the same likeliest game for all nine, the same shares where
+    the blocks were exact, and faster for each (the kite 10.8 s against 72.6 s). A hedgehog naming six things is still read
+    as moving left and right when weighed exactly, so that misreading is what was read, and not what was set aside."""
+    from core.cognition.held_apart import HeldApart
     from core.cognition.what_a_sentence_asks import nearness_to
-    from core.cognition.what_could_still_be import WhatCouldStillBe
 
     unknowns: dict[str, tuple] = {"moves": tuple(MOVES), "jumps": ("yes", "no")}
     for i, thing in enumerate(reading.things):
         unknowns[f"is{i}"] = ("a thing", "a place") if thing.on_the_way else ("a thing",)
         unknowns[f"role{i}"] = tuple(ROLES)
         unknowns[f"motion{i}"] = ("", *MOTIONS, "something else")
-    ways = WhatCouldStillBe.of(unknowns, most_blocks=HELD_AT_MOST)
+    ways = HeldApart.of(unknowns, [(f"is{i}", f"role{i}", f"motion{i}") for i in range(len(reading.things))])
 
     def weigh(reads: list[str], texts: list[str], choices: Mapping[str, Sequence[str]], because: list[str], values: Sequence[str] | None = None,
               nothing: str = _NOTHING_OF_THEM) -> bool:
