@@ -625,3 +625,43 @@ def test_safety_and_successors_can_prove_one_policy_without_bounding_all_legal_a
     changed = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert changed["status"] == "unresolved", changed
     assert changed["policy"] is None
+
+
+def test_deep_shared_policy_is_replayed_and_returned_without_expanding_its_tree(tmp_path):
+    from core.cognition.floor_problem import _digest, _pack_policy_programs, _read_policy_programs
+    from core.cognition.the_floor_she_stands_on import Code
+
+    request = FloorProblemRequest.model_validate(_regime())
+    problem = _regime()["problem"]
+    family = _digest({
+        "schema": "aura.floor_policy_family.v2",
+        "state_arity": 1,
+        "disturbance_arity": 1,
+        "legal": problem["legal"],
+        "successor": problem["successor"],
+    })
+    good_region = build(IF(BELOW(V("stock"), N(0)), N(0), N(1)), ("stock",))
+    one = Code("a number", value=1)
+    shared = one
+    for _ in range(120):
+        shared = Code("if", (one, shared, shared))
+    programs = _pack_policy_programs(good_region, shared)
+    assert len(programs["nodes"]) < 130
+    path = tmp_path / "proof.sqlite3"
+    assert FloorPolicyMemory(path).keep(family, {"programs": programs})
+    receipt = solve_floor_problem(request, memory=FloorPolicyMemory(path))
+    assert receipt["status"] == "proved", receipt
+    assert receipt["proof_source"] == "reverified_prior_policy"
+    assert receipt["policy"] is None
+    recipe = json.loads(json.dumps({"programs": receipt["proof_programs"]}))
+    _, policy = _read_policy_programs(recipe, ("stock",))
+    assert run(policy.code, (0,)) == 1
+
+    # Content integrity is not authorization. A well-formed record still
+    # cannot read an input that belongs to no field in this proof.
+    programs["nodes"][0] = ("the one it was given", 9, ())
+    invalid_path = tmp_path / "invalid-proof.sqlite3"
+    assert FloorPolicyMemory(invalid_path).keep(family, {"programs": programs})
+    independently_solved = solve_floor_problem(request, memory=FloorPolicyMemory(invalid_path))
+    assert independently_solved["status"] == "proved"
+    assert independently_solved["proof_source"] == "synthesis"

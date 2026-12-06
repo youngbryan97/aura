@@ -23,6 +23,8 @@ from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, buil
 
 _MAX_BITS = 4096
 _ACTIONS = 128
+_POLICY_PROGRAMS = "aura.floor_policy_programs.v1"
+_MAX_POLICY_NODES = 16_384
 _Name = Annotated[str, Field(min_length=1, max_length=80)]
 
 
@@ -119,19 +121,84 @@ class _Compiler:
         self.remaining -= 1
         if depth > 64 or self.remaining < 0:
             raise ValueError("Floor term exceeds its syntax budget")
-        if HOW_MANY_PARTS.get(term.head) != len(term.parts):
-            raise ValueError("Floor term has an unknown operation or wrong arity")
-        if term.head == "a number":
-            if term.value is None or term.value.bit_length() > _MAX_BITS:
-                raise ValueError("Floor number is missing or too large")
-        elif term.head == "the one it was given":
-            if term.value is None or not 0 <= term.value < binders:
-                raise ValueError("Floor term reads an undeclared input")
-        elif term.value is not None:
-            raise ValueError("this Floor operation does not carry a literal")
+        needed = _validate_operation(term.head, term.value, len(term.parts))
+        if needed > binders:
+            raise ValueError("Floor term reads an undeclared input")
         children = tuple(self._term(child, binders + (term.head == "given a thing"), depth + 1)
                          for child in term.parts)
         return Code(term.head, children, term.value)
+
+
+def _validate_operation(head: str, value: int | None, arity: int) -> int:
+    """Validate an operation and report the outer inputs its literal needs."""
+    if HOW_MANY_PARTS.get(head) != arity:
+        raise ValueError("Floor term has an unknown operation or wrong arity")
+    if head == "a number":
+        if type(value) is not int or value.bit_length() > _MAX_BITS:
+            raise ValueError("Floor number is missing or too large")
+    elif head == "the one it was given":
+        if type(value) is not int or not 0 <= value < _MAX_POLICY_NODES:
+            raise ValueError("Floor term reads an undeclared input")
+        return value + 1
+    elif value is not None:
+        raise ValueError("this Floor operation does not carry a literal")
+    return 0
+
+
+def _pack_policy_programs(invariant: Code, witness: Code) -> dict[str, Any]:
+    """Share identical compiled terms across the two retained proof programs."""
+    pending = [witness, invariant]
+    references: dict[int, int] = {}
+    nodes: list[tuple[str, int | None, tuple[int, ...]]] = []
+    interned: dict[tuple[str, int | None, tuple[int, ...]], int] = {}
+    while pending:
+        term = pending[-1]
+        identity = id(term)
+        if identity in references:
+            pending.pop()
+            continue
+        children = [part for part in term.parts if id(part) not in references]
+        if children:
+            pending.extend(reversed(children))
+            continue
+        key = term.head, term.value, tuple(references[id(part)] for part in term.parts)
+        index = interned.setdefault(key, len(nodes))
+        if index == len(nodes):
+            if index >= _MAX_POLICY_NODES:
+                raise ValueError("policy programs exceed the retention budget")
+            nodes.append(key)
+        references[identity] = index
+        pending.pop()
+    return {"schema": _POLICY_PROGRAMS, "nodes": nodes, "roots": [references[id(invariant)], references[id(witness)]]}
+
+
+def _read_policy_programs(recipe: dict[str, Any], scope: tuple[str, ...]) -> tuple[OpenFloorProgram, OpenFloorProgram]:
+    programs = recipe.get("programs")
+    if programs is None:
+        compiler = _Compiler()
+        return (compiler.program(FloorTerm.model_validate(recipe.get("invariant")), scope),
+                compiler.program(FloorTerm.model_validate(recipe.get("policy")), scope))
+    if not isinstance(programs, dict) or programs.get("schema") != _POLICY_PROGRAMS:
+        raise ValueError("unknown retained policy format")
+    nodes, roots = programs.get("nodes"), programs.get("roots")
+    if type(nodes) is not list or not 1 <= len(nodes) <= _MAX_POLICY_NODES or type(roots) is not list or len(roots) != 2:
+        raise ValueError("retained policy programs exceed their syntax budget")
+    admitted: list[tuple[Code, int]] = []
+    for row in nodes:
+        if type(row) is not list or len(row) != 3:
+            raise ValueError("retained policy node is malformed")
+        head, value, children = row
+        if (type(head) is not str or type(children) is not list or len(children) > 3
+                or any(type(index) is not int or not 0 <= index < len(admitted) for index in children)):
+            raise ValueError("retained policy graph contains an invalid operation or reference")
+        required = _validate_operation(head, value, len(children))
+        child_inputs = max((admitted[index][1] for index in children), default=0)
+        required = max(required, child_inputs - (head == "given a thing"))
+        admitted.append((Code(head, tuple(admitted[index][0] for index in children), value), required))
+    if any(type(root) is not int or not 0 <= root < len(admitted) or admitted[root][1] > len(scope) for root in roots):
+        raise ValueError("retained policy reads an undeclared input")
+    invariant, witness = (OpenFloorProgram(admitted[root][0], scope) for root in roots)
+    return invariant, witness
 
 
 def _domain(choices: IntegerChoices) -> dict[str, Any]:
@@ -211,11 +278,36 @@ def _transition_structure(model: FloorTransitionModel) -> tuple[str, tuple[int, 
 
 
 def _rebind_policy_term(term: Code, parameters: dict[int, int]) -> Code:
-    if term.head == "a number":
-        return Code(term.head, value=parameters.get(term.value, term.value))
-    if not term.parts or term.head == "as it is written":
-        return term
-    return Code(term.head, tuple(_rebind_policy_term(part, parameters) for part in term.parts), term.value)
+    pending = [term]
+    rebound: dict[int, Code] = {}
+    while pending:
+        node = pending[-1]
+        identity = id(node)
+        if identity in rebound:
+            pending.pop()
+            continue
+        if node.head == "a number":
+            rebound[identity] = Code(node.head, value=parameters.get(node.value, node.value))
+        elif not node.parts or node.head == "as it is written":
+            rebound[identity] = node
+        else:
+            children = [part for part in node.parts if id(part) not in rebound]
+            if children:
+                pending.extend(reversed(children))
+                continue
+            rebound[identity] = Code(node.head, tuple(rebound[id(part)] for part in node.parts), node.value)
+        pending.pop()
+    return rebound[id(term)]
+
+
+def _readable_policy_trees(programs: dict[str, Any]) -> bool:
+    sizes: list[int] = []
+    depths: list[int] = []
+    for _, _, children in programs["nodes"]:
+        sizes.append(min(4097, 1 + sum(sizes[index] for index in children)))
+        depths.append(1 + max((depths[index] for index in children), default=0))
+    roots = programs["roots"]
+    return sum(sizes[root] for root in roots) <= 4096 and max(depths[root] for root in roots) <= 65
 
 
 def _obligation_evidence(reading: FloorRegimeReading) -> dict[str, Any]:
@@ -323,9 +415,7 @@ def _regime(
                         break
                     share = max(1, left // (len(recipes) - index))
                     try:
-                        seed = _Compiler()
-                        invariant = seed.program(FloorTerm.model_validate(recipe.get("invariant")), names)
-                        policy = seed.program(FloorTerm.model_validate(recipe.get("policy")), names)
+                        invariant, policy = _read_policy_programs(recipe, names)
                         if by_analogy:
                             prior = recipe.get("parameters")
                             if (type(prior) is not list or len(prior) != len(parameters)
@@ -366,14 +456,22 @@ def _regime(
         )
         proof, last, status, steps, refinements = solved.proof, solved.last_attempt, solved.status, solved.steps, solved.refinements
         reason = solved.reason
-    invariant = written_down(proof.invariant.code) if proof else None
-    policy = written_down(proof.witness.code) if proof else None
-    if proof is not None and memory is not None and (reused is None or from_legacy or source == "reverified_analogue"):
+    invariant = policy = programs = None
+    if proof is not None:
         try:
-            recipe = {"invariant": invariant, "policy": policy, "parameters": parameters}
-            retained = "kept" if memory.keep(family, recipe, structure=structure) else "retention_budget"
-        except (sqlite3.Error, OSError, ValueError):
-            retained = "write_unavailable"
+            programs = _pack_policy_programs(proof.invariant.code, proof.witness.code)
+        except ValueError:
+            retained = "retention_budget" if memory is not None else retained
+        if programs is not None and _readable_policy_trees(programs):
+            invariant = written_down(proof.invariant.code)
+            policy = written_down(proof.witness.code)
+        if (programs is not None and memory is not None
+                and (reused is None or from_legacy or source == "reverified_analogue")):
+            try:
+                recipe = {"programs": programs, "parameters": parameters}
+                retained = "kept" if memory.keep(family, recipe, structure=structure) else "retention_budget"
+            except (sqlite3.Error, OSError, ValueError):
+                retained = "write_unavailable"
     return {
         "status": status,
         "state_space": {name: _domain(values) for name, values in domain.items()},
@@ -396,6 +494,7 @@ def _regime(
         "last_candidate_evidence": _obligation_evidence(last) if last else {},
         "invariant": invariant,
         "policy": policy,
+        **({"proof_programs": programs} if proof is not None and policy is None else {}),
         "excludes_a_state": proof.excludes_a_state if proof else None,
     }
 
