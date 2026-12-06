@@ -47,6 +47,16 @@ ride a field called Cycling; and "How far I went" was named "How far i went". On
 changes and run once (BLIND v5) it reads as it did: 17 of 19 things and 21 of 30 fields. Where it does no better: what
 the app is for, said through a thing kept ("the house plants' feeding").
 
+LIVE 6 December 2026 her plant keeper was read with a field called Days: "how often it needs watering, in days," was cut at
+its commas and the unit read alone, as words, so nothing named the plants. A unit set off by commas now goes with what was
+said before it. A first try joined every phrase set off that hangs from the piece before; on 16 requests written for it and
+run once (BLIND v7) it lost two fields ("the place, in the garden or the park", "a note, for anything that happened"), so
+only units are joined. On 12 more written before this was run (BLIND v8), beside the reader as it was: the same 29 of 37
+fields found, and 3 fields that are only a word set off, where there were 12. Of the 121 requests it was measured on
+before, only the plant keeper's reads differently. Where it does no better: phrases set off that are no unit ("the price,
+with tax" keeps a field called Tax; "the data used, in gigabytes" one called Gigabytes), and "in spring", which reads as a
+unit.
+
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
 "every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
 before, "with" for what one thing is said with, "in" before a unit, and "which" before one of what is kept. Her model fills in none of it.
@@ -140,14 +150,21 @@ def _person(t: Any) -> str:
 
 
 def _pieces(doc: Any) -> list[list[Any]]:
-    """The request cut where English cuts a list."""
+    """The request cut where English cuts a list. A unit set off by commas ("how often it needs watering, in days,") measures
+    what was said before it, and goes with it: it is no field of its own."""
     out: list[list[Any]] = [[]]
     for t in doc:
         if t.text in _CUT_AT or t.pos_ == "CCONJ":
             out.append([])
         else:
             out[-1].append(t)
-    return [p for p in out if p]
+    pieces: list[list[Any]] = []
+    for piece in (p for p in out if p):
+        if pieces and len(piece) == 2 and piece[0].pos_ == "ADP" and _a_unit(piece[1]):
+            pieces[-1] = pieces[-1] + piece
+        else:
+            pieces.append(piece)
+    return pieces
 
 
 def _many(t: Any) -> str:
@@ -175,7 +192,13 @@ def _a_part(t: Any, made: set[int]) -> bool:
     prep = t.head
     if prep.lower_ == "with":
         return prep.head.pos_ in {"NOUN", "PROPN"} and prep.head.i not in made
-    return prep.lower_ == "in" and not any(c.dep_ in {"det", "poss", "amod", "compound", "nummod"} for c in t.children)
+    return _a_unit(t)
+
+
+def _a_unit(t: Any) -> bool:
+    """Whether a noun is the unit of a measure: said after "in", with nothing that picks one out ("in minutes", not "in the
+    garden")."""
+    return t.dep_ == "pobj" and t.head.lower_ == "in" and not any(c.dep_ in {"det", "poss", "amod", "compound", "nummod"} for c in t.children)
 
 
 def _could_be_kept(t: Any, made: set[int]) -> bool:

@@ -9346,6 +9346,10 @@ needs her 27B free (her app down, or her app's own influence trials).
         model's kind where it chose none, 26 were right where her model alone had 25; on 32 written for it and run once it
         chose 15, and 14 were right. Open: apps. Of the 6 in that set it chose one, wrongly, so most apps are still her
         model's kind; and nothing tells her mind whether the kind made was the one wanted.
+      - A unit set off by commas ("how often it needs watering, in days,") goes with what it measures. LIVE 6 December her
+        plant keeper was read with a field called Days and no name, and her model's tests and the kit's program named their
+        fields two ways and were mended to each other. On 12 requests written for it and run once, fields that were only a
+        word set off went from 12 to 3, with the same 29 of 37 found. Open: phrases set off that are no unit ("with tax").
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

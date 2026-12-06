@@ -184,3 +184,22 @@ def test_each_of_us_doing_something_keeps_nothing_and_each_one_of_many_is_never_
     choir = keeps.read("We run a choir. I'd like an app with the singers, each rehearsal with who came, and how many rehearsals each "
                        "singer has been to.")
     assert choir is not None and "Rehearsal" in [k["name"] for k in choir.kinds]
+
+
+def test_a_unit_set_off_by_commas_measures_what_was_said_before_it(stand_ins):
+    """LIVE 6 December 2026: "each plant with how often it needs watering, in days, and the day I last watered it" was read
+    with a field called Days, as words; so no field named the plants, and her model's tests and the kit's program named
+    their fields two ways and were mended to each other, mend after mend."""
+    reads, follows, _seen = stand_ins
+    reads.update({"how often": "number", "days": "words", "last watered": "date", "need water": "worked out"})
+    follows += [("houseplant", "how often"), ("houseplant", "days"), ("houseplant", "last watered")]
+    kept = keeps.read("Could you make me an app for my houseplants: each plant with how often it needs watering, in days, and the "
+                      "day I last watered it, and which ones need water today?")
+    assert kept is not None and [k["name"] for k in kept.kinds] == ["Houseplant"]
+    assert _fields(kept, "Houseplant") == {"Houseplant": "words", "How often it needs watering in days": "number",
+                                           "Day I last watered it": "date"}
+    # A phrase set off that is no unit is read as it was: "with a score" says a field of its own.
+    reads.update({"title": "words", "score": "stars"})
+    follows += [("book", "title"), ("book", "score")]
+    books = keeps.read("Could you make an app for my books, each book with its title, with a score out of ten?")
+    assert books is not None and _fields(books, "Book") == {"Title": "words", "Score out of ten": "stars"}
