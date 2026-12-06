@@ -1491,3 +1491,42 @@ def test_quoted_range_is_not_an_instruction_to_bind_numeric_endpoints():
     said = 'Record the label "samples 5 through 12"'
     bound = what_each_input_is(SampleRange, held_in(said), said=said, near=lambda *_: {})
     assert not bound.given
+
+
+def test_overlapping_projections_leave_the_entire_earlier_group_open():
+    first = Held("5", "number", "lower", "request", (0, 1), utterance_digest="test-turn")
+    second = Held("12", "number", "upper", "request", (10, 12), utterance_digest="test-turn")
+    addressed, gaps, groups = {}, {}, {}
+    assert inputs._merge_addressed_observations(
+        addressed, gaps, {"start": (5, first), "stop": (12, second)}, groups,
+        group={"start", "stop"}, reason="conflicting interval evidence",
+    )
+    assert not inputs._merge_addressed_observations(
+        addressed, gaps, {"quantity": (5, first)}, groups,
+        group={"quantity"}, reason="same expression assigned to more than one group",
+    )
+    assert not addressed
+    assert set(gaps) == {"start", "stop", "quantity"}
+
+
+def test_complete_inquiry_cannot_overwrite_a_separately_addressed_query(monkeypatch):
+    import hashlib
+
+    from core.runtime.argument_types import InquiryContent
+
+    class Lookup(BaseModel):
+        query: Annotated[str, ArgumentRole("query"), InquiryContent()]
+
+    said = "Use biology as the query. Who won the final? Search the web."
+    first, second = "biology", "Who won the final"
+
+    def source(value, label=""):
+        at = said.index(value)
+        return Held(value, "words", "query", "request", (at, at + len(value)), role_label=label,
+                    utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+
+    explicit, interpreted = source(first, "query"), source(second)
+    monkeypatch.setattr(inputs, "_addressed_inquiry", lambda *_: ({"query": (second, interpreted)}, {}, [interpreted]))
+    bound = what_each_input_is(Lookup, [explicit, interpreted], said=said, finds_out=True, near=lambda *_: {"query": 100})
+    assert not bound.ready and "query" not in bound.given
+    assert "conflicts" in bound.open["query"]

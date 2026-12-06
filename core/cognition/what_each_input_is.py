@@ -834,9 +834,41 @@ def _requested_governor(token: Any, predicates: Collection[int]) -> int | None:
     return None
 
 
+def _merge_addressed_observations(
+    addressed: dict[str, tuple[Any, Held]], gaps: dict[str, str], projected: dict[str, tuple[Any, Held]],
+    groups: dict[str, frozenset[str]], *, group: Collection[str], reason: str,
+    unresolved: Mapping[str, str] | None = None,
+) -> bool:
+    """Keep an atomic projection only if it agrees with existing owned evidence."""
+    names = set(group)
+    other_owners = {
+        name for name, (_, previous) in addressed.items() if name not in names
+        and any(previous.utterance_digest == source.utterance_digest and _share(previous, source)
+                for _, source in projected.values())
+    }
+    conflict = (bool(other_owners) or bool(names & gaps.keys()) or bool(unresolved)
+                or any(name in addressed and not _same_value(value, addressed[name][0])
+                       for name, (value, _) in projected.items()))
+    if conflict:
+        involved = names | other_owners
+        for name in involved | set().union(*(groups.get(name, ()) for name in involved)):
+            addressed.pop(name, None)
+            if name not in gaps:
+                gaps[name] = (unresolved or {}).get(name, reason)
+        return False
+    for name, assignment in projected.items():
+        # Equivalent evidence can confirm an existing assignment without
+        # taking its source span away from the binding's receipt.
+        addressed.setdefault(name, assignment)
+    linked = frozenset(names.union(*(groups.get(name, ()) for name in names)))
+    groups.update(dict.fromkeys(linked, linked))
+    return True
+
+
 def _addressed_intervals(
     said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
     addressed: dict[str, tuple[Any, Held]], address_gaps: dict[str, str],
+    groups: dict[str, frozenset[str]],
 ) -> tuple[list[Held], set[str]]:
     """Project each authorized written interval as a unit and reserve its literal evidence."""
     units: dict[str, dict[str, str]] = {}
@@ -951,13 +983,17 @@ def _addressed_intervals(
                          for name, (value, _) in projected.items())):
                 error = "the written interval conflicts with another explicit argument"
             else:
-                addressed.update(projected)
-                if last is None:
+                kept = _merge_addressed_observations(
+                    addressed, address_gaps, projected, groups, group=members,
+                    reason="the written interval conflicts with another explicit argument",
+                )
+                if kept and last is None:
                     unspoken.add(upper)
                 continue
         for name in members | competing:
-            addressed.pop(name, None)
-            address_gaps[name] = error
+            for linked in groups.get(name, (name,)):
+                addressed.pop(linked, None)
+                address_gaps.setdefault(linked, error)
 
     return reserved, unspoken
 
@@ -1012,6 +1048,7 @@ def _written_sequences(said: str, has: Sequence[Held], fields: Mapping[str, Any]
 def _bind_sequence_components(
     grouped: Sequence[Held], fields: Mapping[str, Any], addressed: dict[str, tuple[Any, Held]],
     address_gaps: dict[str, str], hers: Collection[str],
+    groups: dict[str, frozenset[str]], unspoken: Collection[str],
 ) -> None:
     """Project a source-bound sequence through the schema as one unit."""
     by_group: dict[str, list[tuple[int, str]]] = {}
@@ -1051,16 +1088,19 @@ def _bind_sequence_components(
                 if not compatible:
                     error = "a computed component does not fit the input's type or limits"
                     break
-                if name in address_gaps or (name in addressed and not _same_value(taken, addressed[name][0])):
-                    error = "the computed sequence and addressed arguments disagree"
-                    break
                 projected[name] = taken, component
             if not error:
-                addressed.update(projected)
+                names = {name for _, name in members}
+                reason = "the projected sequence conflicts with other addressed evidence"
+                _merge_addressed_observations(
+                    addressed, address_gaps, projected, groups, group=names, reason=reason,
+                    unresolved=dict.fromkeys(names & set(unspoken), reason),
+                )
         if error:
             for _, name in members:
-                addressed.pop(name, None)
-                address_gaps[name] = error
+                for linked in groups.get(name, (name,)):
+                    addressed.pop(linked, None)
+                    address_gaps.setdefault(linked, error)
 
 
 # ── 3. which goes where ───────────────────────────────────────────────────────
@@ -1394,17 +1434,21 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     if grouped:
         has = [one for one in has if one.result_group is None]
     addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers)
+    address_groups: dict[str, frozenset[str]] = {}
     if finds_out:
         inquiry, inquiry_gaps, inquiry_spans = _addressed_inquiry(said, has, named_fields, hers)
-        addressed.update(inquiry)
-        address_gaps.update(inquiry_gaps)
+        _merge_addressed_observations(
+            addressed, address_gaps, inquiry, address_groups, group=inquiry.keys() | inquiry_gaps.keys(),
+            reason="the complete question conflicts with other addressed evidence", unresolved=inquiry_gaps,
+        )
         reserved.extend(inquiry_spans)
-    bound_spans, unspoken_bounds = _addressed_intervals(said, has, named_fields, hers, addressed, address_gaps)
+    bound_spans, unspoken_bounds = _addressed_intervals(said, has, named_fields, hers, addressed, address_gaps, address_groups)
     reserved.extend(bound_spans)
     written = _written_sequences(said, has, named_fields)
     if grouped or written:
         try:
-            _bind_sequence_components([*grouped, *written], named_fields, addressed, address_gaps, hers)
+            _bind_sequence_components([*grouped, *written], named_fields, addressed, address_gaps, hers,
+                                      address_groups, unspoken_bounds)
         except ValueError as exc:
             return Inputs(open=dict.fromkeys(fields, str(exc)), assignment_complete=False)
     if written:
