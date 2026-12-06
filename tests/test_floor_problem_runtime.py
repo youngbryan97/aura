@@ -314,6 +314,43 @@ async def test_parsed_floor_request_cannot_be_applied_to_another_turn_message():
     assert status == "floor_proved" and "exact minimax value is 4" in reply
 
 
+
+async def test_own_time_routes_and_settles_an_exact_problem_without_language_model(monkeypatch):
+    import pytest
+
+    from core.agency.her_inquiries import Inquiry, NotNowError
+    from interface.routes import chat_what_is_asked, her_own_time
+
+    def no_model():
+        pytest.fail("the native proof request reached the model reader")
+
+    async def no_search(_words):
+        pytest.fail("the native proof request reached external retrieval")
+
+    monkeypatch.setattr(chat_what_is_asked, "her_client", no_model)
+    monkeypatch.setattr(her_own_time, "_pages", no_search)
+    text = "max x ∈ {0 ≤ x ≤ 20 ∧ x ≠ 20}: x"
+    assert await her_own_time._asks(text) == "known"
+
+    inquiry = Inquiry(text)
+    checked = await her_own_time._looks(inquiry, lambda _: None)
+    assert checked.got == 1.0 and inquiry.is_done
+    answer = Inquiry.of(inquiry.kept()).questions[0].evidence
+    assert answer is not None and answer.matches(text)
+    assert "exact minimax value is 19" in answer.answer
+    [witness] = answer.readings
+    assert witness.address == "program:floor/" + witness.digest
+
+    async def unavailable(_concern):
+        return None
+
+    monkeypatch.setattr("core.cognition.her_ways_of_thinking.integer_decision_proof", unavailable)
+    interrupted = Inquiry(text)
+    with pytest.raises(NotNowError, match="worker was unavailable"):
+        await her_own_time._looks(interrupted, lambda _: None)
+    assert interrupted.next() is not None and not interrupted.is_done
+
+
 def test_minimax_derives_a_huge_disconnected_action_space_from_its_predicate():
     limit = 10**32
     action = V("choice")
