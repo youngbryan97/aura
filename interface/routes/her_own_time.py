@@ -10,7 +10,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any
 
@@ -182,10 +182,17 @@ async def _looks(inquiry: Any, seen: Any) -> Any:
     """Take one reading step within the resources available for the question."""
     from core.agency.her_inquiries import PAGES, InquiryResource, NotNowError, Page, investigate_one
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
+    from core.epistemics.checked_answer import checked_passage_answer
+    from core.epistemics.what_she_has_verified import SourceReading
     from core.security.search_query_privacy import has_private_search_address
 
     async def resolve(question: str) -> AnswerEvidence | None:
         return await asyncio.to_thread(_checked_answer, question)
+
+    async def assess(question: str, pages: Sequence[Page]) -> AnswerEvidence | None:
+        readings = tuple(SourceReading(page.text, page.url, page.material_digest, page.canonical_url,
+                                       page.read_at, page.related_urls) for page in pages if page.read_at)
+        return await asyncio.to_thread(checked_passage_answer, question, readings)
 
     async def web(question: str) -> tuple[Page, ...]:
         if has_private_search_address(question):
@@ -206,7 +213,7 @@ async def _looks(inquiry: Any, seen: Any) -> Any:
     resources = [InquiryResource(source, partial(local, source=source), WITHIN_S[source]) for source in (LIBRARY, MEMORY)]
     if not has_private_search_address(inquiry.about):
         resources.insert(0, InquiryResource(WEB, web, WITHIN_S[WEB]))
-    return await investigate_one(inquiry, resolve=resolve, resources=resources, seen=seen)
+    return await investigate_one(inquiry, resolve=resolve, assess=assess, resources=resources, seen=seen)
 
 
 async def _asks(goal: str) -> str:

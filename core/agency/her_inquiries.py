@@ -251,7 +251,7 @@ async def investigate_one(
         return None
     credit_before = question.credit
     evidence = await resolve(question.question)
-    if evidence is None and assess is not None and question.material:
+    if (evidence is None or not evidence.matches(question.question)) and assess is not None and question.material:
         evidence = await assess(question.question, tuple(question.material))
     if evidence is not None and evidence.matches(question.question):
         _resolved(question, evidence)

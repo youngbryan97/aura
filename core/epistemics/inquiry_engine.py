@@ -12,11 +12,11 @@ from threading import Lock
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from core.cognition.asking_her_sources import MODEL, read_local_sources
+from core.cognition.asking_her_sources import MODEL, WEB, read_local_sources, told_about
 from core.cognition.what_could_still_be import WhatCouldStillBe
 from core.config import config
-from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer
-from core.epistemics.what_she_has_verified import her_verified_facts
+from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer, checked_passage_answer
+from core.epistemics.what_she_has_verified import SourceReading, her_verified_facts
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.background_policy import (
     background_activity_allowed,
@@ -56,6 +56,22 @@ def _record_inquiry_degradation(
         receipt_required=severity in {"degraded", "critical"},
         extra=extra,
     )
+
+
+def _check_held_publications(question: str) -> AnswerEvidence | None:
+    """Use already observed publications for this exact inquiry without new network IO."""
+    publications = []
+    for piece in told_about(question, sources=(WEB,), exact=True):
+        if piece.question != question or type(piece.at) not in (int, float) or not 0 < piece.at <= time.time():
+            continue
+        try:
+            day = time.strftime("%Y-%m-%d", time.localtime(piece.at))
+        except (OverflowError, OSError, ValueError):
+            continue
+        publications.append(SourceReading(
+            piece.words, piece.address, piece.material_digest, piece.canonical_url, day, piece.related_urls,
+        ))
+    return checked_passage_answer(question, publications)
 
 
 def _clamp(value: Any, *, low: float, high: float, default: float) -> float:
@@ -518,6 +534,8 @@ class InquiryEngine:
         question = q.question
         try:
             answer = await off_the_loop(checked_answer, question)
+            if answer is None or not answer.matches(question):
+                answer = await off_the_loop(_check_held_publications, question)
             reads = () if answer is not None and answer.matches(question) else await read_local_sources(question)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             _record_inquiry_degradation(

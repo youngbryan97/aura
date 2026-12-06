@@ -204,6 +204,35 @@ def test_live_own_time_retains_the_independent_sources_for_the_exact_claim(monke
     assert route._checked_answer(claim.removesuffix(".") + "?") is None
 
 
+@pytest.mark.asyncio
+async def test_own_time_rechecks_a_claim_using_pages_it_actually_opened(monkeypatch, tmp_path):
+    import time
+
+    from core.epistemics import what_she_has_verified as verified
+    from interface.routes import her_own_time as route
+
+    claim = "The first artificial satellite was Sputnik 1."
+    monkeypatch.setattr(verified, "_STORE", verified.VerifiedFacts(tmp_path / "verified.json"))
+    today = time.strftime("%Y-%m-%d")
+    pages = [Page("https://www.nasa.gov/sputnik", "NASA", claim, read_at=today),
+             Page("https://www.britannica.com/topic/Sputnik", "Britannica", claim + " It was launched in 1957.", read_at=today)]
+
+    async def fetch(query):
+        assert query == claim
+
+        async def read(page):
+            return page
+
+        return [lambda page=page: read(page) for page in pages]
+
+    monkeypatch.setattr(route, "_pages", fetch)
+    inquiry = Inquiry(claim)
+    one = await route._looks(inquiry, lambda _: None)
+    assert one.got == 1.0 and inquiry.is_done
+    assert {reading.address for reading in one.question.evidence.readings} == {page.url for page in pages}
+    assert Inquiry.of(inquiry.kept()).is_done
+
+
 def test_what_she_is_finding_out_is_kept_when_she_is_closed(tmp_path, monkeypatch):
     from pathlib import Path
 

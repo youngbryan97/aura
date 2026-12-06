@@ -1,9 +1,15 @@
 """Exact answers with the deciding readings attached to the question."""
 from __future__ import annotations
 
+import re
 import time
-from dataclasses import dataclass
-from typing import Any, Literal
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Literal
+from unicodedata import normalize
+
+if TYPE_CHECKING:
+    from core.epistemics.what_she_has_verified import SourceReading
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,4 +75,94 @@ def checked_answer(question: str) -> AnswerEvidence | None:
     claim_value = "holds" if assessment.status == VERIFIED else "refuted"
     return AnswerEvidence(
         question, f"{result} {excerpts}".strip(), readings, today if fact.dated else "", claim_value=claim_value,
+    )
+
+
+def _asserted_proposition(question: str) -> str:
+    """Admit a single, self-contained declarative clause for literal checking."""
+    from core.language.english_grammar import parse
+
+    claim = normalize("NFC", question.strip().removesuffix("."))
+    if not claim or len(claim) > 500 or any(char in claim for char in '?!"“”'):
+        return ""
+    document = parse(claim)
+    if document is None:
+        return ""
+    sentences = tuple(document.sents)
+    if len(sentences) != 1:
+        return ""
+    root = sentences[0].root
+    subjects = [token for token in root.children if token.dep_ in {"nsubj", "nsubjpass"}]
+    if (root.pos_ not in {"VERB", "AUX"} or len(subjects) != 1
+            or subjects[0].i > root.i):
+        return ""
+    if not any("Fin" in token.morph.get("VerbForm") for token in (root, *root.children)):
+        return ""
+    if any(token.pos_ == "PRON" or token.tag_ == "MD"
+           or token.dep_ in {"advcl", "ccomp", "xcomp", "relcl", "parataxis", "mark"}
+           for token in document):
+        return ""
+    return " ".join(claim.split())
+
+
+def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
+    """Check visible assertions in fresh, independently read publications.
+
+    The grammar admits a typed proposition. Exact sentence equality supplies
+    the support. Publisher policy and material ancestry establish independence.
+    Other passages stay open for interpretation.
+    """
+    from core.epistemics.what_she_has_verified import (
+        INCONCLUSIVE,
+        SUPPORTED,
+        VERIFIED,
+        Attestation,
+        Fact,
+        _web_identity,
+        her_verified_facts,
+    )
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+
+    if len(readings) < 2 or not (claim := _asserted_proposition(question)):
+        return None
+    today = time.strftime("%Y-%m-%d")
+    assertion = claim + "."
+    observed = []
+    for reading in readings:
+        if (reading.read_at != today or not isinstance(reading.material_digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", reading.material_digest)
+                or not isinstance(reading.url, str) or not _web_identity(reading.url)):
+            continue
+        excerpt = " ".join(normalize("NFC", reading.excerpt[:9_000]).split())
+        quote = ""
+        if assertion in excerpt and (document := parse(excerpt)) is not None:
+            quotations = quotation_spans(excerpt)
+            for sentence in document.sents:
+                if sentence.text != assertion:
+                    continue
+                if any(start < sentence.end_char and sentence.start_char < end for start, end in quotations):
+                    continue
+                quote = sentence.text
+                break
+        observed.append(Attestation(
+            reading.url, SUPPORTED if quote else INCONCLUSIVE, quote, reading.read_at,
+            reading.material_digest, canonical_url=reading.canonical_url, related_urls=reading.related_urls,
+        ))
+    assessment = Fact(question, observed).assessment(today)
+    if assessment.status != VERIFIED:
+        return None
+    retained = her_verified_facts().get(question)
+    if retained is not None:
+        # Earlier support can connect copies but cannot make up the fresh
+        # pair. Retained opposition still bears on this exact proposition.
+        history = [replace(row, verdict=INCONCLUSIVE) if row.verdict == SUPPORTED else row
+                   for row in retained.readings_on(today)]
+        assessment = Fact(question, [*observed, *history]).assessment(today)
+        if assessment.status != VERIFIED:
+            return None
+    evidence = tuple(Reading(row.url, row.source_digest, row.quote, row.read_at) for row in assessment.basis)
+    return AnswerEvidence(
+        question, f"Independent sources support this claim. {evidence[0].excerpt}", evidence, today,
+        claim_value="holds",
     )

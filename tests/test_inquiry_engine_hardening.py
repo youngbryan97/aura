@@ -5,6 +5,8 @@ import json
 import time
 from threading import Lock
 
+import pytest
+
 
 def _blank_engine(tmp_path):
     from core.epistemics.inquiry_engine import InquiryEngine
@@ -238,3 +240,34 @@ def test_verified_dispute_supplies_an_exact_local_inquiry(monkeypatch, tmp_path)
     (settled,) = restored._settled
     assert settled.answer_evidence.matches(claim)
     assert reads == [claim]
+
+
+def test_active_inquiry_uses_exact_readings_already_retrieved_from_the_web(monkeypatch, tmp_path):
+    from core.cognition.asking_her_sources import WEB, Told
+    from core.epistemics import inquiry_engine as module
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    engine = _blank_engine(tmp_path)
+    question = engine.open_question("Copper conducts electricity", "material properties")
+    claim = question.question
+    now = time.time()
+
+    def held(subject, *, sources, exact):
+        assert (subject, sources, exact) == (claim, (WEB,), True)
+        pages = (("https://nist.gov/measured-properties", f"{claim}. The study used an electrical circuit."),
+                 ("https://britannica.com/science/conductivity", f"{claim}. Other examples are given below."))
+        return [Told(subject, WEB, url, material, now, url, source_text_digest(material))
+                for url, material in pages]
+
+    def no_new_read(_question):
+        pytest.fail("already observed publications settle the question before further retrieval")
+
+    monkeypatch.setattr(module, "checked_answer", lambda _: None)
+    monkeypatch.setattr(module, "told_about", held)
+    monkeypatch.setattr(module, "read_local_sources", no_new_read)
+    asyncio.run(engine._research_question(question))
+
+    assert question.status == "settled"
+    assert question.answer_evidence is not None
+    assert len(question.answer_evidence.readings) == 2
+    assert question.answer_evidence.matches(claim)
