@@ -107,7 +107,7 @@ class OomPolicy:
 
     def __init__(self) -> None:
         self._lock = checked_lock("runtime.oom_policy.state", reentrant=True)
-        self._pass_lock = checked_lock("runtime.oom_policy.pass")
+        self._pass_active = False
         self._organs: dict[str, OrganPolicy] = {}
         self._events: list[ShedEvent] = []
         self._restart_requested = False
@@ -230,15 +230,18 @@ class OomPolicy:
         """
         # The sentinel and the governor can observe the same pressure. One
         # pass owns reclaim; the other can observe the resulting headroom.
-        if not self._pass_lock.acquire(blocking=False):
-            return []
+        with self._lock:
+            if self._pass_active:
+                return []
+            self._pass_active = True
         try:
             return self._shed_pass(
                 target_free_bytes=target_free_bytes, free_bytes_now=free_bytes_now,
                 reason=reason, max_victims=max_victims,
             )
         finally:
-            self._pass_lock.release()
+            with self._lock:
+                self._pass_active = False
 
     def _shed_pass(
         self, *, target_free_bytes: int, free_bytes_now: Callable[[], int],
@@ -299,11 +302,14 @@ class OomPolicy:
 
     def no_victim_available(self, *, attempts: Iterable[ShedEvent] = ()) -> bool:
         """Know whether this pressure check still has a candidate to try."""
-        if self._pass_lock.locked():
-            return False
-        return self.select_victim(
+        with self._lock:
+            if self._pass_active:
+                return False
+        victim = self.select_victim(
             attempted=(event.victim for event in attempts if event.freed_bytes <= 0),
-        ) is None
+        )
+        with self._lock:
+            return victim is None and not self._pass_active
 
     def request_controlled_restart(self, reason: str) -> bool:
         """Terminal path: nothing left to shed and pressure is still critical.

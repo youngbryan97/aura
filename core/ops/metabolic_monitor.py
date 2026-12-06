@@ -100,7 +100,7 @@ class MetabolicMonitor:
 
         self._last_snapshot: MetabolismSnapshot | None = None
         self._lock = checked_lock("ops.metabolic_monitor.state", reentrant=True)
-        self._pressure_lock = checked_lock("ops.metabolic_monitor.pressure")
+        self._pressure_in_flight = False
         self._running = False
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -463,12 +463,15 @@ class MetabolicMonitor:
             # authorize a delayed change to the live cache.
             behind_the_loop(f"metabolic_monitor.sample:{id(self)}", self._sample_now)
             return
-        if not self._pressure_lock.acquire(blocking=False):
-            return
+        with self._lock:
+            if self._pressure_in_flight:
+                return
+            self._pressure_in_flight = True
         try:
             self._apply_observed_pressure(snapshot)
         finally:
-            self._pressure_lock.release()
+            with self._lock:
+                self._pressure_in_flight = False
 
     def _apply_observed_pressure(self, snapshot: MetabolismSnapshot) -> None:
         if snapshot.pressure_state == "nominal":

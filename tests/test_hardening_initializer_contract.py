@@ -379,6 +379,9 @@ def test_metabolic_monitor_dispatches_pressure_mitigation(monkeypatch):
 
     class _Governor:
         def execute_eviction(self, tier) -> int:
+            from core.runtime.lockdep import assert_no_locks_held
+
+            assert assert_no_locks_held("fsync", strict=True) == []
             actions.append(tier.value)
             return 1
 

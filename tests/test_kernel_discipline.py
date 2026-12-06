@@ -528,7 +528,17 @@ def test_oom_does_not_re_pick_a_victim_that_freed_nothing():
     assert "real" in victims
 
 
-def test_empty_reclaim_preserves_integrity_and_keeps_the_cache_registered():
+def test_empty_reclaim_preserves_integrity_and_keeps_the_cache_registered(monkeypatch):
+    from core.runtime import lockdep, oom_policy
+
+    monkeypatch.setattr(lockdep, "_VALIDATOR", lockdep.LockdepValidator())
+    recorded = []
+
+    def record_attempt(event):
+        assert lockdep.assert_no_locks_held("fsync", strict=True) == []
+        recorded.append(event)
+
+    monkeypatch.setattr(oom_policy, "_append_shed_log", record_attempt)
     policy = OomPolicy()
     cache_bytes = 0
 
@@ -543,6 +553,7 @@ def test_empty_reclaim_preserves_integrity_and_keeps_the_cache_registered():
     attempts = policy.shed_until(target_free_bytes=1, free_bytes_now=lambda: 0, reason="empty")
     assert len(attempts) == 1
     assert attempts[0].to_dict()["reclaimed"] is False
+    assert recorded == attempts
     assert not taint_mod.is_tainted(TaintFlag.OOM_SHED)
     assert policy.no_victim_available(attempts=attempts)
     assert not policy.no_victim_available()
