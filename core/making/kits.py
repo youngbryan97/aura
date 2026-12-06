@@ -24,7 +24,7 @@ from core.runtime.page_gateway import PageScript, page_script
 __all__ = ["CATCHING", "FLYING", "WORLD", "WorldGame", "ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
            "AboveCourse", "Sums",
            "BoardCourse", "ENGINE", "ENGINE_APP", "EngineApp", "Kit", "ON_ONE_ENGINE", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
-           "engine_taken", "what_it_begins_as"]
+           "engine_taken", "made_of_as_changed", "made_of_function", "what_it_begins_as"]
 
 logger = logging.getLogger("Making.Kits")
 
@@ -956,6 +956,97 @@ async def what_its_page_proves(design: Any, kit: Kit, data: dict[str, Any], brow
 
     got = await _read_in_its_page(design, assembled(kit.written(data)), browser, kit.proves)
     return got if got and isinstance(got.get("data"), dict) else None
+
+
+# ── What a program on a kit is made of, after her model changed it ─────────────────────────────────────────
+
+#: Where a rule names something: its key, outside quoted words, with no field before it after a dot and no call after it.
+_NAME_AT = r"(?<![.\w]){}\b(?!\s*\()"
+
+
+def made_of_function(kit: Kit, data: dict[str, Any]) -> str | None:
+    """The function of a program on a kit that what it is made of is written into ("course", "kept", "sums", "made")."""
+    return next((name for name, code in kit.written(data).items() if code.startswith(f"{name}() {{\n    return ")), None)
+
+
+def _renamed(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> dict[str, str]:
+    """Each name in ``before`` that ``after`` has not, where in its place ``after`` has a name ``before`` has not, of the same
+    kind: the one thing, called something else. By name as said, not by key."""
+    old, new = [str(x.get("name") or "") for x in before], [str(x.get("name") or "") for x in after]
+    keys_old, keys_new = {_key(n) for n in old}, {_key(n) for n in new}
+    # One may have more than the other: what was added or taken away is called nothing else.
+    return {a: b for i, (a, b) in enumerate(zip(old, new, strict=False)) if _key(a) != _key(b) and _key(a) not in keys_new and _key(b) not in keys_old
+            and before[i].get("kind") == after[i].get("kind")}
+
+
+def _renamed_in(data: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    """``data`` with every rule, figure and mark that named a thing renamed in it named by its new name."""
+    keys = {_key(a): _key(b) for a, b in names.items()}
+
+    def rule(text: Any) -> Any:
+        if not isinstance(text, str) or not text:
+            return text
+        parts = re.split(r"('[^']*'|\"[^\"]*\")", text)
+        for old, new in keys.items():
+            parts = [p if i % 2 else re.sub(_NAME_AT.format(re.escape(old)), new, p) for i, p in enumerate(parts)]
+        return "".join(parts)
+
+    def words(text: Any) -> Any:
+        return re.sub(r"\{([^{}]*)\}", lambda m: "{" + rule(m.group(1)) + "}", text) if isinstance(text, str) else text
+
+    out = json.loads(json.dumps(data))
+    for w in out.get("worked") or []:
+        w["sum"] = rule(w.get("sum"))
+    for w in out.get("when") or []:
+        for at in ("if", "where"):
+            w[at] = rule(w.get(at))
+        if w.get("changed"):
+            w["changed"] = names.get(w["changed"], w["changed"])
+        w["set"] = {keys.get(_key(k), k): rule(v) for k, v in (w.get("set") or {}).items()}
+        if isinstance(w.get("add"), dict):
+            w["add"]["values"] = {keys.get(_key(k), k): rule(v) for k, v in (w["add"].get("values") or {}).items()}
+        w["says"] = words(w.get("says"))
+    for w in out.get("words") or []:
+        w["if"], w["says"] = rule(w.get("if")), words(w.get("says"))
+    for v in out.get("values") or []:
+        v["shown_if"] = rule(v.get("shown_if"))
+    for f in out.get("figures") or []:
+        f["field"] = names.get(f.get("field"), f.get("field"))
+    for k in out.get("kinds") or []:
+        k["done"] = names.get(k.get("done"), k.get("done"))
+        if isinstance(k.get("again"), dict):
+            k["again"]["field"] = names.get(k["again"].get("field"), k["again"].get("field"))
+        if isinstance(k.get("practise"), dict):
+            for at in ("ask", "answer"):
+                k["practise"][at] = names.get(k["practise"].get(at), k["practise"].get(at))
+    return out
+
+
+def made_of_as_changed(kit: Kit, before: dict[str, Any], written: str) -> tuple[dict[str, Any], dict[str, str]] | None:
+    """What a program on a kit is made of as the function it is written into now says it, taken as the kit takes it, with
+    each field or value called something else called so in every rule that read it; and what was called something else.
+    None where it says what it was, or what it says cannot be read or taken."""
+    got = re.search(r"return\s+(\{.*\})\s*;?\s*\}\s*$", written, re.S)
+    if got is None:
+        return None
+    try:
+        after = json.loads(got.group(1))
+    except ValueError:
+        return None
+    if not isinstance(after, dict) or after == before:
+        return None
+    names: dict[str, str] = {}
+    was = {k.get("many"): k for k in before.get("kinds") or []}
+    for k in after.get("kinds") or []:
+        if k.get("many") in was:
+            names.update(_renamed(was[k["many"]].get("fields") or [], k.get("fields") or []))
+    names.update(_renamed(before.get("values") or [], after.get("values") or []))
+    names.update(_renamed(before.get("given") or [], after.get("given") or []))
+    try:
+        data = kit.taken(kit.shape.model_validate(_renamed_in(after, names)))
+    except (ValueError, TypeError):
+        return None
+    return data, names
 
 
 def proof_said(kit: Kit, got: dict[str, Any]) -> str:

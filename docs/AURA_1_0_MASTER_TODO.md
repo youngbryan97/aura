@@ -9274,6 +9274,16 @@ needs her 27B free (her app down, or her app's own influence trials).
         and run once, it found what was asked of 11 given the key's kinds, and of 8 taking the kinds from her reader, where
         nothing was worked out before. On the way: since 377423096 the records kit had dropped every list of words, a
         recipe's ingredients among them. ea81b76c0.
+      - Live, 5 December at 20:45, typed into her chat: a cycling log, each ride with how far and the date, this
+        week beside last week. She built it on the engine and her model chose none of it. Its faults were
+        mended: a field from what the app was for ("an app for my cycling"), "How far i went", and what "each"
+        picks out. How many point at a thing, and totals over a link to many, are worked out too. On BLIND v5,
+        written before and run once, what is worked out was found for 12 of 15 against 10 (84d0a18ee).
+      - The same build then fell from 26 of 33 checks to 19 of 40: her model, building in what she saw, renamed
+        the ride's fields in the engine's data, and the design's example rides kept the old names, so the app
+        showed "undefined". A program on a kit whose data her model changes is now what its data says: the kit
+        takes the change, a field called something else is called so in every rule that read it, and the
+        design's course, state and controls follow it.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; what kind of program is
       asked for, and the reckon kit's sums, are still her model's.

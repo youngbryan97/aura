@@ -1147,6 +1147,10 @@ class _Maker:
         self._on_its_day()
         design, parts = self.design, parts or self.parts
         assert design is not None
+        if design.course and design.kind in {"app", "game"}:
+            design = await self._as_its_kit_has_it(design, parts)
+            if parts is self.parts:
+                self.design = design
         if design.kind == "tool":
             trial = await try_tool(self.whole(parts), self.language(), [Case.model_validate(c) for c in parts.cases])
         else:
@@ -1177,6 +1181,37 @@ class _Maker:
         if not quiet:
             self.work.tried(what, [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*trial.generic, *trial.rules]])
         return trial
+
+    async def _as_its_kit_has_it(self, design: Design, parts: Parts) -> Design:
+        """A program on a kit whose data her model changed, as that data now says: the kit takes the change, a field called
+        something else is called so in every rule that read it, and the design follows, its state begun from it with one of
+        each thing it keeps and an app's controls the kit's. The design as it was where nothing of its data changed, or the
+        change cannot be taken. LIVE 5 December 2026: her model renamed a ride's fields in the engine's data, the design's
+        example rides kept the old names, and the cycling log showed "undefined" where every check of an app had held."""
+        from core.making.kits import (
+            examples_of,
+            made_of_as_changed,
+            made_of_function,
+            what_it_begins_as,
+        )
+
+        kit = next((k for name in design.pieces if (k := kit_named(name))), None)
+        name = made_of_function(kit, design.course) if kit is not None else None
+        if kit is None or name is None or parts.functions.get(name) in (None, kit.written(design.course)[name]):
+            return design
+        changed = made_of_as_changed(kit, design.course, parts.functions[name])
+        if changed is None:
+            return design
+        data, names = changed
+        parts.functions[name] = kit.written(data)[name]
+        state = await what_it_begins_as(design.model_copy(update={"state": {}, "course": data}), parts.code(), self.browser)
+        if not state:
+            return design
+        if names:
+            self.work.says("What it is made of was changed: " + "; ".join(f"{a} is called {b}" for a, b in names.items())
+                           + ", in every rule that read it too.")
+        controls = [Control(**c) for c in kit.controls(data)] if kit.of == "app" else design.controls
+        return design.model_copy(update={"course": data, "state": {**state, **examples_of(kit, data)}, "controls": controls})
 
     def _note_sandbox_run(self, trial: Trial, environment: str, candidate: str) -> None:
         checks = tuple(
