@@ -252,6 +252,7 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
             authenticated = bool(explicit_device_token)
 
     reserved_session_id = ""
+    model_runtime = None
     microphone_lease: MicrophoneLease | None = None
     try:
         if not authenticated:
@@ -500,6 +501,7 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
 
         session_config = DuplexConfig.load()
         model_runtime = get_voice_model_runtime(session_config)
+        await model_runtime.reserve_session(session_id)
         session = DuplexVoiceSession(
             session_id=session_id,
             send_json=send_json,
@@ -677,6 +679,8 @@ async def voice_duplex_endpoint(ws: WebSocket) -> None:
         with contextlib.suppress(RuntimeError):
             await ws.close(code=1011, reason="Voice lane error")
     finally:
+        if model_runtime is not None:
+            model_runtime.release_session(session_id)
         if microphone_lease is not None:
             if microphone_lease.session_id:
                 _SESSION_MICROPHONE_LEASES.pop(

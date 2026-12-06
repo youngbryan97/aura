@@ -8,17 +8,21 @@ session an isolated incremental-transcription state machine.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
-import threading
+from concurrent.futures import Future
 from dataclasses import asdict
 from typing import Any
 
+from core.brain.llm.models_let_go_when_idle import holds_a_model, not_idle_yet
+from core.runtime.lockdep import LockRank, checked_lock
+from core.runtime.wall_clock import monotonic_time
+from core.voice.duplex.address_process import release_idle_address_process
 from core.voice.duplex.config import DuplexConfig
 from core.voice.duplex.streaming_asr import StreamingAsr, _WhisperBackend
 from core.voice.duplex.tts_stream import StreamingTts
-from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger("Aura.Voice.ModelRuntime")
 
@@ -52,7 +56,64 @@ class VoiceModelRuntime:
             model_lane_controller=model_lane_controller,
         )
         self._closed = False
+        self._sessions: set[str] = set()
+        self._idle_since = monotonic_time()
+        self._reclaiming: Future[None] | None = None
         self._lock = checked_lock("voice.model_runtime.state", rank=LockRank.LEAF)
+
+        holds_a_model(self)
+
+    async def reserve_session(self, session_id: str) -> None:
+        """Keep the shared models available until the transport releases its claim."""
+        while True:
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError("voice_model_runtime_closed")
+                pending = self._reclaiming
+                if pending is None:
+                    self._sessions.add(session_id)
+                    return
+            await asyncio.shield(asyncio.wrap_future(pending))
+
+    def release_session(self, session_id: str) -> None:
+        with self._lock:
+            if session_id in self._sessions:
+                self._sessions.remove(session_id)
+                if not self._sessions:
+                    self._idle_since = monotonic_time()
+
+    async def maybe_unload_idle(self, *, pressure_idle_s: float, hard_idle_s: float) -> dict[str, Any]:
+        """Reclaim unused voice models through their existing native owners."""
+        return await asyncio.to_thread(self._reclaim_idle, pressure_idle_s, hard_idle_s)
+
+    def _reclaim_idle(self, pressure_idle_s: float, hard_idle_s: float) -> dict[str, Any]:
+        with self._lock:
+            if self._closed or self._sessions or self._reclaiming is not None:
+                return {"unloaded": False, "reason": "in_use"}
+            idle_since = self._idle_since
+        idle_s = monotonic_time() - idle_since
+        if idle_s < min(pressure_idle_s, hard_idle_s):
+            return {"unloaded": False, "reason": "not_idle_enough", "idle_age_s": idle_s}
+        kept = not_idle_yet(idle_s, pressure_idle_s=pressure_idle_s, hard_idle_s=hard_idle_s)
+        if kept is not None:
+            return kept
+        with self._lock:
+            if self._closed or self._sessions or self._reclaiming is not None or self._idle_since != idle_since:
+                return {"unloaded": False, "reason": "in_use"}
+            pending = Future()
+            self._reclaiming = pending
+        try:
+            released = []
+            for name, owner in (("asr", self._asr_backend), ("tts", self._tts)):
+                if owner.status()["model_lane_owned"] and owner._release_model_lane_if_idle(reason="voice_idle_scavenge"):
+                    released.append(name)
+            if release_idle_address_process():
+                released.append("address_reader")
+            return {"unloaded": bool(released), "released": released, "idle_age_s": idle_s}
+        finally:
+            with self._lock:
+                self._reclaiming = None
+            pending.set_result(None)
 
     @property
     def config_identity(self) -> str:
@@ -79,10 +140,15 @@ class VoiceModelRuntime:
         )
 
     def status(self) -> dict[str, Any]:
+        with self._lock:
+            pinned_sessions = len(self._sessions)
+            reclaiming = self._reclaiming is not None
         return {
             "schema": "aura.voice.process_model_runtime.v1",
             "config_identity": self._identity,
             "closed": self._closed,
+            "pinned_sessions": pinned_sessions,
+            "reclaiming": reclaiming,
             "asr": self._asr_backend.status(),
             "tts": self._tts.status(),
         }

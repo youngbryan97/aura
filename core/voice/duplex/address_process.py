@@ -188,6 +188,21 @@ def close_her_address_process() -> None:
             _PROCESS = None
 
 
+def release_idle_address_process() -> bool:
+    """Reap the address worker only while it has no request or warmup in progress."""
+    global _PROCESS
+    if not _LOCK.acquire(blocking=False):
+        return False
+    try:
+        if _PROCESS is None or not _PROCESS.alive:
+            return False
+        _PROCESS.close()
+        _PROCESS = None
+        return True
+    finally:
+        _LOCK.release()
+
+
 __all__ = [
     "ADDRESS_MODEL",
     "AddressProcess",
@@ -196,5 +211,6 @@ __all__ = [
     "close_her_address_process",
     "her_address_reader_name",
     "read_in_her_address_process",
+    "release_idle_address_process",
     "warm_her_address_process",
 ]

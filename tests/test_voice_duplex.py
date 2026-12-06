@@ -1231,6 +1231,67 @@ def test_asr_runtime_construction_does_not_import_native_models(monkeypatch):
     assert imported == []
 
 
+@pytest.mark.asyncio
+async def test_shared_voice_residency_reclaims_only_after_last_session_and_serializes_reopening(monkeypatch):
+    from core.voice.duplex import model_runtime
+
+    clock = [0.0]
+    monkeypatch.setattr(model_runtime, "monotonic_time", lambda: clock[0])
+    monkeypatch.setattr(model_runtime, "not_idle_yet", lambda *a, **kw: None)
+    runtime = VoiceModelRuntime(DuplexConfig())
+    loop = asyncio.get_running_loop()
+    reaping = asyncio.Event()
+    continue_reap = threading.Event()
+    released = []
+
+    def release_asr(*, reason):
+        loop.call_soon_threadsafe(reaping.set)
+        if not continue_reap.wait(2.0):
+            raise TimeoutError("test did not release the ASR close")
+        released.append(("asr", reason))
+        return True
+
+    def release_tts(*, reason):
+        released.append(("tts", reason))
+        return True
+
+    def release_address():
+        released.append(("address", "idle"))
+        return True
+
+    monkeypatch.setattr(runtime._asr_backend, "status", lambda: {"model_lane_owned": True})
+    monkeypatch.setattr(runtime._tts, "status", lambda: {"model_lane_owned": True})
+    monkeypatch.setattr(runtime._asr_backend, "_release_model_lane_if_idle", release_asr)
+    monkeypatch.setattr(runtime._tts, "_release_model_lane_if_idle", release_tts)
+    monkeypatch.setattr(model_runtime, "release_idle_address_process", release_address)
+
+    async def scavenge():
+        return await runtime.maybe_unload_idle(pressure_idle_s=1.0, hard_idle_s=5.0)
+
+    await runtime.reserve_session("first")
+    await runtime.reserve_session("second")
+    runtime.release_session("first")
+    clock[0] = 10.0
+    assert (await scavenge())["reason"] == "in_use"
+    runtime.release_session("second")
+    assert (await scavenge())["reason"] == "not_idle_enough"
+    assert not released
+    clock[0] = 20.0
+
+    eviction = asyncio.create_task(scavenge())
+    await asyncio.wait_for(reaping.wait(), timeout=1.0)
+    opening = asyncio.create_task(runtime.reserve_session("third"))
+    await asyncio.sleep(0)
+    assert not opening.done()
+    continue_reap.set()
+
+    assert (await eviction)["released"] == ["asr", "tts", "address_reader"]
+    await asyncio.wait_for(opening, timeout=1.0)
+    assert runtime.status()["pinned_sessions"] == 1
+    runtime.release_session("third")
+    runtime.shutdown()
+
+
 def test_process_voice_runtime_shares_models_but_not_transcript_state():
     runtime = VoiceModelRuntime(
         DuplexConfig(asr=AsrConfig(partial_model="small", final_model="large"))
