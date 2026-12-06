@@ -211,51 +211,46 @@ class ContinuousLearningEngine(AuraBaseModule):
 
             # Immediate knowledge extraction if possible
             if self.orchestrator and hasattr(self.orchestrator, "cognitive_engine"):
-                get_task_tracker().create_task(self._extract_knowledge_async(user_input, aura_response))
+                get_task_tracker().create_task(self._extract_knowledge_async(user_input, aura_response, user_name))
             
             return exp_id
             
         return await _record_wrapped()
 
-    async def _extract_knowledge_async(self, user_input: str, response: str) -> None:
-        """Uses the LLM to autonomously extract factual knowledge from a chat turn.
-        
-        Args:
-            user_input: Original user message.
-            response: Aura's response.
+    async def _extract_knowledge_async(self, user_input: str, response: str, user_name: Optional[str] = None) -> None:
+        """What the person told her in this turn, kept as their word: each sentence as said, who said it, what kind of
+        telling it is and what it names, where her readers can say it clearly (core/cognition/what_a_person_tells.py).
+
+        Her model was asked to extract facts from the exchange until 6 December 2026, her own reply included, and every
+        fact it wrote was kept as a fact. Her reply is not read here: what she said is not something she learned. A claim
+        about the world is kept as theirs and unverified, for a source of hers to settle.
         """
-        if not self.knowledge: return
-        prompt = (f"Extract factual knowledge from this conversation as JSON:\n"
-                  f"User: {user_input}\nAura: {response}\n\n"
-                  f"Return: {{\"facts\": [\"fact 1\", \"fact 2\"]}}")
+        if not self.knowledge:
+            return
+        by = user_name or "the person"
+
+        def keep() -> int:
+            from core.cognition.what_a_person_tells import CLAIM, DISLIKES, LIKES, what_a_person_tells
+
+            kept = 0
+            for told in what_a_person_tells(user_input, by=by):
+                self.knowledge.add_knowledge(
+                    content=f"{by} said: {told.said}",
+                    type="preference" if told.kind in (LIKES, DISLIKES) else "user_message",
+                    source="conversation",
+                    metadata={"told_by": by, "telling": told.kind, "about": [list(one) for one in told.about],
+                              **({"claim_status": "unverified"} if told.kind == CLAIM else {})},
+                )
+                kept += 1
+            return kept
+
         try:
-            brain = self.orchestrator.cognitive_engine
-            # Try structured think if available
-            if hasattr(brain, "think_structured"):
-                res = await brain.think_structured(prompt, expected_format="json")
-                if res.get("ok"):
-                    for fact in res.get("data", {}).get("facts", []):
-                        self.knowledge.add_knowledge(content=fact, source="conversation")
-                    return
-            
-            # Fallback to standard think
-            raw = await brain.generate(
-                prompt,
-                use_strategies=False,
-                origin="knowledge_extraction",
-                is_background=True,
-            )
-            if raw and "{" in raw:
-                data = json.loads(raw[raw.find("{"):raw.rfind("}")+1])
-                for fact in data.get("facts", []):
-                    self.knowledge.add_knowledge(
-                        content=fact,
-                        type="fact",
-                        source="conversation_learning",
-                    )
-        except (OSError, ConnectionError, TimeoutError) as e:
+            kept = await asyncio.to_thread(keep)
+            if kept:
+                self.logger.debug("Kept %d thing(s) %s told her", kept, by)
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as e:
             record_degradation('continuous_learning', e)
-            self.logger.debug("Knowledge extraction failed: %s", e)
+            self.logger.debug("What the person told her was not kept: %s", e)
 
     async def get_relevant_context(self, current_input: str, user_name: Optional[str] = None) -> str:
         """Retrieves synthesized context (patterns + person info) for prompt augmentation.
