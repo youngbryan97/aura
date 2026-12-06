@@ -2894,7 +2894,6 @@ tests/test_meta_cognition_guards.py
 tests/test_meta_cognition_shard_runtime_contract.py
 tests/test_meta_learner_cp126.py
 tests/test_metabolic_coordinator_runtime_contract.py
-tests/test_metacognitive_monitor_hardening.py
 tests/test_microcode_causal_chain.py
 tests/test_microphone_authority.py
 tests/test_middleware_discipline.py
