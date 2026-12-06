@@ -8,9 +8,9 @@ which built ``OntogenyCore``, which built ``ExperienceSpine``, whose constructor
 creates its store directory and fsyncs the parent. A blocking disk write, under
 a process-wide lock, on the health path, because health asked a question.
 
-The lock is deliberately held across the scan — it is the singleflight that
-stops two threads scanning at once — so the fix belongs at the other end: a
-health poll observes. These tests run in a fresh interpreter because the shape
+The collector owns one in-flight request without holding a lock through the
+scan. Health providers must still observe existing organs instead of
+constructing them on the first status read. These tests run in a fresh interpreter because the shape
 only appears cold; inside a warm test process the organ is already built and
 the constructor never runs.
 """

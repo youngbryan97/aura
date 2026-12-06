@@ -153,6 +153,9 @@ def test_concurrent_health_workers_share_one_integrity_collection(monkeypatch):
     calls = []
 
     def collect():
+        from core.runtime.lockdep import assert_no_locks_held
+
+        assert_no_locks_held("fsync", strict=True)
         calls.append(1)
         entered.set()
         assert release.wait(3)

@@ -1442,38 +1442,29 @@ def _runtime_integrity_block() -> dict[str, Any]:
 
 _INTEGRITY_TTL_S = _float_env("AURA_HEALTH_INTEGRITY_TTL_S", 15.0)
 _INTEGRITY_LOCK = checked_lock("core.runtime.health_contract._INTEGRITY_LOCK")
-_INTEGRITY_COLLECTION_LOCK = checked_lock("core.runtime.health_contract._INTEGRITY_COLLECTION_LOCK")
 _INTEGRITY_SNAPSHOT: dict[str, Any] | None = None
 _INTEGRITY_SNAPSHOT_AT = 0.0
 _INTEGRITY_SNAPSHOT_UNIX = 0.0
-_INTEGRITY_REFRESHING = False
-_INTEGRITY_REFRESH_THREAD: threading.Thread | None = None
+_INTEGRITY_IN_FLIGHT: threading.Event | None = None
+_INTEGRITY_READER_WAIT_S = 5.0
 _INTEGRITY_COLLECTIONS = 0
 _INTEGRITY_LOOP_SERVES = 0
 
 
 def reset_integrity_snapshot_for_test() -> None:
-    """Drop the cached integrity snapshot so a test observes a cold collect.
-
-    A refresher a previous test started is waited out first: one that landed
-    after the reset handed the next test a snapshot it never asked for, and
-    that test then found no collection of its own (order-dependent on a
-    loaded host, 2026-09-16).
-    """
+    """Drop the snapshot without allowing a previous owner's write to land late."""
     global _INTEGRITY_SNAPSHOT, _INTEGRITY_SNAPSHOT_AT, _INTEGRITY_SNAPSHOT_UNIX
-    global _INTEGRITY_COLLECTIONS, _INTEGRITY_LOOP_SERVES, _INTEGRITY_REFRESHING
-    straggler = _INTEGRITY_REFRESH_THREAD
-    if straggler is not None and straggler.is_alive() and straggler is not threading.current_thread():
-        straggler.join(5.0)
+    global _INTEGRITY_COLLECTIONS, _INTEGRITY_LOOP_SERVES, _INTEGRITY_IN_FLIGHT
     with _INTEGRITY_LOCK:
+        previous = _INTEGRITY_IN_FLIGHT
+        _INTEGRITY_IN_FLIGHT = None
         _INTEGRITY_SNAPSHOT = None
         _INTEGRITY_SNAPSHOT_AT = 0.0
         _INTEGRITY_SNAPSHOT_UNIX = 0.0
         _INTEGRITY_COLLECTIONS = 0
         _INTEGRITY_LOOP_SERVES = 0
-        # Clear the in-flight latch too: a test that reset mid-refresh would
-        # otherwise leave it stuck True and block every later refresh.
-        _INTEGRITY_REFRESHING = False
+    if previous is not None:
+        previous.wait(_INTEGRITY_READER_WAIT_S)
 
 
 def _on_event_loop() -> bool:
@@ -1488,65 +1479,71 @@ def _on_event_loop() -> bool:
     return True
 
 
-def _store_integrity_snapshot(block: dict[str, Any]) -> None:
-    global _INTEGRITY_SNAPSHOT, _INTEGRITY_SNAPSHOT_AT, _INTEGRITY_SNAPSHOT_UNIX
-    global _INTEGRITY_COLLECTIONS
+def _reserve_integrity_collection() -> tuple[dict[str, Any] | None, threading.Event | None, bool]:
+    """Reserve collection ownership while holding only the in-memory lock."""
+    global _INTEGRITY_IN_FLIGHT
     with _INTEGRITY_LOCK:
-        _INTEGRITY_SNAPSHOT = block
-        _INTEGRITY_SNAPSHOT_AT = time.monotonic()
-        _INTEGRITY_SNAPSHOT_UNIX = time.time()
-        _INTEGRITY_COLLECTIONS += 1
+        if _INTEGRITY_SNAPSHOT is not None and time.monotonic() - _INTEGRITY_SNAPSHOT_AT < _INTEGRITY_TTL_S:
+            return dict(_INTEGRITY_SNAPSHOT), None, False
+        if _INTEGRITY_IN_FLIGHT is not None:
+            return None, _INTEGRITY_IN_FLIGHT, False
+        ticket = _INTEGRITY_IN_FLIGHT = threading.Event()
+        return None, ticket, True
 
 
-def _collect_integrity_snapshot() -> dict[str, Any]:
-    """Collect and cache. Callers must already know they are off the loop."""
-    with _INTEGRITY_COLLECTION_LOCK:
-        # Another off-loop caller may have completed the same scan while
-        # this caller waited. The event loop never acquires this lock.
-        with _INTEGRITY_LOCK:
-            if (
-                _INTEGRITY_SNAPSHOT is not None
-                and time.monotonic() - _INTEGRITY_SNAPSHOT_AT < _INTEGRITY_TTL_S
-            ):
-                return dict(_INTEGRITY_SNAPSHOT)
-        started = time.monotonic()
+def _finish_integrity_collection(ticket: threading.Event, block: dict[str, Any] | None) -> None:
+    global _INTEGRITY_SNAPSHOT, _INTEGRITY_SNAPSHOT_AT, _INTEGRITY_SNAPSHOT_UNIX
+    global _INTEGRITY_COLLECTIONS, _INTEGRITY_IN_FLIGHT
+    with _INTEGRITY_LOCK:
+        if _INTEGRITY_IN_FLIGHT is ticket:
+            if block is not None:
+                _INTEGRITY_SNAPSHOT = block
+                _INTEGRITY_SNAPSHOT_AT = time.monotonic()
+                _INTEGRITY_SNAPSHOT_UNIX = time.time()
+                _INTEGRITY_COLLECTIONS += 1
+            _INTEGRITY_IN_FLIGHT = None
+    ticket.set()
+
+
+def _collect_owned_integrity_snapshot(ticket: threading.Event) -> dict[str, Any]:
+    """Collect off-loop without a tracked lock across any service callback."""
+    started = time.monotonic()
+    block = None
+    try:
         try:
             block = _runtime_integrity_block()
         except Exception as exc:  # noqa: BLE001 — health must never raise at its caller
             block = {"collect_error": repr(exc)}
         block["collect_duration_s"] = round(max(0.0, time.monotonic() - started), 3)
-        _store_integrity_snapshot(block)
         return block
+    finally:
+        _finish_integrity_collection(ticket, block)
+
+
+def _collect_integrity_snapshot() -> dict[str, Any] | None:
+    """Collect on the calling worker or wait briefly for its current owner."""
+    cached, ticket, owner = _reserve_integrity_collection()
+    if ticket is None:
+        return cached
+    if owner:
+        return _collect_owned_integrity_snapshot(ticket)
+    ticket.wait(_INTEGRITY_READER_WAIT_S)
+    with _INTEGRITY_LOCK:
+        return dict(_INTEGRITY_SNAPSHOT) if _INTEGRITY_SNAPSHOT is not None else None
 
 
 def _refresh_integrity_snapshot_async() -> None:
-    """Ask one daemon thread to refresh. Extra requests while it runs are dropped."""
-    global _INTEGRITY_REFRESHING
-    with _INTEGRITY_LOCK:
-        if _INTEGRITY_REFRESHING:
-            return
-        _INTEGRITY_REFRESHING = True
-
-    def _run() -> None:
-        global _INTEGRITY_REFRESHING
-        try:
-            _collect_integrity_snapshot()
-        finally:
-            with _INTEGRITY_LOCK:
-                _INTEGRITY_REFRESHING = False
-
-    global _INTEGRITY_REFRESH_THREAD
+    """Request the same single collector from the event loop without waiting."""
+    _, ticket, owner = _reserve_integrity_collection()
+    if not owner or ticket is None:
+        return
     try:
-        _INTEGRITY_REFRESH_THREAD = threading.Thread(
-            target=_run, name="AuraHealthIntegritySnapshot", daemon=True
-        )
-        _INTEGRITY_REFRESH_THREAD.start()
+        threading.Thread(
+            target=_collect_owned_integrity_snapshot, args=(ticket,),
+            name="AuraHealthIntegritySnapshot", daemon=True,
+        ).start()
     except RuntimeError:
-        # Interpreter shutdown, or the thread table is exhausted. Release the
-        # latch so a later call can try again rather than wedging the snapshot
-        # as permanently "refreshing".
-        with _INTEGRITY_LOCK:
-            _INTEGRITY_REFRESHING = False
+        _finish_integrity_collection(ticket, None)
 
 
 def integrity_block_snapshot() -> dict[str, Any]:
@@ -1571,10 +1568,10 @@ def integrity_block_snapshot() -> dict[str, Any]:
     if not fresh and not _on_event_loop():
         snapshot = _collect_integrity_snapshot()
         with _INTEGRITY_LOCK:
-            age = 0.0
+            age = time.monotonic() - _INTEGRITY_SNAPSHOT_AT if snapshot is not None else float("inf")
             captured_at = _INTEGRITY_SNAPSHOT_UNIX
             collections = _INTEGRITY_COLLECTIONS
-        fresh = True
+        fresh = snapshot is not None and age < _INTEGRITY_TTL_S
     elif not fresh:
         _refresh_integrity_snapshot_async()
         with _INTEGRITY_LOCK:
