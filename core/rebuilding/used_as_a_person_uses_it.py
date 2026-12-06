@@ -32,7 +32,12 @@ __all__ = ["Used", "a_webkit", "used_as_a_person"]
 #: What is typed into a field, a key at a time, by the kind of field: a number below nought, a part of one, a large one; words
 #: with two spaces together and one at the end, a long run of letters, letters beyond the English alphabet. The last of each is
 #: an ordinary thing to put in, and it is what each field holds when the buttons are pressed.
-TYPED = {"number": ("-1", "0.5", "250", "12"), "text": ("two  words ", "x" * 60, "Zoë Ångström")}
+TYPED = {
+    "number": ("-1", "0.5", "250", "12"),
+    "text": ("two  words ", "x" * 60, "Zoë Ångström"),
+    "email": ("lea@example.test ", "a" * 54 + "@example.test", "lea@example.test"),
+    "url": ("https://example.test/a ", "https://example.test/" + "x" * 60, "https://example.test/"),
+}
 
 #: The kinds of field that are typed into.
 _TYPED_INTO = {"text", "search", "number", "textarea", "email", "url", ""}
@@ -67,8 +72,17 @@ _CONTROLS = page_script(r"""
 """)
 
 _WHAT_IT_HOLDS = page_script("""
-(at) => { const el = document.querySelector(`[data-used-at="${at}"]`), now = document.activeElement;
-  return { there: !!el && el.isConnected, value: el ? el.value : null, kept: now === el,
+([at, text]) => { const el = document.querySelector(`[data-used-at="${at}"]`), now = document.activeElement;
+  let expected = text, comparable = el ? el.value : null;
+  if (el) {
+    const reference = document.createElement(el.localName);
+    if (el.localName === 'input') reference.type = el.type;
+    reference.value = text;
+    expected = reference.value;
+    reference.value = el.value;
+    comparable = reference.value;
+  }
+  return { there: !!el && el.isConnected, value: el ? el.value : null, comparable, expected, kept: now === el,
            now: now && now !== document.body ? (now.getAttribute('aria-label') || now.innerText || now.tagName).toString().replace(/\\s+/g, ' ').trim().slice(0, 40) : 'nothing' }; }
 """)
 
@@ -178,16 +192,18 @@ async def used_as_a_person(page: Any, open_it: Callable[[Any], Awaitable[Any]], 
         if time.monotonic() > until:
             used.out_of_time = True
             break
-        where = await opened_by(opener)
-        if where is None:
-            continue
-        used.opened += opener is not None
-        await look(where)
+        if opener is None:
+            where = "as it opens"
+        else:
+            where = await opened_by(opener)
+            if where is None:
+                continue
+            used.opened += 1
+            await look(where)
         shown = await controls()
         unreached(where, shown)
         for c in fields(shown):
-            kind = "number" if c["type"] == "number" else "text"
-            for text in TYPED[kind]:
+            for text in TYPED.get(c["type"], TYPED["text"]):
                 try:
                     await gateway.click(page, f'[data-used-at="{c["at"]}"]', source=_SOURCE, timeout=1500)
                     await gateway.press(page.keyboard, "ControlOrMeta+a", source=_SOURCE)
@@ -197,12 +213,13 @@ async def used_as_a_person(page: Any, open_it: Callable[[Any], Awaitable[Any]], 
                     tell(f"{where}, “{c['name']}” could not be typed into: {_first_line(exc)}")
                     break
                 used.typed += 1
-                got = await gateway.read(page, _WHAT_IT_HOLDS, c["at"], source=_SOURCE)
-                meant = text[: c["most"]] if c["most"] else text
+                typed = text[: c["most"]] if c["most"] else text
+                got = await gateway.read(page, _WHAT_IT_HOLDS, [c["at"], typed], source=_SOURCE)
                 if not got["there"]:
                     tell(f"{where}, typing “{text[:20]}” into “{c['name']}”, the field was drawn again as it was typed in, and the keys went to {got['now']}")
                     break
-                holds = got["value"] == meant if kind == "text" else _same_number(got["value"], meant)
+                holds = (got["comparable"] == got["expected"] if c["type"] != "number"
+                         else _same_number(got["value"], got["expected"]))
                 if not holds or not got["kept"]:
                     tell(f"{where}, typing “{text[:20]}” into “{c['name']}”, it shows “{str(got['value'])[:30]}”"
                          + ("" if got["kept"] else f", and the keys went to {got['now']}"))
@@ -216,7 +233,7 @@ async def used_as_a_person(page: Any, open_it: Callable[[Any], Awaitable[Any]], 
                 break
             for c in fields(await controls()):
                 try:
-                    await gateway.fill(page, f'[data-used-at="{c["at"]}"]', TYPED["number" if c["type"] == "number" else "text"][-1], source=_SOURCE, timeout=1000)
+                    await gateway.fill(page, f'[data-used-at="{c["at"]}"]', TYPED.get(c["type"], TYPED["text"])[-1], source=_SOURCE, timeout=1000)
                 except Exception as e:  # noqa: BLE001 - a field that cannot be filled was told of when it was typed into
                     logger.debug("%s: “%s” not filled before a press: %s", where, c["name"], e)
                     continue

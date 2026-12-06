@@ -166,3 +166,15 @@ async def test_what_it_raises_as_it_opens_is_told_once(tmp_path):
     told = [f for f in used.found if "no shelf to show" in f]
     assert told and told[0].startswith("as it opens, it raised"), used.found
     assert len(told) == 1, told
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+async def test_browser_sanitized_link_and_email_values_pass_as_typed(tmp_path, engine):
+    path = tmp_path / "validated.html"
+    path.write_text(
+        '<!doctype html><title>Contact</title><label>Site <input type="url"></label>'
+        '<label>Email <input type="email"></label>',
+        encoding="utf-8",
+    )
+    result = await _used(path, engine)
+    assert result.typed == 6 and result.found == []
