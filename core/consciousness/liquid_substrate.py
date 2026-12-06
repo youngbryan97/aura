@@ -1408,6 +1408,15 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
         """Return high-level emotional/cognitive state."""
         return self.get_state_summary_nowait()
 
+    def try_sample_activations(self, limit: int) -> np.ndarray | None:
+        """Copy a coherent prefix if the substrate can be sampled immediately."""
+        if not self.sync_lock.acquire(blocking=False):
+            return None
+        try:
+            return self.x[:limit].copy()
+        finally:
+            self.sync_lock.release()
+
     def compute_cognitive_velocity(self) -> float:
         """Return normalized instantaneous substrate change for phenomenology."""
         with self.sync_lock:

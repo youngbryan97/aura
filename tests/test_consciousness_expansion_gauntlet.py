@@ -300,12 +300,14 @@ def test_gauntlet_existential_stakes():
     assert "SYSTEM RESOURCE WARNING" in stakes.get_context_block()
 
 
-def test_gauntlet_temporal_continuity_accumulates_silence_residue():
+def test_gauntlet_temporal_continuity_accumulates_silence_residue(monkeypatch):
     from core.consciousness.temporal_continuity import TemporalContinuityEngine
 
     engine = TemporalContinuityEngine()
+    monkeypatch.setattr(engine, "_sample_substrate", lambda: np.zeros(64))
+    monkeypatch.setattr(engine, "_sample_current_neurochemistry", lambda: {"valence": 0.0})
     with engine._lock:
-        engine._anchor_time = time.time() - 180.0
+        engine._anchor_time = time.monotonic() - 180.0
 
     engine.tick()
     residue = engine.get_residue()

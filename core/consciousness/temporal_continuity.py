@@ -54,7 +54,9 @@ from typing import Any, Dict, Optional
 
 import numpy as np
 
-from core.runtime.errors import record_degradation
+from core.consciousness.time_dilation import MAX_HEARTBEAT_INTERVAL_S
+from core.runtime.component_health import ComponentHealth
+from core.runtime.service_access import optional_service, resolve_conscious_substrate
 
 logger = logging.getLogger("Consciousness.TemporalContinuity")
 
@@ -67,6 +69,7 @@ MAX_SILENCE_PRESSURE = 1.0
 # Drift accumulation
 DRIFT_SAMPLE_DIM = 64               # Dimensions of substrate to track
 DRIFT_EMA_ALPHA = 0.1               # Smoothing for drift rate
+_TICK_HEALTH_VALIDITY_S = 2.0 * MAX_HEARTBEAT_INTERVAL_S
 
 # Modulation strengths
 TEMP_BOOST_PER_PRESSURE = 0.12      # Max temperature boost from silence
@@ -109,7 +112,7 @@ class TemporalContinuityEngine:
 
         # State at last inference (anchor point for drift)
         self._anchor_substrate: Optional[np.ndarray] = None
-        self._anchor_time: float = time.time()
+        self._anchor_time: float = time.monotonic()
         self._anchor_neurochemistry: Dict[str, float] = {}
         #: The anchor before the current one, kept so an inference that never
         #: happened can be undone. CP126 130a4708: on_inference_start runs
@@ -123,6 +126,7 @@ class TemporalContinuityEngine:
 
         # Accumulated residue (building up during silence)
         self._residue = TemporalResidue()
+        self._tick_health = ComponentHealth(None, "no temporal heartbeat has finished")
 
         # Drift tracking
         self._drift_rate_ema: float = 0.0
@@ -144,8 +148,10 @@ class TemporalContinuityEngine:
         the engine measures how much has changed and adds it to the
         growing temporal residue.
         """
+        current_substrate = self._sample_substrate()
+        mood = self._sample_current_neurochemistry()
         with self._lock:
-            now = time.time()
+            now = time.monotonic()
             elapsed = now - self._anchor_time
             self._residue.silence_duration_s = elapsed
             self._residue.ticks_accumulated += 1
@@ -158,7 +164,8 @@ class TemporalContinuityEngine:
             )
 
             # 2. Substrate drift: how far has the felt state moved?
-            current_substrate = self._sample_substrate()
+            if self._anchor_substrate is None:
+                self._anchor_substrate = current_substrate
             if current_substrate is not None and self._anchor_substrate is not None:
                 drift_vec = current_substrate - self._anchor_substrate
                 instant_drift = float(np.linalg.norm(drift_vec))
@@ -199,7 +206,34 @@ class TemporalContinuityEngine:
                     )
 
             # 4. Neurochemical weathering: track cumulative changes
-            self._residue.neurochemical_weathering = self._sample_neurochemical_drift()
+            if not self._anchor_neurochemistry:
+                self._anchor_neurochemistry = mood
+            self._residue.neurochemical_weathering = {
+                name: delta
+                for name, value in mood.items()
+                if name in self._anchor_neurochemistry
+                and abs(delta := value - self._anchor_neurochemistry[name]) > 0.01
+            }
+
+            sampled_at = time.monotonic()
+            if current_substrate is None or not mood:
+                missing = []
+                if current_substrate is None:
+                    missing.append("substrate")
+                if not mood:
+                    missing.append("neurochemistry")
+                self._tick_health = ComponentHealth(
+                    None,
+                    f"temporal heartbeat has no usable {' or '.join(missing)} sample",
+                    sampled_at=sampled_at,
+                )
+            else:
+                self._tick_health = ComponentHealth(
+                    1.0,
+                    "temporal heartbeat accumulated elapsed time, substrate drift, and mood change",
+                    sampled_at=sampled_at,
+                    valid_until=sampled_at + _TICK_HEALTH_VALIDITY_S,
+                )
 
     # ── Inference Anchor ──────────────────────────────────────────────────
 
@@ -216,7 +250,7 @@ class TemporalContinuityEngine:
                 dict(self._anchor_neurochemistry),
             )
             self._anchor_substrate = self._sample_substrate()
-            self._anchor_time = time.time()
+            self._anchor_time = time.monotonic()
             self._anchor_neurochemistry = self._sample_current_neurochemistry()
 
     def on_inference_abandoned(self, reason: str = "") -> bool:
@@ -263,7 +297,7 @@ class TemporalContinuityEngine:
 
             # Reset anchor and accumulator
             self._anchor_substrate = self._sample_substrate()
-            self._anchor_time = time.time()
+            self._anchor_time = time.monotonic()
             self._anchor_neurochemistry = self._sample_current_neurochemistry()
             self._residue = TemporalResidue()
             self._drift_rate_ema = 0.0
@@ -386,13 +420,25 @@ class TemporalContinuityEngine:
 
     def is_ready(self) -> bool:
         """Synchronous liveness probe for optional runtime health."""
+        return self.observe_health().score == 1.0
+
+    def health_failure_reason(self) -> str:
+        observation = self.observe_health()
+        return observation.reason if observation.score is None else ""
+
+    def observe_health(self) -> ComponentHealth:
+        """Read the most recent completed heartbeat without resampling its inputs."""
         with self._lock:
-            return bool(
-                isinstance(self._residue, TemporalResidue)
-                and self._anchor_time > 0
-                and math.isfinite(self._drift_rate_ema)
-                and self._residue.silence_duration_s >= 0.0
+            observation = self._tick_health
+        if observation.sampled_at is not None and (
+            time.monotonic() - observation.sampled_at >= _TICK_HEALTH_VALIDITY_S
+        ):
+            return ComponentHealth(
+                None,
+                "no recent temporal heartbeat has finished",
+                sampled_at=observation.sampled_at,
             )
+        return observation
 
     # ── Internal Sampling ─────────────────────────────────────────────────
 
@@ -400,22 +446,20 @@ class TemporalContinuityEngine:
     def _sample_substrate() -> Optional[np.ndarray]:
         """Sample the current substrate state for drift tracking."""
         try:
-            from core.container import ServiceContainer
-
-            substrate = ServiceContainer.get("conscious_substrate", default=None)
+            substrate = resolve_conscious_substrate()
             if substrate is None:
                 return None
-            x = getattr(substrate, "x", None)
+            x = substrate.try_sample_activations(DRIFT_SAMPLE_DIM)
             if x is None:
                 return None
-            arr = np.asarray(x, dtype=np.float32).reshape(-1)
-            if arr.size >= DRIFT_SAMPLE_DIM:
-                return arr[:DRIFT_SAMPLE_DIM].copy()
-            elif arr.size > 0:
-                padded = np.zeros(DRIFT_SAMPLE_DIM, dtype=np.float32)
-                padded[: arr.size] = arr
-                return padded
-            return None
+            arr = np.asarray(x).reshape(-1)[:DRIFT_SAMPLE_DIM]
+            if not arr.size:
+                return None
+            sample = np.zeros(DRIFT_SAMPLE_DIM, dtype=np.float64)
+            sample[:arr.size] = arr
+            if not np.isfinite(sample).all() or np.any(np.abs(sample) > 1.0):
+                return None
+            return sample
         # not a failure: a value that will not become a fixed-width sample is not a drift
         # reading.
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
@@ -425,36 +469,18 @@ class TemporalContinuityEngine:
     def _sample_current_neurochemistry() -> Dict[str, float]:
         """Sample current neurochemical levels."""
         try:
-            from core.container import ServiceContainer
-
-            ncs = ServiceContainer.get("neurochemical_system", default=None)
+            ncs = optional_service("neurochemical_system")
             if ncs and hasattr(ncs, "get_mood_vector"):
                 mood = ncs.get_mood_vector()
                 if mood and isinstance(mood, dict):
-                    return {
+                    sample = {
                         str(k): round(float(v), 4)
                         for k, v in mood.items()
                     }
+                    return sample if all(math.isfinite(v) for v in sample.values()) else {}
             return {}
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
             return {}
-
-    def _sample_neurochemical_drift(self) -> Dict[str, float]:
-        """Compute cumulative neurochemical changes since anchor."""
-        try:
-            current = self._sample_current_neurochemistry()
-            if not current or not self._anchor_neurochemistry:
-                return {}
-            drift = {}
-            for key in current:
-                if key in self._anchor_neurochemistry:
-                    delta = current[key] - self._anchor_neurochemistry[key]
-                    if abs(delta) > 0.01:
-                        drift[key] = delta
-            return drift
-        except (TypeError, ValueError):
-            return {}
-
 
 # ── Singleton ─────────────────────────────────────────────────────────────────
 

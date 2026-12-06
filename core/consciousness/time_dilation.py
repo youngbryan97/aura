@@ -38,6 +38,7 @@ logger = logging.getLogger("Consciousness.TimeDilation")
 _BASE_TICK_HZ = 1.0       # Normal conversation rate
 _MAX_TICK_HZ = 10.0       # Maximum acceleration (user waiting, high surprise)
 _MIN_TICK_HZ = 0.2        # Minimum deceleration (idle, resource pressure)
+MAX_HEARTBEAT_INTERVAL_S = 1.0 / _MIN_TICK_HZ
 _IDLE_THRESHOLD_S = 300.0  # 5 minutes before idle deceleration kicks in
 _EMA_ALPHA = 0.15         # Smoothing factor for tick rate changes
 _HISTORY_SIZE = 300        # 5 minutes of dilation history

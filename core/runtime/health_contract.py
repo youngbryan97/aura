@@ -400,6 +400,7 @@ RUNTIME_CONTRACT: list[ServiceRequirement] = [
         ServiceTier.OPTIONAL,
         "Accumulated silence and drift residue for temporal presence.",
         liveness_check="is_ready",
+        liveness_reason_check="health_failure_reason",
     ),
     ServiceRequirement(
         "Attention Gate",

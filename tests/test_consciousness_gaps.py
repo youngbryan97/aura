@@ -139,7 +139,7 @@ class TestTemporalContinuity:
     def test_tick_accumulates_residue(self):
         engine = self._make_engine()
         # Simulate some elapsed time
-        engine._anchor_time = time.time() - 30.0  # 30 seconds ago
+        engine._anchor_time = time.monotonic() - 30.0  # 30 seconds ago
         engine.tick()
 
         residue = engine.get_residue()
@@ -151,12 +151,12 @@ class TestTemporalContinuity:
         engine = self._make_engine()
 
         # Short silence
-        engine._anchor_time = time.time() - 10.0
+        engine._anchor_time = time.monotonic() - 10.0
         engine.tick()
         short_pressure = engine.get_residue().silence_pressure
 
         # Long silence
-        engine._anchor_time = time.time() - 300.0
+        engine._anchor_time = time.monotonic() - 300.0
         engine.tick()
         long_pressure = engine.get_residue().silence_pressure
 
@@ -164,7 +164,7 @@ class TestTemporalContinuity:
 
     def test_compute_modulation_scales_with_pressure(self):
         engine = self._make_engine()
-        engine._anchor_time = time.time() - 120.0  # 2 minutes
+        engine._anchor_time = time.monotonic() - 120.0  # 2 minutes
         engine.tick()
 
         mod = engine.compute_modulation()
@@ -175,7 +175,7 @@ class TestTemporalContinuity:
 
     def test_inference_resets_accumulator(self):
         engine = self._make_engine()
-        engine._anchor_time = time.time() - 60.0
+        engine._anchor_time = time.monotonic() - 60.0
         engine.tick()
         assert engine.get_residue().ticks_accumulated > 0
 
@@ -192,7 +192,7 @@ class TestTemporalContinuity:
 
     def test_context_block_present_for_long_silence(self):
         engine = self._make_engine()
-        engine._anchor_time = time.time() - 120.0
+        engine._anchor_time = time.monotonic() - 120.0
         engine.tick()
         block = engine.get_context_block()
         assert "TEMPORAL CONTINUITY" in block
@@ -371,7 +371,7 @@ class TestCausalChainIntegration:
         for elapsed in [5, 30, 60, 120, 300]:
             engine._residue.silence_duration_s = 0
             engine._residue.ticks_accumulated = 0
-            engine._anchor_time = time.time() - elapsed
+            engine._anchor_time = time.monotonic() - elapsed
             engine.tick()
             pressures.append(engine.get_residue().silence_pressure)
 

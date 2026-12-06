@@ -314,6 +314,68 @@ def test_consciousness_enrichment_services_have_explicit_liveness_checks():
     assert required["somatic_qualia"].liveness_check == "is_ready"
 
 
+def test_temporal_readiness_follows_completed_samples_and_recovers(monkeypatch):
+    import numpy as np
+
+    from core.consciousness import temporal_continuity as temporal
+    from core.consciousness.liquid_substrate import LiquidSubstrate
+
+    clock = SimpleNamespace(elapsed=100.0, wall=1_000.0)
+    monkeypatch.setattr(
+        temporal, "time", SimpleNamespace(monotonic=lambda: clock.elapsed, time=lambda: clock.wall),
+    )
+    engine = temporal.TemporalContinuityEngine()
+    substrate = LiquidSubstrate()
+    mood = {"valence": 0.1}
+    ServiceContainer.register_instance("temporal_continuity", engine)
+    ServiceContainer.register_instance("conscious_substrate", substrate)
+    ServiceContainer.register_instance(
+        "neurochemical_system", SimpleNamespace(get_mood_vector=lambda: dict(mood)),
+    )
+
+    def service_status():
+        return next(
+            row for row in runtime_health_report()["services"]
+            if row["container_key"] == "temporal_continuity"
+        )
+
+    assert service_status()["error"] == "no temporal heartbeat has finished"
+    assert engine.observe_health().score is None
+    engine.tick()
+    assert service_status()["liveness"] == "ok"
+    clock.wall -= 3_600
+    clock.elapsed += 1.0
+    substrate.x[0] = 0.5
+    mood["valence"] = 0.4
+    engine.tick()
+    assert engine.get_residue().silence_duration_s == 1.0
+    assert engine.get_residue().drift_magnitude > 0.0
+    assert engine.get_residue().neurochemical_weathering["valence"] == pytest.approx(0.3)
+
+    with substrate.sync_lock:
+        engine.tick()
+    assert service_status()["error"] == "temporal heartbeat has no usable substrate sample"
+
+    substrate.x[0] = float("nan")
+    mood["valence"] = float("inf")
+    engine.tick()
+    assert engine.observe_health().score is None
+    assert service_status()["error"] == "temporal heartbeat has no usable substrate or neurochemistry sample"
+    assert np.isfinite(engine.get_residue().drift_magnitude)
+    assert engine.get_residue().neurochemical_weathering == {}
+
+    substrate.x[0] = 0.6
+    mood["valence"] = 0.5
+    engine.tick()
+    assert engine.observe_health().score == 1.0
+    assert service_status()["liveness"] == "ok"
+
+    clock.elapsed += 2.0 * temporal.MAX_HEARTBEAT_INTERVAL_S
+    assert service_status()["error"] == "no recent temporal heartbeat has finished"
+    engine.tick()
+    assert service_status()["liveness"] == "ok"
+
+
 def test_runtime_contract_requires_kernel_inference_memory_scheduler_and_tool_governance():
     required = {
         requirement.container_key: requirement
