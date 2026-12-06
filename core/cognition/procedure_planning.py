@@ -11,7 +11,7 @@ import json
 from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from core.cognition.procedure import (
     Backend,
@@ -43,6 +43,8 @@ class ProcedurePlan:
     reason: str
     value_obligations: tuple[tuple[str, Precondition], ...] = ()
     execution_bindings: tuple[tuple, ...] | None = None
+    frontier: tuple[ProcedureFrontier, ...] = ()
+    frontier_truncated: bool = False
 
     def verify_bindings(self, registry: ProcedureRegistry) -> None:
         """Check that this plan still addresses the procedures it selected."""
@@ -77,6 +79,31 @@ class ProcedurePlanSearch:
     expanded: int
     complete: bool
     reason: str
+    frontier: tuple[ProcedureFrontier, ...] = ()
+    frontier_truncated: bool = False
+
+    def missing_observations(self) -> tuple[Precondition, ...]:
+        """Expose unknown inputs of partial plans to an admitted observing caller."""
+        return tuple(item for _, item in _canonical([
+            need.requirement for path in self.frontier for need in path.obstructions if need.state == "unobserved"
+        ]))
+
+
+@dataclass(frozen=True, slots=True)
+class ProcedureObstruction:
+    requirement: Precondition
+    state: Literal["unobserved", "incompatible"]
+
+
+@dataclass(frozen=True, slots=True)
+class ProcedureFrontier:
+    """A partial dependency path and the obligations still keeping it open."""
+
+    procedure_ids: tuple[str, ...]
+    execution_bindings: tuple[tuple, ...]
+    obstructions: tuple[ProcedureObstruction, ...]
+    value_obligations: tuple[tuple[str, Precondition], ...]
+    reason: Literal["no_predecessor", "depth_limit", "expansion_limit"]
 
 
 def _requirement_key(requirement: Precondition) -> str:
@@ -147,7 +174,8 @@ def plan_procedure(
     search = _search_procedure_plans(registry, state, requirements, eligible=eligible,
         max_steps=max_steps, max_expansions=max_expansions, max_plans=1, distinct_paths=False)
     return search.plans[0] if search.plans else ProcedurePlan(
-        search.requirements, (), False, search.expanded, search.reason,
+        search.requirements, (), False, search.expanded, search.reason, frontier=search.frontier,
+        frontier_truncated=search.frontier_truncated,
     )
 
 
@@ -212,23 +240,50 @@ def _search_procedure_plans(
     initial_key = tuple(key for key, _ in initial)
     seen = {(initial_key, ()) if distinct_paths else initial_key}
     plans = []
+    blocked: list[ProcedureFrontier] = []
+    truncated = False
     expanded = 0
     depth_limited = False
+
+    def keep_blocked(
+        needed: tuple[tuple[str, Precondition], ...], path: tuple[str, ...],
+        observations: tuple[tuple[str, Precondition], ...], reason: Literal["no_predecessor", "depth_limit", "expansion_limit"],
+    ) -> None:
+        nonlocal truncated
+        if len(blocked) >= max_plans:
+            truncated = True
+            return
+        bindings = tuple(registry.plan_binding(identity) for identity in path)
+        if None in bindings:
+            return
+        missing = tuple(ProcedureObstruction(item, "incompatible" if item.key in state else "unobserved")
+                        for _, item in needed if not item.satisfied_by(state))
+        if missing:
+            blocked.append(ProcedureFrontier(path, bindings, missing, observations, reason))
+
+    def result(complete: bool, reason: str) -> ProcedurePlanSearch:
+        return ProcedurePlanSearch(requested, tuple(plans), expanded, complete, reason, tuple(blocked), truncated)
+
     while frontier:
         needed, suffix, obligations = frontier.popleft()
         if len(suffix) >= max_steps:
             depth_limited = True
+            keep_blocked(needed, suffix, obligations, "depth_limit")
             continue
         relevant = set().union(*(by_effect.get(item.key, set()) for _, item in needed))
+        has_predecessor = False
         for procedure in candidates:
             if procedure.procedure_id not in relevant:
                 continue
             if expanded >= max_expansions:
-                return ProcedurePlanSearch(requested, tuple(plans), expanded, False, "expansion_limit")
+                keep_blocked(needed, suffix, obligations, "expansion_limit")
+                truncated = truncated or bool(frontier)
+                return result(False, "expansion_limit")
             expanded += 1
             regressed = _regress(tuple(item for _, item in needed), procedure)
             if regressed is None:
                 continue
+            has_predecessor = True
             requirements_before, added_obligations = regressed
             canonical = _canonical(requirements_before)
             path = (procedure.procedure_id, *suffix)
@@ -243,7 +298,7 @@ def _search_procedure_plans(
                     pending_observations, bindings,
                 ))
                 if len(plans) >= max_plans:
-                    return ProcedurePlanSearch(requested, tuple(plans), expanded, False, "plan_limit")
+                    return result(False, "plan_limit")
                 continue
             key = tuple(key for key, _ in canonical)
             if distinct_paths:
@@ -251,10 +306,9 @@ def _search_procedure_plans(
             if key not in seen:
                 seen.add(key)
                 frontier.append((canonical, path, pending_observations))
-    return ProcedurePlanSearch(
-        requested, tuple(plans), expanded, not depth_limited,
-        "depth_limit" if depth_limited else "frontier_exhausted" if plans else "no_dependency_plan",
-    )
+        if not has_predecessor:
+            keep_blocked(needed, suffix, obligations, "no_predecessor")
+    return result(not depth_limited, "depth_limit" if depth_limited else "frontier_exhausted" if plans else "no_dependency_plan")
 
 
 def execute_procedure_plan(

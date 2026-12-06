@@ -67,6 +67,34 @@ def test_repeatable_dependencies_are_bounded_without_merging_distinct_paths():
     assert result.expanded == 3
 
 
+@pytest.mark.parametrize("prefix", ["instrument", "document", "allocation"])
+def test_a_failed_search_retains_the_specific_observations_that_open_an_alternative(prefix):
+    registry = ProcedureRegistry()
+    a, b, result = (f"{prefix}:{key}" for key in ("a", "b", "result"))
+    target = (Precondition(result, "integer"),)
+    ready_check = Precondition(a, "integer", 4)
+    missing = Precondition(b, "integer")
+    first = registry.register("direct", Backend.TOOL, Signature((ready_check,), (Effect(result, "integer"),)))
+    second = registry.register("alternate", Backend.TOOL, Signature((missing,), (Effect(result, "integer"),)))
+
+    before = _search(registry, {a: 8}, target)
+    assert before.complete and not before.plans
+    by_path = {path.procedure_ids: path for path in before.frontier}
+    assert by_path[first.procedure_id,].obstructions[0].state == "incompatible"
+    assert by_path[second.procedure_id,].obstructions[0].state == "unobserved"
+    assert by_path[second.procedure_id,].execution_bindings == (registry.plan_binding(second.procedure_id),)
+    assert before.missing_observations() == (missing,)
+
+    after = _search(registry, {a: 8, b: 5}, target)
+    assert [plan.procedure_ids for plan in after.plans] == [(second.procedure_id,)]
+    assert all(procedure.value.uses == 0 for procedure in (first, second))
+
+    restricted = _search(registry, {a: 8}, target, max_plans=1)
+    assert len(restricted.frontier) == 1 and restricted.frontier_truncated
+    depth = _search(registry, {a: 8}, target, max_steps=1)
+    assert not depth.complete and all(path.reason == "depth_limit" for path in depth.frontier)
+
+
 def test_satisfied_goal_needs_no_ranked_action_or_execution():
     registry, _, _ = _registry()
     result = search_valued_procedure_plans(registry, {"total": 5},
