@@ -792,10 +792,12 @@ class TestIntegration:
         ncs = NeurochemicalSystem()
         ei._neurochemical_ref = ncs
 
-        # Simulate high CPU
-        ei.channels["metabolic_load"].update(0.9)
+        # Hold measured high CPU without a transition impulse.
+        ei.channels["metabolic_load"].smoothed = 0.9
         cort_before = ncs.chemicals["cortisol"].level
         ei._trigger_neurochemical_events()
+        assert ncs.chemicals["cortisol"].level == cort_before
+        ncs._metabolic_tick()
         cort_after = ncs.chemicals["cortisol"].level
         assert cort_after > cort_before
 

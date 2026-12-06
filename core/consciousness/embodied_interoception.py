@@ -342,7 +342,9 @@ class EmbodiedInteroception:
                 cpu = float(compute.cpu_percent) / 100.0 if compute.cpu_percent_readable else None
             else:
                 cpu = psutil.cpu_percent(interval=0) / 100.0
-            if cpu is not None:
+            if cpu is None:
+                self.channels["metabolic_load"].fail_safe()
+            else:
                 self.channels["metabolic_load"].update(cpu)
         except _EMBODIED_INTEROCEPTION_RECOVERABLE_ERRORS:
             self.channels["metabolic_load"].fail_safe()
@@ -511,51 +513,28 @@ class EmbodiedInteroception:
             er = self.channels["energy_reserves"]
             np_ = self.channels["network_pain"]
 
-            # ── Level-based triggers (existing, preserved) ────────────
-            # High CPU load → cortisol (sustained stress)
-            if ml.smoothed > 0.7:
-                self._emit_neurochemical_event(
-                    "on_threat",
-                    severity=(ml.smoothed - 0.7) * 2.0,
-                )
-
-            # Low energy → frustration cascade
-            if er.smoothed < 0.2:
-                self._emit_neurochemical_event(
-                    "on_frustration",
-                    amount=(0.2 - er.smoothed) * 3.0,
-                )
-
-            # Thermal stress → cortisol
-            if th.smoothed > 0.7:
-                self._emit_neurochemical_event(
-                    "on_threat",
-                    severity=(th.smoothed - 0.7) * 1.5,
-                )
-
-            # High resource pressure → anxiety
-            if rp.smoothed > 0.8:
-                self._emit_neurochemical_event(
-                    "on_threat",
-                    severity=(rp.smoothed - 0.8) * 2.5,
-                )
-
-            # Network pain → frustration
-            if np_.smoothed > 0.3:
-                self._emit_neurochemical_event(
-                    "on_frustration",
-                    amount=np_.smoothed * 0.5,
-                )
-
-            # Low load + good energy → rest response
-            if ml.smoothed < 0.2 and er.smoothed > 0.7 and rp.smoothed < 0.5:
-                self._emit_neurochemical_event("on_rest")
+            threat = sum((
+                2.0 * max(0.0, ml.smoothed - 0.7) if not ml._failed else 0.0,
+                1.5 * max(0.0, th.smoothed - 0.7) if not th._failed else 0.0,
+                2.5 * max(0.0, rp.smoothed - 0.8) if not rp._failed else 0.0,
+            ))
+            strain = (
+                (3.0 * max(0.0, 0.2 - er.smoothed) if not er._failed else 0.0)
+                + (np_.smoothed * 0.5 if not np_._failed and np_.smoothed > 0.3 else 0.0)
+            )
+            rested = (not any(ch._failed for ch in (ml, er, rp))
+                      and ml.smoothed < 0.2 and er.smoothed > 0.7 and rp.smoothed < 0.5)
+            self._emit_neurochemical_event(
+                "observe_body_exposure",
+                threat=threat, strain=strain, rest=float(rested),
+                valid_for_s=1.0 / max(self._SAMPLE_HZ, 0.1),
+            )
 
             # ── DERIVATIVE-BASED triggers (NEW — rate of change) ──────
 
             # Sudden CPU SPIKE (positive velocity) → norepinephrine surge (alertness)
             # This is different from sustained high — it's the SURPRISE of load increasing
-            if ml.velocity > 0.15:
+            if not ml._failed and ml.velocity > 0.15:
                 self._emit_neurochemical_event(
                     "on_prediction_error",
                     error=self._habituated("prediction_error", ml.velocity * 2.0),
@@ -563,17 +542,15 @@ class EmbodiedInteroception:
                 logger.debug("Interoception: CPU spike (v=%.2f) → prediction error", ml.velocity)
 
             # CPU DROPPING (negative velocity) → relief → endorphin
-            if ml.velocity < -0.1 and ml.smoothed < 0.5:
+            if not ml._failed and ml.velocity < -0.1 and ml.smoothed < 0.5:
                 self._emit_neurochemical_event("on_success")  # Relief is a form of reward
                 logger.debug("Interoception: CPU dropping (v=%.2f) → relief", ml.velocity)
 
             # Sudden ACCELERATION in any channel → novelty signal → dopamine + acetylcholine
             # This fires when change is itself changing rapidly — something unexpected
             max_accel = max(
-                abs(ml.acceleration),
-                abs(rp.acceleration),
-                abs(th.acceleration),
-                abs(np_.acceleration),
+                abs(channel.acceleration) if not channel._failed else 0.0
+                for channel in (ml, rp, th, np_)
             )
             if max_accel > 0.1:
                 # 0.3 is on_novelty's own size for a novelty, which this passed by leaving it out.
@@ -581,14 +558,9 @@ class EmbodiedInteroception:
                 logger.debug("Interoception: acceleration spike (%.2f) → novelty", max_accel)
 
             # Resource pressure RISING FAST → cortisol spike (impending crisis)
-            if rp.velocity > 0.1:
+            if not rp._failed and rp.velocity > 0.1:
                 self._emit_neurochemical_event("on_threat", severity=rp.velocity * 3.0)
                 logger.debug("Interoception: RAM pressure rising (v=%.2f) → threat", rp.velocity)
-
-            # Everything STABILIZING (low velocity across all channels) → GABA + serotonin (calm)
-            all_velocities = [abs(ch.velocity) for ch in self.channels.values()]
-            if max(all_velocities) < 0.03 and ml.smoothed < 0.5:
-                self._emit_neurochemical_event("on_rest")
 
         except _EMBODIED_INTEROCEPTION_RECOVERABLE_ERRORS as e:
             _record_embodied_interoception_degradation(

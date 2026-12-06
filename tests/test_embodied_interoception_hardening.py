@@ -82,9 +82,9 @@ def test_neurochemical_event_failures_are_isolated(monkeypatch):
             self.threat_attempts = []
             self.prediction_errors = []
 
-        def on_threat(self, **kwargs):
+        def observe_body_exposure(self, **kwargs):
             self.threat_attempts.append(kwargs)
-            raise RuntimeError("threat path offline")
+            raise RuntimeError("body-exposure path offline")
 
         def on_prediction_error(self, **kwargs):
             self.prediction_errors.append(kwargs)
@@ -100,7 +100,7 @@ def test_neurochemical_event_failures_are_isolated(monkeypatch):
 
     assert interoception._neurochemical_ref.prediction_errors == [{"error": 0.4}]
     assert receipts
-    assert "isolated failed neurochemical event on_threat" in receipts[0][1]["action"]
+    assert "isolated failed neurochemical event observe_body_exposure" in receipts[0][1]["action"]
 
 
 @pytest.mark.asyncio

@@ -267,7 +267,7 @@ class Chemical:
                 extra={"chemical": self.name, "fields": repaired},
             )
 
-    def tick(self, dt: float = 1.0):
+    def tick(self, dt: float = 1.0, *, tonic_offset: float = 0.0):
         """One metabolic step.
 
         Tonic dynamics: an Ornstein-Uhlenbeck-style return-to-baseline plus
@@ -294,10 +294,12 @@ class Chemical:
         if external_level > expected_level + 1e-6:
             self.tonic_level = max(0.0, min(1.0, external_level - self.phasic_burst))
 
-        # Tonic level: production + homeostatic return
+        # Continuous observations change the target of the same homeostatic
+        # term. Resampling the same exposure cannot stack another pulse.
+        tonic_target = max(0.0, min(1.0, self.baseline + tonic_offset))
         self.tonic_level += (
             self.production_rate
-            + self.uptake_rate * (self.baseline - self.tonic_level)
+            + self.uptake_rate * (tonic_target - self.tonic_level)
         ) * dt
         self.tonic_level = max(0.0, min(1.0, self.tonic_level))
         # Phasic burst: decays fast (5x uptake rate)
@@ -528,6 +530,7 @@ class NeurochemicalSystem(_AnswersOutcomes):
         self._start_time: float = 0.0
         self._consecutive_tick_failures: int = 0
         self._last_tick_error_at: float = 0.0
+        self._body_exposure: tuple[float, dict[str, float]] = (0.0, {})
 
         # External driver hooks (set by bridge)
         self._mesh_ref: object | None = None  # NeuralMesh
@@ -658,6 +661,24 @@ class NeurochemicalSystem(_AnswersOutcomes):
             logger.debug("Emotion drivers unavailable: %s", e)
             return {}
 
+    def observe_body_exposure(self, *, threat: float, strain: float, rest: float, valid_for_s: float) -> None:
+        """Keep the latest body's equilibrium offsets for one sampling period."""
+        inputs = (threat, strain, rest, valid_for_s)
+        if any(not math.isfinite(value) or value < 0 for value in inputs):
+            raise ValueError("body exposure needs finite, nonnegative measurements and validity")
+        threat, strain, rest = min(1.0, threat), min(1.0, strain), min(1.0, rest)
+        self._body_exposure = time.monotonic() + valid_for_s, {
+            "cortisol": 0.6 * threat + 0.4 * strain - 0.15 * rest,
+            "norepinephrine": 0.5 * threat + 0.3 * strain - 0.1 * rest,
+            "serotonin": 0.1 * rest - 0.2 * strain,
+            "gaba": 0.2 * rest - 0.05 * threat,
+            "dopamine": -0.05 * threat,
+        }
+
+    def body_exposure(self) -> dict[str, float]:
+        expires, offsets = self._body_exposure
+        return dict(offsets) if time.monotonic() < expires else {}
+
     # ── Core tick ────────────────────────────────────────────────────────
 
     def _metabolic_tick(self):
@@ -723,6 +744,7 @@ class NeurochemicalSystem(_AnswersOutcomes):
         # Get temporal and emotion drivers to apply
         temporal_drivers = self._get_temporal_drivers()
         emotion_drivers = self._get_emotion_drivers()
+        body_exposure = self.body_exposure()
         
         for i, name in enumerate(self._order):
             chem = self.chemicals[name]
@@ -739,7 +761,7 @@ class NeurochemicalSystem(_AnswersOutcomes):
             raw_production = raw_production + temporal_mod + emotion_mod
             
             chem.production_rate = max(0.0, min(0.15, raw_production * damping))
-            chem.tick(dt)
+            chem.tick(dt, tonic_offset=body_exposure.get(name, 0.0))
             # Tiny deterministic endogenous activity: the substrate should
             # continue moving without external events, but this must not become
             # a tonic mood driver. The sinusoid is zero-centered and homeostasis
@@ -1204,6 +1226,7 @@ def _publish_her_chemistry(system: NeurochemicalSystem) -> None:
             "levels": {name: round(float(c.effective), 3) for name, c in dict(system.chemicals).items()},
             "moving_cortisol": {event: {"count": count, "total": round(total, 3)}
                                 for event, (count, total) in what_moved_it(system).items()},
+            "body_tonic_offsets": system.body_exposure(),
         }
 
     try:
