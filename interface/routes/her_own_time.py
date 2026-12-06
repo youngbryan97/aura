@@ -10,7 +10,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from typing import Any
 
@@ -179,7 +179,9 @@ async def _pages(words: str) -> list[Any]:
             *(lambda doc_id=doc_id, title=title: page_from_her_library(doc_id, title) for doc_id, title in kept.items())]
 
 
-async def _looks(inquiry: Any, seen: Any) -> Any:
+async def _looks(
+    inquiry: Any, seen: Any, *, checkpoint: Callable[[], Awaitable[None]] | None = None,
+) -> Any:
     """Take one reading step within the resources available for the question."""
     from core.agency.her_inquiries import PAGES, InquiryResource, NotNowError, Page, investigate_one
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
@@ -214,7 +216,9 @@ async def _looks(inquiry: Any, seen: Any) -> Any:
     resources = [InquiryResource(source, partial(local, source=source), WITHIN_S[source]) for source in (LIBRARY, MEMORY)]
     if not has_private_search_address(inquiry.about):
         resources.insert(0, InquiryResource(WEB, web, WITHIN_S[WEB]))
-    return await investigate_one(inquiry, resolve=resolve, assess=assess, resources=resources, seen=seen)
+    return await investigate_one(
+        inquiry, resolve=resolve, assess=assess, resources=resources, seen=seen, checkpoint=checkpoint,
+    )
 
 
 async def _asks(goal: str) -> str:
@@ -321,8 +325,9 @@ def begin_what_she_does_unasked() -> None:
 
     from core.container import ServiceContainer
 
-    hers = begin_her_own_time(get_her_own_time(), carry_on=_carry_on, looks=_looks, tell=_tell, here=_here, asks=_asks,
-                              make=_make_her_own)
+    hers = get_her_own_time()
+    begin_her_own_time(hers, carry_on=_carry_on, looks=partial(_looks, checkpoint=hers.keep),
+                      tell=_tell, here=_here, asks=_asks, make=_make_her_own)
     hers.may, hers.reflects = _her_will_says, _reflects
     # Where the runtime's own loop, which is under her agency and may not reach up to it, finds it.
     ServiceContainer.register_instance("her_own_time", hers)

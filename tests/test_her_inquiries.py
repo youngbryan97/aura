@@ -145,6 +145,61 @@ async def test_investigation_changes_resources_with_one_goal_and_checks_new_mate
     assert actions == [("first", QUESTION), ("second", QUESTION)]
 
 
+
+@pytest.mark.asyncio
+async def test_an_interrupted_check_resumes_from_the_observation_checkpoint(tmp_path, monkeypatch):
+    import json
+
+    from core.rebuilding import her_build_writes
+
+    def write(operation, path, *args, **_context):
+        if operation == "write_text":
+            path.write_text(args[0], encoding="utf-8")
+
+    monkeypatch.setattr(her_build_writes, "governed", write)
+    journal = tmp_path / "own-time.json"
+    hers = HerOwnTime(WhatSheDoesNext(tmp_path / "chooser.json"), journal)
+    monkeypatch.setattr(hers.chooser, "keep", lambda: None)
+    inquiry = hers.inquiry("want:limpets", QUESTION)
+    checking = asyncio.Event()
+    reads = []
+
+    async def unresolved(_question):
+        return None
+
+    async def observe(question):
+        reads.append(question)
+        return [HOMING]
+
+    async def interrupted_check(_question, _pages):
+        checking.set()
+        await asyncio.Future()
+
+    resources = [InquiryResource("publication", observe, 1.0)]
+    working = asyncio.create_task(investigate_one(
+        inquiry, resolve=unresolved, assess=interrupted_check, resources=resources, seen=hers.is_new,
+        checkpoint=hers.keep,
+    ))
+    await asyncio.wait_for(checking.wait(), timeout=5.0)
+    working.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await working
+    assert json.loads(journal.read_text())["inquiries"]["want:limpets"]["questions"][0]["stands"] == "partly"
+
+    restored = HerOwnTime(WhatSheDoesNext(tmp_path / "chooser.json"), journal)
+    assert await restored.restore()
+
+    async def assess(question, pages):
+        assert question == QUESTION and [page.url for page in pages] == [HOMING.url]
+        return CHECKED
+
+    answered = await investigate_one(
+        restored.inquiry("want:limpets", QUESTION), resolve=unresolved, assess=assess, resources=resources,
+        seen=restored.is_new,
+    )
+    assert answered.got == 1.0 and reads == [QUESTION]
+
+
 @pytest.mark.asyncio
 async def test_distinct_sources_can_make_progress_without_an_answer_or_a_repeat():
     fired = []

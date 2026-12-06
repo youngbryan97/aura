@@ -240,6 +240,7 @@ def _keep_material(question: Question, pages: Sequence[Page]) -> tuple[tuple[str
 async def investigate_one(
     inquiry: Inquiry, *, resolve: Resolve, resources: Sequence[InquiryResource],
     seen: Callable[[Iterable[str]], Any], assess: Assess | None = None,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> Answered | None:
     """Take a reproducible observation, then keep the remaining paths open."""
     import asyncio
@@ -282,14 +283,26 @@ async def investigate_one(
     question.tries += 1
     read, expanded = _keep_material(question, pages)
     pending = _next_resource(question, resources) is not None
-    question.stands = (PARTLY if question.material else OPEN) if pending else LET_GO
+    will_assess = bool(read) and assess is not None
+    question.stands = (PARTLY if question.material else OPEN) if pending or will_assess else LET_GO
     inquiry.changed_at = time.time()
     if read:
         seen(read)
-        if assess is not None:
-            evidence = await assess(question.question, tuple(question.material))
+    if checkpoint is not None:
+        # A verified answer may take another turn. Its input observations
+        # must already survive either that interruption or a restart.
+        saved = asyncio.ensure_future(checkpoint())
+        try:
+            await asyncio.shield(saved)
+        except asyncio.CancelledError:
+            await saved
+            raise
+    if read and assess is not None:
+        evidence = await assess(question.question, tuple(question.material))
     if evidence is not None and evidence.matches(question.question):
         _resolved(question, evidence)
+    elif not pending:
+        question.stands = LET_GO
     return Answered(question, read, credit_before, resource.name, expanded or (completed and pending),
                     waiting=not completed and pending)
 
