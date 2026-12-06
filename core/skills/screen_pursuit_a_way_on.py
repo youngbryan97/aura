@@ -46,7 +46,66 @@ SAME_CARD = 0.09
 SAYS_AT_MOST = 3
 
 
+def _middle(box: Any) -> tuple[float, float]:
+    return ((float(box[0]) + float(box[2])) / 2, (float(box[1]) + float(box[3])) / 2)
+
+
+def _from_the_tree(reading: dict[str, Any]) -> list[dict[str, Any]]:
+    """The things to press the window's application says it has and shows (core/perception/what_a_window_offers.py),
+    each as the runs of words that say what it does: a button with the words read before it (a card's heading and its
+    line, then the button), and each option of a choice (a radio button, a row of a sidebar) with the choice's label
+    and the heading the row is under. Each run carries the control it
+    belongs to, and the one that is pressed carries where the control is in the tree, so that it is pressed as the
+    application knows it and not by where its words are drawn. Fields, boxes and sliders are set as settings
+    (core/skills/screen_pursuit_a_setting.py), not pressed as ways on."""
+    from core.perception.what_a_window_offers import CHOOSE, PRESS
+
+    found: list[dict[str, Any]] = []
+    for at, one in enumerate(reading.get("offered") or []):
+        if not isinstance(one, Mapping) or one.get("shown") is False or one.get("enabled") is False:
+            continue
+        before = list(zip(one.get("before") or (), one.get("before_boxes") or (), strict=False))
+        headings: list[tuple[str, ...]] = []
+        if one.get("kind") == PRESS and one.get("name"):
+            pressed = [(str(one["name"]), one.get("box"), tuple(one.get("at") or ()), one.get("role"))]
+        elif one.get("kind") == CHOOSE and one.get("options"):
+            pressed = [(str(option), box, tuple(place), "")
+                       for option, box, place in zip(one["options"], one.get("option_boxes") or (),
+                                                     one.get("option_at") or (), strict=False)]
+            headings = [tuple(heading) for heading in one.get("option_before") or ()]
+            # What the choice is called says what each of its options is a choice of, where its words do not: said at
+            # the top of each option, as a label is read before what it labels.
+            if one.get("name") and one["name"] not in (text for text, _where in before):
+                before.append((str(one["name"]), None))
+        else:
+            continue
+        for index, (name, box, place, role) in enumerate(pressed):
+            if box is None or len(box) != 4:
+                continue
+            control = f"{at}.{index}"
+            under = [(text, None) for text in (headings[index] if index < len(headings) else ())]
+            for text, where in [*before, *under]:
+                if where is None:
+                    # Said of this option: at its top, before its own words.
+                    where = (box[0], box[1], box[2], box[1])
+                if len(where) == 4 and str(text).strip():
+                    x, y = _middle(where)
+                    found.append({"text": " ".join(str(text).split()), "x": x, "y": y, "control": control,
+                                  "within": [float(v) for v in where]})
+            x, y = _middle(box)
+            found.append({"text": " ".join(name.split()), "x": x, "y": y, "control": control, "native_button": True,
+                          "within": [float(v) for v in box], "at": list(place), "role": role, "name": name})
+    return found
+
+
+def _said_by_the_tree(region: dict[str, Any], tree: list[dict[str, Any]]) -> bool:
+    """Whether words read from the pixels are drawn where the tree already says what is: inside a button or an option
+    it gives, or on words it gives."""
+    return any(_holds(one["within"], region) for one in tree)
+
+
 def _regions(reading: dict[str, Any]) -> list[dict[str, Any]]:
+    tree = _from_the_tree(reading)
     found = []
     for region in reading.get("layout") or []:
         if not isinstance(region, dict):
@@ -64,8 +123,11 @@ def _regions(reading: dict[str, Any]) -> list[dict[str, Any]]:
             one["native_button"] = True
         if isinstance(region.get("within"), (list, tuple)) and len(region["within"]) == 4:
             one["within"] = [float(v) for v in region["within"]]
+        # What the tree gives is what is there; the pixels' reading of the same place is a guess at it.
+        if tree and _said_by_the_tree(one, tree):
+            continue
         found.append(one)
-    return found
+    return [*tree, *found]
 
 
 def _a_box_of_its_own(control: list[dict[str, Any]], controls: list[list[dict[str, Any]]]) -> bool:
@@ -94,7 +156,8 @@ def _drawn_together(one: dict[str, Any], other: dict[str, Any]) -> bool:
 
 
 def _controls(regions: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """Words stacked close in one column, top to bottom, and drawn in one box, as one control."""
+    """Words stacked close in one column, top to bottom, and drawn in one box, as one control. Words the application
+    says belong to one control are that control, and are not joined to any other by where they are drawn."""
     joined = list(range(len(regions)))
 
     def root(i: int) -> int:
@@ -106,6 +169,10 @@ def _controls(regions: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     for i, one in enumerate(regions):
         for j in range(i + 1, len(regions)):
             other = regions[j]
+            if "control" in one or "control" in other:
+                if one.get("control") is not None and one.get("control") == other.get("control"):
+                    joined[root(i)] = root(j)
+                continue
             if (abs(one["x"] - other["x"]) <= SAME_COLUMN and abs(one["y"] - other["y"]) <= SAME_CARD
                     and _drawn_together(one, other)):
                 joined[root(i)] = root(j)
@@ -174,17 +241,29 @@ async def _a_reading(read_screen: Any, target_app: str, *, from_a_window: bool =
         return None
 
 
+#: The time the window's tree is given. It is read while the pixels are, and both are done within one look with what
+#: follows them (the boxes drawn around the words, the buttons under them): half the look for the tree leaves the
+#: other half for those.
+TREE_READ_S = READ_AT_MOST_S / 2
+
+
 async def _its_own_pixels_read(target_app: str) -> dict[str, Any] | None:
     import asyncio
+    from dataclasses import asdict
 
     from core.capabilities import window_server
+    from core.perception.what_a_window_offers import offered_in
     from core.perception.what_the_pixels_show import _the_pixels_of, recognize_text
 
     window = await asyncio.to_thread(window_server.window_of, target_app)
     if window is None:
         return None
+    # What the window's application says it offers, read while its pixels are: each control as the application knows
+    # it, exactly, where the pixels give words to be grouped into controls by where they stand.
+    tree = asyncio.ensure_future(asyncio.to_thread(offered_in, window, within_s=TREE_READ_S))
     picture = await _the_pixels_of(window)
     if picture is None:
+        tree.cancel()
         return None
     pixels = np.asarray(picture)
     words = await asyncio.to_thread(recognize_text, np.ascontiguousarray(pixels[:, :, 2::-1]))
@@ -201,9 +280,13 @@ async def _its_own_pixels_read(target_app: str) -> dict[str, Any] | None:
     # read as part of the card, and the card was no longer weighed as a thing to press. She pressed "Train".
     await asyncio.to_thread(_boxed, pixels, layout)
     await asyncio.to_thread(_name_native_buttons, window, layout)
-    return {
-        "ok": True, "layout": layout, "bounds": list(window.bounds), "window_number": window.number,
-    } if layout else None
+    offered = await tree
+    if not layout:
+        return None
+    reading = {"ok": True, "layout": layout, "bounds": list(window.bounds), "window_number": window.number}
+    if offered:
+        reading["offered"] = [asdict(one) for one in offered]
+    return reading
 
 
 def _boxed(pixels: Any, layout: list[dict[str, Any]]) -> None:
@@ -285,6 +368,66 @@ def _press_native_button(window_number: int, target_app: str, bounds: list[int],
         return False
 
 
+def _press_where_the_tree_has_it(window_number: int, target_app: str, bounds: list[int], region: dict[str, Any]) -> bool:
+    """Press the control the window's tree has where it had it when it was read, where it is still that control: of
+    the same role and called the same."""
+    from core.capabilities import window_server
+    from core.perception.what_a_window_offers import element_at, name_of
+
+    try:
+        from .their_player import _read, press
+
+        window = window_server.window_of(target_app, on_screen_only=True)
+        if window is None or window.number != window_number or tuple(bounds) != window.bounds:
+            return False
+        element = element_at(window, tuple(region["at"]))
+        if element is None:
+            return False
+        role = " ".join(str(_read(element, "AXRole") or "").split())
+        if (region.get("role") and role != region["role"]) or name_of(element, _read) != region.get("name"):
+            return False
+        if window_server.front_owner() != window.owner:
+            return False
+        return _pressed_or_chosen(element, press)
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("the control could not be pressed where the tree has it: %s", type(exc).__name__)
+        return False
+
+
+def brought_into_view(window_number: int, target_app: str, bounds: list[int], at: Any) -> bool:
+    """Ask the application to scroll the control its window's tree has at ``at`` into view, as a person scrolls to a
+    setting further down a form; whether it took the asking."""
+    from core.capabilities import window_server
+    from core.perception.what_a_window_offers import scroll_into_view
+
+    try:
+        window = window_server.window_of(target_app, on_screen_only=True)
+        if window is None or window.number != window_number or tuple(bounds) != window.bounds:
+            return False
+        return scroll_into_view(window, tuple(at))
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("the control could not be brought into view: %s", type(exc).__name__)
+        return False
+
+
+def _pressed_or_chosen(element: Any, press: Any) -> bool:
+    """A control acted on as the application says it is acted on: pressed where it can be pressed (a button, a radio
+    button), and otherwise chosen, where it can be (a row of a list, which is selected and not pressed)."""
+    from ApplicationServices import (
+        AXUIElementCopyActionNames,
+        AXUIElementIsAttributeSettable,
+        AXUIElementSetAttributeValue,
+    )
+
+    error, actions = AXUIElementCopyActionNames(element, None)
+    if not error and "AXPress" in (actions or ()):
+        return bool(press(element))
+    error, settable = AXUIElementIsAttributeSettable(element, "AXSelected", None)
+    if not error and settable:
+        return AXUIElementSetAttributeValue(element, "AXSelected", True) == 0
+    return False
+
+
 async def _touch_control(region: dict[str, Any], reading: dict[str, Any], target_app: str, *, retry: bool) -> bool:
     import asyncio
 
@@ -294,8 +437,14 @@ async def _touch_control(region: dict[str, Any], reading: dict[str, Any], target
 
     bounds = list(reading.get("bounds") or [])
     window = reading.get("window_number")
-    if (retry or region.get("native_button")) and window and not proof_run_active():
-        if await asyncio.to_thread(_press_native_button, window, target_app, bounds, region):
+    # A control the tree gives is pressed through the tree first, and where that press was taken and nothing came of
+    # it, with the pointer the next time, as a person presses it: LIVE 6 December 2026 En Croissant took the press of
+    # its "New Game" tab through the tree and did not change tabs. One read from the pixels is pressed with the pointer
+    # first, and through the tree where that did not land.
+    through_the_tree = (not retry) if region.get("at") else (retry or region.get("native_button"))
+    if through_the_tree and window and not proof_run_active():
+        press = _press_where_the_tree_has_it if region.get("at") else _press_native_button
+        if await asyncio.to_thread(press, window, target_app, bounds, region):
             return True
     return await click_normalized(region["x"], region["y"], expect_app=target_app, bounds=bounds)
 

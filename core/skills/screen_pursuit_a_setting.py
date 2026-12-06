@@ -216,10 +216,45 @@ def _read(reading: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def _numbers_the_tree_gives(reading: dict[str, Any], *, out_of_view: bool = False,
+                            ) -> tuple[dict[str, list[dict[str, Any]]], list[list[float]]]:
+    """Each setting in view that the window's application says holds a number (core/perception/what_a_window_offers.py),
+    by what it is called, with the number it holds (a field, a slider) or the numbers it may be set to (a choice); and
+    where each such control is, so that the pixels' reading of the same place is not read as well. With
+    ``out_of_view``, those the window holds out of view instead: further down a form, scrolled away."""
+    from core.perception.what_a_window_offers import CHOOSE, SLIDE, TYPE
+
+    found: dict[str, list[dict[str, Any]]] = {}
+    boxes: list[list[float]] = []
+    for one in reading.get("offered") or []:
+        if not isinstance(one, dict) or one.get("enabled") is False or (one.get("shown") is False) != out_of_view:
+            continue
+        box = one.get("box")
+        name = " ".join(str(one.get("name") or "").split())
+        if not name or box is None or len(box) != 4:
+            continue
+        at = list(one.get("at") or ())
+        if one.get("kind") in (TYPE, SLIDE) and _a_number(str(one.get("value") or "")):
+            numbers = [{"text": str(one["value"]), "x": (box[0] + box[2]) / 2, "y": (box[1] + box[3]) / 2, "at": at}]
+        elif (one.get("kind") == CHOOSE and one.get("options")
+              and all(_a_number(str(option)) for option in one["options"])):
+            numbers = [{"text": str(option), "x": (where[0] + where[2]) / 2, "y": (where[1] + where[3]) / 2, "at": at}
+                       for option, where in zip(one["options"], one.get("option_boxes") or (), strict=False)]
+        else:
+            continue
+        found.setdefault(name, numbers)
+        boxes.append([float(v) for v in box])
+    return found, boxes
+
+
 def numbers_beside_labels(reading: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     """Each label with the numbers shown beside it: on its row to its right, or under it where nothing on the number's
-    row is a label."""
-    regions = _read(reading)
+    row is a label. Where the window's application says what a control holding a number is called and what it holds,
+    that is what is read there: LIVE 27 November 2026 a row cut in half by the top of a form read "Depul" "44" for
+    "Depth" "24" from the pixels, where the application names the field and the number it holds."""
+    exact, given = _numbers_the_tree_gives(reading)
+    regions = [r for r in _read(reading)
+               if not any(box[0] <= r["x"] <= box[2] and box[1] <= r["y"] <= box[3] for box in given)]
     labels = [r for r in regions if any(ch.isalpha() for ch in r["text"])]
     found: dict[str, list[dict[str, Any]]] = {}
     for number in (r for r in regions if _a_number(r["text"])):
@@ -233,6 +268,7 @@ def numbers_beside_labels(reading: dict[str, Any]) -> dict[str, list[dict[str, A
                 continue
             label = max(above, key=lambda lab: lab["y"])
         found.setdefault(label["text"], []).append(number)
+    found.update(exact)
     return found
 
 
@@ -320,8 +356,26 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     heard_token = _HEARD.set(None)
     for scrolled in range(SCROLLS_AT_MOST + 1):
         beside = numbers_beside_labels(reading)
-        labels = [label for label in beside if label not in not_fields]
+        # What the window holds further down is read with what it shows, where its application says it: a person
+        # scrolls a form to look for a setting, and the tree has the whole form.
+        further, _given = _numbers_the_tree_gives(reading, out_of_view=True)
+        labels = [label for label in [*beside, *(one for one in further if one not in beside)] if label not in not_fields]
         chosen = await _the_label_for(window_app, name, labels) if labels else None
+        if chosen is not None and labels[chosen] not in beside:
+            # Out of view: brought into view by its application, and read again where it now is.
+            from .screen_pursuit_a_way_on import brought_into_view
+
+            label = labels[chosen]
+            window_number = reading.get("window_number")
+            if window_number and await asyncio.to_thread(brought_into_view, window_number, window_app, bounds,
+                                                         further[label][0]["at"]):
+                await asyncio.sleep(SHOWS_IN_S)
+                reading = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
+                beside = numbers_beside_labels(reading)
+            if label not in beside:
+                logger.info("the setting %r is held out of view in %r, and was not brought into view", label,
+                            target_app)
+                return False
         if chosen is not None:
             label = labels[chosen]
             numbers = beside[label]

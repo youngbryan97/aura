@@ -2753,10 +2753,7 @@ end tell
                 click_y = int(params.y)
                 target_reference = str(params.target or "").strip()
                 if target_reference:
-                    from core.perception.element_inventory import (
-                        build_inventory,
-                        resolve_action_target,
-                    )
+                    from core.perception.element_inventory import resolved_in_view
 
                     anchor_app = await asyncio.to_thread(self._frontmost_app_name)
                     if not anchor_app:
@@ -2766,8 +2763,7 @@ end tell
                             "error": "Cannot identify the frontmost app before resolving the click target.",
                             "effect_verified": False,
                         }
-                    anchor_inventory = await asyncio.to_thread(build_inventory, anchor_app)
-                    resolution = resolve_action_target(anchor_inventory, target_reference)
+                    anchor_inventory, resolution = await asyncio.to_thread(resolved_in_view, anchor_app, target_reference)
                     if not resolution.resolved or resolution.element is None:
                         return {
                             "ok": False,

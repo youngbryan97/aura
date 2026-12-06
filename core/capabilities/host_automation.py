@@ -1489,10 +1489,7 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         """
         start = time.time()
         try:
-            from core.perception.element_inventory import (
-                build_inventory,
-                resolve_action_target,
-            )
+            from core.perception.element_inventory import resolved_in_view
         except ImportError as exc:
             return AutomationReceipt(
                 action="click_element", target=str(reference), adapter="element_inventory",
@@ -1516,8 +1513,9 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
                 duration_ms=(time.time() - start) * 1000,
             )
 
-        inventory = build_inventory(target_app)
-        resolution = resolve_action_target(inventory, reference)
+        # Read off the event loop, and brought into view first where the window holds it out of view: a press aimed at
+        # where a control scrolled out of its panel is drawn lands on whatever is drawn there instead.
+        _inventory, resolution = await asyncio.to_thread(resolved_in_view, target_app, reference)
         if not resolution.resolved or resolution.element is None:
             return AutomationReceipt(
                 action="click_element", target=str(reference), adapter="element_inventory",

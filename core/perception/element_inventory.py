@@ -7,8 +7,12 @@ stable id, a box, where the knowledge came from, and what the thing does. The
 model then says "press e7", not "click at (812, 344)", and the id either exists
 in the current parse or the action does not happen.
 
-None of their code was read; this is built on Aura's own accessibility read
-(``screen_blueprint.read_window_elements``) in her own idiom.
+None of their code was read; this is built on Aura's own accessibility read in her own idiom: the window's whole tree
+as its application gives it (core/perception/what_a_window_offers.py), and where that cannot be had, the System Events
+read of the controls directly in the window (``screen_blueprint.read_window_elements``). The second sees only what
+sits directly in the window: in an application drawn as a web page (En Croissant) every control is inside a group and
+it saw none. The first gives each control with what it holds, what it could be set to, the words read before it, and
+whether it is in view.
 
 WHY THIS PARTICULAR SHAPE MATTERS HERE. Measured live on 2026-08-04: asked to
 quote the text visible in two windows, she produced two plausible strings while
@@ -36,8 +40,9 @@ import hashlib
 import logging
 import re
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 from core.runtime.errors import record_degradation
 
@@ -46,6 +51,12 @@ logger = logging.getLogger("Aura.ElementInventory")
 #: How long a parse describes the screen. Screens change; an inventory older
 #: than this is a memory of a screen, not a reading of one.
 INVENTORY_FRESHNESS_S = 8.0
+#: The time a reading of the window's tree is given: a quarter of the time it stays true, so that most of that time is
+#: left for acting on it.
+TREE_READ_S = INVENTORY_FRESHNESS_S / 4
+#: The runs of words read before a control that are kept with it, nearest first: a card's heading and its line, over
+#: its button. Further back is the page, not the control.
+SAID_BEFORE_AT_MOST = 2
 
 #: Two boxes overlapping by more than this are the same thing seen twice — the
 #: accessibility tree and an OCR pass both find a button and report it once
@@ -72,6 +83,10 @@ INTERACTABLE_ROLES = frozenset(
     }
 )
 
+#: What acting on a control of each kind does, for controls whose kind the window's tree gives
+#: (core/perception/what_a_window_offers.py).
+_DOES = {"press": "press", "type": "type into", "choose": "choose", "toggle": "toggle", "slide": "adjust"}
+
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -91,9 +106,19 @@ class ScreenElement:
     source: str
     app: str = ""
     window: str = ""
+    #: Where the window's tree gives the control: the act it takes (press, type, choose, toggle, slide), what it
+    #: holds, the words read before it, whether it is in view and enabled, and where it is in the tree.
+    kind: str = ""
+    value: str = ""
+    before: tuple[str, ...] = ()
+    in_view: bool | None = None
+    enabled: bool = True
+    at: tuple[int, ...] = ()
 
     @property
     def interactable(self) -> bool:
+        if self.kind:
+            return self.enabled
         return self.role.strip().lower() in INTERACTABLE_ROLES
 
     @property
@@ -113,6 +138,8 @@ class ScreenElement:
         """
         role = self.role.strip().lower()
         label = self.name.strip() or "an unlabelled control"
+        if self.kind in _DOES:
+            return f"{_DOES[self.kind]} {label}"
         if role in {"text field", "text area", "combo box"}:
             return f"type into {label}"
         if role in {"button", "menu button", "pop up button"}:
@@ -126,11 +153,16 @@ class ScreenElement:
         return f"read {label}"
 
     def as_line(self) -> str:
-        """One line for a model to read and refer back to."""
+        """One line for a model to read and refer back to: what acting on it does, the words over it, what it holds,
+        and whether it can be seen."""
+        said = f" under {' / '.join(repr(words) for words in self.before)}" if self.before else ""
+        holds = f", holding {self.value!r}" if self.value else ""
+        seen = ", out of view" if self.in_view is False else ""
+        able = ", not enabled" if not self.enabled else ""
         return (
-            f"[{self.element_id}] {self.function()} "
+            f"[{self.element_id}] {self.function()}{said} "
             f"({self.role} at {int(self.x)},{int(self.y)} "
-            f"{int(self.width)}x{int(self.height)}, via {self.source})"
+            f"{int(self.width)}x{int(self.height)}{holds}{seen}{able}, via {self.source})"
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -144,6 +176,12 @@ class ScreenElement:
             "window": self.window,
             "interactable": self.interactable,
             "function": self.function(),
+            "kind": self.kind,
+            "value": self.value,
+            "before": list(self.before),
+            "in_view": self.in_view,
+            "enabled": self.enabled,
+            "at": list(self.at),
         }
 
 
@@ -288,10 +326,74 @@ def elements_from_accessibility(payload: dict[str, Any]) -> list[ScreenElement]:
     return out
 
 
+def elements_from_offered(offered: Iterable[Any], window: tuple[float, float, float, float], *, app: str = "",
+                          title: str = "") -> list[ScreenElement]:
+    """Each control a window's tree gives (core/perception/what_a_window_offers.py) as an element in screen points;
+    each option of a choice (a radio button, a row of a list) as one of its own, said under the choice's label."""
+    left, top, width, height = window
+
+    def element(role: str, name: str, box: Any, **given: Any) -> ScreenElement | None:
+        if box is None or len(box) != 4 or box == (0.0, 0.0, 0.0, 0.0):
+            return None
+        x, y = left + float(box[0]) * width, top + float(box[1]) * height
+        w, h = (float(box[2]) - float(box[0])) * width, (float(box[3]) - float(box[1])) * height
+        return ScreenElement(element_id=_element_id(role, name, x, y), role=role, name=name, x=x, y=y, width=w,
+                             height=h, source="accessibility", app=app, window=title, **given)
+
+    out: list[ScreenElement] = []
+    for one in offered:
+        before = tuple(one.before[-SAID_BEFORE_AT_MOST:])
+        if one.kind == "choose" and one.options:
+            label = tuple(dict.fromkeys(words for words in (*before, one.name) if words))[-SAID_BEFORE_AT_MOST:]
+            for index, option in enumerate(one.options):
+                under = one.option_before[index] if index < len(one.option_before) else ()
+                kind = one.option_described[index] if index < len(one.option_described) else ""
+                made = element(kind or one.described or "option", option,
+                               one.option_boxes[index] if index < len(one.option_boxes) else None,
+                               kind="choose", value="chosen" if option == one.value else "",
+                               before=tuple(dict.fromkeys((*label, *under))), in_view=one.shown,
+                               enabled=one.enabled, at=one.option_at[index] if index < len(one.option_at) else ())
+                if made is not None:
+                    out.append(made)
+            continue
+        made = element(one.described or one.role.removeprefix("AX").lower(), one.name, one.box, kind=one.kind,
+                       value=one.value, before=before, in_view=one.shown, enabled=one.enabled, at=one.at)
+        if made is not None:
+            out.append(made)
+    return out
+
+
+def _from_the_tree(app: str) -> ElementInventory | None:
+    """The inventory of ``app``'s main window from its whole tree; None where the tree cannot be read."""
+    from core.capabilities import window_server
+    from core.perception.what_a_window_offers import offered_in
+
+    window = window_server.window_of(app)
+    if window is None:
+        return None
+    offered = offered_in(window, within_s=TREE_READ_S)
+    if offered is None:
+        return None
+    bounds = (float(window.left), float(window.top), float(window.width), float(window.height))
+    title = str(getattr(window, "title", "") or "")
+    return ElementInventory(elements=tuple(elements_from_offered(offered, bounds, app=window.owner, title=title)),
+                            app=str(window.owner or app), window=title)
+
+
 def build_inventory(app: str, *, reader: Any = None) -> ElementInventory:
-    """Read the frontmost window's controls into a citable inventory."""
+    """Read an application's main window's controls into a citable inventory: from the window's whole tree, and
+    where that cannot be read, from the controls directly in the window."""
     if not str(app or "").strip():
         return ElementInventory(unavailable_reason="no app named")
+    if reader is None:
+        try:
+            whole = _from_the_tree(app)
+        # not a failure: the controls directly in the window are read instead, below
+        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("the window's tree could not be read for %s: %s", app, type(exc).__name__)
+            whole = None
+        if whole is not None:
+            return whole
     try:
         if reader is None:
             from core.perception.screen_blueprint import read_window_elements as reader
@@ -392,6 +494,37 @@ def resolve_action_target(
     )
 
 
+#: How long a window is given to finish scrolling a control into view before it is read again.
+SCROLLED_IN_S = 0.5
+
+
+def resolved_in_view(app: str, reference: str, *, inventory: ElementInventory | None = None) -> tuple[
+        ElementInventory, TargetResolution]:
+    """The element ``reference`` names in ``app``'s window, brought into view where the window holds it out of view:
+    its application is asked to scroll to it, and the window read again, so that a press aimed at it lands on it and
+    not on what is drawn where it was. Refused where it does not come into view. Not on the event loop."""
+    inventory = inventory if inventory is not None else build_inventory(app)
+    resolution = resolve_action_target(inventory, reference)
+    element = resolution.element
+    if not resolution.resolved or element is None or element.in_view is not False:
+        return inventory, resolution
+    from core.capabilities import window_server
+    from core.perception.what_a_window_offers import scroll_into_view
+
+    window = window_server.window_of(app)
+    if not element.at or window is None or not scroll_into_view(window, element.at):
+        return inventory, TargetResolution(False, reason=f"{element.name or element.element_id} is out of view, and "
+                                                         "its window did not scroll to it")
+    for _look in range(2):
+        time.sleep(SCROLLED_IN_S)
+        inventory = build_inventory(app)
+        resolution = resolve_action_target(inventory, reference)
+        if resolution.element is not None and resolution.element.in_view is not False:
+            return inventory, resolution
+    return inventory, TargetResolution(False, reason=f"{element.name or element.element_id} is still out of view "
+                                                     "after its window scrolled to it")
+
+
 def inventory_from_elements(
     elements: Iterable[ScreenElement], *, app: str = "", window: str = ""
 ) -> ElementInventory:
@@ -410,7 +543,9 @@ __all__ = [
     "TargetResolution",
     "build_inventory",
     "elements_from_accessibility",
+    "elements_from_offered",
     "inventory_from_elements",
     "merge_overlapping",
     "resolve_action_target",
+    "resolved_in_view",
 ]

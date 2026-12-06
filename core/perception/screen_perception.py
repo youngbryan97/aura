@@ -37,7 +37,9 @@ class ScreenSnapshot:
     focused_name: str = ""
     focused_description: str = ""
     focused_value: str = ""
-    accessibility_text: str = ""    # frontmost app accessibility tree text
+    #: The front window's controls as its application's tree gives them, one line each: what acting on it does, the
+    #: words over it, what it holds, whether it is in view (core/perception/element_inventory.py).
+    accessibility_text: str = ""
     screen_text: str = ""           # OCR text
     #: Why screen_text is what it is. An empty screen_text meant two entirely
     #: different things and said neither: "there are no words on this screen"
@@ -321,6 +323,18 @@ class ScreenPerception:
         snap.focused_description = summary.get("focused_description", "")
         snap.focused_value = summary.get("focused_value", "")
         snap.accessibility_text = self._bounded_text(summary.get("accessibility_text", ""))
+        # The front window's controls, from its application's whole tree. This was "entire contents of frontApp as
+        # string" asked of System Events, which cannot make a list of elements into a string, failed every time, and
+        # left this empty on every snapshot after walking the whole tree to fail.
+        if snap.active_app:
+            try:
+                from core.perception.element_inventory import build_inventory
+
+                inventory = await asyncio.to_thread(build_inventory, snap.active_app)
+                if inventory.available and inventory.elements:
+                    snap.accessibility_text = self._bounded_text(inventory.render())
+            except Exception as exc:  # noqa: BLE001 - a snapshot may never fail on extras
+                logger.debug("The front window's controls were not read for the snapshot: %s", exc)
 
         # The whole desk, not just the window on top of it. Cheap enough
         # (in-process, cached for a moment) to belong on every snapshot, and
@@ -415,9 +429,6 @@ class ScreenPerception:
         try
             set focusValue to value of focusedElement as string
         end try
-    end try
-    try
-        set contentsText to entire contents of frontApp as string
     end try
     return appName & linefeed & winTitle & linefeed & boundsText & linefeed & focusRole & linefeed & focusName & linefeed & focusDescription & linefeed & focusValue & linefeed & contentsText
 end tell''',
