@@ -130,6 +130,8 @@ def execute_valued_procedure_plan(
     situation: Mapping[str, Any] | str | None = None,
     context: Mapping[str, Any] | None = None,
     closed_types: bool = False,
+    state_sources: Mapping[str, frozenset[str]] | None = None,
+    context_sources: Mapping[str, frozenset[str]] | None = None,
 ) -> PendingProcedureOutcome:
     """Open one task receipt at actual execution, not during plan search."""
     if type(closed_types) is not bool:
@@ -148,7 +150,7 @@ def execute_valued_procedure_plan(
     try:
         result = execute_procedure_plan(
             registry, selected.plan, state, backends=backends, context=context,
-            closed_types=closed_types,
+            closed_types=closed_types, state_sources=state_sources, context_sources=context_sources,
         )
     except Exception as exc:
         raise ProcedureOutcomeExecutionError(receipt_id) from exc

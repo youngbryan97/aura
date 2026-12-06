@@ -202,3 +202,60 @@ def test_feedback_rejects_invalid_type_mode_before_opening_receipt(tmp_path, mod
         execute_valued_procedure_plan(registry, selected, {"raw": [2, 3]},
             backends=BACKENDS, ledger=ledger, closed_types=mode)
     assert not ledger.pending()
+
+
+@pytest.mark.parametrize("payoff,expected_status", [
+    ("x*(x-4)", "proved"),
+    ("(1//0)**0", "unresolved"),
+])
+def test_ranked_floor_proof_carries_its_sources_and_gates_dependent_work(tmp_path, payoff, expected_status):
+    from core.cognition.floor_procedure import (
+        FLOOR_REQUEST, FLOOR_RESULT, FLOOR_STATUS, floor_analysis_backend, register_floor_analysis,
+    )
+    from core.cognition.procedure_planning import plan_procedure
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+
+    registry = ProcedureRegistry()
+    floor = register_floor_analysis(registry)
+    consumer = registry.intern(
+        "sandbox:publish_checked_value", "d" * 64, "Observe a checked value in the sandbox", Backend.TOOL,
+        Signature(
+            preconditions=(Precondition(FLOOR_RESULT, "mapping"),),
+            effects=(Effect("sandbox:recorded", "boolean", True),),
+        ),
+    )
+    source_roots = frozenset({"fixture:observed-integer-problem"})
+    context_roots = frozenset({"fixture:authorized-sandbox"})
+    initial = {FLOOR_REQUEST: read_quantified_integer_problem(f"min x in [0, 10^20]: {payoff}")}
+    plan = plan_procedure(
+        registry, initial,
+        (Precondition(FLOOR_STATUS, "string", "proved"), Precondition("sandbox:recorded", "boolean", True)),
+        max_steps=2, max_expansions=10,
+    )
+    assert plan.procedure_ids == (floor.procedure_id, consumer.procedure_id)
+    assert plan.value_obligations == ((floor.procedure_id, plan.requirements[0]),)
+    selected = rank_procedure_plans(registry, (plan,), ActionValueModel(stats={}))[0]
+    ledger = OutcomeLedger(db_path=str(tmp_path / "outcomes.db"))
+    observed = []
+
+    def read_checked_value(procedure, state, context):
+        observed.append((state[FLOOR_RESULT]["value"], context["channel"]))
+        return BackendResult({"sandbox:recorded": True})
+
+    pending = execute_valued_procedure_plan(
+        registry, selected, initial, backends={Backend.FLOOR: floor_analysis_backend, Backend.TOOL: read_checked_value},
+        ledger=ledger, closed_types=True, context={"channel": "local test"},
+        state_sources={FLOOR_REQUEST: source_roots}, context_sources={"channel": context_roots},
+    )
+    execution = pending.result.execution
+    assert execution is not None
+    assert execution.resulting_state[FLOOR_STATUS] == expected_status
+    assert execution.steps[0].evidence_roots == source_roots
+    assert len(ledger.pending()) == 1 and ledger.measured_action_stats() == {}
+    if expected_status == "proved":
+        assert pending.result.completed and observed == [(-4, "local test")]
+        assert execution.steps[1].evidence_roots == source_roots | context_roots
+    else:
+        assert not pending.result.completed and not observed
+        assert execution.execution.tool_calls == 1
+        assert "conflicts with the plan" in execution.execution.failed
