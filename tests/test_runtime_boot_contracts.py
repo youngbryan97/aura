@@ -139,7 +139,11 @@ def test_memory_provider_registers_usable_knowledge_graph_and_dreamer(tmp_path, 
 
         assert kg.db_path.endswith("knowledge_graph/knowledge.db")
         assert dreamer.kg is kg
-        assert callable(ledger.get_ledger)
+        assert ledger._get_kg() is kg
+        from core.senses.screen_observer import ScreenObserver
+
+        assert ScreenObserver.__new__(ScreenObserver)._get_kg() is kg
+        assert not (kg_dir := Path(kg.db_path).parent.parent / "knowledge.db").exists(), kg_dir
         assert vault is ServiceContainer.require("memory_vector")
         assert cold.is_ready() is True
         assert cold.db_path.name == "cold_store.db"

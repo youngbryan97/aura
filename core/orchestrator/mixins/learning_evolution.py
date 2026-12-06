@@ -90,20 +90,13 @@ class LearningEvolutionMixin:
 
             kg = getattr(self, "knowledge_graph", None)
             if not kg:
-                # Try to get/create knowledge graph
-                try:
-                    from core.config import config
-                    from core.memory.knowledge_graph import PersistentKnowledgeGraph
+                from core.container import ServiceContainer
 
-                    db_path = str(getattr(config.paths, "data_dir", "data") / "knowledge.db")
-                    self.knowledge_graph = PersistentKnowledgeGraph(db_path)
-                    kg = self.knowledge_graph
-                except (ImportError, AttributeError, RuntimeError) as e:
-                    _record_learning_degradation(
-                        e,
-                        action="skipped exchange learning because knowledge graph could not be created",
-                    )
-                    logger.debug("Knowledge graph unavailable: %s", e)
+                kg = ServiceContainer.get("knowledge_graph", default=None)
+                if kg is not None:
+                    self.knowledge_graph = kg
+                else:
+                    logger.debug("Knowledge graph unavailable for exchange learning")
                     return
 
             # 1. Store the exchange itself as an observation

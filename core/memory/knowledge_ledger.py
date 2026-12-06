@@ -57,7 +57,6 @@ class KnowledgeLedger:
     """
     
     def __init__(self):
-        self._kg = None
         self._reflector = None
         self._curiosity = None
 
@@ -81,28 +80,11 @@ class KnowledgeLedger:
             logger.debug("log_interaction failed: %s", e)
     
     def _get_kg(self):
-        """Lazy-load knowledge graph."""
-        if self._kg is None:
-            try:
-                from core.config import config
-                from core.memory.knowledge_graph import PersistentKnowledgeGraph
-                db_path = str(getattr(config.paths, 'data_dir', 'data') / 'knowledge.db')
-                self._kg = PersistentKnowledgeGraph(db_path)
-            except (ImportError, AttributeError, RuntimeError) as e:
-                record_degradation('knowledge_ledger', e)
-                logger.warning("Knowledge graph not available: %s", e)
-                # Try default path
-                try:
-                    from core.config import config as _cfg
-                    from core.memory.knowledge_graph import PersistentKnowledgeGraph
-                    _fallback = str(getattr(_cfg.paths, "data_dir", str(config.paths.home_dir / "data")) / "knowledge.db") if hasattr(getattr(_cfg.paths, "data_dir", None), "__truediv__") else str(config.paths.home_dir / "data/knowledge.db")
-                    self._kg = PersistentKnowledgeGraph(_fallback)
-                except (ImportError, AttributeError, RuntimeError) as exc:
-                    record_degradation('knowledge_ledger', exc)
-                    logger.debug("Suppressed: %s", exc)
+        """Use the graph owned by the runtime memory provider."""
+        from core.container import ServiceContainer
 
-        return self._kg
-    
+        return ServiceContainer.get("knowledge_graph", default=None)
+
     def get_ledger(self, limit: int = 60) -> Dict[str, Any]:
         """Produce the full knowledge ledger.
         

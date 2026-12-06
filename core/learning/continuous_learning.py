@@ -146,8 +146,7 @@ class ContinuousLearningEngine(AuraBaseModule):
         else:
             self.base_dir = Path(base_dir)
         self.store = ExperienceStore(db_path=self.base_dir / "experiences.db")
-        self.knowledge: Any = None
-        self._load_knowledge()
+        self._knowledge: Any = None
         
         # Scheduling
         self.last_research = 0.0
@@ -157,13 +156,15 @@ class ContinuousLearningEngine(AuraBaseModule):
         
         self.logger.info("✓ Continuous Learning Engine Online")
 
-    def _load_knowledge(self) -> None:
-        """Connects to the Persistent Knowledge Graph if available."""
-        try:
-            from core.memory.knowledge_graph import PersistentKnowledgeGraph
-            self.knowledge = PersistentKnowledgeGraph()
-        except ImportError:
-            self.logger.debug("Knowledge Graph not available.")
+    @property
+    def knowledge(self) -> Any:
+        from core.container import ServiceContainer
+
+        return self._knowledge if self._knowledge is not None else ServiceContainer.get("knowledge_graph", default=None)
+
+    @knowledge.setter
+    def knowledge(self, graph: Any) -> None:
+        self._knowledge = graph
 
     async def record_interaction(self, user_input: str = None, aura_response: str = None, 
                                  user_name: Optional[str] = None,

@@ -52,7 +52,6 @@ class ScreenObserver:
         self._last_audio_check = 0
         self._last_transcript = ""
         self._observation_count = 0
-        self._kg = None  # Lazy-loaded knowledge graph
     
     async def vision_active(self) -> bool:
         """Check if vision service is alive (Async)."""
@@ -245,7 +244,7 @@ class ScreenObserver:
             try:
                 kg.add_knowledge(
                     content=obs["content"],
-                    knowledge_type=obs.get("type", "observation"),
+                    type=obs.get("type", "observation"),
                     source=obs.get("source", "senses"),
                     confidence=obs.get("confidence", 0.5),
                 )
@@ -254,17 +253,11 @@ class ScreenObserver:
                 logger.debug("Failed to store observation: %s", e)
     
     def _get_kg(self):
-        """Lazy-load knowledge graph."""
-        if self._kg is None:
-            try:
-                from core.memory.knowledge_graph import PersistentKnowledgeGraph
-                self._kg = PersistentKnowledgeGraph(str(_BASE / "data" / "knowledge.db"))
-            except (ImportError, AttributeError, RuntimeError) as exc:
-                record_degradation('screen_observer', exc)
-                logger.debug("Suppressed: %s", exc)
+        """Use the graph owned by the runtime memory provider."""
+        from core.container import ServiceContainer
 
-                return self._kg
-    
+        return ServiceContainer.get("knowledge_graph", default=None)
+
     async def get_status(self) -> dict[str, Any]:
         """Get full status of all sensory systems.
 

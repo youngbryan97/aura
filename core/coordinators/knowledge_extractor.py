@@ -115,12 +115,12 @@ class KnowledgeExtractor:
         if kg:
             return kg
         try:
-            from core.config import config
-            from core.memory.knowledge_graph import PersistentKnowledgeGraph
+            from core.container import ServiceContainer
 
-            db_path = str(getattr(config.paths, "data_dir", "data") / "knowledge.db")
-            self.orch.knowledge_graph = PersistentKnowledgeGraph(db_path)
-            return self.orch.knowledge_graph
+            kg = ServiceContainer.get("knowledge_graph", default=None)
+            if kg is not None:
+                self.orch.knowledge_graph = kg
+            return kg
         except (ImportError, AttributeError, RuntimeError) as e:
             record_degradation('knowledge_extractor', e)
             logger.debug("Knowledge graph unavailable: %s", e)
