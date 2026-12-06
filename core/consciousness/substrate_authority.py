@@ -261,8 +261,8 @@ class SubstrateAuthority:
         # ── Collect substrate state ──────────────────────────────────
         field_coherence = self._get_field_coherence()
         somatic_approach, somatic_confidence, body_budget = self._get_somatic_state(content, source, priority)
-        chem_state, chem_constraints = self._get_neurochemical_constraints(category)
-        self._say_a_chemical_state_turning(chem_state, chem_constraints)
+        chem_state, chem_channel, chem_constraints = self._get_neurochemical_constraints(category)
+        self._say_a_chemical_state_turning(chem_state, chem_channel, chem_constraints)
         user_facing_request = self._is_user_facing_source(source)
 
         constraints: list[str] = list(chem_constraints)
@@ -421,10 +421,10 @@ class SubstrateAuthority:
             logger.debug("Somatic state read failed: %s", exc)
             return 0.0, 0.0, True
 
-    def _get_neurochemical_constraints(self, category: ActionCategory) -> tuple[str, list[str]]:
-        """Returns (crisis_state, constraint_list)."""
+    def _get_neurochemical_constraints(self, category: ActionCategory) -> tuple[str, str | None, list[str]]:
+        """Read the crisis category, channel and observed level."""
         if self._neurochemical_ref is None:
-            return "normal", []
+            return "normal", None, []
 
         try:
             chems = self._neurochemical_ref.chemicals
@@ -436,21 +436,21 @@ class SubstrateAuthority:
             constraints = []
 
             if cortisol > self.thresholds.cortisol_crisis:
-                return "cortisol_crisis", [f"cortisol={cortisol:.3f}"]
+                return "cortisol_crisis", "cortisol", [f"cortisol={cortisol:.3f}"]
             if gaba < self.thresholds.gaba_collapse:
-                return "gaba_collapse", [f"gaba={gaba:.3f}"]
+                return "gaba_collapse", "gaba", [f"gaba={gaba:.3f}"]
             if dopamine < self.thresholds.dopamine_crash:
-                return "dopamine_crash", [f"dopamine={dopamine:.3f}"]
+                return "dopamine_crash", "dopamine", [f"dopamine={dopamine:.3f}"]
             if ne > self.thresholds.norepinephrine_overload:
-                return "norepinephrine_overload", [f"norepinephrine={ne:.3f}"]
+                return "norepinephrine_overload", "norepinephrine", [f"norepinephrine={ne:.3f}"]
 
-            return "normal", constraints
+            return "normal", None, constraints
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("substrate_authority", exc)
             logger.debug("Neurochemical constraint read failed: %s", exc)
-            return "normal", []
+            return "normal", None, []
 
-    def _say_a_chemical_state_turning(self, chem_state: str, constraints: list[str]) -> None:
+    def _say_a_chemical_state_turning(self, chem_state: str, channel: str | None, constraints: list[str]) -> None:
         """Say when a neurochemical crisis begins, with her levels and what moved them, and when it ends.
 
         Her cortisol was in neither the state log nor the health route, so on day run 4 two crises could be dated only
@@ -469,16 +469,16 @@ class SubstrateAuthority:
         try:
             from .neurochemical_system import what_moved_it
 
-            events = what_moved_it(self._neurochemical_ref)
+            events = what_moved_it(self._neurochemical_ref, channel) if channel is not None else {}
             moved = ", ".join(
-                f"{event} {count}x ({total:.2f})"
-                for event, (count, total) in sorted(events.items(), key=lambda kv: -kv[1][1])
+                f"{event} {count}x ({total:+.2f})"
+                for event, (count, total) in sorted(events.items(), key=lambda kv: -abs(kv[1][1]))
             )
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("substrate_authority", exc, action="said a crisis without the events that moved it")
         logger.warning(
-            "SubstrateAuthority: neurochemical %s began (%s); events still moving her cortisol: %s.",
-            chem_state, "; ".join(constraints) or "no reading", moved or "none recorded",
+            "SubstrateAuthority: neurochemical %s began (%s); recent measured changes to %s when applied: %s.",
+            chem_state, "; ".join(constraints) or "no reading", channel, moved or "none recorded",
         )
 
     # ── Neurochemical feedback ───────────────────────────────────────
@@ -492,9 +492,9 @@ class SubstrateAuthority:
             if decision == AuthorizationDecision.BLOCK:
                 self._neurochemical_ref.on_frustration(0.15)
             elif decision == AuthorizationDecision.ALLOW:
-                self._neurochemical_ref.chemicals["dopamine"].surge(0.03)
+                self._neurochemical_ref.apply_chemical_event("authorized_action", ("dopamine", 0.03))
             elif decision == AuthorizationDecision.CONSTRAIN:
-                self._neurochemical_ref.chemicals["norepinephrine"].surge(0.05)
+                self._neurochemical_ref.apply_chemical_event("authorized_action", ("norepinephrine", 0.05))
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("substrate_authority", exc)
             logger.debug("Neurochemical feedback failed: %s", exc)

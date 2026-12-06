@@ -13,9 +13,12 @@ class _AnswersOutcomes:
     def on_reward(self, magnitude: float=0.3) -> None:
         """Reward received — dopamine + endorphin surge."""
         magnitude = self._event_amount(magnitude, event="reward", default=0.3)
-        self.chemicals["dopamine"].surge(magnitude * 0.6)
-        self.chemicals["endorphin"].surge(magnitude * 0.3)
-        self.chemicals["serotonin"].surge(magnitude * 0.1)
+        self.apply_chemical_event(
+            "reward",
+            ("dopamine", magnitude * 0.6),
+            ("endorphin", magnitude * 0.3),
+            ("serotonin", magnitude * 0.1),
+        )
 
     def on_disappointment(self, magnitude: float=0.3) -> None:
         """Worse than she expected: a dopamine dip, the reward error's other sign.
@@ -29,14 +32,20 @@ class _AnswersOutcomes:
         (Bayer and Glimcher 2005). Fed by core/affect/what_it_was_worth.py.
         """
         magnitude = self._event_amount(magnitude, event="disappointment", default=0.3)
-        self.chemicals["dopamine"].deplete(min(0.08, magnitude * 0.6))
+        self.apply_chemical_event(
+            "disappointment",
+            ("dopamine", -(min(0.08, magnitude * 0.6))),
+        )
 
     def on_prediction_error(self, error: float) -> None:
         """Prediction was wrong — norepinephrine + dopamine (learning signal)."""
         error = self._event_amount(error, event="prediction_error", default=0.0)
-        self.chemicals["norepinephrine"].surge(error * 0.4)
-        self.chemicals["dopamine"].surge(error * 0.3)
-        self.chemicals["acetylcholine"].surge(error * 0.2)
+        self.apply_chemical_event(
+            "prediction_error",
+            ("norepinephrine", error * 0.4),
+            ("dopamine", error * 0.3),
+            ("acetylcholine", error * 0.2),
+        )
 
     def on_success(self) -> None:
         """Task completed successfully -- also relieves boredom."""
@@ -45,9 +54,12 @@ class _AnswersOutcomes:
             logger,
         )
 
-        self.chemicals["dopamine"].surge(0.3)
-        self.chemicals["serotonin"].surge(0.15)
-        self.chemicals["endorphin"].surge(0.1)
+        self.apply_chemical_event(
+            "success",
+            ("dopamine", 0.3),
+            ("serotonin", 0.15),
+            ("endorphin", 0.1),
+        )
         # Success relieves boredom
         try:
             from core.container import ServiceContainer
@@ -65,9 +77,12 @@ class _AnswersOutcomes:
     def on_frustration(self, amount: float=0.3) -> None:
         """Frustration event."""
         amount = self._event_amount(amount, event="frustration", default=0.3)
-        self.chemicals["cortisol"].surge(amount * 0.4)
-        self.chemicals["norepinephrine"].surge(amount * 0.3)
-        self.chemicals["serotonin"].deplete(amount * 0.2)
+        self.apply_chemical_event(
+            "frustration",
+            ("cortisol", amount * 0.4),
+            ("norepinephrine", amount * 0.3),
+            ("serotonin", -(amount * 0.2)),
+        )
 
     def learn_mood_from_outcome(self, observed_mood: dict[str, float]) -> dict[str, float]:
         """Feed an outcome-based mood signal back to the adaptive layer.

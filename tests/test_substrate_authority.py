@@ -66,6 +66,10 @@ class NeurochemicalProbe:
             "norepinephrine": ChemicalTrace(ne),
         }
 
+    def apply_chemical_event(self, _event, *doses):
+        for channel, amount in doses:
+            self.chemicals[channel].surge(amount)
+
     def on_frustration(self, amount):
         self.last_frustration = amount
 

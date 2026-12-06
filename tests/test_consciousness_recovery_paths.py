@@ -1518,7 +1518,7 @@ def test_substrate_authority_reader_and_audit_failures_are_visible(monkeypatch):
 
     assert authority._get_field_coherence() == 0.5
     assert authority._get_somatic_state("content", "source", 0.5) == (0.0, 0.0, True)
-    assert authority._get_neurochemical_constraints(ActionCategory.RESPONSE) == ("normal", [])
+    assert authority._get_neurochemical_constraints(ActionCategory.RESPONSE) == ("normal", None, [])
     authority._neurochemical_feedback(AuthorizationDecision.BLOCK, ActionCategory.RESPONSE)
 
     import core.consciousness.authority_audit as authority_audit

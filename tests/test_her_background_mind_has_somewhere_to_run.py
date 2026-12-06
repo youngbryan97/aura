@@ -103,10 +103,13 @@ class _Chemistry:
             "cortisol": SimpleNamespace(effective=cortisol, uptake_rate=0.008),
             "gaba": SimpleNamespace(effective=0.5),
             "dopamine": SimpleNamespace(effective=0.5),
-            "norepinephrine": SimpleNamespace(effective=0.4),
+            "norepinephrine": SimpleNamespace(effective=0.4, uptake_rate=0.05),
         }
         self.frustrations: list[float] = []
-        self._recent_events = deque([(time.monotonic(), "threat", 0.6), (time.monotonic(), "frustration", 0.15)])
+        self._event_effects = {
+            "cortisol": deque([(time.monotonic(), "threat", 0.6), (time.monotonic(), "frustration", 0.15)]),
+            "norepinephrine": deque([(time.monotonic(), "prediction_error", 0.2)]),
+        }
 
     def on_frustration(self, amount):
         self.frustrations.append(amount)
@@ -144,20 +147,37 @@ def test_a_crisis_says_its_levels_and_what_moved_them_as_it_begins_and_ends(capl
     began = [r.getMessage() for r in caplog.records if "began" in r.getMessage()]
     ended = [r.getMessage() for r in caplog.records if "ended after" in r.getMessage()]
     assert len(began) == 1 and "cortisol=0.930" in began[0], "said once, as it starts"
-    assert "threat 1x (0.60)" in began[0] and "frustration 1x (0.15)" in began[0]
+    assert "threat 1x (+0.60)" in began[0] and "frustration 1x (+0.15)" in began[0]
     assert len(ended) == 1 and "cortisol_crisis" in ended[0]
 
 
 def test_her_chemistry_keeps_the_events_that_still_move_her_cortisol():
     system = chemistry.NeurochemicalSystem()
+    cortisol = system.chemicals["cortisol"]
+    starting = cortisol.level
     system.on_frustration(0.15)
     system.on_threat(0.4)
+    system.on_prediction_error(0.2)
     system.on_frustration(0.2)
     moved = chemistry.what_moved_it(system)
-    assert moved["frustration"] == (2, pytest.approx(0.35)) and moved["threat"] == (1, pytest.approx(0.4))
+    assert moved["frustration"][0] == 2 and moved["threat"][0] == 1
+    assert sum(delta for _, delta in moved.values()) == pytest.approx(cortisol.level - starting)
+    assert "prediction_error" not in moved
+    assert "prediction_error" in chemistry.what_moved_it(system, "norepinephrine")
+    cortisol.tonic_level, cortisol.phasic_burst, cortisol.level = 1.0, 0.5, 1.0
+    system.on_threat(0.9)
     assert chemistry._how_long_an_event_moves_cortisol(system) == pytest.approx(3.0 / 0.008)
-    system._recent_events.appendleft((time.monotonic() - 10_000.0, "threat", 0.9))
-    assert chemistry.what_moved_it(system)["threat"][0] == 1, "an event gone from her cortisol is not counted"
+    system._event_effects["cortisol"].appendleft((time.monotonic() - 10_000.0, "threat", 0.9))
+    assert chemistry.what_moved_it(system)["threat"][0] == 1
+
+
+def test_norepinephrine_overload_shows_its_own_measured_inputs(caplog):
+    authority, chem = _authority(0.30)
+    chem.chemicals["norepinephrine"].effective = 1.0
+    authority.authorize("reach out", "drive_social", ActionCategory.INITIATIVE)
+    began = next(record.getMessage() for record in caplog.records if "norepinephrine_overload began" in record.getMessage())
+    assert "changes to norepinephrine" in began and "prediction_error 1x (+0.20)" in began
+    assert "cortisol" not in began and "frustration" not in began
 
 
 def test_with_nobody_there_no_relationship_is_asked_for(monkeypatch):

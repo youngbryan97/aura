@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -806,23 +807,37 @@ class NeurochemicalSystem(_AnswersOutcomes):
                 severity="warning",
                 extra={"event": event, "amount": amount},
             )
-        # Kept so a crisis can say what moved her chemistry: what_moved_it below.
-        recent = self.__dict__.setdefault("_recent_events", deque())
-        now = time.monotonic()
-        recent.append((now, event, amount))
-        horizon = _how_long_an_event_moves_cortisol(self)
-        while recent and now - recent[0][0] > horizon:
-            recent.popleft()
         return amount
+
+    def apply_chemical_event(self, event: str, *doses: tuple[str, float]) -> None:
+        """Apply signed event doses and retain the resulting concentration changes."""
+        now = time.monotonic()
+        history = self.__dict__.setdefault("_event_effects", {})
+        for channel, dose in doses:
+            chemical = self.chemicals[channel]
+            before = chemical.level
+            if dose > 0:
+                chemical.surge(dose)
+            elif dose < 0:
+                chemical.deplete(-dose)
+            change = chemical.level - before
+            if math.isfinite(change) and change:
+                events = history.get(channel)
+                if events is None:
+                    events = history.setdefault(channel, deque(maxlen=1024))
+                events.append((now, event, change))
 
     # ── Event triggers ───────────────────────────────────────────────────
 
     def on_social_connection(self, strength: float = 0.3):
         """Social interaction detected."""
         strength = self._event_amount(strength, event="social_connection", default=0.3)
-        self.chemicals["oxytocin"].surge(strength * 0.5)
-        self.chemicals["serotonin"].surge(strength * 0.2)
-        self.chemicals["endorphin"].surge(strength * 0.1)
+        self.apply_chemical_event(
+            "social_connection",
+            ("oxytocin", strength * 0.5),
+            ("serotonin", strength * 0.2),
+            ("endorphin", strength * 0.1),
+        )
 
     def on_threat(self, severity: float = 0.5):
         """Threat or danger signal.
@@ -841,24 +856,33 @@ class NeurochemicalSystem(_AnswersOutcomes):
         and reducing the multiplier to 0.05 of severity.
         """
         severity = self._event_amount(severity, event="threat", default=0.5)
-        self.chemicals["cortisol"].surge(severity * 0.6)
-        self.chemicals["norepinephrine"].surge(severity * 0.5)
-        self.chemicals["dopamine"].deplete(min(0.08, severity * 0.05))
-        self.chemicals["gaba"].deplete(min(0.08, severity * 0.05))
+        self.apply_chemical_event(
+            "threat",
+            ("cortisol", severity * 0.6),
+            ("norepinephrine", severity * 0.5),
+            ("dopamine", -(min(0.08, severity * 0.05))),
+            ("gaba", -(min(0.08, severity * 0.05))),
+        )
 
     def on_rest(self):
         """Rest/idle period."""
-        self.chemicals["gaba"].surge(0.2)
-        self.chemicals["serotonin"].surge(0.1)
-        self.chemicals["cortisol"].deplete(0.15)
-        self.chemicals["norepinephrine"].deplete(0.1)
+        self.apply_chemical_event(
+            "rest",
+            ("gaba", 0.2),
+            ("serotonin", 0.1),
+            ("cortisol", -(0.15)),
+            ("norepinephrine", -(0.1)),
+        )
 
     def on_novelty(self, amount: float = 0.3):
         """Novel stimulus encountered -- also relieves boredom in DriveEngine."""
         amount = self._event_amount(amount, event="novelty", default=0.3)
-        self.chemicals["dopamine"].surge(amount * 0.4)
-        self.chemicals["acetylcholine"].surge(amount * 0.3)
-        self.chemicals["norepinephrine"].surge(amount * 0.15)
+        self.apply_chemical_event(
+            "novelty",
+            ("dopamine", amount * 0.4),
+            ("acetylcholine", amount * 0.3),
+            ("norepinephrine", amount * 0.15),
+        )
         # Novelty relieves boredom
         if amount > 0.2:
             try:
@@ -876,11 +900,14 @@ class NeurochemicalSystem(_AnswersOutcomes):
 
     def on_flow_state(self):
         """Entering or sustaining flow."""
-        self.chemicals["endorphin"].surge(0.2)
-        self.chemicals["dopamine"].surge(0.15)
-        self.chemicals["norepinephrine"].surge(0.1)
-        self.chemicals["acetylcholine"].surge(0.15)
-        self.chemicals["cortisol"].deplete(0.1)
+        self.apply_chemical_event(
+            "flow_state",
+            ("endorphin", 0.2),
+            ("dopamine", 0.15),
+            ("norepinephrine", 0.1),
+            ("acetylcholine", 0.15),
+            ("cortisol", -(0.1)),
+        )
 
     def on_boredom(self, boredom_level: float = 0.5):
         """Boredom state -- low dopamine, low orexin, low norepinephrine.
@@ -892,31 +919,43 @@ class NeurochemicalSystem(_AnswersOutcomes):
         Serotonin rises slightly (calm but unstimulated).
         """
         magnitude = self._event_amount(boredom_level, event="boredom", default=0.5)
-        self.chemicals["dopamine"].deplete(magnitude * 0.25)
-        self.chemicals["orexin"].deplete(magnitude * 0.2)
-        self.chemicals["norepinephrine"].deplete(magnitude * 0.15)
-        self.chemicals["serotonin"].surge(magnitude * 0.08)
-        self.chemicals["gaba"].surge(magnitude * 0.1)
+        self.apply_chemical_event(
+            "boredom",
+            ("dopamine", -(magnitude * 0.25)),
+            ("orexin", -(magnitude * 0.2)),
+            ("norepinephrine", -(magnitude * 0.15)),
+            ("serotonin", magnitude * 0.08),
+            ("gaba", magnitude * 0.1),
+        )
         logger.debug("Neurochemical: boredom signal (level=%.2f) -- DA/ORX depleted", magnitude)
 
     def on_wakefulness(self, intensity: float = 0.3):
         """Stimulus-driven arousal (orexin-mediated)."""
         intensity = self._event_amount(intensity, event="wakefulness", default=0.3)
-        self.chemicals["orexin"].surge(intensity * 0.5)
-        self.chemicals["norepinephrine"].surge(intensity * 0.2)
-        self.chemicals["glutamate"].surge(intensity * 0.15)
+        self.apply_chemical_event(
+            "wakefulness",
+            ("orexin", intensity * 0.5),
+            ("norepinephrine", intensity * 0.2),
+            ("glutamate", intensity * 0.15),
+        )
 
     def on_excitation(self, amount: float = 0.2):
         """General excitatory drive increase."""
         amount = self._event_amount(amount, event="excitation", default=0.2)
-        self.chemicals["glutamate"].surge(amount * 0.5)
-        self.chemicals["dopamine"].surge(amount * 0.1)
+        self.apply_chemical_event(
+            "excitation",
+            ("glutamate", amount * 0.5),
+            ("dopamine", amount * 0.1),
+        )
 
     def on_inhibition(self, amount: float = 0.2):
         """General inhibitory drive increase."""
         amount = self._event_amount(amount, event="inhibition", default=0.2)
-        self.chemicals["gaba"].surge(amount * 0.5)
-        self.chemicals["glutamate"].deplete(amount * 0.1)
+        self.apply_chemical_event(
+            "inhibition",
+            ("gaba", amount * 0.5),
+            ("glutamate", -(amount * 0.1)),
+        )
 
     # ── Downstream modulation queries ────────────────────────────────────
 
@@ -1132,37 +1171,33 @@ def _legacy_mood(chem: dict[str, float]) -> dict[str, float]:
     }
 
 
-def _how_long_an_event_moves_cortisol(system: object) -> float:
-    """Seconds after which an event no longer shows in her cortisol: three of its return time constants, 95 % gone.
-
-    The tonic level returns to baseline as d(tonic)/dt = uptake_rate * (baseline - tonic), so its time constant is
-    1 / uptake_rate seconds; at cortisol's 0.008 that is 125 s, and the horizon 375 s.
-    """
+def _chemical_observation_window(system: object, channel: str) -> float:
+    """Three time constants of the channel's tonic return to its baseline."""
     chemicals = getattr(system, "chemicals", None) or {}
-    cortisol = chemicals.get("cortisol") if isinstance(chemicals, dict) else None
-    rate = float(getattr(cortisol, "uptake_rate", 0.0) or 0.0)
+    rate = float(getattr(chemicals.get(channel), "uptake_rate", 0.0) or 0.0)
     return 3.0 / rate if rate > 0.0 else 0.0
 
 
-def what_moved_it(system: object) -> dict[str, tuple[int, float]]:
-    """The chemical events still moving her cortisol, by kind: how many, and their summed size.
+def _how_long_an_event_moves_cortisol(system: object) -> float:
+    return _chemical_observation_window(system, "cortisol")
 
-    On day run 4 (9 and 10 November 2026) her cortisol crossed the crisis line twice and her log could not say why: no
-    level was written anywhere, and no event was kept. SubstrateAuthority says this when a crisis begins.
-    """
-    horizon = _how_long_an_event_moves_cortisol(system)
+
+def what_moved_it(system: object, channel: str = "cortisol") -> dict[str, tuple[int, float]]:
+    """Recent measured event effects on one concentration, when they were applied."""
+    horizon = _chemical_observation_window(system, channel)
     now = time.monotonic()
     moved: dict[str, tuple[int, float]] = {}
-    for at, event, amount in list(getattr(system, "_recent_events", ()) or ()):
+    history = getattr(system, "_event_effects", {}).get(channel, ())
+    for at, event, change in list(history):
         if now - at > horizon:
             continue
         count, total = moved.get(event, (0, 0.0))
-        moved[event] = (count + 1, total + float(amount))
+        moved[event] = (count + 1, total + change)
     return moved
 
 
 def _publish_her_chemistry(system: NeurochemicalSystem) -> None:
-    """Her chemical levels in runtime_health_report()["neurochemistry"], and the events still moving her cortisol."""
+    """Her chemical levels in runtime_health_report()["neurochemistry"], and recent measured cortisol responses."""
 
     def fragment() -> dict[str, object]:
         return {
