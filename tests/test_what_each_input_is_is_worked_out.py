@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, FilesystemPath, IntervalEndpoint, OperationField, OperationInput, PythonDistribution,
+    ArgumentRole, ArgumentType, ExclusionContent, FilesystemPath, IntervalEndpoint, OperationField, OperationInput, PythonDistribution,
     SequenceComponent, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
@@ -1666,3 +1666,95 @@ def test_complete_inquiry_cannot_overwrite_a_separately_addressed_query(monkeypa
     bound = what_each_input_is(Lookup, [explicit, interpreted], said=said, finds_out=True, near=lambda *_: {"query": 100})
     assert not bound.ready and "query" not in bound.given
     assert "conflicts" in bound.open["query"]
+
+
+
+class _RouteConstraints(BaseModel):
+    forbidden: Annotated[str | None, ExclusionContent()] = None
+
+
+@pytest.mark.parametrize("said", [
+    "Select a route from the depot, without tolls",
+    "Without tolls, select a route from the depot",
+])
+def test_a_clause_wide_exclusion_binds_its_complement_without_scoring(said):
+    bound = what_each_input_is(_RouteConstraints, held_in(said), said=said, near=lambda *_: {})
+    assert bound.ready and bound.given == {"forbidden": "tolls"}
+    assert said[slice(*bound.came_from["forbidden"].at)] == "tolls"
+
+
+@pytest.mark.parametrize("said", [
+    "Draw a cup without a handle",
+    'Record the note "without tolls"',
+    "He selected a route, without tolls. Show me a map.",
+    "Do not select a route, without tolls",
+])
+def test_inexact_exclusion_scope_cannot_be_filled_by_rank(said):
+    bound = what_each_input_is(
+        _RouteConstraints, held_in(said), said=said, near=lambda _, names: dict.fromkeys(names, 100),
+    )
+    assert not bound.given
+
+
+def test_competing_exclusions_require_a_single_representable_argument():
+    said = "Select a route, without tolls, without bridges"
+    bound = what_each_input_is(_RouteConstraints, held_in(said), said=said, near=lambda *_: {})
+    assert not bound.ready and not bound.given
+    assert set(bound.open) == {"forbidden"}
+
+
+def test_combined_exclusion_reserves_its_source_span_from_positive_fields():
+    class Route(BaseModel):
+        destination: str | None = None
+        forbidden: Annotated[str | None, ExclusionContent()] = None
+
+    said = "Select a route, without tolls or bridges"
+    near = lambda part, names: dict.fromkeys(names, 100) if "without" in part else {}
+    bound = what_each_input_is(Route, held_in(said), said=said, near=near)
+    assert bound.ready and bound.given == {"forbidden": "tolls or bridges"}
+
+
+
+@pytest.mark.parametrize("said, predicate, topic", [
+    ("In the Watershed Atlas, find geothermal springs", "find", "geothermal springs"),
+    ("In the Watershed Atlas, look up the depth of the aquifer", "look", "the depth of the aquifer"),
+])
+def test_a_separate_locator_can_attach_a_query_to_an_observed_corpus(said, predicate, topic):
+    from core.skills.local_reference import LocalReferenceInput
+
+    context = _inquiry_frame(inquiry_predicate=predicate, inquiry_preposition="in")
+    bound = what_each_input_is(
+        LocalReferenceInput, held_in(said), said=said, references=context, finds_out=True,
+        near=lambda *_: {},
+    )
+    assert bound.ready and bound.given == {"query": topic}
+    assert said[slice(*bound.came_from["query"].at)] == topic
+    assert bound.came_from["query"].inquiry_source is context.observations[0]
+
+
+def test_a_locator_requires_the_observed_relation_in_addition_to_the_source_name():
+    from core.skills.local_reference import LocalReferenceInput
+
+    said = "In the Watershed Atlas, find geothermal springs"
+    bound = what_each_input_is(
+        LocalReferenceInput, held_in(said), said=said,
+        references=_inquiry_frame(inquiry_predicate="find", inquiry_preposition="from"), finds_out=True,
+        near=lambda _, names: dict.fromkeys(names, 100.0),
+    )
+    assert not bound.ready and not bound.given
+    assert "source or scope" in bound.open["query"]
+
+
+@pytest.mark.parametrize("said", [
+    "Find information about the customs of coastal towns in the travel archive",
+    "Find information about the retention of nitrates on Mars",
+])
+def test_unresolved_final_inquiry_qualifier_cannot_be_decided_by_slot_score(said):
+    from core.skills.web_search import WebSearchInput
+
+    bound = what_each_input_is(
+        WebSearchInput, held_in(said), said=said, finds_out=True,
+        near=lambda _, names: {name: 100 for name in names if name == "query"},
+    )
+    assert not bound.ready and not bound.given
+    assert "qualifier" in bound.open["query"]

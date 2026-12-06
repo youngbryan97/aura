@@ -24,7 +24,12 @@ from pydantic import BaseModel, Field, model_validator
 
 from core.brain.llm.models_let_go_when_idle import holds_a_model, not_idle_yet
 from core.config import config
-from core.runtime.argument_types import ArgumentRole, ArgumentType, SequenceComponent
+from core.runtime.argument_types import (
+    ArgumentRole,
+    ArgumentType,
+    ExclusionContent,
+    SequenceComponent,
+)
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.wall_clock import monotonic_time
@@ -79,7 +84,7 @@ class ImageGenInput(BaseModel):
             data = {k: v for k, v in data.items() if k not in ("query", "text")}
         return data
 
-    negative_prompt: str | None = Field(
+    negative_prompt: Annotated[str | None, ExclusionContent()] = Field(
         None,
         description="What to avoid in the image.",
     )

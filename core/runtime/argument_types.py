@@ -60,6 +60,11 @@ class InquiryContent:
 
 
 @dataclass(frozen=True, slots=True)
+class ExclusionContent:
+    """The explicit complement of an exclusion on the requested action."""
+
+
+@dataclass(frozen=True, slots=True)
 class IntervalEndpoint:
     """A bound of an ordered integer interval named by the capability's resource unit."""
 
