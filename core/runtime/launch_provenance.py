@@ -287,6 +287,13 @@ def _hash_workspace_state(root: Path, status_output: str) -> dict[str, Any]:
     }
 
 
+def _add_shell_asset_digest(digest: Any, relative: str, content_digest: bytes) -> None:
+    encoded_name = relative.encode("utf-8")
+    digest.update(len(encoded_name).to_bytes(8, "big"))
+    digest.update(encoded_name)
+    digest.update(content_digest)
+
+
 def runtime_shell_assets_digest(asset_bytes: Mapping[str, bytes]) -> str:
     """Hash a complete, already-captured browser shell snapshot."""
 
@@ -304,16 +311,13 @@ def runtime_shell_assets_digest(asset_bytes: Mapping[str, bytes]) -> str:
         content = asset_bytes[relative]
         if not isinstance(content, bytes):
             raise RuntimeError(f"runtime shell snapshot contains non-bytes: {relative}")
-        encoded_name = relative.encode("utf-8")
-        digest.update(len(encoded_name).to_bytes(8, "big"))
-        digest.update(encoded_name)
-        digest.update(hashlib.sha256(content).digest())
+        _add_shell_asset_digest(digest, relative, hashlib.sha256(content).digest())
     return digest.hexdigest()
 
 
-def capture_runtime_shell_assets(root: str | Path) -> tuple[str, dict[str, bytes]]:
-    """Capture the exact browser shell bytes without following filesystem links."""
-
+def _read_runtime_shell_assets(root: str | Path, *, retain_bytes: bool) -> tuple[str, dict[str, bytes]]:
+    """Hash one secure read of each shell asset, copying bytes only for publication."""
+    digest = hashlib.sha256(b"aura-runtime-shell-assets-v1\0")
     canonical_root = Path(root).expanduser().resolve(strict=True)
     captured: dict[str, bytes] = {}
     root_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_DIRECTORY", 0)
@@ -345,7 +349,8 @@ def capture_runtime_shell_assets(root: str | Path) -> tuple[str, dict[str, bytes
                 before = os.fstat(descriptor)
                 if not stat.S_ISREG(before.st_mode):
                     raise RuntimeError(f"runtime shell asset is not a file: {relative}")
-                chunks: list[bytes] = []
+                chunks: list[bytes] | None = [] if retain_bytes else None
+                content_digest = hashlib.sha256()
                 remaining = before.st_size
                 while remaining > 0:
                     chunk = os.read(descriptor, min(1024 * 1024, remaining))
@@ -353,7 +358,9 @@ def capture_runtime_shell_assets(root: str | Path) -> tuple[str, dict[str, bytes
                         raise RuntimeError(
                             f"runtime shell asset truncated while reading: {relative}"
                         )
-                    chunks.append(chunk)
+                    content_digest.update(chunk)
+                    if chunks is not None:
+                        chunks.append(chunk)
                     remaining -= len(chunk)
                 after = os.fstat(descriptor)
                 identity_before = (
@@ -372,21 +379,25 @@ def capture_runtime_shell_assets(root: str | Path) -> tuple[str, dict[str, bytes
                 )
                 if identity_before != identity_after:
                     raise RuntimeError(f"runtime shell asset changed while read: {relative}")
-                content = b"".join(chunks)
-                if len(content) != after.st_size:
-                    raise RuntimeError(f"runtime shell asset read was incomplete: {relative}")
-                captured[relative] = content
+                _add_shell_asset_digest(digest, relative, content_digest.digest())
+                if chunks is not None:
+                    captured[relative] = b"".join(chunks)
             finally:
                 os.close(descriptor)
     finally:
         os.close(root_descriptor)
-    return runtime_shell_assets_digest(captured), captured
+    return digest.hexdigest(), captured
+
+
+def capture_runtime_shell_assets(root: str | Path) -> tuple[str, dict[str, bytes]]:
+    """Capture the exact browser shell bytes without following filesystem links."""
+    return _read_runtime_shell_assets(root, retain_bytes=True)
 
 
 def runtime_shell_assets_sha256(root: str | Path) -> str:
     """Hash the exact browser shell set pinned into a signed Aura.app."""
 
-    digest, _assets = capture_runtime_shell_assets(root)
+    digest, _assets = _read_runtime_shell_assets(root, retain_bytes=False)
     return digest
 
 
