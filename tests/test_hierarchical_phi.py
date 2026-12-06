@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 # Make the aura root importable when tests run standalone.
 ROOT = Path(__file__).resolve().parents[1]
@@ -422,12 +423,16 @@ def test_executor_defaults_to_threads_under_pytest(monkeypatch):
     assert h.get_status()["compute_executor"] == "thread"
 
 
-def test_explicit_env_enables_process_isolation_and_computes(monkeypatch):
+@pytest.mark.parametrize("stale_instance", [False, True])
+def test_explicit_env_enables_process_isolation_and_computes(monkeypatch, stale_instance):
     monkeypatch.setenv("AURA_PHI_PROCESS_ISOLATION", "1")
     h = HierarchicalPhi()
     try:
         assert h._executor_kind == "process"
         _prime_with_coupled_history(h, n_steps=400)
+        if stale_instance:
+            replacement = type("HierarchicalPhi", (), {})
+            monkeypatch.setattr("core.consciousness.hierarchical_phi.HierarchicalPhi", replacement)
         result = h.compute(force=True)
         assert result is not None
         assert result.max_complex_phi > 0.0, (

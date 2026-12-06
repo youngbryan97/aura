@@ -59,6 +59,7 @@ from concurrent.futures import (
     ThreadPoolExecutor,
 )
 from dataclasses import dataclass, field
+from pickle import PicklingError
 from typing import Any
 
 import numpy as np
@@ -73,6 +74,7 @@ _HIERARCHICAL_PHI_RECOVERABLE_ERRORS = (
     TimeoutError,
     OSError,
     LookupError,
+    PicklingError,
     TypeError,
     ValueError,
 )
@@ -893,9 +895,17 @@ class HierarchicalPhi:
 
             futures = []
             try:
+                if self._executor_kind == "process":
+                    # A service can outlive the module class it was constructed
+                    # from. Send only observations and receive only data.
+                    from core.consciousness.hierarchical_phi_worker import measure_subsystem
+
+                    measure = measure_subsystem
+                else:
+                    measure = self._compute_subsystem
                 for (name, idxs) in jobs:
                     futures.append(
-                        self._executor.submit(self._compute_subsystem, history, name, idxs)
+                        self._executor.submit(measure, history, name, idxs)
                     )
             except BrokenExecutor as exc:
                 # DEFECT. This returned the cache — None on the first call —
@@ -922,7 +932,7 @@ class HierarchicalPhi:
                 try:
                     r = f.result(timeout=10.0)
                     if r is not None:
-                        results.append(r)
+                        results.append(SubsystemResult(**r) if isinstance(r, dict) else r)
                 except BrokenExecutor as exc:
                     # One recovery per cycle. The cache used to "serve" here,
                     # which meant a host that breaks the pool every cycle never
