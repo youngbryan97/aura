@@ -305,8 +305,9 @@ class WhatWentWrongSkill(BaseSkill):
 
     async def execute(self, params: Any, context: dict[str, Any] | None = None) -> dict[str, Any]:
         """Her runtime's own record, read in her own process: LIVE 21 November 2026 her goal "Find something productive
-        to work on" had made 2,022 calls over 290 passes with no edit, searching her source for TODO and FIXME, while
-        her causal world model's every save was being refused in the same process, sixty times that afternoon."""
+        to work on" had made 2,022 calls over 290 passes with no edit, searching her source for markers of work left
+        undone, while her causal world model's every save was being refused in the same process, sixty times that
+        afternoon."""
         try:
             asked = _params(WhatWentWrongInput, params)
         except Refused as why:
