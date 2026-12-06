@@ -9299,6 +9299,15 @@ needs her 27B free (her app down, or her app's own influence trials).
         on 13, and her model on 19; nothing built does better yet. Live, "how many pages I've read this month"
         was not read as the pages of the books finished this month, so her reading log went onto the records kit
         and works out nothing; BLIND v6, written before any change, gives the pushed reader 8 of 15.
+      - What nobody asked of a program, the rules her model gave its design as what anybody would expect, is had
+        where it holds and let go where mending could not make it hold; what was asked still has to hold
+        (e9aa8d828). Over 15 builds, 5 of the 49 checks still failing at the end were such rules, 13 were asked
+        and 31 were other checks.
+      - Measured and left open, 5 December: which words of theirs a rule comes from (`Rule.of`) is her model's
+        claim. On 54 rules of seven builds, with a key written first, her model agreed on 41 and her entailment
+        reader on 41, with opposite errors: her model calls elaborations asked, her reader misses asked rules
+        and would let them go. Whether an ask adds anything beyond the rules: on 20 cases written blind, her
+        entailment reader agreed on 11, a constant on 10.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; what kind of program is
       asked for, and the reckon kit's sums, are still her model's.
