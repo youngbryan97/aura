@@ -6374,7 +6374,7 @@
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/search/research_pipeline.py",
-      "scope": "<module>.SearchArtifactStore.append"
+      "scope": "<module>.SearchArtifactStore.keep"
     },
     {
       "callee": "<file_write_gateway>.write_text",
@@ -6382,7 +6382,7 @@
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/search/research_pipeline.py",
-      "scope": "<module>.SearchArtifactStore.append"
+      "scope": "<module>.SearchArtifactStore.keep"
     },
     {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
