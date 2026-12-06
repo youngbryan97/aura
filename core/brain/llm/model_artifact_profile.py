@@ -42,6 +42,8 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from core.runtime.lockdep import LockRank, checked_lock
+
 logger = logging.getLogger(__name__)
 
 MODEL_ARTIFACT_DESCRIPTOR_SCHEMA = "aura.model_artifact_descriptor.v1"
@@ -793,7 +795,7 @@ def model_artifact_file_signature(
     return tuple(signatures)
 
 
-_ARTIFACT_PROOF_LOCK = threading.Lock()
+_ARTIFACT_PROOF_LOCK = checked_lock("core.brain.llm.model_artifact_profile.proofs_in_flight", rank=LockRank.LEAF)
 _ARTIFACT_PROOFS_IN_FLIGHT: dict[
     tuple[bytes, str, tuple[tuple[str, int, int, int, int, int], ...]], Future[None],
 ] = {}
