@@ -99,3 +99,20 @@ def test_the_circumplex_actually_moves_the_numbers():
     assert max(seen_temp) - min(seen_temp) > 0.1, (
         f"temperature swing too small to be worth measuring: {seen_temp}"
     )
+
+
+def test_living_context_reads_unit_valence_on_the_signed_axis():
+    from types import SimpleNamespace
+
+    from core.brain.inference_gate_living_context import _BuildsTheLivingContext
+
+    caller = SimpleNamespace(_bounded_affect=lambda value, *, low, high: max(low, min(high, value)))
+    for unit, signed in ((0.0, -1.0), (0.5, 0.0), (1.0, 1.0)):
+        for source in (
+            SimpleNamespace(get_llm_params=lambda unit=unit: {"valence": unit, "arousal": 0.25}),
+            SimpleNamespace(_sample_raw_axes=lambda unit=unit: (unit, 0.25)),
+        ):
+            observed = {"valence": False, "arousal": False}
+            result = _BuildsTheLivingContext._build_living_mind_context_part_3(caller, observed, source, None, None)
+            assert result == (0.25, signed)
+            assert observed == {"valence": True, "arousal": True}

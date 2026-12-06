@@ -594,16 +594,18 @@ class _BuildsTheLivingContext:
         _shared_arousal: Any,
         _shared_valence: Any,
     ) -> tuple[Any, Any]:
+        # The circumplex publishes unit coordinates. The shared affect
+        # vector uses signed valence with zero at its midpoint.
         if _circ and hasattr(_circ, "get_llm_params"):
             # The PUBLIC reader first. _sample_raw_axes is private, and
             # reaching past a public accessor into a subsystem's internals
             # is how a rename becomes an outage.
             _cp = _circ.get_llm_params()
             if isinstance(_cp, dict):
-                _v = self._bounded_affect(_cp.get("valence"), low=-1.0, high=1.0)
+                _v = self._bounded_affect(_cp.get("valence"), low=0.0, high=1.0)
                 _a = self._bounded_affect(_cp.get("arousal"), low=0.0, high=1.0)
                 if _v is not None:
-                    _shared_valence, _affect_observed["valence"] = _v, True
+                    _shared_valence, _affect_observed["valence"] = 2.0 * _v - 1.0, True
                 if _a is not None:
                     _shared_arousal, _affect_observed["arousal"] = _a, True
         if (
@@ -613,10 +615,10 @@ class _BuildsTheLivingContext:
         ):
             _raw = _circ._sample_raw_axes()
             if isinstance(_raw, (tuple, list)) and len(_raw) == 2:
-                _v = self._bounded_affect(_raw[0], low=-1.0, high=1.0)
+                _v = self._bounded_affect(_raw[0], low=0.0, high=1.0)
                 _a = self._bounded_affect(_raw[1], low=0.0, high=1.0)
                 if _v is not None:
-                    _shared_valence, _affect_observed["valence"] = _v, True
+                    _shared_valence, _affect_observed["valence"] = 2.0 * _v - 1.0, True
                 if _a is not None:
                     _shared_arousal, _affect_observed["arousal"] = _a, True
         return _shared_arousal, _shared_valence
