@@ -24,9 +24,11 @@ def nothing_kept(monkeypatch):
     monkeypatch.setattr(mind, "_publish", lambda *_how: None)
 
 
-def _read_as(monkeypatch, *kinds: str | None) -> None:
-    """Her entailment reader, standing in, reads each of ``kinds`` as following from whatever was asked; None, not at all."""
+def _read_as(monkeypatch, *kinds: str | None, kept: bool = False) -> None:
+    """Her entailment reader, standing in, reads each of ``kinds`` as following from whatever was asked; None, not at all.
+    Her records reader, standing in, reads things kept where ``kept``."""
     monkeypatch.setattr(which_kind, "follows", lambda _asked: None if kinds == (None,) else {k: k in kinds for k in which_kind.KINDS})
+    monkeypatch.setattr(which_kind, "keeps_things", lambda _asked: kept)
 
 
 def test_the_kind_that_alone_follows_is_her_minds_choice(nothing_kept, monkeypatch):
@@ -39,6 +41,19 @@ def test_where_more_than_one_follows_or_none_does_she_chooses_none(nothing_kept,
     _read_as(monkeypatch, *kinds)
     heard = asyncio.run(which_kind.which_kind("a program that counts the words in a file"))
     assert heard.chosen is None, (kinds, heard.why)
+
+
+def test_where_her_records_reader_reads_things_kept_she_says_it_is_an_app(nothing_kept, monkeypatch):
+    """Measured 6 December 2026: "Could you make a little budget thing: what comes in, what goes out" follows to no kind,
+    and her records reader reads what it keeps. That nothing follows says nothing against an app."""
+    _read_as(monkeypatch, kept=True)
+    assert asyncio.run(which_kind.which_kind("a little budget thing: what comes in and what goes out")).chosen == "app"
+    _read_as(monkeypatch, "site", kept=True)
+    heard = asyncio.run(which_kind.which_kind("a page for my classes with the times and the prices"))
+    assert heard.chosen is None, "a site follows and her records reader speaks for an app: they stand level"
+    _read_as(monkeypatch, kept=True)
+    heard = asyncio.run(which_kind.which_kind("a little budget thing", options=("game", "site")))
+    assert heard.chosen is None, "her records reader speaks for nothing but an app"
 
 
 def test_a_kind_follows_where_the_readers_likeliest_reading_is_that_it_follows(monkeypatch):
