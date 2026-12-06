@@ -18,6 +18,32 @@ from core.learning.semantic_program_ir import SemanticIRInstruction, SemanticPro
 from core.runtime.argument_types import operation_argument_contracts
 
 
+def test_effect_binder_specializes_a_verified_result_without_reexecuting_the_program(monkeypatch):
+    from core.cognition import semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerProgressions
+    from core.cognition.the_floor_she_stands_on import BELOW, IF, N, V
+
+    program = OpenFloorProgram.from_expression(IF(BELOW(V("input"), N(0)), N(1), N(2)), ("input",))
+    evaluation = options._EffectEvaluation()
+    assert evaluation.evaluate(program, (range(10**33),)).counts == ((2, 10**33),)
+
+    ran = options.classify_floor_program
+    calls = []
+
+    def measure(*args, **kwargs):
+        calls.append(args[1])
+        return ran(*args, **kwargs)
+
+    monkeypatch.setattr(options, "classify_floor_program", measure)
+    narrowed = IntegerProgressions((range(1, 10), range(10**32, 10**33)))
+    assert evaluation.evaluate(program, (narrowed,)).counts == ((2, narrowed.count),)
+    assert not calls
+    assert Precondition("input", "integer", 1).over_integers(narrowed) is None
+    assert evaluation.evaluate(program, (range(-1, 1),)).counts == ((1, 1), (2, 1))
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     ("with_argument", "without_argument", "argument", "value_type"),
     [

@@ -19,6 +19,7 @@ from types import MappingProxyType
 from typing import Any
 
 from core.cognition.floor_classes import (
+    FloorClass,
     FloorPartition,
     IntegerChoices,
     OpenFloorProgram,
@@ -26,7 +27,9 @@ from core.cognition.floor_classes import (
     integer_choices,
     prove_floor_constant,
 )
-from core.cognition.integer_possibilities import IntegerPossibilities, RetainedWorldsKey
+from core.cognition.integer_possibilities import (
+    IntegerPossibilities, IntegerProgressions, RetainedWorldsKey, _intersect_axis, choices_size,
+)
 from core.cognition.procedure import (
     Precondition,
     Signature,
@@ -448,6 +451,30 @@ class _EffectEvaluation:
     def __init__(self) -> None:
         self.remaining = ENOUGH_STEPS
         self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...] | RetainedWorldsKey], FloorPartition] = {}
+        self.constants: dict[OpenFloorProgram, list[tuple[tuple[IntegerChoices, ...], int]]] = {}
+
+    def _specialize(self, program: OpenFloorProgram, current: tuple[IntegerChoices, ...]) -> FloorPartition | None:
+        """Reuse a constant proof only by exact inclusion on every axis."""
+        started = self.remaining
+        for domain, answer in self.constants.get(program, ()):
+            if not current:
+                return FloorPartition((FloorClass((), answer, "computed"),), 0)
+            for narrower, wider in zip(current, domain, strict=True):
+                work = 1
+                for axis in (narrower, wider):
+                    if isinstance(axis, frozenset):
+                        work += len(axis)
+                    elif isinstance(axis, IntegerProgressions):
+                        work += len(axis.pieces)
+                if self.remaining < work:
+                    return None
+                self.remaining -= work
+                if choices_size(_intersect_axis(narrower, wider)) != choices_size(narrower):
+                    break
+            else:
+                narrowed = tuple(zip(program.scope, current, strict=True))
+                return FloorPartition((FloorClass(narrowed, answer, "computed"),), started - self.remaining)
+        return None
 
     def evaluate(
         self, program: OpenFloorProgram, inputs: tuple[Iterable[int], ...] | IntegerPossibilities,
@@ -473,6 +500,11 @@ class _EffectEvaluation:
             cached = None
         if cached is not None:
             return cached
+        if key is not None and not isinstance(inputs, IntegerPossibilities):
+            narrowed = self._specialize(program, choices)
+            if narrowed is not None:
+                self.proofs[key] = narrowed
+                return narrowed
         if self.remaining <= 0:
             return None
         prediction = classify_floor_program(program, evidence, fuel=self.remaining)
@@ -481,6 +513,9 @@ class _EffectEvaluation:
         # That work stays available for another, smaller proof.
         if prediction.complete and key is not None:
             self.proofs[key] = prediction
+            counts = prediction.counts
+            if not isinstance(inputs, IntegerPossibilities) and len(counts) == 1:
+                self.constants.setdefault(program, []).append((choices, counts[0][0]))
         return prediction
 
 

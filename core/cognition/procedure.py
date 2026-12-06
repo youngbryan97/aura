@@ -57,6 +57,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
+from core.cognition.integer_possibilities import IntegerChoices, choices_size
 from core.evidence.packet import EvidencePacket
 from core.runtime.lockdep import checked_lock
 
@@ -205,7 +206,7 @@ class Precondition:
             self.equals is None or _same_constant(value, self.equals)
         )
 
-    def over_integers(self, values: frozenset[int] | range) -> bool | None:
+    def over_integers(self, values: IntegerChoices) -> bool | None:
         """Read a precondition over a nonempty, validated integer domain."""
         if not values or not _kind_accepts_value(self.kind, 0):
             return None
@@ -215,8 +216,7 @@ class Precondition:
             return True
         if type(self.equals) is not int or self.equals not in values:
             return False
-        single = values[0] == values[-1] if isinstance(values, range) else len(values) == 1
-        return True if single else None
+        return True if choices_size(values) == 1 else None
 
 
 @dataclass(frozen=True, slots=True)
