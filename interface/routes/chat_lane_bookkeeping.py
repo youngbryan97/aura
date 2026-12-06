@@ -157,7 +157,7 @@ async def _foreground_memory_admission_response(
     """Admit heavy local generation from fresh evidence under lane custody."""
 
     try:
-        snapshot = _required_foreground_memory_snapshot()
+        snapshot = await asyncio.to_thread(_required_foreground_memory_snapshot)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation(
             "chat.memory_admission",

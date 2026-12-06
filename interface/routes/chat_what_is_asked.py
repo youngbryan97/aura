@@ -103,7 +103,7 @@ def files_meant(asked: Asked | None, session_id: str, attachments: Sequence[str]
 
 
 async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: Sequence[str] = (),
-                                   skip: bool = False) -> Asked | None:
+                                   skip: bool = False, closed_request: bool = False) -> Asked | None:
     """What this turn asks for, held for every door; None where it was not read."""
     clear()
     if skip or not str(said or "").strip():
@@ -115,6 +115,8 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
 
     hold_ways(None)
     somebody_spoke()
+    if closed_request:
+        return None
     try:
         from core.understanding.examples import attached
         from core.understanding.what_is_asked import get_what_is_asked

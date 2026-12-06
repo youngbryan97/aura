@@ -18512,6 +18512,10 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
     async def no_draft(*_args, **_kwargs):
         pytest.fail("a complete numeric expression already determines its answer")
 
+    def no_semantic_work(*_args, **_kwargs):
+        pytest.fail("the complete expression already identified the whole request")
+
+    monkeypatch.setattr("interface.routes.chat_what_is_asked.her_client", no_semantic_work)
     monkeypatch.setattr("core.conversation.chat_preflight.inject_operational_self_context", no_draft)
     patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
     patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_draft)

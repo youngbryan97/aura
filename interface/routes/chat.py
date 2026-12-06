@@ -7907,17 +7907,23 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     # runtime computes exactly.
     set_user_question(_semantic_user_message)
     _declared_interlocutor = _interlocutor_turn.evidence()
-    # What this turn asks for, read once and held where every door that could act sees it.
-    _turns_session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)
-    _asked_this_turn = await read_what_this_turn_asks(
-        _semantic_user_message, session_id=_turns_session, attachments=list(body.attachments or []), skip=is_benchmark,
-    )
-    body.attachments = files_meant(_asked_this_turn, _turns_session, list(body.attachments or []))
+    from core.verify.turn_receipt import record_latency
+
+    read_started = time.monotonic()
     calculation = None
     if not (is_benchmark or conversation_only_surface or body.attachments):
         from core.conversation.computable_math import complete_integer_arithmetic
 
         calculation = complete_integer_arithmetic(_semantic_user_message)
+    # A complete expression already establishes the whole requested effect.
+    # Everything else still needs its ordinary reading beside the conversation.
+    _turns_session = _chat_preflight.the_turns_session(body, request, conversation_only_surface=conversation_only_surface)
+    _asked_this_turn = await read_what_this_turn_asks(
+        _semantic_user_message, session_id=_turns_session, attachments=list(body.attachments or []),
+        skip=is_benchmark, closed_request=calculation is not None,
+    )
+    body.attachments = files_meant(_asked_this_turn, _turns_session, list(body.attachments or []))
+    record_latency("preparation", time.monotonic() - read_started)
     _grounded_recall_context, _preflight = await _api_chat_turn__grounded_recall_context(
         _chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message,
         body, conversation_only_surface, is_benchmark, request,
@@ -7941,7 +7947,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                                 str(_CHAT_DELIVERY_TURN_ID.get() or ""),
                                 is_benchmark=is_benchmark)
 
-    if not is_benchmark and (await asyncio.to_thread(_chat_preflight._looks_like_desktop_objective, _semantic_user_message)):
+    if not is_benchmark and _preflight.native_answer is None and await asyncio.to_thread(
+        _chat_preflight._looks_like_desktop_objective, _semantic_user_message,
+    ):
         # A consequential desktop request always needs the same CognitiveEngine
         # planning lane as the desktop UI, even when it arrives through the
         # plain REST surface. The governed executor remains downstream.
