@@ -9362,6 +9362,10 @@ needs her 27B free (her app down, or her app's own influence trials).
         run once, 23 of 31 fields were found against 22, and the kinds of 22 were right against 16. Open: "Keep track of
         the board games I own and who I lent them to", which her entailment reader bears out of nothing, and what is
         worked out and said in the past ("how much I spent last month"), still read as kept.
+      - What its pieces call of a program is reached. LIVE 6 December her plant keeper's noted and more, which the records
+        piece calls for a row's badges and for what stands above its lists, were said by the check of any program to be
+        reached by nothing, and what nothing reaches is taken out where that leaves it no worse. The records piece's notes
+        named the kind where it passes the many name, so her noted, written for "Houseplant", never matched.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

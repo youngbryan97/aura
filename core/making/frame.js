@@ -921,7 +921,10 @@ const Frame = (() => {
       // and its view never called it: the figures stood bare, and the checks for their names failed through two makings.
       check("what is written in it is used", () => { const theirs = new Set(P.beside || []), named = Object.keys(P).filter((k) => typeof P[k] === "function" && !theirs.has(k));
         const reaches = (k) => { const src = String(P[k]), out = new Set(); for (const m of src.matchAll(/\b(?:this|PROGRAM|P)\s*\.\s*([A-Za-z_$][\w$]*)/g)) if (named.includes(m[1])) out.add(m[1]); return out; };
-        const roots = ["initial", "update", "view", "derived", "draw", "score", "over", "hud", "targets"].filter((k) => named.includes(k)), seen = new Set(roots), edge = [...roots];
+        // What its pieces call of it is reached as well: LIVE 6 December 2026 a plant keeper's noted and more, which the records
+        // piece calls for a row's badges and what stands above the lists, were said to be reached by nothing, which the maker
+        // takes out wherever that leaves it no worse.
+        const roots = ["initial", "update", "view", "derived", "draw", "score", "over", "hud", "targets", ...(P.called_by_its_pieces || [])].filter((k) => named.includes(k)), seen = new Set(roots), edge = [...roots];
         while (edge.length) for (const k of reaches(edge.pop())) if (!seen.has(k)) { seen.add(k); edge.push(k); }
         const unused = named.filter((k) => !seen.has(k));
         must(!unused.length, `${unused.slice(0, 8).join(", ")}: written in it, and nothing it does reaches ${unused.length > 1 ? "them" : "it"}; use ${unused.length > 1 ? "them" : "it"} where meant, or take ${unused.length > 1 ? "them" : "it"} out`); });

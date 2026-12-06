@@ -178,12 +178,16 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
         style += ":root:root { " + " ".join(f"{name}: {value};" for name, value in tokens.items()) + " }"
     if pictures and "icon" in pictures:
         head += f'<link rel="icon" href="{pictures["icon"]}">'
-    parts = [_script(frame), _script(bundle(design.pieces))]
+    bundled = bundle(design.pieces)
+    parts = [_script(frame), _script(bundled)]
     # What stands beside the program can be called as its own, too: this.between(...) is between(...).
     stood_beside = ["rnd", "between", "int", "pick", "shuffle", "play", "ui", "W", "H", *with_needs(design.pieces)]
     beside = ", ".join(stood_beside)
     # Which of what it is called by are the frame's and its pieces', not written in it.
     facts["beside"] = stood_beside
+    # What its pieces call of the program they are given (records calls program.noted for a row's badges): reached where it
+    # is written, though nothing written in it calls it.
+    facts["called_by_its_pieces"] = sorted(set(re.findall(r"\bprogram\s*\.\s*([A-Za-z_$][\w$]*)", bundled)))
     if before:
         parts.append(_script(before))
     parts.append(_script(_program(beside, facts, code, program)))

@@ -562,6 +562,22 @@ def test_a_failing_test_of_order_is_told_the_order_in_each_part_both_are_shown_i
     assert not failed.ok and "under “Ovens”, “barley” comes after “rye”; under “Bought”, “barley” comes before “rye”" in failed.why
 
 
+def test_what_its_pieces_call_of_it_is_reached_though_nothing_in_it_calls_it(tmp_path):
+    """LIVE 6 December 2026 a plant keeper's noted and more, which the records piece calls for a row's badges and for what
+    stands above its lists, were said to be reached by nothing."""
+    from core.making.kits import records_program
+
+    kept = {"kinds": [{"name": "Loaf", "many": "Loaves", "icon": "list", "done": "", "again": None, "practise": None,
+                       "fields": [{"name": "Name", "kind": "words", "choices": [], "needed": True, "unit": ""}]}], "figures": []}
+    own = ['noted(s, many, record) { return many === "Loaves" ? [["Baked", "good"]] : []; }',
+           'more(s, ui) { return ui.note("Fresh today"); }', "shelf(s) { return 1; }"]
+    code = "({\n  " + ",\n  ".join([*records_program(kept).values(), *own]) + ",\n})"
+    design = _design(name="Loaves", kind="app", controls=[], state={}, pieces=["records"], rules=[])
+    trial = _tried(page_of(design, code, tests=""), tmp_path)
+    left = next(r for r in trial.generic if r.name == maker.LEFT_OVER)
+    assert not left.ok and left.why.startswith("shelf: written in it"), left.why
+
+
 def test_what_nothing_reaches_is_taken_out_where_that_leaves_it_no_worse(tmp_path):
     """LIVE 5 December 2026 nothing reached a watchlist's render; sixteen mends said they took it out, and none could, since a
     mend writes what it changes and what it leaves out stays."""
