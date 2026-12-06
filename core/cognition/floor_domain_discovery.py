@@ -57,7 +57,10 @@ def _hull(left: _Product, right: _Product) -> _Product:
     return out
 
 
-def _guard_products(program: OpenFloorProgram, meter: _Meter) -> tuple[_Product, _Product]:
+def _guard_products(
+    program: OpenFloorProgram, meter: _Meter,
+    *, known: Mapping[str, _Bounds] | None = None, project: str | None = None,
+) -> tuple[_Product, _Product]:
     """Overapproximate the true and false regions of a Floor predicate."""
     def visit(term: Code) -> tuple[_Product, _Product]:
         meter.step()
@@ -79,17 +82,33 @@ def _guard_products(program: OpenFloorProgram, meter: _Meter) -> tuple[_Product,
         if not coefficients:
             truth = offset < 0 if term.head == "below" else offset == 0 if comparison else offset != 0
             return ({}, None) if truth else (None, {})
-        if len(coefficients) != 1:
-            return {}, {}
-        (name, coefficient), = coefficients.items()
+        low = high = offset
+        if len(coefficients) == 1:
+            (name, coefficient), = coefficients.items()
+        else:
+            if known is None or project not in coefficients:
+                return {}, {}
+            name, coefficient = project, coefficients[project]
+            for variable, weight in coefficients.items():
+                if variable == name:
+                    continue
+                meter.step()
+                bound = known.get(variable)
+                if bound is None or bound.low is None or bound.high is None:
+                    return {}, {}
+                least, greatest = sorted((weight * bound.low, weight * bound.high))
+                low = meter.check_value(low + least)
+                high = meter.check_value(high + greatest)
         if term.head == "below":
             if coefficient > 0:
-                upper = (-offset - 1) // coefficient
-                return {name: _Bounds(high=upper)}, {name: _Bounds(low=upper + 1)}
-            lower = offset // -coefficient + 1
-            return {name: _Bounds(low=lower)}, {name: _Bounds(high=lower - 1)}
-        root, remainder = divmod(-offset, coefficient)
-        equal = {name: _Bounds(root, root)} if remainder == 0 else None
+                return {name: _Bounds(high=(-low - 1) // coefficient)}, {
+                    name: _Bounds(low=(-high - 1) // coefficient + 1),
+                }
+            return {name: _Bounds(low=low // -coefficient + 1)}, {name: _Bounds(high=high // -coefficient)}
+        if coefficient < 0:
+            low, high, coefficient = -high, -low, -coefficient
+        first, last = -(high // coefficient), -low // coefficient
+        equal = {name: _Bounds(first, last)} if first <= last else None
         return (equal, {}) if comparison else ({}, equal)
 
     return visit(program.code)
@@ -164,25 +183,32 @@ class FloorDomainDiscovery:
     reason: str = ""
 
 
-def discover_action_domain(model: FloorTransitionModel, *, fuel: int) -> tuple[IntegerChoices | None, int]:
+def discover_action_domain(
+    model: FloorTransitionModel, *, fuel: int, state: Mapping[str, IntegerChoices] | None = None,
+) -> tuple[IntegerChoices | None, int]:
     """Project each accepting path onto the action axis, retaining gaps between paths."""
     meter = _Meter(fuel, integer_bits=4096)
     scope = model.legal.scope
-    pending: list[tuple[Code, dict[str, _Bounds]]] = [(model.legal.code, {})]
     intervals = []
     try:
+        _, safe = _guard_products(model.bad, meter)
+        _, still_active = _guard_products(model.exit, meter)
+        initial = _intersection(safe, still_active)
+        if state is not None:
+            initial = _intersection(initial, {name: _Bounds(*_choice_bounds(values, meter)) for name, values in state.items()})
+        pending = [] if initial is None else [(model.legal.code, initial)]
         while pending:
             term, region = pending.pop()
             meter.step(1 + len(region))
             if term.head == "if":
                 condition, yes, no = term.parts
-                guards = _guard_products(OpenFloorProgram(condition, scope), meter)
+                guards = _guard_products(OpenFloorProgram(condition, scope), meter, known=region, project=model.action)
                 for branch, guard in zip((yes, no), guards, strict=True):
                     admitted = _intersection(region, guard)
                     if admitted is not None:
                         pending.append((branch, admitted))
                 continue
-            allowed, _ = _guard_products(OpenFloorProgram(term, scope), meter)
+            allowed, _ = _guard_products(OpenFloorProgram(term, scope), meter, known=region, project=model.action)
             legal = _intersection(region, allowed)
             if legal is None:
                 continue

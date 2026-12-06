@@ -226,8 +226,13 @@ def _regime(
     )
     disturbances = {name: _choices(problem.disturbances[name]) for name in disturbance_names}
     discovery_steps = 0
+    declared_state = None
+    if problem.state_space is not None:
+        if problem.state_space.keys() != set(names):
+            raise ValueError("the supplied state space must cover exactly the state fields")
+        declared_state = {name: _choices(values) for name, values in problem.state_space.items()}
     if problem.action_space is None:
-        actions, discovery_steps = discover_action_domain(model, fuel=request.fuel)
+        actions, discovery_steps = discover_action_domain(model, fuel=request.fuel, state=declared_state)
         if actions is None or discovery_steps >= request.fuel:
             return {"status": "unresolved", "reason": "no finite action envelope was proved by the legality guard",
                     "work": discovery_steps}
@@ -238,7 +243,7 @@ def _regime(
                     "successor": [written_down(term.code) for term in model.successor]}
     family = _digest({**dynamics_key, "schema": "aura.floor_policy_family.v2",
                       "disturbance_arity": len(disturbance_names)})
-    if problem.state_space is None:
+    if declared_state is None:
         found = discover_regime_domain(model, disturbances, actions, fuel=request.fuel - discovery_steps)
         discovery_steps += found.steps
         if found.state is None or discovery_steps >= request.fuel:
@@ -246,9 +251,7 @@ def _regime(
                     "work": discovery_steps}
         domain = dict(found.state)
     else:
-        if problem.state_space.keys() != set(names):
-            raise ValueError("the supplied state space must cover exactly the state fields")
-        domain = {name: _choices(values) for name, values in problem.state_space.items()}
+        domain = declared_state
     world = {**domain, **disturbances}
     available = request.fuel - discovery_steps
     source = "synthesis"

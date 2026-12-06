@@ -553,3 +553,38 @@ def test_wide_witness_solves_affine_congruence_on_declared_progressions():
     selected = run(read_back(result["policy"]), (0,))
     assert start <= selected < start + 9 * 5
     assert (selected - start) % 5 == 0 and (4 * selected) % 18 == 8
+
+
+def test_coupled_legality_discovers_wide_actions_without_a_declared_state_or_action_space():
+    raw = _regime()
+    stock, action = V("stock"), V("add")
+    half, gap = 10**22, 10**30
+    problem = raw["problem"]
+    del problem["action_space"]
+    problem.update(
+        exit=written_down(build(N(0))),
+        bad=written_down(build(IF(BELOW(stock, N(0)), N(1), BELOW(N(2 * half - 1), stock)), ("stock",))),
+        legal=written_down(build(
+            IF(BELOW(stock, N(half)), SAME(action, MINUS(N(5), stock)), SAME(action, PLUS(N(gap), stock))),
+            ("stock", "add"),
+        )),
+        successor=[written_down(build(stock, ("stock", "add", "consume")))],
+    )
+    answer = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert answer["status"] == "proved", answer
+    assert answer["state_space_source"] == answer["action_space_source"] == "discovered"
+    assert answer["actions"] == {"progressions": [
+        {"start": 6 - half, "stop": 6, "step": 1},
+        {"start": gap + half, "stop": gap + 2 * half, "step": 1},
+    ]}
+    policy = read_back(answer["policy"])
+    assert run(policy, (0,)) == 5
+    assert run(policy, (half - 1,)) == 6 - half
+    assert run(policy, (half,)) == gap + half
+
+    # An independently declared state envelope grounds the same projection.
+    problem["state_space"] = {"stock": {"start": 0, "stop": 2 * half}}
+    problem["bad"] = written_down(build(N(0)))
+    declared = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert declared["status"] == "proved", declared
+    assert declared["actions"] == answer["actions"]
