@@ -151,3 +151,36 @@ def test_a_thing_said_two_ways_is_one_and_which_one_points_at_it(stand_ins, monk
         "my kids and which child are one thing, named as each was said"
     assert _fields(kept, "Payment").get("Which child") == "one Child", "which child points at one of them"
     assert _fields(kept, "Child") == {"Name": "words"}, "a thing kept that is people is called by a name"
+
+
+def test_what_the_app_is_for_is_nothing_it_keeps_and_the_word_i_is_written_large(stand_ins):
+    """Live, 5 December 2026 at 20:48: "an app for my cycling" gave each ride a field called Cycling, and "how far I went"
+    was named "How far i went"."""
+    reads, follows, _seen = stand_ins
+    reads.update({"cycling": "words", "how far": "number", "date": "date", "this week": "worked out"})
+    follows += [("ride", "cycling"), ("ride", "how far"), ("ride", "date")]
+    kept = keeps.read("Could you make me an app for my cycling: each ride with how far I went and the date, and how far I've "
+                      "ridden this week compared with last week?")
+    assert kept is not None and [k["name"] for k in kept.kinds] == ["Ride"]
+    assert _fields(kept, "Ride") == {"Ride": "words", "How far I went": "number", "Date": "date"}
+    assert "how far I went" in kept.said()
+    reads["what is in"] = "many words"
+    follows.append(("recipe", "what is in"))
+    pantry = keeps.read("Make me an app for my recipes with what is in each.")
+    assert pantry is not None and [k["name"] for k in pantry.kinds] == ["Recipe"], "what the app is for is read where it names a thing kept"
+    assert "many words" in _fields(pantry, "Recipe").values()
+
+
+def test_each_of_us_doing_something_keeps_nothing_and_each_one_of_many_is_never_what_is_made(stand_ins):
+    """BLIND v4, 5 December 2026: "we each add what we paid for" kept a thing called Add, and "I'd like an app with the
+    singers, each rehearsal with who came", parsed with the rehearsal as a second thing liked, kept no rehearsals."""
+    reads, follows, _seen = stand_ins
+    reads.update({"what we paid for": "words", "shared between": "many person", "who came": "many person"})
+    follows += [("payment", "what we paid for"), ("rehearsal", "who came")]
+    reads["how much"] = "money"
+    follows.append(("payment", "how much"))
+    holiday = keeps.read("Four of us went on holiday. Make an app where we each add every payment with how much it was.")
+    assert holiday is not None and [k["name"] for k in holiday.kinds] == ["Payment"]
+    choir = keeps.read("We run a choir. I'd like an app with the singers, each rehearsal with who came, and how many rehearsals each "
+                       "singer has been to.")
+    assert choir is not None and "Rehearsal" in [k["name"] for k in choir.kinds]

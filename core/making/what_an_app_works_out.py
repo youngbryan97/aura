@@ -8,20 +8,26 @@ read here, and the engine (core/making/pieces/engine.js) works it out.
 Everything the engine can work out of things of the kinds read is written out first, each in the engine's own words and
 with the rules it is worked by: how many there are; the total, the average and the most of a number; the total within a
 span of days, and one span beside another; one number divided by another, or as a share of it; how long since a day;
-when a thing is next due and how late it is; for each one a link points at, the total of what points at it; who pays
-whom to settle up, where one pays and many share; and for each thing, the things whose list shares something with its
-list. Each is then asked of the whole request by her entailment reader ("The app tells them how many days it has been
-since the day taken, for each cutting.") and is worked out where what was asked bears it out more than half way. Where
-none is, nothing is worked out, and the app keeps what it keeps.
+when a thing is next due and how late it is; for each one a link points at, how many point at it and the total of what
+points at it, whether one is pointed at or a list of them; who pays whom to settle up, where one pays and many share;
+and for each thing, the things whose list shares something with its list. Each is then asked of the whole request by her
+entailment reader ("The app tells them how many days it has been since the day taken, for each cutting.") and is worked
+out where what was asked bears it out more than half way. Where none is, nothing is worked out, and the app keeps what
+it keeps.
 
 Measured 5 December 2026. Settled on her own five requests for apps that keep things (pace, settling up, a dinner's
 clashes, plants due, a reading list). Given what each keeps as written in the key, on 15 requests written before the
 reader and run once (BLIND v2) it found what was asked of 9; on 15 more written after them and run once (BLIND v3), 11,
 with 3 more than asked (two the same working the other way round). Taking what is kept from her reader of it, it found
-the right working for 8 of the 15, where until now nothing was worked out. Where it does no better: what a word means
-that names no field ("my pace worked out" is time over distance), things due in hours (the engine counts days), the
-total over a link to many ("the total minutes each player has trained"), a few words that bear out little ("and my
-average", "with the total I'm owed"), and a request that says "tell me" more than "tells them".
+the right working for 8 of the 15, where until now nothing was worked out. Then how many point at each thing a link
+points at, and the total over a link to many, were added, and a field's name keeps "I" large. On 15 requests written
+before that and run once (BLIND v4), given the key's kinds, it found what was asked of 9 against 7 before, with 11 more
+than asked either way; on 15 more (BLIND v5), 12 against 10, with 5 more. Taking the kinds from her reader, 5 of 15
+either way on BLIND v4, and 11 against 10 on BLIND v5. Where it does no better: what a word means that names no field
+("my pace worked out" is time over distance), things due in hours (the engine counts days), a few words that bear out
+little ("and my average", "how many sightings I've logged", "how long since the last one"), a word for a field that is
+not its name ("what we earned" of what we were paid), "works out who owes whom" read as a total for each person shared
+with, and a request that says "tell me" more than "tells them".
 
 Nothing here knows a subject. The words a field is said in are the closed words of English ("how much" as it is, "cannot
 eat" as "what they cannot eat", "in it" as "what is in it"), and every working is of the kinds read, whatever they are.
@@ -33,6 +39,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
+
+from core.making.what_an_app_keeps import in_a_sentence
 
 logger = logging.getLogger("Making.WhatAnAppWorksOut")
 
@@ -72,7 +80,7 @@ def nominal(name: str) -> str:
     ("target") parses as either alone."""
     from core.language.english_grammar import LARGE, parse
 
-    low = name.strip().lower()
+    low = in_a_sentence(name.strip())
     doc = parse(low, LARGE)
     tag = doc[0].tag_ if doc is not None and len(doc) else ""
     if tag in _WH:
@@ -105,11 +113,11 @@ def workings(kinds: list[dict[str, Any]]) -> list[Working]:
             said, of = nominal(f["name"]), key(f["name"])
             shown = "money" if f["kind"] == "money" else "number"
             out.append(Working(f"TOTAL({name}, {f['name']})", f"the total of {said} over all the {all_}",
-                               [{"name": f"Total {f['name'].lower()}", "sum": f"sum({every}, {of})", "kind": shown}]))
+                               [{"name": f"Total {in_a_sentence(f['name'])}", "sum": f"sum({every}, {of})", "kind": shown}]))
             out.append(Working(f"AVG({name}, {f['name']})", f"the average of {said} over the {all_}",
-                               [{"name": f"Average {f['name'].lower()}", "sum": f"avg({every}, {of})", "kind": shown}]))
+                               [{"name": f"Average {in_a_sentence(f['name'])}", "sum": f"avg({every}, {of})", "kind": shown}]))
             out.append(Working(f"MOST({name}, {f['name']})", f"the {one} where {said} is greatest",
-                               [{"name": f"Most {f['name'].lower()}", "sum": f"first(names(sort({every}, {of}, 'most')))", "kind": "words"}]))
+                               [{"name": f"Most {in_a_sentence(f['name'])}", "sum": f"first(names(sort({every}, {of}, 'most')))", "kind": "words"}]))
             day, adds = _date_of(k)
             on = key(day)
             for span in SPANS:
@@ -124,9 +132,9 @@ def workings(kinds: list[dict[str, Any]]) -> list[Working]:
                     continue
                 by = key(g["name"])
                 out.append(Working(f"RATIO({name}, {f['name']}, {g['name']})", f"{said} divided by {nominal(g['name'])}, for each {one}",
-                                   [{"name": f"{f['name']} per {g['name'].lower()}", "of": many, "sum": f"{of} / {by}", "kind": "number"}]))
+                                   [{"name": f"{f['name']} per {in_a_sentence(g['name'])}", "of": many, "sum": f"{of} / {by}", "kind": "number"}]))
                 out.append(Working(f"RATIO({name}, {f['name']}, {g['name']})", f"{said} as a share of {nominal(g['name'])}, for each {one}",
-                                   [{"name": f"{f['name']} of {g['name'].lower()}", "of": many, "sum": f"round({of} / {by} * 100)", "kind": "percent"}]))
+                                   [{"name": f"{f['name']} of {in_a_sentence(g['name'])}", "of": many, "sum": f"round({of} / {by} * 100)", "kind": "percent"}]))
             for d in dates:
                 out.append(Working(f"DUE({name}, {d['name']}, {f['name']})",
                                    f"for each {one}, whether it is due, {said} days after {nominal(d['name'])}, and how many days late it is",
@@ -135,15 +143,23 @@ def workings(kinds: list[dict[str, Any]]) -> list[Working]:
             out.append(Working(f"AGE({name}, {d['name']})", f"for each {one}, how many days it has been since {nominal(d['name'])}",
                                [{"name": "Days since", "of": many, "sum": f"days({key(d['name'])}, today())", "kind": "number"}]))
         for f, one_or_many, target in links:
-            if target is None or one_or_many != "one":
+            if target is None:
                 continue
             at, them, theirs = key(f["name"]), target["name"].lower(), target["many"].lower()
+            # The things that point at one: where one is pointed at, those whose field is it; where many are, those whose
+            # list holds it.
+            where, points = (f"{at} = it", "is") if one_or_many == "one" else (f"has({at}, it)", "includes")
+            out.append(Working(f"COUNTPER({name}, {f['name']})",
+                               f"for each {them}, how many {all_} there are where {nominal(f['name'])} {points} that {them}",
+                               [{"name": f"How many {all_}", "of": target["many"], "sum": f"count({every} where {where})", "kind": "number"}]))
             for m in nums:
                 of = key(m["name"])
                 out.append(Working(f"PER({name}, {m['name']}, {f['name']})",
-                                   f"for each {them}, the total of {nominal(m['name'])} over the {all_} where {nominal(f['name'])} is that {them}",
-                                   [{"name": f"Total {m['name'].lower()}", "of": target["many"], "sum": f"sum({every} where {at} = it, {of})",
+                                   f"for each {them}, the total of {nominal(m['name'])} over the {all_} where {nominal(f['name'])} {points} that {them}",
+                                   [{"name": f"Total {in_a_sentence(m['name'])}", "of": target["many"], "sum": f"sum({every} where {where}, {of})",
                                      "kind": "money" if m["kind"] == "money" else "number"}]))
+                if one_or_many != "one":
+                    continue
                 for g, g_many, g_target in links:
                     if g_many == "many" and g_target is target:
                         shared = key(g["name"])

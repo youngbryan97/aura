@@ -26,8 +26,8 @@ for apps, which it was settled on, it found all 11 things kept, 16 of 18 fields 
 designs of the same eight, judged by meaning, found the 11 things and 17 of the 18 fields, but kept whoever paid or ate as
 plain words. On 15 written for it and run once, it found all 15 things, adding a thing that is none in 4; 45 of 55
 fields; and the kind of 41 of the 45. Where it does no better: a thing named two ways ("the birthdays of my friends"), a
-field said only as something done ("I tap to say I've watered it"), and fields that are worked out of others, which are
-set aside here and are not yet read into what the engine works out.
+field said only as something done ("I tap to say I've watered it"), and fields that are worked out of others. Those are
+set aside here, and what is worked out is read from the whole request by core/making/what_an_app_works_out.py.
 
 The same evening 15 more requests (BLIND v2, run once for what is worked out) showed it reading a thing's own parts as
 things kept ("its pages", "with the litres", "in minutes"), "keep the books" as making them, and "each cutting" as a verb;
@@ -40,6 +40,13 @@ with the litres and the kilometres driven"), and pieces her encoder reads as wor
 it"). Asking her entailment reader whether such a piece is kept took "pace worked out" and "ones that are due" as kept,
 so it is not done.
 
+BLIND v4, run once the same night, and her live cycling log at 20:48 showed four more faults, mended since: a noun said
+with "each" was taken as what the request makes where the parse made it a second thing asked for ("I'd like an app with
+the singers, each rehearsal with who came"); "we each add" kept a thing called Add; "an app for my cycling" gave each
+ride a field called Cycling; and "How far I went" was named "How far i went". On 15 requests written before those
+changes and run once (BLIND v5) it reads as it did: 17 of 19 things and 21 of 30 fields. Where it does no better: what
+the app is for, said through a thing kept ("the house plants' feeding").
+
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
 "every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
 before, "with" for what one thing is said with, "in" before a unit, and "which" before one of what is kept. Her model fills in none of it.
@@ -47,13 +54,14 @@ before, "with" for what one thing is said with, "in" before a unit, and "which" 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger("Making.WhatAnAppKeeps")
 
-__all__ = ["FIELD_KINDS", "HELD_AT_LEAST", "NOT_KEPT", "WORKED_OUT", "Kept", "read"]
+__all__ = ["FIELD_KINDS", "HELD_AT_LEAST", "NOT_KEPT", "WORKED_OUT", "Kept", "in_a_sentence", "read"]
 
 #: The kinds of field the records piece keeps, each by examples in other words. What decides is what a piece means beside
 #: them, not a word looked for.
@@ -114,7 +122,17 @@ class Kept:
     def said(self) -> str:
         """What was read, said."""
         return "Read from what was asked: " + "; ".join(
-            f"{k['many'].lower()}, each with {', '.join(f['name'].lower() for f in k['fields'])}" for k in self.kinds) + "."
+            f"{k['many'].lower()}, each with {', '.join(in_a_sentence(f['name']) for f in k['fields'])}" for k in self.kinds) + "."
+
+
+def in_a_sentence(name: str) -> str:
+    """A name as it is said inside a sentence: in small letters, but for "I", which English always writes large."""
+    return re.sub(r"\bi\b", "I", name.lower())
+
+
+def _named_as(words: str) -> str:
+    """A name, begun with a capital and otherwise as it was said ("How far I went", not "How far i went")."""
+    return words[:1].upper() + words[1:]
 
 
 def _person(t: Any) -> str:
@@ -235,12 +253,12 @@ def _named(rest: Sequence[Any], kind: str) -> str:
     if kind == "yes or no":
         verbs = [t for t in rest if t.pos_ in {"VERB", "ADJ"} and t.dep_ not in {"aux", "auxpass"}]
         if verbs:
-            return verbs[-1].text.capitalize()
+            return _named_as(verbs[-1].text)
     nouns = [t for t in rest if t.pos_ == "NOUN"]
     if rest and rest[0].tag_ not in {"WP", "WRB", "WDT", "IN"} and nouns:
         inside = {t.i for t in rest}
-        return " ".join(t.text for t in nouns[0].subtree if t.i in inside and t.pos_ != "DET" and t.dep_ != "poss")[:_LONGEST_NAME].capitalize()
-    return " ".join(t.text for t in rest)[:_LONGEST_NAME].capitalize()
+        return _named_as(" ".join(t.text for t in nouns[0].subtree if t.i in inside and t.pos_ != "DET" and t.dep_ != "poss")[:_LONGEST_NAME])
+    return _named_as(" ".join(t.text for t in rest)[:_LONGEST_NAME])
 
 
 def _best(row: Sequence[float]) -> int:
@@ -258,7 +276,9 @@ def read(asked: str) -> Kept | None:
     if doc is None:
         return None
     asked_with = [t for t in doc if t.pos_ == "VERB" and _asks(t)]
-    made = {c.i for v in asked_with for c in v.children if c.dep_ in {"dobj", "ccomp", "oprd"} and c.pos_ == "NOUN" and c.tag_ == "NN"}
+    # What a request makes is one new thing: never one of many ("each rehearsal", however the parse joined it to the asking).
+    made = {c.i for v in asked_with for c in v.children if c.dep_ in {"dobj", "ccomp", "oprd"} and c.pos_ == "NOUN" and c.tag_ == "NN"
+            and not any(d.dep_ == "det" and d.lower_ in _ONE_AT_A_TIME for d in c.children)}
     parts = {t.lemma_.lower() for t in doc if t.pos_ == "NOUN" and _a_part(t, made)}
     kinds: dict[str, Any] = {}
     #: A thing's whole name, where it is said in two words joined by a hyphen ("fill-up").
@@ -267,8 +287,9 @@ def read(asked: str) -> Kept | None:
         if _could_be_kept(t, made) and t.lemma_.lower() not in parts:
             kinds.setdefault(t.lemma_.lower(), t)
         after = doc[t.i + 1] if t.i + 1 < len(doc) else None
-        # "each run": what follows a word for each one of many is one of them, however the parse tagged it.
-        if t.lower_ in _ONE_AT_A_TIME and after is not None and after.pos_ in {"NOUN", "VERB", "PROPN"} and after.i not in made and after.lemma_ != "one":
+        # "each run": what follows a word for each one of many is one of them, however the parse tagged it. Not where the word
+        # is said of a pronoun before it ("we each add"), where it says that each of them does something.
+        if t.lower_ in _ONE_AT_A_TIME and t.head.pos_ != "PRON" and after is not None and after.pos_ in {"NOUN", "VERB", "PROPN"} and after.i not in made and after.lemma_ != "one":
             name = after.lemma_.lower() if after.pos_ != "VERB" else after.lower_
             kinds.setdefault(name, after)
             if after.i + 2 < len(doc) and doc[after.i + 1].text == "-" and not doc[after.i + 1].whitespace_:
@@ -318,6 +339,11 @@ def read(asked: str) -> Kept | None:
         asking = [i for i, t in enumerate(piece) if t in asked_with]
         if making:
             piece = piece[making[-1] + 1:]
+            # What the thing made is for ("an app for my cycling") is said of the app, and is nothing it keeps: a phrase on
+            # it that names nothing kept.
+            if piece and piece[0].pos_ == "ADP" and piece[0].head.i in made and not any(
+                    t.lemma_.lower() in kinds or t.lemma_.lower() in also for t in piece):
+                continue
         elif asking:
             piece = piece[asking[-1] + 1:]
         piece = _past_the_askers_doing(piece)

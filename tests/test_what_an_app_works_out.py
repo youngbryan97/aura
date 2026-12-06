@@ -12,7 +12,16 @@ from core.language.english_grammar import prewarm_english_grammar
 from core.making import maker
 from core.making import what_an_app_works_out as works_out
 from core.making.design import Design, Picture, Rule
-from core.making.kits import KEEPING, ON_ONE_ENGINE, RECORDS, RecordField, RecordKind, Records, engine_taken, kit_for
+from core.making.kits import (
+    KEEPING,
+    ON_ONE_ENGINE,
+    RECORDS,
+    RecordField,
+    RecordKind,
+    Records,
+    engine_taken,
+    kit_for,
+)
 from core.making.trying import page_of, try_page
 from core.understanding.workbench import Work
 from tests.test_making_programs import _in_a_browser
@@ -56,7 +65,8 @@ def bears(monkeypatch):
 @pytest.mark.parametrize(("kept", "forms"), [
     (_RUNS, ["COUNT(Run)", "TOTAL(Run, Distance)", "AVG(Run, Time)", "MOST(Run, Distance)", "SPANS(Run, Distance, this week, last week)",
              "RATIO(Run, Time, Distance)", "AGE(Run, Day)", "DUE(Run, Day, Time)"]),
-    (_FLAT, ["COUNT(Payment)", "PER(Payment, Amount, Paid by)", "SETTLE(Payment, Paid by, Amount, For)"]),
+    (_FLAT, ["COUNT(Payment)", "PER(Payment, Amount, Paid by)", "SETTLE(Payment, Paid by, Amount, For)", "COUNTPER(Payment, Paid by)",
+             "PER(Payment, Amount, For)", "COUNTPER(Payment, For)"]),
     (_DINNER, ["COUNT(Guest)", "CLASH(Guest, Cannot eat, Dish, In it)"]),
 ], ids=["runs", "flat share", "dinner"])
 def test_every_working_is_of_the_kinds_read_and_the_engine_takes_every_rule_of_it(kept, forms):
@@ -65,6 +75,14 @@ def test_every_working_is_of_the_kinds_read_and_the_engine_takes_every_rule_of_i
     for w in found:
         data = engine_taken(works_out.engine_app(kept, [w]))
         assert [x["name"] for x in data["worked"]] == [x["name"] for x in w.worked], (w.form, w.worked)
+
+
+def test_what_points_at_a_thing_is_what_names_it_or_what_lists_it():
+    found = {w.form: w for w in works_out.workings(works_out.as_read(_FLAT))}
+    assert found["PER(Payment, Amount, Paid by)"].worked[0]["sum"] == "sum(payments where paid_by = it, amount)"
+    assert found["PER(Payment, Amount, For)"].worked[0]["sum"] == "sum(payments where has(for, it), amount)"
+    assert found["COUNTPER(Payment, For)"].worked[0] == {"name": "How many payments", "of": "People", "sum": "count(payments where has(for, it))", "kind": "number"}
+    assert "SETTLE(Payment, For, Amount, For)" not in found, "who pays is one, and those who share are many"
 
 
 def test_a_field_is_said_as_the_thing_it_holds_by_its_first_closed_word():
@@ -114,7 +132,7 @@ class _Read:
 
 @pytest.mark.parametrize(("name", "kept", "forms", "controls"), [
     ("Run Log", _RUNS, ["SPANS(Run, Distance, this week, last week)", "MOST(Run, Distance)"], ["Add run"]),
-    ("Flat Share", _FLAT, ["SETTLE(Payment, Paid by, Amount, For)"], ["Add payment", "Add person"]),
+    ("Flat Share", _FLAT, ["SETTLE(Payment, Paid by, Amount, For)", "COUNTPER(Payment, For)"], ["Add payment", "Add person"]),
 ], ids=["runs", "flat share"])
 def test_an_app_that_works_something_out_of_what_it_keeps_is_whole_on_the_engine(tmp_path, monkeypatch, name, kept, forms, controls):
     from core.making import what_an_app_keeps
