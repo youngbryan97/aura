@@ -198,8 +198,6 @@ async def test_chat_preserves_deliberation_selected_upstream(compatibility, obje
         orchestrator=SimpleNamespace(cycle_count=100),
         get=lambda name, default=None: default,
     ))
-    if compatibility:
-        monkeypatch.setattr(phase, "_spawn_parallel_branch", lambda *args, **kwargs: None)
     state = AuraState.default()
     state.cognition.current_origin = "user"
     state.cognition.current_mode = CognitiveMode.DELIBERATE

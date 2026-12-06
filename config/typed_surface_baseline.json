@@ -222,7 +222,6 @@
   "core/cognition/paraconsistent_logic.py",
   "core/cognition/preference_semantics.py",
   "core/cognitive/homeostatic_rl.py",
-  "core/cognitive/parallel_thought.py",
   "core/cognitive/state_machine.py",
   "core/cognitive/strange_loop.py",
   "core/cognitive/topology_evolution.py",

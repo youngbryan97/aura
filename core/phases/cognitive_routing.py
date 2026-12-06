@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import re
 import time
@@ -33,9 +32,7 @@ from core.utils.conversational_shape import (
     looks_like_simple_dialogue_request as _looks_like_simple_dialogue_request,
 )
 from core.utils.queues import decode_stringified_priority_message, role_for_origin
-from core.utils.task_tracker import get_task_tracker
 
-from ..cognitive.parallel_thought import ParallelThoughtStream
 from ..consciousness.executive_authority import get_executive_authority
 from ..state.aura_state import AuraState, CognitiveMode
 from . import BasePhase
@@ -201,7 +198,6 @@ class CognitiveRoutingPhase(BasePhase):
 
     def __init__(self, container: Any):
         self.container = container
-        self.parallel_stream = ParallelThoughtStream(container)
         self._last_non_user_fingerprint: str | None = None
         self._last_non_user_route_at: float = 0.0
 
@@ -227,65 +223,6 @@ class CognitiveRoutingPhase(BasePhase):
                 severity="warning",
                 stage="record_user_objective",
                 extra={"origin": routing_origin, "mode": mode},
-            )
-
-    def _spawn_parallel_branch(
-        self,
-        input_text: str,
-        memory_slice: str,
-        *,
-        proof_turn: bool = False,
-        strict_proof_answer_request: bool = False,
-    ) -> None:
-        if proof_turn or strict_proof_answer_request:
-            logger.info(
-                "Routing: skipping parallel branch for proof/evaluation turn to keep the foreground model lane exclusive."
-            )
-            return
-
-        async def _deferred_branch():
-            # Let the foreground response phase claim the MLX foreground lane
-            # before optional background hypotheses start. This preserves normal
-            # deliberative richness without making user-facing generation wait
-            # behind speculative background work.
-            await asyncio.sleep(0.75)
-            try:
-                return await self.parallel_stream.branch(input_text, memory_slice)
-            except _ROUTING_RECOVERABLE_ERRORS as exc:
-                _record_routing_degradation(
-                    exc,
-                    action="recorded parallel thought branch failure without altering foreground route",
-                    severity="warning",
-                    stage="parallel_branch.run",
-                )
-                return []
-
-        try:
-            branch = _deferred_branch()
-            task = get_task_tracker().create_task(branch, name="cognitive_routing.parallel_branch")
-
-            def _observe(done_task):
-                try:
-                    if not done_task.cancelled():
-                        done_task.exception()
-                except _ROUTING_RECOVERABLE_ERRORS as exc:
-                    _record_routing_degradation(
-                        exc,
-                        action="recorded parallel thought branch failure without altering foreground route",
-                        severity="warning",
-                        stage="parallel_branch.done",
-                    )
-
-            task.add_done_callback(_observe)
-        except _ROUTING_RECOVERABLE_ERRORS as exc:
-            close = getattr(locals().get("branch", None), "close", None)
-            if callable(close):
-                close()
-            _record_routing_degradation(
-                exc,
-                action="continued foreground route without spawning parallel thought branch",
-                severity="warning",
-                stage="parallel_branch.spawn",
             )
 
     @staticmethod
@@ -465,8 +402,7 @@ class CognitiveRoutingPhase(BasePhase):
         Normalises the last working-memory message, determines whether the turn is
         user-facing or autonomous, optionally calls the LLM router for intent
         classification, and writes the resolved CognitiveMode, model_tier, and
-        deep_handoff flag into the derived state.  Spawns a ParallelThoughtStream
-        branch for DELIBERATE turns.
+        deep_handoff flag into the derived state.
         """
         # 1. No stimuli = no routing needed (unless autonomous objective already set)
         if (
@@ -839,18 +775,6 @@ class CognitiveRoutingPhase(BasePhase):
             model_tier,
             deep_handoff,
         )
-
-        # 5. Parallel Thought Stream for Deliberate Reasoning
-        if cognitive_mode == CognitiveMode.DELIBERATE:
-            self._spawn_parallel_branch(
-                input_text,
-                str(state.cognition.working_memory[-2:]),
-                proof_turn=proof_run_active(origin=routing_origin),
-                strict_proof_answer_request=is_strict_proof_answer_prompt(
-                    input_text,
-                    origin=routing_origin,
-                ),
-            )
 
         return new_state
 

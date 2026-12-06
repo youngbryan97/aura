@@ -126,7 +126,6 @@ def test_live_router_suppresses_skill_and_url_activation_for_hypothetical():
 def test_live_router_sends_indirect_request_to_semantic_task_lane():
     async def scenario():
         phase = CognitiveRoutingPhase(_RouteContainer())
-        phase._spawn_parallel_branch = lambda *_args, **_kwargs: None
         state = _state(
             (
                 "user",
@@ -146,7 +145,6 @@ def test_live_router_sends_indirect_request_to_semantic_task_lane():
 def test_live_router_resolves_contextual_go_ahead_as_action():
     async def scenario():
         phase = CognitiveRoutingPhase(_RouteContainer())
-        phase._spawn_parallel_branch = lambda *_args, **_kwargs: None
         state = _state(
             ("user", "Could you inspect the runtime report and save the findings?"),
             ("assistant", "I can do that."),

@@ -25,7 +25,6 @@
   "core/cognition/indirect_meaning_proposals.py:consult_indirect_meaning": 1,
   "core/cognition/knowledge_enrichment.py:KnowledgeEnricher._extract": 1,
   "core/cognition/semantic_source_consultation.py:consult_semantic_sources": 1,
-  "core/cognitive/parallel_thought.py:ParallelThoughtStream.branch": 1,
   "core/cognitive/state_machine.py:StateMachine._handle_chat": 1,
   "core/cognitive/state_machine.py:StateMachine._handle_chat.stream_and_ui": 1,
   "core/collective/delegator.py:AgentDelegator._run_agent": 1,
