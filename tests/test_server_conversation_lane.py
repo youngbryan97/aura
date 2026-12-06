@@ -13613,7 +13613,14 @@ async def test_continuation_handoff_preserves_long_structured_partial(monkeypatc
         ],
     }
     # The request reads the earlier exchange it bears on and the last one;
-    # the unrelated exchanges between them are left out.
+    # the unrelated exchanges between them are left out. Which bears on it is
+    # measured by meaning, and only a measured reading counts (6e1659fce), so
+    # her meaning reader is stood in for: the exchange about Dijkstra bears on it.
+    from core.cognition import evidence_relevance
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments", lambda request, passages: [
+        evidence_relevance.EvidenceAlignment("dijkstra" in str(p).lower(), True, None, None, (), "stand-in")
+        for p in passages])
     context["recent_completed_exchanges"][10] = stamp_runtime_payload(
         {"user": "Is Dijkstra a greedy algorithm?", "aura": "Yes, it settles the nearest vertex."}
     )
