@@ -92,6 +92,18 @@ Box = tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
+class OfferedRow:
+    name: str
+    box: Box
+    at: tuple[int, ...]
+    before: tuple[str, ...]
+    described: str
+    shown: bool | None
+    enabled: bool
+    selected: bool
+
+
+@dataclass(frozen=True)
 class Offered:
     """One control of a window, as the application says it is."""
 
@@ -129,6 +141,7 @@ class Offered:
     #: Whether it can be seen: True where it is what the window draws at its middle, False where something else is
     #: drawn there (scrolled out of its panel, under another), None where that was not asked.
     shown: bool | None = None
+    rows: tuple[OfferedRow, ...] = ()
 
     @property
     def says(self) -> tuple[str, ...]:
@@ -282,29 +295,16 @@ def name_of(element: Any, read: Read) -> str:
     return _own_name(read, element) or (_words_within(read, element) if AFFORDS.get(role) == PRESS else "")
 
 
-def _rows(r: _Reading, element: Any, at: tuple[int, ...]) -> tuple[list[str], list[Box], list[tuple[int, ...]],
-                                                                  list[tuple[str, ...]], list[str], str]:
-    """The rows of a list, a table or an outline that are in view, as options: what each is called, where it is,
-    where it is in the tree, the heading said before it, and which is chosen. The rows in view are the ones it says
-    are visible; the heading of a row of an outline is the row that discloses it, the nearest before it a level up,
-    read back to where it is though it be scrolled away."""
+def _rows(r: _Reading, element: Any, at: tuple[int, ...]) -> tuple[OfferedRow, ...]:
+    """Keep the application's row inventory with visibility and tree identity."""
     every = list(r.read(element, "AXRows") or [])
     said_visible = r.read(element, "AXVisibleRows")
-    visible = list(said_visible) if said_visible else every
+    visible = tuple(said_visible) if said_visible is not None else None
     children = list(r.read(element, "AXChildren") or [])
-    names: list[str] = []
-    boxes: list[Box] = []
-    places: list[tuple[int, ...]] = []
-    headings: list[tuple[str, ...]] = []
-    kinds: list[str] = []
-    chosen = ""
-    in_view = {index for index, row in enumerate(every) if row in visible}
-    last = max(in_view, default=-1)
+    rows = []
     nested = r.read(every[0], "AXDisclosureLevel") is not None if every else False
-    # The rows above each level, by level, as the outline is read down to the last row in view: the heading of a row
-    # is the nearest row before it a level up.
     above: dict[int, Any] = {}
-    for index, row in enumerate(every[:last + 1]):
+    for row in every:
         if r.seen >= r.most or (r.until is not None and time.monotonic() >= r.until):
             break
         r.seen += 1
@@ -314,23 +314,28 @@ def _rows(r: _Reading, element: Any, at: tuple[int, ...]) -> tuple[list[str], li
             above[level] = row
             for deeper in [one for one in above if one > level]:
                 del above[deeper]
-        if index not in in_view:
-            continue
         name = _row_name(r.read, row)
-        where = r.box(row)
-        if not name or not (0.0 <= (where[1] + where[3]) / 2 <= 1.0 and 0.0 <= (where[0] + where[2]) / 2 <= 1.0):
+        if not name:
             continue
-        names.append(name)
-        boxes.append(where)
+        where = r.box(row)
+        positioned = where[0] < where[2] and where[1] < where[3]
+        within = positioned and all(_middle_within(where, area) for area in [(0, 0, 1, 1), *r.scrolled])
+        if (visible is not None and row not in visible) or (positioned and not within):
+            shown = False
+        elif not positioned:
+            shown = None
+        else:
+            hit = _in_view(r, row, where)
+            shown = hit if hit is not None else within if visible is not None else None
         place = next((i for i, child in enumerate(children) if child == row), None)
-        places.append((*at, place) if place is not None else ())
         heading = above.get(level - 1) if level else None
         said = _row_name(r.read, heading) if heading is not None else ""
-        headings.append((said,) if said else ())
-        kinds.append(_plain(r.read(row, "AXRoleDescription")) or "row")
-        if not chosen and r.read(row, "AXSelected") is True:
-            chosen = name
-    return names, boxes, places, headings, kinds, chosen
+        rows.append(OfferedRow(
+            name, where, (*at, place) if place is not None else (), (said,) if said else (),
+            _plain(r.read(row, "AXRoleDescription")) or "row", shown,
+            r.read(row, "AXEnabled") is not False, r.read(row, "AXSelected") is True,
+        ))
+    return tuple(rows)
 
 
 def _in_view(r: _Reading, element: Any, box: Box) -> bool | None:
@@ -354,8 +359,18 @@ def _a_control(r: _Reading, element: Any, role: str, at: tuple[int, ...]) -> Off
     option_described: list[str] = []
     value = r.read(element, "AXValue")
     chosen = ""
+    rows: tuple[OfferedRow, ...] = ()
     if role in ROWS_OF:
-        options, option_boxes, option_at, option_before, option_described, chosen = _rows(r, element, at)
+        rows = _rows(r, element, at)
+        for row in rows:
+            if row.selected and not chosen:
+                chosen = row.name
+            if row.shown is not False and row.box != _NOWHERE and row.enabled:
+                options.append(row.name)
+                option_boxes.append(row.box)
+                option_at.append(row.at)
+                option_before.append(row.before)
+                option_described.append(row.described)
         holds = chosen
     elif role in OPTIONS_OF:
         for index, child in enumerate(r.read(element, "AXChildren") or []):
@@ -393,7 +408,7 @@ def _a_control(r: _Reading, element: Any, role: str, at: tuple[int, ...]) -> Off
                    option_before=tuple(option_before), described=_plain(r.read(element, "AXRoleDescription")),
                    option_described=tuple(option_described), help=_plain(r.read(element, "AXHelp")),
                    box=box, role=role, at=at, enabled=r.read(element, "AXEnabled") is not False,
-                   named_by_itself=named_by_itself, shown=_in_view(r, element, box))
+                   named_by_itself=named_by_itself, shown=_in_view(r, element, box), rows=rows)
 
 
 def _walk(r: _Reading, element: Any, at: tuple[int, ...]) -> None:

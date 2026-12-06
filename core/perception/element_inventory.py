@@ -275,12 +275,15 @@ def merge_overlapping(elements: Sequence[ScreenElement]) -> list[ScreenElement]:
     """
     ranked = sorted(
         elements,
-        key=lambda e: (0 if e.source == "accessibility" else 1, -e.area),
+        key=lambda e: (e.in_view is False, e.source != "accessibility", -e.area),
     )
     kept: list[ScreenElement] = []
     for candidate in ranked:
         if any(
             _overlap_fraction(candidate, existing) >= OVERLAP_MERGE_THRESHOLD
+            and candidate.in_view is not False and existing.in_view is not False
+            and not (candidate.source == existing.source == "accessibility"
+                     and candidate.at and existing.at and candidate.at != existing.at)
             for existing in kept
         ):
             continue
@@ -343,6 +346,19 @@ def elements_from_offered(offered: Iterable[Any], window: tuple[float, float, fl
     out: list[ScreenElement] = []
     for one in offered:
         before = tuple(one.before[-SAID_BEFORE_AT_MOST:])
+        rows = getattr(one, "rows", ())
+        if one.kind == "choose" and rows:
+            label = (*before, one.name) if one.name else before
+            for row in rows:
+                if row.shown is False and not row.at:
+                    continue
+                made = element(row.described, row.name, row.box, kind="choose",
+                               value="chosen" if row.selected else "", before=tuple(dict.fromkeys((*label, *row.before))),
+                               in_view=row.shown if one.shown is not False else False,
+                               enabled=one.enabled and row.enabled, at=row.at)
+                if made is not None:
+                    out.append(made)
+            continue
         if one.kind == "choose" and one.options:
             label = tuple(dict.fromkeys(words for words in (*before, one.name) if words))[-SAID_BEFORE_AT_MOST:]
             for index, option in enumerate(one.options):
@@ -518,9 +534,12 @@ def resolved_in_view(app: str, reference: str, *, inventory: ElementInventory | 
     for _look in range(2):
         time.sleep(SCROLLED_IN_S)
         inventory = build_inventory(app)
-        resolution = resolve_action_target(inventory, reference)
-        if resolution.element is not None and resolution.element.in_view is not False:
-            return inventory, resolution
+        matches = [candidate for candidate in inventory.elements
+                   if candidate.at == element.at and candidate.app == element.app
+                   and candidate.window == element.window and candidate.role == element.role
+                   and candidate.name == element.name and candidate.in_view is True and candidate.interactable]
+        if len(matches) == 1:
+            return inventory, TargetResolution(True, matches[0], "same control after scrolling")
     return inventory, TargetResolution(False, reason=f"{element.name or element.element_id} is still out of view "
                                                      "after its window scrolled to it")
 

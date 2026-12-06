@@ -209,3 +209,39 @@ def test_what_is_drawn_at_a_middle_is_the_control_beside_it_or_what_holds_it(mon
         assert offers._drawn_at_its_middle(object(), control, WINDOW, [holder]) is said
     # A control wholly outside its window is not in view, whatever is asked.
     assert offers._drawn_at_its_middle(object(), El("AXButton", (100, 900, 50, 20)), WINDOW, [holder]) is False
+
+
+def test_offscreen_rows_remain_discoverable_without_becoming_visible_actions(monkeypatch):
+    from core.capabilities import window_server
+    from core.perception import element_inventory as inventory
+
+    outline, rows = _outline()
+    window = El("AXWindow", WINDOW, [outline])
+    [sidebar] = offered(window, uncovered=lambda _element, _holders: None)
+    hidden = next(row for row in sidebar.rows if row.name == "Far below")
+    assert hidden.at == (0, 6) and hidden.shown is False
+    assert hidden.name not in sidebar.options
+    original = inventory.inventory_from_elements(inventory.elements_from_offered([sidebar], WINDOW))
+    candidate = next(element for element in original.elements if element.name == hidden.name)
+    assert candidate.in_view is False
+    monkeypatch.setattr(window_server, "window_of", lambda _app: window)
+    monkeypatch.setattr(inventory, "SCROLLED_IN_S", 0)
+
+    def scroll(_window, path):
+        assert path == hidden.at
+        outline.attributes["AXVisibleRows"] = [rows[-1]]
+        rows[-1].frame = (10, 200, 120, 30)
+        return True
+
+    def reread(_app):
+        result = offered(window, uncovered=lambda _element, _holders: None)
+        return inventory.inventory_from_elements(inventory.elements_from_offered(result, WINDOW))
+
+    monkeypatch.setattr(offers, "scroll_into_view", scroll)
+    monkeypatch.setattr(inventory, "build_inventory", reread)
+    _, resolved = inventory.resolved_in_view("Finder", candidate.element_id, inventory=original)
+    assert resolved.resolved and resolved.element.name == hidden.name and resolved.element.in_view is True
+
+    outline.attributes["AXVisibleRows"] = []
+    [empty] = offered(window, uncovered=lambda _element, _holders: None)
+    assert not empty.options and all(row.shown is False for row in empty.rows)
