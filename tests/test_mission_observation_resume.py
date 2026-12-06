@@ -62,6 +62,42 @@ async def test_an_invalid_dependency_cannot_run_an_unrelated_ready_step(state):
     assert state.list_all_missions()[0]["status"] == "paused"
 
 
+@pytest.mark.asyncio
+async def test_a_retained_failure_closes_dependent_steps_without_dispatch(state):
+    first = TaskNode("source", "read_report", status=TaskStatus.FAILED, error="unavailable")
+    mission = install(state, first)
+    graph = mission.graph
+    graph.add_node(TaskNode("summary", "summarize_report", preconditions=["source"]))
+    graph.add_node(TaskNode("check", "verify_summary", preconditions=["summary"]))
+    state._persist_mission(mission)
+    state._execute_node = AsyncMock()
+
+    assert await state.advance_mission(mission.mission_id) is None
+
+    state._execute_node.assert_not_awaited()
+    assert mission.status is MissionStatus.FAILED
+    assert graph.is_complete and graph.blocked_steps == 2
+    assert graph.nodes["check"].status is TaskStatus.BLOCKED
+    assert "summary" in graph.nodes["check"].error
+    assert "duration_ms" not in graph.nodes["check"].to_dict()
+    assert state.list_all_missions()[0]["status"] == "failed"
+
+
+def test_a_failed_branch_does_not_block_independent_work():
+    graph = TaskGraph("branches", "inspect two reports")
+    graph.add_node(TaskNode("first", "read_first"))
+    graph.add_node(TaskNode("second", "read_second"))
+    graph.add_node(TaskNode("summary", "summarize_first", preconditions=["first"]))
+
+    graph.mark_failed("first", "unavailable")
+
+    assert graph.nodes["summary"].status is TaskStatus.BLOCKED
+    assert [node.task_id for node in graph.get_ready_nodes()] == ["second"]
+    assert not graph.is_complete
+    graph.mark_succeeded("second")
+    assert graph.is_complete and not graph.is_successful
+
+
 def test_terminal_skips_do_not_make_a_mission_successful():
     graph = TaskGraph("skipped", "inspect")
     graph.add_node(TaskNode("inspect", "read_report", critical=False))

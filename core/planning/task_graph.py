@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from graphlib import CycleError, TopologicalSorter
@@ -38,6 +39,7 @@ class TaskStatus(StrEnum):
     AWAITING_RECONCILIATION = "awaiting_reconciliation"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    BLOCKED = "blocked"
     SKIPPED = "skipped"
     ROLLED_BACK = "rolled_back"
     RETRYING = "retrying"
@@ -95,6 +97,7 @@ class TaskNode:
             d["started_at"] = self.started_at
         if self.completed_at:
             d["completed_at"] = self.completed_at
+        if self.started_at and self.completed_at:
             d["duration_ms"] = round((self.completed_at - self.started_at) * 1000, 1)
         return d
 
@@ -236,6 +239,7 @@ class TaskGraph:
         node.result = result or {}
         node.completed_at = time.time()
         self.updated_at = time.time()
+        self.block_failed_dependents()
 
     def mark_skipped(self, task_id: str, reason: str = "") -> None:
         node = self.nodes[task_id]
@@ -252,7 +256,38 @@ class TaskGraph:
     def mark_rolled_back(self, task_id: str) -> None:
         node = self.nodes[task_id]
         node.status = TaskStatus.ROLLED_BACK
+        node.completed_at = time.time()
         self.updated_at = time.time()
+        self.block_failed_dependents()
+
+    def block_failed_dependents(self) -> int:
+        """Propagate a closed failure along its prerequisite edges."""
+        unavailable = deque(node.task_id for node in self.nodes.values() if node.status in (
+            TaskStatus.FAILED, TaskStatus.ROLLED_BACK, TaskStatus.BLOCKED,
+        ))
+        if not unavailable:
+            return 0
+
+        dependents: dict[str, list[TaskNode]] = {}
+        for node in self.nodes.values():
+            if node.status in (TaskStatus.PENDING, TaskStatus.READY):
+                for pre in node.preconditions:
+                    dependents.setdefault(pre, []).append(node)
+
+        blocked = 0
+        now = time.time()
+        while unavailable:
+            prerequisite = unavailable.popleft()
+            for node in dependents.get(prerequisite, ()):
+                if node.status in (TaskStatus.PENDING, TaskStatus.READY):
+                    node.status = TaskStatus.BLOCKED
+                    node.error = f"Prerequisite '{prerequisite}' could not be delivered"
+                    node.completed_at = now
+                    unavailable.append(node.task_id)
+                    blocked += 1
+        if blocked:
+            self.updated_at = now
+        return blocked
 
     # ------------------------------------------------------------------
     # Queries
@@ -262,7 +297,9 @@ class TaskGraph:
     def is_complete(self) -> bool:
         """Whether an admitted plan has reached a terminal state."""
         return bool(self.nodes) and all(
-            n.status in (TaskStatus.SUCCEEDED, TaskStatus.SKIPPED, TaskStatus.FAILED, TaskStatus.ROLLED_BACK)
+            n.status in (
+                TaskStatus.SUCCEEDED, TaskStatus.SKIPPED, TaskStatus.FAILED, TaskStatus.BLOCKED, TaskStatus.ROLLED_BACK,
+            )
             for n in self.nodes.values()
         )
 
@@ -278,7 +315,7 @@ class TaskGraph:
 
     @property
     def has_failures(self) -> bool:
-        return any(n.status == TaskStatus.FAILED for n in self.nodes.values())
+        return any(n.status in (TaskStatus.FAILED, TaskStatus.BLOCKED) for n in self.nodes.values())
 
     @property
     def total_steps(self) -> int:
@@ -293,6 +330,10 @@ class TaskGraph:
     def failed_steps(self) -> int:
         return sum(1 for n in self.nodes.values() if n.status == TaskStatus.FAILED)
 
+    @property
+    def blocked_steps(self) -> int:
+        return sum(node.status == TaskStatus.BLOCKED for node in self.nodes.values())
+
     def get_progress(self) -> dict[str, Any]:
         """Progress summary for dashboards."""
         total = self.total_steps
@@ -303,6 +344,7 @@ class TaskGraph:
             "total_steps": total,
             "completed": completed,
             "failed": self.failed_steps,
+            "blocked": self.blocked_steps,
             "awaiting_verification": sum(
                 node.status == TaskStatus.AWAITING_VERIFICATION for node in self.nodes.values()
             ),
@@ -344,6 +386,7 @@ class TaskGraph:
             "total_steps": self.total_steps,
             "completed": self.completed_steps,
             "failed": self.failed_steps,
+            "blocked": self.blocked_steps,
             "created_at": self.created_at,
             "completed_at": self.updated_at,
             "duration_s": round(self.updated_at - self.created_at, 1),
@@ -354,13 +397,14 @@ class TaskGraph:
 
     def get_failure_summary(self) -> str:
         """Honest failure summary for narration."""
-        failures = [n for n in self.nodes.values() if n.status == TaskStatus.FAILED]
+        failures = [n for n in self.nodes.values() if n.status in (TaskStatus.FAILED, TaskStatus.BLOCKED)]
         if not failures:
             return "No task completed successfully." if self.is_complete and not self.is_successful else ""
         parts = []
-        for f in failures:
-            parts.append(f"Step '{f.description or f.action}' failed: {f.error}")
-        return "; ".join(parts)
+        for node in failures:
+            outcome = "was blocked" if node.status is TaskStatus.BLOCKED else "failed"
+            parts.append(f"Step '{node.description or node.action}' {outcome}. {node.error}".rstrip("."))
+        return ". ".join(parts) + "."
 
     # ------------------------------------------------------------------
     # Persistence

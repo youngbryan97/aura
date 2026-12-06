@@ -353,6 +353,7 @@ class MissionState:
                 mission.narration_log.pop()
                 raise
             return None
+        blocked = graph.block_failed_dependents()
         node = self.next_mission_step(mission)
         if node is not None and node.status is TaskStatus.AWAITING_VERIFICATION:
             self._persist_mission(mission)
@@ -366,6 +367,8 @@ class MissionState:
         if node is None:
             if graph.is_complete:
                 await self._complete_mission(mission)
+            elif blocked:
+                self._persist_mission(mission)
             return None
 
         # Mark running
