@@ -102,19 +102,56 @@ def test_compute_phi_for_subset_full():
     )
 
 
-def test_max_phi_geq_full_phi():
-    """The max-phi complex must have phi >= the full system's phi."""
+def test_exclusion_uses_the_same_history_for_full_and_proper_subsets():
+    from core.consciousness.phi_core import N_NODES, PhiResult
+
     pc = _make_phi_core_with_history(200)
-    full_result = pc.compute_phi()
-    assert full_result is not None
-
-    exclusion_result = pc.compute_max_phi_complex()
-    assert exclusion_result is not None
-    _, max_phi = exclusion_result
-
-    assert max_phi >= full_result.phi_s - 1e-6, (
-        f"Max phi ({max_phi:.5f}) must be >= full system phi ({full_result.phi_s:.5f})"
+    # A different grounding (such as residual activations) can win the
+    # general Phi selector. It supplies no score to this comparison.
+    pc._last_result = PhiResult(
+        phi_s=95.0, mip_partition_a=[0], mip_partition_b=[1], mip_phi_value=95.0,
+        all_partition_phis=[95.0], tpm_n_samples=50,
     )
+    history = list(pc._state_history)
+    graph = pc._build_causal_graph_from_history(history)
+    rng = np.random.default_rng(20260804)
+    pairings = tuple(rng.permutation(len(history) - 1) for _ in range(pc._null_surrogates))
+    raw, full_phi = pc._estimate_subset_phi_from_history(
+        np.asarray(history), tuple(range(N_NODES)), graph, pairings,
+    )
+    _, max_phi = pc.compute_max_phi_complex()
+
+    comparison = pc.get_status()["exclusion_comparison"]
+    assert comparison["full_set_estimate"] == pytest.approx(full_phi)
+    assert comparison["candidate_count"] <= 8
+    assert comparison["transitions"] == len(history) - 1
+    assert comparison["full_set_raw"] == pytest.approx(raw)
+    assert comparison["null_surrogates"] == pc._null_surrogates
+    assert max_phi >= full_phi - 1e-6
+    assert max_phi < pc.current_phi
+    assert not pc.is_complex
+
+
+def test_omitted_nodes_do_not_participate_in_subset_score():
+    from core.consciousness.phi_core import PhiCore
+
+    rng = np.random.default_rng(42)
+    included = np.append(np.tile([0b00, 0b01, 0b11, 0b10], 100), 0b00)
+    enlarged = (rng.integers(0, 1 << 14, len(included)) << 2) | included
+    cut = ((0,), (1,))
+    pc = PhiCore()
+
+    exact = pc._estimate_phi_for_partition_from_history(included.tolist(), cut)
+    assert exact == pytest.approx(2 * np.log(2))
+    assert pc._estimate_phi_for_partition_from_history(enlarged.tolist(), cut) == pytest.approx(exact)
+
+
+def test_independent_forced_updates_have_zero_empirical_kl():
+    from core.consciousness.phi_core import PhiCore
+
+    # Each bit deterministically flips regardless of the other bit.
+    independent = [0, 3, 0, 3, 0]
+    assert PhiCore()._estimate_phi_for_partition_from_history(independent, ((0,), (1,))) == 0.0
 
 
 def test_get_status_includes_exclusion():
@@ -257,3 +294,26 @@ def test_vectorized_partition_math_matches_scalar_reference():
         extract_b,
     )
     assert vector_phi == pytest.approx(scalar_phi, abs=1e-12)
+
+
+def test_sampling_baseline_controls_raw_bias_without_erasing_within_side_dynamics():
+    from core.consciousness.phi_core import PhiCore
+
+    rng = np.random.default_rng(7)
+    random_history = rng.integers(0, 1 << 16, size=2000, dtype=np.int64)
+    pairings = tuple(rng.permutation(1999) for _ in range(8))
+    cut = (tuple(range(8)), tuple(range(8, 16)))
+    raw, corrected = PhiCore._score_observed_cut(random_history, cut, pairings)
+    assert raw > 3.0
+    assert corrected < 0.1
+
+    # Each side can predict its own next state exactly. Random pairing of
+    # complete transitions preserves that fact.
+    independent = np.resize(np.array([0, 3], dtype=np.int64), 2000)
+    raw, corrected = PhiCore._score_observed_cut(independent, ((0,), (1,)), pairings)
+    assert raw == corrected == 0.0
+
+    coupled = np.resize(np.array([0, 1, 3, 2], dtype=np.int64), 2000)
+    raw, corrected = PhiCore._score_observed_cut(coupled, ((0,), (1,)), pairings)
+    assert corrected > 1.3
+    assert corrected <= raw

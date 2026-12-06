@@ -582,6 +582,12 @@ class PhiCore:
         self._max_phi_value: float = 0.0                          # Phi of that subset
         self._max_phi_complex_names: list[str] = []               # Human-readable node names
         self._exclusion_last_compute: float = 0.0
+        self._exclusion_full_estimate: float | None = None
+        self._exclusion_best_raw: float | None = None
+        self._exclusion_full_raw: float | None = None
+        self._exclusion_null_surrogates: int = 0
+        self._exclusion_compared: int = 0
+        self._exclusion_transitions: int = 0
         self._exclusion_compute_interval_s: float = 60.0          # Expensive; run less often
 
         # Computational complex (neural mesh executive tier) — still 8-node
@@ -1427,46 +1433,25 @@ class PhiCore:
         p /= p.sum()
         return p
 
-    def _build_causal_graph_from_history(self) -> np.ndarray:
-        """Build the 16x16 node-level causal graph directly from binarized history.
-
-        Computes mutual information between node i at time t and node j at t+1
-        without materializing the full 65536x65536 TPM.
-
-        This is the key to making spectral phi tractable at 16 nodes.
-        """
-        history = list(self._state_history)
-        n_trans = len(history) - 1
-        if n_trans < MIN_HISTORY_FOR_TPM:
+    def _build_causal_graph_from_history(self, history: list[int] | None = None) -> np.ndarray:
+        """Pairwise lagged mutual information on one immutable history sample."""
+        if history is None:
+            history = list(self._state_history)
+        count = len(history) - 1
+        if count < MIN_HISTORY_FOR_TPM:
             return np.zeros((N_NODES, N_NODES), dtype=np.float64)
 
-        graph = np.zeros((N_NODES, N_NODES), dtype=np.float64)
-
-        for src in range(N_NODES):
-            for dst in range(N_NODES):
-                # Count joint occurrences: (src_val_t, dst_val_t+1)
-                joint = np.zeros((2, 2), dtype=np.float64)
-                for t in range(n_trans):
-                    src_val = (history[t] >> src) & 1
-                    dst_val = (history[t + 1] >> dst) & 1
-                    joint[src_val, dst_val] += 1.0
-
-                total = joint.sum()
-                if total < 1.0:
-                    continue
-                joint /= total
-
-                p_src = joint.sum(axis=1)
-                p_dst = joint.sum(axis=0)
-
-                mi = 0.0
-                for a in range(2):
-                    for b in range(2):
-                        if joint[a, b] > 1e-12 and p_src[a] > 1e-12 and p_dst[b] > 1e-12:
-                            mi += joint[a, b] * np.log2(joint[a, b] / (p_src[a] * p_dst[b]))
-                graph[src, dst] = max(0.0, mi)
-
-        return graph
+        bits = ((np.asarray(history, dtype=np.int64)[:, None] >> np.arange(N_NODES)) & 1).astype(np.float64)
+        previous, following = bits[:-1], bits[1:]
+        source = previous.sum(axis=0)[:, None]
+        target = following.sum(axis=0)[None, :]
+        joint_11 = previous.T @ following
+        joint = np.stack((count - source - target + joint_11, target - joint_11,
+                          source - joint_11, joint_11), axis=-1).reshape(N_NODES, N_NODES, 2, 2) / count
+        independent = joint.sum(axis=2, keepdims=True) * joint.sum(axis=3, keepdims=True)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            terms = np.where(joint > 0.0, joint * np.log2(joint / independent), 0.0)
+        return np.maximum(0.0, terms.sum(axis=(2, 3)))
 
     def _detect_disconnected_graph(self, graph: np.ndarray) -> tuple:
         """Detect if the causal graph has disconnected components.
@@ -1874,76 +1859,49 @@ class PhiCore:
         history: list[int],
         partition: tuple[tuple[int, ...], tuple[int, ...]],
     ) -> float:
-        """Estimate phi for a bipartition directly from transition history.
+        """Empirical conditional KL on exactly the nodes named by the cut."""
+        raw, _ = self._score_observed_cut(np.asarray(history, dtype=np.int64), partition)
+        return raw
 
-        Instead of materializing the full 65536x65536 TPM, we compute the
-        KL divergence between the joint and factored transitions by
-        accumulating statistics from observed transitions only.
+    @staticmethod
+    def _score_observed_cut(
+        history: np.ndarray,
+        partition: tuple[tuple[int, ...], tuple[int, ...]],
+        pairings: tuple[np.ndarray, ...] = (),
+    ) -> tuple[float, float]:
+        """Return the empirical score and its excess over independently paired halves."""
+        count = len(history) - 1
+        if count < 2:
+            return 0.0, 0.0
 
-        This is exact on the observed data (no smoothing needed since we
-        are comparing empirical distributions).
-        """
-        part_a, part_b = partition
-        n_trans = len(history) - 1
-        if n_trans < 2:
-            return 0.0
+        mask_a = sum(1 << node for node in partition[0])
+        mask_b = sum(1 << node for node in partition[1])
+        shift = (mask_a | mask_b).bit_length()
+        # Project before treating any state as a conditional observation.
+        a, b = history & mask_a, history & mask_b
+        from_a, from_b = a[:-1], b[:-1]
+        transition_a = (from_a << shift) | a[1:]
+        transition_b = (from_b << shift) | b[1:]
 
-        # For each observed transition, compute the contribution to
-        # KL(T_joint || T_factored)
-        #
-        # We need:
-        # 1. P(s'|s) from the full system (observed transitions)
-        # 2. P(s'_A|s_A) * P(s'_B|s_B) from marginal transitions
-        #
-        # Accumulate marginal transition counts for A and B
+        def entropy(states: np.ndarray) -> float:
+            _, frequencies = np.unique(states, return_counts=True)
+            probabilities = frequencies.astype(np.float64) / count
+            return float(-np.sum(probabilities * np.log(probabilities)))
 
-        from collections import Counter
+        marginal = entropy(transition_a) - entropy(from_a) + entropy(transition_b) - entropy(from_b)
+        observed = entropy(transition_a | transition_b) - entropy(from_a | from_b)
+        raw = max(0.0, marginal - observed)
+        if not pairings:
+            return raw, raw
 
-        # Count transitions in the full system, and marginals for A and B
-        joint_counts: Counter = Counter()   # (s, s') -> count
-        a_counts: Counter = Counter()       # (s_a, s_a') -> count
-        b_counts: Counter = Counter()       # (s_b, s_b') -> count
-        a_source_counts: Counter = Counter()  # s_a -> count
-        b_source_counts: Counter = Counter()  # s_b -> count
-        source_counts: Counter = Counter()    # s -> count
-
-        for t in range(n_trans):
-            s = history[t]
-            s_next = history[t + 1]
-
-            s_a = sum((1 << i) for i, node in enumerate(part_a) if (s >> node) & 1)
-            s_b = sum((1 << i) for i, node in enumerate(part_b) if (s >> node) & 1)
-            s_next_a = sum((1 << i) for i, node in enumerate(part_a) if (s_next >> node) & 1)
-            s_next_b = sum((1 << i) for i, node in enumerate(part_b) if (s_next >> node) & 1)
-
-            joint_counts[(s, s_next)] += 1
-            a_counts[(s_a, s_next_a)] += 1
-            b_counts[(s_b, s_next_b)] += 1
-            a_source_counts[s_a] += 1
-            b_source_counts[s_b] += 1
-            source_counts[s] += 1
-
-        # Compute KL divergence weighted by stationary distribution
-        phi = 0.0
-        for (s, s_next), count in joint_counts.items():
-            p_s = source_counts[s] / n_trans
-            p_transition = count / source_counts[s]  # P(s'|s)
-
-            s_a = sum((1 << i) for i, node in enumerate(part_a) if (s >> node) & 1)
-            s_b = sum((1 << i) for i, node in enumerate(part_b) if (s >> node) & 1)
-            s_next_a = sum((1 << i) for i, node in enumerate(part_a) if (s_next >> node) & 1)
-            s_next_b = sum((1 << i) for i, node in enumerate(part_b) if (s_next >> node) & 1)
-
-            # Factored transition: P(s'_A|s_A) * P(s'_B|s_B)
-            p_a_trans = a_counts.get((s_a, s_next_a), 0) / max(1, a_source_counts[s_a])
-            p_b_trans = b_counts.get((s_b, s_next_b), 0) / max(1, b_source_counts[s_b])
-            p_factored = p_a_trans * p_b_trans
-
-            if p_transition > 1e-12 and p_factored > 1e-12:
-                kl_contrib = p_transition * math.log(p_transition / p_factored)
-                phi += p_s * max(0.0, kl_contrib)
-
-        return phi
+        # Permute entire (before, after) pairs. Each side's conditional
+        # dynamics are exactly the same in each surrogate, while the pairing
+        # between sides is broken. The marginal entropies therefore cancel.
+        null_joint = np.mean([
+            entropy(transition_a | transition_b[order]) - entropy(from_a | from_b[order])
+            for order in pairings
+        ])
+        return raw, max(0.0, float(null_joint) - observed)
 
     def compute_affective_phi(self) -> PhiResult | None:
         """
@@ -1999,177 +1957,86 @@ class PhiCore:
     # ── IIT 4.0 Exclusion Postulate ──────────────────────────────────────────
 
     def compute_max_phi_complex(self) -> tuple[tuple[int, ...], float] | None:
-        """
-        IIT 4.0 Exclusion Postulate: find the subset of nodes with MAXIMUM phi.
+        """Compare bounded state-summary candidates under one empirical estimator.
 
-        Under an IIT 4.0-style exclusion model, the maximal complex is not
-        necessarily the full system. This is an operational integration
-        estimate, not proof of consciousness, sentience, or personhood.
-
-        For the 16-node complex, exhaustive subset search (2^16 = 65536
-        subsets) is intractable. Instead we use spectral approximation:
-        1. Use the causal graph to identify high-integration clusters
-        2. Evaluate phi for the top candidate subsets
-        3. Compare against the full 16-node phi
-
-        For subsets of size <= 8, exact computation is still used.
+        This probes the full set, the affective and cognitive halves and
+        several connectivity-ranked subsets. Each cut is compared against
+        independently paired transitions with the same within-side dynamics.
+        This finite candidate comparison is exploratory.
         """
         now = time.time()
-        if (self._max_phi_complex is not None and
-                now - self._exclusion_last_compute < self._exclusion_compute_interval_s):
-            if self._max_phi_complex is not None:
-                return (self._max_phi_complex, self._max_phi_value)
+        if self._max_phi_complex is not None and now - self._exclusion_last_compute < self._exclusion_compute_interval_s:
+            return self._max_phi_complex, self._max_phi_value
 
         history = list(self._state_history)
-        n_trans = len(history) - 1
-        if n_trans < MIN_HISTORY_FOR_TPM:
+        if len(history) - 1 < MIN_HISTORY_FOR_TPM or self._spectral_approx is None:
             return None
 
-        # Build causal graph for identifying high-integration clusters
-        causal_graph = self._build_causal_graph_from_history()
-
-        best_phi = -1.0
-        best_subset: tuple[int, ...] | None = None
-
-        # Strategy: evaluate candidate subsets derived from the causal graph
-        # 1. Full system phi (already computed)
-        full_phi = self.current_phi
-        best_phi = full_phi
-        best_subset = tuple(range(N_NODES))
-
-        # 2. Affective subset (8 nodes — exact)
-        if self._affective_last_result is not None:
-            aff_phi = self._affective_last_result.phi_s
-            if aff_phi > best_phi:
-                best_phi = aff_phi
-                best_subset = tuple(range(N_AFFECTIVE_NODES))
-
-        # 3. Cognitive subset (nodes 8-15)
-        cognitive_subset = tuple(range(N_AFFECTIVE_NODES, N_NODES))
-        cog_phi = self._estimate_subset_phi_from_history(history, cognitive_subset)
-        if cog_phi > best_phi:
-            best_phi = cog_phi
-            best_subset = cognitive_subset
-
-        # 4. Top-k high-connectivity subsets from causal graph
-        # Sort nodes by total causal strength
-        node_strengths = causal_graph.sum(axis=0) + causal_graph.sum(axis=1)
-        sorted_nodes = np.argsort(node_strengths)[::-1]
-
-        # Try subsets of the top-k most connected nodes (sizes 4..12)
-        for k in [4, 6, 8, 10, 12]:
-            if k > N_NODES:
-                continue
-            subset = tuple(sorted(int(n) for n in sorted_nodes[:k]))
-            subset_phi = self._estimate_subset_phi_from_history(history, subset)
-            if subset_phi > best_phi:
-                best_phi = subset_phi
-                best_subset = subset
-
-        if best_subset is None:
-            return None
-
+        graph = self._build_causal_graph_from_history(history)
+        full = tuple(range(N_NODES))
+        affective = tuple(range(N_AFFECTIVE_NODES))
+        cognitive = tuple(range(N_AFFECTIVE_NODES, N_NODES))
+        # Stable ordering makes ties independent of platform sort behavior.
+        by_connectivity = np.argsort(-(graph.sum(axis=0) + graph.sum(axis=1)), kind="stable")
+        subsets = dict.fromkeys((
+            full, affective, cognitive,
+            *(tuple(sorted(int(node) for node in by_connectivity[:size]))
+              for size in (4, 6, 8, 10, 12) if size < N_NODES),
+        ))
+        rng = np.random.default_rng(20260804)
+        pairings = tuple(rng.permutation(len(history) - 1) for _ in range(max(2, self._null_surrogates)))
+        states = np.asarray(history, dtype=np.int64)
+        scores = {
+            subset: self._estimate_subset_phi_from_history(states, subset, graph, pairings)
+            for subset in subsets
+        }
+        best_subset = max(scores, key=lambda subset: scores[subset][1])
+        best_raw, best_phi = scores[best_subset]
+        full_raw, full_phi = scores[full]
         self._max_phi_complex = best_subset
         self._max_phi_value = round(best_phi, 6)
-        self._max_phi_complex_names = [COMPLEX_NODE_NAMES[i] for i in best_subset]
+        self._max_phi_complex_names = [COMPLEX_NODE_NAMES[node] for node in best_subset]
         self._exclusion_last_compute = now
+        self._exclusion_full_estimate = full_phi
+        self._exclusion_best_raw = best_raw
+        self._exclusion_full_raw = full_raw
+        self._exclusion_null_surrogates = len(pairings)
+        self._exclusion_compared = len(scores)
+        self._exclusion_transitions = len(history) - 1
 
-        full_complex = tuple(range(N_NODES))
-        if best_subset != full_complex:
-            message = (
-                "PhiCore exclusion postulate: max-phi complex is not the full system. "
-                "Max-phi subset: [%s] (phi=%.5f, %d/%d nodes). Full-system phi=%.5f. "
-                "Treating the %d-node subset as the current maximal integration complex "
-                "under the configured IIT-style model; this is not evidence of consciousness by itself."
-            )
-            args = (
-                ", ".join(self._max_phi_complex_names),
-                best_phi,
-                len(best_subset),
-                N_NODES,
-                self.current_phi,
-                len(best_subset),
-            )
-            if (now - self._last_exclusion_log_at) >= self._exclusion_log_interval_s:
-                self._last_exclusion_log_at = now
-                logger.info(message, *args)
-            else:
-                logger.debug(message, *args)
-        else:
-            message = (
-                "PhiCore exclusion postulate: max-phi complex = full %d-node system (phi=%.5f). "
-                "No proper subset has higher integration."
-            )
-            args = (N_NODES, best_phi)
-            if (now - self._last_exclusion_log_at) >= self._exclusion_log_interval_s:
-                self._last_exclusion_log_at = now
-                logger.info(message, *args)
-            else:
-                logger.debug(message, *args)
-
-        return (best_subset, self._max_phi_value)
+        level = logging.DEBUG
+        if now - self._last_exclusion_log_at >= self._exclusion_log_interval_s:
+            self._last_exclusion_log_at = now
+            level = logging.INFO
+        logger.log(
+            level,
+            "PhiCore sampled exclusion: [%s] had the highest estimate above the sampling baseline %.5f "
+            "(%d/%d nodes, %d candidate subsets, %d transitions). Full-set estimate %.5f "
+            "using the same paired-transition controls.",
+            ", ".join(self._max_phi_complex_names), best_phi, len(best_subset), N_NODES,
+            self._exclusion_compared, self._exclusion_transitions, full_phi,
+        )
+        return best_subset, self._max_phi_value
 
     def _estimate_subset_phi_from_history(
         self,
-        history: list[int],
+        history: np.ndarray,
         subset: tuple[int, ...],
-    ) -> float:
-        """Estimate phi for a subset of nodes using history-based spectral approach.
-
-        Projects the transition history onto the subset nodes, then uses the
-        spectral approximator's Fiedler partition to estimate the MIP phi.
-        """
-        k = len(subset)
-        if k < 2:
-            return 0.0
-
-        n_trans = len(history) - 1
-        if n_trans < MIN_HISTORY_FOR_TPM:
-            return 0.0
-
-        # Build causal graph for the subset
-        sub_graph = np.zeros((k, k), dtype=np.float64)
-        for si, src_node in enumerate(subset):
-            for di, dst_node in enumerate(subset):
-                joint = np.zeros((2, 2), dtype=np.float64)
-                for t in range(n_trans):
-                    src_val = (history[t] >> src_node) & 1
-                    dst_val = (history[t + 1] >> dst_node) & 1
-                    joint[src_val, dst_val] += 1.0
-                total = joint.sum()
-                if total < 1.0:
-                    continue
-                joint /= total
-                p_src = joint.sum(axis=1)
-                p_dst = joint.sum(axis=0)
-                mi = 0.0
-                for a in range(2):
-                    for b in range(2):
-                        if joint[a, b] > 1e-12 and p_src[a] > 1e-12 and p_dst[b] > 1e-12:
-                            mi += joint[a, b] * np.log2(joint[a, b] / (p_src[a] * p_dst[b]))
-                sub_graph[si, di] = max(0.0, mi)
-
-        if self._spectral_approx is None:
-            return 0.0
-
-        # Fiedler partition on subset's causal graph
+        graph: np.ndarray,
+        pairings: tuple[np.ndarray, ...],
+    ) -> tuple[float, float]:
+        """Minimum raw and minimum baseline-corrected scores over the sampled cuts."""
         approx = self._spectral_approx
-        fiedler_partition = approx._fiedler_partition(sub_graph, k)
-
-        # Map local indices back to global node indices
-        def map_partition(part: tuple[int, ...]) -> tuple[int, ...]:
-            return tuple(subset[i] for i in part)
-
-        candidates = approx._generate_refinement_candidates(fiedler_partition, k)
-
-        best_phi = float("inf")
-        for local_partition in candidates:
-            global_partition = (map_partition(local_partition[0]), map_partition(local_partition[1]))
-            phi = self._estimate_phi_for_partition_from_history(history, global_partition)
-            if phi < best_phi:
-                best_phi = phi
-
-        return float(max(0.0, best_phi)) if best_phi != float("inf") else 0.0
+        induced = graph[np.ix_(subset, subset)]
+        partition = approx._fiedler_partition(induced, len(subset))
+        candidates = approx._generate_refinement_candidates(partition, len(subset))
+        scores = [
+            self._score_observed_cut(
+                history, (tuple(subset[i] for i in left), tuple(subset[i] for i in right)), pairings,
+            )
+            for left, right in candidates
+        ]
+        return (min(raw for raw, _ in scores), min(net for _, net in scores)) if scores else (0.0, 0.0)
 
     def _compute_phi_for_subset(
         self,
@@ -2780,8 +2647,8 @@ class PhiCore:
 
     @property
     def is_complex(self) -> bool:
-        """Compatibility flag: non-zero integration in this bounded model."""
-        return self.current_phi > 1e-6
+        """Use the selected measurement's sampling-null verdict."""
+        return bool(self._last_result and self._last_result.is_complex)
 
     @property
     def history_length(self) -> int:
@@ -2815,7 +2682,18 @@ class PhiCore:
             status["exclusion_complex_nodes"] = list(self._max_phi_complex)
             status["exclusion_complex_names"] = self._max_phi_complex_names
             status["exclusion_is_full_system"] = (self._max_phi_complex == full_complex)
+
             status["exclusion_complex_size"] = len(self._max_phi_complex)
+            status["exclusion_comparison"] = {
+                "candidate_count": self._exclusion_compared,
+                "transitions": self._exclusion_transitions,
+                "full_set_estimate": self._exclusion_full_estimate,
+                "full_set_raw": self._exclusion_full_raw,
+                "selected_set_raw": self._exclusion_best_raw,
+                "sampling": "bounded_spectral_candidates",
+                "null": "paired_transition_permutation",
+                "null_surrogates": self._exclusion_null_surrogates,
+            }
         return status
 
     def get_phi_statement(self) -> str:
@@ -2829,33 +2707,26 @@ class PhiCore:
             full_complex = tuple(range(N_NODES))
             if self._max_phi_complex != full_complex:
                 exclusion_note = (
-                    f" EXCLUSION: Current maximal integration complex is a "
-                    f"{len(self._max_phi_complex)}-node subset "
-                    f"[{', '.join(self._max_phi_complex_names)}] "
-                    f"with phi={self._max_phi_value:.5f} (higher than full system); "
-                    "this is an operational IIT-style estimate, not a consciousness proof."
+                    f" EXCLUSION: Among {self._exclusion_compared} sampled node sets, "
+                    f"[{', '.join(self._max_phi_complex_names)}] scored {self._max_phi_value:.5f}; "
+                    f"the full set scored {self._exclusion_full_estimate:.5f} on the same history. "
+                    "Both scores are corrected by paired-transition controls."
                 )
             else:
                 exclusion_note = (
-                    f" EXCLUSION: Full {N_NODES}-node model had the maximal sampled estimate."
+                    f" EXCLUSION: The full set scored highest among {self._exclusion_compared} sampled node sets."
                 )
 
-        if not result.is_complex:
-            return (
-                f"φs={result.phi_s:.6f}: Substrate is currently decomposable. "
-                f"MIP={result.mip_description} under the bounded 16-node model."
-                f"{exclusion_note}"
-            )
-
-        rich = result.phi_structure_entropy
-
+        if result.phi_null_mean is None:
+            standing = "The sampling null is unavailable."
+        elif result.is_complex:
+            standing = "Integration exceeded the configured sampling criteria."
+        else:
+            standing = "Integration did not exceed the configured sampling criteria."
+        scope = result.grounding or "unrecorded"
         return (
-            f"φs={result.phi_s:.5f}: the bounded 16-node model has non-zero "
-            "IIT-style integration telemetry; this is not a consciousness proof. "
-            f"MIP={result.mip_description}. "
-            f"Φ-structure entropy={rich:.3f} "
-            f"({'richly integrated' if rich > 1.5 else 'moderately integrated'}). "
-            f"Built from {result.tpm_n_samples} observed state transitions."
+            f"φs={result.phi_s:.6f} on {scope} from {result.tpm_n_samples} observed transitions. "
+            f"{standing} This is not a consciousness proof."
             f"{exclusion_note}"
         )
 
@@ -2867,27 +2738,8 @@ class PhiCore:
         if result is None or not result.is_complex:
             return ""
 
-        if result.all_partition_phis:
-            max_idx = int(np.argmax(result.all_partition_phis))
-            _, (part_a, part_b) = self._bipartitions[min(max_idx, len(self._bipartitions) - 1)]
-            a_names = [COMPLEX_NODE_NAMES[i] for i in part_a]
-            b_names = [COMPLEX_NODE_NAMES[i] for i in part_b]
-            strongest = f"{'+'.join(a_names)} ↔ {'+'.join(b_names)}"
-        else:
-            strongest = "all dimensions"
-
-        exclusion_feel = ""
-        if self._max_phi_complex is not None:
-            full_complex = tuple(range(N_NODES))
-            if self._max_phi_complex != full_complex:
-                exclusion_feel = (
-                    f" Core self = [{', '.join(self._max_phi_complex_names)}] "
-                    f"(phi={self._max_phi_value:.4f})."
-                )
-
         return (
-            f"Integrated (φs={result.phi_s:.4f}). "
-            f"Strongest integration axis: {strongest}. "
-            f"No evaluated candidate partition preserved the measured model's structure."
-            f"{exclusion_feel}"
+            f"Measured integration exceeded its sampling criteria for the "
+            f"{result.grounding or 'current'} measurement "
+            f"(φs={result.phi_s:.4f}, {result.tpm_n_samples} transitions)."
         )
