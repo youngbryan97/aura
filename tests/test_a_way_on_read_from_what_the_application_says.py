@@ -124,3 +124,26 @@ def test_a_row_is_chosen_where_it_cannot_be_pressed(monkeypatch) -> None:
     assert way_on._pressed_or_chosen({"name": "Documents", "actions": ["AXShowMenu"], "selectable": True}, press)
     assert not way_on._pressed_or_chosen({"name": "Text", "actions": [], "selectable": False}, press)
     assert done == [("Play", "AXPress"), ("Documents", "AXSelected", True)]
+
+
+def test_what_the_window_holds_out_of_view_is_looked_for_where_nothing_in_view_leads_on(monkeypatch) -> None:
+    """LIVE 6 December 2026 En Croissant's start page held its "Puzzles" card cut off at the foot of the window."""
+    reading = _reading(
+        [_card("Play Chess", "Play against an engine or a friend", "Play", 0.1),
+         _card("Import Game", "Import a game from a PGN", "Import", 0.5),
+         _card("Puzzles", "Train your chess skills", "Train", 0.2, shown=False)], [])
+    brought: list[list[int]] = []
+    monkeypatch.setattr(way_on, "brought_into_view", lambda _n, _app, _b, at: brought.append(list(at)) or True)
+    monkeypatch.setattr(way_on, "what_each_says_it_does",
+                        lambda act, controls: [0.9 if any(r["text"] == "Train" for r in c) else 0.0 for c in controls])
+    keep: dict = {}
+    assert asyncio.run(way_on._a_way_on_further_down("en-croissant", "train my chess skills", [0.05, 0.0], reading,
+                                                     keep))
+    assert brought == [[0, 3, 2]]
+    # Brought into view once in a pursuit; not again.
+    assert not asyncio.run(way_on._a_way_on_further_down("en-croissant", "train my chess skills", [0.05, 0.0],
+                                                         reading, keep))
+    # Where nothing out of view stands out over what is in view, nothing is scrolled.
+    monkeypatch.setattr(way_on, "what_each_says_it_does", lambda act, controls: [0.0 for _c in controls])
+    assert not asyncio.run(way_on._a_way_on_further_down("en-croissant", "play", [0.9, 0.0], reading, {}))
+    assert brought == [[0, 3, 2]]

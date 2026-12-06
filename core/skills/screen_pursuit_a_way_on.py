@@ -50,19 +50,20 @@ def _middle(box: Any) -> tuple[float, float]:
     return ((float(box[0]) + float(box[2])) / 2, (float(box[1]) + float(box[3])) / 2)
 
 
-def _from_the_tree(reading: dict[str, Any]) -> list[dict[str, Any]]:
+def _from_the_tree(reading: dict[str, Any], *, out_of_view: bool = False) -> list[dict[str, Any]]:
     """The things to press the window's application says it has and shows (core/perception/what_a_window_offers.py),
     each as the runs of words that say what it does: a button with the words read before it (a card's heading and its
     line, then the button), and each option of a choice (a radio button, a row of a sidebar) with the choice's label
     and the heading the row is under. Each run carries the control it
     belongs to, and the one that is pressed carries where the control is in the tree, so that it is pressed as the
     application knows it and not by where its words are drawn. Fields, boxes and sliders are set as settings
-    (core/skills/screen_pursuit_a_setting.py), not pressed as ways on."""
+    (core/skills/screen_pursuit_a_setting.py), not pressed as ways on. With ``out_of_view``, those it holds out of
+    view instead: further down a page, scrolled away."""
     from core.perception.what_a_window_offers import CHOOSE, PRESS
 
     found: list[dict[str, Any]] = []
     for at, one in enumerate(reading.get("offered") or []):
-        if not isinstance(one, Mapping) or one.get("shown") is False or one.get("enabled") is False:
+        if not isinstance(one, Mapping) or (one.get("shown") is False) != out_of_view or one.get("enabled") is False:
             continue
         before = list(zip(one.get("before") or (), one.get("before_boxes") or (), strict=False))
         headings: list[tuple[str, ...]] = []
@@ -697,6 +698,38 @@ def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
         came_of_it(heard, text, False)
 
 
+async def _a_way_on_further_down(target_app: str, act: str, scores: list[float], reading: dict[str, Any],
+                                 keep: dict[str, Any]) -> bool:
+    """Where nothing in view leads on, the controls the window's application holds out of view are read with those in
+    view, as a person scrolls a page to look further down; one out of view that stands out over everything is brought
+    into view by its application, to be pressed at the next look. Whether one was. LIVE 6 December 2026 En Croissant's
+    start page held its "Puzzles" card cut off at the foot of the window, there in its tree all the same."""
+    hidden = _controls(_from_the_tree(reading, out_of_view=True))
+    window_number = reading.get("window_number")
+    if not hidden or not window_number or not scores:
+        return False
+    said = await asyncio.to_thread(what_each_says_it_does, act, hidden)
+    if said is None or len(said) != len(hidden):
+        return False
+    every = [*scores, *said]
+    best = _stands_out(every)
+    if best is None or best < len(scores) or every[best] <= float(np.median(every)):
+        return False
+    control = hidden[best - len(scores)]
+    pressed = next((region for region in control if region.get("native_button") and region.get("at")), None)
+    label = " / ".join(region["text"] for region in control)
+    brought: list[str] = keep.setdefault("ways_on_brought_into_view", [])
+    if pressed is None or label in brought:
+        return False
+    brought.append(label)
+    if not await asyncio.to_thread(brought_into_view, window_number, target_app, list(reading.get("bounds") or []),
+                                   pressed["at"]):
+        return False
+    logger.info("of what %r holds out of view, %r stands out for %r (%.2f); brought into view", target_app, label[:80],
+                act[:60], every[best])
+    return True
+
+
 async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], reading: dict[str, Any],
                             read_screen: Any, from_a_window: bool, *,
                             transitions: dict[str, tuple[str, ...]] | None = None) -> bool:
@@ -812,6 +845,10 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
                         "to her", texts[chosen][:80], target_app)
             exhausted = True
     if chosen is None or exhausted:
+        # What the window holds out of view, read as well: a person who finds nothing in view that leads on scrolls
+        # to look further down.
+        if await _a_way_on_further_down(target_app, acts[act], scores, reading, keep):
+            return True
         # Where a press of hers brought this surface and nothing on it leads on, back to the one it left, where the
         # other ways were (core/skills/screen_pursuit_the_way_back.py). LIVE 5 December 2026 "Train" brought puzzle
         # training for "start a fresh game", and she pressed what had come with it for five minutes.
