@@ -37,6 +37,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -415,7 +416,7 @@ def _cache_key_stamp(config_path: Path, index_path: Path) -> tuple[float, float]
     return (_mtime(config_path), _mtime(index_path))
 
 
-def get_model_artifact_profile(model_path: str) -> ModelArtifactProfile:
+def get_model_artifact_profile(model_path: str, *, fresh: bool = False) -> ModelArtifactProfile:
     """Return the (cached) measured profile for a model artifact path.
 
     The mtime-validated cache below is the source of truth, but computing its
@@ -438,9 +439,9 @@ def get_model_artifact_profile(model_path: str) -> ModelArtifactProfile:
     raw_key = str(model_path or "")
     now = time.monotonic()
     with _PROFILE_CACHE_LOCK:
-        fresh = _PROFILE_FAST_CACHE.get(raw_key)
-        if fresh is not None and (now - fresh[0]) < _PROFILE_REVALIDATE_INTERVAL_S:
-            return fresh[1]
+        entry = _PROFILE_FAST_CACHE.get(raw_key)
+        if not fresh and entry is not None and (now - entry[0]) < _PROFILE_REVALIDATE_INTERVAL_S:
+            return entry[1]
 
     resolved = raw_key
     try:
@@ -455,7 +456,7 @@ def get_model_artifact_profile(model_path: str) -> ModelArtifactProfile:
     stamp = _cache_key_stamp(config_path, index_path)
     with _PROFILE_CACHE_LOCK:
         cached = _PROFILE_CACHE.get(cache_id)
-        if cached is not None and cached[0] == stamp:
+        if not fresh and cached is not None and cached[0] == stamp:
             # Inline, NOT via a helper: `_PROFILE_CACHE_LOCK` is a plain
             # threading.Lock and therefore not reentrant, so any helper that
             # re-acquires it from inside this block self-deadlocks. That is not
@@ -699,8 +700,7 @@ def build_model_artifact_descriptor(
     root = Path(model_path).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("model_artifact_not_directory")
-    reset_model_artifact_profile_cache()
-    profile = get_model_artifact_profile(str(root))
+    profile = get_model_artifact_profile(str(root), fresh=True)
     if not profile.exists or not profile.measured:
         raise ValueError("model_artifact_unmeasured")
 
@@ -793,6 +793,12 @@ def model_artifact_file_signature(
     return tuple(signatures)
 
 
+_ARTIFACT_PROOF_LOCK = threading.Lock()
+_ARTIFACT_PROOFS_IN_FLIGHT: dict[
+    tuple[bytes, str, tuple[tuple[str, int, int, int, int, int], ...]], Future[None],
+] = {}
+
+
 def validate_model_artifact_files(
     descriptor: dict[str, object], *, model_path: str | Path
 ) -> None:
@@ -802,11 +808,32 @@ def validate_model_artifact_files(
     verification lane. Subsequent calls recheck the complete file inventory.
     """
     validate_model_artifact_descriptor(descriptor, model_path=model_path)
-    _validate_model_artifact_files_cached(
+    key = (
         _canonical_json_bytes(descriptor),
         str(Path(model_path).expanduser().resolve(strict=True)),
         model_artifact_file_signature(model_path),
     )
+    with _ARTIFACT_PROOF_LOCK:
+        pending = _ARTIFACT_PROOFS_IN_FLIGHT.get(key)
+        if pending is None:
+            observed: Future[None] = Future()
+            _ARTIFACT_PROOFS_IN_FLIGHT[key] = observed
+    if pending is not None:
+        pending.result()
+        # The caller may have waited behind a full checkpoint read. Its
+        # original signature is no longer enough to attribute the receipt.
+        if model_artifact_file_signature(model_path) != key[2]:
+            raise ValueError("model_artifact_changed_while_waiting_for_validation")
+        return
+    try:
+        _validate_model_artifact_files_cached(*key)
+        observed.set_result(None)
+    except BaseException as exc:
+        observed.set_exception(exc)
+        raise
+    finally:
+        with _ARTIFACT_PROOF_LOCK:
+            _ARTIFACT_PROOFS_IN_FLIGHT.pop(key, None)
 
 
 @lru_cache(maxsize=8)

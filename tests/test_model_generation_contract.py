@@ -481,3 +481,64 @@ def test_active_pointer_accepts_one_complete_identity_bound_promotion(
 
     other = _artifact(tmp_path, name="same-width-unqualified-model")
     assert model_registry.get_active_cortex_serving_limits(other) is None
+
+
+def test_checkpoint_inventory_rechecks_every_shard_after_all_reads(tmp_path, monkeypatch):
+    from core.brain.llm.latent_cortex import recurrence_adapter_identity_v2 as identity
+
+    root = _artifact(tmp_path)
+    second = root / "second.safetensors"
+    second.write_bytes(b"another shard")
+    original_shards = identity._checkpoint_shards
+    snapshots = 0
+
+    def observed(path):
+        nonlocal snapshots
+        snapshots += 1
+        if snapshots == 2:
+            (root / "model.safetensors").write_bytes(b"replaced first shard")
+        return original_shards(path)
+
+    monkeypatch.setattr(identity, "_checkpoint_shards", observed)
+    with pytest.raises(ValueError, match="base_checkpoint_changed_while_hashing"):
+        identity.full_weight_checkpoint_identity(root)
+
+
+def test_checkpoint_verification_shares_an_in_flight_read(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import Future, ThreadPoolExecutor
+
+    from core.brain.llm import model_artifact_profile as profiles
+
+    artifact = _artifact(tmp_path)
+    descriptor = build_model_artifact_descriptor(artifact)
+    real_hash = profiles._validate_model_artifact_files_cached
+    entered = threading.Event()
+    waiting = threading.Event()
+    release = threading.Event()
+    hashes = []
+
+    def slow_hash(*key):
+        hashes.append(key)
+        entered.set()
+        assert release.wait(5.0)
+        return real_hash(*key)
+
+    class TrackingFuture(Future):
+        def result(self, timeout=None):
+            waiting.set()
+            return super().result(timeout)
+
+    monkeypatch.setattr(profiles, "_validate_model_artifact_files_cached", slow_hash)
+    monkeypatch.setattr(profiles, "Future", TrackingFuture)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        one = pool.submit(profiles.validate_model_artifact_files, descriptor, model_path=artifact)
+        try:
+            assert entered.wait(5.0)
+            two = pool.submit(profiles.validate_model_artifact_files, descriptor, model_path=artifact)
+            assert waiting.wait(5.0)
+        finally:
+            release.set()
+        assert one.result(timeout=5.0) is None
+        assert two.result(timeout=5.0) is None
+    assert len(hashes) == 1

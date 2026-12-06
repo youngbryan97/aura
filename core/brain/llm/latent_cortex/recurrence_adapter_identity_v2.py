@@ -13,8 +13,10 @@ import hashlib
 import importlib.metadata
 import json
 import math
+import os
 import platform
 import re
+import stat
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Never
@@ -383,41 +385,46 @@ def _personality_identity(value: Any) -> dict[str, Any]:
     }
 
 
-def full_weight_checkpoint_identity(model_path: str | Path) -> dict[str, Any]:
-    """Full-hash a stable checkpoint; structural hashes are not proof roots."""
-
-    root = Path(model_path).expanduser().resolve(strict=True)
-    files = (
-        sorted(root.glob("*.safetensors"))
-        or sorted(root.glob("*.npz"))
-        or sorted(root.glob("*.gguf"))
-    )
+def _checkpoint_shards(root: Path) -> tuple[tuple[Path, os.stat_result], ...]:
+    files = sorted(root.glob("*.safetensors")) or sorted(root.glob("*.npz")) or sorted(root.glob("*.gguf"))
     if not files:
         _fail("base_checkpoint_files_missing")
-    combined = hashlib.sha256()
+    entries = []
     for path in files:
-        if path.is_symlink():
+        info = path.stat(follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
             _fail("base_checkpoint_symlink_rejected")
-        before = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            _fail("base_checkpoint_shard_not_regular")
+        entries.append((path, info))
+    return tuple(entries)
+
+
+def _weight_version(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def full_weight_checkpoint_identity(model_path: str | Path) -> dict[str, Any]:
+    """Full-hash one stable checkpoint inventory from pinned file descriptors."""
+    root = Path(model_path).expanduser().resolve(strict=True)
+    entries = _checkpoint_shards(root)
+    snapshot = tuple((path, _weight_version(info)) for path, info in entries)
+    combined = hashlib.sha256()
+    buffer = memoryview(bytearray(4 * 1024 * 1024))
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    for path, expected in snapshot:
         digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b""):
-                digest.update(chunk)
-        after = path.stat()
-        if (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime_ns,
-        ) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-        ):
-            _fail("base_checkpoint_changed_while_hashing")
+        with os.fdopen(os.open(path, flags), "rb", buffering=0) as handle:
+            if _weight_version(os.fstat(handle.fileno())) != expected:
+                _fail("base_checkpoint_changed_before_hashing")
+            while size := handle.readinto(buffer):
+                digest.update(buffer[:size])
+            if _weight_version(os.fstat(handle.fileno())) != expected:
+                _fail("base_checkpoint_changed_while_hashing")
         combined.update(f"{path.name}:{digest.hexdigest()};".encode("ascii"))
-    return {"fingerprint": combined.hexdigest(), "method": "sha256", "files": len(files)}
+    if tuple((path, _weight_version(info)) for path, info in _checkpoint_shards(root)) != snapshot:
+        _fail("base_checkpoint_changed_while_hashing")
+    return {"fingerprint": combined.hexdigest(), "method": "sha256", "files": len(entries)}
 
 
 def personality_bundle_identity(adapter_path: str | Path | None) -> dict[str, Any]:
