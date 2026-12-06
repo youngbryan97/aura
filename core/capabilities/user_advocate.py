@@ -31,6 +31,12 @@ from core.governance.capability_chain import (  # noqa: E402
 )
 from core.runtime.errors import record_degradation
 
+#: The effect scopes (core/skills/catalog_policy.py) of acts whose effect stays with her: what they read, work out or
+#: write is hers, and reaches no one else.
+_STAYS_WITH_HER = frozenset(
+    {"status", "read_only", "pure_compute", "sandboxed_compute", "state_mutation", "read_write_artifacts"}
+)
+
 
 def the_person_asked_for_an_act(ctx: dict[str, Any], origin: str = "") -> bool:
     """Did a person waiting on this turn ask, in their own words, for something to be done?
@@ -471,6 +477,22 @@ class _AsksWhetherThePersonWouldWantThis:
         if receipt_id:
             ctx["standing_authority_receipt_id"] = receipt_id
         return True
+
+    @classmethod
+    def _what_the_act_does(cls, skill_name: str, params: dict[str, Any], effect_scope: str, own_words: frozenset[str]) -> str:
+        """The act as its outcomes are weighed: as it is described to the user advocate, with what the skill declares as its
+        own words (what a picture shows, what is searched for, what a message says) given by their length alone. Those are
+        never who or where something goes to, what is run or what is done (core/skills/base_skill.py), so they say nothing of
+        what the act does to anything. LIVE 6 December 2026 the icon of a plant keeper, "a blue water drop", was held at
+        worst-case harm 0.80, for "drop" marks an act that cannot be undone, and it was never painted.
+
+        Only an act whose effect stays with her is described so. Where its words reach someone else (a message, a post, what
+        she says aloud, her hand on the screen) or its scope is not known, they are weighed as they always were: what
+        the simulator held there, it still holds."""
+        if str(effect_scope or "").strip().lower() not in _STAYS_WITH_HER:
+            own_words = frozenset()
+        kept = {name: (f"<{len(str(value))} characters of its own words>" if name in own_words else value) for name, value in (params or {}).items()}
+        return cls._action_description_for_user_advocate(skill_name, kept, effect_scope)
 
     @staticmethod
     def _action_description_for_user_advocate(

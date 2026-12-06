@@ -145,6 +145,8 @@ class ImageGenSkill(BaseSkill):
     timeout_seconds = 300.0  # Image generation can be slow
     metabolic_cost = 3  # Heavy GPU/CPU workload
     effect_scope = "read_write_artifacts"
+    #: What is painted: what a picture shows, and never what painting it does (core/skills/base_skill.py).
+    own_words = frozenset({"prompt", "negative_prompt"})
     #: What a caller gets back, machine-readable. A prose `output`
     #: tells a reader what to expect and a caller nothing it can check.
     result_schema = {

@@ -102,6 +102,8 @@ class EnhancedWebSearchSkill(BaseSkill):
 
 
     name = "web_search"
+    #: What is looked for: what a search is about, and never what searching does (core/skills/base_skill.py).
+    own_words = frozenset({"query"})
     description = (
         "Search the internet for current information, research a topic across multiple pages, "
         "synthesize an evidence-grounded answer, and retain what was learned when appropriate."

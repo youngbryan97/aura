@@ -293,6 +293,10 @@ def _validate_class(module: Any, declaration: dict[str, Any]) -> dict[str, Any]:
             "metabolic_cost": int(getattr(skill_class, "metabolic_cost", 1)),
             "module_path": declaration["module_path"],
             "name": declaration["name"],
+            # The inputs that are its own words (core/skills/base_skill.py), read
+            # here because the live catalog loads a skill's class only when it is
+            # first run, after the checks on what it does have weighed it.
+            "own_words": sorted(str(name) for name in (getattr(skill_class, "own_words", ()) or ())),
             "requirements": requirements,
             "route_class": route_class,
             "stage": "complete",

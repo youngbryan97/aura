@@ -629,6 +629,10 @@ class SkillMetadata(BaseModel):
     dependency_errors: list[str] = Field(default_factory=list)
     constructor_dependencies: list[str] = Field(default_factory=list)
     route_class_hint: str | None = None
+    #: The inputs that are the skill's own words: what a picture shows, what a
+    #: search looks for (core/skills/base_skill.py). The catalog probe reads
+    #: them, since the class itself is loaded only when the skill first runs.
+    own_words: list[str] = Field(default_factory=list)
 
     # 2026 Transcendence Fields
     execution_profile: str = "cpu"  # cpu, gpu, neural
@@ -2846,6 +2850,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 dependency_errors=dependency_errors,
                 constructor_dependencies=list(declaration.constructor_dependencies),
                 route_class_hint=str(validation.get("route_class") or "managed_async"),
+                own_words=[str(name) for name in validation.get("own_words") or ()],
                 execution_profile=str(validation.get("execution_profile") or "cpu"),
                 timeout_seconds=float(validation.get("timeout_seconds") or 30.0),
                 memory_mb_estimate=max(
@@ -5569,7 +5574,19 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 _minds = ServiceContainer.get("culture_mind", default=None)
                 if _minds is not None:
                     # On escalation, run the full model-driven simulation; otherwise the
-                    # zero-latency heuristic. Advisory either way.
+                    # zero-latency heuristic. Advisory either way. What is weighed is what
+                    # the act does: the skill's own words (what it paints, what it looks
+                    # for) are its content, which the conscience above has read.
+                    _does = self._what_the_act_does(
+                        skill_name,
+                        params,
+                        effect_scope,
+                        frozenset(
+                            meta.own_words
+                            or getattr(meta.instance or meta.skill_class, "own_words", ())
+                            or ()
+                        ),
+                    )
                     _gate_context = {
                         "risk_level": _risk_hint,
                         "effect_scope": effect_scope,
@@ -5577,9 +5594,9 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                         "tool_name": skill_name,
                     }
                     if _escalate and hasattr(_minds, "simulate"):
-                        _sim = await _minds.simulate(_action_desc, context=_gate_context, timeout=8.0)
+                        _sim = await _minds.simulate(_does, context=_gate_context, timeout=8.0)
                     elif hasattr(_minds, "assess_fast"):
-                        _sim = _minds.assess_fast(_action_desc, context=_gate_context)
+                        _sim = _minds.assess_fast(_does, context=_gate_context)
                     else:
                         _sim = None
                     if _sim is not None and _sim.recommendation == "hold":
