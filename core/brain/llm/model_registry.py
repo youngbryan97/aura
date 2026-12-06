@@ -461,6 +461,10 @@ def _active_cortex_manifest_signature(manifest: Path) -> tuple[int, int, int, in
     return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
 
+def _active_cortex_refresh_interval() -> float:
+    return max(_ACTIVE_CORTEX_SPEC_TTL_S, _active_cortex_spec_validation_s / _VALIDATION_SHARE)
+
+
 def get_active_cortex_spec(
     *,
     force_refresh: bool = False,
@@ -481,8 +485,7 @@ def get_active_cortex_spec(
     now = time.monotonic()
     cached = _active_cortex_spec_cache
     same_manifest = cached is not None and cached[1] == manifest and cached[2] == signature
-    fresh_for = max(_ACTIVE_CORTEX_SPEC_TTL_S, _active_cortex_spec_validation_s / _VALIDATION_SHARE)
-    if not force_refresh and same_manifest and (now - cached[0]) < fresh_for:
+    if not force_refresh and same_manifest and (now - cached[0]) < _active_cortex_refresh_interval():
         return cached[3]
     if not force_refresh and same_manifest and _refresh_active_cortex_spec_off_loop(manifest):
         # The manifest has not moved since the last validation; the loop
@@ -509,7 +512,7 @@ def _validated_spec(manifest: Path) -> ActiveCortexSpec | None:
             _active_cortex_spec_refreshing = False
 
 
-def _refresh_active_cortex_spec_off_loop(manifest: Path) -> bool:
+def _refresh_active_cortex_spec_off_loop(manifest: Path | None = None) -> bool:
     """Re-validate on a worker when called from the loop. True if handed off."""
     from core.runtime.which_thread_may_do_this import we_are_on_the_loop
 
@@ -525,11 +528,17 @@ def _refresh_active_cortex_spec_off_loop(manifest: Path) -> bool:
         global _active_cortex_spec_cache, _active_cortex_spec_refreshing
         global _active_cortex_spec_validation_s
         try:
-            signature = _active_cortex_manifest_signature(manifest)
+            path = manifest if manifest is not None else get_fused_model_root() / "active.json"
             started = time.monotonic()
-            observed = _read_active_cortex_spec(manifest)
-            _active_cortex_spec_validation_s = time.monotonic() - started
-            _active_cortex_spec_cache = (time.monotonic(), manifest, signature, observed)
+            signature = _active_cortex_manifest_signature(path)
+            observed = _read_active_cortex_spec(path)
+            unchanged = _active_cortex_manifest_signature(path) == signature
+            finished = time.monotonic()
+            _active_cortex_spec_validation_s = finished - started
+            with _active_cortex_spec_lock:
+                cached = _active_cortex_spec_cache
+                if unchanged and (cached is None or cached[0] <= started):
+                    _active_cortex_spec_cache = (finished, path, signature, observed)
         finally:
             with _active_cortex_spec_lock:
                 _active_cortex_spec_refreshing = False
@@ -545,6 +554,18 @@ def _refresh_active_cortex_spec_off_loop(manifest: Path) -> bool:
             _active_cortex_spec_refreshing = False
         return False
     return True
+
+
+def _last_validated_cortex_for_display() -> ActiveCortexSpec | None:
+    """Read presentation state without resolving or inspecting files on the loop."""
+    from core.runtime.which_thread_may_do_this import we_are_on_the_loop
+
+    if not we_are_on_the_loop():
+        return get_active_cortex_spec()
+    cached = _active_cortex_spec_cache
+    if cached is None or time.monotonic() - cached[0] >= _active_cortex_refresh_interval():
+        _refresh_active_cortex_spec_off_loop()
+    return cached[3] if cached is not None else None
 
 
 def get_active_cortex_serving_limits(
@@ -1712,12 +1733,12 @@ def resident_model_label(*, default: str = "Cortex") -> str:
     class of memory and the eviction policy keys on that. Reading it as a label
     is how a 27B resident came to announce itself as a 32B.
 
-    The parameter count is the honest source. It comes from the signed artifact
-    descriptor, so a label derived from it moves when the checkpoint does and
-    cannot drift into naming a model that was retired.
+    The parameter count comes from the last validated artifact descriptor.
+    The display can briefly show that observation while a worker validates
+    a changed pointer.
     """
     try:
-        spec = get_active_cortex_spec()
+        spec = _last_validated_cortex_for_display()
     except Exception as exc:  # noqa: BLE001 - a name is never worth an exception here
         record_degradation(
             "model_registry",

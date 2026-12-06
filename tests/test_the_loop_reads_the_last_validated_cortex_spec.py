@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,6 +38,34 @@ def a_slow_validation(monkeypatch, tmp_path):
     # The stand-in's own cost is not what these tests are about: only the TTL they set decides staleness.
     monkeypatch.setattr(model_registry, "_VALIDATION_SHARE", 1e9)
     return manifest, calls
+
+
+@pytest.mark.asyncio
+async def test_lane_label_does_not_touch_the_manifest_even_when_cold(a_slow_validation, monkeypatch):
+    _, calls = a_slow_validation
+    loop_thread = threading.get_ident()
+    monkeypatch.setattr(which_thread_may_do_this, "_LOOP_THREAD", loop_thread)
+    real_signature = model_registry._active_cortex_manifest_signature
+
+    def signature(path):
+        assert threading.get_ident() != loop_thread
+        return real_signature(path)
+
+    def validate(path):
+        calls.append(threading.get_ident())
+        return SimpleNamespace(
+            artifact_descriptor=lambda: {"artifact_profile": {"total_parameters": 27_000_000_000}},
+        )
+
+    monkeypatch.setattr(model_registry, "_active_cortex_manifest_signature", signature)
+    monkeypatch.setattr(model_registry, "_read_active_cortex_spec", validate)
+    endpoint = model_registry.PRIMARY_ENDPOINT
+    assert model_registry.lane_display_label(endpoint) == endpoint
+    async with asyncio.timeout(5):
+        while model_registry._active_cortex_spec_cache is None:
+            await asyncio.sleep(0.01)
+    assert model_registry.lane_display_label(endpoint) == f"{endpoint} (27B)"
+    assert len(calls) == 1 and calls[0] != loop_thread
 
 
 @pytest.mark.asyncio
