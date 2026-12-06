@@ -115,12 +115,16 @@ class FloorSourceExclusion(_Request):
     because: str = Field(min_length=1, max_length=240)
 
 
-class FloorTransitionProblem(_Request):
+class FloorTransitionStep(_Request):
+    changes: dict[_Name, FloorAffineChange] = Field(max_length=16)
+    observations: dict[_Name, int] = Field(default_factory=dict, max_length=16)
+
+
+class FloorTransitionProblem(FloorTransitionStep):
     kind: Literal["transition"]
     state_space: dict[_Name, _Choices] = Field(min_length=1, max_length=16)
-    changes: dict[_Name, FloorAffineChange] = Field(max_length=16)
     refutations: list[FloorSourceExclusion] = Field(default_factory=list, max_length=128)
-    observations: dict[_Name, int] = Field(default_factory=dict, max_length=16)
+    following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
 
 
 class FloorProblemRequest(_Request):
@@ -281,18 +285,26 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
 
 def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> dict[str, Any]:
     known = problem.state_space.keys()
-    if (problem.changes.keys() | problem.observations.keys()) - known:
-        raise ValueError("transition fields and observations must belong to the state space")
-    changes = {name: (change.scale, change.offset) for name, change in problem.changes.items()}
-    if any(value.bit_length() > _MAX_BITS
-           for value in (*problem.observations.values(), *(value for pair in changes.values() for value in pair))):
-        raise ValueError("transition values exceed the Floor integer budget")
+    steps = []
+    for step in (problem, *problem.following):
+        if (step.changes.keys() | step.observations.keys()) - known:
+            raise ValueError("transition fields and observations must belong to the state space")
+        changes = {name: (change.scale, change.offset) for name, change in step.changes.items()}
+        if any(value.bit_length() > _MAX_BITS
+               for value in (*step.observations.values(), *(value for pair in changes.values() for value in pair))):
+            raise ValueError("transition values exceed the Floor integer budget")
+        steps.append((changes, step.observations))
     worlds = IntegerPossibilities({name: _choices(axis) for name, axis in problem.state_space.items()},
                                   max_terms=request.space)
     work = worlds.representation_work
 
+    trace = []
+
     def unresolved(reason: str) -> dict[str, Any]:
-        return {"status": "unresolved", "reason": reason, "work": min(work, request.fuel)}
+        return {
+            "status": "unresolved", "reason": reason, "work": min(work, request.fuel),
+            "completed_steps": trace,
+        }
 
     if work > request.fuel:
         return unresolved("state admission exceeded the computation budget")
@@ -307,26 +319,38 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
         worlds.exclude_products(((axes, exclusion.because),))
         if worlds.deferred:
             return unresolved("a source refutation exceeded the representation budget")
-    before = worlds.count()
-    image = worlds.transition_affine(changes, max_work=request.fuel - work)
-    work += image.work
-    if image.worlds is None:
-        return unresolved(image.reason)
-    advanced = image.worlds
-    cost = advanced.representation_work
-    if work + 2 * cost > request.fuel:
-        return unresolved("transition observations exceeded the computation budget")
-    work += 2 * cost
-    after = advanced.count()
-    observed = problem.observations
-    if observed and (any(value not in advanced.unknowns[name] for name, value in observed.items())
-                     or not advanced.count(**observed)):
-        return {
-            "status": "refuted", "reason": "the supplied observation has no predecessor in the specified state",
-            "source_count": _population(before), "transition_count": _population(after), "retained_count": "0",
-            "observations": dict(observed), "work": work,
-        }
-    retained = advanced.conditioned(observed) if observed else advanced
+    initial = worlds.count()
+    retained = worlds
+    for index, (changes, observed) in enumerate(steps):
+        image = retained.transition_affine(changes, max_work=request.fuel - work)
+        work += image.work
+        if image.worlds is None:
+            return unresolved(image.reason)
+        advanced = image.worlds
+        cost = advanced.representation_work
+        if work + 4 * cost > request.fuel:
+            return unresolved("transition observations exceeded the computation budget")
+        work += 4 * cost
+        for axis in advanced.unknowns.values():
+            if isinstance(axis, IntegerProgressions):
+                extremes = axis.pieces[0][0], axis.pieces[-1][-1]
+            elif isinstance(axis, range):
+                extremes = axis[0], axis[-1]
+            else:
+                extremes = axis
+            if any(value.bit_length() > _MAX_BITS for value in extremes):
+                return unresolved("the transition state exceeded the Floor integer budget")
+        after = advanced.count()
+        if observed and (any(value not in advanced.unknowns[name] for name, value in observed.items())
+                         or not advanced.count(**observed)):
+            return {
+                "status": "refuted", "reason": "the supplied observation has no predecessor in the specified state",
+                "source_count": _population(initial), "transition_count": _population(after), "retained_count": "0",
+                "observations": dict(observed), "work": work, "conflict_step": index + 1, "completed_steps": trace,
+            }
+        retained = advanced.conditioned(observed) if observed else advanced
+        trace.append({"transition_count": _population(after), "retained_count": _population(retained.count())})
+
     domain, products = retained.retained_worlds_key()
     cost = retained.representation_work
     if work + cost > request.fuel:
@@ -344,8 +368,8 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
             return unresolved("the resulting state exceeded the receipt budget")
     terms.sort(key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")))
     return {
-        "status": "proved", "source_count": _population(before), "transition_count": _population(after),
-        "retained_count": _population(retained.count()), "support": support, "work": work,
+        "status": "proved", "source_count": _population(initial), **trace[-1],
+        "completed_steps": trace, "support": support, "work": work,
     }
 
 

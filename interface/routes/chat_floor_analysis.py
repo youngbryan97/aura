@@ -109,7 +109,8 @@ async def work_out_floor_problem(
         summary = (f"The transition and supplied observations leave {count} distinct possible states."
                    if count is not None else "The receipt contains the exact symbolic state after the transition.")
     elif receipt["kind"] == "transition" and status == "refuted":
-        summary = "The supplied observation cannot follow from the specified states and transition."
+        step = receipt["conflict_step"]
+        summary = f"The observation at step {step} cannot follow from the preceding states and transition."
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:

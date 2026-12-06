@@ -49,3 +49,35 @@ def test_reconciliation_uses_joint_support_and_leaves_budget_limits_open():
     limited = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert limited["status"] == "unresolved" and limited["work"] <= 2
     assert "support" not in limited
+
+
+def test_consecutive_transitions_carry_observations_forward():
+    raw = _raw()
+    raw["problem"]["observations"]["position"] = 7
+    raw["problem"]["following"] = [
+        {"changes": {"position": {"scale": 1, "offset": 2}}, "observations": {"position": 9}},
+        {"changes": {"level": {"scale": 0, "offset": 0}}, "observations": {"level": 0}},
+    ]
+    proved = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert proved["status"] == "proved"
+    assert [step["retained_count"] for step in proved["completed_steps"]] == ["2", "2", "1"]
+    assert proved["retained_count"] == "1"
+
+    # The unconditioned source could reach eleven. The prior reading ruled
+    # out every predecessor of eleven before the later transition.
+    raw["problem"]["following"][0]["observations"]["position"] = 11
+    conflict = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert conflict["status"] == "refuted" and conflict["conflict_step"] == 2
+    assert len(conflict["completed_steps"]) == 1
+
+
+def test_transition_leaves_oversized_intermediate_states_unresolved():
+    raw = _raw()
+    raw["problem"]["following"] = [
+        {"changes": {"position": {"scale": 1, "offset": 1 << 4080}}},
+        {"changes": {"position": {"scale": 1 << 40, "offset": 0}}},
+    ]
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "unresolved"
+    assert "integer budget" in result["reason"]
+    assert len(result["completed_steps"]) == 2 and "support" not in result
