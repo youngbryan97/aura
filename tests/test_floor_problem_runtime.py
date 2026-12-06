@@ -122,6 +122,55 @@ def test_retained_policy_completes_an_unseen_entry_with_less_machinery(tmp_path)
     assert warm["proof_source"] == "reverified_prior_policy" and warm["work"] < cold["work"]
 
 
+def test_two_durable_policies_preserve_transfer_to_distinct_regimes(tmp_path):
+    path = tmp_path / "policies.sqlite3"
+
+    def fixed_regime(stock: int):
+        raw = _regime()
+        problem = raw["problem"]
+        x = V("stock")
+        safe = SAME(x, N(stock))
+        problem.update(
+            state_space={"stock": [0, 1]}, entry=written_down(build(safe, ("stock",))),
+            bad=written_down(build(IF(safe, N(0), N(1)), ("stock",))),
+            successor=[written_down(build(x, ("stock", "add", "consume")))],
+        )
+        return FloorProblemRequest.model_validate(raw)
+
+    first, second = fixed_regime(0), fixed_regime(1)
+    a = solve_floor_problem(first, memory=FloorPolicyMemory(path))
+    b = solve_floor_problem(second, memory=FloorPolicyMemory(path))
+    assert a["status"] == b["status"] == "proved"
+    assert b["proof_source"] == "synthesis" and b["reuse_attempts"] == 1
+    restored = solve_floor_problem(first, memory=FloorPolicyMemory(path))
+    assert restored["status"] == "proved" and restored["proof_source"] == "reverified_prior_policy"
+    assert restored["reuse_attempts"] == 2
+    assert 0 < restored["reuse_work"] <= first.fuel // 2
+
+
+def test_a_legacy_recipe_survives_the_first_write_to_the_new_store(tmp_path):
+    import hashlib
+    import sqlite3
+
+    path = tmp_path / "legacy.sqlite3"
+    prior = {"invariant": 1, "policy": 2}
+    body = json.dumps(prior)
+    connection = sqlite3.connect(path)
+    try:
+        with connection:
+            connection.execute("CREATE TABLE floor_policy (revision INTEGER PRIMARY KEY, family TEXT, body TEXT, digest TEXT)")
+            connection.execute("INSERT INTO floor_policy VALUES (1, 'family', ?, ?)",
+                               (body, hashlib.sha256(body.encode()).hexdigest()))
+    finally:
+        connection.close()
+
+    newer = {"invariant": 3, "policy": 4}
+    assert FloorPolicyMemory(path).candidates("family") == (prior,)
+    assert FloorPolicyMemory(path).keep("family", newer)
+    assert FloorPolicyMemory(path).keep("family", newer)
+    assert FloorPolicyMemory(path).candidates("family") == (newer, prior)
+
+
 def test_planner_cannot_promote_a_model_authored_problem_to_evidence():
     registry = ProcedureRegistry()
     procedure = register_floor_analysis(registry)

@@ -13,6 +13,7 @@ from core.runtime.sqlite_support import connecting
 from core.runtime.state_ownership import assert_state_path_allowed, state_root
 
 _MAX_RECIPES = 128
+_MAX_PER_FAMILY = 4
 _MAX_RECIPE_BYTES = 96_000
 
 
@@ -22,17 +23,41 @@ class FloorPolicyMemory:
         self._path = path
 
     def get(self, key: str) -> dict[str, Any] | None:
+        return next(iter(self.candidates(key)), None)
+
+    @staticmethod
+    def _tables(db: sqlite3.Connection) -> set[str]:
+        return {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+    def candidates(self, key: str) -> tuple[dict[str, Any], ...]:
+        """Read recent distinct recipes, including stores written by an earlier worker."""
         if not self._path.is_file():
-            return None
+            return ()
         with connecting(sqlite3.connect(self._path, timeout=0.2)) as db:
-            row = db.execute("SELECT body, digest FROM floor_policy WHERE family = ?", (key,)).fetchone()
-        if row is None or not isinstance(row[0], str) or len(row[0]) > _MAX_RECIPE_BYTES:
-            return None
-        body, digest = row
-        if hashlib.sha256(body.encode()).hexdigest() != digest:
-            return None
-        recipe = json.loads(body)
-        return recipe if isinstance(recipe, dict) else None
+            tables = self._tables(db)
+            if "floor_policy_candidates" in tables:
+                rows = db.execute(
+                    "SELECT body, digest FROM floor_policy_candidates WHERE family = ? ORDER BY revision DESC LIMIT ?",
+                    (key, _MAX_PER_FAMILY),
+                ).fetchall()
+            elif "floor_policy" in tables:
+                rows = db.execute("SELECT body, digest FROM floor_policy WHERE family = ?", (key,)).fetchall()
+            else:
+                return ()
+        admitted = []
+        for body, digest in rows:
+            if not isinstance(body, str) or len(body) > _MAX_RECIPE_BYTES:
+                continue
+            encoded = body.encode()
+            if len(encoded) > _MAX_RECIPE_BYTES or hashlib.sha256(encoded).hexdigest() != digest:
+                continue
+            try:
+                recipe = json.loads(body)
+            except ValueError:
+                continue
+            if isinstance(recipe, dict):
+                admitted.append(recipe)
+        return tuple(admitted)
 
     def keep(self, key: str, recipe: dict[str, Any]) -> bool:
         body = json.dumps(recipe, sort_keys=True, separators=(",", ":"))
@@ -48,12 +73,19 @@ class FloorPolicyMemory:
             gateway.write_bytes_if_absent(self._path, b"", source="floor_policy_memory")
         digest = hashlib.sha256(encoded).hexdigest()
         with connecting(sqlite3.connect(self._path, timeout=0.2)) as db:
-            db.execute("CREATE TABLE IF NOT EXISTS floor_policy ("
-                       "revision INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT NOT NULL UNIQUE, "
-                       "body TEXT NOT NULL, digest TEXT NOT NULL)")
-            db.execute("INSERT OR REPLACE INTO floor_policy (family, body, digest) VALUES (?, ?, ?)",
+            db.execute("BEGIN IMMEDIATE")
+            tables = self._tables(db)
+            db.execute("CREATE TABLE IF NOT EXISTS floor_policy_candidates ("
+                       "revision INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT NOT NULL, "
+                       "body TEXT NOT NULL, digest TEXT NOT NULL, UNIQUE (family, digest))")
+            if "floor_policy" in tables and "floor_policy_candidates" not in tables:
+                db.execute("INSERT INTO floor_policy_candidates (family, body, digest) "
+                           "SELECT family, body, digest FROM floor_policy ORDER BY revision")
+            db.execute("INSERT OR REPLACE INTO floor_policy_candidates (family, body, digest) VALUES (?, ?, ?)",
                        (key, body, digest))
-            db.execute("DELETE FROM floor_policy WHERE revision IN (SELECT revision FROM floor_policy "
+            db.execute("DELETE FROM floor_policy_candidates WHERE revision IN (SELECT revision FROM floor_policy_candidates "
+                       "WHERE family = ? ORDER BY revision DESC LIMIT -1 OFFSET ?)", (key, _MAX_PER_FAMILY))
+            db.execute("DELETE FROM floor_policy_candidates WHERE revision IN (SELECT revision FROM floor_policy_candidates "
                        "ORDER BY revision DESC LIMIT -1 OFFSET ?)", (_MAX_RECIPES,))
         return True
 

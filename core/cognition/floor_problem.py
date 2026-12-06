@@ -227,33 +227,39 @@ def _regime(
     source = "synthesis"
     retained = "not_requested" if memory is None else "no_proof"
     reused = None
-    reuse_steps = 0
+    reuse_steps = reuse_attempts = 0
     if memory is not None:
         try:
-            candidate = memory.get(family)
+            candidates = memory.candidates(family)
         except (sqlite3.Error, OSError, ValueError):
-            candidate = None
+            candidates = ()
             retained = "read_unavailable"
-        if candidate is not None:
+        if candidates:
             # A previous policy is only a proposal. Add action-space membership
             # so a persisted policy must meet both the current model and the
             # finite contract used by synthesis.
             scope = model.legal.scope
             membership = _membership(build(V(model.action), scope), actions)
             current = replace(model, legal=OpenFloorProgram(_if(membership, model.legal.code, Code("a number", value=0)), scope))
-            try:
-                seed = _Compiler()
-                invariant = seed.program(FloorTerm.model_validate(candidate.get("invariant")), names)
-                policy = seed.program(FloorTerm.model_validate(candidate.get("policy")), names)
-                checked = check_floor_regime(current, invariant, policy, world,
-                                             fuel=max(1, available // 2), max_cells=request.space)
-            except (ValidationError, ValueError):
-                checked = None
-            if checked is not None:
-                reuse_steps = checked.steps
+            reuse_budget = available // 2
+            for index, candidate in enumerate(candidates):
+                left = reuse_budget - reuse_steps
+                if left <= 0:
+                    break
+                share = max(1, left // (len(candidates) - index))
+                try:
+                    seed = _Compiler()
+                    invariant = seed.program(FloorTerm.model_validate(candidate.get("invariant")), names)
+                    policy = seed.program(FloorTerm.model_validate(candidate.get("policy")), names)
+                except (ValidationError, ValueError):
+                    continue
+                checked = check_floor_regime(current, invariant, policy, world, fuel=share, max_cells=request.space)
+                reuse_attempts += 1
+                reuse_steps += checked.steps
                 if checked.status == "proved":
                     reused = checked
                     source, retained = "reverified_prior_policy", "kept"
+                    break
 
     if reused is not None:
         proof, last, status, steps, refinements = reused, reused, "proved", 0, 0
@@ -279,6 +285,8 @@ def _regime(
         "discovery_work": discovery_steps,
         "work": discovery_steps + steps + reuse_steps,
         "refinements": refinements,
+        "reuse_attempts": reuse_attempts,
+        "reuse_work": reuse_steps,
         "proof_source": source,
         "retention": retained,
         "obligations": {check.name: check.status for check in last.obligations} if last else {},
