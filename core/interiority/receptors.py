@@ -351,4 +351,11 @@ def get_receptor_bank() -> ReceptorBank:
         return _BANK
 
 
-__all__ = ["Receptor", "ReceptorBank", "get_receptor_bank"]
+def the_receptor_bank_if_any() -> ReceptorBank | None:
+    """The receptor bank where one has been made, and None where none has: it is read without being made, as the interior's
+    channels are first written, when its package is imported (core/interiority/telemetry.py ``at_rest``)."""
+    with _BANK_LOCK:
+        return _BANK
+
+
+__all__ = ["Receptor", "ReceptorBank", "get_receptor_bank", "the_receptor_bank_if_any"]

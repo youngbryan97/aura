@@ -34,4 +34,7 @@ from __future__ import annotations
 from core.interiority import invariants as _invariants  # noqa: F401 — registers checks
 from core.interiority import telemetry as _telemetry  # noqa: F401 — declares channels
 
+# As it stands before its service is up: the verifier looks at boot, and the service is registered after.
+_telemetry.at_rest()
+
 __all__ = ["faculties", "service"]

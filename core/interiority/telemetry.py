@@ -143,27 +143,33 @@ CONSTRAINT_HELD = event(
 )
 
 
-def at_rest(service: Any) -> None:
-    """Write the interior's channels as it stands before anything has reached it. Never raises.
+def at_rest(service: Any = None) -> None:
+    """Write the interior's channels as it stands before anything has reached it, with ``service`` where it is up. Never
+    raises.
 
     The channels are written on each tick, and a tick comes of an event: a mission's state, something carried out, an
     affect reaction. The verifier looks at boot, before any, and every boot it said all seven were "declared but never
     written" (LIVE, six boots of 6 December 2026, one log). Before an event nothing has fired, declined or been held;
-    what is retained and how far each receptor has adapted are read from where they are kept.
+    what is retained and how far each receptor has adapted are read from where they are kept. Written when the package
+    declares them as well, for the service is registered after the verifier first looks (LIVE 6 December 2026, 16:03:49
+    and 16:04:02).
     """
     try:
         from core.fsw.telemetry_dictionary import write
-        from core.interiority.receptors import get_receptor_bank
+        from core.interiority.receptors import the_receptor_bank_if_any
 
-        last = service.last()
+        last = service.last() if service is not None else None
         write("interiority.faculties_fired", len(last.transmitted) if last is not None else 0)
         write("interiority.declines", len(last.declines) if last is not None else 0)
         write("interiority.tendency_conflict", last.tendency_conflict if last is not None else 0.0)
         sent = last.transmitted if last is not None else {}
         write("interiority.transmission_fidelity", sum(1 for v in sent.values() if v > 0.0) / len(sent) if sent else 1.0)
         write("interiority.hard_constraints", len(last.hard_constraints) if last is not None else 0)
-        write("interiority.retention_claims", len(service.retention_claims()))
-        gains = get_receptor_bank().snapshot()["channels"]
+        write("interiority.retention_claims", len(service.retention_claims()) if service is not None else 0)
+        # Read where it has been made, and not made here: a bank made as the package is imported is one no test empties (the
+        # conftest empties what a module declares None), and where there is none, nothing has adapted.
+        bank = the_receptor_bank_if_any()
+        gains = bank.snapshot()["channels"] if bank is not None else {}
         write("interiority.worst_tolerance", max((c["tolerance"] for c in gains.values()), default=0.0))
     except (ImportError, RuntimeError, AttributeError, TypeError, ValueError, KeyError) as exc:
         record_degradation("interiority.telemetry", exc, action="interior channels not written at rest")

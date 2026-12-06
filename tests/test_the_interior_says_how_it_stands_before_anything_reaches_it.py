@@ -2,11 +2,15 @@
 (core/interiority/telemetry.py ``at_rest``).
 
 LIVE 6 December 2026, at each of six boots in one log, the verifier said all seven were "declared but has never been
-written": they are written on each tick, a tick comes of an event, and the verifier looks at boot.
+written": they are written on each tick, a tick comes of an event, and the verifier looks at boot. Written when the service
+was registered, they were said to be silent again at the next boot: the service is registered after the verifier looks. So
+they are written as well where the package declares them.
 """
 from __future__ import annotations
 
 import inspect
+import subprocess
+import sys
 
 from core.interiority import service as interiority_service
 from core.interiority import telemetry
@@ -37,3 +41,15 @@ def test_every_channel_it_writes_at_rest_is_one_it_declares():
 
 def test_registering_it_writes_them():
     assert "_telemetry.at_rest(service)" in inspect.getsource(interiority_service.register_interiority)
+
+
+def test_no_channel_of_the_interior_is_silent_once_the_package_is_imported_and_before_its_service_is_up():
+    """In a process of its own, as at boot: the package imported, its service not registered. Nothing of the interior is
+    made to write them: a receptor bank made as the package is imported is one no test empties, and one test handed its
+    bank to the next (tests/test_a_test_leaves_nothing_for_the_next.py)."""
+    said = subprocess.run(
+        [sys.executable, "-c", "import core.interiority; from core.fsw.telemetry_dictionary import telemetry_report; "
+         "from core.interiority import receptors; "
+         "print(sorted(c for c in telemetry_report()['silent_channels'] if c.startswith('interiority.')), receptors._BANK is None)"],
+        capture_output=True, text=True, timeout=120, check=True)
+    assert said.stdout.strip().splitlines()[-1] == "[] True", said.stdout + said.stderr
