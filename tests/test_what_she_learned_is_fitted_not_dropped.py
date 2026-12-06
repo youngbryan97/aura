@@ -3,7 +3,9 @@
 Live, 2026-09-18: "what she learned about '2048-game' is too big to keep
 (124122)" at the end of an eighty-eight-move run, and the next run began from
 what the run before that had known. The longest list loses its older half
-until the record fits, because these are records appended as she goes.
+until the record fits, because these are records appended as she goes. A part
+no list in it can shorten enough is kept whole beside the record, and comes
+back with it.
 """
 
 from __future__ import annotations
@@ -39,12 +41,13 @@ def test_short_lists_are_never_cut_to_make_room(kept_in, monkeypatch):
     assert what_she_learned.remember("a board", record) is True
     back = what_she_learned.recall("a board")
     assert back["down_at"] == [0.1, 0.2, 0.3, 0.4]
-    assert "note" not in back
+    assert back["note"] == "x" * 400, "a part too big for the record is kept beside it"
 
 
-def test_a_part_that_cannot_be_shortened_is_let_go_and_the_rest_kept(kept_in, monkeypatch, caplog):
+def test_a_part_that_cannot_be_shortened_is_kept_beside_and_the_rest_in_the_record(kept_in, monkeypatch, caplog):
     """Live, 26 Sep: "too big to keep (1364611)" at the end of the run that
-    reached 2048, and everything else it had learned went with it."""
+    reached 2048, and everything else it had learned went with it. Then the
+    part was let go instead, and on 6 December 2026 that was her board's rules."""
     monkeypatch.setattr(what_she_learned, "_MOST_KEPT", 2_000)
     record = {
         "places": {f"{x},{y}": x * y for x in range(40) for y in range(40)},
@@ -55,5 +58,6 @@ def test_a_part_that_cannot_be_shortened_is_let_go_and_the_rest_kept(kept_in, mo
         assert what_she_learned.remember("a board", record) is True
     back = what_she_learned.recall("a board")
     assert back["moves"] == record["moves"] and back["lattice"] == record["lattice"]
-    assert "places" not in back
-    assert "places (" in caplog.text, "what was let go is named"
+    assert back["places"] == record["places"]
+    assert len(next(kept_in.glob("*.json")).read_text()) <= 2_000
+    assert "places (" in caplog.text and "kept beside" in caplog.text, "what was kept beside is named"

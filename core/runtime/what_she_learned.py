@@ -35,6 +35,7 @@ from core.runtime.evidence_ancestry import (
     retained_ancestry,
     retained_roots,
 )
+from core.runtime.kept_smaller import as_it_was, smaller
 from core.runtime.lockdep import checked_lock
 from core.verify import invariant
 
@@ -77,6 +78,15 @@ _LISTS_THAT_AGE = "_lists_that_age"
 _EVIDENCE_ANCESTRY = "_retained_evidence_ancestry"
 _BINARY_ANCESTRY = b"\x00Aura binary evidence v1\n"
 _MISSING = object()
+#: A part of a record too big for it is kept whole in a file beside it, packed (``kept_smaller``), and comes back with
+#: it. The record holds a mark where the part stood and, under this name, which part is in which file. Until 6 December
+#: 2026 such a part was let go: her board's rules, how every piece moves, went twelve times between 02:17 and 02:59
+#: local as her worth grew past what the record held, and her next sitting would have begun not knowing how a piece
+#: moves. A part's file is named for what it holds, so a record never reads a part written for another keep.
+_BESIDE = "_kept_beside"
+_PART = "part-"
+#: One keep of a record and its parts at a time, so one keep never lets go of a part another has just written.
+_WRITING = checked_lock("what_she_learned.writing")
 
 
 @dataclass(frozen=True)
@@ -451,8 +461,48 @@ def _compact_one(what: dict, relations: tuple[_IndexedTable, ...]) -> str | None
     return f"{'.'.join(relation.table)} released row {index} with its dependent state; remaining references were remapped"
 
 
-def _fitted(what: dict[str, Any], most: int) -> tuple[dict[str, Any], list[str]]:
-    """The record made small enough to keep, and what was let go to do it.
+def _part_name(part: str, value: Any) -> str:
+    """The file beside a record that a part of it is kept in: named for the part, so it can be found by eye, and for
+    what it holds, so a record only ever reads the part written with it."""
+    words = re.sub(r"[^a-z0-9]+", "-", part.lower()).strip("-")[:40].strip("-")
+    digest = hashlib.sha256(json.dumps(value).encode()).hexdigest()[:16]
+    return f"{_PART}{words + '-' if words else ''}{digest}"
+
+
+def _is_mark(value: Any) -> bool:
+    return isinstance(value, dict) and len(value) == 1 and isinstance(value.get(_BESIDE), str)
+
+
+def _put_back(held: dict[str, Any], read: Callable[[str], bytes]) -> dict[str, Any]:
+    """``held`` with every part its record keeps beside it back where it stood, each read by ``read`` from the name of
+    its file. A part that cannot be read, or does not hold what its name says, is left out and said; nothing else is,
+    and a value of the caller's own that looks like a mark is left alone, because only the parts the record lists are
+    read."""
+    kept = held.pop(_BESIDE, None)
+    if kept is None:
+        return held
+    for entry in kept if isinstance(kept, list) else [kept]:
+        part = entry[0] if isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str) else None
+        try:
+            name = entry[1] if part is not None else None
+            if (part is None or not re.fullmatch(rf"{_PART}[a-z0-9-]*[0-9a-f]{{16}}", str(name))
+                    or held.get(part) != {_BESIDE: name}):
+                raise ValueError(f"{entry!r} is not a part kept beside its record")
+            data = as_it_was(read(name))
+            if hashlib.sha256(data).hexdigest()[:16] != name[-16:]:
+                raise ValueError(f"the file kept for {part!r} does not hold what was kept")
+            held[part] = json.loads(data)
+        except (OSError, ValueError, TypeError) as exc:
+            if part is not None and _is_mark(held.get(part)):
+                held.pop(part)
+            record_degradation("what_she_learned", exc, severity="info",
+                               action=f"read the record without {part or 'a part it keeps beside it'}")
+    return held
+
+
+def _fitted(what: dict[str, Any], most: int) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """The record made small enough to keep, the parts of it kept beside it to do so (by the name of the file each
+    goes in), and what was done to it.
 
     A record over the bound used to be refused whole, so a long run lost
     everything it learned for being long: live, 2026-09-18, "too big to keep
@@ -480,34 +530,25 @@ def _fitted(what: dict[str, Any], most: int) -> tuple[dict[str, Any], list[str]]
         if released is None:
             break
         let_go.append(released)
-    # A part no list in it can be shortened enough, let go whole and by name,
-    # so the rest is kept. Refusing the record for one part lost everything
-    # else a two-hour run had learned: live, 26 Sep, "too big to keep
-    # (1364611)" at the end of the run that reached 2048.
-    while len(json.dumps(fitted)) > most and fitted:
-        before = len(json.dumps(fitted))
-        biggest = max((part for part in fitted if part not in (_INDEXED_TABLES, _LISTS_THAT_AGE)),
-                      key=lambda part: len(json.dumps(fitted[part])), default=None)
-        if biggest is None:
-            fitted.clear()
-            let_go.append("the indexed-state declaration could not fit; its data was already released")
-            break
-        affected = [relation for relation in relations if any(path[0] == biggest and _at(fitted, path, default=_MISSING) is not _MISSING
-                    for path in (relation.table, *relation.keyed_by, *relation.references))]
-        drop = {path for relation in affected for path in (relation.table, *relation.keyed_by, *relation.references)} if affected else {(biggest,)}
-        for path in sorted(drop):
-            value = _at(fitted, path, default=_MISSING)
-            if value is not _MISSING:
-                size = len(json.dumps(value))
-                _drop(fitted, path)
-                let_go.append(f"{'.'.join(path)} ({size}) could not be made smaller and was not kept")
-        if len(json.dumps(fitted)) >= before:
-            raise ValueError("fitting knowledge could not release an existing field")
     for relation in relations:
         _check_relation(fitted, relation)
+    # A part no list in it can be shortened enough is kept whole beside the record, biggest first, and the record
+    # holds a mark where it stood. Refusing the record for one part lost everything else a two-hour run had learned
+    # (live, 26 Sep, "too big to keep (1364611)" at the end of the run that reached 2048), and letting the part go lost
+    # the part: her board's rules, 6 December 2026.
+    beside: dict[str, Any] = {}
+    while len(json.dumps(fitted)) > most:
+        biggest = max((part for part in fitted if part not in (_INDEXED_TABLES, _LISTS_THAT_AGE)
+                       and not _is_mark(fitted[part])), key=lambda part: len(json.dumps(fitted[part])), default=None)
+        if biggest is None:
+            break
+        name = _part_name(biggest, fitted[biggest])
+        beside[name] = fitted[biggest]
+        let_go.append(f"{biggest} ({len(json.dumps(fitted[biggest]))}) is kept beside the record")
+        fitted[biggest] = {_BESIDE: name}
     if len(json.dumps(fitted)) > most:
         raise ValueError("the knowledge budget cannot hold an empty record")
-    return fitted, let_go
+    return fitted, beside, let_go
 
 
 @invariant("runtime.indexed_knowledge_keeps_relationships", scope="runtime",
@@ -516,10 +557,23 @@ def _indexed_knowledge_invariant() -> tuple:
     schema = [{"table": ["symbols"], "keyed_by": [["findings"]], "references": [["selected"]]}]
     record = {"symbols": [{"name": f"object {n}"} for n in range(30)],
               "findings": {str(n): [n] * 9 for n in range(30)}, "selected": 29, _INDEXED_TABLES: schema}
-    fitted, _released = _fitted(record, 650)
+    fitted, _beside, _released = _fitted(record, 650)
     assert fitted["symbols"][fitted["selected"]]["name"] == "object 29", "a selected symbol changed identity"
     for index, finding in fitted["findings"].items():
         assert len(finding) == 9 and fitted["symbols"][int(index)]["name"] == f"object {finding[0]}", "a finding changed its subject or shape"
+    return ()
+
+
+@invariant("runtime.a_record_too_big_loses_no_part", scope="runtime",
+           owner="core/runtime/what_she_learned.py", observational=False)
+def _a_record_too_big_loses_no_part() -> tuple:
+    record = {"rules": {f"{n},{m}": [n, m] for n in range(8) for m in range(8)}, "rounds": [1, 2],
+              "note": "kept in the record", _LISTS_THAT_AGE: [["rounds"]]}
+    fitted, beside, let_go = _fitted(record, 400)
+    assert len(json.dumps(fitted)) <= 400 and beside, "the record was not fitted under its bound"
+    held = {**fitted, _BESIDE: [[part, value[_BESIDE]] for part, value in fitted.items() if _is_mark(value)]}
+    back = _put_back(held, lambda name: smaller(json.dumps(beside[name]).encode()))
+    assert back == record, f"a part too big for its record did not come back whole: {let_go}"
     return ()
 
 
@@ -607,35 +661,59 @@ def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mappi
         payload = validate_indexed_state(what, indexed_tables=indexed_tables)
         payload.pop("_kept_for", None)
         payload.pop(_EVIDENCE_ANCESTRY, None)
+        payload.pop(_BESIDE, None)
         if not payload:
             return False
-        header = {"_kept_for": key}
+        header: dict[str, Any] = {"_kept_for": key}
         ancestry = retained_ancestry(payload)
         if ancestry is not None:
             header[_EVIDENCE_ANCESTRY] = ancestry
         body = json.dumps({**header, **payload})
+        beside: dict[str, Any] = {}
         if len(body) > _MOST_KEPT:
-            original_size = len(body)
-            fitted, let_go = _fitted(payload, _MOST_KEPT - len(json.dumps(header)))
-            if ancestry is not None:
-                header[_EVIDENCE_ANCESTRY] = retained_ancestry(fitted)
-            body = json.dumps({**header, **fitted})
-            if len(body) > _MOST_KEPT:
-                logger.info("what she learned about %r is too big to keep (%d)", key, len(body))
-                return False
+            original_size, most = len(body), _MOST_KEPT - len(json.dumps(header))
+            # What the record lists of the parts beside it is in the record too, so it is fitted again, that much
+            # tighter, until record and list fit together; too tight to hold anything, fitting refuses.
+            while True:
+                fitted, beside, let_go = _fitted(payload, most)
+                kept = [[part, value[_BESIDE]] for part, value in fitted.items()
+                        if _is_mark(value) and value[_BESIDE] in beside]
+                header = {"_kept_for": key, **({_BESIDE: kept} if kept else {})}
+                if ancestry is not None:
+                    # Over the record as it is read back, with its parts in their places.
+                    header[_EVIDENCE_ANCESTRY] = retained_ancestry(
+                        {part: beside[value[_BESIDE]] if [part, value[_BESIDE] if _is_mark(value) else None] in kept
+                         else value for part, value in fitted.items()})
+                body = json.dumps({**header, **fitted})
+                if len(body) <= _MOST_KEPT:
+                    break
+                most -= len(body) - _MOST_KEPT
             logger.info(
                 "what she learned about %r was %d over, so %s",
                 key, original_size - _MOST_KEPT, "; ".join(let_go),
             )
-        with local_internal_governed_scope(
+        with _WRITING, local_internal_governed_scope(
             "what_she_learned.remember",
             domain="state_mutation",
             constraints={"world": key},
         ):
-            get_file_write_gateway().ensure_directory(_kept_in(), source="what_she_learned")
-            get_file_write_gateway().write_text(
-                _kept_in() / f"{key}.json", body, source="what_she_learned"
-            )
+            gateway = get_file_write_gateway()
+            gateway.ensure_directory(_kept_in(), source="what_she_learned")
+            if beside:
+                from core.runtime.file_write_gateway import FileWriteBatchEntry
+
+                # The parts first and the record last: a keep cut short leaves the record before it reading the
+                # parts it was written with, which are only let go once the record that replaces it is down.
+                gateway.write_bytes_batch(
+                    [*(FileWriteBatchEntry(_kept_in() / f"{key}.{name}", smaller(json.dumps(value).encode()))
+                       for name, value in beside.items()),
+                     FileWriteBatchEntry(_kept_in() / f"{key}.json", body.encode())],
+                    source="what_she_learned")
+            else:
+                gateway.write_text(_kept_in() / f"{key}.json", body, source="what_she_learned")
+            for name, path in _files_of(_kept_in(), world).items():
+                if name.startswith(f"{key}.{_PART}") and name.removeprefix(f"{key}.") not in beside:
+                    gateway.delete_file(path, source="what_she_learned")
         return True
     except Exception as exc:  # noqa: BLE001 - remembering is never the task
         record_degradation(
@@ -652,9 +730,12 @@ _RECALL_CACHE_LOCK = checked_lock("what_she_learned.recall_cache")
 _MOST_RECALLED = 256
 
 
-def _record_contents(held: dict[str, Any], key: str) -> tuple[dict[str, Any], frozenset[str]]:
+def _record_contents(held: dict[str, Any], key: str, directory: Path) -> tuple[dict[str, Any], frozenset[str]]:
+    """A record as read from ``directory`` with its bookkeeping taken off and its parts kept beside it back in their
+    places, and the evidence it rests on."""
     held.pop("_kept_for", None)
     ancestry = held.pop(_EVIDENCE_ANCESTRY, None)
+    held = _put_back(held, lambda name: (directory / f"{key}.{name}").read_bytes())
     return held, retained_roots(held, ancestry, record=key)
 
 
@@ -693,7 +774,7 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     # pursuit calls the model of what the world does on its own. A name there
     # is not a model, and every reader of it already refuses a string, so it
     # is left alone rather than guessed at.
-    held, roots = _record_contents(held, key)
+    held, roots = _record_contents(held, key, _kept_in())
     note_evidence(roots)
     checked = validate_indexed_state(held, indexed_tables=indexed_tables)
     try:
@@ -709,8 +790,9 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
 
 def remember_beside(world: str, what: str, payload: bytes) -> bool:
     """Keep beside a thing's record what a record cannot hold: numbers gathered about it, as one file of bytes named
-    ``what``. What a record may hold (_MOST_KEPT) does not bound it, so its caller does."""
-    if not payload or not re.fullmatch(r"[a-z0-9-]+", what or ""):
+    ``what``, packed as small as it goes and given back exactly (``kept_smaller``). What a record may hold (_MOST_KEPT)
+    does not bound it, so its caller does. A name the record's own parts are kept under is not a caller's to use."""
+    if not payload or not re.fullmatch(r"[a-z0-9-]+", what or "") or what.startswith(_PART):
         return False
     try:
         from core.governance_context import local_internal_governed_scope
@@ -719,7 +801,9 @@ def remember_beside(world: str, what: str, payload: bytes) -> bool:
         ancestry = retained_ancestry(payload)
         if ancestry is not None or payload.startswith(_BINARY_ANCESTRY):
             header = json.dumps(ancestry, separators=(",", ":")).encode()
-            payload = b"".join((_BINARY_ANCESTRY, header, b"\n", payload))
+            payload = b"".join((_BINARY_ANCESTRY, header, b"\n", smaller(payload)))
+        else:
+            payload = smaller(payload)
         with local_internal_governed_scope(
             "what_she_learned.remember_beside",
             domain="state_mutation",
@@ -760,6 +844,11 @@ def _read_binary(directory: Path, world: str, what: str) -> bytes | None:
         except ValueError:
             ancestry = False
         data = data[end + 1:]
+    try:
+        data = as_it_was(data)
+    except ValueError as exc:
+        record_degradation("what_she_learned", exc, severity="info", action=f"read nothing kept beside it as {key}")
+        return None
     note_evidence(retained_roots(data, ancestry, record=key))
     return data
 
@@ -776,10 +865,15 @@ def says_nothing_of(world: str, what: str) -> bool:
     """Whether the record kept of a thing has nothing at all under ``what``: told from the record as written, without
     reading and checking it. For a caller looking across every record for the few that hold one thing. Where the
     record cannot be looked at this way it is not said to hold nothing: recalling it will tell."""
+    needle = f'"{what}"'.encode()
     try:
-        return f'"{what}"'.encode() not in (_kept_in() / f"{named(world)}.json").read_bytes()
+        record = (_kept_in() / f"{named(world)}.json").read_bytes()
+        if needle in record or f'"{_BESIDE}"'.encode() not in record:
+            return needle not in record
+        return not any(needle in as_it_was(path.read_bytes()) for name, path in _files_of(_kept_in(), world).items()
+                       if name.startswith(f"{named(world)}.{_PART}"))
     # not a failure: a record that cannot be read this way is not said to hold nothing; recalling it tells.
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -808,6 +902,9 @@ def forget(world: str) -> bool:
         get_file_write_gateway().delete_file(
             _kept_in() / f"{named(world)}.json", source="what_she_learned"
         )
+        for name, path in _files_of(_kept_in(), world).items():
+            if name.startswith(f"{named(world)}.{_PART}"):
+                get_file_write_gateway().delete_file(path, source="what_she_learned")
         return True
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         # False says "there was nothing to forget", and a delete that failed
@@ -881,7 +978,7 @@ def as_it_held(world: str) -> dict[str, Any]:
         return {}
     if not isinstance(held, dict):
         return {}
-    held, roots = _record_contents(held, named(world))
+    held, roots = _record_contents(held, named(world), _kept_in() / _HELD)
     note_evidence(roots)
     return held
 

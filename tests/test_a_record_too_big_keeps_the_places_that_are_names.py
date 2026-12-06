@@ -65,16 +65,16 @@ def test_without_naming_them_the_same_record_loses_its_first_looks(kept_in, monk
     assert back["looks"]["kinds"] != record["looks"]["kinds"]
 
 
-def test_too_big_with_only_names_left_its_biggest_part_goes_whole_and_said(kept_in, monkeypatch) -> None:
-    """Nothing that ages is left to cut: a part goes whole, by name, and the store says so; no list is cut into
-    other names."""
+def test_too_big_with_only_names_left_its_biggest_part_is_kept_beside_whole(kept_in, monkeypatch) -> None:
+    """Nothing that ages is left to cut: a part is kept whole beside the record and comes back with it; no list is cut
+    into other names. Let go instead until 6 December 2026, when the part was her board's rules."""
     record = _a_board_record()
     record["worth"]["lengths"], record["worth"]["trials"] = [], {}
     monkeypatch.setattr(what_she_learned, "_MOST_KEPT", len(json.dumps(record)) - 1_500)
     assert what_she_learned.remember("a board", record, lists_that_age=_AGES)
     back = what_she_learned.recall("a board")
     for part in ("looks", "rules", "worth"):
-        assert part not in back or back[part] == record[part], part
+        assert back[part] == record[part], part
 
 
 def test_the_board_keeps_names_the_lists_that_age_by_the_paths_it_writes() -> None:

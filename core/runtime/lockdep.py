@@ -194,6 +194,16 @@ SANCTIONED_BLOCKING_LOCKS: dict[str, str] = {
         "(core/runtime/what_she_learned.py). LIVE 29 November to 2 December "
         "2026 it tainted her runtime at the end of 14 games."
     ),
+    "what_she_learned.writing": (
+        "Held across one keep of a record she keeps of a world: the parts too "
+        "big for it written beside it, then the record, then the parts it no "
+        "longer names let go. Those three are its commit step, and the writes "
+        "fsync. Released before the last, one keep could let go of a part "
+        "another keep had just written and named in its record, and that part "
+        "would be lost. Held for nothing but those writes, and taken inside "
+        "what_she_learned.changing where both are held, never the other way "
+        "round (core/runtime/what_she_learned.py)."
+    ),
     "ghost_line.advance_lock": (
         "Wraps audit_chain.append_with_body for one frame, so it inherits "
         "the same commit point. It exists because the frame body and its "

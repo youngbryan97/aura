@@ -67,7 +67,7 @@ def test_unreferenced_rows_are_released_before_measured_subjects():
     record = {"symbols": [{"name": f"object {n}"} for n in range(50)],
               "evidence": {"3": [3] * 9}, "physics": {"3": {"subject": "object 3"}},
               "_indexed_tables": SCHEMA}
-    fitted, _released = what_she_learned._fitted(record, 400)
+    fitted, _beside, _released = what_she_learned._fitted(record, 400)
     assert fitted["evidence"]
     for index, values in fitted["evidence"].items():
         assert fitted["symbols"][int(index)]["name"] == f"object {values[0]}"
@@ -96,14 +96,20 @@ def test_missing_table_cannot_validate_a_zero_reference():
         {"selected": {"symbol": 0}}, indexed_tables=SCHEMA).get("selected", {})
 
 
-def test_oversized_selected_state_is_released_as_a_whole_relation():
+def _put_back(fitted, beside):
+    held = {**fitted, "_kept_beside": [[part, value["_kept_beside"]] for part, value in fitted.items()
+                                       if what_she_learned._is_mark(value)]}
+    return what_she_learned._put_back(held, lambda name: json.dumps(beside[name]).encode())
+
+
+def test_oversized_selected_state_is_kept_beside_and_comes_back_whole():
     record = {"symbols": [{"name": "x" * 2_000}], "evidence": {"0": [0] * 9},
               "physics": {"0": {"subject": "x" * 2_000}}, "selected": {"symbol": 0},
               "note": "independent", "_indexed_tables": SCHEMA}
-    fitted, released = what_she_learned._fitted(record, 300)
-    assert fitted["note"] == "independent"
-    assert not {"symbols", "evidence", "physics", "selected"} & fitted.keys()
-    assert released
+    fitted, beside, released = what_she_learned._fitted(record, 400)
+    assert fitted["note"] == "independent" and len(json.dumps(fitted)) <= 400
+    assert released and beside
+    assert what_she_learned.validate_indexed_state(_put_back(fitted, beside)) == record
 
 
 def test_an_index_table_cannot_be_declared_as_a_trimmable_history():
@@ -146,12 +152,11 @@ def test_null_fields_and_impossible_budgets_finish_or_fail_within_a_bound(budget
         f"record = {record!r}",
         f"budget = {budget}",
         "try:",
-        "    fitted, released = what_she_learned._fitted(record, budget)",
+        "    fitted, beside, released = what_she_learned._fitted(record, budget)",
         "except ValueError as why:",
-        "    assert budget < 2 and 'empty record' in str(why)",
+        "    assert 'empty record' in str(why)",
         "else:",
         "    assert len(json.dumps(fitted)) <= budget",
-        "    assert any(line.startswith('note (') for line in released)",
         "assert record['note'] is None",
     ])
     child = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=10)
@@ -163,8 +168,9 @@ def test_releasing_a_nested_relation_keeps_independent_siblings():
                "references": [["graph", "selected"]]}]
     record = {"graph": {"symbols": ["x" * 2_000], "findings": {"0": [0] * 9},
                         "selected": 0, "independent": "still measured"}, "_indexed_tables": schema}
-    fitted, _released = what_she_learned._fitted(record, 350)
-    assert fitted["graph"] == {"independent": "still measured"}
+    fitted, beside, _released = what_she_learned._fitted(record, 350)
+    assert len(json.dumps(fitted)) <= 350
+    assert what_she_learned.validate_indexed_state(_put_back(fitted, beside))["graph"] == record["graph"]
 
 
 def test_compaction_preserves_two_independent_reference_graphs():
@@ -174,7 +180,7 @@ def test_compaction_preserves_two_independent_reference_graphs():
                      "findings": {str(n): [f"{name} object {n}"] * 9 for n in range(30)}}
               for name in ("first", "second")}
     record["_indexed_tables"] = schema
-    fitted, _released = what_she_learned._fitted(record, 2_000)
+    fitted, _beside, _released = what_she_learned._fitted(record, 2_000)
     for name in ("first", "second"):
         assert fitted[name]["findings"]
         for index, values in fitted[name]["findings"].items():

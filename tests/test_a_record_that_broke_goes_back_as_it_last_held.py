@@ -19,6 +19,7 @@ import core.skills.screen_pursuit_board_of_pieces as board_of_pieces
 from core.agency.how_the_pieces_move import HowThePiecesMove
 from core.agency.pieces_by_their_kind import after, moves
 from core.agency.what_the_game_showed import Checked, Compared, WhatTheGameShowed
+from core.runtime.kept_smaller import as_it_was
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
 APP = "A Board"
@@ -110,7 +111,8 @@ def test_a_copy_kept_as_it_held_is_what_goes_back(monkeypatch, tmp_path) -> None
     # What it held when it was put back is moved aside whole, for whoever has to find out why.
     aside = tmp_path / "as-it-was-when-put-back"
     assert json.loads((aside / f"{what_she_learned.named(RECORD)}.json").read_text())["rules"] == {"as": "it broke"}
-    assert (aside / f"{what_she_learned.named(RECORD)}.written-since").read_bytes() == b"since"
+    # Kept beside it packed (kept_smaller), and given back exactly.
+    assert as_it_was((aside / f"{what_she_learned.named(RECORD)}.written-since").read_bytes()) == b"since"
     # Another record's files are not copied or put back with hers.
     assert sorted(path.name for path in (tmp_path / "as-it-last-held").iterdir() if not path.name.startswith(".")) == [
         "a-board-board-of-pieces.json", "a-board-board-of-pieces.kept-beside"]
