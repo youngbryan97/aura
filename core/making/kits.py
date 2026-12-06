@@ -506,10 +506,10 @@ def records_taken(kept: Records) -> dict[str, Any]:
     data = kept.model_dump()
     kinds = {k["many"]: k for k in data["kinds"]}
     data["figures"] = [f for f in data["figures"] if f["of"] in kinds and (not f["field"] or f["field"] in {x["name"] for x in kinds[f["of"]]["fields"]})]
-    # A field that points at a kind not kept points at nothing, and is left out.
+    # A field that points at a kind not kept points at nothing, and is left out. "many words" is a list of words, no link.
     called = {k["name"] for k in data["kinds"]} | {k["many"] for k in data["kinds"]}
     for k in data["kinds"]:
-        k["fields"] = [f for f in k["fields"] if not (_POINTS.match(f["kind"]) and _POINTS.match(f["kind"]).group(2) not in called)] or k["fields"][:1]
+        k["fields"] = [f for f in k["fields"] if f["kind"] in FIELD_HOLDS or not (_POINTS.match(f["kind"]) and _POINTS.match(f["kind"]).group(2) not in called)] or k["fields"][:1]
     for k in data["kinds"]:
         names = {f["name"] for f in k["fields"]}
         if k["done"] not in names or next(f for f in k["fields"] if f["name"] == k["done"])["kind"] != "yes or no":

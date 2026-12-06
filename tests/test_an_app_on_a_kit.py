@@ -101,9 +101,11 @@ def _app(name: str, about: str) -> Design:
 
 @pytest.mark.parametrize(("name", "about", "kept", "controls"), _APPS, ids=[a[0] for a in _APPS])
 def test_an_app_that_keeps_things_is_whole_on_the_kit_and_every_check_of_an_app_holds(tmp_path, monkeypatch, name, about, kept, controls):
-    from core.making import what_an_app_keeps
+    from core.making import what_an_app_keeps, what_an_app_works_out
 
     monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: _Read(kept))
+    # Nothing is read as worked out of it, so it stays on the records kit (tests/test_what_an_app_works_out.py has the rest).
+    monkeypatch.setattr(what_an_app_works_out, "read", lambda asked, kinds: [])
 
     async def ask(prompt, schema, n, **_how):
         raise AssertionError("what an app keeps is read by her readers, and her model is not asked it")
@@ -145,6 +147,10 @@ def test_what_is_kept_is_taken_as_the_kit_can_keep_it():
     assert records_taken(wrong)["kinds"][0]["practise"] is None, "what is practised is asked and answered by fields it has"
     assert [f["label"] for f in data["figures"]] == ["Books"], "a figure of a field or a kind it does not have is left out"
     assert examples_of(KITS[KEEPING], data) == {"books": [{"id": 1, "title": "Book one", "read": "Book one"}]}
+    linked = Records(kinds=[RecordKind(name="Dish", many="Dishes", fields=[RecordField(name="Name", kind="words"), RecordField(name="In it", kind="many words"),
+                                                                           RecordField(name="Cook", kind="one Chef")])])
+    assert [f["name"] for f in records_taken(linked)["kinds"][0]["fields"]] == ["Name", "In it"], \
+        "a list of words is kept, and a field that points at a kind not kept is left out"
 
 
 def test_an_app_used_some_other_way_is_made_as_before(tmp_path, monkeypatch):
