@@ -454,6 +454,28 @@ class TestOntogeneticState:
             stale, None, historical_affect=lifetime.settled_affect_observation(),
         )
 
+    def test_fork_restores_the_measurement_and_its_independent_baseline(self, sandbox: Path):
+        from types import SimpleNamespace
+
+        from core.ontogeny.lifetime import SETTLED_AFFECT_SCHEMA
+        from core.subject.snapshot import _moments_of, _restore_moments
+
+        schema = SETTLED_AFFECT_SCHEMA
+        state = OntogeneticState(input_width=schema.width, units=16, path=sandbox / "fork.npz")
+        service = SimpleNamespace(_state=state)
+        state.measure(schema.vector({"arousal": 0.1}))
+        reading = state.measure(schema.vector({"arousal": 0.2}))
+        saved = _moments_of(service)
+
+        for displaced in (0.9, 0.03):
+            state.measure(schema.vector({"arousal": displaced}))
+            _restore_moments(service, saved)
+            assert state.latest_measurement(schema) == reading
+            resumed = state.measure(schema.vector({"arousal": 0.3}))
+            comparison, = resumed.comparisons
+            assert comparison.earlier_samples == 2
+            assert comparison.earlier_mean == pytest.approx(0.15)
+
     def test_interleaved_measurement_streams_and_state_motion_survive_restart(self, sandbox: Path):
         left = FeatureSchema("left", ("level", "load"))
         right = FeatureSchema("right", ("level", "load"))

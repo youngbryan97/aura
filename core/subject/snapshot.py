@@ -351,6 +351,8 @@ _RESERVOIR_FIELDS: tuple[str, ...] = (
     # not a relative reading.
     "_displacement_mean",
     "_displacement_seen",
+    "_observations",
+    "_latest_measurements",
 )
 
 
@@ -1701,14 +1703,10 @@ def _moments_of(service: Any) -> dict[str, Any] | None:
         )
     reservoir = getattr(service, "_state", None)
     if reservoir is not None:
-        saved["reservoir"] = {
-            name: (
-                np.array(value, copy=True)
-                if isinstance(value := getattr(reservoir, name, None), np.ndarray)
-                else value
-            )
-            for name in _RESERVOIR_FIELDS
-        }
+        with reservoir._lock:
+            saved["reservoir"] = {
+                name: copy.deepcopy(getattr(reservoir, name)) for name in _RESERVOIR_FIELDS
+            }
     return saved or None
 
 
@@ -1724,10 +1722,9 @@ def _restore_moments(service: Any, saved: dict[str, Any] | None) -> None:
     reservoir = getattr(service, "_state", None)
     fields = saved.get("reservoir")
     if reservoir is not None and fields:
-        for name, value in fields.items():
-            setattr(
-                reservoir, name, np.array(value, copy=True) if isinstance(value, np.ndarray) else value
-            )
+        with reservoir._lock:
+            for name, value in fields.items():
+                setattr(reservoir, name, copy.deepcopy(value))
 
 
 
