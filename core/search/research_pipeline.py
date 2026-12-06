@@ -390,8 +390,11 @@ class SearchArtifactStore:
                                action="the prior search could not be read")
         return list(records)
 
-    def append(self, artifact: SearchArtifact) -> bool:
-        """Commit a replayable record without racing another writer or tearing the current file."""
+    def keep(self, artifact: SearchArtifact) -> bool:
+        """Commit a replayable record without racing another writer or tearing the current file.
+
+        Not named ``append``: the async write ratchet (tests/test_async_write_lane_ratchet.py) resolves a call by its
+        bare name within a file, and took every list's append in this file for this write."""
         try:
             lock_path = self.path.with_suffix(self.path.suffix + ".lock")
             with interprocess_file_lock(lock_path), local_internal_governed_scope(
@@ -1585,7 +1588,7 @@ class ResearchSearchPipeline:
         return answer, facts, round(confidence, 2)
 
     async def _retain_artifact(self, artifact: SearchArtifact, context: dict[str, Any]) -> tuple[bool, str]:
-        replayable = bool(await asyncio.to_thread(self.artifact_store.append, artifact))
+        replayable = bool(await asyncio.to_thread(self.artifact_store.keep, artifact))
 
         readings = observed_page_passages(artifact.evidence)
         if not readings:

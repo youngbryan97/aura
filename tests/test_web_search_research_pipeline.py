@@ -90,7 +90,7 @@ async def test_search_pipeline_reuses_fresh_retained_artifact(tmp_path: Path, mo
         current=False,
         source="https://example.com/rayleigh",
     )
-    store.append(artifact)
+    store.keep(artifact)
 
     search_calls = []
 
@@ -135,7 +135,7 @@ async def test_search_pipeline_cached_artifact_reports_retained_when_requested(t
         current=True,
         source="https://docs.python.org/3/whatsnew/3.12.html",
     )
-    store.append(artifact)
+    store.keep(artifact)
 
     result = await pipeline.search("python 3.12 release notes", retain=True, context={})
 
@@ -151,7 +151,7 @@ async def test_an_evidence_scope_change_cannot_reuse_an_answer_draft(tmp_path, m
     store = SearchArtifactStore(tmp_path / "web_artifacts.jsonl")
     pipeline = ResearchSearchPipeline(store)
     query = "where does the sediment settle"
-    store.append(pipeline._result_to_artifact({
+    store.keep(pipeline._result_to_artifact({
         "query": query, "answer": "This answer has no observed source.",
         "facts": ["sediment settles in the atmosphere"], "confidence": 1.0,
     }, freshness_seconds=3600))
@@ -182,7 +182,7 @@ def test_a_related_earlier_search_is_not_an_exact_replay(tmp_path):
         "query": asked, "answer": "The battery is made in Germany.",
         "facts": ["made in Germany"], "confidence": 1.0,
     }, freshness_seconds=3600)
-    store.append(artifact)
+    store.keep(artifact)
 
     assert store.find_best(asked) == artifact
     assert store.find_best("where was the battery made before moving to germany") is None
@@ -203,7 +203,7 @@ def test_concurrent_replays_keep_the_newest_and_write_failure_preserves_the_prev
         for index in range(12)
     ]
     with ThreadPoolExecutor(max_workers=4) as workers:
-        list(workers.map(store.append, reversed(rows)))
+        list(workers.map(store.keep, reversed(rows)))
 
     committed = store.path.read_bytes()
     assert len(committed.splitlines()) == 4
@@ -214,7 +214,7 @@ def test_concurrent_replays_keep_the_newest_and_write_failure_preserves_the_prev
 
     monkeypatch.setattr(get_file_write_gateway(), "write_text", disk_full)
     changed = replace(rows[-1], answer="unsaved", updated_at=time.time())
-    assert not store.append(changed)
+    assert not store.keep(changed)
     assert store.path.read_bytes() == committed
     assert store.find_best(rows[-1].query).answer == "recorded"
 
