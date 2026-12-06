@@ -9337,14 +9337,6 @@
       "scope": "<module>.ComputerUseSkill._execute_action"
     },
     {
-      "callee": "pyautogui.scroll",
-      "canonical_owner": false,
-      "category": "raw_desktop",
-      "count": 1,
-      "path": "core/skills/computer_use.py",
-      "scope": "<module>.ComputerUseSkill._execute_action"
-    },
-    {
       "callee": "pyautogui.typewrite",
       "canonical_owner": false,
       "category": "raw_desktop",
@@ -17722,6 +17714,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "d454044e54da201ca741bc71e6acf230711f0920c88a651b77233e35f8aa38b2",
+  "inventory_sha256": "9359d2885d5bcfc8a1419365a760284b262dc35c4f7832e1c14004fbf523bfe2",
   "schema_version": 1
 }
