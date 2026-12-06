@@ -83,3 +83,42 @@ def test_seven_groups_are_held_in_little_and_exactly():
         held.exclude_products([({f"role{i}": (2,), "jumps": ("no",)}, "landing needs a jump")])
     assert held.written() == 14 + 7 * 14 * 88 and held.exact()
     assert held.most_likely("role3") == 3 and held.spread("jumps")["yes"] > 0.5
+
+
+def test_equal_survivors_keep_equal_shares_after_unequal_peak_exclusion():
+    held = HeldApart.of({"answer": (0, 1), "x": ("peak", "rest"), "y": (0, 1)}, [("x",), ("y",)])
+    held.observe(["answer", "x"], lambda answer, x: 1.0 if answer == 0 and x == "peak" else 1e-20)
+    held.observe(["y"], lambda y: 1.0 if y == 0 else 0.0)
+    assert held.exclude_products([({"x": ("peak",), "y": (0,)}, "ruled out both peaks")]) == 2
+
+    assert held.exact() and held.ways() == 2
+    assert held.could_be("answer") == {0, 1}
+    assert held.spread("answer") == {0: 0.5, 1: 0.5}
+    assert held.chance_of({"answer": 0, "x": "rest"}) == pytest.approx(0.5)
+    assert held.chance_of({"answer": 0, "x": "peak"}) == 0.0
+
+
+def test_all_surviving_weights_can_be_too_small_to_exponentiate_before_normalizing():
+    held = HeldApart.of({"answer": (0, 1), "x": ("peak", "rest"), "y": (0, 1)}, [("x",), ("y",)])
+    for _ in range(2):
+        held.observe(["x"], lambda x: 1.0 if x == "peak" else 1e-230)
+    held.exclude_products([
+        ({"x": ("peak",), "y": (0,)}, "first peak is ruled out"),
+        ({"x": ("peak",), "y": (1,)}, "second peak is ruled out"),
+    ])
+
+    assert held.exact() and held.ways() == 4
+    assert held.could_be("x") == {"rest"}
+    assert held.spread("x") == {"rest": 1.0}
+    assert held.spread("answer") == {0: 0.5, 1: 0.5}
+    assert held.chance_of({"answer": 0, "x": "rest", "y": 1}) == pytest.approx(0.25)
+    assert held.chance_of({"x": "peak"}) == 0.0
+
+
+def test_invalid_likelihood_does_not_erase_support():
+    held = HeldApart.of({"x": (0, 1)}, [("x",)])
+    with pytest.raises(ValueError, match="finite"):
+        held.observe(["x"], lambda _: float("inf"))
+
+    assert held.observed == 0 and held.ways() == 2
+    assert held.spread("x") == {0: 0.5, 1: 0.5}

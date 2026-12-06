@@ -12,9 +12,10 @@ grows as the groups are added together. Nothing is set aside, and every share is
 
 What happens is told as it is to what could still be: an observation, which may bear on the shared unknowns and on one
 group, or sets of values together that cannot be. Those may span several groups, as one whole way that was tried and
-could not be begun does. They are kept as boxes apart from one another, and what each still holds is taken off every
-answer, worked out from the tables as they are when it is asked. An observation bearing on two groups would join them,
-and is refused.
+could not be begun does. Disjoint exclusion boxes allow integer support to be counted directly. For probabilities,
+a local assignment retains only boxes that still match its choices. Group tables merge assignments with the same
+remaining exclusions, and log-space sums combine the surviving mass. An observation bearing on two groups would
+join them, and is refused.
 
 Nothing here knows what the unknowns are about.
 """
@@ -113,7 +114,6 @@ class HeldApart:
         if len(touched) > 1:
             raise ValueError("an observation bearing on two groups held apart would join them")
         before = self.ways()
-        self.observed += 1
         g = touched.pop() if touched else None
         shape = self.weights.shape if g is None else self.tables[g].shape
         # The index of each read unknown's value in each cell: a shared unknown runs down the rows, a group's across.
@@ -129,14 +129,19 @@ class HeldApart:
             where = np.asarray(where).reshape(shape)
         else:
             combos, where = np.zeros((1, 0), dtype=np.int64), np.zeros(shape, dtype=np.int64)
-        chances = np.array([max(0.0, float(likelihood(*(self.unknowns[r][int(i)] for r, i in zip(reads, combo, strict=True))))) for combo in combos])
+        chances = np.array([
+            float(likelihood(*(self.unknowns[r][int(i)] for r, i in zip(reads, combo, strict=True))))
+            for combo in combos
+        ])
+        if not np.all(np.isfinite(chances)):
+            raise ValueError("observation likelihoods must be finite")
         with np.errstate(divide="ignore"):
-            logs = np.log(chances)[where]
-        alive = np.isfinite(self.weights if g is None else self.tables[g] + self.weights[:, None])
-        for k, chance in enumerate(chances):
-            if chance <= 0.0 and np.any(alive & (where == k)):
-                self.ruled_out.append(RuledOut(tuple((r, (self.unknowns[r][int(i)],)) for r, i in zip(reads, combos[k], strict=True)),
-                                               self.observed, because))
+            logs = np.log(np.maximum(chances, 0.0))[where]
+        self.observed += 1
+        for k in np.flatnonzero(chances <= 0.0):
+            fields = tuple((r, (self.unknowns[r][int(i)],)) for r, i in zip(reads, combos[k], strict=True))
+            if self._count({name: frozenset(items) for name, items in fields}):
+                self.ruled_out.append(RuledOut(fields, self.observed, because))
         if g is None:
             self.weights = self.weights + logs
         else:
@@ -176,49 +181,100 @@ class HeldApart:
 
     # ── what is held now ────────────────────────────────────────────────────────────────────────────────────────────
 
-    def _by_value(self, name: str, within: Mapping[str, frozenset] | None = None) -> tuple[np.ndarray, list[int]]:
-        """For each value of ``name``, the log weight of every way left that gives it, within ``within``, and how many
-        such ways there are; boxes not taken off."""
-        within = within or {}
-        shared = np.where(self._shared_fits(within), self.weights, -np.inf)
-        fits = [self._group_fits(g, within) for g in range(len(self.groups))]
-        sums = [_log_sum(np.where(f[None, :], t, -np.inf)) for f, t in zip(fits, self.tables, strict=True)]
-        counts = [(np.isfinite(t) & f[None, :]).sum(axis=1) for f, t in zip(fits, self.tables, strict=True)]
-        live = np.isfinite(shared)
-        values = len(self.unknowns[name])
+    def _unrestricted_marginal(self, name: str) -> np.ndarray:
+        """Sum each value's log weights when no boxes span groups."""
+        sums = [_log_sum(table) for table in self.tables]
         g = self._group_of(name)
         if g is None:
-            rows = shared + sum(sums, np.zeros_like(shared))
-            weight = np.array([_log_sum(rows[self._at[name] == v]) if np.any(self._at[name] == v) else -np.inf for v in range(values)])
-            count = [sum(int(math.prod(int(c[s]) for c in counts)) for s in np.flatnonzero(live & (self._at[name] == v))) for v in range(values)]
-            return weight, count
-        others = shared + sum((s for i, s in enumerate(sums) if i != g), np.zeros_like(shared))
-        joint = np.where(fits[g][None, :], others[:, None] + self.tables[g], -np.inf)
-        weight = np.array([_log_sum(joint[:, self._at[name] == v].reshape(-1)) for v in range(values)])
-        count = []
-        for v in range(values):
-            here = (np.isfinite(self.tables[g]) & fits[g][None, :] & (self._at[name] == v)[None, :]).sum(axis=1)
-            count.append(sum(int(here[s]) * math.prod(int(c[s]) for i, c in enumerate(counts) if i != g) for s in np.flatnonzero(live)))
-        return weight, count
+            rows = self.weights + sum(sums, np.zeros_like(self.weights))
+            return np.array([_log_sum(rows[self._at[name] == v]) for v in range(len(self.unknowns[name]))])
 
-    def _left(self, name: str) -> tuple[list[float], list[int], float]:
-        """For each value of ``name``, its share of the weight of every way left before it is made one, how many ways
-        left give it, and the log it is shared on."""
-        weight, count = self._by_value(name)
-        top = float(np.max(weight)) if np.any(np.isfinite(weight)) else -math.inf
-        if not math.isfinite(top):
-            return [0.0] * len(weight), [0] * len(weight), top
-        mass = [math.exp(w - top) if math.isfinite(w) else 0.0 for w in weight]
+        others = self.weights + sum((mass for i, mass in enumerate(sums) if i != g), np.zeros_like(self.weights))
+        joint = others[:, None] + self.tables[g]
+        return np.array([_log_sum(joint[:, self._at[name] == v].reshape(-1)) for v in range(len(self.unknowns[name]))])
+
+    def _count_product(self, within: Mapping[str, frozenset]) -> int:
+        live = self._shared_fits(within) & np.isfinite(self.weights)
+        counts = [
+            (np.isfinite(table) & self._group_fits(g, within)[None, :]).sum(axis=1)
+            for g, table in enumerate(self.tables)
+        ]
+        return sum(math.prod(int(count[row]) for count in counts) for row in np.flatnonzero(live))
+
+    def _count(self, within: Mapping[str, frozenset]) -> int:
+        count = self._count_product(within)
         for box in self.boxes:
-            inside, held = self._by_value(name, box)
-            mass = [m - (math.exp(w - top) if math.isfinite(w) else 0.0) for m, w in zip(mass, inside, strict=True)]
-            count = [c - h for c, h in zip(count, held, strict=True)]
-        return [max(0.0, m) if c > 0 else 0.0 for m, c in zip(mass, count, strict=True)], count, top
+            both = {name: values & within[name] if name in within else values for name, values in box.items()}
+            if all(both.values()):
+                count -= self._count_product(both)
+        return count
+
+    def _box_membership(self) -> tuple[list[int], ...]:
+        """For each local assignment, carry the boxes whose local constraints it meets."""
+        def encode(width: int, fits: Callable[[Mapping[str, frozenset]], np.ndarray]) -> list[int]:
+            membership = [0] * width
+            for index, box in enumerate(self.boxes):
+                bit = 1 << index
+                for position in np.flatnonzero(fits(box)):
+                    membership[position] |= bit
+            return membership
+
+        return (encode(len(self.weights), self._shared_fits), *(
+            encode(table.shape[1], lambda box, g=g: self._group_fits(g, box))
+            for g, table in enumerate(self.tables)
+        ))
+
+    def _log_weight(
+        self, within: Mapping[str, frozenset], membership: tuple[list[int], ...],
+    ) -> float:
+        def positions(fits: np.ndarray, masks: list[int]) -> dict[int, list[int]]:
+            groups: dict[int, list[int]] = {}
+            for position in np.flatnonzero(fits):
+                groups.setdefault(masks[position], []).append(int(position))
+            return groups
+
+        by_group = [
+            positions(self._group_fits(g, within), membership[g + 1])
+            for g in range(len(self.groups))
+        ]
+        # A box with every remaining choice inside it has already ruled out
+        # the path. Intersect local masks to recognize that before expanding.
+        forced = [(1 << len(self.boxes)) - 1] * (len(by_group) + 1)
+        for g in reversed(range(len(by_group))):
+            forced[g] = forced[g + 1]
+            for matched in by_group[g]:
+                forced[g] &= matched
+        states: dict[int, np.ndarray] = {}
+        for matched, rows in positions(self._shared_fits(within) & np.isfinite(self.weights), membership[0]).items():
+            if matched & forced[0]:
+                continue
+            vector = np.full_like(self.weights, -np.inf)
+            vector[rows] = self.weights[rows]
+            states[matched] = vector
+        for g, table in enumerate(self.tables):
+            next_states: dict[int, np.ndarray] = {}
+            for matched, columns in by_group[g].items():
+                local = _log_sum(table[:, columns])
+                for still_applicable, weight in states.items():
+                    after = still_applicable & matched
+                    if after & forced[g + 1]:
+                        continue
+                    contribution = weight + local
+                    if not np.any(np.isfinite(contribution)):
+                        continue
+                    if after in next_states:
+                        np.logaddexp(next_states[after], contribution, out=next_states[after])
+                    else:
+                        next_states[after] = contribution
+            states = next_states
+            if not states:
+                return -math.inf
+        surviving = states.get(0)
+        return float(_log_sum(surviving)) if surviving is not None else -math.inf
 
     def ways(self) -> int:
         """How many ways are left, counted without writing them out."""
-        name = next(iter(self.unknowns))
-        return sum(self._left(name)[1])
+        return self._count({})
 
     def written(self) -> int:
         """How many weights stand for the ways left."""
@@ -226,41 +282,45 @@ class HeldApart:
 
     def spread(self, name: str) -> dict[Any, float]:
         """How likely each value of ``name`` is now, over every way left."""
-        mass, count, _top = self._left(name)
-        total = sum(mass)
-        if total <= 0.0:
-            return {}
         values = self.unknowns[name]
-        return {values[v]: m / total for v, m in sorted(enumerate(mass), key=lambda kv: -kv[1]) if count[v] > 0}
+        if self.boxes:
+            membership = self._box_membership()
+            logs = [(value, self._log_weight({name: frozenset((value,))}, membership))
+                    for value in values]
+        else:
+            logs = list(zip(values, self._unrestricted_marginal(name), strict=True))
+
+        surviving = [(value, weight) for value, weight in logs if math.isfinite(weight)]
+        if not surviving:
+            return {}
+        top = max(weight for _, weight in surviving)
+        masses = [(value, math.exp(weight - top)) for value, weight in surviving]
+        total = math.fsum(weight for _, weight in masses)
+        return {value: weight / total for value, weight in sorted(masses, key=lambda item: -item[1])}
 
     def chance(self, name: str, value: Hashable) -> float:
         return self.spread(name).get(value, 0.0)
 
     def chance_of(self, values: Mapping[str, Hashable]) -> float:
-        """How likely it is now that each unknown named has the value given, together, over every way left."""
-        name = next(iter(self.unknowns))
-        mass, _count, top = self._left(name)
-        everything = sum(mass)
-        if everything <= 0.0:
+        """How likely it is now that the named unknowns have the given values together."""
+        if values.keys() - self.unknowns.keys():
+            raise KeyError("the values belong to a different possibility space")
+        if any(value not in self.unknowns[name] for name, value in values.items()):
             return 0.0
-
-        def total(weights: np.ndarray) -> float:
-            return sum(math.exp(w - top) for w in weights if math.isfinite(w))
-
-        within = {n: frozenset([v]) for n, v in values.items()}
-        hit = total(self._by_value(name, within)[0])
-        for box in self.boxes:
-            both = {n: box[n] & within[n] if n in within else box[n] for n in box}
-            if all(both.values()):
-                hit -= total(self._by_value(name, both)[0])
-        return max(0.0, hit) / everything
+        within = {name: frozenset((value,)) for name, value in values.items()}
+        membership = self._box_membership()
+        hit = self._log_weight(within, membership)
+        if not math.isfinite(hit):
+            return 0.0
+        everything = self._log_weight({}, membership)
+        return math.exp(min(0.0, hit - everything))
 
     def most_likely(self, name: str) -> Any:
         spread = self.spread(name)
         return next(iter(spread)) if spread else None
 
     def off_by_at_most(self) -> float:
-        """Every way left is weighed by everything that happened, so no share is off."""
+        """No error comes from setting ways aside. Reported shares still use floating point."""
         return 0.0
 
     def exact(self) -> bool:
@@ -268,8 +328,7 @@ class HeldApart:
 
     def could_be(self, name: str) -> set:
         """Every value ``name`` could still be."""
-        _mass, count, _top = self._left(name)
-        return {self.unknowns[name][v] for v, c in enumerate(count) if c > 0}
+        return {value for value in self.unknowns[name] if self._count({name: frozenset((value,))})}
 
     tracked = could_be
 
