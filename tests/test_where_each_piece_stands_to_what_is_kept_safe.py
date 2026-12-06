@@ -15,7 +15,7 @@ import pytest
 
 import core.agency.what_a_kind_is_worth as worth
 from core.agency.searching_by_kind import Weights, described, first_weights, placed
-from core.agency.standing_to_what_is_kept_safe import parts_around, span
+from core.agency.standing_to_what_is_kept_safe import parts_around, span, with_standing_parts
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
 pytestmark = pytest.mark.unit
@@ -36,6 +36,22 @@ def test_each_piece_is_counted_by_how_many_steps_it_stands_from_each_sides_royal
                             part(0, 0, 1, 2), part(1, 0, 1, 1), part(0, 1, 1, 0)])
     # A world with no royal kind gives no such parts.
     assert parts_around(parts, squares=squares, columns=columns, royal=(), at=at).tolist() == []
+
+
+def test_batched_features_keep_every_observation_separate() -> None:
+    rng = np.random.default_rng(27)
+    squares, columns, width, at = 48, 8, 19, 500
+    counts = rng.integers(0, width, size=600)
+    packed = np.full((len(counts), width), -1, dtype=np.int64)
+    for row, count in zip(packed, counts, strict=True):
+        row[:count] = rng.integers(0, 8 * squares, size=count)
+        row[count] = 8 * squares + count
+    royal = {0, 3}
+    expanded = with_standing_parts(packed, counts, squares=squares, columns=columns, royal=royal, at=at)
+    np.testing.assert_array_equal(expanded[:, :width], packed)
+    for row, count, extra in zip(packed, counts, expanded[:, width:], strict=True):
+        expected = parts_around(row[:count], squares=squares, columns=columns, royal=royal, at=at)
+        np.testing.assert_array_equal(np.sort(extra[extra >= 0]), np.sort(expected))
 
 
 def _standing_matters(n: int = 3000, seed: int = 1) -> worth.LookedAtLonger:

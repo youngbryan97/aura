@@ -247,7 +247,7 @@ class LookedAtLonger:
         piece stands from each side's royal pieces (core/agency/standing_to_what_is_kept_safe.py) is learned beside
         it, on the same positions with the same held back, and kept where it foretells those better. ``widths`` are
         the widths of layer tried, where not the usual ones."""
-        from core.agency.standing_to_what_is_kept_safe import parts_around, span
+        from core.agency.standing_to_what_is_kept_safe import span, with_standing_parts
         from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_from_slow_ones
 
         widths = widths or WIDTHS
@@ -258,26 +258,25 @@ class LookedAtLonger:
         # differently on a board that has emptied. Measured 23 November 2026 on her 74,454 positions: what her layer
         # leaves of her first look's error on positions held back, 0.700 without it and 0.687 with it.
         counted_at = len(self.kinds) * 2 * self.squares
-        width = max(len(p) for p in self.parts) + 1
+        piece_counts = np.fromiter(map(len, self.parts), dtype=np.int64, count=len(self.parts))
+        width = int(piece_counts.max()) + 1
         parts = np.full((len(self.parts), width), -1, dtype=np.int64)
         for n, p in enumerate(self.parts):
             parts[n, :len(p)] = p
             parts[n, len(p)] = counted_at + min(len(p), self.squares)
         scale = float(np.median(self.scales))
-        learned = learned_from_slow_ones(parts, np.array(self.glance), np.array(self.slow), np.array(self.game),
+        glance, slow, games = np.array(self.glance), np.array(self.slow), np.array(self.game)
+        learned = learned_from_slow_ones(parts, glance, slow, games,
                                          inputs=counted_at + self.squares + 1, scale=scale, seed=seed, widths=widths)
         slots = [k for k, letter in enumerate(self.kinds) if letter in set(royal)]
         around_at, around = counted_at + self.squares + 1, None
         if slots and self.columns:
             rows_of_board = self.squares // self.columns
             each = span(rows_of_board, self.columns)
-            near = [parts_around(p, squares=self.squares, columns=self.columns, royal=slots, at=around_at)
-                    for p in self.parts]
-            wider = np.full((len(self.parts), width + max(len(n) for n in near)), -1, dtype=np.int64)
-            wider[:, :width] = parts
-            for n, extra in enumerate(near):
-                wider[n, width:width + len(extra)] = extra
-            with_royal = learned_from_slow_ones(wider, np.array(self.glance), np.array(self.slow), np.array(self.game),
+            wider = with_standing_parts(
+                parts, piece_counts, squares=self.squares, columns=self.columns, royal=slots, at=around_at
+            )
+            with_royal = learned_from_slow_ones(wider, glance, slow, games,
                                                 inputs=around_at + len(self.kinds) * 4 * each, scale=scale, seed=seed,
                                                 widths=widths)
             if with_royal is not None and (learned is None or with_royal.held_out_after < learned.held_out_after):
