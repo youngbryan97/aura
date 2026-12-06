@@ -210,7 +210,7 @@ over-generalising "one host is unreachable" into "I'm offline".
 | Local media index, playback resolution | `core/media/` |
 | Byte serving with Range | `interface/routes/media.py` |
 | Looking now, and failing honestly | `core/senses/sight.py` |
-| Look vs. talking about cameras | `core/senses/sight_intent.py` |
+| Look vs. talking about cameras | `core/language/sight_intent.py` |
 | The vision worker's model call | `core/brain/llm/mlx_vision_worker.py` |
 | Ambient client, chat binding | `interface/static/voice_mode.js` |
 
