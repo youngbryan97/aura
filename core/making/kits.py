@@ -632,7 +632,7 @@ class EngineValue(BaseModel):
 
 
 class EngineWorked(BaseModel):
-    name: str = Field(max_length=60, description="what is worked out, as a person says it: Balance, Settle up")
+    name: str = Field(max_length=86, description="what is worked out, as a person says it: Balance, Settle up")
     of: str = Field("", description="the many name of the kind it is worked out of each of; empty for one of the whole")
     sum: str = Field(max_length=400, description="the rule it is worked out by")
     kind: str = Field("", description="how it is shown: number, money, percent, words, or yes or no")

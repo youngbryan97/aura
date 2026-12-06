@@ -2889,6 +2889,22 @@ def maker_again(maker: _Maker) -> Callable[[], Awaitable[None]]:
             maker.parts, maker.has = Parts(), []
             await maker.built()
             return
+        if maker.design.course and maker.design.course != before.course:
+            from core.making.kits import made_of_function
+
+            old_kit = next((kit for name in before.pieces if (kit := kit_named(name))), None)
+            new_kit = next((kit for name in maker.design.pieces if (kit := kit_named(name))), None)
+            if new_kit is not None:
+                old_code = old_kit.written(before.course) if old_kit is not None and before.course else {}
+                new_code = new_kit.written(maker.design.course)
+                data = made_of_function(new_kit, maker.design.course)
+                for name, function in old_code.items():
+                    if name not in new_code and maker.parts.functions.get(name) == function:
+                        maker.parts.functions.pop(name)
+                for name, function in new_code.items():
+                    if (name == data or old_kit is not new_kit or name not in maker.parts.functions
+                            or maker.parts.functions[name] == old_code.get(name)):
+                        maker.parts.functions[name] = function
         for at in range(0, max(1, len(new)), A_LAYER):
             layer = new[at:at + A_LAYER]
             if layer:

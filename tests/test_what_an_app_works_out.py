@@ -163,3 +163,63 @@ def test_an_app_that_works_something_out_of_what_it_keeps_is_whole_on_the_engine
     assert {w["name"] for f in forms for w in found[f].worked} <= {w["name"] for w in got.course["worked"]}
     failing = [(r.name, r.why[:240]) for r in trial.generic if not r.ok]
     assert failing == [], failing
+
+
+def test_generated_ratio_names_can_hold_two_complete_field_names():
+    long_fields = [RecordField(name=word * 40, kind="number") for word in ("W", "H")]
+    kept = Records(kinds=[RecordKind(name="Measurement", many="Measurements", fields=long_fields)])
+    ratio = next(w for w in works_out.workings(works_out.as_read(kept)) if w.form.startswith("RATIO("))
+    app = works_out.engine_app(kept, [ratio])
+    assert len(app.worked[0].name) == 85
+    assert engine_taken(app)["worked"][0]["sum"] == f"{'w' * 40} / {'h' * 40}"
+
+
+def test_workings_with_the_same_name_are_distinct_by_record_kind():
+    found = works_out.workings(works_out.as_read(_DINNER))
+    pair = [w for w in found if w.form.startswith("CLASH(")]
+    assert len(pair) == 2
+    app = engine_taken(works_out.engine_app(_DINNER, pair[:1]))
+    repaired = works_out.with_working(app, pair[1])
+    assert repaired is not None and {w["of"] for w in repaired["worked"]} == {"Dishes", "Guests"}
+    assert works_out.with_working(repaired, pair[1]) is None
+
+
+def test_clash_qualifies_the_outer_field_even_when_both_kinds_call_it_the_same():
+    kinds = [{"name": name, "many": many, "fields": [{"name": "Tags", "kind": "many words"}]}
+             for name, many in (("Guest", "Guests"), ("Dish", "Dishes"))]
+    clash = next(w for w in works_out.workings(kinds) if w.form == "CLASH(Guest, Tags, Dish, Tags)")
+    assert clash.worked[0]["sum"] == "names(guests where shares(tags, it.tags))"
+
+
+@pytest.mark.asyncio
+async def test_revision_uses_the_new_kit_data_in_the_first_trial():
+    from core.making.kits import ENGINE_APP
+    from core.making.maker import Parts
+
+    old = engine_taken(works_out.engine_app(_RUNS, []))
+    new = engine_taken(works_out.engine_app(_RUNS, works_out.workings(works_out.as_read(_RUNS))[:1]))
+
+    class Revision:
+        asked = "Count the runs"
+        design = Design(kind="app", name="Runs", about="A running log", pieces=[ENGINE_APP.name], course=old)
+        parts = Parts(ENGINE_APP.written(old), "", "// retained test")
+        parts.functions["view"] = "view(s, ui) { return engine.view(s, ui, this); /* kept */ }"
+
+        async def designed(self, previous):
+            self.design = previous.model_copy(update={"course": new})
+
+        def tests_of_another_shape(self, _previous):
+            return []
+
+        async def added_where_it_is_not(self, _rules, _asked):
+            assert self.parts.functions["made"] == ENGINE_APP.written(new)["made"]
+            assert self.parts.functions["view"].endswith("/* kept */ }")
+            assert self.parts.tests == "// retained test"
+
+        async def kept(self):
+            pass
+
+        async def built(self):
+            pass
+
+    await maker.maker_again(Revision())()

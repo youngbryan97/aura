@@ -180,7 +180,7 @@ def workings(kinds: list[dict[str, Any]]) -> list[Working]:
                                        f"for each {b['name'].lower()}, the {a['many'].lower()} for whom something in {nominal(fb['name'])} of the "
                                        f"{b['name'].lower()} is among {nominal(fa['name'])}",
                                        [{"name": "Not for", "of": b["many"], "tone": "bad",
-                                         "sum": f"names({key(a['many'])} where shares({key(fa['name'])}, {key(fb['name'])}))"}]))
+                                         "sum": f"names({key(a['many'])} where shares({key(fa['name'])}, it.{key(fb['name'])}))"}]))
     return out
 
 
@@ -225,33 +225,34 @@ def borne_by(rules: dict[str, list[Working]]) -> dict[tuple[str, str], float] | 
     return out
 
 
+def _working_identity(name: str, of: str) -> tuple[str, str]:
+    return key(name), key(of) if of else ""
+
+
 def with_working(data: dict[str, Any], working: Working | None) -> dict[str, Any] | None:
-    """What an app on the records kit or the engine is made of (``data``, as its kit took it), on the engine, which keeps
-    things as the records kit does, and working out ``working`` as well, each field it needs added to its kind. With no
-    working, the same on the engine. None where it works that out already, or the engine cannot take it."""
+    """Add a checked working to the kinds the app already keeps."""
     from core.making.kits import EngineApp, EngineWorked, RecordField, engine_taken
 
     try:
         app = EngineApp.model_validate(data)
-    except ValueError:
-        return None
-    new: list[dict[str, Any]] = []
-    if working is not None:
-        had = {key(w.name) for w in app.worked}
-        new = [one for one in working.worked if key(one["name"]) not in had]
-        if not new:
-            return None
-        for kind_name, field_name, field_kind in working.adds:
-            kind = next((k for k in app.kinds if k.name == kind_name), None)
-            if kind is not None and field_name.lower() not in {f.name.lower() for f in kind.fields}:
-                kind.fields.append(RecordField(name=field_name, kind=field_kind))
-        app.worked += [EngineWorked(**one) for one in new]
-    try:
+        new: set[tuple[str, str]] = set()
+        if working is not None:
+            had = {_working_identity(w.name, w.of) for w in app.worked}
+            for one in working.worked:
+                identity = _working_identity(one["name"], one.get("of", ""))
+                if identity not in had and identity not in new:
+                    app.worked.append(EngineWorked(**one))
+                    new.add(identity)
+            if not new:
+                return None
+            for kind_name, field_name, field_kind in working.adds:
+                kind = next((k for k in app.kinds if k.name == kind_name), None)
+                if kind is not None and field_name.lower() not in {f.name.lower() for f in kind.fields}:
+                    kind.fields.append(RecordField(name=field_name, kind=field_kind))
         taken = engine_taken(EngineApp.model_validate(app.model_dump(by_alias=True)))
     except ValueError:
         return None
-    # A rule the engine could not read is left out as it is taken, and what was to be worked out then is not.
-    if not {key(one["name"]) for one in new} <= {key(w["name"]) for w in taken["worked"]}:
+    if not new <= {_working_identity(w["name"], w["of"]) for w in taken["worked"]}:
         return None
     return taken
 
@@ -271,7 +272,7 @@ def engine_app(kept: Any, works: list[Working]) -> Any:
     worked: list[EngineWorked] = []
     for w in works:
         for one in w.worked:
-            if (key(one["name"]), one.get("of", "")) not in {(key(x.name), x.of) for x in worked}:
+            if _working_identity(one["name"], one.get("of", "")) not in {_working_identity(x.name, x.of) for x in worked}:
                 worked.append(EngineWorked(**one))
     return EngineApp(kinds=kinds, figures=list(getattr(kept, "figures", []) or []), worked=worked[:12])
 

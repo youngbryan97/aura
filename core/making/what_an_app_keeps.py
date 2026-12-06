@@ -429,13 +429,6 @@ def read(asked: str) -> Kept | None:
             kinds.setdefault(name, after)
             if after.i + 2 < len(doc) and doc[after.i + 1].text == "-" and not doc[after.i + 1].whitespace_:
                 whole.setdefault(name, f"{after.lower_}-{doc[after.i + 2].lower_}")
-    # A thing named one way inside another ("houseplants" and "plant") is one thing, kept by the longer name.
-    also: dict[str, str] = {}
-    for name in sorted(kinds, key=len, reverse=True):
-        shorter = next((other for other in kinds if other != name and name.endswith(other)), None)
-        if shorter is not None:
-            also[shorter] = name
-            kinds.pop(shorter)
     if not kinds:
         return None
 
@@ -462,9 +455,9 @@ def read(asked: str) -> Kept | None:
                 keep, drop = (b, a) if kinds[b].tag_ == "NN" and kinds[a].tag_ != "NN" else (a, b)
                 if kinds[drop].tag_ == "NNS" and kinds[keep].tag_ != "NNS":
                     plural[keep] = kinds[drop].text.lower()
-                also[drop] = keep
                 named_too[keep] |= named_too.pop(drop)
                 kinds.pop(drop)
+    also = {name: owner for owner, names in named_too.items() for name in names if name != owner}
     people_kept = [k for k in in_order if k in kinds and max(bears[n][" people"] for n in named_too[k]) >= HELD_AT_LEAST]
     pieces: list[list[Any]] = []
     links: list[tuple[list[Any], str]] = []

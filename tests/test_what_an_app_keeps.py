@@ -284,3 +284,12 @@ def test_what_the_asker_did_over_a_while_is_worked_out_and_no_field_of_one(stand
     follows += [("feed", "amount"), ("feed", "time"), ("feed", "side")]
     fed = keeps.read("An app for my baby's feeds: each feed with the time, the amount, in millilitres, and which side.")
     assert fed is not None and "Amount in millilitres" in _fields(fed, "Feed")
+
+
+def test_unrelated_nouns_with_the_same_suffix_keep_their_own_records(stand_ins):
+    reads, follows, _seen = stand_ins
+    reads.update({"route": "words", "title": "words"})
+    follows += [("cart", "route"), ("each art", "title")]
+    kept = keeps.read("Make me an app: each cart with its route, and each art with its title.")
+    assert kept is not None
+    assert {kind["name"] for kind in kept.kinds} == {"Cart", "Art"}
