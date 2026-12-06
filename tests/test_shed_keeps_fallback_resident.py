@@ -113,11 +113,15 @@ async def test_unload_fences_request_lane_until_reboot_finishes(monkeypatch):
 
     client = MLXLocalClient(model_path="/m/idle-unload-test")
     monkeypatch.setattr(client, "is_alive", lambda: True)
+    process = object()
+    monkeypatch.setattr(client, "_process", process)
     released = []
 
-    async def reboot(*, reason, mark_failed):
+    async def reboot(*, reason, mark_failed, expected_process):
+        assert expected_process is process
         assert not client._try_acquire_request_lock(owner_label="new request")
         released.append(reason)
+        return True
 
     monkeypatch.setattr(client, "reboot_worker", reboot)
     assert client._try_acquire_request_lock(owner_label="existing request")
@@ -127,6 +131,7 @@ async def test_unload_fences_request_lane_until_reboot_finishes(monkeypatch):
     finally:
         client._release_request_lock()
 
-    assert await client.unload_idle_worker("memory_pressure")
+    assert not await client.unload_idle_worker("memory_pressure", expected_process=object())
+    assert await client.unload_idle_worker("memory_pressure", expected_process=process)
     assert released == ["memory_pressure"]
     assert not client._request_lock.locked()

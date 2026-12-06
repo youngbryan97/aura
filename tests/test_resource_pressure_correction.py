@@ -232,10 +232,13 @@ async def test_critical_pressure_uses_idle_ownership_and_rechecks_after_release(
     def worker(pid, *, busy=False):
         process = SimpleNamespace(pid=pid, is_alive=Mock(return_value=True), kill=Mock())
 
-        async def unload(_reason):
+        async def unload(_reason, *, expected_process):
+            assert expected_process is process
             if busy:
                 return False
-            process.is_alive.return_value = False
+            process._closed = True
+            process.is_alive.reset_mock()
+            process.is_alive.side_effect = ValueError("process object is closed")
             return True
 
         return SimpleNamespace(_process=process, unload_idle_worker=AsyncMock(side_effect=unload))
@@ -261,7 +264,8 @@ async def test_critical_pressure_uses_idle_ownership_and_rechecks_after_release(
 
     active.unload_idle_worker.assert_awaited_once()
     idle.unload_idle_worker.assert_awaited_once()
-    assert not idle._process.is_alive()
+    assert idle._process._closed
+    idle._process.is_alive.assert_not_called()
     governor._still_critical.assert_awaited_once()
     governor._critical_cleanup.assert_not_awaited()
     for protected in (primary, ladder, second_idle):

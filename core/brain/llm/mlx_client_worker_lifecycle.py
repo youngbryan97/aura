@@ -1521,7 +1521,9 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
             return False
         return self._process is not None and self._process.is_alive() and self._init_done
 
-    async def reboot_worker(self, reason: str='manual_reboot', mark_failed: bool=False) -> None:
+    async def reboot_worker(
+        self, reason: str = "manual_reboot", mark_failed: bool = False, *, expected_process: Any = None,
+    ) -> bool:
         """Forcibly reboots the worker.
 
         LOCK DISCIPLINE (CP126 ec341dfa). This used to log "forcing reboot
@@ -1544,11 +1546,10 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
             logger,
         )
 
-        self._set_lane_state("recovering", reason)
-        # A new generation begins here. The id in hand stays until its owner is released, since its token was committed
-        # under it (tests/test_mlx_lane_identity_and_observation.py, a reboot's release).
-        self._worker_generation = int(getattr(self, "_worker_generation", 0) or 0) + 1
         acquired = await asyncio.to_thread(self._lock.acquire, True, 10.0)
+        if not acquired and expected_process is not None:
+            # An optional eviction has no authority over a busy lifecycle.
+            return False
         if not acquired:
             # Escalate the wait before considering anything unsynchronized.
             acquired = await asyncio.to_thread(
@@ -1577,7 +1578,7 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
                     _REBOOT_LOCK_FORCE_AFTER,
                 )
                 self._set_lane_state("recovering", f"reboot_deferred_lock:{reason}")
-                return
+                return False
             _record_mlx_degradation(
                 TimeoutError(f"reboot_lock_wedged:{reason}"),
                 action=(
@@ -1595,13 +1596,18 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
         else:
             self._reboot_lock_failures = 0
         try:
+            process = self._process
+            if expected_process is not None and process is not expected_process:
+                return False
+            self._set_lane_state("recovering", reason)
+            # This generation leaves its durable owner token for the release below.
+            self._worker_generation = int(getattr(self, "_worker_generation", 0) or 0) + 1
             # A forced abort that could not take this lock left its
             # reconciliation for whoever did. Clear it first so the reboot
             # below is not racing a half-torn-down lane.
             self._force_abort_reconcile_pending = None
             self._force_abort_lock_failures = 0
             self._unbind_mycelial_worker()
-            process = self._process
             if process is not None:
                 # K4 accounting: the breaker classifies this death by reason
                 # (deliberate yields never count; young crashes do).
@@ -1706,4 +1712,5 @@ class _KeepsTheWorkerAlive(OwnsDescriptors):
                 severity="warning",
             )
         self._set_lane_state("failed" if mark_failed else "cold", reason if mark_failed else "")
+        return process is not None
 

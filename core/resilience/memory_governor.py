@@ -290,14 +290,19 @@ class MemoryGovernor:
         seen = set()
         for path, client in registry.items():
             process = getattr(client, "_process", None)
-            pid = getattr(process, "pid", None)
-            unload = getattr(client, "unload_idle_worker", None)
-            if (path in protected or client is primary_client or type(pid) is not int or pid <= 0 or pid in primary
-                    or pid in seen or not callable(unload)):
-                continue
-            seen.add(pid)
             try:
-                if await unload("governor_critical_pressure") and not await asyncio.to_thread(process.is_alive):
+                try:
+                    pid = getattr(process, "pid", None)
+                except ValueError:
+                    if getattr(process, "_closed", False):
+                        continue
+                    raise
+                unload = getattr(client, "unload_idle_worker", None)
+                if (path in protected or client is primary_client or type(pid) is not int or pid <= 0 or pid in primary
+                        or pid in seen or not callable(unload)):
+                    continue
+                seen.add(pid)
+                if await unload("governor_critical_pressure", expected_process=process) is True:
                     return True
             except _MODEL_UNLOAD_ERRORS as exc:
                 self._record_degradation(
