@@ -305,6 +305,10 @@ def test_nominal_operation_retains_its_source_spans_and_requires_full_coverage()
     assert bind("Do not make a HEAD request on https://example.org/tide") is None
     assert bind("Make a HEAD request on https://example.org/tide through a proxy") is None
     assert bind("Make a HEAD request on https://example.org/tide and delete it") is None
+    assert bind("Show a HEAD request on https://example.org/tide") is None
+    assert bind_exact_operation_request(
+        HttpRequestInput, "Draft a DELETE request on https://example.org/tide", eligible={"delete"},
+    )[0] is None
 
 
 @pytest.mark.asyncio

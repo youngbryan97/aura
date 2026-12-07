@@ -121,6 +121,7 @@ class FileOpInput(OperationInput):
             literal_content_readback,
             literal_end_placement,
             literal_existence_question,
+            literal_ordered_selection,
             literal_owned_referent,
             literal_resource_revision,
             literal_transfer_disposition,
@@ -133,6 +134,13 @@ class FileOpInput(OperationInput):
                 expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", result.value),))
                 return file_operation_evidence(request, source=operand.source, requested=expected,
                                                observed_arguments={"path": operand.value}), (operand,)
+        selection = literal_ordered_selection(request, ArgumentType.FILESYSTEM_PATH, unit="line")
+        if selection is not None:
+            operand, start, end = selection
+            expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.TEXT.value),))
+            return file_operation_evidence(request, source=operand.source, requested=expected, observed_arguments={
+                "path": operand.value, "start_line": int(start.value), "end_line": int(end.value),
+            }), selection
         referred = literal_owned_referent(request, ArgumentType.FILESYSTEM_PATH, nominal_class="file")
         if referred is not None and referred[0] == "delete":
             _, target = referred

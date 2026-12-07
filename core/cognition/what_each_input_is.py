@@ -306,6 +306,7 @@ class Held:
     inquiry_qualifier: InquiryQualifierObservation | None = None
     clause_content: ClauseContent | PrepositionalOperand | None = None
     clause_at: int | None = None
+    interval_endpoint: IntervalEndpoint | None = None
     #: Full grammatical construction, when a checked relation supplies a narrower value.
     construction_span: tuple[int, int] | None = None
 
@@ -678,6 +679,10 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
         if (token.dep_ in ("appos", "nummod") and head.pos_ == "NOUN" and head.idx not in stands_in
                 and in_request(token)):
             role_label = _role_label(head, unit_at=token.i + 1 if measure is not None else None)
+        if sort == "number" and token.i + 1 < len(doc):
+            relation = _quantity_genitive(token, doc[token.i + 1])
+            if relation is not None and in_request(relation[0]) and in_request(token):
+                role_label = _role_label(relation[0])
         literal = Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure, role_label=role_label)
         predicate = _requested_governor(token, predicates)
         locator_owner = head.head
@@ -1389,6 +1394,81 @@ def literal_owned_referent(
         return None
     return action.lemma_.casefold(), operand
 
+
+def literal_ordered_selection(
+    said: str, kind: ArgumentType, *, unit: str,
+) -> tuple[Held, Held, Held] | None:
+    """Prove the requested closed interval of a typed resource."""
+    from core.conversation.request_coverage import _count_value
+
+    written = _written_in(said)
+    plain, starts = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    root = next(doc.sents).root
+    if requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
+        return None
+    recipients = [word for word in root.children if word.dep_ in {"dative", "iobj"} and word.pos_ == "PRON"
+                  and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number")]
+    if not (root.lemma_ == "read" or (root.lemma_ == "show" and len(recipients) == 1)):
+        return None
+
+    locations = [word for word in doc if (index := starts.get(word.idx - ahead)) is not None
+                 and written[index][0] != "number" and word.dep_ == "pobj"
+                 and word.head.dep_ == "prep" and word.head.lemma_ == "of"]
+    axes = [word for word in root.children if word.lemma_.casefold() == unit and word.dep_ in {"dobj", "obj", "ccomp"}]
+    if len(locations) != 1 or len(axes) != 1:
+        return None
+    place, = locations
+    axis, = axes
+    sort, value, begin, end = written[starts[place.idx - ahead]]
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    source = Held(value, sort, "resource whose interval was requested", "what was said", (begin, end),
+                  utterance_digest=digest, clause_content=ClauseContent.DIRECT_OPERAND)
+    if not _has_the_semantic_type(source, kind):
+        return None
+    covered = {root.i, axis.i, place.i, place.head.i, *(word.i for word in recipients)}
+    covered.update(word.i for word in place.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+
+    def raw(word: Any) -> tuple[int, int]:
+        return _back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead)
+
+    if place.head.head == axis:
+        ordinal = [word for word in axis.lefts if word.lemma_ == "first" and word.dep_ == "amod"]
+        extents = [word for word in axis.lefts if word.dep_ == "nummod" and word.like_num]
+        if len(ordinal) != 1 or len(extents) != 1 or not ordinal[0].i < extents[0].i < axis.i:
+            return None
+        count = _count_value(extents[0].text)
+        if count is None or count < 1:
+            return None
+        lower, upper = (1, raw(ordinal[0])), (count, raw(extents[0]))
+        covered.update((ordinal[0].i, extents[0].i))
+        covered.update(word.i for word in axis.lefts if (
+            word.dep_ == "det" and "Art" in word.morph.get("PronType")
+        ) or (word.dep_ == "advmod" and word.lemma_ in {"just", "only"}))
+    else:
+        dash = place.head.head
+        interval = re.fullmatch(r"([0-9]{1,12})–([0-9]{1,12})", dash.text)
+        if interval is None or dash.i != axis.i + 1 or dash.head not in (axis, root):
+            return None
+        dash_begin, _ = raw(dash)
+        lower = int(interval[1]), (dash_begin + interval.start(1), dash_begin + interval.end(1))
+        upper = int(interval[2]), (dash_begin + interval.start(2), dash_begin + interval.end(2))
+        if not 1 <= lower[0] <= upper[0]:
+            return None
+        covered.add(dash.i)
+    if any(word.i not in covered and not (word.is_punct or word.is_space or (
+            word.head == root and word.dep_ in {"nsubj", "aux", "intj"}))
+           for word in doc if word.idx >= ahead):
+        return None
+    endpoints = tuple(
+        Held(str(value), "number", f"{unit} interval endpoint", source.source, span, utterance_digest=digest,
+             interval_endpoint=IntervalEndpoint(unit, side))
+        for side, (value, span) in zip(("lower", "upper"), (lower, upper), strict=True)
+    )
+    return source, endpoints[0], endpoints[1]
+
 def literal_content_readback(said: str, kind: ArgumentType) -> Held | None:
     """Bind a resource opened so its contents can be reported to the requester."""
     written = _written_in(said)
@@ -2095,6 +2175,26 @@ def _addressed_intervals(
     predicates = requested_predicates(parsed)
     intervals: dict[str, list[tuple[Held, Held | None]]] = {}
     reserved: list[Held] = []
+    witnessed: dict[IntervalEndpoint, list[Held]] = {}
+    for item in has:
+        if (item.interval_endpoint is not None and item.interval_endpoint.unit in units
+                and item.utterance_digest == digest and item.at is not None
+                and not (item.outside or item.asks or item.reference) and item.computation is None):
+            witnessed.setdefault(item.interval_endpoint, []).append(item)
+            reserved.append(item)
+    for unit in units:
+        starts = witnessed.get(IntervalEndpoint(unit, "lower"), ())
+        ends = witnessed.get(IntervalEndpoint(unit, "upper"), ())
+        if not starts and not ends:
+            continue
+        if len(starts) != 1 or len(ends) != 1:
+            address_gaps.update(dict.fromkeys(units[unit].values(), "the observed interval has competing or missing ends"))
+            continue
+        first, last = starts[0], ends[0]
+        if first.source != last.source or first.at[1] > last.at[0]:
+            address_gaps.update(dict.fromkeys(units[unit].values(), "the observed interval ends do not share a source"))
+            continue
+        intervals.setdefault(unit, []).append((first, last))
     for token in parsed:
         if token.i == 0 or token.i + 1 == len(parsed) or token.idx < ahead or not token.like_num:
             continue
@@ -2587,6 +2687,20 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
     return [*(replace(candidate, utterance_digest=digest) for candidate in observed), *retained]
 
 
+
+def _quantity_genitive(number: Any, unit: Any) -> tuple[Any, Any] | None:
+    """A named quantity can follow its role noun as an of-complement."""
+    if number.i < 2 or number.head != unit:
+        return None
+    operator, noun = number.doc[number.i - 1], number.doc[number.i - 2]
+    if operator.lemma_ != "of" or noun.pos_ != "NOUN":
+        return None
+    if ((operator.dep_ == "prep" and operator.head == noun and unit.head == operator and unit.dep_ == "pobj")
+            or (operator.dep_ == "quantmod" and operator.head == number and noun.dep_ == "pobj"
+                and noun.head.dep_ == "prep" and unit.head in (noun.head.head, noun))):
+        return noun, operator
+    return None
+
 def _covered_quantity_clause(
     source: Held, info: Any, root: Any, written: Sequence[tuple[str, str, int, int]],
     ahead: int, bound: Mapping[str, Held],
@@ -2604,6 +2718,9 @@ def _covered_quantity_clause(
         return None
     unit = root.doc[number.i + 1]
     noun = unit.head if number.head.i == unit.i else number.head
+    genitive = _quantity_genitive(number, unit)
+    if genitive is not None:
+        noun, of = genitive
     prep = noun.head
     if noun.dep_ != "pobj" or prep.dep_ != "prep" or prep.head.i != root.i:
         return None
@@ -2620,9 +2737,13 @@ def _covered_quantity_clause(
     role = _role_words(noun, unit_at=unit.i)
     if " ".join(part.lemma_.casefold() for part in role) != source.role_label:
         return None
-    span = list(prep.subtree)
+    tokens = set(prep.subtree)
     allowed = {prep.i, number.i, unit.i, *(part.i for part in role),
                *(child.i for child in noun.children if child.dep_ == "det" and "Art" in child.morph.get("PronType"))}
+    if genitive is not None:
+        tokens.update(unit.subtree)
+        allowed.add(of.i)
+    span = sorted(tokens, key=lambda word: word.i)
     if {part.i for part in span} != allowed or span[-1].i - span[0].i + 1 != len(span):
         return None
     if _back(written, unit.idx + len(unit.text) - ahead) != source.at[1]:
@@ -2631,7 +2752,7 @@ def _covered_quantity_clause(
 
 
 def bind_exact_operation_request(
-    form: Any, said: str, *, eligible: Collection[str],
+    form: Any, said: str, *, eligible: Collection[str], admit_declared_default: bool = False,
 ) -> tuple[Inputs | None, str]:
     """Bind a complete single-clause request using only structural observations.
 
@@ -2674,6 +2795,14 @@ def bind_exact_operation_request(
     requested = root.lemma_.casefold()
     options = [option for option in operations
                if option.casefold() == requested and requested in eligible]
+    using_default = False
+    if not options and admit_declared_default:
+        info = form.model_fields[selector]
+        default = info.default
+        if (isinstance(default, str) and default in operations and default.casefold() in eligible
+                and not _operation_mentions(original, info, operations).has_name):
+            options = [default]
+            using_default = True
     if (len(options) != 1
             or requested_predicates(parsed) != frozenset({root.i})
             or the_verbs_asked_of_her(plain) != [requested]):
@@ -2688,7 +2817,7 @@ def bind_exact_operation_request(
                       if inputs.open else "Input assignment did not complete")
     if inputs.given.keys() != inputs.came_from.keys():
         return None, "An input lacks a current literal observation"
-    if inputs.given.get(selector) != options[0]:
+    if inputs.given.get(selector, form.model_fields[selector].default if using_default else None) != options[0]:
         return None, "The given inputs do not support the requested operation"
 
     spans = []
@@ -2740,6 +2869,10 @@ def _nominal_operation(
         return None
     root = next(doc.sents).root
     if requested_predicates(doc) != frozenset({root.i}) or not the_verbs_asked_of_her(plain):
+        return None
+    # The carrier must ask for performance of the embedded event. Showing,
+    # drafting or describing an operation leaves the operation as content.
+    if root.lemma_ not in {"do", "make", "perform"}:
         return None
     selector_info = form.model_fields[selector]
     mention = _operation_mentions(said, selector_info, operations)

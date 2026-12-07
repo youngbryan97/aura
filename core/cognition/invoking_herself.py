@@ -346,20 +346,27 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
 
 def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | None:
     """Keep document prefetch inside the requested HTTP operation."""
-    from core.cognition.what_each_input_is import _operation_mentions, bind_exact_operation_request
-    from core.runtime.argument_types import operation_argument_contracts
+    from core.cognition.what_each_input_is import _operation_mentions, bind_exact_operation_request, held_in
+    from core.runtime.argument_types import ArgumentRole, operation_argument_contracts
     from core.skills.http_request import HttpRequestInput
 
     operations = operation_argument_contracts(HttpRequestInput, "method")
     mentioned = _operation_mentions(utterance, HttpRequestInput.model_fields["method"], operations)
-    if not mentioned.has_name:
-        return {"url": address, "method": "GET"}
-    if mentioned.conflicted or mentioned.choice != "GET":
+    if mentioned.has_name and (mentioned.conflicted or mentioned.choice != "GET"):
         return None
-    proof, _ = bind_exact_operation_request(HttpRequestInput, utterance, eligible={"get"})
-    if proof is None or proof.given.get("url") != address:
+    proof, gap = bind_exact_operation_request(
+        HttpRequestInput, utterance, eligible={"get"}, admit_declared_default=not mentioned.has_name,
+    )
+    if proof is not None and proof.given.get("url") == address:
+        return {"method": "GET", **proof.given}
+    if mentioned.has_name:
         return None
-    return dict(proof.given)
+    if gap:
+        roles = {role.label for name, field in HttpRequestInput.model_fields.items() if name != "method"
+                 for role in field.metadata if isinstance(role, ArgumentRole)}
+        if any(part.role_label in roles for part in held_in(utterance)):
+            return None
+    return {"url": address, "method": "GET"}
 
 
 def observe_read_arguments(

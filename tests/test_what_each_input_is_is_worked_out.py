@@ -2287,3 +2287,36 @@ def test_catalogued_direct_operand_can_be_reparsed_as_a_nominal():
     assert said[slice(*bound.came_from["package_name"].at)] == "idna"
     assert not what_each_input_is(InstallPackageParams, candidates, said=said, near=lambda *_: {}).given
     assert not what_each_input_is(InstallPackageParams, [], said=said, references=frame, near=lambda *_: {}).given
+
+
+def test_document_prefetch_keeps_an_addressed_measure_after_its_role_noun():
+    from core.cognition.invoking_herself import document_read_arguments
+
+    address = "https://example.org/report"
+    with_timeout = {"url": address, "method": "GET", "timeout_seconds": 6.0}
+    assert document_read_arguments(f"Fetch {address} with a timeout of 6 seconds.", address) == with_timeout
+    assert document_read_arguments(f"GET {address} with a timeout of 6 seconds.", address) == with_timeout
+    assert document_read_arguments(f"Fetch {address} with a timeout of 6 minutes.", address) is None
+    assert document_read_arguments(f"GET {address} with a timeout of 6 seconds through a proxy.", address) is None
+    assert document_read_arguments(f"Read the report at {address} and tell me about it.", address) == {
+        "url": address, "method": "GET",
+    }
+
+
+@pytest.mark.parametrize(("said", "bounds"), [
+    ("Read only the first nine lines of `/tmp/field-notes.txt`.", (1, 9)),
+    ("Could you show me lines 11–18 of `/tmp/field-notes.txt`?", (11, 18)),
+    ("Could you show me lines 18–11 of `/tmp/field-notes.txt`?", None),
+    ("Read only the first nine lines of `/tmp/field-notes.txt` and delete it.", None),
+])
+def test_closed_resource_selection_proves_limit_and_content_read(said, bounds):
+    from core.skills.file_operation import FileOpInput
+
+    proof, _ = inputs.bind_exact_operation_request(FileOpInput, said, eligible={"read"})
+    if bounds is None:
+        assert proof is None
+    else:
+        assert proof is not None
+        assert proof.given == {
+            "action": "read", "path": "/tmp/field-notes.txt", "start_line": bounds[0], "end_line": bounds[1],
+        }
