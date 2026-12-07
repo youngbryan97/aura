@@ -1054,9 +1054,16 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 from core.runtime.gateways import MemoryWriteRequest
                 try:
                     gw = get_memory_write_gateway()
-                    payload = {"context": context, "action": action, "outcome": outcome, "success": success, "emotional_valence": emotional_valence, "importance": importance, **(metadata or {})}
-                    await gw.write(MemoryWriteRequest(content=f"Interaction: {context} -> {action} -> {outcome}", metadata=payload, cause="memory_facade.commit_interaction"))
-                    return "gateway-receipt"
+                    payload = {
+                        **(metadata or {}), "context": context, "action": action,
+                        "outcome": outcome, "success": success,
+                        "emotional_valence": emotional_valence, "importance": importance,
+                    }
+                    receipt = await gw.write(MemoryWriteRequest(
+                        content=f"Interaction: {context} -> {action} -> {outcome}",
+                        metadata=payload, cause="memory_facade.commit_interaction",
+                    ))
+                    return receipt.record_id
                 except PermissionError as e:
                     raise RuntimeError(f"Strict Runtime: memory write blocked: {e}") from e
 

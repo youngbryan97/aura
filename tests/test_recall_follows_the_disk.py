@@ -107,3 +107,58 @@ async def test_the_gateway_tells_the_index_what_it_wrote(tmp_path: Path, monkeyp
     await gateway.quarantine(receipt.record_id, "a test")
     await asyncio.sleep(0)
     assert _found(index, "tide table north quay") == set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reject", [False, True])
+async def test_refresh_only_publishes_completed_gateway_mutations(tmp_path, monkeypatch, reject):
+    import threading
+
+    from core.memory import memory_write_gateway as mwg
+    from core.runtime.gateways import MemoryWriteRequest
+
+    def approve(**_kwargs):
+        return {"approved": True, "receipt_id": "gov-test"}
+
+    class PausedReceiptStore:
+        def emit(self, receipt):
+            entered.set()
+            assert release.wait(5)
+            if reject:
+                raise OSError("receipt unavailable")
+            return receipt
+
+    monkeypatch.setattr(gri, "_INDEX", None)
+    gateway = mwg.ConcreteMemoryWriteGateway(root=tmp_path, governance_decide=approve)
+    index = gri.get_gateway_record_index(tmp_path)
+    monkeypatch.setattr(index, "_kick_refresh", lambda: None)
+    metadata = {"record_id": "stable", "context_stamp": True}
+    await gateway.write(MemoryWriteRequest(content="original", metadata=metadata, cause="test"))
+    assert not index._built
+    assert _found(index, "original") == {"stable"}
+    assert [entry.content for entry in index.stamped("context_stamp")] == ["original"]
+
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(mwg, "get_receipt_store", PausedReceiptStore)
+    writer = asyncio.create_task(gateway.write(
+        MemoryWriteRequest(content="replacement", metadata=metadata, cause="test")
+    ))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        await asyncio.to_thread(index.resync)
+        assert _found(index, "original") == {"stable"}
+        assert _found(index, "replacement") == set()
+        if not reject:
+            writer.cancel()
+            await asyncio.sleep(0)
+            assert not writer.done()
+    finally:
+        release.set()
+        error = RuntimeError if reject else asyncio.CancelledError
+        with pytest.raises(error):
+            await writer
+
+    word = "original" if reject else "replacement"
+    stored = await gateway.read_record(family="episodic", record_id="stable")
+    assert stored["content"] == word
+    assert [entry.content for entry in index.stamped("context_stamp")] == [word]

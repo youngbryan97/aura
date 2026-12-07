@@ -15,18 +15,17 @@ instead of writing JSON to disk directly.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import logging
 import os
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from core.memory.gateway_record_index import note_gateway_change
+from core.memory.gateway_record_index import get_gateway_record_index
 from core.runtime.atomic_writer import (
     async_durable_replace,
     async_durable_unlink,
@@ -47,6 +46,7 @@ from core.runtime.receipts import (
     get_receipt_store,
 )
 from core.runtime.state_ownership import state_root
+from core.runtime.task_ownership import drain_owned_awaitable
 
 logger = logging.getLogger("Aura.MemoryWriteGateway")
 _SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9_.-]{1,160}$")
@@ -130,18 +130,17 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
         schema_version = SCHEMA_VERSIONS.get(family, SCHEMA_VERSIONS["default"])
         from core.runtime.atomic_writer import async_atomic_write_json
 
-        async with self._mutation_lock, _recall_follows(self.root, target):
+        async def persist() -> MemoryWriteReceiptDC:
             existed, old_payload = await asyncio.to_thread(_read_memory_payload, target)
-            await async_atomic_write_json(
-                target,
-                payload,
-                schema_version=schema_version,
-                schema_name=f"memory.{family}",
-            )
-            bytes_written = await asyncio.to_thread(lambda: target.stat().st_size)
-
             receipt_store = get_receipt_store()
             try:
+                await async_atomic_write_json(
+                    target,
+                    payload,
+                    schema_version=schema_version,
+                    schema_name=f"memory.{family}",
+                )
+                bytes_written = await asyncio.to_thread(lambda: target.stat().st_size)
                 emitted_receipt = await asyncio.to_thread(
                     receipt_store.emit,
                     MemoryWriteReceipt(
@@ -178,12 +177,31 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
                         f"{exc}; rollback={rollback_exc}"
                     ) from rollback_exc
                 raise RuntimeError(f"memory_write_receipt_failed_rolled_back:{exc}") from exc
-        return MemoryWriteReceiptDC(
-            record_id=record_id,
-            receipt_id=emitted_receipt.receipt_id,
-            bytes_written=bytes_written,
-            schema_version=schema_version,
-        )
+            return MemoryWriteReceiptDC(
+                record_id=record_id,
+                receipt_id=emitted_receipt.receipt_id,
+                bytes_written=bytes_written,
+                schema_version=schema_version,
+            )
+
+        return await self._commit_in_recall_order(target, persist)
+
+    async def _commit_in_recall_order[T](self, path: Path, mutate: Callable[[], Awaitable[T]]) -> T:
+        """Drain admitted persistence before the record is released to recall."""
+        async def finish() -> T:
+            index = get_gateway_record_index(self.root)
+            index.begin_gateway_change(path)
+            try:
+                return await mutate()
+            finally:
+                await asyncio.to_thread(index.note_change, path, completes_gateway_change=True)
+
+        async with self._mutation_lock:
+            drained = await drain_owned_awaitable(finish(), name="memory_gateway.commit", owner="memory_write_gateway")
+            result = drained.task.result()
+        if drained.cancellation is not None:
+            raise drained.cancellation
+        return result
 
     async def read_record(self, *, family: str, record_id: str) -> dict[str, Any] | None:
         """Read a named record after any in-flight write or rollback finishes."""
@@ -218,13 +236,14 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
                 f"MemoryWriteGateway: governance denied quarantine of '{family}/{record_id}'"
             )
         target = self._quarantine_dir / f"{family}_{record_id}.json"
-        async with self._mutation_lock, _recall_follows(self.root, candidate):
-            if not candidate.exists():
+
+        async def persist() -> None:
+            if not await asyncio.to_thread(candidate.exists):
                 return
-            if target.exists():
+            if await asyncio.to_thread(target.exists):
                 raise FileExistsError(f"quarantine target already exists: {target}")
-            await async_durable_replace(candidate, target)
             try:
+                await async_durable_replace(candidate, target)
                 bytes_written = await asyncio.to_thread(lambda: target.stat().st_size)
                 await asyncio.to_thread(
                     get_receipt_store().emit,
@@ -246,7 +265,8 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
                 )
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 try:
-                    await async_durable_replace(target, candidate)
+                    if await asyncio.to_thread(target.exists):
+                        await async_durable_replace(target, candidate)
                 except (OSError, RuntimeError, TypeError, ValueError) as rollback_exc:
                     record_degradation(
                         "memory_write_gateway",
@@ -261,6 +281,8 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
                         f"{exc}; rollback={rollback_exc}"
                     ) from rollback_exc
                 raise RuntimeError(f"memory_quarantine_receipt_failed_rolled_back:{exc}") from exc
+
+        await self._commit_in_recall_order(candidate, persist)
         logger.warning(
             "MemoryWriteGateway quarantined record %s/%s: %s",
             family,
@@ -373,20 +395,6 @@ def _safe_memory_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         else:
             safe[label] = f"<{type(value).__qualname__}>"
     return safe
-
-
-@contextlib.asynccontextmanager
-async def _recall_follows(root: Path, path: Path) -> AsyncIterator[None]:
-    """Tell recall what the disk holds at ``path`` once the block ends.
-
-    Written, put back after a failed receipt, or moved to quarantine: the
-    index serves the next search from what is there. See
-    core/memory/gateway_record_index.py.
-    """
-    try:
-        yield
-    finally:
-        await asyncio.to_thread(note_gateway_change, root, path)
 
 
 def _read_memory_payload(path: Path) -> tuple[bool, dict[str, Any]]:

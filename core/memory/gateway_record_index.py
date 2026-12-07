@@ -11,17 +11,11 @@ This index makes the hot path pure in-memory scoring:
 
 - a daemon thread performs the heavy directory scan / JSON parsing, keeping the
   newest ``MAX_ENTRIES`` records; searches never block on a full refresh
-- freshly written records are picked up immediately via a bounded "newer than
-  last refresh" mini-scan hinted by subdirectory mtimes (a handful of files at
-  most), so recall-after-write stays correct
-- when the index has never been built (cold start), the search falls back to a
-  strictly bounded scan (``COLD_SCAN_MAX_FILES`` newest files within
-  ``COLD_SCAN_BUDGET_S``) and returns best-effort results while the background
-  build warms the rest
-- the gateway tells the index about each record it writes or moves
-  (``note_gateway_change``), and a caller that rewrote the store behind the
-  index has it read the disk again, whole, before going on
-  (``resync_gateway_record_index``)
+- writers publish completed writes to the view immediately, including while
+  it is warming
+- a refresh retains the previous indexed version of any record whose
+  gateway mutation has yet to finish
+- a caller that rewrote the store behind the index can resync it from disk
 """
 from __future__ import annotations
 
@@ -111,9 +105,6 @@ class GatewayRecordIndex:
 
     REFRESH_INTERVAL_S = 15.0
     MAX_ENTRIES = 2000
-    COLD_SCAN_BUDGET_S = 0.20
-    COLD_SCAN_MAX_FILES = 64
-    WRITE_HINT_MAX_FILES = 16
     WRITE_HINT_MIN_INTERVAL_S = 2.0
 
     def __init__(self, root: Path) -> None:
@@ -128,8 +119,8 @@ class GatewayRecordIndex:
         # order it arrived in. A refresh lists the directory before it swaps,
         # so without these a record written in between was lost from the view
         # until the next pass, and one removed in between came back.
-        self._sequence = 0
-        self._notes: dict[str, tuple[int, GatewayRecordEntry | None]] = {}
+        self._refresh_notes: dict[str, GatewayRecordEntry | None] | None = None
+        self._mutating: set[str] = set()
 
     # ── refresh machinery ───────────────────────────────────────────────
 
@@ -185,9 +176,9 @@ class GatewayRecordIndex:
     def _do_refresh(self, *, whole: bool = False) -> None:
         try:
             with self._swap_lock:
-                started_at = self._sequence
+                notes = self._refresh_notes = {}
+                previous = self._entries
             files = self._list_record_files()[: self.MAX_ENTRIES]
-            previous = self._entries
             fresh: dict[str, GatewayRecordEntry] = {}
             parsed = 0
             for mtime, path in files:
@@ -205,16 +196,16 @@ class GatewayRecordIndex:
                 if not whole and parsed % self.PARSE_YIELD_EVERY == 0:
                     time.sleep(self.PARSE_YIELD_S)  # hand the GIL to the loop
             with self._swap_lock:
-                for key, (order, noted) in self._notes.items():
-                    if order <= started_at:
-                        continue
+                for key in self._mutating:
+                    notes[key] = self._entries.get(key)
+                for key, noted in notes.items():
                     if noted is None:
                         fresh.pop(key, None)
                     else:
                         fresh[key] = noted
-                self._notes = {
-                    key: note for key, note in self._notes.items() if note[0] > started_at
-                }
+                if len(fresh) > self.MAX_ENTRIES:
+                    kept = sorted(fresh.values(), key=lambda item: item.mtime, reverse=True)[:self.MAX_ENTRIES]
+                    fresh = {entry.path: entry for entry in kept}
                 self._entries = fresh
                 self._built = True
                 self._last_refresh = time.monotonic()
@@ -222,6 +213,8 @@ class GatewayRecordIndex:
             # The refresher must never die loudly; the next search re-kicks it.
             logger.warning("Gateway record index refresh failed: %s", exc)
         finally:
+            with self._swap_lock:
+                self._refresh_notes = None
             self._refresh_running.release()
 
     def resync(self) -> None:
@@ -234,7 +227,15 @@ class GatewayRecordIndex:
         self._refresh_running.acquire()
         self._do_refresh(whole=True)
 
-    def note_change(self, path: Path) -> None:
+    def begin_gateway_change(self, path: Path) -> None:
+        """Fence one record against refresh until persistence and its receipt finish."""
+        key = str(path)
+        with self._swap_lock:
+            if key in self._mutating:
+                raise RuntimeError("a gateway mutation is already pending for this record")
+            self._mutating.add(key)
+
+    def note_change(self, path: Path, *, completes_gateway_change: bool = False) -> None:
         """Bring one record in line with the disk now.
 
         The gateway calls this after it writes or moves a record. Before, a
@@ -243,14 +244,20 @@ class GatewayRecordIndex:
         could recall it depended on how much time had passed.
         """
         path = Path(path)
-        if not self._is_record(path):
-            return
-        mtime = self._stat_mtime(path)
-        entry = _parse_record(path, mtime) if mtime > 0.0 else None
         key = str(path)
+        try:
+            mtime = self._stat_mtime(path) if self._is_record(path) else 0.0
+            entry = _parse_record(path, mtime) if mtime > 0.0 else None
+        except (OSError, RecursionError, ValueError, TypeError) as exc:
+            logger.warning("Could not read the recorded memory into its index: %s", type(exc).__name__)
+            entry = None
         with self._swap_lock:
-            self._sequence += 1
-            self._notes[key] = (self._sequence, entry)
+            if completes_gateway_change:
+                self._mutating.remove(key)
+            elif key in self._mutating:
+                return
+            if self._refresh_notes is not None:
+                self._refresh_notes[key] = entry
             entries = dict(self._entries)
             if entry is None:
                 entries.pop(key, None)
@@ -334,40 +341,27 @@ class GatewayRecordIndex:
 
         What recall by feeling and by her inner state ranks
         (MemoryFacade.search_by_feeling, search_by_context). Like `search` it
-        never blocks on a refresh: a cold index serves nothing and warms.
+        never blocks on a refresh: a cold index can serve completed live writes.
         """
         if not self.root.exists():
             return []
-        if not self._built:
-            self._kick_refresh()
-            return []
-        if self._stale() or self._write_hint_due():
+        if not self._built or self._stale() or self._write_hint_due():
             self._kick_refresh()
         return [entry for entry in list(self._entries.values()) if entry.metadata.get(key)]
 
     def search(self, query: str, limit: int = 5) -> list[tuple[float, GatewayRecordEntry]]:
         """Score records against the query; returns (score, entry) best-first.
 
-        Never blocks on a full refresh: warm queries score the in-memory
-        snapshot; cold queries do one strictly bounded direct scan while the
-        background build warms the rest.
+        The current in-memory snapshot includes any completed live writes.
+        A cold reader schedules a refresh for older records.
         """
         query_text = str(query or "").strip()
         if not query_text or not self.root.exists():
             return []
         terms = self.extract_terms(query_text)
-
-        if self._built:
-            if self._stale() or self._write_hint_due():
-                self._kick_refresh()
-            candidates = list(self._entries.values())
-        else:
-            # Cold: serve empty and warm in the background. The old bounded
-            # cold scan still paid its listing cost (a stat per record file)
-            # on the caller thread; Will's memory check is advisory and must
-            # never buy freshness with event-loop time.
+        if not self._built or self._stale() or self._write_hint_due():
             self._kick_refresh()
-            candidates = []
+        candidates = list(self._entries.values())
 
         scored: list[tuple[float, float, GatewayRecordEntry]] = []
         for entry in candidates:
@@ -390,17 +384,6 @@ def get_gateway_record_index(root: Path) -> GatewayRecordIndex:
         if _INDEX is None or _INDEX.root != Path(root):
             _INDEX = GatewayRecordIndex(Path(root))
         return _INDEX
-
-
-def note_gateway_change(root: Path, path: Path) -> None:
-    """Tell the index for ``root`` that ``path`` was written or moved.
-
-    Does nothing when no index has been built for that root: the first search
-    builds one from the disk, which already holds the change.
-    """
-    index = _INDEX
-    if index is not None and index.root == Path(root):
-        index.note_change(Path(path))
 
 
 def resync_gateway_record_index() -> None:

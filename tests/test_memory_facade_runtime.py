@@ -466,7 +466,7 @@ async def test_memory_facade_commit_interaction_defaults_to_gateway(monkeypatch)
         importance=0.9,
     )
 
-    assert result == "gateway-receipt"
+    assert result == "record-1"
     assert len(gateway.requests) == 1
     assert gateway.requests[0].cause == "memory_facade.commit_interaction"
     assert "canonical runtime memory" in gateway.requests[0].content
