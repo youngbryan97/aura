@@ -16,6 +16,7 @@ import argparse
 import enum
 import importlib
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -117,6 +118,7 @@ def binding_stages(case: Case, form: Any, candidates: Iterable[inputs.Held], res
 def worked_out(
     cases: Iterable[Case], near: Any = None, ordered: dict[tuple[Any, ...], Any] | None = None,
     *, observe: Callable[[Counter[str]], None] | None = None,
+    references: inputs.ReferenceFrame | None = None, explain: bool = False,
 ) -> list[tuple[Case, str, list[str]]]:
     """How each case came out. ``ordered`` keeps which of two went where, by the case, the two and their inputs, so it is
     read once however often the bars are tried."""
@@ -133,10 +135,13 @@ def worked_out(
                 return ordered[key]
         form, held, read_only = form_of(case), inputs.held_in(case.said), finds_out(case)
         got = inputs.what_each_input_is(form, held, hers=FORMS[case.ability][2], said=case.said,
-                                        finds_out=read_only, near=near, order=order)
+                                        finds_out=read_only, near=near, order=order, references=references)
         if observe is not None:
             observe(binding_stages(case, form, held, got, read_only=read_only))
-        out.append((case, *judged(case, got.given)))
+        verdict, details = judged(case, got.given)
+        if explain and verdict == SHORT:
+            details = [f"{name} ({got.open.get(name, 'no binding evidence')})" for name in details]
+        out.append((case, verdict, details))
     return out
 
 
@@ -147,6 +152,31 @@ def counts(results: Iterable[tuple[Case, str, list[str]]]) -> dict[str, int]:
     return out
 
 
+def installed_distributions() -> inputs.ReferenceFrame:
+    """Observe distribution identities from the interpreter running the replay."""
+    from importlib.metadata import distributions
+    from packaging.utils import InvalidName, canonicalize_name
+
+    when = time.time()
+    principal, session = "binder-replay", "this-interpreter"
+    names = {}
+    for distribution in distributions():
+        name = distribution.metadata.get("Name")
+        if not name:
+            continue
+        try:
+            identity = canonicalize_name(name, validate=True)
+        except InvalidName:
+            continue
+        # There can be equivalent spellings of one distribution. The current
+        # replay observes its normalized identity, not a version to install.
+        names[identity] = inputs.ReferenceObservation(
+            identity, inputs.ArgumentType.PYTHON_DISTRIBUTION, identity, principal, session,
+            when, frozenset({"python-distribution-metadata"}),
+        )
+    return inputs.ReferenceFrame(principal, session, when, tuple(names[key] for key in sorted(names)))
+
+
 def main() -> int:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     half = ask.add_mutually_exclusive_group(required=True)
@@ -155,6 +185,7 @@ def main() -> int:
     half.add_argument("--blind", action="store_true", help="the blind set: how many came out each way")
     ask.add_argument("--which", action="store_true", help="with --blind, which came out how")
     ask.add_argument("--stages", action="store_true", help="also count candidate coverage and unresolved fields")
+    ask.add_argument("--installed-distributions", action="store_true", help="supply distribution identities observed in this interpreter")
     told = ask.parse_args()
 
     from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
@@ -189,7 +220,9 @@ def main() -> int:
         print(f"fewest wrong, then most exact, then the highest bars: FITS {inputs.FITS}, AHEAD {inputs.AHEAD}, "
               f"FITS_HER_WORDS {inputs.FITS_HER_WORDS}")
     stages: Counter[str] = Counter()
-    results = worked_out(cases, near, ordered, observe=stages.update if told.stages else None)
+    references = installed_distributions() if told.installed_distributions else None
+    results = worked_out(cases, near, ordered, observe=stages.update if told.stages else None,
+                         references=references, explain=told.which)
     for case, how, why in results if not told.blind or told.which else ():
         if how != EXACT:
             print(f"  {how}: {case.ability} | {case.said} | {', '.join(why)}")

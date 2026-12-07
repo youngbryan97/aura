@@ -77,6 +77,7 @@ from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
     ClauseContent,
+    CommandOperand,
     InquiryContent,
     IntervalEndpoint,
     OperationField,
@@ -1137,6 +1138,43 @@ def _direct_identity_operand(
                       utterance_digest=digest) for source in sorted(sources))
 
 
+def _command_operand(said: str, offset: int, observations: Sequence[Held], digest: str) -> tuple[Held, ...]:
+    """Read the declared subcommand in grammatical position and retain source spans."""
+    clause = said[offset:]
+    literals = _written_in(clause)
+    nominal = re.match(r"\S+\s+(\S+)", clause)
+    if nominal is None:
+        return ()
+    start, stop = nominal.span(1)
+    name = clause[start:stop]
+    quoted = next((value for sort, value, lo, hi in literals if sort == "quoted words" and lo == start and hi >= stop), None)
+    if quoted is not None:
+        name = quoted
+        stop = next(hi for sort, _, lo, hi in literals if sort == "quoted words" and lo == start)
+    if any(start < hi and lo < stop and (lo, hi) != (start, stop) for _, _, lo, hi in literals):
+        return ()
+    projected = sorted([*(row for row in literals if row[2:] != (start, stop)),
+                        ("command operand", name, start, stop)], key=lambda row: row[2])
+    if _direct_operand(clause, projected) != (start, stop, name):
+        return ()
+    doc, ahead = _read_as_asked(_in_plain_words(clause, projected)[0])
+    if doc is None or any(
+        word.idx >= ahead and _back(projected, word.idx - ahead) >= stop
+        and not (word.is_space or word.text in {".", "!", "?"} or word.dep_ == "intj") for word in doc
+    ):
+        return ()
+    span = start + offset, stop + offset
+    sources = {item.source for item in observations if item.source and not item.outside
+               and item.utterance_digest == digest}
+    if not sources:
+        # The literal came straight from `said`, which is also the source of
+        # ordinary operation names. A parser that returned no other items did
+        # not erase the original request.
+        sources.add("what was said")
+    return tuple(Held(name, "words", "the command operand", source, span,
+                      utterance_digest=digest) for source in sorted(sources))
+
+
 def _addressed_arguments(
     said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
     references: ReferenceFrame | None, *, finds_out: bool,
@@ -1167,10 +1205,22 @@ def _addressed_arguments(
 
     bound: dict[str, tuple[Any, Held]] = {}
     unresolved: dict[str, str] = {}
-    direct_kind = _semantic_type(fields[direct_roles[0]]) if len(direct_roles) == 1 else None
-    direct = _direct_identity_operand(
-        said, has, digest, kind=direct_kind, references=references, finds_out=finds_out,
-    ) if direct_roles else ()
+    direct_field = fields[direct_roles[0]] if len(direct_roles) == 1 else None
+    direct_kind = _semantic_type(direct_field) if direct_field is not None else None
+    metadata = _argument_metadata(direct_field) if direct_field is not None else ()
+    command = next((item for item in metadata if isinstance(item, CommandOperand)), None)
+    tokens = tuple(re.finditer(r"\S+", said)) if command is not None else ()
+    prefix = tokens[:len(command.introducer)] if command is not None else ()
+    if command is not None and tuple(token[0] for token in prefix) == command.introducer:
+        field, = direct_roles
+        direct = _command_operand(said, prefix[-1].start(), has, digest)
+        mentions.pop(field, None)
+        if not direct:
+            unresolved[field] = "the command needs one operand and no undeclared arguments"
+    else:
+        direct = _direct_identity_operand(
+            said, has, digest, kind=direct_kind, references=references, finds_out=finds_out,
+        ) if direct_roles else ()
     if direct:
         if len(direct_roles) == 1 and len({item.source for item in direct}) == 1:
             mentions.setdefault(direct_roles[0], [direct[0]])
@@ -2423,7 +2473,14 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         if effective is not None and effective.accepts_supplied(requested):
             required_arguments.update(effective.required)
         elif chosen is None:
-            operation_gaps[name] = "the requested arguments need a compatible operation"
+            if mention.conflicted:
+                operation_gaps[name] = "the named operation is conflicting or outside the requested action"
+            elif mention.choice is not None:
+                operation_gaps[name] = f"the supplied arguments do not fit {mention.choice}"
+            elif not served:
+                operation_gaps[name] = "the supplied arguments fit no declared operation"
+            else:
+                operation_gaps[name] = "the operands fit " + ", ".join(sorted(served)) + ", and the requested effect is still open"
 
     for one in everything if len(has) < len(everything) else ():
         for name in names if one.outside else ():

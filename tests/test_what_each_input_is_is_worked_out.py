@@ -1969,6 +1969,33 @@ def test_valid_identifier_characters_do_not_make_a_package_attribute_a_name():
     assert "identity" in bound.open["package_name"]
 
 
+@pytest.mark.parametrize(("said", "wanted"), [
+    ("pip install MarkupSafe please", "MarkupSafe"),
+    ("pip install lxml", "lxml"),
+    ("pip install --upgrade lxml", None),
+    ("pip install lxml --upgrade", None),
+    ("pip install lxml and MarkupSafe", None),
+    ("pip install lxml; echo lxml", None),
+    ("pip install someday", None),
+])
+def test_declared_command_operand_preserves_the_exact_scoped_identity(said, wanted):
+    from core.skills.install_package import InstallPackageParams
+
+    expected = ("MarkupSafe", "lxml")
+    observations = tuple(inputs.ReferenceObservation(
+        name.lower(), ArgumentType.PYTHON_DISTRIBUTION, name, "owner", "work",
+        1.0, frozenset({"distribution-metadata"}),
+    ) for name in expected)
+    frame = inputs.ReferenceFrame("owner", "work", 2.0, observations)
+    bound = what_each_input_is(InstallPackageParams, held_in(said), said=said, references=frame, near=lambda *_: {})
+    assert bound.given.get("package_name") == wanted
+    if wanted is not None:
+        source = bound.came_from["package_name"]
+        assert source.antecedent in observations and said[slice(*source.at)] == wanted
+        missing = what_each_input_is(InstallPackageParams, held_in(said), said=said, near=lambda *_: {})
+        assert not missing.given
+
+
 def test_unaddressed_text_cannot_supply_an_identity_field_even_with_unanimous_fit():
     class Form(BaseModel):
         receiver: Annotated[str, ArgumentType.ENTITY_NAME, ArgumentRole("receiver", requires_identity=True)]

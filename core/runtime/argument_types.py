@@ -68,6 +68,18 @@ class InquiryContent:
             raise ValueError("an inquiry source identity must be a nonempty canonical name")
 
 
+@dataclass(frozen=True, slots=True)
+class CommandOperand:
+    """A one-operand command grammar exposed by a capability contract."""
+
+    introducer: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if (type(self.introducer) is not tuple or len(self.introducer) < 2
+                or any(type(word) is not str or not word.isidentifier() for word in self.introducer)):
+            raise ValueError("a command operand needs an executable and a subcommand")
+
+
 class ClauseContent(Enum):
     """An argument with a declared grammatical address in a request."""
 
