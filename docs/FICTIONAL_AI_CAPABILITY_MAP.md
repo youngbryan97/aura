@@ -199,7 +199,7 @@ one module and are now one file each under `core/fictional/`.
 ### Multivac — *Asimov*
 - Answers humanity's questions; ultimately replies "INSUFFICIENT DATA FOR MEANINGFUL ANSWER."
 - **Real science:** calibration, selective prediction, abstention.
-- **Verdict:** **LIVE/EXTEND** — calibrated "I don't know" = `core/epistemics/uncertainty.py`, `core/brain/metacognitive_monitor.py`. Delta: an explicit abstention gate on low-confidence factual claims.
+- **Verdict:** **LIVE/EXTEND** — calibrated "I don't know" = `core/epistemics/uncertainty.py`. Delta: an explicit abstention gate on low-confidence factual claims.
 - **Home:** `core/brain/`, `core/epistemics/uncertainty.py`.
 
 ### TARS / CASE — *Interstellar*
