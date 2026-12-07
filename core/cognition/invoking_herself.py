@@ -534,7 +534,22 @@ def _asked_of(concern: Concern, ways: list[AWay], purposes: Mapping[str, str] | 
 def available_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> tuple[list[AWay], dict[str, str]]:
     """Executable ways, and the full reference set for judging semantic fit."""
     catalog = her_ways(concern, offered)
-    ready = [way for way in catalog if way.available is None or way.available(concern)]
+    ready = []
+    for way in catalog:
+        try:
+            if way.available is None or way.available(concern):
+                ready.append(way)
+        except (AttributeError, ImportError, OSError, RuntimeError, LookupError, TypeError, ValueError) as exc:
+            from core.runtime.errors import record_degradation
+
+            record_degradation(
+                "invoking_herself.availability",
+                exc,
+                severity="warning",
+                action="kept the other ways after an availability check failed",
+                enforce_failure_policy=False,
+                extra={"way": way.name},
+            )
     return ready, {way.name: way.what_for for way in catalog}
 
 

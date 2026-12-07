@@ -378,3 +378,32 @@ def test_a_native_solver_can_offer_itself_without_a_semantic_router(monkeypatch,
     assert heard.asked.options == (way,)
     assert chosen.name == way
     assert any(a.faculty == "a native solver has the problem" for a in heard.answers)
+
+
+def test_one_broken_eligibility_probe_cannot_hide_a_ready_native_solver(monkeypatch):
+    from core.runtime import errors
+
+    called, faults = [], []
+    monkeypatch.setattr(invoking, "_engine", lambda: None)
+    monkeypatch.setattr(errors, "record_degradation", lambda *a, **kw: faults.append(kw["extra"]["way"]))
+    monkeypatch.setattr("core.cognition.evidence_relevance.vectors_if_ready", lambda _texts: [])
+
+    def unread(_concern):
+        raise OSError("missing input provider")
+
+    async def should_not_run(_concern):
+        pytest.fail("A way with unreadable availability was invoked")
+
+    async def evaluate(engine, given, **kwargs):
+        called.append((engine, given["wanted"]))
+        return {"value": 34}
+
+    monkeypatch.setattr(thinking, "worked_apart", evaluate)
+    broken = invoking.AWay("unavailable way", "read a missing file", should_not_run, available=unread)
+    concern = Concern("Here is a typed sequence problem", "exact reasoning",
+                      problems={"sequence": {"first_terms": [1, 1], "times_those_before": [1, 1], "wanted": 9}})
+
+    result = asyncio.run(invoking.invoked(concern, offered=(broken,)))
+    assert result is not None and result.way == "working out a far term of a sequence"
+    assert result.found == {"value": 34}
+    assert called == [("sequence", 9)] and faults == ["unavailable way"]
