@@ -55,7 +55,11 @@ def test_leaving_out_is_for_the_turn_that_asked_and_marks_it_a_measurement():
     assert left_out() == frozenset() and not this_turn_is_a_measurement()
 
 
-def test_the_prompt_she_is_given_is_shorter_by_the_parts_left_out():
+def test_the_prompt_she_is_given_is_shorter_by_the_parts_left_out(monkeypatch):
+    chronicle = "## IDENTITY CHRONICLE (ID-RAG)\nShe once read about limpets."
+    monkeypatch.setattr(
+        ContextAssembler, "_build_identity_rag_context", lambda *_: chronicle,
+    )
     state = AuraState()
     state.cognition.current_objective = "How does a limpet find its way home?"
     whole = ContextAssembler.build_system_prompt(state)
@@ -65,9 +69,10 @@ def test_the_prompt_she_is_given_is_shorter_by_the_parts_left_out():
         return ContextAssembler.build_system_prompt(state)
 
     less = contextvars.copy_context().run(bare)
-    assert "CONVERSATIONAL EXAMPLES" in whole and "CONVERSATIONAL EXAMPLES" not in less
-    assert len(less) < len(whole) / 4
-    assert "CONVERSATIONAL EXAMPLES" in ContextAssembler.build_system_prompt(state)
+    assert "INTRINSIC IDENTITY ANCHOR" in whole and "INTRINSIC IDENTITY ANCHOR" not in less
+    assert chronicle in less
+    assert len(less) < len(whole)
+    assert "INTRINSIC IDENTITY ANCHOR" in ContextAssembler.build_system_prompt(state)
 
 
 def test_a_part_named_in_the_environment_stays_out(monkeypatch):

@@ -94,6 +94,28 @@ def test_system_prompt_does_not_turn_the_voice_profile_into_instructions(monkeyp
     assert "VOICE CONSTRAINTS" not in prompt
 
 
+def test_casual_reply_does_not_treat_style_and_model_guesses_as_authority():
+    state = AuraState.default()
+    state.cognition.current_objective = "Hey there"
+    state.cognition.current_origin = "voice"
+    state.cognition.modifiers.update({
+        "lexical_mirror": ["copied words from speculative context"],
+        "inferred_intent": "this speculative reading has no evidence",
+        "user_subtext": "speculative subtext from a model",
+        "conversation_hooks": ["model-selected topic to address"],
+        "relational_register": "warm",
+        "interaction_style": "backchannel_heavy",
+    })
+    prompt = ContextAssembler.build_system_prompt(state)
+
+    assert "VOICE MODE: The response goes to text-to-speech" in prompt
+    assert "Describe an action as completed only when its effect was verified" in prompt
+    assert "speculative" not in prompt
+    assert "model-selected topic" not in prompt
+    assert "be genuine, a bit playful" not in prompt
+    assert "backchannel heavy" not in prompt
+
+
 class ToolAffordanceRecorder:
     def __init__(self):
         self.calls = 0
