@@ -460,6 +460,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                             " goes on", their_use.longest_pause_s, target_app)
             return back
 
+    # How long a person who takes the machine during a game somebody asked for has used it, kept for the game.
+    asked_use = TheirUse()
+
     async def look() -> Any:
         current = await asyncio.to_thread(window_server.window_of, target_app)
         return None if current is None or (current.pid, current.number) != owner else await _the_pixels_of(current)
@@ -475,6 +478,13 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                         "not to be found" if current is None else "another")
             return False
         refusal = await get_host_automation()._ensure_input_target(target_app, "click_at")
+        if refusal is not None and still_hers is None:
+            # A game somebody asked for whose window another application holds: a person has the machine. She waits
+            # for them to finish with it, as her own practice does, and brings the game forward once more.
+            logger.info("could not bring the game window in %r forward (%s); she waits for whoever has the machine",
+                        target_app, refusal.error)
+            if await asked_use.finished(window_server.seconds_since_someone_touched_it, until=game_ends_at):
+                refusal = await get_host_automation()._ensure_input_target(target_app, "click_at")
         if refusal is not None:
             logger.info("could not restore the game window's input focus in %r: %s", target_app, refusal.error)
             return False
@@ -484,8 +494,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             return False
         pressed = await click_normalized(x, y, expect_app=target_app, bounds=list(focused.bounds))
         input_record["posted"] += int(pressed)
-        if pressed and their_use is not None:
-            their_use.acted()
+        if pressed:
+            (their_use or asked_use).acted()
         if not pressed:
             logger.info("a press on the game's window in %r was not made", target_app)
         return pressed

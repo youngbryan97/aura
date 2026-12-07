@@ -1260,6 +1260,19 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
             )
 
         error = str(native.get("error") or "")
+        if error == "application_activation_not_observed" and not native.get("session_locked"):
+            # Since macOS 14 an application asked to activate by one that is not
+            # itself in front may be refused it: activation is the front
+            # application's to give. LIVE 2026-12-07, a game she was asked to
+            # play lost every move while Claude or Safari was in front. Setting
+            # the process frontmost through the accessibility API is the other
+            # way the window system offers, and the caller checks what is in
+            # front afterwards either way.
+            fallback = await self.focus_app(expect_app)
+            fallback.duration_ms = (time.time() - start) * 1000
+            if not fallback.success:
+                fallback.error = f"{error}; {fallback.error or 'accessibility activation failed'}"
+            return fallback
         if error not in {
             "resident_bridge_unavailable",
             "native_desktop_bridge_unavailable",
