@@ -28,7 +28,7 @@ def where_builds_are() -> list[Path]:
 
 class ChangeAProgramInput(BaseModel):
     change: str = Field("", description="The change asked for. Read from the request when not given.")
-    path: str = Field("", description="The build's folder. The one the request names, or her newest, when not given.")
+    path: str = Field("", description="The build folder, when already known. The turn itself supplies the target.")
 
 
 class ChangeAProgramSkill(BaseSkill):
@@ -49,22 +49,23 @@ class ChangeAProgramSkill(BaseSkill):
     requires_approval = False
 
     async def execute(self, params: Any, context: dict[str, Any] | None = None) -> dict[str, Any]:
-        if isinstance(params, dict):
-            params = ChangeAProgramInput(**{k: v for k, v in params.items() if k in ("change", "path")})
-        elif not isinstance(params, ChangeAProgramInput):
-            params = ChangeAProgramInput.model_validate(params)
-        from core.conversation.session_scope import the_persons_own_words, the_request_in
+        from core.conversation.session_scope import current_user_question
         from core.rebuilding.changing_what_was_built import change_it
         from core.rebuilding.her_model import ask_her_model
         from core.rebuilding.rebuilding_a_program import the_build_meant
+        from core.runtime.what_this_turn_asks import this_turn
         from core.skills.program_dna_reconstruct import _open_for_the_person
         from core.skills.screen_pursuit import _tell
 
-        asked = the_persons_own_words(params.change) or the_request_in(context)
-        folder = await asyncio.to_thread(the_build_meant, f"{params.path} {asked}", where_builds_are())
+        asked = current_user_question().strip()
+        reading = this_turn()
+        admitted = (reading is not None and reading.acts and reading.effect == "program_changed"
+                    and asked and " ".join(reading.said.split()) == " ".join(asked.split()))
+        roots = where_builds_are()
+        folder = await asyncio.to_thread(the_build_meant, asked, roots) if admitted else None
         if folder is None:
-            return {"ok": False, "skill": self.name, "error": "no build of hers was found to change",
-                    "summary": "I have not built a program yet that I could change. Ask me to build or rebuild one first."}
+            return {"ok": False, "skill": self.name, "error": "project_identity_unresolved",
+                    "summary": "Name the build or select it in Work so I can apply the change to that project."}
         changed = await change_it(folder, asked, ask_her_model, tell=_tell)
         kept = [o for o in changed.outcomes if o.kept]
         opened = await _open_for_the_person(folder / "index.html") if kept else ""

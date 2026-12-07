@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from dataclasses import dataclass, replace
 from typing import Any
 
+from core.runtime.named_referents import named_referents
 from core.understanding.project_lifecycle import saved_project
 from core.understanding.requests_of_her import HERSELF, WORKING, Request, RequestsOfHer, line_of
 from core.understanding.workbench import SavedProgramChecks, Work, Workbench
@@ -49,10 +49,6 @@ def _excerpt(value: object, length: int) -> str:
     if not text[length - 1].isspace():
         prefix = prefix.rpartition(" ")[0] or prefix
     return prefix.rstrip() + "…"
-
-
-def _name_key(value: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,10 +211,9 @@ def observe_work(
 ) -> WorkAwareness:
     """Read the admitted conversation's work and Aura's own projects by their recorded names."""
     scope = line_of(conversation)
-    text = _name_key(message)
     works = {work.id: work for work in bench.all()}
     observations: list[WorkObservation] = []
-    matches: list[tuple[tuple[int, int], WorkObservation]] = []
+    eligible: dict[str, WorkObservation] = {}
     for request in ledger.all():
         if request.removed_at or request.legacy_model_offer:
             continue
@@ -236,21 +231,13 @@ def observe_work(
         )
         if in_conversation:
             observations.append(observation)
-        if project_id:
-            if request.id == project_id:
-                matches.append(((0, 0), observation))
-            continue
-        if name:
-            pattern = rf"(?<!\w){re.escape(_name_key(name))}(?!\w)"
-            matches.extend((hit.span(), observation) for hit in re.finditer(pattern, text))
+        eligible[request.id] = observation
 
-    # A shorter name entirely inside a fully named project is part of that
-    # reference. Two records with the same name remain independently visible.
-    named = {}
-    for (start, end), observation in matches:
-        if any(left <= start and end <= right and (left, right) != (start, end) for (left, right), _ in matches):
-            continue
-        named[observation.request.id] = observation
+    if project_id:
+        named = {project_id: eligible[project_id]} if project_id in eligible else {}
+    else:
+        matches = named_referents(message, {key: (item.name,) for key, item in eligible.items()})
+        named = {key: eligible[key] for key in matches}
     for project_id, observation in named.items():
         work = works.get(project_id)
         checks = work.saved_checks() if work is not None else None

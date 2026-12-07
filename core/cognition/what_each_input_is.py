@@ -84,6 +84,7 @@ from core.runtime.argument_types import (
     operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
+from core.runtime.named_referents import name_key
 
 if TYPE_CHECKING:
     from core.cognition.semantic_argument_options import ComputedArgument, OperationEffectEvidence
@@ -184,7 +185,7 @@ class ReferenceFrame:
                     return canonicalize_name(value, validate=True)
                 except InvalidName:
                     return ""
-            return " ".join(value.casefold().split()) if kind in (
+            return name_key(value) if kind in (
                 ArgumentType.ENTITY_NAME, ArgumentType.INQUIRY_SOURCE,
             ) else value
 
@@ -197,7 +198,7 @@ class ReferenceFrame:
     def resolve_inquiry_source(self, name: str, predicate: str, preposition: str = "") -> ReferenceObservation | None:
         """Match a named source's observed inquiry relation in the current scope."""
         candidates = self._current(ArgumentType.INQUIRY_SOURCE, finds_out=False).values()
-        matching = [item for item in candidates if " ".join(item.value.casefold().split()) == name]
+        matching = [item for item in candidates if name_key(item.value) == name_key(name)]
         if len({item.identity for item in matching}) != 1:
             return None
         return next((item for item in matching if (item.inquiry_predicate, item.inquiry_preposition)

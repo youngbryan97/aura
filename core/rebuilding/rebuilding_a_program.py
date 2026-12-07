@@ -437,21 +437,48 @@ def keep_the_record(folder: Path, built: Built) -> None:
 
 
 def the_build_meant(asked: str, roots: list[Path]) -> Path | None:
-    """The folder of the build a request means: the one it names by path or by name, else the newest.
+    """Identify one build by a recorded name or a path in the managed catalogue."""
+    from core.language.named_paths import named_paths
+    from core.runtime.named_referents import named_referents
 
-    "Add a dark theme to Inkwell" names it; "make the word processor you built
-    save as PDF" means the one she built last, which is the newest kept.
-    """
-    from core.language.named_paths import first_existing_path
+    if not asked.strip():
+        return None
+    builds: dict[Path, tuple[str, ...]] = {}
+    for root in roots:
+        try:
+            root = root.resolve(strict=True)
+            for kept in root.glob("*/program.json"):
+                if kept.is_symlink() or kept.parent.is_symlink():
+                    continue
+                try:
+                    row = json.loads(kept.read_text("utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                title = row.get("title")
+                if not isinstance(title, str) or not title.strip():
+                    continue
+                folder = kept.parent
+                builds[folder] = (folder.name, title)
+        except (OSError, RuntimeError, ValueError):
+            return None
 
-    named = first_existing_path(asked or "")
-    if named is not None:
-        folder = Path(named) if Path(named).is_dir() else Path(named).parent
-        if (folder / "program.json").exists():
-            return folder
-    builds = [p.parent for root in roots if root.is_dir() for p in root.glob("*/program.json")]
-    words = set(re.findall(r"[a-z0-9]+", str(asked or "").lower()))
-    for folder in builds:
-        if set(folder.name.split("-")) <= words:
-            return folder
-    return max(builds, key=lambda p: (p / "program.json").stat().st_mtime, default=None)
+    paths = named_paths(asked)
+    if not paths:
+        matched = named_referents(asked, builds)
+        return matched[0] if len(matched) == 1 else None
+
+    try:
+        references = {Path(path).expanduser() for path in paths}
+    except RuntimeError:
+        return None
+    matched_paths = {folder for folder in builds if
+                     {folder, folder / "index.html", folder / "program.json"} & references}
+    if not matched_paths:
+        return None
+    rest = asked
+    for path in paths:
+        rest = rest.replace(path, " ")
+    matched = matched_paths.union(named_referents(rest, builds))
+    return next(iter(matched)) if len(matched) == 1 else None
