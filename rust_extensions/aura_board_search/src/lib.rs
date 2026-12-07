@@ -1087,6 +1087,22 @@ struct Board {
     /// has been worked out.
     kept_layer: Vec<i32>,
     keeping: bool,
+    /// How many of ``history`` were met before the position the look began from: a position met again after it is
+    /// one either side could have gone round, and one met only before it is not.
+    root: usize,
+    /// Whose move the look began from: the side a position the other side could repeat is judged for.
+    root_turn: usize,
+}
+
+/// How a position stands for having been met before on the way to it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Repeating {
+    /// Not met before since the last move that cannot be undone, or met where nothing comes of it.
+    No,
+    /// Drawn: met again since the look began, or as often as the game's own rule draws it.
+    Drawn,
+    /// Met before the look began, fewer times than the rule draws: the other side could go round to it again.
+    Could,
 }
 
 impl Board {
@@ -1096,6 +1112,8 @@ impl Board {
         self.keeping = true;
         self.line.clear();
         self.line.push(Changed::none());
+        self.root = self.history.len();
+        self.root_turn = self.turn;
     }
 
     fn from(g: &Game, p: &PosD) -> Result<Board, String> {
@@ -1117,7 +1135,8 @@ impl Board {
                             wary, at_root: false, royal: [Vec::new(), Vec::new()],
                             expected: p.expected.iter()
                                 .map(|&(a, b, c, d, w)| (g.sq(a, b) as u16, g.sq(c, d) as u16, w)).collect(),
-                            standing: 0, line: Vec::new(), kept_layer: Vec::new(), keeping: false };
+                            standing: 0, line: Vec::new(), kept_layer: Vec::new(), keeping: false, root: 0,
+                            root_turn: p.turn as usize };
         b.standing = g.on_board.iter().filter(|&&sq| b.cells[sq] != EMPTY).count();
         b.hash = b.full_hash(g);
         b.find_royals(g);
@@ -1125,6 +1144,7 @@ impl Board {
             let earlier = Board::from(g, h)?;
             b.history.push(earlier.hash);
         }
+        b.root = b.history.len();
         Ok(b)
     }
 
@@ -1961,6 +1981,41 @@ impl Board {
             .collect()
     }
 
+    /// Whether the position stands drawn by repeating as a look must hold it: met before on this line, after the
+    /// position the look began from, where either side could have gone another way; or met at or before that position
+    /// as often as the game's own rule draws it (``repeats_to_draw``; never, where the game has no such rule). LIVE 7
+    /// December 2026, lost against Stockfish, her king went back to positions met once before in the game and each look
+    /// held the return a draw: a draw is worth 2.5 of her commonest piece against that opponent, and a rook down she
+    /// said four times she was ahead by about 2.5.
+    ///
+    /// Met before the look began and fewer times than that, it is ``Could``: the other side can go round to it again
+    /// and draw, or go another way, and a look judges it as the worse of the two for the side it began from
+    /// (``Searcher::as_the_other_side_would``). Held drawn instead, her rehearsals ran out of positions to learn from:
+    /// 16 games of her against herself ended in 2 wins where they had ended in 5, and gave 488 positions where they had
+    /// given 1,537, for each side went round freely until the rule drew it.
+    fn repeating(&self, repeats_to_draw: i32) -> Repeating {
+        let n = self.history.len();
+        let back = (self.count as usize).min(n);
+        let mut before = 0;
+        let mut i = 2;
+        while i <= back {
+            if self.history[n - i] == self.hash {
+                if n - i > self.root {
+                    return Repeating::Drawn;
+                }
+                before += 1;
+            }
+            i += 2;
+        }
+        if repeats_to_draw > 1 && before + 1 >= repeats_to_draw as usize {
+            Repeating::Drawn
+        } else if repeats_to_draw > 1 && before > 0 {
+            Repeating::Could
+        } else {
+            Repeating::No
+        }
+    }
+
     fn repeated(&self, times: usize) -> bool {
         // positions since the last irreversible move, same side to move
         let n = self.history.len();
@@ -2204,6 +2259,9 @@ impl Prover {
 }
 
 struct Searcher<'a> {
+    /// One more than the ply of a node being looked at again to settle a position the other side could repeat; nought
+    /// where none is.
+    repeat_settled_at: usize,
     /// The judgements this search has made, by the position's key: a position met again, by other moves or by a
     /// deeper pass, is not judged again. Everything a judgement reads is in the key (the pieces, which are unmoved,
     /// what may be taken in passing, whose turn), and the search's own setting (who is wary) does not change within it.
@@ -2324,6 +2382,37 @@ impl<'a> Searcher<'a> {
         } else {
             -(worth.round() as i32)
         }
+    }
+
+    /// How the position stands for repeating, where this node has not already been settled for it: the look that
+    /// settles a ``Could`` looks at the same node again without asking.
+    fn repeating_here(&mut self, ply: usize) -> Repeating {
+        let settled = self.repeat_settled_at == ply + 1;
+        self.repeat_settled_at = 0;
+        if settled {
+            Repeating::No
+        } else {
+            self.b.repeating(self.g.repeats_to_draw)
+        }
+    }
+
+    /// A position the other side could go round to again, judged as the worse for the side the look began from of a
+    /// draw and of playing on (``look``, within the bounds given): where a draw is worse for that side it is taken
+    /// that the other side draws, and where it is better that the other side goes another way. From the side to move:
+    /// the lesser of the two where it is the side the look began from, the greater where it is the other. LIVE 7
+    /// December 2026 she held such a position a draw worth 2.5 pawns to her against Stockfish, a rook down, and
+    /// Stockfish played on.
+    fn as_the_other_side_would(&mut self, alpha: i32, beta: i32, ply: usize,
+                               look: impl FnOnce(&mut Self, i32, i32) -> i32) -> i32 {
+        let draw = self.drawn();
+        let hers = self.b.turn == self.b.root_turn;
+        if (hers && draw <= alpha) || (!hers && draw >= beta) {
+            return draw;
+        }
+        let (a, b) = if hers { (alpha, beta.min(draw)) } else { (alpha.max(draw), beta) };
+        self.repeat_settled_at = ply + 1;
+        let on = look(self, a, b);
+        if hers { on.min(draw) } else { on.max(draw) }
     }
 
     fn evaluate(&mut self) -> i32 {
@@ -2934,8 +3023,18 @@ impl<'a> Searcher<'a> {
         let ends = self.g.habits.ends_past_the_horizon > 0.0;
         if ply > 0 {
             // As in the search: a position repeated, or counted out, is drawn wherever the look meets it.
-            if ends && (self.b.repeated(1) || (self.g.count_to_draw > 0 && self.b.count >= self.g.count_to_draw)) {
-                return self.drawn();
+            if ends {
+                match self.repeating_here(ply) {
+                    Repeating::Drawn => return self.drawn(),
+                    Repeating::Could => {
+                        return self.as_the_other_side_would(alpha, beta, ply,
+                                                            |s, a, b| s.quiesce_looked(a, b, ply, with_checks));
+                    }
+                    Repeating::No => {}
+                }
+                if self.g.count_to_draw > 0 && self.b.count >= self.g.count_to_draw {
+                    return self.drawn();
+                }
             }
             if let Some(known) = self.known_ending(ply) {
                 return known;
@@ -3060,7 +3159,14 @@ impl<'a> Searcher<'a> {
             if g.arrival_wins && self.b.arrived(g, 1 - self.b.turn) {
                 return -MATE + ply as i32;
             }
-            if self.b.repeated(1) || (g.count_to_draw > 0 && self.b.count >= g.count_to_draw) {
+            match self.repeating_here(ply) {
+                Repeating::Drawn => return self.drawn(),
+                Repeating::Could => {
+                    return self.as_the_other_side_would(alpha, beta, ply, |s, a, b| s.search(depth, a, b, ply, null_ok));
+                }
+                Repeating::No => {}
+            }
+            if g.count_to_draw > 0 && self.b.count >= g.count_to_draw {
                 return self.drawn();
             }
             if let Some(known) = self.known_ending(ply) {
@@ -3681,6 +3787,7 @@ impl<'a> Searcher<'a> {
             left_out: vec![None; MAX_PLY + 1],
             helper: 0,
             root_effort: Vec::new(),
+            repeat_settled_at: 0,
         }
     }
 }
