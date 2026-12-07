@@ -101,6 +101,11 @@ class DeclineLedger:
         if value is None:
             return
         if self._last is not None:
+            if sum(self._recent_counts.values()) != len(self._recent):
+                # Histories written during a tick can contain a derived
+                # count from a different revision of the queue.
+                dropped = self._recent.count(True)
+                self._recent_counts = {True: dropped, False: len(self._recent) - dropped}
             fell = value < self._last
             self._life[1] += 1
             if fell:
@@ -121,12 +126,21 @@ class DeclineLedger:
 
     def reading(self, control: float | None) -> Decline:
         fell, steps = self._life
-        if self._recent_counts[True] < MIN_SAMPLES or self._recent_counts[False] < MIN_SAMPLES:
-            return Decline()
         recent = len(self._recent)
-        lately = self._recent_counts[True] / recent
+        recent_falls = self._recent_counts[True]
+        recent_other = self._recent_counts[False]
+        if (recent_falls + recent_other != recent or not 0 <= recent_falls <= fell <= steps
+                or not 0 <= recent_other <= steps - fell):
+            return Decline(why="the retained counts and observations did not agree")
+        if recent_falls < MIN_SAMPLES or recent_other < MIN_SAMPLES:
+            return Decline()
+        lately = recent_falls / recent
         lifelong = (fell + 1) / (steps + 2)
-        spread = math.sqrt(lifelong * (1.0 - lifelong) / recent)
+        # Keep both smoothed proportions even when one rounds to exactly 1.
+        baseline_other = (steps - fell + 1) / (steps + 2)
+        spread = math.sqrt(lifelong * baseline_other / recent)
+        if spread <= 0.0:
+            return Decline()
         z = (lately - lifelong) / spread
         decline = z / (1.0 + z) if z > 1.0 else 0.0
         grip = _finite(control)

@@ -66,6 +66,15 @@ def test_a_recovery_wears_the_decline_away() -> None:
     assert ledger.reading(control=1.0).decline < worse
 
 
+def test_a_restored_count_newer_than_its_window_cannot_break_a_turn() -> None:
+    ledger = _ordinary_then_worse()
+    ledger._recent.clear()
+    reading = ledger.reading(control=1.0)
+    assert not reading.measured and "did not agree" in reading.why
+    _live(ledger, [0.0, 0.1] * 8)
+    assert ledger.reading(control=1.0).measured
+
+
 def test_the_reading_serialises_what_a_reader_needs() -> None:
     row = DeclineLedger().reading(control=0.5).as_dict()
     for key in ("press", "decline", "z", "lately", "lifelong", "control", "measured", "why"):

@@ -195,3 +195,36 @@ async def test_owner_chat_binds_the_change_before_handing_it_to_governance(monke
     }
     assert execute.await_args.kwargs["objective"] == said
     assert bool(payload["response"]) == (expected == "bound_file_effect_verified")
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_display_is_answered_from_governed_file_content(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    registry = {"file_operation": _registration(FileOperationSkill, "state_mutation")}
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: registry)
+    monkeypatch.setattr(clarification, "discoverable_skills", lambda: registry)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    execute = AsyncMock(return_value={"ok": True, "content": "0005: This line came from the file."})
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("closed file read reached model reading")))
+    said = "Read lines 5 through 6 of /tmp/binder/report.txt"
+    request = SimpleNamespace(headers={"X-Idempotency-Key": "bound-file-display"}, client=SimpleNamespace(host="test"))
+    response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
+    payload = json.loads(response.body)
+    assert payload["status"] == "bound_file_observed", payload
+    assert payload["response"] == "0005: This line came from the file."
+    execute.assert_awaited_once()
+    name, arguments = execute.await_args.args
+    assert name == FileOperationSkill.name
+    assert {field: value for field, value in arguments.items() if value is not None} == {
+        "action": "read", "path": "/tmp/binder/report.txt", "start_line": 5, "end_line": 6,
+    }

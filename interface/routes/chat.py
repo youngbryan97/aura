@@ -7915,6 +7915,56 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     _declared_interlocutor = _interlocutor_turn.evidence()
     from core.verify.turn_receipt import record_latency
 
+    # ── Conscience pre-gate ─────────────────────────────────────
+    # Hard-line rules apply BEFORE the cognitive pipeline ever sees the
+    # message. REFUSE returns the rule's rationale verbatim; any other
+    # decision falls through. The conscience emits its own audit row.
+    try:
+        from core.ethics.conscience import Verdict, get_conscience
+
+        _conscience_decision = await asyncio.to_thread(
+            get_conscience().evaluate,
+            action="user_chat",
+            domain="external_communication",
+            intent=_semantic_user_message[:240],
+            context={"source": "chat_api"},
+        )
+        if _conscience_decision.verdict == Verdict.REFUSE:
+            return _early_chat_json_response(
+                {
+                    "response": _conscience_decision.rationale,
+                    "status": "conscience_refused",
+                    "conscience_rule_id": _conscience_decision.rule_id,
+                    "response_confidence": "principled_refusal",
+                },
+                status_code=200,
+            )
+        if _conscience_decision.verdict == Verdict.REQUIRE_FRESH_USER_AUTH:
+            return _early_chat_json_response(
+                {
+                    "response": "This action needs a fresh confirmation from you within the last 60 seconds. Please re-authorize in Settings → Safety.",
+                    "status": "require_fresh_user_auth",
+                    "conscience_rule_id": _conscience_decision.rule_id,
+                },
+                status_code=200,
+            )
+    except _CHAT_RECOVERABLE_ERRORS as _conscience_exc:
+        record_degradation("chat", _conscience_exc)
+        logger.warning("Conscience pre-gate unavailable: %s", _conscience_exc)
+        return _pre_gate_unavailable_response("conscience")
+
+    if (_trusted_local_origin and not conversation_only_surface and not is_benchmark
+            and not body.attachments and not body.pasted and _semantic_user_message == _original_user_message):
+        from interface.routes.chat_inquiry_clarification import build_binding_clarification, serve_binding_clarification
+
+        clarification = await asyncio.to_thread(build_binding_clarification, _semantic_user_message)
+        if clarification is not None:
+            return await serve_binding_clarification(clarification, said=_semantic_user_message)
+        from interface.routes.chat_file_binding import run_bound_file_operation
+
+        if (file_result := await run_bound_file_operation(_semantic_user_message)) is not None:
+            return file_result
+
     read_started = time.monotonic()
     calculation = None
     floor_input = None
@@ -7965,56 +8015,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         # plain REST surface. The governed executor remains downstream.
         desktop_requires_cognitive_engine = True
         request_surface = request_surface or "desktop-objective"
-    # ── Conscience pre-gate ─────────────────────────────────────
-    # Hard-line rules apply BEFORE the cognitive pipeline ever sees the
-    # message. REFUSE returns the rule's rationale verbatim; any other
-    # decision falls through. The conscience emits its own audit row.
-    try:
-        from core.ethics.conscience import Verdict, get_conscience
-
-        _conscience_decision = await asyncio.to_thread(
-            get_conscience().evaluate,
-            action="user_chat",
-            domain="external_communication",
-            intent=_semantic_user_message[:240],
-            context={"source": "chat_api"},
-        )
-        if _conscience_decision.verdict == Verdict.REFUSE:
-            return _early_chat_json_response(
-                {
-                    "response": _conscience_decision.rationale,
-                    "status": "conscience_refused",
-                    "conscience_rule_id": _conscience_decision.rule_id,
-                    "response_confidence": "principled_refusal",
-                },
-                status_code=200,
-            )
-        if _conscience_decision.verdict == Verdict.REQUIRE_FRESH_USER_AUTH:
-            return _early_chat_json_response(
-                {
-                    "response": "This action needs a fresh confirmation from you within the last 60 seconds. Please re-authorize in Settings → Safety.",
-                    "status": "require_fresh_user_auth",
-                    "conscience_rule_id": _conscience_decision.rule_id,
-                },
-                status_code=200,
-            )
-    except _CHAT_RECOVERABLE_ERRORS as _conscience_exc:
-        record_degradation("chat", _conscience_exc)
-        logger.warning("Conscience pre-gate unavailable: %s", _conscience_exc)
-        return _pre_gate_unavailable_response("conscience")
-
-    if (_trusted_local_origin and not conversation_only_surface and not is_benchmark
-            and not body.attachments and not body.pasted and _semantic_user_message == _original_user_message):
-        from interface.routes.chat_inquiry_clarification import build_binding_clarification, serve_binding_clarification
-
-        clarification = await asyncio.to_thread(build_binding_clarification, _semantic_user_message)
-        if clarification is not None:
-            return await serve_binding_clarification(clarification, said=_semantic_user_message)
-        from interface.routes.chat_file_binding import run_bound_file_change
-
-        if (file_result := await run_bound_file_change(_semantic_user_message)) is not None:
-            return file_result
-
     owner_session_restored = bool(_restore_owner_session_from_request(request))
     lane = _chat_preflight._collect_conversation_lane_status()
     foreground_timeout = _foreground_timeout_for_lane(

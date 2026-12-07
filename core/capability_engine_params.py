@@ -104,7 +104,8 @@ def _coerce_and_harmonize_params(params: dict[str, Any], input_model: Any) -> di
 
     # 2. Coerce existing params
     for name, val in list(healed.items()):
-        if name not in fields:
+        if name not in fields or val is None:
+            # The declared schema owns whether an explicit null is valid.
             continue
 
         field_obj = fields[name]

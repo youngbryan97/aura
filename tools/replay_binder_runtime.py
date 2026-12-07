@@ -66,7 +66,7 @@ async def replay(root: Path) -> list[CaseResult]:
     from core.skills.local_reference import LocalReferenceSearchSkill
     from core.skills.web_search import EnhancedWebSearchSkill
     from core.skills.web_search_skill import WebSearchSkill
-    from interface.routes.chat_file_binding import run_bound_file_change
+    from interface.routes.chat_file_binding import run_bound_file_operation
     from interface.routes.chat_inquiry_clarification import build_binding_clarification
     from tools.measure_what_each_input_is import BLIND, ITS_SKILL, SHORT, WRONG, judged
 
@@ -161,7 +161,7 @@ async def replay(root: Path) -> list[CaseResult]:
             if prompt is not None:
                 choice = next((item.message for item in prompt.choices if item.role in {"source", "display"}), "")
                 return TurnResult(binding, Observation(SHORT, prompt.question)), choice if revision == 0 else ""
-            changed = await run_bound_file_change(said)
+            changed = await run_bound_file_operation(said)
             if changed is None:
                 outcome = await _BuildsTheLivingContext.dispatch_foreground_capability(
                     None, visible=said, timeout_s=20.0, origin="user",

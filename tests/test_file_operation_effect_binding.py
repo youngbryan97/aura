@@ -199,6 +199,21 @@ def test_a_file_interval_owns_its_resource_and_print_delivery_stays_open():
     assert not display_restatement(FileOpInput, "Don't " + said.casefold(), read_operation="read")
 
 
+def test_a_bound_operation_with_unused_nullable_fields_validates_at_the_engine():
+    from core.capability_engine import SkillMetadata
+    from core.capability_engine_params import _coerce_and_harmonize_params
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments
+
+    metadata = SkillMetadata(name=FileOperationSkill.name, description=FileOperationSkill.description,
+                             input_model=FileOpInput, skill_class=FileOperationSkill)
+    args, gap = bind_scoped_operation_arguments(metadata, f"Duplicate {_PATH} as {_DESTINATION}",
+                                               scopes=frozenset({"state_mutation"}))
+    assert not gap and args is not None
+    assert args["content"] is None
+    seen = metadata.validate_arguments(_coerce_and_harmonize_params(args, metadata.input_model))
+    assert seen == args
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["move", "copy"])
 async def test_exact_transfer_publishes_only_to_an_unoccupied_destination(tmp_path, operation):

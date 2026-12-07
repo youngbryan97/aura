@@ -1,4 +1,4 @@
-"""Send a fully bound owner file change through the existing governed path."""
+"""Send a fully bound owner file operation through the existing governed path."""
 from __future__ import annotations
 
 import asyncio
@@ -8,12 +8,13 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 
-async def run_bound_file_change(said: str) -> JSONResponse | None:
+async def run_bound_file_operation(said: str) -> JSONResponse | None:
     from core.cognition.invoking_herself import bind_scoped_operation_arguments, discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.runtime.turn_outcome import current_turn
+    from core.skills.action_scope import declared_action_scopes, resolve_skill_target
     from core.skills.file_operation import FileOperationSkill
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_no_reply, chat_preflight
@@ -33,7 +34,7 @@ async def run_bound_file_change(said: str) -> JSONResponse | None:
                                                      user_message=said, **fields)
 
     args, gap = await asyncio.to_thread(bind_scoped_operation_arguments, registration, said,
-                                       scopes=frozenset({"state_mutation"}))
+                                       scopes=frozenset({"read_only", "state_mutation"}))
     if args is None:
         if gap:
             return await notice(gap, "file_arguments_open")
@@ -43,21 +44,24 @@ async def run_bound_file_change(said: str) -> JSONResponse | None:
             "The file capability changed while the request was being prepared. Send it again to retry.",
             "file_registration_changed",
         )
+    operation = args["action"]
+    accessor = declared_action_scopes(resolve_skill_target(registration))
+    read_only = accessor.get(operation) == "read_only"
     call_id = f"{turn.turn_id}:bound-file"
     if not custody.claim_capability_dispatch(name, call_id):
         return await notice("This turn already has a file action attempt.", "file_attempt_exists")
     turn.record_receipt("file_arguments_bound", {
-        "utterance_digest": sha256(said.encode()).hexdigest(), "operation": args["action"],
+        "utterance_digest": sha256(said.encode()).hexdigest(), "operation": operation,
         "arguments": sorted(key for key, value in args.items() if value is not None),
     }, once=True)
     result = await _execute_governed_live_skill(name, args, objective=said, extra_context={
         "route": "chat.explicit_local_file_objective", "origin": "desktop_ui", "source": "desktop_ui",
         "explicit_local_file_objective": True,
     })
-    if result.get("ok") is not True or result.get("effect_verified") is not True:
+    if result.get("ok") is not True or (not read_only and result.get("effect_verified") is not True):
         from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
-        reason = str(result.get("error") or "The requested file change could not be verified.")
+        reason = str(result.get("error") or "The requested file operation could not be verified.")
         if tool_requires_reconciliation(result):
             return await notice(reason, "delivery_ambiguous")
         status = str(result.get("status") or "file_effect_unverified")
@@ -66,8 +70,16 @@ async def run_bound_file_change(said: str) -> JSONResponse | None:
             control["approval"] = result["approval"]
         return await notice(reason, status, **control)
 
-    text = str(result.get("summary") or "The requested file change was verified.")
-    status = "bound_file_effect_verified"
+    text = result.get("summary")
+    if read_only and operation == "read":
+        text = result.get("content") or result.get("note") or "The requested file read returned no text."
+        if result.get("truncated"):
+            text += "\n\nThe file reader reached its output limit."
+    elif read_only and operation == "list":
+        files = result.get("files") or []
+        text = "\n".join(files) if files else "The directory contains no entries."
+    text = str(text or "The requested file operation was verified.")
+    status = "bound_file_observed" if read_only else "bound_file_effect_verified"
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     return JSONResponse({
