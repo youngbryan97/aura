@@ -70,3 +70,17 @@ def test_a_page_that_marks_nothing_has_its_ordered_lists_numbered_too():
     text, marked = the_page_text(page)
     assert not marked
     assert text.splitlines()[-2:] == ["1. Click Route.", "2. Press Save."]
+
+
+def test_a_pages_title_is_shown_in_its_tab_not_on_it():
+    """LIVE 7 December 2026 a video page held nothing a browser shows but its title, a hidden footer and a copyright
+    line, and its title was read as a step."""
+    page = ("<html><head><title>Plot a Course in Tidewater Charts - Videos</title></head>"
+            '<body><div><a href="/about">About</a> <a href="/terms">Terms</a></div></body></html>')
+    text, marked = the_page_text(page)
+    assert not marked
+    assert "Plot a Course" not in text
+    assert "About" in text
+    # Where the page holds its title as its heading as well, the heading stays.
+    text, _ = the_page_text(_GUIDE)
+    assert text.splitlines()[0] == "Planning a route" and "Tidewater Charts" not in text

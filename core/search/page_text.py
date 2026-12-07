@@ -75,6 +75,14 @@ def the_page_text(raw_html: str) -> tuple[str, bool]:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(raw_html or "", "html.parser")
+    # A page's title is shown in the browser's tab, not on the page. LIVE 7 December 2026 a video page held nothing a
+    # browser shows but its title, a hidden footer and a copyright line, and its title was read as a step. Of 272 pages
+    # fetched for how-to questions, leaving titles out dropped the 21 video pages and a share page's redirect, which
+    # fall under what a page must hold to be read, and lost no line but a title from any other.
+    titles = soup.find_all("title")
+    for title in titles:
+        title.decompose()
+    raw_html = str(soup) if titles else raw_html
     mains = soup.find_all("main") or soup.find_all(attrs={"role": re.compile(r"^main$", re.IGNORECASE)})
     root = mains[0] if len(mains) == 1 else soup
     around = [*root.find_all(["nav", "aside"]), *root.find_all(attrs={"role": _AROUND_IT})]
