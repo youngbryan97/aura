@@ -1857,6 +1857,48 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
                       utterance_digest=digest) for source in sorted(sources))
 
 
+
+def bind_named_command(
+    form: Any, said: str, resolve: Callable[[ArgumentType, str], str | None],
+) -> tuple[dict[str, Any] | None, str, str]:
+    """Bind an exact declared command with its current scoped resource identity."""
+    declarations = [
+        (name, info, declaration) for name, info in form.model_fields.items()
+        for declaration in _argument_metadata(info) if isinstance(declaration, CommandOperand)
+    ]
+    if len(declarations) != 1:
+        return None, "", ""
+    name, info, command = declarations[0]
+    kind = _semantic_type(info)
+    if kind is None or not any(isinstance(role, ArgumentRole) and role.requires_identity
+                               for role in _argument_metadata(info)):
+        return None, "", ""
+    tokens = tuple(re.finditer(r"\S+", said))
+    prefix = tokens[:len(command.introducer)]
+    operation = command.introducer[-1]
+    explicit = tuple(token[0] for token in prefix) == command.introducer
+    if explicit:
+        at = prefix[-1].start()
+    elif tokens and tokens[0][0].casefold() == operation:
+        at = tokens[0].start()
+    else:
+        return None, "", ""
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    evidence = held_in(said)
+    operands = _command_operand(said, at, evidence, digest)
+    if len(operands) != 1 or not _has_the_semantic_type(operands[0], kind):
+        return (None, operation, "The command needs one exact name for its input.") if explicit else (None, "", "")
+    operand, = operands
+    if not explicit and any(item.reference and item.at == operand.at for item in evidence):
+        return None, operation, "Which named input does the request refer to?"
+    identity = resolve(kind, operand.value)
+    if identity is None:
+        return None, operation, "The named input could not be verified in the active resource inventory."
+    valid, value = _could_be(replace(operand, value=identity), info, kind)
+    if not valid:
+        return None, operation, "The verified input does not fit the command’s argument contract."
+    return {name: value}, operation, ""
+
 def _addressed_arguments(
     said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
     references: ReferenceFrame | None, *, finds_out: bool,

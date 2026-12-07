@@ -9,7 +9,7 @@ from typing import Annotated, Any, Dict
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentRole, CommandOperand, PythonDistribution
+from core.runtime.argument_types import ArgumentRole, ArgumentType, CommandOperand, PythonDistribution
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -34,6 +34,24 @@ class InstallPackageSkill(BaseSkill):
     name = "install_package"
     description = "Installs Python packages into the Sandbox using pip."
     input_model = InstallPackageParams
+
+    @staticmethod
+    def resolve_command_operand(kind: ArgumentType, name: str) -> str | None:
+        """Read an installed distribution's exact metadata from this interpreter."""
+        from importlib.metadata import PackageNotFoundError, distribution
+
+        from packaging.utils import InvalidName, canonicalize_name
+
+        if kind is not ArgumentType.PYTHON_DISTRIBUTION:
+            return None
+        try:
+            identity = canonicalize_name(name, validate=True)
+            observed = distribution(identity).metadata["Name"]
+            if observed and canonicalize_name(observed, validate=True) == identity:
+                return observed
+        except (PackageNotFoundError, InvalidName):
+            return None
+        return None
     
     def __init__(self):
         super().__init__()

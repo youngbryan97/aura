@@ -402,3 +402,48 @@ def test_complete_membership_uses_the_container_as_the_file_operand():
     assert bind("List everything new inside `/tmp/aura/reviews`.") is None
     assert bind("List something inside `/tmp/aura/reviews`.") is None
     assert bind("Don't list everything inside `/tmp/aura/reviews`.") is None
+
+
+@pytest.mark.asyncio
+async def test_registered_command_checks_current_identity_before_governed_dispatch(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.runtime.argument_types import ArgumentType
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.install_package import InstallPackageSkill
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_no_reply
+
+    registration = _registration(InstallPackageSkill, "privileged_mutation")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
+    identities = []
+
+    def resolve(kind, presented):
+        assert kind is ArgumentType.PYTHON_DISTRIBUTION
+        identities.append(presented)
+        return "local-example" if presented == "local_example" else None
+
+    monkeypatch.setattr(InstallPackageSkill, "resolve_command_operand", staticmethod(resolve))
+    calls = []
+
+    async def dispatch(name, arguments, *, objective, extra_context):
+        calls.append((name, arguments, extra_context))
+        return {"ok": False, "status": "approval_required", "approval": {"id": "command-approval"}}
+
+    async def no_reply(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
+        assert await chat_bound_operation.run_bound_operation("Explain pip install local_example.") is None
+        for stated in ("pip install local_example and pip install another", "Install it", "pip install unobserved"):
+            response = await chat_bound_operation.run_bound_operation(stated)
+            assert json.loads(response.body)["status"] == "operation_arguments_open"
+        assert not calls
+        response = await chat_bound_operation.run_bound_operation("pip install local_example please")
+        assert json.loads(response.body)["approval"] == {"id": "command-approval"}
+        assert sum(row["kind"] == "operation_arguments_bound" for row in outcome.receipts()) == 1
+    assert identities == ["unobserved", "local_example"]
+    name, arguments, context = calls[0]
+    assert name == registration.name and arguments == {"package_name": "local-example"}
+    assert context["authorised_effect_scope"] == "privileged_mutation"

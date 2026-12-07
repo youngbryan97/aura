@@ -89,6 +89,9 @@ class CommandOperand:
                 or any(type(word) is not str or not word.isidentifier() for word in self.introducer)):
             raise ValueError("a command operand needs an executable and a subcommand")
 
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraCommandOperand": list(self.introducer)}
+
 
 class ClauseContent(Enum):
     """An argument with a declared grammatical address in a request."""

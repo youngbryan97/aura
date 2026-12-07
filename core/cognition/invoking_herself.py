@@ -432,6 +432,38 @@ def bind_scoped_operation_arguments(meta: Any, request: str, *, scopes: frozense
     return _bind_scoped_operation_arguments(meta, resolve_skill_target(meta), request, scopes)
 
 
+
+def bind_registered_command(meta: Any, request: str) -> tuple[dict[str, Any] | None, str, str]:
+    """Resolve declared commands against the capabilities' current inventories."""
+    from core.cognition.what_each_input_is import bind_named_command
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.structured_input import extract_supplied_material
+
+    if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
+        return None, "", ""
+    schema = getattr(meta, "schema_def", None)
+    properties = schema.get("properties") if isinstance(schema, Mapping) else None
+    if not isinstance(properties, Mapping):
+        return None, "", ""
+    words = request.split(maxsplit=4)
+    commands = [value.get("auraCommandOperand") for value in properties.values() if isinstance(value, Mapping)]
+    if not words or not any(isinstance(command, (list, tuple)) and len(command) >= 2
+                            and (list(command) == words[:len(command)] or command[-1] == words[0].casefold())
+                            for command in commands):
+        return None, "", ""
+    if markdown_fences(request) or extract_supplied_material(request).has_material:
+        return None, "", ""
+    target = getattr(meta, "skill_class", None) or getattr(meta, "instance", None) or _the_class(meta)
+    resolve = getattr(target, "resolve_command_operand", None)
+    form = form_of(meta)
+    if not callable(resolve) or form is None:
+        return None, "", ""
+    supplied, operation, gap = bind_named_command(form, request, resolve)
+    if supplied is None:
+        return None, operation, gap
+    validated, detail = _validated_skill_arguments(meta, given=supplied, inquiry="")
+    return validated, operation, detail
+
 def _bind_scoped_operation_arguments(meta: Any, target: Any, request: str, scopes: frozenset[str]) -> tuple[dict[str, Any] | None, str]:
     from core.cognition.what_each_input_is import bind_exact_operation_request
     from core.skills.action_scope import declared_action_name, declared_action_scopes

@@ -2,22 +2,64 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
+from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any
 
 from fastapi.responses import JSONResponse
 
 
-async def run_bound_operation(said: str) -> JSONResponse | None:
-    from core.cognition.invoking_herself import bind_scoped_operation_arguments, discoverable_skills
+@dataclass(frozen=True, slots=True)
+class _OperationReading:
+    name: str
+    registration: Any
+    operation: str
+    effect_scope: str | None
+    arguments: dict[str, Any] | None
+    gap: str
+
+
+def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
+    from core.cognition.invoking_herself import bind_registered_command, bind_scoped_operation_arguments
     from core.cognition.what_each_input_is import has_argument_literal
+    from core.runtime.argument_types import ArgumentType
+    from core.skills.action_scope import declared_action_name, declared_action_scopes, resolve_skill_target
+    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
+    from core.skills.http_request import HttpRequestSkill
+
+    readings = []
+    has_web_address = has_argument_literal(said, ArgumentType.WEB_ADDRESS)
+    for name, registration in catalog.items():
+        if name in NOT_OFFERED_TO_A_TURN:
+            continue
+        if name == HttpRequestSkill.name:
+            if not has_web_address:
+                continue
+            arguments, gap = bind_scoped_operation_arguments(
+                registration, said, scopes=frozenset({"read_only", "external_io"}),
+            )
+            if arguments is None and not gap:
+                continue
+            target = resolve_skill_target(registration)
+            operation = declared_action_name(target, arguments) if arguments else ""
+            scope = declared_action_scopes(target).get(operation)
+        else:
+            arguments, operation, gap = bind_registered_command(registration, said)
+            if not operation:
+                continue
+            scope = effect_scope_of(name, registration)
+        readings.append(_OperationReading(name, registration, operation, scope, arguments, gap))
+    return readings
+
+
+async def run_bound_operation(said: str) -> JSONResponse | None:
+    from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
-    from core.runtime.argument_types import ArgumentType
-    from core.skills.action_scope import declared_action_name, declared_action_scopes, resolve_skill_target
     from core.skills.http_request import HttpRequestSkill
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_no_reply, chat_preflight
@@ -27,28 +69,29 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
     if (scope is None or custody is None or turn is None or not scope.principal_id or scope.principal_surface != "owner"
             or scope.session_id != custody.session_id or not custody.admits_current_execution()):
         return None
-    name = HttpRequestSkill.name
-    registration = discoverable_skills().get(name)
-    if registration is None:
+    if not 0 < len(said) <= 4096:
+        return None
+    readings = await asyncio.to_thread(_read_operations, said, discoverable_skills())
+    if not readings:
         return None
 
     async def notice(why: str, status: str, **fields: Any) -> JSONResponse:
         return await chat_no_reply.no_reply_response(why=the_runtimes_notice(why=why), status=status,
                                                      user_message=said, **fields)
 
-    arguments, gap = await asyncio.to_thread(
-        bind_scoped_operation_arguments, registration, said, scopes=frozenset({"read_only", "external_io"}),
+    if len(readings) != 1:
+        return await notice("The request has more than one possible capability. Which operation should run?",
+                            "operation_arguments_open")
+    reading, = readings
+    name, registration, operation, effect_scope, arguments, gap = (
+        reading.name, reading.registration, reading.operation, reading.effect_scope, reading.arguments, reading.gap,
     )
-    if arguments is None:
-        if gap and has_argument_literal(said, ArgumentType.WEB_ADDRESS):
-            return await notice(gap, "operation_arguments_open")
-        return None
+    if arguments is None or effect_scope is None:
+        return await notice(gap or "The operation’s execution contract could not be established.",
+                            "operation_arguments_open")
     if discoverable_skills().get(name) is not registration:
         return await notice("The capability registration changed. Send your request again to retry.",
                             "operation_registration_changed")
-    target = resolve_skill_target(registration)
-    operation = declared_action_name(target, arguments)
-    effect_scope = declared_action_scopes(target)[operation]
     if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:bound-operation"):
         return await notice("This turn already has a request attempt.", "operation_attempt_exists")
     turn.record_receipt("operation_arguments_bound", {
@@ -70,20 +113,27 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
         ) else {}
         return await notice(reason, status, **control)
 
-    status_code = result.get("status")
-    if type(status_code) is not int or not 100 <= status_code <= 599:
-        return await notice("The request returned without an HTTP status.", "operation_unverified")
-    lines = [f"HTTP {status_code}"]
-    if content_type := result.get("content_type"):
-        lines.append(str(content_type))
-    if effect_scope == "read_only" and isinstance(result.get("text"), str) and result["text"]:
-        lines.extend(("", result["text"][:12_000]))
-    if result.get("truncated"):
-        lines.extend(("", "The response reached the reader’s output limit."))
-    complete = effect_scope == "read_only" or result.get("effect_verified") is True
-    if not complete:
-        lines.extend(("", "The server responded. Its resulting state is unverified."))
-    text = "\n".join(lines)
+    complete = result.get("effect_verified") is True
+    if name == HttpRequestSkill.name:
+        status_code = result.get("status")
+        if type(status_code) is not int or not 100 <= status_code <= 599:
+            return await notice("The request returned without an HTTP status.", "operation_unverified")
+        lines = [f"HTTP {status_code}"]
+        if content_type := result.get("content_type"):
+            lines.append(str(content_type))
+        if effect_scope == "read_only":
+            complete = True
+            if isinstance(result.get("text"), str) and result["text"]:
+                lines.extend(("", result["text"][:12_000]))
+        if result.get("truncated"):
+            lines.extend(("", "The response reached the reader’s output limit."))
+        if not complete:
+            lines.extend(("", "The server responded. Its resulting state is unverified."))
+        text = "\n".join(lines)
+    elif complete:
+        text = "The requested command completed and its effect was verified."
+    else:
+        text = "The command returned successfully. Its resulting state is unverified."
     status = "bound_operation_observed"
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
