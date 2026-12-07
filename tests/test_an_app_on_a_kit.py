@@ -153,6 +153,25 @@ def test_what_is_kept_is_taken_as_the_kit_can_keep_it():
         "a list of words is kept, and a field that points at a kind not kept is left out"
 
 
+def test_what_is_done_again_may_be_due_by_each_ones_own_number():
+    """A plant keeper whose plants each need watering at a pace of their own: what is done again is due by the number field
+    that holds each one's days, and an again whose days name no number field it has is left out."""
+    fields = [RecordField(name="Name", kind="words"), RecordField(name="How often it needs watering", kind="number"),
+              RecordField(name="Day I last watered it", kind="date"), RecordField(name="Pot", kind="words")]
+    own = Records(kinds=[RecordKind(name="Plant", many="Plants", fields=fields,
+                                    again=RecordAgain(field="Day I last watered it", every="How often it needs watering", says="Watered"))])
+    assert records_taken(own)["kinds"][0]["again"] == {"field": "Day I last watered it", "every": "How often it needs watering", "says": "Watered",
+                                                      "days_each": 1}
+    for every in ("Pot", "How often", 0):
+        wrong = own.model_copy(deep=True)
+        wrong.kinds[0].again.every = every
+        assert records_taken(wrong)["kinds"][0]["again"] is None, every
+    # A pace in hours is less than a day, which a day field cannot hold.
+    hours = own.model_copy(deep=True)
+    hours.kinds[0].again.days_each = 1 / 24
+    assert records_taken(hours)["kinds"][0]["again"] is None
+
+
 def test_an_app_used_some_other_way_is_made_as_before(tmp_path, monkeypatch):
     from core.making import what_an_app_keeps
 

@@ -294,6 +294,7 @@ UNITS: dict[str, tuple[float, Dimension, float]] = {
     "hr": (3600.0, TIME, 0.0),
     "hour": (3600.0, TIME, 0.0),
     "day": (86400.0, TIME, 0.0),
+    "week": (604800.0, TIME, 0.0),
     "year": (31557600.0, TIME, 0.0),
     # Current, charge, potential
     "A": (1.0, CURRENT, 0.0),

@@ -101,6 +101,24 @@ sum is no longer a field ("how much I spent last month", "how far I ran this wee
 change and run once, 19 of 24 fields were found against 19, and 0 sums were read as fields against 4; the first form lost
 "the distance, in kilometres". Where it does no better: a while said after "in" ("how many hours I put in this term").
 
+"Which" and a thing kept, with a verb after them, point at one of the things kept where the thing is not who does what is
+said and nothing is said as most or least ("which needles I used", "which tin I baked it in"). Measured beside the reader
+as it was: on BLIND v17, written on 6 December 2026 before the rule and run once, 21 of 23 fields were found against 11,
+and the same 3 pieces that ask which is most ("which recipe is the quickest") were read as fields by both. Of 243 requests
+measured before, 2 read differently: "which shoes I wore" points at a pair of shoes, and a knitting project, read as
+nothing before, keeps the needles it was made with. Where it does no better: which one of them is most of something is
+still read as a field wherever her encoder reads it so; and a thing kept that does what is said ("which dog came").
+
+What is done to a thing again and again is read where both halves are asked: a day field that says when the asker last
+did something to it ("the day I last watered it"), and a number field that asks how often that same doing goes ("how often
+it needs watering"). The records kit then gives each one a button that does it today, and says when it is next due by its
+own number. A pace said in a unit is counted in days by her units ("in weeks" is 7 days each); one in a unit that is no
+one length or less than a day ("in months", "in hours") is left with no day it is due. Measured beside the reader as it
+was, on BLIND v18, written on 7 December 2026 before the rule was run, and run once: of 6 requests that ask for both, 3
+were read so, and of 4 that do not (a day of one doing, a last doing with no pace, a count of the asker's doings), none;
+the same 26 fields were found by both. The 3 missed had lost the pace before this rule: her encoder read "how often it
+needs oiling, in days" as nothing kept. Of 253 requests measured before, none was read with something done again.
+
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
 "every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
 before, "with" for what one thing is said with, "in" before a unit, "which" before one of what is kept, and "when" and
@@ -113,6 +131,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+from core.engineering.units import TIME, convert
 
 logger = logging.getLogger("Making.WhatAnAppKeeps")
 
@@ -172,9 +192,10 @@ class Kept:
 
     def records(self) -> Any:
         """What is kept, as the records kit takes it."""
-        from core.making.kits import RecordField, RecordKind, Records
+        from core.making.kits import RecordAgain, RecordField, RecordKind, Records
 
-        return Records(kinds=[RecordKind(name=k["name"], many=k["many"], fields=[RecordField(name=f["name"], kind=f["kind"]) for f in k["fields"]])
+        return Records(kinds=[RecordKind(name=k["name"], many=k["many"], fields=[RecordField(name=f["name"], kind=f["kind"]) for f in k["fields"]],
+                                         again=RecordAgain(**k["again"]) if k.get("again") else None)
                               for k in self.kinds])
 
     def said(self) -> str:
@@ -400,6 +421,67 @@ def _best(row: Sequence[float]) -> int:
     return max(range(len(row)), key=lambda i: float(row[i]))
 
 
+def _the_same_doing(a: Any, b: Any) -> bool:
+    """Whether two words name the same doing ("watering" and "watered", "feeding" and "fed"): the same lemma, or one the
+    -ing form of the other's lemma, as English makes it (water, watering; serve, serving; stop, stopping)."""
+    first, second = a.lemma_.lower(), b.lemma_.lower()
+    if first == second:
+        return True
+    for said, verb in ((a.text.lower(), second), (b.text.lower(), first)):
+        if said.endswith("ing") and len(verb) > 1 and said[:-3] in {verb, verb[:-1] if verb.endswith("e") else verb, verb + verb[-1]}:
+            return True
+    return False
+
+
+def _asks_its_pace(said: Sequence[Any]) -> bool:
+    """Whether a piece asks how a doing goes, and counts nothing: its question word is said of a word said of the doing
+    ("how often it needs watering", "how often I take it"), and not of a word said of things counted ("how many times I've
+    restrung it")."""
+    return any(t.tag_ == "WRB" and t.head.pos_ == "ADV" and t.head.head.pos_ in {"VERB", "AUX"} for t in said)
+
+
+def _days_each(said: Sequence[Any]) -> float | None:
+    """How many days one of what a pace is said in is, by her units: 7 where it is said "in weeks", and 1 where no unit is
+    said, since the kit counts a pace in days. None where the unit is no time she knows ("in months", which is no one
+    length), or less than a day ("in hours"), which a day field cannot hold: when such a thing is due is left open."""
+    unit = next((t for t in said if _a_unit(t)), None)
+    if unit is None:
+        return 1.0
+    try:
+        seconds, dimension = convert(1.0, unit.lemma_.lower())
+    except (KeyError, ValueError):
+        return None
+    day = convert(1.0, "day")[0]
+    return seconds / day if dimension == TIME and seconds >= day else None
+
+
+def _done_again(made: Sequence[tuple[str, str, Sequence[Any]]]) -> dict[str, Any] | None:
+    """What is done to a thing again and again, and how often, where both are asked: a day field that says when the asker
+    last did something to it ("the day I last watered it"), and a number field that says how often it needs that same
+    doing ("how often it needs watering"). Where nothing says how often, nothing is said of when it is due: that is left
+    open."""
+    for name, kind, rest in made:
+        # "last" is parsed as said of the doing, or as a verb of its own before it ("the day I last fed it"): the doing is
+        # the verb in the past after it.
+        last = next((t for t in rest if t.lemma_.lower() == "last"), None)
+        verb = next((t for t in rest if last is not None and t.i > last.i and t.pos_ == "VERB" and t.morph.get("Tense") == ["Past"]), None)
+        if kind != "date" or verb is None or not any(c.dep_ in {"nsubj", "nsubjpass"} and _person(c) == "1" for c in [*verb.children, *last.children]):
+            continue
+        pace = next(((other, said) for other, its, said in made if its == "number" and any(_the_same_doing(t, verb) for t in said)
+                     and _asks_its_pace(said)), None)
+        each = _days_each(pace[1]) if pace is not None else None
+        if pace is not None and each is not None:
+            return {"field": name, "every": pace[0], "says": verb.text.capitalize(), **({"days_each": each} if each != 1 else {})}
+    return None
+
+
+def _points_at_one(piece: Sequence[Any], at: int) -> bool:
+    """Whether "which" and a thing kept, with more said after them, point at one of the things kept ("which needles I used",
+    "which tin I baked it in"): the thing is no subject of what is said after it, and nothing in the piece is said as most
+    or least. "which bike is the fastest" and "which plant I water most" ask which one of them, and are worked out."""
+    return piece[at + 1].dep_ not in {"nsubj", "nsubjpass"} and not any(t.tag_ in {"JJS", "RBS"} for t in piece)
+
+
 def read(asked: str) -> Kept | None:
     """What an app asked for keeps, read by her readers; None where nothing kept can be read, or her readers cannot read
     now. Not on the event loop: it parses and may load her readers."""
@@ -475,11 +557,11 @@ def read(asked: str) -> Kept | None:
         elif asking:
             piece = piece[asking[-1] + 1:]
         piece = _past_the_askers_doing(piece)
-        # "with which child", where children are kept: a field that points at one of them. Not "which episode is the
-        # longest", which asks which one, and is worked out.
+        # "with which child" or "which needles I used", where children or needles are kept: a field that points at one of
+        # them. Not "which episode is the longest", which asks which one, and is worked out.
         which = next((i for i in range(len(piece) - 1) if piece[i].tag_ in {"WDT", "WP$"}
                       and (piece[i + 1].lemma_.lower() in kinds or piece[i + 1].lemma_.lower() in also)
-                      and not any(t.pos_ in {"VERB", "AUX"} for t in piece[i + 2:])), None)
+                      and (not any(t.pos_ in {"VERB", "AUX"} for t in piece[i + 2:]) or _points_at_one(piece, i))), None)
         if which is not None:
             links.append((piece[which:], also.get(piece[which + 1].lemma_.lower(), piece[which + 1].lemma_.lower())))
             continue
@@ -555,6 +637,7 @@ def read(asked: str) -> Kept | None:
         if not fs and not (people and k == person) and k not in linked:
             continue
         made_of: list[dict[str, str]] = []
+        said_as: list[tuple[str, str, Any]] = []
         for f in fs:
             kind = f["kind"]
             if kind in _PEOPLE:
@@ -564,11 +647,14 @@ def read(asked: str) -> Kept | None:
             name = _named(f["rest"], f["kind"])
             if name and name.lower() not in {x["name"].lower() for x in made_of}:
                 made_of.append({"name": name, "kind": kind})
+                said_as.append((name, kind, f["rest"]))
         # What a thing is called is words said of it ("its title", "the trail"), and never where it is or when ("where I
         # bought it"), which is words too.
         if not any(f["kind"] == "words" and f["rest"][0].tag_ != "WRB" for f in fs):
             made_of.insert(0, {"name": "Name" if k in people_kept else (whole.get(k) or k).capitalize(), "kind": "words"})
-        out.append({"name": (whole.get(k) or k).capitalize(), "many": many(k).capitalize(), "fields": made_of[:10]})
+        again = _done_again([one for one in said_as if one[0] in {x["name"] for x in made_of[:10]}])
+        out.append({"name": (whole.get(k) or k).capitalize(), "many": many(k).capitalize(), "fields": made_of[:10],
+                    **({"again": again} if again else {})})
     if people and not people_kept:
         out.append({"name": person.capitalize(), "many": people_many, "fields": [{"name": "Name", "kind": "words"}]})
     return Kept(kinds=out[:3], worked=worked)

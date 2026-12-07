@@ -293,3 +293,47 @@ def test_unrelated_nouns_with_the_same_suffix_keep_their_own_records(stand_ins):
     kept = keeps.read("Make me an app: each cart with its route, and each art with its title.")
     assert kept is not None
     assert {kind["name"] for kind in kept.kinds} == {"Cart", "Art"}
+
+
+def test_which_one_of_the_things_kept_was_used_points_at_it_though_more_is_said_after(stand_ins):
+    """BLIND v17, 7 December 2026: "which needles I used", where needles are kept, was read as worked out, because a verb
+    came after it. Said of one of them, it points at one; "which pair is the most worn" asks which, and is worked out."""
+    reads, follows, _seen = stand_ins
+    reads.update({"size": "number", "rows": "number"})
+    follows += [("needle", "size"), ("project", "rows"), ("project", "needles")]
+    kept = keeps.read("An app for my knitting: each needle with its size, and each project with the rows and which needles "
+                      "I used.")
+    assert kept is not None
+    assert any(f["kind"] == "one Needle" for f in next(k for k in kept.kinds if k["name"] == "Project")["fields"])
+    worn = keeps.read("An app for my knitting: each needle with its size, and each project with the rows and which needle "
+                      "is the most worn.")
+    assert worn is not None
+    assert not any(f["kind"].startswith(("one ", "many ")) for f in next(k for k in worn.kinds if k["name"] == "Project")["fields"])
+
+
+def test_what_is_done_to_a_thing_again_and_again_is_due_by_its_own_number(stand_ins):
+    """The plant keeper, 6 December 2026: each plant kept the day it was last watered and how often it needs watering, and
+    nothing in the app watered it. Where both are asked, the records kit gives each a button that does it today."""
+    reads, follows, _seen = stand_ins
+    reads.update({"often": "number", "watered": "date"})
+    follows += [("plant", "often"), ("plant", "watered")]
+    kept = keeps.read("Make an app for my houseplants: each plant with its name, how often it needs watering in days, and "
+                      "the day I last watered it.")
+    assert kept is not None
+    plant = next(k for k in kept.kinds if "plant" in k["name"].lower())
+    days = next(f["name"] for f in plant["fields"] if f["kind"] == "number")
+    last = next(f["name"] for f in plant["fields"] if f["kind"] == "date")
+    assert plant.get("again") == {"field": last, "every": days, "says": "Watered"}
+    assert records_taken(kept.records())["kinds"][0]["again"]["every"] == days
+    # Where nothing says how often, nothing says when it is due.
+    reads.update({"pot": "words"})
+    follows += [("plant", "pot")]
+    alone = keeps.read("Make an app for my houseplants: each plant with its pot and the day I last watered it.")
+    assert alone is not None and "again" not in next(k for k in alone.kinds if "plant" in k["name"].lower())
+    # A pace said in a unit is counted in days by her units; one said in less than a day has no day it is due.
+    reads.update({"oiling": "number", "oiled": "date"})
+    follows += [("pan", "oiling"), ("pan", "oiled")]
+    pans = keeps.read("An app for my pans: each pan with how often it needs oiling, in weeks, and the day I last oiled it.")
+    assert pans is not None and next(k for k in pans.kinds if k["name"] == "Pan")["again"]["days_each"] == 7
+    hours = keeps.read("An app for my pans: each pan with how often it needs oiling, in hours, and the day I last oiled it.")
+    assert hours is not None and "again" not in next(k for k in hours.kinds if k["name"] == "Pan")

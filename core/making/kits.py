@@ -467,8 +467,10 @@ class RecordField(BaseModel):
 
 class RecordAgain(BaseModel):
     field: str = Field(description="the name of the date field it is done on: Last watered")
-    every: int = Field(7, ge=1, le=365, description="how many days after that it is due again")
+    every: int | str = Field(7, description=("how many days after that it is due again, 1 to 365; or, where each has its own, "
+                                             "the name of the number field that holds its days: How often it needs watering"))
     says: str = Field("Done", max_length=20, description="what doing it is called, as a word on a button: Watered, Fed, Cleaned")
+    days_each: float = Field(1, description="where every names a number field, how many days one of what it holds is: 7 where it holds weeks")
 
 
 class RecordPractise(BaseModel):
@@ -515,6 +517,11 @@ def records_taken(kept: Records) -> dict[str, Any]:
         if k["done"] not in names or next(f for f in k["fields"] if f["name"] == k["done"])["kind"] != "yes or no":
             k["done"] = ""
         if k["again"] and k["again"]["field"] not in {f["name"] for f in k["fields"] if f["kind"] == "date"}:
+            k["again"] = None
+        # How many days, or the number field that holds each one's own: anything else could only say when it is due wrongly.
+        every = k["again"]["every"] if k["again"] else 7
+        if k["again"] and not (every in {f["name"] for f in k["fields"] if f["kind"] == "number"} and 1 <= k["again"]["days_each"] <= 365
+                               if isinstance(every, str) else 1 <= every <= 365):
             k["again"] = None
         if k["practise"] and not ({k["practise"]["ask"], k["practise"]["answer"]} <= names and k["practise"]["ask"] != k["practise"]["answer"]):
             k["practise"] = None
@@ -1016,6 +1023,8 @@ def _renamed_in(data: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
         k["done"] = names.get(k.get("done"), k.get("done"))
         if isinstance(k.get("again"), dict):
             k["again"]["field"] = names.get(k["again"].get("field"), k["again"].get("field"))
+            if isinstance(k["again"].get("every"), str):
+                k["again"]["every"] = names.get(k["again"]["every"], k["again"]["every"])
         if isinstance(k.get("practise"), dict):
             for at in ("ask", "answer"):
                 k["practise"][at] = names.get(k["practise"].get(at), k["practise"].get(at))

@@ -9374,6 +9374,16 @@ needs her 27B free (her app down, or her app's own influence trials).
         On 10 requests written for it and run once, such sums read as fields went from 4 to 0 with the same 19 of 24
         fields found; of 199 measured before, 2 read differently, each a sum no longer a field. Open: a while said after
         "in" ("how many hours I put in this term").
+      - "Which" and a thing kept, with a verb after them ("which needles I used"), points at one of them. On 10 requests
+        written for it and run once, 21 of 23 fields were found against 11; of 243 measured before, 2 read differently,
+        both better. Open: "which recipe is the quickest", still a field wherever her encoder reads it so, and a thing kept
+        that does what is said ("which dog came").
+      - What is done to a thing again and again is read where the day it was last done and how often it needs doing are
+        both asked, and the records kit gives each one a button that does it today and a day it is next due by its own
+        pace, counted in days by her units. LIVE 6 December her plant keeper kept both, and nothing in it watered a plant.
+        On 10 requests written for it and run once, 3 of the 6 that ask for both were read so, and none of the 4 that do
+        not; of 253 measured before, none. Open: the other 3 lost the pace to her encoder before the rule saw it, and a
+        pace in months or hours is given no day.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.
