@@ -53,6 +53,24 @@ def test_a_delayed_reader_only_sees_complete_pairs_through_its_exact_exchange(tm
     assert updated[-1].revision == 2 and updated[-1].reply == "Revised reply"
 
 
+def test_delayed_reader_keeps_a_contiguous_suffix_within_its_budget(tmp_path):
+    store = ConversationPersistence(tmp_path / "delivered.db")
+    scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
+    store.record_exchange("Old", "Yes", cid="old", **scope)
+    store.record_exchange("Large", "Long reply " * 10_000, cid="large", **scope)
+    store.record_exchange("🦦", "Yes", cid="short", **scope)
+    store.record_exchange("Now", "Okay", cid="anchor", **scope)
+    arguments = dict(exchange_id="anchor", revision=1, user="Now", reply="Okay", limit=8, **scope)
+
+    window = store.get_delivered_exchange_window(**arguments, max_context_chars=11)
+    assert [(row.exchange_id, row.user, row.reply) for row in window] == [
+        ("short", "🦦", "Yes"), ("anchor", "Now", "Okay"),
+    ]
+    assert store.get_delivered_exchange_window(**arguments, max_context_chars=10) == window[-1:]
+    assert store.get_delivered_exchange_window(**arguments, max_context_chars=2) == window[-1:]
+    assert store.get_delivered_exchange_window(**{**arguments, "reply": "Older"}, max_context_chars=2) == ()
+
+
 def test_conversation_persistence_records_turn_and_publishes_threadsafe(monkeypatch, tmp_path):
     published: list[tuple[str, dict[str, object]]] = []
 

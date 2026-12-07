@@ -985,10 +985,15 @@ async def _run_chat_turn_memory_log_item(
             if not callable(read):
                 return "retry", "delivered_exchange_reader_unavailable"
             relational = ServiceContainer.peek("relational_memory", default=None)
+            context_chars = None
+            if relational is not None and not payload.get("experience_recorded"):
+                from core.conation.what_they_took_up_from_each_other import MAX_TRANSCRIPT_CHARS
+
+                context_chars = MAX_TRANSCRIPT_CHARS
             window = await asyncio.to_thread(
                 read, session_id=session_id, principal_id=user_id, principal_surface=principal_surface,
                 exchange_id=exchange_id, revision=revision, user=user_message, reply=aura_response,
-                limit=8 if relational is not None and not payload.get("experience_recorded") else 1,
+                limit=8 if context_chars is not None else 1, max_context_chars=context_chars,
             )
             if not window:
                 return "rejected", "transcript_revision_is_no_longer_current"
