@@ -152,6 +152,10 @@ class MemoryGovernor:
         self._trend_parts: deque[tuple[float, float, float]] = deque(maxlen=self._runaway.max_samples)
         self._called_runaway = False
 
+    def _copy_last_policy_sample(self) -> dict[str, Any]:
+        sample = self._last_policy_sample
+        return {**sample, "runaway": dict(sample["runaway"])} if sample else {}
+
     def health_snapshot(self) -> dict[str, Any]:
         """Return a compact operational view for health probes and dashboards."""
         return {
@@ -163,7 +167,7 @@ class MemoryGovernor:
                 "unload": self.threshold_unload,
                 "critical": self.threshold_critical,
             },
-            "last_policy_sample": dict(self._last_policy_sample),
+            "last_policy_sample": self._copy_last_policy_sample(),
             "resource_lifecycle": {
                 "state": self._model_resource_state,
                 "trend_provisional": self._trend_provisional,
@@ -496,9 +500,11 @@ class MemoryGovernor:
         check judges, oldest first, her own process and her workers kept apart; each worker now; and how it stands.
         LIVE 27 November 2026 her goal of steadying herself stopped short of a change for want of one: "I have no live
         RSS or process probe", and she asked Bryan for a sample."""
-        return {"samples": [(at, round(core, 1), round(runtime, 1)) for at, core, runtime in list(self._trend_parts)],
+        latest = self._copy_last_policy_sample()
+        return {"samples": [(at, round(core, 1), round(runtime, 1)) for at, core, runtime in self._trend_parts.copy()],
                 "workers_now": [(round(mb, 1), pid, name) for mb, pid, name in self._workers_now()],
                 "state": self._model_resource_state,
+                "last_policy_sample": latest,
                 "thresholds_mb": {"prune": self.threshold_prune, "unload": self.threshold_unload, "critical": self.threshold_critical},
                 "recent_cleanup_events": list(self._cleanup_events[-10:])}
 
@@ -659,7 +665,7 @@ class MemoryGovernor:
         rss_mb, runtime_rss_mb = sample.core_mb, sample.children_mb
         measured_mb = sample.measured_lower_bound_mb
         sys_percent = await asyncio.to_thread(self._system_pressure_percent)
-        self._last_policy_sample = {
+        policy_sample = {
             "core_rss_mb": rss_mb,
             "runtime_rss_mb": runtime_rss_mb,
             "managed_rss_mb": measured_mb if sample.complete else None,
@@ -669,8 +675,8 @@ class MemoryGovernor:
         }
 
         lifecycle_state, trend_provisional = self._update_runaway_lifecycle(now)
-        self._last_policy_sample["resource_lifecycle"] = lifecycle_state
-        self._last_policy_sample["trend_provisional"] = trend_provisional
+        policy_sample["resource_lifecycle"] = lifecycle_state
+        policy_sample["trend_provisional"] = trend_provisional
 
         # Trend, not just level. The thresholds below are level-triggered: at
         # the ~242MB/h growth the 4h soak measured, the 28GB prune trigger is
@@ -701,7 +707,8 @@ class MemoryGovernor:
             assert rss_mb is not None and runtime_rss_mb is not None
             verdict = await self._observe_trend(rss_mb, runtime_rss_mb)
             runaway_status = verdict.to_dict()
-        self._last_policy_sample["runaway"] = runaway_status
+        policy_sample["runaway"] = runaway_status
+        self._last_policy_sample = policy_sample
 
         pressure = sys_percent if sys_percent is not None else -math.inf
         if pressure > 98.0 or measured_mb > self.threshold_critical:

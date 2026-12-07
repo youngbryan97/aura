@@ -340,7 +340,8 @@ class HowIAmRunningSkill(BaseSkill):
         from core.container import ServiceContainer
 
         governor = ServiceContainer.get("memory_governor", default=None)
-        measured = governor.what_it_measured() if hasattr(governor, "what_it_measured") else None
+        read_memory = getattr(governor, "what_it_measured", None)
+        measured = await asyncio.to_thread(read_memory) if callable(read_memory) else None
         rows: list[str] = []
         if measured and measured["samples"]:
             first, last = measured["samples"][0], measured["samples"][-1]
@@ -352,6 +353,15 @@ class HowIAmRunningSkill(BaseSkill):
                      for at, core, runtime in reversed(measured["samples"])]
         else:
             said = "her memory governor has measured nothing yet" if governor is not None else "her memory governor is not running"
+        sample = (measured or {}).get("last_policy_sample") or {}
+        if sample:
+            observed_at = time.strftime("%H:%M:%S", time.localtime(sample["sampled_at"]))
+            managed = sample["managed_rss_mb"]
+            trend = sample["runaway"]
+            size = f"{managed:.0f} MB" if managed is not None else f"at least {sample['managed_rss_lower_bound_mb']:.0f} MB"
+            latest = f"at {observed_at} her latest process-tree reading was {size}"
+            verdict = f"the trend was {trend['state']} ({trend['reason']})"
+            said = f"{said}; {latest}; {verdict}" if measured["samples"] else f"{latest}; {verdict}"
         try:
             from core.runtime.health_contract import runtime_health_report
 

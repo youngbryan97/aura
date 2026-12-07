@@ -24,6 +24,7 @@ def _governor(samples, workers):
     governor._model_resource_state = "steady"
     governor.threshold_prune, governor.threshold_unload, governor.threshold_critical = 1.0, 2.0, 3.0
     governor._cleanup_events = []
+    governor._last_policy_sample = {}
     governor._workers_now = lambda: workers
     return governor
 
@@ -87,3 +88,30 @@ def test_without_her_governor_she_is_told_so(monkeypatch):
 def test_reading_how_she_is_running_is_one_of_her_tools_and_only_reads():
     assert "how_i_am_running" in {skill.name for skill in her_draft.HER_TOOLS}
     assert her_draft.HowIAmRunningSkill.effect_scope == "read_only"
+
+
+@pytest.mark.asyncio
+async def test_memory_reading_reports_a_provisional_sample_without_blocking_the_loop(monkeypatch):
+    import threading
+
+    from core.container import ServiceContainer
+    from core.runtime import health_contract
+
+    event_loop_thread = threading.get_ident()
+    governor = _governor([], [])
+    governor._last_policy_sample = {
+        "sampled_at": 1000.0, "managed_rss_mb": 12_000.0,
+        "runaway": {"state": "provisional", "reason": "resource_lifecycle:settling"},
+    }
+
+    def workers():
+        assert threading.get_ident() != event_loop_thread
+        return []
+
+    governor._workers_now = workers
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: governor if name == "memory_governor" else default)
+    monkeypatch.setattr(health_contract, "runtime_health_report", lambda: {})
+    result = await her_draft.HowIAmRunningSkill().execute({})
+    assert "process-tree reading was 12000 MB" in result["summary"]
+    assert "trend was provisional" in result["summary"]
+    assert "settling" in result["summary"]
