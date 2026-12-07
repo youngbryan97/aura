@@ -61,3 +61,27 @@ async def test_existing_chat_intent_does_not_escalate_because_it_mentions_an_act
     monkeypatch.setattr(made, "_handle_chat", AsyncMock(return_value="A reply"))
     assert await made.execute(Intent.CHAT, "I was trying to open a file yesterday", {}) == ("A reply", [])
     made._execute_skill_logic.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("qualifier", ["lines 2 through 4", "when I confirm", "line 3 only"])
+async def test_fallback_invocation_keeps_or_refuses_the_requested_read_bounds(machine, qualifier):
+    from core.skills.file_operation import FileOperationSkill
+
+    made, catalog = machine
+    skill = FileOperationSkill
+    catalog.skills[skill.name] = SkillMetadata(
+        name=skill.name, description=skill.description, input_model=skill.input_model,
+        skill_class=skill, effect_scope="state_mutation",
+    )
+    _, used = await made.execute(Intent.SKILL, f"Read /tmp/Notes.txt {qualifier}", {})
+    if qualifier == "lines 2 through 4":
+        assert used == [skill.name]
+        name, arguments, *_ = made._execute_skill_logic.await_args.args
+        assert name == skill.name
+        assert {key: value for key, value in arguments.items() if value is not None} == {
+            "action": "read", "path": "/tmp/Notes.txt", "start_line": 2, "end_line": 4,
+        }
+    else:
+        assert not used
+        made._execute_skill_logic.assert_not_awaited()

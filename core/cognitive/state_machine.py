@@ -880,7 +880,9 @@ class StateMachine:
             if len(candidates) != 1:
                 return self._no_skill_dispatched("unresolved_capability", candidates=candidates), []
             name = candidates[0]
-            params = await GodModeToolPhase._extract_params(name, user_input if name == "run_code" else objective, cap)
+            params = await GodModeToolPhase._extract_params(
+                name, user_input if name == "run_code" else objective, cap, observed_request=user_input,
+            )
 
         if name not in cap.skills or not cap.skills[name].enabled:
             return self._no_skill_dispatched("unresolved_capability"), []

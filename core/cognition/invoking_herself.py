@@ -99,6 +99,8 @@ class Concern:
     skill_arguments: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     #: An inquiry the caller has already identified for local lookup.
     inquiry: str = ""
+    #: The admitted person's request, for native structural binding, when supplied by its owner.
+    observed_request: str = ""
     #: What can be raised while a way is used that is no failing of the way's, and is for what raised the concern.
     let_out: tuple[type[Exception], ...] = ()
 
@@ -116,6 +118,7 @@ class AWay:
     exact_input: bool = False
     input_form: type[BaseModel] | None = None
     backend: str = ""
+    observed_inputs: bool = False
 
 
 @dataclass
@@ -188,23 +191,37 @@ def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
     ways = [*offered, *[w for w in _WAYS.values() if (w.in_tasks is None or concern.task in w.in_tasks)
                         and w.name not in {o.name for o in offered}]]
     known = {way.name for way in ways}
+    observed_reads = []
     for name, meta in discoverable_skills(explicit=concern.skill_arguments).items():
         description = str(getattr(meta, "description", "") or "").strip()
         if (getattr(meta, "enabled", True) and description and name not in known
                 and _can_stay_within(meta, _most_there_is(concern))):
             supplied = concern.skill_arguments.get(name)
-            if supplied is not None:
+            observed = None
+            explanation = ""
+            if supplied is None and concern.observed_request:
+                observed, explanation = bind_observed_read_arguments(meta, concern.observed_request)
+            actual = supplied if supplied is not None else observed
+            if actual is not None:
                 try:
                     schema = getattr(meta, "schema_def", None)
                     operations = describe_operations(schema) if isinstance(schema, Mapping) else {}
                     matching = [purpose for (field, value), purpose in operations.items()
-                                if type(supplied.get(field)) is str and supplied[field] == value]
+                                if type(actual.get(field)) is str and actual[field] == value]
                     if matching:
                         description = " ".join(matching)
                 except _UNTOLD as exc:
                     logger.info("could not read operation descriptions for %s: %s", name, exc)
+            if observed is not None or explanation:
+                observed_reads.append((name, meta, description, observed))
+                continue
             ways.append(AWay(str(name), description, _a_skill(str(name)),
                              available=lambda query, name=str(name), meta=meta: _bound_skill(name, meta, query) is not None))
+    if len(observed_reads) == 1:
+        name, meta, description, params = observed_reads[0]
+        if params is not None:
+            ways.append(AWay(name, description, _a_skill(name), observed_inputs=True,
+                             available=lambda query: _bound_skill(name, meta, query) is not None))
     return ways
 
 
@@ -287,7 +304,12 @@ def _inspect_skill_call(name: str, meta: Any, concern: Concern) -> tuple[dict[st
         usable, reason = read_availability(name, meta)
         if usable is not True:
             return None, "unavailable", reason or "readiness could not be established for this registration"
-    params, detail = _validated_skill_arguments(meta, given=concern.skill_arguments.get(name), inquiry=concern.inquiry)
+    supplied = concern.skill_arguments.get(name)
+    if supplied is None and concern.observed_request:
+        params, detail = bind_observed_read_arguments(meta, concern.observed_request)
+        if params is not None or detail:
+            return params, "failed" if params is None else "", detail
+    params, detail = _validated_skill_arguments(meta, given=supplied, inquiry=concern.inquiry)
     return params, "failed" if params is None else "", detail
 
 
@@ -306,6 +328,13 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
 
     if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
         return None, ""
+    schema = getattr(meta, "schema_def", None)
+    if isinstance(schema, Mapping):
+        fields = schema.get("properties")
+        if not isinstance(fields, Mapping) or not any(
+            isinstance(field, Mapping) and "auraOperationField" in field for field in fields.values()
+        ):
+            return None, ""
     # Do not reinterpret carried material as part of the command. Keep inline
     # quoted arguments intact so the binder retains their original custody.
     if markdown_fences(request) or extract_supplied_material(request).has_material:
@@ -412,8 +441,12 @@ async def _used(name: str, meta: Any, params: Mapping[str, Any], *, origin: str,
     """One use of a skill, through her capability engine, where her Will, her permissions and the grants decide."""
     from core.skills.where_it_goes import as_found, goes_into
 
+    engine = _engine()
+    if engine is None or engine.skills.get(name) is not meta:
+        logger.info("%s was not used because its registration changed", name)
+        return None
     with as_found(name, goes_into(_its_class(meta), params)):
-        return await _engine().execute(name, dict(params), {"origin": origin, "source": "invoking_herself",
+        return await engine.execute(name, dict(params), {"origin": origin, "source": "invoking_herself",
                                                             **({"authorised_effect_scope": no_more_than} if no_more_than else {}),
                                                             "objective": toward})
 
@@ -602,7 +635,8 @@ def _asked_of(concern: Concern, ways: list[AWay], purposes: Mapping[str, str] | 
                             "timing_history": timing_history,
                             "undertaking_outcomes": outcomes_in_undertaking(concern.task, concern.instance),
                             "bound_calls": tuple(w.name for w in ways if w.name in concern.skill_arguments),
-                            "exact_problems": tuple(w.name for w in ways if w.exact_input)},
+                            "exact_problems": tuple(w.name for w in ways if w.exact_input),
+                            "observed_calls": tuple(w.name for w in ways if w.observed_inputs)},
                  within_s=max(1.0, concern.has_s), asks_her_sources=False)
 
 
@@ -793,6 +827,12 @@ def _register() -> None:
         bound = asked.situation.get("bound_calls") or ()
         return Answer("a call bound by the caller", dict.fromkeys(bound, 1.0),
                       because="validated typed inputs on this step") if bound else None
+
+    @answers("the request establishes a read operation", kinds=(KIND,))
+    def observed_read(asked: Any) -> Answer | None:
+        names = asked.situation.get("observed_calls") or ()
+        return Answer("the request establishes a read operation", dict.fromkeys(names, 1.0),
+                      because="a complete operation and each input were observed in the request") if names else None
 
     @answers("a native solver has the problem", kinds=(KIND,))
     def native_problem(asked: Any) -> Answer | None:

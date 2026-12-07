@@ -243,7 +243,7 @@ def test_it_is_tried_again_only_where_there_may_be_another_way(her):
     request.steps, her.does = [Step("")], {"": [("first", {"ok": False})]}
     assert asyncio.run(word.do_what_she_said(request, lambda _line: None)).again is True
     came = asyncio.run(word.do_what_she_said(request, lambda _line: None))
-    assert came.again is False and came.parts[0].shown_by == "nothing else in her does it" and request.steps[0].tried == ["first"]
+    assert came.again is False and came.parts[0].shown_by == "no untried capability was established for this step" and request.steps[0].tried == ["first"]
 
 
 def test_closed_between_two_steps_the_first_is_kept_as_done(her):
@@ -555,3 +555,51 @@ def test_on_her_own_time_she_leaves_one_with_no_step_she_could_take(her, monkeyp
     for steps, offered in (([], 1), ([Step("a", stands=DONE), Step("b", [0])], 1), ([Step("a", stands=MAY_BE_DONE), Step("b", [0])], 0)):
         request.steps = steps
         assert len(could.left_unmet(carry_on)) == offered, steps
+
+
+def test_an_admitted_request_can_use_its_native_read_contract_after_handoff(her, monkeypatch):
+    from core.capability_engine import SkillMetadata
+    from core.cognition import a_decision_asked_of_her_mind as mind
+    from core.skills.file_operation import FileOperationSkill
+
+    skill = FileOperationSkill
+    meta = SkillMetadata(name=skill.name, description=skill.description, input_model=skill.input_model,
+                         skill_class=skill, effect_scope="state_mutation")
+    calls = []
+
+    async def execute(name, arguments, context):
+        calls.append((name, arguments, context))
+        return {"ok": True, "summary": "The requested lines"}
+
+    engine = SimpleNamespace(skills={skill.name: meta}, execute=execute)
+    monkeypatch.setattr(invoking, "_engine", lambda: engine)
+    monkeypatch.setattr(invoking, "invoked", REAL["invoked"])
+
+    async def choose(asked):
+        assert asked.situation["observed_calls"] == (skill.name,)
+        return SimpleNamespace(chosen=skill.name)
+
+    monkeypatch.setattr(mind, "ask_her_mind", choose)
+    request = _request(her, his=True)
+    request.effect = "on_machine"
+    request.said = "Read /tmp/Notes.txt lines 2 through 4"
+    assert _carry(her, request).stands == MET
+    assert len(calls) == 1
+    name, arguments, context = calls[0]
+    assert name == skill.name and context["origin"] == invoking.WITH_HIS_YES
+    assert arguments["path"] == "/tmp/Notes.txt"
+    assert (arguments["start_line"], arguments["end_line"]) == (2, 4)
+
+
+@pytest.mark.parametrize(("effect", "his", "added"), [
+    (HERS, True, []),
+    ("on_machine", False, []),
+    ("on_machine", True, ["Read a different file instead."]),
+])
+def test_a_promise_or_changed_request_cannot_supply_native_read_arguments(her, effect, his, added):
+    request = _request(her, his=his, added=added)
+    request.effect = effect
+    request.said = "Read /tmp/Notes.txt"
+    _carry(her, request)
+    concern, _ = her.asked[0]
+    assert concern.observed_request == ""

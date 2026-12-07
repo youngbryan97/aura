@@ -114,13 +114,21 @@ async def _take(request: Request, step: Step) -> None:
         return await get_acts_held().hold(skill, params, what_for=what_for, scope=scope, request_id=request.id, into=into)
 
     await nobody_waiting()
+    # Only the original admitted request can establish arguments here.
+    # A promise in her reply or a later correction cannot fill this contract.
+    observed_request = request.said if (
+        request.conversation != HERSELF and request.effect in BY_THE_TURN and request.his
+        and not (step.do or request.added or request.theirs)
+    ) else ""
     concern = Concern(what=_of(request, step), kind="something she said she would do", task=TASK, instance=request.id, has_s=HAS_S,
                       to_do=await asyncio.to_thread(_to_be_done, request, step),
                       private=True, for_somebody_else=not request.his, no_more_than="" if request.his else NO_MORE_THAN,
-                      hold=hold, begins=begins, inquiry=request.whole, skill_arguments=step.skill_arguments)
+                      hold=hold, begins=begins, inquiry=request.whole, skill_arguments=step.skill_arguments,
+                      observed_request=observed_request)
     turned = await invoked(concern, leaving_out=frozenset(step.tried))
     if turned is None:
-        step.stands, step.says = OPEN, "she has nothing that does it" if not step.tried else "nothing else in her does it"
+        step.stands, step.says = OPEN, ("no executable capability was established for this step"
+                                      if not step.tried else "no untried capability was established for this step")
     elif isinstance(turned.found, HeldAct):
         # Nothing has come of it, so nothing is told of it yet. It was the way she turned to, and it waits.
         step.way = turned.way

@@ -1015,11 +1015,21 @@ class GodModeToolPhase(Phase):
         return normalized
 
     @classmethod
-    async def _extract_params(cls, skill_name: str, objective: str, cap) -> dict | None:
+    async def _extract_params(
+        cls, skill_name: str, objective: str, cap, *, observed_request: str | None = None,
+    ) -> dict | None:
         """Return native, contract-bound arguments. An unresolved form cannot dispatch."""
+        from core.cognition.invoking_herself import bind_observed_read_arguments
+
         meta = cap.skills.get(skill_name)
         if meta is None:
             return None
+        words = objective if observed_request is None else observed_request
+        observed, open_inputs = await asyncio.to_thread(bind_observed_read_arguments, meta, words)
+        if cap.skills.get(skill_name) is not meta:
+            return None
+        if observed is not None or open_inputs:
+            return observed
         params = cls._normalize_skill_params(skill_name, objective, {})
         if params or skill_name == "run_code":
             return params
@@ -1296,7 +1306,7 @@ class GodModeToolPhase(Phase):
 
             # 4. Resolve inputs before reaching any execution or approval gate.
             param_objective = objective if skill_name == "run_code" else skill_objective
-            params = await self._extract_params(skill_name, param_objective, cap)
+            params = await self._extract_params(skill_name, param_objective, cap, observed_request=objective)
             if params is None:
                 params_ok, params, params_error = False, {}, "The requested capability's inputs could not be resolved."
             else:
