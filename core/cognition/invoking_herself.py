@@ -445,11 +445,7 @@ def bind_registered_command(meta: Any, request: str) -> tuple[dict[str, Any] | N
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping):
         return None, "", ""
-    words = request.split()
-    commands = [value.get("auraCommandOperand") for value in properties.values() if isinstance(value, Mapping)]
-    if not words or not any(isinstance(command, (list, tuple)) and len(command) >= 2
-                            and (list(command) == words[:len(command)] or command[-1] == words[0].casefold())
-                            for command in commands):
+    if not any(isinstance(value, Mapping) and "auraCommandOperand" in value for value in properties.values()):
         return None, "", ""
     if markdown_fences(request) or extract_supplied_material(request).has_material:
         return None, "", ""

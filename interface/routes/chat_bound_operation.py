@@ -92,7 +92,7 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
     )
     if arguments is None or effect_scope is None:
         return await notice(gap or "The operation’s execution contract could not be established.",
-                            "operation_arguments_open")
+                            "operation_arguments_open", binding_capability=name)
     if discoverable_skills().get(name) is not registration:
         return await notice("The capability registration changed. Send your request again to retry.",
                             "operation_registration_changed")

@@ -1947,24 +1947,46 @@ def bind_named_command(
         return None, "", ""
     name, info, command = declarations[0]
     kind = _semantic_type(info)
-    if kind is None or not any(isinstance(role, ArgumentRole) and role.requires_identity
-                               for role in _argument_metadata(info)):
+    roles = [role for role in _argument_metadata(info) if isinstance(role, ArgumentRole) and role.requires_identity]
+    if kind is None or len(roles) != 1:
         return None, "", ""
     tokens = tuple(re.finditer(r"\S+", said))
     prefix = tokens[:len(command.introducer)]
     operation = command.introducer[-1]
     explicit = tuple(token[0] for token in prefix) == command.introducer
+    described_operand = False
     if explicit:
         at = prefix[-1].start()
     elif tokens and tokens[0][0].casefold() == operation:
         at = tokens[0].start()
     else:
-        return None, "", ""
+        from core.language.concepts import object_class_of
+
+        written = _written_in(said)
+        plain, _ = _in_plain_words(said, written)
+        document, ahead = _read_as_asked(plain)
+        if document is None or len(tuple(document.sents)) != 1:
+            return None, "", ""
+        root = next(document.sents).root
+        if (root.lemma_ != operation or requested_predicates(document) != {root.i}
+                or the_verbs_asked_of_her(plain) != [operation]):
+            return None, "", ""
+        if any(not (word.is_punct or word.is_space or (
+                   word.head == root and word.dep_ in {"aux", "nsubj", "intj"}))
+               for word in document[:root.i] if word.idx >= ahead):
+            return None, "", ""
+        at = _back(written, root.idx - ahead)
+        role, = roles
+        nouns = object_class_of(role.label) or frozenset({role.label})
+        described_operand = any(word.dep_ in {"obj", "dobj"} and word.lemma_.casefold() in nouns
+                                for word in root.children)
     digest = hashlib.sha256(said.encode()).hexdigest()
     evidence = held_in(said)
     operands = _command_operand(said, at, evidence, digest)
     if len(operands) != 1 or not _has_the_semantic_type(operands[0], kind):
-        return (None, operation, "The command needs one exact name for its input.") if explicit else (None, "", "")
+        if explicit or described_operand:
+            return None, operation, f"Which {roles[0].label} should Aura use? Give its exact name."
+        return None, "", ""
     operand, = operands
     if not explicit and any(item.reference and item.at == operand.at for item in evidence):
         return None, operation, "Which named input does the request refer to?"

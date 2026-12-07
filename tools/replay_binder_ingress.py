@@ -36,6 +36,7 @@ class Turn:
     notice: str
     choices: list[dict[str, str]]
     invocations: list[Invocation]
+    binding_capability: str = ""
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,8 @@ def _grade(case: Any, turn: Turn) -> tuple[str, list[str]]:
         return "ingress_error", [turn.status, turn.notice]
     if turn.choices:
         return "clarification_offered", []
-    if case.open and turn.status in {"file_arguments_open", "inquiry_arguments_open"}:
+    owned_open = turn.status == "operation_arguments_open" and turn.binding_capability == ITS_SKILL[case.ability]
+    if case.open and (turn.status in {"file_arguments_open", "inquiry_arguments_open"} or owned_open):
         return "open", sorted(case.open)
     return SHORT, [turn.notice or turn.status]
 
@@ -216,7 +218,8 @@ async def replay(
                                                      headers={"X-Idempotency-Key": uuid4().hex})
                     payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
                     return Turn(response.status_code, payload.get("status") or f"http_{response.status_code}",
-                                str(payload.get("notice") or ""), payload.get("binding_choices") or [], list(calls))
+                                str(payload.get("notice") or ""), payload.get("binding_choices") or [], list(calls),
+                                str(payload.get("binding_capability") or ""))
                 except TimeoutError:
                     return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], list(calls))
 

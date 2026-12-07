@@ -439,9 +439,15 @@ async def test_registered_command_checks_current_identity_before_governed_dispat
     monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
     with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
         assert await chat_bound_operation.run_bound_operation("Explain pip install local_example.") is None
-        for stated in ("pip install local_example and pip install another", "Install it", "pip install unobserved"):
+        for stated in (
+            "pip install local_example and pip install another", "Install it", "pip install unobserved",
+            "Could you install a graphing library?",
+        ):
             response = await chat_bound_operation.run_bound_operation(stated)
-            assert json.loads(response.body)["status"] == "operation_arguments_open"
+            payload = json.loads(response.body)
+            assert payload["status"] == "operation_arguments_open"
+            assert payload["binding_capability"] == registration.name
+        assert await chat_bound_operation.run_bound_operation("Could you install a drawing app?") is None
         assert not calls
         response = await chat_bound_operation.run_bound_operation("pip install local_example please")
         assert json.loads(response.body)["approval"] == {"id": "command-approval"}
