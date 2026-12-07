@@ -194,11 +194,53 @@ def _kinds_drawn_another_way(start: dict, learned: Any, looks: Any) -> dict[str,
     return drawn
 
 
+def _two_sides_alike(start: dict, rows: int, columns: int) -> bool:
+    """Whether the squares one side of a board stands on are the other side's, turned round: mirrored across the
+    board's middle, or turned half about it. Two sides begin a game with the same pieces, set out facing each other; a
+    board that is not so is one under way, or one where something that is no piece was read as one."""
+    sides: dict[Any, set] = {}
+    for square, (side, _kind) in start.items():
+        sides.setdefault(side, set()).add(square)
+    if len(sides) != 2:
+        return False
+    one, other = sides.values()
+    return other in ({(rows - 1 - row, column) for row, column in one},
+                     {(rows - 1 - row, columns - 1 - column) for row, column in one})
+
+
+def _begins_with(learned: Any) -> dict:
+    """What her record says this board's game begins with, where what it holds is a beginning (_two_sides_alike); {}
+    where it holds none.
+
+    LIVE 7 December 2026 her record's start was a board one move in, with the two squares a picked-up piece could go to
+    read as two more pieces: 34, where the game begins with 32. Every game she began after that had fewer, was taken for
+    one under way or over, and was not played."""
+    kept = getattr(learned, "start", None) or {}
+    if not kept or not _two_sides_alike(kept, int(getattr(learned, "rows", 0)), int(getattr(learned, "columns", 0))):
+        return {}
+    return kept
+
+
 def _fewer_than_it_begins_with(start: dict, learned: Any) -> bool:
     """Whether a board read as two sides at their start holds fewer pieces than her record says this board's game
     begins with."""
-    kept = getattr(learned, "start", None) or {}
+    kept = _begins_with(learned)
     return bool(kept) and len(start) < len(kept)
+
+
+def _kept_as_how_it_begins(start: dict, learned: Any) -> bool:
+    """Whether a board she sits down to is kept in her record as how its game begins: where it is a beginning, or her
+    record holds none. A board read one move in is played from as it stands, and her record keeps the start her
+    prepared answers stand on."""
+    return _two_sides_alike(start, int(learned.rows), int(learned.columns)) or not _begins_with(learned)
+
+
+def _more_than_it_begins_with(start: dict, learned: Any) -> bool:
+    """Whether a board read as two sides at their start holds more pieces than her record says this board's game
+    begins with. A game begins with every piece it will have: more is something read as a piece that is none, such as
+    the marks of where a picked-up piece may go."""
+    kept = _begins_with(learned)
+    return bool(kept) and len(start) > len(kept)
 
 
 def _object_names_on_the_board(window: Any, seat: Any, picture: Any) -> dict:
@@ -352,7 +394,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     learned = keep.get("pieces_learned") or kept.get("rules")
     if retained is None and learned is not None and kept.get("looks") is not None and (
         seat is None or _fewer_than_it_begins_with(seat.start, learned) or
-        _other_kinds_than_it_begins_with(seat.start, learned)
+        _more_than_it_begins_with(seat.start, learned) or _other_kinds_than_it_begins_with(seat.start, learned)
     ):
         from core.perception.pieces_by_their_look import Looks
 
@@ -384,6 +426,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         logger.info("two sides in %r with fewer pieces than its game begins with: a game under way or over",
                     target_app)
         return None
+    if retained is None and _more_than_it_begins_with(seat.start, learned):
+        logger.info("two sides in %r with more pieces than its game begins with: something read as a piece is none",
+                    target_app)
+        return None
     if retained is None and kept.get("looks") is not None and _other_kinds_than_it_begins_with(seat.start, learned):
         # Not taken for the board's start, where it would be kept as the start of what she knows of the game. Where her
         # record keeps no looks, the names it holds were never read from this board, and there is nothing to hold a
@@ -410,7 +456,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # rounds: practice between games (core/agency/practising_between_games.py) keeps its rounds with the record.
     in_hand, recorded = keep.get("pieces_rehearsal"), kept.get("rehearsal")
     rehearsal = max((r for r in (in_hand, recorded) if r is not None), key=lambda r: r.rounds, default=None)
-    if retained is None and learned is not None:
+    if retained is None and learned is not None and _kept_as_how_it_begins(seat.start, learned):
         learned.start = dict(seat.start)
     playing = retained or checkpoints.WindowGame(owner, seat, BoardSession())
 

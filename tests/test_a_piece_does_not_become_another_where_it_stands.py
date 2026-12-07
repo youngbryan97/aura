@@ -13,7 +13,12 @@ import pytest
 from core.agency.how_the_pieces_move import HowThePiecesMove
 from core.agency.pieces_by_their_kind import FIRST, SECOND
 from core.agency.playing_pieces_by_kind import _held_by_each, _read_against
-from core.skills.screen_pursuit_board_of_pieces import _fewer_than_it_begins_with
+from core.skills.screen_pursuit_board_of_pieces import (
+    _fewer_than_it_begins_with,
+    _kept_as_how_it_begins,
+    _more_than_it_begins_with,
+    _two_sides_alike,
+)
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS
 
 pytestmark = pytest.mark.unit
@@ -55,6 +60,42 @@ def test_a_board_of_two_sides_with_fewer_pieces_than_its_game_begins_with_is_not
     assert _fewer_than_it_begins_with(finished, learned)
     assert not _fewer_than_it_begins_with(dict(CHESS.start), learned)
     assert not _fewer_than_it_begins_with(finished, None), "with no record, any start is taken as one"
+
+
+def _one_move_in_with_two_marks() -> dict:
+    """LIVE 7 December 2026 her record's start: one side a pawn move in, and the two squares the other side's
+    picked-up leaper could go to read as two more of its pieces."""
+    board = dict(CHESS.start)
+    board[(3, 3)] = board.pop((1, 3))
+    board[(5, 5)] = board[(5, 7)] = (SECOND, "8")
+    return board
+
+
+def test_a_record_whose_start_is_no_beginning_refuses_no_board_that_is_one() -> None:
+    learned = _learned()
+    learned.start = _one_move_in_with_two_marks()
+    assert not _two_sides_alike(learned.start, learned.rows, learned.columns)
+    assert not _fewer_than_it_begins_with(dict(CHESS.start), learned), "32 pieces are no fewer than a start of none"
+    assert not _more_than_it_begins_with(dict(CHESS.start), learned)
+    # The next true start she sits down to is kept in its place, and nothing one move in is kept over that.
+    assert _kept_as_how_it_begins(dict(CHESS.start), learned)
+    learned.start = dict(CHESS.start)
+    assert not _kept_as_how_it_begins(_one_move_in_with_two_marks(), learned)
+    one_move_in = dict(CHESS.start)
+    one_move_in[(4, 4)] = one_move_in.pop((6, 4))
+    assert not _kept_as_how_it_begins(one_move_in, learned), "played from as it stands, not kept as the start"
+
+
+def test_a_board_with_more_pieces_than_its_game_begins_with_is_not_at_its_start() -> None:
+    learned = _learned()
+    assert _two_sides_alike(learned.start, learned.rows, learned.columns)
+    marked = dict(CHESS.start)
+    marked[(5, 5)] = marked[(5, 7)] = (SECOND, "8")
+    assert _more_than_it_begins_with(marked, learned)
+    assert not _more_than_it_begins_with(dict(CHESS.start), learned)
+    # Turned half about, as a game of sides set out that way begins, is a beginning too.
+    turned = {(7 - row, 7 - column): held for (row, column), held in CHESS.start.items()}
+    assert _two_sides_alike(turned, 8, 8)
 
 
 def test_a_becoming_seen_once_does_not_make_a_mark_a_kind_its_side_holds() -> None:
