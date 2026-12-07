@@ -114,10 +114,21 @@ class _Sentence:
             # Who or where it is said to, named before it and set off by a comma ("Sam, close the door", "Tools >
             # Options, tick Show grid"), is no subject that does it.
             return self.imperative(verb)
-        # Put to "you": a modal of what may or must be done, not one of what will come of it.
-        return _feats(subject).get("Person") == "2" and any(
-            _relation(k) == "aux" and k.xpos == "MD" and str(k.lemma or "").lower() in _WHAT_MAY_BE_DONE
-            for k in self.of(verb))
+        # Put to "you": a modal of what may or must be done, not one of what will come of it. Asked what, where or how
+        # of them, the asking word set before them ("What would you do?"), it is a question, not an act; set after the
+        # act ("you can see where it is kept"), it is part of what is done.
+        if _feats(subject).get("Person") != "2" or any(
+                _feats(k).get("PronType") == "Int" and int(k.id) < int(subject.id) for k in self.of(verb)):
+            return False
+        modals = [k for k in self.of(verb) if _relation(k) == "aux" and k.xpos == "MD"]
+        if any(str(k.lemma or "").lower() in _WHAT_MAY_BE_DONE for k in modals):
+            return True
+        # Any modal set before "you" asks the act of them ("Would you close the door?"), where "you would" says what
+        # comes of something; but not where the act is another verb it takes ("Would you like to start it?"), which
+        # offers a choice. LIVE 7 December 2026 "Would you play a new game ...?" gave her no act, and she asked
+        # "How do I would you play ...?".
+        return (any(int(k.id) < int(subject.id) for k in modals)
+                and not any(_relation(k) == "xcomp" for k in self.of(verb)))
 
     def steps(self) -> list[Any]:
         steps = {int(w.id) for w in self.words if self.put_to_the_reader(w)}

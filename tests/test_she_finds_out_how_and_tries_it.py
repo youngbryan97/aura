@@ -101,6 +101,20 @@ def test_what_a_text_says_happens_or_is_tells_her_to_do_nothing(the_parse):
     assert steps_in("You can click the board to move a piece.") == ["click the board"]
 
 
+def test_an_act_asked_of_you_is_a_step_and_a_question_put_to_you_is_not(the_parse):
+    """LIVE 7 December 2026 "Would you play a new game ...?" gave no act, and she asked "How do I would you play ...?".
+    A modal set before "you" asks the act of them, whatever the modal; set after, "would" and "will" say what comes."""
+    assert steps_in("Would you sort the tide table by height?") == ["sort the tide table by height"]
+    assert steps_in("Will you open the settings and turn on dark mode?") == ["open the settings", "turn on dark mode"]
+    assert steps_in("You would see the table change.") == []
+    # Another verb that is the act offers a choice ("like to"), and asked what or why of them, it is a question.
+    assert steps_in("Would you like to start this meeting?") == []
+    assert steps_in("What can you share?") == []
+    assert steps_in("Why should you check for apps that drain the battery?") == []
+    # An asking word after the act is part of what is done.
+    assert steps_in("You can also edit how changes are grouped.") == ["edit how changes are grouped"]
+
+
 def test_steps_a_person_runs_together_are_read_apart(the_parse):
     # A news-trained parse read the first as the notes doing the writing, and the second's first step as a name.
     assert steps_in("please open Notes, then write down three things I need from the shop") == [
