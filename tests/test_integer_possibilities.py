@@ -50,6 +50,22 @@ def test_an_unrepresentable_exclusion_leaves_the_remaining_space_unchanged():
     assert not worlds.refutations and len(worlds.deferred) == 1
 
 
+def test_a_metered_slice_distinguishes_unread_worlds_from_a_proved_empty_slice():
+    extent = 10**32
+    worlds = IntegerPossibilities({"max_work": range(3), "sample": range(extent)})
+    worlds.exclude_products((({"max_work": range(1, 2)}, "refuted interval"),))
+
+    assert worlds.count_within(1, max_work=1) == (None, 0)
+    assert worlds.count_within(6, max_work=1) == (0, 6)
+    assert worlds.count_within(6, max_work=2) == (extent, 6)
+    assert worlds.conditioned_within({"max_work": 2}, max_work=1) == (None, 0)
+    observed, work = worlds.conditioned_within({"max_work": 2}, max_work=10)
+    assert observed is not None and work == 10 and observed.count() == extent
+    assert observed.unknowns["sample"] is worlds.unknowns["sample"]
+    observed.exclude_products((({}, "new observation in the snapshot"),))
+    assert worlds.count() == 2 * extent
+
+
 @pytest.mark.parametrize("axis, exclude", [(range(2), {0, 1}), (range(2, 3), range(2, 5))])
 def test_equal_integer_sets_cancel_the_same_product_at_the_term_limit(axis, exclude):
     worlds = IntegerPossibilities({"position": axis, "other": range(10**30)}, max_terms=1)

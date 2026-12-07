@@ -712,6 +712,41 @@ def test_an_input_outside_a_product_domain_does_not_refute_the_option():
     assert evidence({"setting": 1, "enabled": False}).unique_option(options) == "expected"
 
 
+def test_an_unaffordable_correlated_precondition_remains_open_for_every_operation(monkeypatch):
+    import core.cognition.semantic_argument_options as options
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    worlds = IntegerPossibilities({"setting": range(2), "context": range(10**30)})
+    worlds.exclude_products((({"setting": {1}}, "the only observed setting"),))
+    forecast = EffectForecast(
+        Signature(preconditions=(Precondition("setting", "integer", 0),),
+                  effects=(Effect("out", "integer", 7),)),
+        input_possibilities=worlds,
+    )
+    requested = RequestedEffects(required=(Precondition("out", "integer", 7),))
+    original = IntegerPossibilities.count
+    visited = []
+
+    def count(self, /, **bindings):
+        visited.append(bindings)
+        return original(self, **bindings)
+
+    monkeypatch.setattr(IntegerPossibilities, "count", count)
+    monkeypatch.setattr(options, "ENOUGH_STEPS", 6)
+    assessment = forecast.assess(requested, {})
+    assert assessment.unobserved == {"setting"}
+    assert assessment.input_consistent and not (assessment.refuted or assessment.satisfied)
+    assert visited == [{}]
+
+    assessment = forecast.assess(requested, {"setting": 0})
+    assert assessment.unobserved == {"out"} and not assessment.refuted
+    assert visited == [{}]
+
+    monkeypatch.setattr(options, "ENOUGH_STEPS", 12)
+    assert forecast.assess(requested, {}).satisfied
+    assert visited == [{}, {}, {"setting": 0}]
+
+
 def test_a_correlated_proof_specializes_only_to_the_retained_subset(monkeypatch):
     from core.cognition import semantic_argument_options as options
     from core.cognition.floor_classes import OpenFloorProgram

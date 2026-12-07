@@ -402,9 +402,13 @@ class EffectForecast:
         retained_worlds: int | None = None
         if possibilities is not None:
             if fixed:
-                possibilities = possibilities.conditioned(fixed)
-            retained_worlds = possibilities.count()
-            if not retained_worlds:
+                possibilities = evaluation.condition(possibilities, fixed)
+                if possibilities is None:
+                    return EffectAssessment(request.keys, frozenset())
+            retained_worlds = evaluation.count(possibilities)
+            if retained_worlds is None:
+                return EffectAssessment(request.keys, frozenset())
+            if retained_worlds == 0:
                 return EffectAssessment(request.keys | frozenset(fixed), frozenset(), False,
                                         inconsistent_inputs=frozenset(fixed))
         for requirement in self.signature.preconditions:
@@ -415,7 +419,7 @@ class EffectForecast:
                 holds = requirement.over_integers(values)
                 if (holds is None and possibilities is not None
                         and type(requirement.equals) is int and _kind_accepts_value(requirement.kind, 0)):
-                    support = possibilities.count(**{requirement.key: requirement.equals})
+                    support = evaluation.count(possibilities, **{requirement.key: requirement.equals})
                     holds = True if support == retained_worlds else False if support == 0 else None
                 record(requirement.key, holds)
         if unobserved or contradicted:
@@ -491,8 +495,14 @@ class EffectForecast:
             ))
         joint = frozenset()
         if not contradicted and len(comparisons_with_refutations) > 1:
-            retained = possibilities.conditioned({}) if possibilities is not None else IntegerPossibilities(analyzed_axes)
-            possible_count = retained.count()
+            if possibilities is None:
+                retained = IntegerPossibilities(analyzed_axes)
+                possible_count = evaluation.count(retained)
+            else:
+                retained = evaluation.condition(possibilities, {})
+                possible_count = retained_worlds
+            if retained is None or possible_count is None:
+                return EffectAssessment(frozenset(unobserved), frozenset())
             excluded_by: set[str] = set()
             for key, expected, partition in comparisons_with_refutations:
                 without_effect = (
@@ -575,6 +585,18 @@ class _EffectEvaluation:
         self.constants: dict[OpenFloorProgram, list[tuple[tuple[IntegerChoices, ...], int]]] = {}
         self.correlated_constants: dict[OpenFloorProgram, list[tuple[IntegerPossibilities, int]]] = {}
 
+    def count(self, worlds: IntegerPossibilities, /, **bindings: int) -> int | None:
+        count, work = worlds.count_within(self.remaining, **bindings)
+        self.remaining -= work
+        return count
+
+    def condition(
+        self, worlds: IntegerPossibilities, bindings: Mapping[str, int],
+    ) -> IntegerPossibilities | None:
+        conditioned, work = worlds.conditioned_within(bindings, max_work=self.remaining)
+        self.remaining -= work
+        return conditioned
+
     def _specialize(self, program: OpenFloorProgram, current: tuple[IntegerChoices, ...]) -> FloorPartition | None:
         """Reuse a constant proof only by exact inclusion on every axis."""
         started = self.remaining
@@ -595,11 +617,10 @@ class _EffectEvaluation:
 
     def _specialize_retained(self, program: OpenFloorProgram, current: IntegerPossibilities) -> FloorPartition | None:
         priors = self.correlated_constants.get(program, ())
-        if not priors or self.remaining <= current.term_count:
+        if not priors:
             return None
         started = self.remaining
-        self.remaining -= current.term_count
-        worlds = current.count()
+        worlds = self.count(current)
         if not worlds:
             return None
         projection = None
@@ -620,10 +641,9 @@ class _EffectEvaluation:
                 if old.worlds is None:
                     continue
                 target, source = projection.worlds, old.worlds
-                if self.remaining < target.term_count:
+                population = self.count(target)
+                if population is None:
                     continue
-                self.remaining -= target.term_count
-                population = target.count()
             included, work = target.intersection_count(source, max_work=self.remaining)
             self.remaining -= work
             if population and included == population:
@@ -636,7 +656,7 @@ class _EffectEvaluation:
     ) -> FloorPartition | None:
         key_domain: tuple[IntegerChoices, ...] | RetainedWorldsKey
         if isinstance(inputs, IntegerPossibilities):
-            work = inputs.term_count
+            work = inputs.term_count * (1 + len(inputs.unknowns))
             if self.remaining < work:
                 return None
             self.remaining -= work
@@ -674,7 +694,9 @@ class _EffectEvaluation:
             counts = prediction.counts
             if len(counts) == 1:
                 if isinstance(inputs, IntegerPossibilities):
-                    self.correlated_constants.setdefault(program, []).append((inputs.conditioned({}), counts[0][0]))
+                    snapshot = self.condition(inputs, {})
+                    if snapshot is not None:
+                        self.correlated_constants.setdefault(program, []).append((snapshot, counts[0][0]))
                 else:
                     self.constants.setdefault(program, []).append((choices, counts[0][0]))
         return prediction

@@ -178,7 +178,11 @@ class IntegerPossibilities:
     def __init__(self, unknowns: Mapping[str, Iterable[int]], *, max_terms: int = 1024) -> None:
         if type(max_terms) is not int or max_terms < 1 or any(type(name) is not str or not name for name in unknowns):
             raise ValueError("integer possibilities require named axes and a positive term budget")
-        self._domain = tuple((name, integer_choices(values)) for name, values in unknowns.items())
+        domain = tuple((name, integer_choices(values)) for name, values in unknowns.items())
+        self._initialize(domain, max_terms)
+
+    def _initialize(self, domain: Domain, max_terms: int) -> None:
+        self._domain = domain
         self.unknowns: Mapping[str, IntegerChoices] = MappingProxyType(dict(self._domain))
         self._terms: dict[Domain, int] = {self._domain: 1}
         self._max_terms = max_terms
@@ -219,6 +223,16 @@ class IntegerPossibilities:
             if all(name not in bindings or bindings[name] in values for name, values in domain)
         )
 
+    def count_within(self, max_work: int, /, **bindings: int) -> tuple[int | None, int]:
+        """Count under a work limit, keeping an unaffordable count distinct from zero."""
+        # Every signed term retains the same axes. Cardinalities are already
+        # available on each axis, and progression membership uses binary search.
+        axes = len(self._domain)
+        work = self.term_count * (1 + axes)
+        if work > max_work:
+            return None, 0
+        return self.count(**bindings), work
+
     def count_product(self, domain: Domain) -> int:
         """Count retained worlds inside a normalized integer product."""
         axes = dict(domain)
@@ -256,16 +270,37 @@ class IntegerPossibilities:
         if any(type(value) is not int or value not in self.unknowns[name] for name, value in bindings.items()):
             raise ValueError("conditioning requires observed values within the initial integer domains")
         fixed = {name: frozenset((value,)) for name, value in bindings.items()}
-        conditioned = IntegerPossibilities(self.unknowns | fixed, max_terms=self._max_terms)
-        terms: dict[Domain, int] = {}
-        for product, coefficient in self._terms.items():
-            intersection = _intersect(product, fixed)
-            if intersection is not None:
+        domain = tuple((name, fixed.get(name, values)) for name, values in self._domain)
+        conditioned = IntegerPossibilities.__new__(IntegerPossibilities)
+        conditioned._initialize(domain, self._max_terms)
+        if not fixed:
+            conditioned._terms = self._terms.copy()
+        else:
+            terms: dict[Domain, int] = {}
+            for product, coefficient in self._terms.items():
+                if any(name in bindings and bindings[name] not in values for name, values in product):
+                    continue
+                # A fixed coordinate is a membership test. Only replace it
+                # if it narrows the term, retaining the identity of singletons.
+                intersection = tuple(
+                    (name, fixed[name] if name in fixed and choices_size(values) > 1 else values)
+                    for name, values in product
+                )
                 terms[intersection] = terms.get(intersection, 0) + coefficient
-        conditioned._terms = {term: coefficient for term, coefficient in terms.items() if coefficient}
+            conditioned._terms = {term: coefficient for term, coefficient in terms.items() if coefficient}
         conditioned._applied = self._applied.copy()
         conditioned._deferred = self._deferred
         return conditioned
+
+    def conditioned_within(
+        self, bindings: Mapping[str, int], *, max_work: int,
+    ) -> tuple[IntegerPossibilities | None, int]:
+        """Keep a snapshot only when the caller can pay for its representation."""
+        axes = len(self._domain)
+        work = 1 + axes + len(self._applied) + self.term_count * (1 + (axes if bindings else 0))
+        if work > max_work:
+            return None, 0
+        return self.conditioned(bindings), work
 
     def _retain_disjoint_products(self, cells: Iterable[Domain], *, max_work: int) -> IntegerProjection:
         """Intersect with disjoint cells from a verified partition of this state."""
