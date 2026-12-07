@@ -10,10 +10,10 @@ from core.cognition.floor_classes import (
     IntegerChoices,
     OpenFloorProgram,
     bound_affine_floor_program,
+    bound_multiaffine_floor_program,
     classify_floor_program,
     unbounded_affine_form,
 )
-from core.cognition.floor_polynomial import multiaffine_box_bounds, polynomial_floor_form
 from core.cognition.integer_possibilities import IntegerProgressions, _intersect_axis, choices_size
 from core.cognition.floor_regime import FloorTransitionModel
 from core.cognition.the_floor_she_stands_on import Code, FloorResourceLimit, OutOfFuel, V, _Meter, build
@@ -164,15 +164,11 @@ def _bound_successor(
     if program.code.head != "if":
         probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
         try:
-            box = tuple(_choice_bounds(domains[name], probe) for name in reversed(program.scope))
-            form = polynomial_floor_form(program.code, tuple(lo if lo == hi else None for lo, hi in box), meter=probe)
-            if form is not None:
-                return multiaffine_box_bounds(form, tuple(span for span in box if span[0] != span[1]), meter=probe)
+            return bound_multiaffine_floor_program(program, domains, meter=probe)
         except (OutOfFuel, FloorResourceLimit):
-            pass
+            return None
         finally:
             meter.step(probe.used)
-        return None
     condition, yes, no = program.code.parts
     guards = _guard_products(OpenFloorProgram(condition, program.scope), meter)
     reachable = []

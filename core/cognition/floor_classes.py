@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from functools import reduce
 from typing import Literal
 
-from core.cognition.floor_polynomial import polynomial_floor_form
+from core.cognition.floor_polynomial import multiaffine_box_bounds, polynomial_floor_form
 from core.cognition.the_floor_she_stands_on import (
     ARITHMETIC,
     ENOUGH_STEPS,
@@ -398,6 +398,47 @@ def bound_affine_floor_program(
         meter.algebra = None
 
 
+def bound_multiaffine_floor_program(
+    program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], *, meter: _Meter,
+) -> tuple[int, int] | None:
+    """Bound a polynomial linear in each variable separately over its finite product."""
+    cell = tuple((name, domains[name]) for name in program.scope)
+    algebra, values = _affine_inputs(cell, meter)
+    bounds = algebra.bounds or {}
+    order = range(len(cell))
+    form = polynomial_floor_form(program.code, tuple(None if index in bounds else values[index] for index in order),
+                                 meter=meter)
+    if form is None:
+        return None
+    return multiaffine_box_bounds(form, tuple((bounds[index].low, bounds[index].high) for index in order if index in bounds),
+                                meter=meter)
+
+
+def _prove_box_comparison(program: OpenFloorProgram, cell: Domain, meter: _Meter) -> int | None:
+    """Prove a comparison on a whole class without splitting its finite axes."""
+    operator = program.code.head
+    if operator not in ("same as", "below") or len(program.code.parts) != 2 or len(program.scope) != len(cell):
+        return None
+    difference = OpenFloorProgram(Code("minus", program.code.parts), program.scope)
+    probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
+    try:
+        limits = bound_multiaffine_floor_program(difference, dict(cell), meter=probe)
+    except (OutOfFuel, FloorResourceLimit):
+        return None
+    finally:
+        meter.step(probe.used)
+    if limits is None:
+        return None
+    lower, upper = limits
+    if operator == "below":
+        if upper < 0:
+            return 1
+        return 0 if lower >= 0 else None
+    if lower == upper == 0:
+        return 1
+    return 0 if upper < 0 or lower > 0 else None
+
+
 def _cut_choices(choices: range, cuts: tuple[int, ...]) -> tuple[range, ...]:
     size = _choices_size(choices)
     indices = [0]
@@ -552,6 +593,8 @@ def classify_floor_program(
                 except OutOfFuel:
                     mark_unresolved(cell, population)
                     break
+                if outcome is None and needs_abstraction:
+                    outcome = _prove_box_comparison(program, cell, meter)
                 if outcome is not None or needs_abstraction:
                     status = "unobserved_input" if values is None else "cells"
                     classes.append(FloorClass(cell, outcome, status if outcome is None else "computed", population))

@@ -868,3 +868,27 @@ def test_polynomial_effect_refutation_preserves_distinct_quantities_and_equal_ta
     assert not assess(equivalent, 9).refuted
     assert not assess(different, 10).refuted
     assert assess(equivalent, 11).jointly_incompatible == {"first", "second"}
+
+
+def test_operation_proof_refutes_coupled_effect_outside_its_certified_envelope():
+    from core.cognition.semantic_argument_options import OperationEffectEvidence
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    extent = 10**20
+    output = compile_open_integer_expression(f"12+{extent**2}-{extent}*x-{extent}*y+2*x*y", scope=("x", "y"))
+    assert output is not None
+    required = RequestedEffects(required=(Precondition("count", "integer", 7),))
+    rival = EffectForecast(
+        Signature(effects=(Effect("count", "integer"),)),
+        integer_outputs=(("count", output),),
+        input_domains={name: range(extent + 1) for name in output.scope},
+    )
+    confirmed = EffectForecast(Signature(effects=(Effect("count", "integer", 7),)))
+    evidence = OperationEffectEvidence(
+        hashlib.sha256(b"Find a result containing seven entries").hexdigest(),
+        "observed effect contracts", "operation", required, {}, {"confirmed": confirmed, "rival": rival},
+    )
+    assert rival.assess(required, {}).contradicted == {"count"}
+    assert evidence.unique_option(("confirmed", "rival")) == "confirmed"
+    possible = RequestedEffects(required=(Precondition("count", "integer", 12),))
+    assert not rival.assess(possible, {}).refuted

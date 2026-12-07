@@ -85,6 +85,9 @@ establish the sign of a discrete difference. On a coupled problem with more than
 sequences, the earlier solver exhausted the table representation. The new proof used one payoff
 evaluation and 1,273 metered steps. The same computation bounded a coupled successor during regime
 discovery. The independent verifier proved preservation across \(10^{20}+1\) integer states.
+The argument binder uses the same bound when a whole class of possible inputs rules out an operation's
+claimed result. A test excluded a rival over \((10^{20}+1)^2\) assignments when it could never return
+the requested count. A count inside the proved envelope remained possible.
 
 ## Discover and certify invariants
 
