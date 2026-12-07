@@ -17,6 +17,7 @@ def ledger(tmp_path, monkeypatch):
     root = tmp_path / "experiments"
     held = RequestsOfHer(tmp_path / "requests.json")
     monkeypatch.setattr(projects, "experiment_root", lambda: root)
+    monkeypatch.setattr(projects, "_lock", projects.checked_async_lock("test.project_lifecycle"))
     monkeypatch.setattr(work, "get_requests_of_her", lambda: held)
     return held
 
@@ -322,3 +323,43 @@ def test_interrupted_storage_scan_never_admits_new_work_from_a_partial_count(led
     assert projects.project_bytes(project) is None
     with pytest.raises(projects.ProjectConflictError, match="could not measure"):
         projects.require_experiment_room(ledger, new=True)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_delete_keeps_file_effect_owned_through_a_retry(ledger, monkeypatch):
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    project = _project(ledger)
+    root = projects.project_root(project)
+    _write(root)
+    gateway = get_file_write_gateway()
+    delete = gateway.delete_path_async
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+    calls = []
+
+    async def delete_when_released(path, **kwargs):
+        calls.append(path)
+        entered.set()
+        await finish.wait()
+        return await delete(path, **kwargs)
+
+    monkeypatch.setattr(gateway, "delete_path_async", delete_when_released)
+    first = asyncio.create_task(projects.remove(project, ledger))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    retry = asyncio.create_task(projects.remove(project, ledger))
+    try:
+        first.cancel()
+        await asyncio.sleep(0)
+        first.cancel()
+        await asyncio.sleep(0)
+        assert not first.done() and not retry.done()
+        assert calls == [root]
+        assert project.removed_at and project.removal_paths
+    finally:
+        finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await retry
+    assert calls == [root]
+    assert not root.exists() and not project.removal_paths

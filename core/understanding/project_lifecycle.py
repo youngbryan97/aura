@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 from core.runtime.file_read_gateway import StableFileIdentity, open_stable_readonly_binary
 from core.runtime.lockdep import checked_async_lock
+from core.runtime.task_ownership import drain_owned_awaitable
 from core.understanding.workbench import SavedProgramChecks
 
 if TYPE_CHECKING:
@@ -301,21 +302,15 @@ def _assert_idle(request: Request) -> None:
         raise ProjectConflictError("Stop the work and wait for it to finish before changing its retention.")
 
 
-async def _persist_binding[T](write: Coroutine[Any, Any, T]) -> T:
-    # Keep the lifecycle lock across the durable write even if a client
-    # disconnects while the file gateway is completing it.
-    task = asyncio.create_task(write)
-    cancelled = False
-    while True:
-        try:
-            result = await asyncio.shield(task)
-            break
-        except asyncio.CancelledError:
-            if task.cancelled():
-                raise
-            cancelled = True
-    if cancelled:
-        raise asyncio.CancelledError
+async def _complete_project_io[T](operation: Coroutine[Any, Any, T]) -> T:
+    """Keep lifecycle ownership until an admitted mutation settles."""
+    completion = await drain_owned_awaitable(
+        operation, name="WorkProjectLifecycleIO", owner="understanding.project_lifecycle",
+        allow_during_shutdown=True,
+    )
+    result = completion.task.result()
+    if completion.cancellation is not None:
+        raise completion.cancellation
     return result
 
 
@@ -328,7 +323,7 @@ async def start_experiment(
         await asyncio.to_thread(require_experiment_room, ledger, new=True)
         if basis and any(request.experiment_basis == basis for request in ledger.all()):
             raise ProjectConflictError("This interest already has an experiment record.")
-        return await _persist_binding(
+        return await _complete_project_io(
             ledger.keep_experiment(what, effect=effect, basis=basis, purpose=purpose, made=made, added=added)
         )
 
@@ -339,7 +334,7 @@ async def retain(request: Request, ledger: RequestsOfHer) -> None:
         if not request.experiment or request.removed_at:
             raise ProjectConflictError("This work is no longer a temporary experiment.")
         if not request.retained_at:
-            await _persist_binding(ledger.keep_project_retention(request, retained_at=time.time()))
+            await _complete_project_io(ledger.keep_project_retention(request, retained_at=time.time()))
 
 
 async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = False) -> bool:
@@ -372,7 +367,7 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
             request.removed_at = time.time()
             for item in aliases:
                 item.removed_at, item.removed_with = request.removed_at, request.id
-        await _persist_binding(ledger.keep())
+        await _complete_project_io(ledger.keep())
         # Revalidate custody before a retry. Never delete a path acquired by a
         # different work while a prior attempt was incomplete.
         for raw, identity in request.removal_paths.items():
@@ -380,10 +375,12 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
             if not await asyncio.to_thread(_can_remove, path, identity, request, ledger):
                 continue
             with local_internal_governed_scope("work.delete", domain="file_write"):
-                await get_file_write_gateway().delete_path_async(path, recursive=True, source="work.delete")
+                await _complete_project_io(
+                    get_file_write_gateway().delete_path_async(path, recursive=True, source="work.delete")
+                )
             if await asyncio.to_thread(_can_remove, path, identity, request, ledger):
                 raise OSError("The project directory is still present after deletion.")
-        await _persist_binding(ledger.keep_project_retention(request, removal_completed=True))
+        await _complete_project_io(ledger.keep_project_retention(request, removal_completed=True))
         return request.installed_copy_left
 
 
