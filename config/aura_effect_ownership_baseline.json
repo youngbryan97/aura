@@ -1870,7 +1870,7 @@
       "category": "direct_atomic_file_write",
       "count": 2,
       "path": "core/memory/memory_write_gateway.py",
-      "scope": "<module>.ConcreteMemoryWriteGateway.quarantine"
+      "scope": "<module>.ConcreteMemoryWriteGateway.quarantine.persist"
     },
     {
       "callee": "core.runtime.atomic_writer.async_atomic_write_json",
@@ -1878,7 +1878,7 @@
       "category": "direct_atomic_file_write",
       "count": 1,
       "path": "core/memory/memory_write_gateway.py",
-      "scope": "<module>.ConcreteMemoryWriteGateway.write"
+      "scope": "<module>.ConcreteMemoryWriteGateway.write.persist"
     },
     {
       "callee": "core.runtime.atomic_writer.async_atomic_write_json",
@@ -17706,6 +17706,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "bcd909e8dbe3822010813b9bc05a2f7e5c7ba6382759f87fe285656759967f8c",
+  "inventory_sha256": "703bc6494650ea430dcde396312b0648bdffbb0e45220d42ed66b90b5856836b",
   "schema_version": 1
 }
