@@ -1,0 +1,268 @@
+"""Measure typed handoffs through the owner /api/chat route, with effects intercepted.
+
+The default suite is the inspected regression set. Use --suite for a separately
+authored JSON case file matching tests/fixtures/binder_ingress_challenge.json.
+The same registry and router handle every case. Only grading reads the gold.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import importlib
+import json
+import os
+import sys
+from collections import Counter
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+from unittest.mock import patch
+from uuid import uuid4
+
+
+@dataclass(frozen=True)
+class Invocation:
+    skill: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Turn:
+    http_status: int
+    status: str
+    notice: str
+    choices: list[dict[str, str]]
+    invocations: list[Invocation]
+
+
+@dataclass(frozen=True)
+class ReplayCase:
+    expectation: Any
+    follow_up: str = ""
+
+
+def _sandbox_network_and_processes(event: str, _arguments: tuple[Any, ...]) -> None:
+    if event in {
+        "socket.connect", "socket.getaddrinfo", "socket.sendto", "subprocess.Popen",
+        "os.exec", "os.fork", "os.posix_spawn", "os.spawn", "os.system",
+    }:
+        raise PermissionError(f"isolated binding replay blocked {event}")
+
+
+def _suite(path: Path | None) -> tuple[list[ReplayCase], list[tuple[str, str, str]], str]:
+    from tests.fixtures.inputs_to_work_out import BLIND, FORMS, Case
+
+    if path is None:
+        from tools.replay_binder_runtime import _COLLECTIONS, _DESTINATION_MODES
+
+        # The regression environment contains the resources the requests name.
+        # Runtime observes this catalog through its regular SQLite reader.
+        documents = [
+            ("Thermometry handbook", "The melting point of gold is a calibration point.", "Reference Books"),
+            ("Ada Lovelace", "Ada Lovelace wrote about the Analytical Engine.", "Local Encyclopaedia"),
+            ("Glaciers", "Glaciers are masses of ice formed by accumulated snow.", "Field Notes"),
+            ("Mountain glaciers", "Glaciers can move across a valley.", "Field Notes"),
+            ("Tidewater glaciers", "Glaciers that reach the sea can calve icebergs.", "Field Notes"),
+        ]
+        # Use the established effect expectations only in the grader.
+        expectations = [
+            replace(case, given=case.given
+                    | ({"collection": _COLLECTIONS[index]} if index in _COLLECTIONS else {})
+                    | ({"destination_mode": _DESTINATION_MODES[index]} if index in _DESTINATION_MODES else {}))
+            for index, case in enumerate(BLIND)
+        ]
+        replies = {
+            "Print lines 5 through 12 of /tmp/cases/poem.txt": "Read lines 5 through 12 of /tmp/cases/poem.txt",
+            "Find information about the history of the bicycle on the internet":
+                "On the internet, search `the history of the bicycle`",
+        }
+        cases = [ReplayCase(case, replies.get(case.said, "")) for case in expectations]
+        digest = hashlib.sha256(json.dumps(
+            [asdict(case.expectation) | {"open": sorted(case.expectation.open), "follow_up": case.follow_up}
+             for case in cases], sort_keys=True,
+        ).encode()).hexdigest()
+        return cases, documents, digest
+    source = path.read_bytes()
+    payload = json.loads(source)
+    cases = []
+    for row in payload["cases"]:
+        case = Case(row["ability"], row["said"], dict(row.get("given", {})), frozenset(row.get("open", ())))
+        if case.ability not in FORMS or not case.said.strip() or case.open & case.given.keys():
+            raise ValueError(f"Invalid case {len(cases) + 1}")
+        cases.append(ReplayCase(case, str(row.get("follow_up") or "")))
+    if not cases:
+        raise ValueError("The replay needs at least one case")
+    documents = [(row["title"], row["text"], row["source"]) for row in payload.get("collections", [])]
+    return cases, documents, hashlib.sha256(source).hexdigest()
+
+
+def _grade(case: Any, turn: Turn) -> tuple[str, list[str]]:
+    from tools.measure_what_each_input_is import ITS_SKILL, SHORT, WRONG, judged
+
+    if len(turn.invocations) > 1:
+        return WRONG, ["multiple dispatch attempts"]
+    if turn.invocations:
+        call, = turn.invocations
+        if call.skill != ITS_SKILL[case.ability]:
+            return WRONG, [f"unexpected capability {call.skill}"]
+        return judged(case, call.arguments)
+    if turn.http_status == 0:
+        return "timed_out", [turn.notice]
+    if turn.http_status != 200:
+        return "ingress_error", [turn.status, turn.notice]
+    if turn.choices:
+        return "clarification_offered", []
+    if case.open and turn.status in {"file_arguments_open", "inquiry_arguments_open"}:
+        return "open", sorted(case.open)
+    return SHORT, [turn.notice or turn.status]
+
+
+def _registrations() -> dict[str, Any]:
+    from core.capability_engine import SkillMetadata
+    from core.skills.base_skill import BaseSkill
+    from core.skills.catalog_policy import effect_scope_of
+    from core.skills.web_search_skill import WebSearchSkill
+    from tools.measure_what_each_input_is import FORMS, ITS_SKILL
+
+    skills = [WebSearchSkill]
+    for ability, (module_name, _, _) in FORMS.items():
+        module = importlib.import_module(module_name)
+        matches = {value for value in vars(module).values()
+                   if isinstance(value, type) and issubclass(value, BaseSkill)
+                   and getattr(value, "name", None) == ITS_SKILL[ability]}
+        if len(matches) != 1:
+            raise ValueError(f"Expected exactly one registration for {ITS_SKILL[ability]}")
+        skill, = matches
+        skills.append(skill)
+    return {
+        skill.name: SkillMetadata(
+            name=skill.name, description=skill.description, skill_class=skill,
+            input_model=skill.input_model, effect_scope=effect_scope_of(skill.name) or "unknown",
+        )
+        for skill in skills
+    }
+
+
+async def replay(
+    root: Path, cases: list[ReplayCase], documents: list[tuple[str, str, str]], token: str,
+) -> list[dict[str, Any]]:
+    import httpx
+    from fastapi import FastAPI
+
+    from core.container import ServiceContainer
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.language.english_grammar import prewarm_english_grammar
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes import chat
+
+    store = LocalCorpusStore(root / "corpus.sqlite3")
+    store.add_documents(documents)
+    calls: list[Invocation] = []
+
+    class ObservedEngine:
+        skills = _registrations()
+
+        def get_tool_definitions(self) -> list[dict[str, Any]]:
+            return [
+                {"type": "function", "function": {
+                    "name": name, "description": meta.description, "parameters": meta.schema_def,
+                }}
+                for name, meta in self.skills.items()
+            ]
+
+        async def execute(self, name: str, params: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any]:
+            calls.append(Invocation(name, dict(params)))
+            if name == LocalReferenceSearchSkill.name:
+                return await LocalReferenceSearchSkill().execute(params, {})
+            return {"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"}
+
+    engine = ObservedEngine()
+    get_service = ServiceContainer.get
+
+    def service(name: str, *args: Any, **kwargs: Any) -> Any:
+        return engine if name == "capability_engine" else get_service(name, *args, **kwargs)
+
+    async def at_governed_dispatch(name: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        return await engine.execute(name, params)
+
+    app = FastAPI()
+    app.add_api_route("/api/chat", chat.api_chat, methods=["POST"])
+    if not await asyncio.to_thread(prewarm_english_grammar):
+        raise RuntimeError("The installed English parser could not be loaded")
+    sys.addaudithook(_sandbox_network_and_processes)
+    with ExitStack() as patches:
+        patches.enter_context(patch.object(ServiceContainer, "get", side_effect=service))
+        patches.enter_context(patch("core.knowledge.local_corpus.get_local_corpus_store", return_value=store))
+        patches.enter_context(patch("core.brain.llm.mlx_client.get_mlx_client", return_value=None))
+        patches.enter_context(patch(
+            "interface.routes.chat_capability_inventory._execute_governed_live_skill",
+            side_effect=at_governed_dispatch,
+        ))
+        patches.enter_context(patch(
+            "core.runtime.action_executor.ActionExecutor.execute",
+            return_value={"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"},
+        ))
+        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234), raise_app_exceptions=False)
+        headers = {"X-Api-Token": token, "X-Aura-Surface": "desktop"}
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost", headers=headers) as client:
+            async def submit(message: str, session: str) -> Turn:
+                calls.clear()
+                try:
+                    async with asyncio.timeout(12):
+                        response = await client.post("/api/chat", json={"message": message, "session_id": session},
+                                                     headers={"X-Idempotency-Key": uuid4().hex})
+                    payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
+                    return Turn(response.status_code, payload.get("status") or f"http_{response.status_code}",
+                                str(payload.get("notice") or ""), payload.get("binding_choices") or [], list(calls))
+                except TimeoutError:
+                    return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], list(calls))
+
+            rows = []
+            for item in cases:
+                case = item.expectation
+                session = uuid4().hex
+                turn = await submit(case.said, session)
+                status, details = _grade(case, turn)
+                row = {"request": case.said, "verdict": status, "details": details, **asdict(turn)}
+                if (status == "clarification_offered" and item.follow_up
+                        and any(choice.get("message") == item.follow_up for choice in turn.choices)):
+                    confirmed = await submit(item.follow_up, session)
+                    follow_up_status, follow_up_details = _grade(case, confirmed)
+                    row["follow_up"] = {
+                        "request": item.follow_up, "verdict": follow_up_status, "details": follow_up_details,
+                        **asdict(confirmed),
+                    }
+                rows.append(row)
+    return rows
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", type=Path, help="Read a separately authored case file with optional catalog documents")
+    parser.add_argument("--output", required=True, type=Path, help="Write the case results and suite digest as JSON")
+    parser.add_argument("--require-complete", action="store_true", help="Fail for missing or incorrect final handoffs")
+    options = parser.parse_args()
+    token = uuid4().hex
+    with TemporaryDirectory(prefix="aura-binder-ingress-") as directory:
+        root = Path(directory)
+        with patch.dict(os.environ, {
+            "AURA_API_TOKEN": token, "AURA_TEST_MODE": "1", "AURA_STATE_ROOT": str(root / "state"),
+            "AURA_LOG_DIR": str(root / "logs"), "AURA_KNOWLEDGE_DB": str(root / "corpus.sqlite3"),
+            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+        }):
+            cases, documents, digest = _suite(options.suite)
+            rows = asyncio.run(replay(root, cases, documents, token))
+    resolved_totals = Counter(row.get("follow_up", row)["verdict"] for row in rows)
+    options.output.write_text(json.dumps({
+        "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+        "suite_sha256": digest, "totals": dict(Counter(row["verdict"] for row in rows)), "cases": rows,
+        "resolved_totals": dict(resolved_totals),
+    }, indent=2) + "\n", encoding="utf-8")
+    return int(options.require_complete and any(status not in {"exact", "open"} for status in resolved_totals))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

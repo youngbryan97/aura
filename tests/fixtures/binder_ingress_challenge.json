@@ -1,0 +1,28 @@
+{
+  "collections": [
+    {"title": "Aquifer recharge", "text": "Rainwater moves downward to recharge an aquifer.", "source": "Hydrology Archive"},
+    {"title": "Coral symbiosis", "text": "Reef corals commonly host photosynthetic algae.", "source": "Marine Atlas"},
+    {"title": "Tidal range", "text": "The tidal range is the difference between high and low water.", "source": "Marine Atlas"}
+  ],
+  "cases": [
+    {"ability": "file", "said": "Make a copy of `/tmp/cases/notes.md` called `/tmp/cases/notes-preserved.md`.", "given": {"action": "copy", "path": "/tmp/cases/notes.md", "destination": "/tmp/cases/notes-preserved.md"}},
+    {"ability": "file", "said": "Read just the first two lines of `/tmp/cases/meeting.txt`.", "given": {"action": "read", "path": "/tmp/cases/meeting.txt", "start_line": 1, "end_line": 2}},
+    {"ability": "file", "said": "Could you show me lines 2–5 of `/tmp/cases/todo.txt`?", "given": {"action": "read", "path": "/tmp/cases/todo.txt", "start_line": 2, "end_line": 5}},
+    {"ability": "file", "said": "Does `/tmp/cases/archive.json` exist?", "given": {"action": "exists", "path": "/tmp/cases/archive.json"}},
+    {"ability": "file", "said": "In `/tmp/cases/plan.txt`, replace lines 6 through 8 with 'Meet beside the library'.", "given": {"action": "patch", "path": "/tmp/cases/plan.txt", "start_line": 6, "end_line": 8, "content": "Meet beside the library"}},
+    {"ability": "file", "said": "Move it into `/tmp/cases/finished`.", "given": {"action": "move", "destination": "/tmp/cases/finished"}, "open": ["path"]},
+    {"ability": "library", "said": "In the Hydrology Archive, look up aquifer recharge.", "given": {"query": "aquifer recharge", "collection": "Hydrology Archive"}},
+    {"ability": "library", "said": "What does the Marine Atlas say about tidal range?", "given": {"query": "tidal range", "collection": "Marine Atlas"}},
+    {"ability": "library", "said": "Find 2 entries in the Marine Atlas on coral symbiosis.", "given": {"query": "coral symbiosis", "collection": "Marine Atlas", "limit": 2}},
+    {"ability": "search", "said": "On the web, search `seasonal changes in dragonfly migration`.", "given": {"query": "seasonal changes in dragonfly migration"}},
+    {"ability": "search", "said": "On the internet, find `tide-powered mills`.", "given": {"query": "tide-powered mills"}},
+    {"ability": "search", "said": "Could you look that up online?", "open": ["query"]},
+    {"ability": "http", "said": "Fetch https://example.org/observations with a timeout of 6 seconds.", "given": {"url": "https://example.org/observations", "timeout_seconds": 6.0}},
+    {"ability": "package", "said": "Set up the sympy package for Python.", "given": {"package_name": "sympy"}},
+    {"ability": "notify", "said": "Show a notification saying 'The oven is ready' with the title 'Baking'.", "given": {"title": "Baking", "message": "The oven is ready"}},
+    {"ability": "speak", "said": "With Alex’s voice, read out 'the tide is coming in'.", "given": {"voice": "Alex", "text": "the tide is coming in"}},
+    {"ability": "email", "said": "Email taylor@example.org and use the subject 'Field trip'.", "given": {"to": "taylor@example.org", "subject": "Field trip"}, "open": ["body"]},
+    {"ability": "image", "said": "Illustrate a bird above a salt marsh, with dimensions 640 by 480.", "given": {"prompt": ["a bird above a salt marsh", "bird above a salt marsh"], "width": 640, "height": 480}},
+    {"ability": "terminal", "said": "In `/tmp/cases/work`, run `git diff --stat`.", "given": {"cwd": "/tmp/cases/work", "command": "git diff --stat"}}
+  ]
+}
