@@ -321,6 +321,36 @@ async def test_memory_facade_search_reads_strict_gateway_records(monkeypatch, tm
 
 
 @pytest.mark.asyncio
+async def test_gateway_recall_ranks_only_records_admitted_to_the_conversation(monkeypatch, tmp_path):
+    from core.memory import gateway_record_index as index_module
+
+    scope = {"principal_id": "paired-device:a", "principal_surface": "paired_device"}
+    own = {**scope, "session_id": "current", "conversation_lane": True}
+    foreign = {**own, "principal_id": "paired-device:b"}
+    other_session = {**own, "session_id": "unrelated"}
+    probe = {**own, "ephemeral_probe_session": True}
+
+    def seed():
+        def record(name, content, metadata):
+            atomic_write_json(tmp_path / "episodic" / f"{name}.json", {
+                "content": content, "metadata": metadata,
+            }, schema_version=1, schema_name="memory.episodic")
+
+        record("own", "The bridge was narrow.", own)
+        for i, metadata in enumerate((foreign, other_session, probe) * 12):
+            record(f"rival-{i}", "The earlier bridge was on a different route.", metadata)
+
+    await asyncio.to_thread(seed)
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway", lambda: SimpleNamespace(root=tmp_path))
+    monkeypatch.setattr(index_module, "_INDEX", None)
+    index = index_module.get_gateway_record_index(tmp_path)
+    await asyncio.to_thread(index.resync)
+    assert index.search("earlier bridge", limit=1)[0][1].memory_id.startswith("rival-")
+    results = await MemoryFacade().search("earlier bridge", limit=1, conversation_session_id="current", **scope)
+    assert [item["id"] for item in results] == ["own"]
+
+
+@pytest.mark.asyncio
 async def test_memory_facade_compat_search_accepts_top_k_and_sync(monkeypatch, tmp_path):
     record_path = tmp_path / "episodic" / "compat-pin.json"
     atomic_write_json(

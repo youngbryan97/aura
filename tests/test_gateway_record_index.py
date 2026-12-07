@@ -151,3 +151,21 @@ def test_facade_search_sync_routes_through_index(tmp_path, monkeypatch):
     assert results
     assert "crsm delta" in results[0]["content"]
     assert results[0]["metadata"].get("source_lane") or results[0]["id"] == "fact"
+
+
+def test_recalled_metadata_cannot_rewrite_the_indexed_record(tmp_path):
+    path = _write_record(tmp_path, "one", "a current fact")
+    body = json.loads(path.read_text())
+    body["payload"]["metadata"] = {"principal_id": "original", "receipt": {"roots": ["observed"]}}
+    path.write_text(json.dumps(body))
+    index = GatewayRecordIndex(tmp_path)
+    index.resync()
+
+    outputs = [index.search("current fact")[0][1], index.recent(cause="")[0], index.stamped("receipt")[0]]
+    for entry in outputs:
+        entry.metadata["principal_id"] = "replacement"
+        entry.metadata["receipt"]["roots"].append("invented")
+
+    assert index.stamped("receipt")[0].metadata == {
+        "principal_id": "original", "receipt": {"roots": ["observed"]},
+    }

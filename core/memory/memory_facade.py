@@ -9,6 +9,7 @@ import inspect
 import logging
 import os
 import re
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
@@ -38,7 +39,7 @@ _PROBE_SESSION_ID_RE = re.compile(r"^(endurance|soak|probe|bench)[-_]", re.IGNOR
 
 def _probe_harness_reason(text: Any, metadata: Any) -> str:
     """Return why this content is probe-harness material, or '' if it is not."""
-    payload = metadata if isinstance(metadata, dict) else {}
+    payload = metadata if isinstance(metadata, Mapping) else {}
     if bool(payload.get("ephemeral_probe_session")):
         return "ephemeral_probe_session"
     session_id = str(
@@ -329,7 +330,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     @classmethod
     def _memory_visible_to_principal(
         cls,
-        metadata: dict[str, Any],
+        metadata: Mapping[str, Any],
         *,
         principal_id: str,
         principal_surface: str,
@@ -555,7 +556,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         """
         return min(100, max(limit, limit * 6, 32))
 
-    def _search_gateway_records_sync(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+    def _search_gateway_records_sync(
+        self, query: str, limit: int = 5, *,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
+    ) -> list[dict[str, Any]]:
         """Search gateway records via the shared in-memory index.
 
         The index keeps this path off the disk in steady state: Will's
@@ -579,7 +583,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         from core.memory.gateway_record_index import get_gateway_record_index
 
         results: list[dict[str, Any]] = []
-        for score, entry in get_gateway_record_index(root).search(query_text, limit=limit):
+        for score, entry in get_gateway_record_index(root).search(query_text, limit=limit, admits=admits):
             results.append(
                 self._normalize_memory_result(
                     content=entry.content,
@@ -590,7 +594,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             )
         return results
 
-    async def _search_gateway_records(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+    async def _search_gateway_records(
+        self, query: str, limit: int = 5, *,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
+    ) -> list[dict[str, Any]]:
         """Search strict-runtime MemoryWriteGateway records.
 
         Strict runtime persists facade writes through ``MemoryWriteGateway`` for
@@ -599,7 +606,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         """
 
         try:
-            return await asyncio.to_thread(self._search_gateway_records_sync, query, limit)
+            return await asyncio.to_thread(self._search_gateway_records_sync, query, limit, admits=admits)
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade", exc)
             logger.debug("MemoryWriteGateway search failed: %s", exc)
@@ -1297,6 +1304,16 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
 
+        def admitted(content: str, metadata: Mapping[str, Any]) -> bool:
+            # The same scope governs candidate ranking and final recall.
+            return (
+                self._memory_visible_to_principal(
+                    metadata, principal_id=principal_id, principal_surface=principal_surface, shared_only=shared_only,
+                )
+                and recall_matches_transcript(metadata, conversation_session_id, desktop_host=desktop_transcript_host)
+                and not _probe_harness_reason(content, metadata)
+            )
+
         def _append(item: Any) -> None:
             if isinstance(item, dict):
                 content = str(item.get("content") or item.get("text") or "").strip()
@@ -1311,22 +1328,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 normalized = self._normalize_memory_result(content=str(item or "").strip())
 
             metadata = self._safe_metadata(normalized.get("metadata"))
-            if not self._memory_visible_to_principal(
-                metadata,
-                principal_id=principal_id,
-                principal_surface=principal_surface,
-                shared_only=shared_only,
-            ):
-                return
-            if not recall_matches_transcript(metadata, conversation_session_id, desktop_host=desktop_transcript_host):
+            if not admitted(normalized["content"], metadata):
                 return
             key = f"{normalized.get('id', '')}::{normalized['content']}".lower()
             if not normalized["content"] or key in seen:
-                return
-            # Recall hygiene: stored probe-harness turns (from soaks that ran
-            # before write-side hygiene existed) must not resurface into live
-            # conversation context.
-            if _probe_harness_reason(normalized["content"], normalized.get("metadata")):
                 return
             seen.add(key)
             results.append(normalized)
@@ -1379,7 +1384,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 logger.debug("Graph search failed: %s", e)
 
         # 3. Strict-runtime gateway records
-        for item in await self._search_gateway_records(query, limit=backend_limit):
+        for item in await self._search_gateway_records(query, limit=backend_limit, admits=admitted):
             _append(item)
 
         # Direct episodic recall also serves quick chat through this facade.

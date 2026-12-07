@@ -23,8 +23,11 @@ import json
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from core.memory.gateway_record_format import read_committed_memory_payload
@@ -66,6 +69,9 @@ class GatewayRecordEntry:
     metadata: dict[str, Any]
     pin_boost: bool
     cause: str = ""
+
+    def detached(self) -> GatewayRecordEntry:
+        return replace(self, metadata=deepcopy(self.metadata))
 
 
 def _parse_record(path: Path, mtime: float) -> GatewayRecordEntry | None:
@@ -343,7 +349,7 @@ class GatewayRecordIndex:
         """Read the current projection of a single canonical producer."""
         if not self._built or self._stale() or self._write_hint_due():
             self._kick_refresh()
-        return sorted((entry for entry in self._entries.values() if entry.cause == cause),
+        return sorted((entry.detached() for entry in self._entries.values() if entry.cause == cause),
                       key=lambda entry: (entry.written_at, entry.memory_id), reverse=True)
 
     def stamped(self, key: str) -> list[GatewayRecordEntry]:
@@ -357,9 +363,12 @@ class GatewayRecordIndex:
             return []
         if not self._built or self._stale() or self._write_hint_due():
             self._kick_refresh()
-        return [entry for entry in list(self._entries.values()) if entry.metadata.get(key)]
+        return [entry.detached() for entry in self._entries.values() if entry.metadata.get(key)]
 
-    def search(self, query: str, limit: int = 5) -> list[tuple[float, GatewayRecordEntry]]:
+    def search(
+        self, query: str, limit: int = 5, *,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
+    ) -> list[tuple[float, GatewayRecordEntry]]:
         """Score records against the query; returns (score, entry) best-first.
 
         The current in-memory snapshot includes any completed live writes.
@@ -375,12 +384,14 @@ class GatewayRecordIndex:
 
         scored: list[tuple[float, float, GatewayRecordEntry]] = []
         for entry in candidates:
+            if admits is not None and not admits(entry.content, MappingProxyType(entry.metadata)):
+                continue
             score = self._score(entry, terms)
             if score <= 0.0:
                 continue
             scored.append((score, entry.written_at, entry))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return [(score, entry) for score, _ts, entry in scored[:limit]]
+        return [(score, entry.detached()) for score, _ts, entry in scored[:limit]]
 
 
 _INDEX_LOCK = threading.Lock()
