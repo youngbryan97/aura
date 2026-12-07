@@ -71,6 +71,38 @@ async def _her_account_of_a_game(request: str, record: str) -> str:
     return held
 
 
+def _what_she_needs_to_be_told(result: dict[str, Any]) -> str:
+    """What a pursuit of this task ended waiting to be told, as its record has it (core/skills/screen_pursuit.py,
+    ``needs_person``): how the step she is stuck at is done, a dialog only the person can answer; "" where none did."""
+    for step in (result, *(result.get("failures") or ())):
+        child = step.get("result") if isinstance(step, dict) and step.get("action") == "pursue_on_screen" else step
+        if isinstance(child, dict) and child.get("outcome") == "needs_person":
+            need = " ".join(str(child.get("needs_person") or "").split())
+            if need:
+                return need
+    return ""
+
+
+async def _her_turn_on_where_she_stopped(request: str, need: str) -> str:
+    """Her own turn on a task she stopped for want of being told something: the request as the person's turn, and what
+    her record says she needs as what she has just seen; "" where her turn gives nothing. Bryan, 6 December 2026: not a
+    blurb, but direct, specific questions about where she is stuck. The lane's own sentence went out in her place ("This
+    did not complete: ... I am not claiming it was done."), and asked nobody anything."""
+    from core.skills.watching_along import her_turn
+
+    try:
+        told = (await her_turn(request, f"where she has stopped in it, as her record of it has it: {need}", [])).strip()
+    except (RuntimeError, OSError, ValueError, TypeError, AttributeError, TimeoutError) as exc:
+        record_degradation("chat", exc, severity="info", action="the lane's account of where it stopped stands")
+        return ""
+    from core.conversation.response_reliability import first_call_written_out
+
+    if first_call_written_out(told, _her_tool_names()) is not None:
+        logger.info("her turn on where she stopped wrote out a call it could not make; the lane's account stands")
+        return ""
+    return told
+
+
 def _her_tool_names() -> list[str]:
     """The names of the tools she has, as the capability engine holds them; none where it is not running."""
     from core.container import ServiceContainer
@@ -407,6 +439,14 @@ async def _execute_desktop_objective_from_chat(
                 # A failed native attempt already identifies the layer where it stopped.
                 # Report its measured result instead of asking prose why the tool was absent.
                 return {"ok": False, "status": "desktop_objective_failed", "response": child["said"], "result": result}
+    need = "" if result.get("ok") else _what_she_needs_to_be_told(result)
+    if need:
+        # Stopped for want of being told something: what she asks is hers, held to the task's steps as every reply of
+        # this lane is.
+        told = await _her_turn_on_where_she_stopped(objective, need)
+        if told:
+            told = await _what_her_steps_leave(objective, told, result.get("receipts"))
+            return {"ok": False, "status": "desktop_objective_needs_person", "response": told, "result": result}
     if result.get("played"):
         # A game played on their screen: how it went is hers to tell, in her own turn, from the game's record, as a
         # person tells how a game went. LIVE 21 November 2026 the record was served as her reply ("Played a game: 20

@@ -1852,6 +1852,8 @@ async def pursue_on_screen(
     )
     _pursue_on_screen_part_6(cannot_see, moves, no_move, not_there, receipt, result, success_when, undecided)
     result["success_region"] = [region_top, region_bottom]
+    # Where nothing led on and finding out how gave all it could, what she needs to be told is why it ended.
+    needs_person["reason"] = needs_person["reason"] or str(pending.get("needs_to_be_told") or "")
     _pursue_on_screen_part_7(anchor, expect_page, lost_page, moves, needs_person, receipt, result, target_app)
     # And what she judges by, played out in her own model of this world before
     # she carries it into the next run. After the run, and beside it rather

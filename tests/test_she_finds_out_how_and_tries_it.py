@@ -637,3 +637,40 @@ def test_what_the_steps_she_read_came_to_decides_how_much_they_count():
     assert _weighed(asked, [words, steps], kept(2, 20))[0] == "Analyze game"
     # And steps that have led on count for more.
     assert _weighed(asked, [words, steps], kept(19, 20))[0] == "+"
+
+
+def _stuck(steps, *, done=(), cannot=(), where="web: https://docs.example.org/charts/export", asking=None):
+    return {"finding_out_how": {"doing": "export a chart", "app": "tide-charts",
+                                "read": {"export a chart": {"steps": list(steps), "done": list(done),
+                                                            "cannot": list(cannot), "where": where, "question": "",
+                                                            "depth": 0}},
+                                "asked": ["How do I export a chart in tide charts?"], "asking": dict(asking or {})}}
+
+
+def test_what_she_needs_to_be_told_is_the_first_step_she_has_not_done_and_where_she_read_it():
+    steps = ["open the File menu", "choose Export", "pick a size"]
+    for cannot in ([], [1], [1, 2]):
+        need = how.what_she_needs_to_be_told(_stuck(steps, done=[0], cannot=cannot))
+        assert need.startswith("How do I choose Export in tide charts?")
+        assert "step 2 of 3 of how to export a chart" in need and "docs.example.org" in need
+        assert "https://" not in need
+    # Every step done: she is not stuck at any of them.
+    assert how.what_she_needs_to_be_told(_stuck(steps, done=[0, 1, 2])) == ""
+
+
+def test_where_she_asked_nothing_she_needs_to_be_told_nothing():
+    assert how.what_she_needs_to_be_told({}) == ""
+    keep = _stuck(["choose Export"])
+    keep["finding_out_how"]["asked"], keep["finding_out_how"]["read"] = [], {}
+    assert how.what_she_needs_to_be_told(keep) == ""
+
+
+def test_asked_and_given_no_steps_she_needs_to_be_told_how_what_she_is_doing_is_done():
+    keep = _stuck([])
+    keep["finding_out_how"]["read"] = {}
+    assert how.what_she_needs_to_be_told(keep) == "How do I export a chart in tide charts?"
+
+
+def test_steps_she_was_told_say_where_they_came_from_as_what_she_was_asked():
+    need = how.what_she_needs_to_be_told(_stuck(["choose Export"], cannot=[0], where=how.TOLD))
+    assert need.endswith(f"as {how.TOLD} gives it")

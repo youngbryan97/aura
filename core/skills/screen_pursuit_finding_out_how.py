@@ -45,7 +45,7 @@ logger = logging.getLogger("Aura.ScreenPursuit.FindingOutHow")
 
 __all__ = ["BEFORE", "FOUND_OUT", "STEPS_READ", "TOLD", "ask_beside", "find_out_how", "find_out_how_a_step_is_done",
            "found_out_how", "kept_as_not_working", "kept_as_worked", "named_in", "the_question", "the_step_now",
-           "the_step_took", "told_how", "what_she_is_doing"]
+           "the_step_took", "told_how", "what_she_is_doing", "what_she_needs_to_be_told"]
 
 #: Where what she found out of how things are done is kept: per application, per thing done, the steps that worked
 #: and the places whose steps did not.
@@ -344,6 +344,34 @@ async def find_out_how_a_step_is_done(keep: dict[str, Any], doing: str, app: str
     held["steps"] = [*held["steps"][:index], *inner["steps"], *held["steps"][index + 1:]]
     held["cannot"] = [i + more if i > index else i for i in held["cannot"]]
     return True
+
+
+def what_she_needs_to_be_told(keep: dict[str, Any]) -> str:
+    """What she needs the person to tell her, where nothing she can see, has pressed or has found out leads on, from
+    her record of this pursuit: how the step she is stuck at is done (the first she has not done after the last she
+    did), which step of how many it is, and where she read it; or how what she is doing is done, where she asked and
+    nothing she asked gave steps. Empty where she asked nothing, or has done every step she read.
+
+    Bryan, 6 December 2026: not a blurb, but direct, specific questions about where she is stuck and what she needs to
+    do. A pursuit that ran out of ways on ended as "nothing on screen offered a move", which asks nothing of anyone:
+    LIVE 7 December 2026 ten ended so after no move, with eight steps tried that did not take and none asked about in
+    turn: a run ends after three cycles in a row with nothing to press, and she is stuck where it ends."""
+    following = keep.get("finding_out_how") or {}
+    doing, app, read = str(following.get("doing") or ""), str(following.get("app") or ""), following.get("read") or {}
+    if not doing or not app or not (following.get("asked") or doing in read):
+        return ""
+    held = read.get(doing)
+    if not held:
+        return the_question(doing, app)
+    done = set(held["done"])
+    stuck = max(done) + 1 if done else 0
+    if stuck >= len(held["steps"]):
+        return ""
+    came_from = str(held.get("from") or held.get("where") or "")
+    address = re.search(r"\w+://([^/\s]+)", came_from)
+    came_from = address.group(1) if address else came_from
+    return (f"{the_question(held['steps'][stuck], app)} It is step {stuck + 1} of {len(held['steps'])} of how to "
+            f"{doing.rstrip('.?!')}" + (f", as {came_from} gives it" if came_from else ""))
 
 
 def kept_as_worked(keep: dict[str, Any]) -> None:

@@ -595,11 +595,14 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
     if seen is not None:
         keep["surface_is_controls"] = bool(from_a_window and _a_surface_of_controls(seen.get("layout") or []))
     if not (nothing_answered or keep.get("surface_is_controls")):
+        # A screen with no controls to read is not one she is stuck at for want of being told.
+        keep.pop("needs_to_be_told", None)
         return False
     if now - float(keep.get("way_on_looked_at", -1e9)) < LOOKED_EVERY_S:
         return False
     keep["way_on_looked_at"] = now
     keep["way_on_found_nothing"] = False
+    keep.pop("needs_to_be_told", None)
     reading = await _a_reading(read_screen, target_app, from_a_window=from_a_window)
     if not reading or reading.get("ok") is False:
         return False
@@ -646,6 +649,12 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
         from .screen_pursuit_a_setting import note_a_way_on_pressed
 
         note_a_way_on_pressed(keep, reading, target_app)
+    else:
+        # Nothing she can see, has pressed or has found out leads on: what she needs to be told, where finding out how
+        # has given all it can, is what the pursuit ends with (core/skills/screen_pursuit_finding_out_how.py).
+        from .screen_pursuit_finding_out_how import what_she_needs_to_be_told
+
+        keep["needs_to_be_told"] = what_she_needs_to_be_told(keep)
     return pressed
 
 
