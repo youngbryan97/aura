@@ -57,6 +57,7 @@ from core.runtime.skill_contract import (
 )
 from core.runtime.state_ownership import state_root
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.state.state_gateway import get_state_gateway
 from core.utils.task_tracker import (
     get_task_tracker,  # noqa: F401  (read at call time by the lifted module)
@@ -963,14 +964,15 @@ class ActionExecutor(_RunsTheActionSteps):
         if transport_succeeded and not effect_verified and not result.get("ok", False):
             status = SkillStatus.PARTIAL_SUCCESS.value
             result["status"] = status
+        requires_reconciliation = not effect_verified and (
+            transport_succeeded
+            or tool_requires_reconciliation(dispatch_result)
+            or tool_requires_reconciliation(result)
+        )
         result["retry_safe"] = bool(
-            result.get("retry_safe") is True
-            and not effect_verified
-            and not transport_succeeded
+            result.get("retry_safe") is True and not effect_verified and not requires_reconciliation
         )
-        result["manual_reconciliation_required"] = bool(
-            transport_succeeded and not effect_verified
-        )
+        result["manual_reconciliation_required"] = requires_reconciliation
         tx_outcome = _transaction_outcome(status, bool(result.get("ok", False)))
         error_msg = str(result.get("error") or "") if not result.get("ok", False) else ""
         tx_record = None
@@ -1000,7 +1002,9 @@ class ActionExecutor(_RunsTheActionSteps):
                 result.get("error"),
                 f"welfare_transaction_completion_failed:{exc}",
             )
-            result["manual_reconciliation_required"] = transport_succeeded
+            result["manual_reconciliation_required"] = (
+                tool_requires_reconciliation(result) or transport_succeeded
+            )
             result["retry_safe"] = False
             status = str(result["status"])
             error_msg = str(result["error"])
@@ -1153,7 +1157,9 @@ class ActionExecutor(_RunsTheActionSteps):
             )
             result["receipt_persisted"] = False
             result["post_action_receipt_attempt_id"] = post_receipt.receipt_id
-            result["manual_reconciliation_required"] = transport_succeeded
+            result["manual_reconciliation_required"] = (
+                tool_requires_reconciliation(result) or transport_succeeded
+            )
             result["retry_safe"] = False
             return result
 
@@ -2239,7 +2245,7 @@ async def _complete_external_execution_transaction(
             result.get("error"),
             f"external_execution_completion_failed:{type(exc).__name__}",
         )
-        result["manual_reconciliation_required"] = transport_succeeded
+        result["manual_reconciliation_required"] = effect_may_have_occurred
         result["retry_safe"] = False
         result["external_execution_transaction"] = dict(transaction or {})
         await _abandon_external_dispatch(

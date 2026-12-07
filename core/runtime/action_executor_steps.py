@@ -214,7 +214,9 @@ class _RunsTheActionSteps:
             action=f"recorded failed action transaction for {action_name}",
         )
         logger.error("Error executing action %s: %s", action_name, exc, exc_info=True)
-        transport_may_have_succeeded = dispatch_result.get("ok") is True
+        transport_may_have_succeeded = (
+            dispatch_result.get("transport_succeeded", dispatch_result.get("ok")) is True
+        )
         result = {
             "ok": False,
             "status": SkillStatus.FAILED_RECOVERABLE.value,

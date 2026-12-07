@@ -1345,9 +1345,11 @@ class ExternalExecuteCoordinator:
             if bounded["effect_verified"]:
                 state = "SUCCEEDED"
                 reason = "effect_verified"
-            elif (bounded["transport_succeeded"] or not bounded["retry_safe"]) and not bounded[
-                "effect_verified"
-            ]:
+            elif (
+                bounded["manual_reconciliation_required"]
+                or bounded["transport_succeeded"]
+                or not bounded["retry_safe"]
+            ):
                 state = "UNKNOWN_EFFECT"
                 reason = "dispatched_effect_unverified"
                 bounded["manual_reconciliation_required"] = True

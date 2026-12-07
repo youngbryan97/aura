@@ -2037,6 +2037,72 @@ async def test_verifier_exception_after_transport_is_not_retry_safe(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("observer_fails", [False, True])
+@pytest.mark.parametrize("receipt_store_fails", [False, True])
+async def test_action_preserves_adapter_uncertainty_without_transport_ack(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    observer_fails: bool,
+    receipt_store_fails: bool,
+) -> None:
+    import core.runtime.action_executor as executor
+    from core.runtime.post_action_receipt import PostActionReceiptStore
+
+    class Store(PostActionReceiptStore):
+        async def record_async(self, receipt: Any) -> None:
+            assert receipt.transport_succeeded is False
+            assert receipt.effect_verified is False
+            assert receipt.manual_reconciliation_required is True
+            assert receipt.retry_safe is False
+            if receipt_store_fails:
+                raise OSError("receipt unavailable")
+            await super().record_async(receipt)
+
+    store = Store(tmp_path / "post_action.jsonl")
+    monkeypatch.setattr(executor, "get_will", lambda: _FakeWill())
+    monkeypatch.setattr(
+        executor.BodyStateService,
+        "get",
+        classmethod(lambda _cls: SimpleNamespace(snapshot=lambda: None)),
+    )
+    monkeypatch.setattr(
+        executor.WelfareState,
+        "get",
+        classmethod(lambda _cls: SimpleNamespace(last_outputs=None)),
+    )
+    monkeypatch.setattr(executor, "get_post_action_receipt_store", lambda: store)
+
+    async def effect(_context: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "transport_succeeded": False,
+            "retry_safe": True,
+            "result": {"manual_reconciliation_required": True},
+        }
+
+    if observer_fails:
+        async def failed_observer(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("observer crashed")
+
+        monkeypatch.setattr(executor, "observe_action_effect", failed_observer)
+
+    result = await executor.ActionExecutor.execute(
+        domain="external_action",
+        action_name="one_way_effect",
+        params={},
+        source="adapter_uncertainty_test",
+        effect_handler=effect,
+        effect_verifier=lambda _context: {"effect_verified": False},
+    )
+
+    assert result["transport_succeeded"] is False
+    assert result["effect_verified"] is False
+    assert result["manual_reconciliation_required"] is True
+    assert result["retry_safe"] is False
+    assert result["receipt_persisted"] is not receipt_store_fails
+
+
+@pytest.mark.asyncio
 async def test_external_closure_failure_is_reflected_in_durable_post_receipt(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
