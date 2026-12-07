@@ -76,7 +76,7 @@ async def test_her_eyes_still_see_the_page_without_the_mark():
         try:
             await page.evaluate("data => window.__auraBrowserPresence.show(data)",
                                 {"action": "clicking", "stage": "started", "box": CLICK})
-            await page.evaluate("() => window.__auraBrowserPresence.suspend()")
+            await page.evaluate("() => window.__auraBrowserPresence.suspend('whole-window')")
             where = {"x": CLICK["clickX"] - 22, "y": CLICK["clickY"] - 22, "width": 44, "height": 44}
             assert _marked(await page.screenshot(clip=where)) == 0
         finally:

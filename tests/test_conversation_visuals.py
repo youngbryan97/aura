@@ -129,3 +129,25 @@ async def test_a_delayed_overlay_acknowledgement_does_not_taint_an_action_or_ski
 
     assert "resume" in page.calls[-1][0]
     assert faults == []
+
+
+@pytest.mark.asyncio
+async def test_capture_releases_its_overlay_suspension_after_losing_the_acknowledgement():
+    class LostAcknowledgement(Page):
+        active = set()
+
+        async def evaluate(self, script, args):
+            if "?.suspend" in script:
+                self.active.add(args["id"])
+                raise TimeoutError
+            if "?.resume" in script:
+                self.active.discard(args)
+
+    page = LostAcknowledgement()
+    presence._VISIBLE_UNTIL[page] = time.monotonic() + 5
+    async with presence.without_presence(page):
+        first, = page.active
+        async with presence.without_presence(page):
+            assert len(page.active) == 2
+        assert page.active == {first}
+    assert not page.active

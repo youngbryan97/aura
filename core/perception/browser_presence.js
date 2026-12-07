@@ -7,7 +7,7 @@
     // her pointer is. Before 8 November 2026 the mark lasted five seconds after
     // an action began, so through a whole video it was not on screen at all.
     let host, root, timer, lastPoint = null, held = false;
-    const suspensions = [];
+    const suspensions = new Map();
     const SVG = 'http://www.w3.org/2000/svg';
     //: How far into the window the hue reaches, in CSS pixels. A picture whose
     //: clip stays further in than this does not have the hue in it.
@@ -88,18 +88,19 @@
     // picture of part of it leaves out only what of the mark falls inside, so
     // the hue does not blink each time she looks at the video she is watching.
     function inPicture(name) {
-        if (!suspensions.length) return false;
-        return suspensions.some(clip => {
+        for (const clip of suspensions.values()) {
             if (!clip) return true;
             if (name === 'hue') {
-                return clip.x < HUE_REACH || clip.y < HUE_REACH
-                    || clip.x + clip.width > innerWidth - HUE_REACH || clip.y + clip.height > innerHeight - HUE_REACH;
+                if (clip.x < HUE_REACH || clip.y < HUE_REACH
+                    || clip.x + clip.width > innerWidth - HUE_REACH || clip.y + clip.height > innerHeight - HUE_REACH) return true;
+                continue;
             }
             const node = root.querySelector(`.${name}`);
-            if (!node || node.hidden) return false;
+            if (!node || node.hidden) continue;
             const box = node.getBoundingClientRect();
-            return overlaps({ x: box.x, y: box.y, width: box.width, height: box.height }, clip);
-        });
+            if (overlaps(box, clip)) return true;
+        }
+        return false;
     }
     function visibility() {
         if (!host) return;
@@ -159,12 +160,12 @@
     }
     Object.defineProperty(window, '__auraBrowserPresence', { value: Object.freeze({
         show,
-        suspend(clip) {
+        suspend(id, clip) {
             const valid = clip && [clip.x, clip.y, clip.width, clip.height].every(Number.isFinite);
-            suspensions.push(valid ? { x: clip.x, y: clip.y, width: clip.width, height: clip.height } : null);
+            suspensions.set(id, valid ? { x: clip.x, y: clip.y, width: clip.width, height: clip.height } : null);
             visibility();
             return true;
         },
-        resume() { suspensions.pop(); visibility(); },
+        resume(id) { if (suspensions.delete(id)) visibility(); },
     }) });
 })();

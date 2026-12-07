@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import time
+import uuid
 import weakref
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -125,7 +126,7 @@ def _last_point_of(browser: Any) -> dict[str, float] | None:
 
 @asynccontextmanager
 async def without_presence(page: Any, clip: dict | None = None):
-    """Reference-counted suspension, including when a screenshot fails.
+    """Suspend the overlay for this capture, including when a screenshot fails.
 
     ``clip`` is the part of the window the picture takes, in CSS pixels; only what of the mark falls inside it is
     hidden, so a picture of the video she is watching does not make her hue blink. None hides the whole mark."""
@@ -140,20 +141,22 @@ async def without_presence(page: Any, clip: dict | None = None):
     if visible_until < time.monotonic():
         yield
         return
-    suspended = False
+    capture_id = uuid.uuid4().hex
     try:
-        suspended = bool(await asyncio.wait_for(page.evaluate(
-            "clip => window.__auraBrowserPresence?.suspend(clip) || false", clip
-        ), timeout=.5))
-    except (*_ERRORS, _PageError) as why:
-        logger.debug("No browser overlay to suspend: %s", why)
-    try:
+        try:
+            await asyncio.wait_for(page.evaluate(
+                "({ id, clip }) => window.__auraBrowserPresence?.suspend(id, clip)",
+                {"id": capture_id, "clip": clip},
+            ), timeout=.5)
+        except (*_ERRORS, _PageError) as why:
+            logger.debug("Browser overlay suspension was not acknowledged: %s", why)
         yield
     finally:
-        if suspended:
-            try:
-                await asyncio.wait_for(page.evaluate(
-                    "() => window.__auraBrowserPresence?.resume()"
-                ), timeout=.5)
-            except (*_ERRORS, _PageError) as why:
-                logger.debug("Browser overlay was not restored: %s", why)
+        # A cancelled or unanswered call may already have reached the page.
+        # Releasing only this capture is safe even when it never suspended.
+        try:
+            await asyncio.wait_for(page.evaluate(
+                "id => window.__auraBrowserPresence?.resume(id)", capture_id,
+            ), timeout=.5)
+        except (*_ERRORS, _PageError) as why:
+            logger.debug("Browser overlay was not restored: %s", why)

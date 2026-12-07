@@ -85,13 +85,14 @@ async def test_a_picture_of_part_of_the_window_hides_only_what_of_the_mark_is_in
         try:
             await page.evaluate(SHOW, {"action": "clicking", "stage": "completed", "box": CLICK})
             video = {"x": 120, "y": 100, "width": 400, "height": 220}
-            await page.evaluate("clip => window.__auraBrowserPresence.suspend(clip)", video)
+            await page.evaluate("clip => window.__auraBrowserPresence.suspend('video', clip)", video)
             assert _violet(await page.screenshot(clip=POINTER)) == 0, "her pointer is in her own picture"
             assert _violet(await page.screenshot(clip=EDGE)) > 40, "the hue blinked for a picture it is not in"
-            await page.evaluate("() => window.__auraBrowserPresence.resume()")
-            await page.evaluate("() => window.__auraBrowserPresence.suspend()")
+            await page.evaluate("() => window.__auraBrowserPresence.suspend('whole-window')")
             assert _violet(await page.screenshot(clip=EDGE)) == 0, "a picture of the whole window has the hue in it"
-            await page.evaluate("() => window.__auraBrowserPresence.resume()")
+            await page.evaluate("() => window.__auraBrowserPresence.resume('video')")
+            assert _violet(await page.screenshot(clip=EDGE)) == 0
+            await page.evaluate("() => window.__auraBrowserPresence.resume('whole-window')")
             assert _violet(await page.screenshot(clip=POINTER)) > 40
         finally:
             await browser.close()
