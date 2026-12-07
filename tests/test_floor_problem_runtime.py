@@ -344,6 +344,15 @@ async def test_own_time_routes_and_settles_an_exact_problem_without_language_mod
     assert "exact minimax value is 19" in answer.answer
     [witness] = answer.readings
     assert witness.address == "program:floor/" + witness.digest
+    assert witness.artifact["value"] == 19
+    kept = inquiry.kept()
+    kept["questions"][0]["evidence"]["readings"][0]["artifact"]["value"] = 20
+    assert not Inquiry.of(kept).is_done
+    evidence = inquiry.kept()["questions"][0]["evidence"]
+    evidence["readings"][0].pop("artifact")
+    from core.epistemics.checked_answer import AnswerEvidence
+
+    assert not AnswerEvidence.of(evidence).matches(text)
 
     async def unavailable(_concern):
         return None

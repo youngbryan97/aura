@@ -201,7 +201,7 @@ async def _looks(
             if result.receipt is None or result.status not in {"floor_proved", "floor_refuted"}:
                 return None
             digest = result.receipt["receipt_sha256"]
-            witness = Reading(f"program:floor/{digest}", digest, result.text)
+            witness = Reading(f"program:floor/{digest}", digest, result.text, artifact=result.receipt)
             return AnswerEvidence(question, result.text, (witness,))
 
         return await investigate_one(inquiry, resolve=calculate, resources=(), seen=seen)

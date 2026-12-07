@@ -19,6 +19,28 @@ class Reading:
     digest: str
     excerpt: str = ""
     read_on: str = ""
+    artifact: dict[str, Any] | None = None
+
+    def supports(self, question: str) -> bool:
+        if not self.address or not self.digest:
+            return False
+        if not self.address.startswith("program:floor/"):
+            return True
+        from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches
+        from core.cognition.floor_source import floor_problem_from_message
+
+        artifact = self.artifact
+        if (not isinstance(artifact, dict) or artifact.get("receipt_sha256") != self.digest
+                or self.address != f"program:floor/{self.digest}" or artifact.get("status") not in {"proved", "refuted"}):
+            return False
+        source = floor_problem_from_message(question)
+        if source is None:
+            return False
+        try:
+            request = FloorProblemRequest.model_validate_json(source.data)
+            return floor_receipt_matches(artifact, request)
+        except (TypeError, ValueError, RecursionError):
+            return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +57,7 @@ class AnswerEvidence:
 
     def matches(self, question: str) -> bool:
         return (self.question == question and bool(self.answer.strip()) and bool(self.readings)
-                and all(r.address and r.digest for r in self.readings)
+                and all(r.supports(question) for r in self.readings)
                 and (not self.valid_on or self.valid_on == time.strftime("%Y-%m-%d")))
 
     @staticmethod
