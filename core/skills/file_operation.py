@@ -118,6 +118,7 @@ class FileOpInput(OperationInput):
         from core.cognition.procedure import Precondition
         from core.cognition.semantic_argument_options import RequestedEffects
         from core.cognition.what_each_input_is import (
+            addressed_text_request,
             literal_container_membership,
             literal_content_readback,
             literal_end_placement,
@@ -166,6 +167,12 @@ class FileOpInput(OperationInput):
             ))
             return file_operation_evidence(request, source=target.source, requested=expected,
                                            observed_arguments={"path": target.value}), (target,)
+        delivery = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to")
+        if delivery is not None and delivery[1] is not None:
+            target, payload = delivery
+            expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.REPLACE.value),))
+            return file_operation_evidence(request, source=target.source, requested=expected,
+                                           observed_arguments={"path": target.value, "content": payload.value}), (target, payload)
         placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH)
         if placement is not None:
             payload, target = placement

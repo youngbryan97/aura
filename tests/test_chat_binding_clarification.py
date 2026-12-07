@@ -804,3 +804,23 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
         assert json.loads(result.body)["binding_capability"] == registration.name
         assert json.loads(result.body)["status"] == "operation_arguments_open"
         assert await chat_bound_operation.run_bound_operation("Ping Janice about the weather.") is None
+
+
+def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
+    from core.cognition.what_each_input_is import addressed_text_request, bind_exact_operation_request
+    from core.runtime.argument_types import ArgumentType
+    from core.skills.file_operation import FileOpInput
+
+    request = "Write something encouraging to /tmp/aura/note.txt."
+    target, payload = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to")
+    assert target.value == "/tmp/aura/note.txt"
+    assert payload is None
+    assert bind_exact_operation_request(FileOpInput, request, eligible={"write"})[0] is None
+    proof, gap = bind_exact_operation_request(
+        FileOpInput, "Write 'You made progress today' to /tmp/aura/note.txt.", eligible={"write"},
+    )
+    assert not gap and proof is not None
+    assert proof.given == {"action": "write", "path": "/tmp/aura/note.txt", "content": "You made progress today"}
+    assert bind_exact_operation_request(
+        FileOpInput, "Write 'You made progress today' to /tmp/aura/note.txt and send it.", eligible={"write"},
+    )[0] is None

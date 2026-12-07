@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 async def run_bound_file_operation(said: str) -> JSONResponse | None:
     from core.cognition.invoking_herself import bind_scoped_operation_arguments, discoverable_skills
-    from core.cognition.what_each_input_is import has_argument_literal, held_in
+    from core.cognition.what_each_input_is import addressed_text_request, has_argument_literal, held_in
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -41,6 +41,15 @@ async def run_bound_file_operation(said: str) -> JSONResponse | None:
         if not gap:
             return None
         if has_argument_literal(said, ArgumentType.FILESYSTEM_PATH):
+            content_request = await asyncio.to_thread(
+                addressed_text_request, said, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to",
+            )
+            if content_request is not None and content_request[1] is None:
+                turn.record_receipt("file_arguments_open", {
+                    "utterance_digest": sha256(said.encode()).hexdigest(),
+                    "operation": "write", "arguments": ["path"], "missing": ["content"],
+                }, once=True)
+                return await notice("What exact text should Aura write to the file?", "file_arguments_open")
             return await notice(gap, "file_arguments_open")
         observations = await asyncio.to_thread(held_in, said)
         # A pronoun with no current referent is a genuine input gap. A

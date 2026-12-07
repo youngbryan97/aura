@@ -1861,6 +1861,69 @@ def literal_resource_revision(said: str, kind: ArgumentType) -> ResourceRevision
     return ResourceRevision(source, destination, retains_source=retains, destination_mode=destination_mode)
 
 
+
+def addressed_text_request(
+    said: str, kind: ArgumentType, *, predicate: str, preposition: str,
+) -> tuple[Held, Held | None] | None:
+    """Read an exact destination and distinguish supplied text from a description."""
+    written = _written_in(said)
+    plain, begins = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    if root.lemma_ != predicate or requested_predicates(document) != {root.i}:
+        return None
+    observations = held_in(said)
+    destinations = [
+        item for item in observations if item.clause_content == PrepositionalOperand(preposition)
+        and _has_the_semantic_type(item, kind) and item.construction_span is not None
+    ]
+    if not destinations and len(written) == 1:
+        # When the locator is attached to a content modifier, recognize
+        # the stated file but leave the wording open. This recovery never
+        # admits an effect.
+        addresses = [item for item in observations if _has_the_semantic_type(item, kind) and item.at is not None]
+        locators = [word for word in document if word.idx - ahead in begins and word.dep_ == "pobj"
+                    and word.head.dep_ == "prep" and word.head.lemma_ == preposition
+                    and root in word.ancestors and word.right_edge.i == word.i]
+        if len(addresses) == len(locators) == 1:
+            target, = addresses
+            locator, = locators
+            destinations = [replace(target, construction_span=(_back(written, locator.head.idx - ahead), target.at[1]))]
+    if len(destinations) != 1:
+        return None
+    destination, = destinations
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
+    if len(objects) != 1:
+        return None
+    object_terms = tuple(objects[0].subtree)
+    if any(word.pos_ in {"VERB", "AUX"} for word in object_terms):
+        return None
+
+    def at(word: Any) -> int:
+        return _back(written, word.idx - ahead)
+
+    begin, end = destination.construction_span
+    if any(word.i != root.i and word not in object_terms
+           and not (word.is_punct or word.is_space or begin <= at(word) < end
+                    or (word.head == root and word.dep_ in {"aux", "nsubj", "intj"}))
+           for word in document if word.idx >= ahead):
+        return None
+    quotes = [
+        item for item in observations if item.sort == "quoted words"
+        and item.clause_content is ClauseContent.DIRECT_OPERAND
+    ]
+    target = replace(destination, clause_content=ClauseContent.DIRECT_OPERAND)
+    if not quotes and len(written) == 1:
+        return target, None
+    if len(quotes) != 1 or len(written) != 2:
+        return None
+    payload, = quotes
+    if any(not (word.dep_ == "det" and word.head == objects[0] or word == objects[0]) for word in object_terms):
+        return None
+    return target, replace(payload, clause_content=ClauseContent.QUOTATION)
+
 def literal_end_placement(said: str, kind: ArgumentType) -> tuple[Held, Held] | None:
     """Read a literal payload placed at the end of an exact ordered resource."""
     written = _written_in(said)
@@ -3094,7 +3157,8 @@ def bind_exact_operation_request(
     effect_reader = getattr(form, "observed_argument_effect", None)
     if callable(effect_reader) and (reading := effect_reader(said)) is not None:
         forecast, observed_operands = reading
-        evidence = tuple(held_in(said)) + tuple(observed_operands)
+        checked_spans = {(operand.source, operand.at) for operand in observed_operands if operand.at is not None}
+        evidence = (*(item for item in held_in(said) if (item.source, item.at) not in checked_spans), *observed_operands)
         verified = what_each_input_is(form, evidence, said=said, near=lambda *_: {},
                                       order=lambda *_: None, operation_effects=forecast)
         if verified.ready:
