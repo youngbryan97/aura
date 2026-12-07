@@ -32,9 +32,12 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
+
+if TYPE_CHECKING:
+    from core.cognition.what_each_input_is import InquiryScopeGap
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
 
@@ -337,6 +340,11 @@ def has_registered_source_inquiry(request: str) -> bool:
 
 
 def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | None, str]:
+    arguments, gap = observe_read_arguments(meta, request)
+    return arguments, gap if isinstance(gap, str) else gap.question
+
+
+def observe_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:
     """Admit a declared read operation whose arguments are all owned by this request."""
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material

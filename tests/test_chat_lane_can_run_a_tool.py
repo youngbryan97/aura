@@ -476,5 +476,5 @@ def test_a_declared_local_inquiry_binds_before_generation(gate, monkeypatch):
     client = _Client({"content": "", "tool_calls": []})
 
     _answer(gate, client, inquiry)
-    assert authorized == executed == [(tool, {"query": inquiry, "limit": 5})]
+    assert authorized == executed == [(tool, {"query": inquiry, "limit": 5, "collection": ""})]
     assert client.calls == []

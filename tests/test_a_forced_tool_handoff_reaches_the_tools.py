@@ -43,7 +43,7 @@ async def test_handoff_carries_native_evidence_without_requiring_chat_custody(mo
     assert not handoff.notice and 0 < handoff.remaining_s <= 5
     execute.assert_awaited_once()
     name, arguments, context = execute.await_args.args
-    assert name == tool and arguments == {"query": visible, "limit": 5}
+    assert name == tool and arguments == {"query": visible, "limit": 5, "collection": ""}
     assert context["origin"] == "user"
     assert context["requested_by_name"] is named
     assert handoff.messages[1:] == messages and len(messages) == 2

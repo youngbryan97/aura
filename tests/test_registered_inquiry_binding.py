@@ -16,6 +16,46 @@ def _registration():
                            schema_def=LocalReferenceInput.model_json_schema())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("required_skill", ["", "search_web"])
+async def test_lookup_registrations_with_the_same_open_input_surface_its_question(monkeypatch, required_skill):
+    import hashlib
+
+    from core.brain.inference_gate import InferenceGate
+    from core.conversation.runtime_notice import is_the_runtimes_notice
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.web_search import WebSearchInput
+    from core.skills.web_search_skill import SearchInput
+
+    registrations = {
+        name: SimpleNamespace(name=name, enabled=True, schema_def=form.model_json_schema())
+        for name, form in (("web_search", WebSearchInput), ("search_web", SearchInput))
+    }
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda **_: registrations)
+
+    def no_tool_or_scoring(*_args, **_kwargs):
+        pytest.fail("scope clarification reached tool preparation or inferred effect authority")
+
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", no_tool_or_scoring)
+    monkeypatch.setattr("core.phases.response_contract.requested_effect_ceiling", no_tool_or_scoring)
+    asked = "Find information about the history of the bicycle on the internet"
+    with bind_turn(TurnOutcome()) as turn:
+        dispatched = await InferenceGate.dispatch_foreground_capability(
+            None, visible=asked, timeout_s=15, required_skill=required_skill,
+        )
+        receipt = turn.receipts()[-1]["payload"]
+
+    assert dispatched.calls == () and is_the_runtimes_notice(dispatched.notice)
+    assert dispatched.notice == "Does ‘on the internet’ tell me where to look, or is it part of the topic?"
+    assert receipt["reason"] == "unresolved_inquiry_scope"
+    assert receipt["candidates"] == ([required_skill] if required_skill else sorted(registrations))
+    scope = receipt["inquiry_scope"]
+    assert scope["utterance_digest"] == hashlib.sha256(asked.encode()).hexdigest()
+    assert asked[slice(*scope["qualifier_span"])] == "on the internet"
+    assert asked[slice(*scope["topic_with_qualifier"])] == "the history of the bicycle on the internet"
+    assert asked[slice(*scope["topic_without_qualifier"])] == "the history of the bicycle"
+
+
 @pytest.mark.parametrize(("asked", "expected"), [
     ("What does the Watershed Atlas say about glaciers?", {"query": "glaciers", "collection": "Watershed Atlas"}),
     ("Find 3 entries in your library on glaciers", {"query": "glaciers", "limit": 3, "collection": ""}),

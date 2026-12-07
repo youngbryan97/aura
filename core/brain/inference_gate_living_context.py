@@ -14,14 +14,17 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING, Any
 
 from core.brain.living_mind_context import PRIORITY_COLOUR, TRUST_LEARNED
 from core.conversation.surface_disposition import capabilities_run_this_turn
 from core.intent.capability_selection import foreground_instruction, the_one_asked_for
 from core.utils.completed_capability import remaining_capabilities
 from core.verify.turn_receipt import timed_as
+
+if TYPE_CHECKING:
+    from core.cognition.what_each_input_is import InquiryScopeGap
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,7 @@ class _ReadBinding:
     registration: Any
     arguments: dict[str, Any] | None
     detail: str
+    inquiry_scope: InquiryScopeGap | None = None
 
 
 async def _call_the_one(
@@ -125,24 +129,30 @@ def what_is_left_once_the_world_was_read(required: list[str], text: str) -> list
         left = [name for name in left if effect_scope_of(name) != "sandboxed_compute"]
     return left
 
-def _foreground_capabilities(text: str) -> tuple[list[str], tuple[_ReadBinding, ...]]:
+def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[str], tuple[_ReadBinding, ...]]:
     """Resolve complete native read contracts before widening to semantic discovery."""
-    from core.cognition.invoking_herself import bind_observed_read_arguments, discoverable_skills
+    from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
     from core.intent.asks_for_a_computation import asks_for_a_computation
     from core.phases.response_contract import derive_capability_set
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 
     plausible = []
-    for name, registration in discoverable_skills().items():
-        if name in NOT_OFFERED_TO_A_TURN:
+    registrations = discoverable_skills(explicit=(required_skill,)) if required_skill else discoverable_skills()
+    for name, registration in registrations.items():
+        if name in NOT_OFFERED_TO_A_TURN or (required_skill and name != required_skill):
             continue
-        bound, detail = bind_observed_read_arguments(registration, text)
-        if bound is not None or detail:
-            plausible.append(_ReadBinding(name, registration, bound, detail))
+        bound, gap = observe_read_arguments(registration, text)
+        if isinstance(gap, str):
+            if bound is not None or gap:
+                plausible.append(_ReadBinding(name, registration, bound, gap))
+        else:
+            plausible.append(_ReadBinding(name, registration, bound, gap.question, gap))
     # An unresolved native rival cannot be displaced by the candidate that
     # bound more readily. Keep the same working set for dispatch to resolve.
     if plausible:
         return [binding.name for binding in plausible], tuple(plausible)
+    if required_skill:
+        return [required_skill], ()
     instruction = foreground_instruction(text)
     asks_for_a_computation(instruction)
     return derive_capability_set(instruction), ()
@@ -379,34 +389,10 @@ class _BuildsTheLivingContext:
             from core.brain.llm.runtime_wiring import build_agentic_tool_map
             from core.phases.response_contract import requested_effect_ceiling
 
-            # The same ceiling selection used. Offering a capability the
-            # dispatch then refuses is worse than not offering it: the turn
-            # spends itself reaching for something it was never allowed to
-            # use, which is how "build me a web app" ended in an executive
-            # veto on code_repl.
-            ceiling, allowed_scopes = requested_effect_ceiling(text)
-
-            # A requested working set is a search boundary. Execution still
-            # needs an independent selection and the selected capability's inputs.
             started = time.monotonic()
-            native_reads: tuple[_ReadBinding, ...] = ()
-            if required_skill:
-                required = [required_skill]
-            else:
-                required, native_reads = await asyncio.wait_for(
-                    asyncio.to_thread(_foreground_capabilities, text), timeout=timeout_s,
-                )
-                if len(native_reads) > 1:
-                    return cls._foreground_not_dispatched({
-                        "reason": "unresolved_capability", "candidates": sorted(required),
-                        "detail": "More than one registered read contract could own this request.",
-                    })
-            if not required:
-                # Said, so a request that should have reached a capability and
-                # was answered in words can be traced: LIVE 2026-10-05 a repair
-                # request became a conversation and nothing said why.
-                logger.info("Tool handoff: no capability derived for this request (ceiling %s).", ceiling)
-                return ForegroundDispatch()
+            required, native_reads = await asyncio.wait_for(
+                asyncio.to_thread(_foreground_capabilities, text, required_skill), timeout=timeout_s,
+            )
             pending = remaining_capabilities(required, completed_capability_evidence)
             if required and not pending:
                 logger.info(
@@ -414,6 +400,31 @@ class _BuildsTheLivingContext:
                     "has runtime-stamped evidence (%s).",
                     ",".join(sorted(required)),
                 )
+                return ForegroundDispatch()
+            if native_reads and (gap := native_reads[0].inquiry_scope) is not None and all(
+                binding.arguments is None and binding.inquiry_scope == gap for binding in native_reads
+            ):
+                return cls._foreground_not_dispatched({
+                    "reason": "unresolved_inquiry_scope", "candidates": sorted(required),
+                    "detail": gap.question, "inquiry_scope": asdict(gap),
+                })
+            if len(native_reads) > 1:
+                return cls._foreground_not_dispatched({
+                    "reason": "unresolved_capability", "candidates": sorted(required),
+                    "detail": "More than one registered read contract could own this request.",
+                })
+            # The same ceiling selection used. Offering a capability the
+            # dispatch then refuses is worse than not offering it: the turn
+            # spends itself reaching for something it was never allowed to
+            # use, which is how "build me a web app" ended in an executive
+            # veto on code_repl.
+            ceiling, allowed_scopes = requested_effect_ceiling(text)
+
+            if not required:
+                # Said, so a request that should have reached a capability and
+                # was answered in words can be traced: LIVE 2026-10-05 a repair
+                # request became a conversation and nothing said why.
+                logger.info("Tool handoff: no capability derived for this request (ceiling %s).", ceiling)
                 return ForegroundDispatch()
             required = pending
             # The looking was done: the sources this turn read travel beside it
@@ -545,7 +556,8 @@ class _BuildsTheLivingContext:
         # from that evidence when it has no independently resolved next action.
         if unbound.get("reason") == "unresolved_capability" and turn_world_evidence():
             return ForegroundDispatch()
-        return ForegroundDispatch(notice=the_runtimes_notice(why=str(unbound["detail"]).rstrip(".") + "."))
+        detail = str(unbound["detail"]).strip()
+        return ForegroundDispatch(notice=the_runtimes_notice(why=detail if detail.endswith((".", "?", "!")) else detail + "."))
 
     @staticmethod
     def _build_living_mind_context_memory_pressure(

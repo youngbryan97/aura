@@ -1092,8 +1092,19 @@ def _inquiry_qualifiers(said: str) -> tuple[_InquiryQualifier, ...]:
     return tuple(dict.fromkeys(readings))
 
 
-def inquiry_scope_gap(said: str) -> str:
-    """Explain the exact attachment still open before a lookup can run."""
+@dataclass(frozen=True, slots=True)
+class InquiryScopeGap:
+    """Two source-anchored readings that need the person's clarification."""
+
+    utterance_digest: str
+    qualifier_span: tuple[int, int]
+    topic_with_qualifier: tuple[int, int]
+    topic_without_qualifier: tuple[int, int]
+    question: str
+
+
+def inquiry_scope_gap(said: str) -> InquiryScopeGap | str:
+    """Describe an unsettled lookup scope without choosing a reading."""
     qualifiers = _inquiry_qualifiers(said) if 0 < len(said) <= 4096 else ()
     if not qualifiers:
         return ""
@@ -1101,7 +1112,10 @@ def inquiry_scope_gap(said: str) -> str:
         return "The lookup source and topic were not settled for the complete request"
     one, = qualifiers
     phrase = said[slice(*one.qualifier)]
-    return f"Does ‘{phrase}’ tell me where to look, or is it part of the topic?"
+    return InquiryScopeGap(
+        hashlib.sha256(said.encode()).hexdigest(), one.qualifier, one.full_topic, one.narrowed_topic,
+        f"Does ‘{phrase}’ tell me where to look, or is it part of the topic?",
+    )
 
 
 def _confirmed_inquiry_topic(

@@ -229,10 +229,10 @@ async def test_normal_foreground_dispatch_finds_the_read_from_its_own_contract(m
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: engine if name == "capability_engine" else default)
     dispatch = AsyncMock(return_value={"tool_calls": []})
     monkeypatch.setattr(living, "_call_the_one", dispatch)
-    check = invoking_herself.bind_observed_read_arguments
+    check = invoking_herself.observe_read_arguments
     http_check = Mock(wraps=check)
     monkeypatch.setattr(
-        invoking_herself, "bind_observed_read_arguments",
+        invoking_herself, "observe_read_arguments",
         lambda meta, text: (http_check if meta.name == "http_request" else check)(meta, text),
     )
     if registration_changes:
