@@ -136,6 +136,23 @@ def test_a_path_through_menus_is_one_press_of_each_item_on_it(the_parse):
     assert _one_press_each("set the count > 5") == ["set the count > 5"]
 
 
+def test_a_path_through_menus_inside_a_sentence_is_parsed_as_one_thing(the_parse):
+    """Parsed as written, each ">" ended a sentence, and the items were read as steps of their own ("Display Show
+    grid") or as none."""
+    assert steps_in("Open Tools > Options > Display and select Show grid.") == [
+        "Open Tools", "Open Options", "Open Display", "select Show grid"]
+    assert steps_in("Open Sound & alerts > Ringtones") == ["Open Sound & alerts", "Open Ringtones"]
+    # What is set in brackets is said beside the step, and is no part of the last press.
+    assert steps_in("Choose View > Zoom In (from the menu bar at the top).") == ["Choose View", "Choose Zoom In"]
+    # A path with no verb of its own is still a way through the menus: alone, or set off before a step by a comma.
+    assert steps_in("View > Show Ruler") == ["View", "Show Ruler"]
+    assert steps_in("Tools > Options > Display, then tick Show grid.") == ["Tools", "Options", "Display", "tick Show grid"]
+    # Each later item stands where the first stood, however the step begins.
+    assert steps_in("Close the panel. Choose View > Zoom In.") == ["Close the panel", "Choose View", "Choose Zoom In"]
+    assert steps_in("In the sidebar, click Tools > Ruler.") == [
+        "In the sidebar, click Tools", "In the sidebar, click Ruler"]
+
+
 def _holding(steps, *, done=(), cannot=()):
     return {"finding_out_how": {"read": {"play a game": {"steps": list(steps), "done": list(done),
                                                          "cannot": list(cannot), "where": "", "question": "",
@@ -230,6 +247,30 @@ def test_asked_from_the_start_of_a_task_it_is_waited_on_where_she_is_stuck(monke
 
     assert asyncio.run(a_task())
     assert asked == ["How do I play a game of chess against Stockfish in en croissant?"]
+
+
+def test_what_she_was_asked_is_asked_about_in_its_own_words_not_as_it_was_put_to_her(monkeypatch, her_running_mind,
+                                                                                    the_parse):
+    """LIVE 7 December 2026 she asked her sources "How do I can you play a game of chess ...?"."""
+    from core.cognition.asking_her_sources import WEB, Told
+
+    asked = []
+
+    async def her_sources(question, *, sources=(), **_kwargs):
+        asked.append(question)
+        return [Told(question, WEB, "Guide", "Open a new tab with the + button.", 1.0)]
+
+    monkeypatch.setattr("core.cognition.asking_her_sources.asked", her_sources)
+    keep: dict = {}
+
+    async def a_task():
+        assert how.ask_beside(keep, "Could you sort the tide table by height?", "tide-charts")
+        await asyncio.gather(*keep["finding_out_how"]["asking"].values())
+        return how.what_she_is_doing(keep, [])
+
+    assert asyncio.run(a_task()) == "sort the tide table by height"
+    assert asked == ["How do I sort the tide table by height in tide charts?"]
+    assert how.found_out_how(keep, "sort the tide table by height")
 
 
 
@@ -467,6 +508,34 @@ def test_a_step_she_cannot_do_is_asked_about_and_its_own_steps_stand_where_it_st
     # A step nothing answers is passed over.
     assert not asyncio.run(how.find_out_how_a_step_is_done(keep, "play a game", "en-croissant", 2))
     assert held["cannot"] == [2]
+
+
+def test_steps_that_hold_the_step_again_do_not_stand_in_its_place_and_nothing_is_opened_twice(monkeypatch):
+    """LIVE 7 December 2026 asked how a step was done, she was given the page she had read it on: its steps stood where
+    it stood, she was at it again, and her steps grew at every look, so the run never ended."""
+    answers = {"export the chart": ["export the chart", "pick a format", "save it"],
+               "pick a format": ["open the format list", "choose PNG"],
+               "open the format list": ["press Formats"]}
+
+    async def web(question, passed_over=(), **_how):
+        for step, steps in answers.items():
+            if step in question:
+                return steps, "https://example.org"
+        return [], ""
+
+    monkeypatch.setattr(how, "_what_her_sources_say", web)
+    keep = _holding(["export the chart", "pick a format", "save it"])
+    held = how.found_out_how(keep, "play a game")
+    for _ in range(3):
+        assert not asyncio.run(how.find_out_how_a_step_is_done(keep, "play a game", "tide-charts", 0))
+    assert held["steps"] == ["export the chart", "pick a format", "save it"] and held["cannot"] == [0]
+    # A step opened once into its own steps is not opened again when she comes back to where it stood.
+    assert asyncio.run(how.find_out_how_a_step_is_done(keep, "play a game", "tide-charts", 1))
+    opened = list(held["steps"])
+    assert opened == ["export the chart", "open the format list", "choose PNG", "save it"]
+    held["steps"][1] = "pick a format"
+    assert not asyncio.run(how.find_out_how_a_step_is_done(keep, "play a game", "tide-charts", 1))
+    assert held["steps"] == ["export the chart", "pick a format", "choose PNG", "save it"]
 
 
 def test_a_button_with_no_name_is_called_by_what_is_drawn_on_it():

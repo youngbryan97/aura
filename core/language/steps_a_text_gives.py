@@ -17,6 +17,13 @@ A step is its verb and what it acts on, in the text's own words: without who is 
 "please"), when ("then", "first"), the other steps, or a clause of when, why or what comes of it hanging from it.
 What it acts on keeps the words that say which one ("the card that says Play Chess").
 
+A path through menus ("open Start > Settings > Devices") stands for one thing however many words it has. Parsed as it
+is written, each ">" ends a sentence, and its items are read as steps of their own ("Display Show grid") or as none. So
+the parse is given each path as "it", one word that stands for one thing, and the step is given back in the text's own
+words. A capitalised name elsewhere in a step is parsed as written: given as "it" too, it read "press Esc" and "select
+Add device" rightly, but over 29,603 lines of guide pages as many headings became steps ("Spotify for Creators") and
+"it" broke as many noun phrases ("the Google Chrome icon") as it mended.
+
 The parse reads what a step is, so nothing here knows a word of any control, application or step. Two closed classes of
 English are named: the modals that say what may or must be done, which the parse does not tell apart from those that
 say what will be, and the coordinator that offers a choice, which it does not tell apart from one that adds. A text
@@ -44,6 +51,8 @@ _BESIDE_IT = frozenset({"advcl", "parataxis", "discourse", "vocative", "list"})
 #: What is said before a step's verb and is no part of the act: who is to do it and how it is put to them ("can you",
 #: "please"), and when ("then", "first").
 _SAID_BEFORE_IT = frozenset({"nsubj", "aux", "advmod", "cc", "mark", "punct", "discourse", "expl"})
+#: The brackets that set what is in them beside what is said.
+_OPENS, _CLOSES = frozenset("([{"), frozenset(")]}")
 #: The coordinator that offers what it joins as a choice, one of them to be taken, where "and" and "then" add one to
 #: another.
 _ONE_OF = frozenset({"or"})
@@ -87,6 +96,11 @@ class _Sentence:
         """Said as the condition, time or purpose of another act: it has a "to", "if" or "when" of its own."""
         return any(_relation(k) == "mark" for k in self.of(verb))
 
+    def set_off(self, subject: Any, verb: Any) -> bool:
+        """Whether ``subject`` stands before ``verb`` with a comma between them."""
+        return int(subject.id) < int(verb.id) and any(
+            word.text == "," for word in self.words if int(subject.id) < int(word.id) < int(verb.id))
+
     def imperative(self, verb: Any) -> bool:
         return _feats(verb).get("Mood") == "Imp" or any(
             _relation(k) == "aux" and _feats(k).get("Mood") == "Imp" for k in self.of(verb))
@@ -96,7 +110,9 @@ class _Sentence:
                 or self.subordinate(verb)):
             return False
         subject = self.subject(verb)
-        if subject is None:
+        if subject is None or (self.imperative(verb) and self.set_off(subject, verb)):
+            # Who or where it is said to, named before it and set off by a comma ("Sam, close the door", "Tools >
+            # Options, tick Show grid"), is no subject that does it.
             return self.imperative(verb)
         # Put to "you": a modal of what may or must be done, not one of what will come of it.
         return _feats(subject).get("Person") == "2" and any(
@@ -126,16 +142,25 @@ class _Sentence:
         return offered
 
 
-def _start(word: Any) -> int:
+def _start_parsed(word: Any) -> int:
     return int(word.start_char if word.start_char is not None else word.parent.start_char)
 
 
-def _end(word: Any) -> int:
+def _end_parsed(word: Any) -> int:
     return int(word.end_char if word.end_char is not None else word.parent.end_char)
 
 
-def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str) -> str:
-    """The step in the text's own words and spacing ("Wi-Fi", not "Wi - Fi")."""
+def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str, back: Any = None) -> str:
+    """The step in the text's own words and spacing ("Wi-Fi", not "Wi - Fi"). ``back`` takes a place in what was parsed
+    to its place in ``text``, where a name was parsed as "it"."""
+    back = back or (lambda at: at)
+
+    def _start(word: Any) -> int:
+        return back(_start_parsed(word))
+
+    def _end(word: Any) -> int:
+        return back(_end_parsed(word))
+
     # Words written onto the verb with no space between are one word with it ("Right-click").
     one_word: set[int] = set()
     at = int(verb.id) - 1
@@ -144,8 +169,11 @@ def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str) -> st
         at -= 1
     skip: set[int] = set()
     for kid in sentence.of(verb):
-        # A clause of when or why has a verb of its own; "as not junk" in "choose Mark as not junk" is a name.
-        beside = _relation(kid) in _BESIDE_IT and (_relation(kid) != "advcl" or kid.upos in ("VERB", "AUX"))
+        # A clause of when or why has a verb of its own; "as not junk" in "choose Mark as not junk" is a name. What is
+        # set in brackets is said beside the step ("choose Play (from the menu at the top)").
+        said = sentence.subtree(kid)
+        beside = (_relation(kid) in _BESIDE_IT and (_relation(kid) != "advcl" or kid.upos in ("VERB", "AUX"))) or (
+            said[0].text in _OPENS and said[-1].text in _CLOSES)
         if beside or (int(kid.id) < int(verb.id) and _relation(kid) in _SAID_BEFORE_IT and int(kid.id) not in one_word):
             skip |= {int(w.id) for w in sentence.subtree(kid)}
     # Another step, wherever it hangs in this one's words, is its own.
@@ -170,6 +198,109 @@ def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str) -> st
 
 #: What a path through an application's menus is written with: "File > Open Folder", "Settings › Privacy".
 _ON_TO = re.compile(r"\s*(?:>|›|→|»)\s*")
+#: A path through menus as it stands in a sentence, its marks with a space each side.
+_ON_TO_IN_A_SENTENCE = re.compile(r"\s(?:>|›|→|»)\s")
+#: What a word may be written inside: quotes, brackets, and the marks that end a clause or a sentence.
+_AROUND_A_WORD = "\"'‘’“”([{)]}.,;:!?"
+#: Marks that end what was said before, so the word after them begins a sentence of its own.
+_ENDS_A_SENTENCE = (".", "!", "?", ":")
+#: What joins two words of one item of a path through menus ("Bluetooth & devices").
+_JOINS_AN_ITEM = frozenset({"&", "+"})
+#: What one path through menus is parsed as.
+_ONE_THING = "it"
+
+
+def _words(line: str) -> list[tuple[int, int, bool, bool, bool, bool]]:
+    """Each word of ``line`` without the marks it is written inside: where it starts and ends, whether it is written
+    with a capital or without one, and whether a mark stands before it or after it."""
+    words = []
+    for found in re.finditer(r"\S+", line):
+        raw = found.group()
+        own = raw.strip(_AROUND_A_WORD)
+        start = found.start() + (raw.index(own) if own else 0)
+        end = start + len(own)
+        letter = own[:1].isalpha()
+        words.append((start, end, letter and own[0].isupper(), letter and own[0].islower(),
+                      not own or start > found.start(), not own or end < found.end()))
+    return words
+
+
+def _paths_held(line: str) -> tuple[str, Any]:
+    """``line`` with each path through menus in it written as "it", and what takes a place in that back to its place
+    in ``line``. A path runs from the item before its first mark to the one after its last ("open Start > Settings >
+    Devices")."""
+    words = _words(line)
+    held_at: list[tuple[int, int]] = []
+    # Its marks are one path while nothing but an item stands between them.
+    paths: list[list[Any]] = []
+    for mark in _ON_TO_IN_A_SENTENCE.finditer(line):
+        between = line[paths[-1][-1].end():mark.start()] if paths else ""
+        if paths and between.strip() and not re.search(r"[.,;:!?](?:\s|$)", between):
+            paths[-1].append(mark)
+        else:
+            paths.append([mark])
+    for path in paths:
+        first = _the_item(words, line, path[0].start(), -1)
+        last = _the_item(words, line, path[-1].end(), 1)
+        if first is None or last is None:
+            continue
+        held_at.append((first[0], last[1]))
+    held, places, at, moved = [], [], 0, 0
+    for start, end in sorted(held_at):
+        held.append(line[at:start])
+        held.append(_ONE_THING)
+        places.append((start + moved, start + moved + len(_ONE_THING), start, end))
+        moved += len(_ONE_THING) - (end - start)
+        at = end
+    held.append(line[at:])
+
+    def back(place: int) -> int:
+        moved = 0
+        for held_start, held_end, start, end in places:
+            if place <= held_start:
+                break
+            if place < held_end:
+                return start
+            moved = end - held_end
+        return place + moved
+
+    return "".join(held), back
+
+
+def _the_item(words: list[tuple[Any, ...]], line: str, at: int, way: int) -> tuple[int, int] | None:
+    """The item of a path through menus that ends (``way`` -1) or begins (1) at ``at``: its words written with a capital,
+    and those joined to them by "&". Read back from a mark, the item stops at the word that begins a sentence, so the
+    step's own verb is no part of it ("Open Start > Settings" is "Start"); where that word is all there is, it is the
+    item ("Settings > Privacy"). None where no such word stands there."""
+    if way < 0:
+        order = [n for n in range(len(words)) if words[n][1] <= at][::-1]
+    else:
+        order = [n for n in range(len(words)) if words[n][0] >= at]
+    if not order or (words[order[0]][1] if way < 0 else words[order[0]][0]) != at:
+        return None
+    # An item's last word may be written without a capital where "&" joins it to the rest ("Bluetooth & devices").
+    joined_on = way < 0 and len(order) > 2 and line[words[order[1]][0]:words[order[1]][1]] in _JOINS_AN_ITEM and (
+        words[order[2]][2])
+    if not (words[order[0]][2] or (joined_on and words[order[0]][3])):
+        return None
+    taken = [order[0]]
+    for n in order[1:]:
+        near = taken[-1]
+        between = line[min(words[near][1], words[n][1]):max(words[near][0], words[n][0])]
+        if not between.isspace():
+            break
+        joined = line[words[n][0]:words[n][1]] in _JOINS_AN_ITEM or line[words[near][0]:words[near][1]] in _JOINS_AN_ITEM
+        if not (words[n][2] or joined) or (words[n][5] if way < 0 else words[n][4]):
+            break
+        taken.append(n)
+    if way < 0 and len(taken) > 1:
+        first = taken[-1]
+        ahead = [w for w in words[:first] if w[2] or w[3]]
+        if not ahead or not (words[first - 1][2] or words[first - 1][3]) or any(
+                mark in line[words[first - 1][1]:words[first][0]] for mark in _ENDS_A_SENTENCE):
+            taken.pop()
+    span = sorted(taken)
+    return words[span[0]][0], words[span[-1]][1]
 
 
 def _one_press_each(step: str) -> list[str]:
@@ -178,15 +309,23 @@ def _one_press_each(step: str) -> list[str]:
     step was taken as done before its last item was pressed. Where a part after the first begins with no letter, it is
     no path ("make sure the count > 5") and the step is left whole."""
     parts = [part for part in _ON_TO.split(step)]
-    if len(parts) < 2 or not all(part[:1].isalpha() for part in parts[1:]) or not parts[0].strip():
+    if len(parts) < 2 or not all(part[:1].isalpha() for part in parts[1:]):
         return [step]
-    return [parts[0], *(_the_same_way(parts[0], part) for part in parts[1:])]
+    # Each later item stands where the first item stood, read off the words as the path was ("With Finder in front,
+    # click Go > Downloads" is "... click Downloads"); where no first item can be read so, where the step acts.
+    mark = _ON_TO.search(step)
+    item = _the_item(_words(step), step, mark.start(), -1) if mark else None
+    if item is None and not parts[0].strip():
+        return [step]
+    return [parts[0], *((step[:item[0]] + part) if item is not None else _the_same_way(parts[0], part)
+                        for part in parts[1:])]
 
 
 def _the_same_way(first: str, item: str) -> str:
     """``item`` put where the last thing the step ``first`` acts on stands, so it is done as that was: "Go to File" and
     "Settings" make "Go to Settings". The step's own first word and ``item`` where the parse gives no such thing."""
-    for parsed in parse(first):
+    held, back = _paths_held(first)
+    for parsed in parse(held):
         sentence = _Sentence(parsed)
         verbs = sentence.steps()
         if not verbs:
@@ -196,7 +335,7 @@ def _the_same_way(first: str, item: str) -> str:
             break
         own = [word for word in sentence.subtree(things[-1])
                if not (_relation(word) == "case" and int(word.head) == int(things[-1].id))]
-        return first[:min(_start(word) for word in own)] + item
+        return first[:back(min(_start_parsed(word) for word in own))] + item
     return f"{first.split()[0]} {item}"
 
 
@@ -209,17 +348,24 @@ def steps_in(text: str, toward: str = "") -> list[str]:
     for line in str(text or "").splitlines():
         if not line.strip():
             continue
-        for parsed in parse(line):
+        held, back = _paths_held(line)
+        for parsed in parse(held):
             sentence = _Sentence(parsed)
             steps = sentence.steps()
             at = {int(w.id) for w in steps}
             choices = sentence.choices(at) if toward.strip() else []
             first = len(offered)
             offered.extend([] for _ in choices)
+            alone = _a_path_alone(sentence, line, back)
+            if alone and not steps:
+                found.append((alone, None))
             for verb in steps:
-                step = _step_text(sentence, verb, at, line)
+                step = _step_text(sentence, verb, at, line, back)
                 if not step:
                     continue
+                subject = sentence.subject(verb)
+                if subject is not None and sentence.set_off(subject, verb) and _a_path(subject, line, back):
+                    found.append((_a_path(subject, line, back), None))
                 among = next((first + n for n, one in enumerate(choices) if int(verb.id) in one), None)
                 if among is not None:
                     offered[among].append(len(found))
@@ -228,6 +374,26 @@ def steps_in(text: str, toward: str = "") -> list[str]:
     return [press for at, (step, among) in enumerate(found)
             if among is None or taken.get(among) is None or offered[among][taken[among]] == at
             for press in _one_press_each(step)]
+
+
+def _a_path(word: Any, line: str, back: Any) -> str:
+    """The path through menus ``word`` was parsed for, as ``line`` writes it; "" where it stands for none."""
+    said = line[back(_start_parsed(word)):back(_end_parsed(word))]
+    return said if _ON_TO_IN_A_SENTENCE.search(said) else ""
+
+
+def _a_path_alone(sentence: _Sentence, line: str, back: Any) -> str:
+    """A path through menus that is all a sentence says, apart from marks and what it sets in brackets ("File > Auto
+    Save", "Run > Start Debugging (F5)"): a way through the menus with no verb of its own. "" where it says more."""
+    depth, said = 0, []
+    for word in sentence.words:
+        if word.text in _OPENS:
+            depth += 1
+        elif word.text in _CLOSES:
+            depth = max(0, depth - 1)
+        elif not depth and word.upos != "PUNCT":
+            said.append(word)
+    return _a_path(said[0], line, back) if len(said) == 1 else ""
 
 
 def _taken_of(toward: str, offered: list[list[str]]) -> dict[int, int | None]:

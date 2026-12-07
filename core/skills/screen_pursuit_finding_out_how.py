@@ -269,6 +269,13 @@ async def _told_then_asked(keep: dict[str, Any], request: str, first: str, app: 
         current = asyncio.current_task()
         if current is not None:
             following["asking"][first] = current
+    elif told and told[0] != first:
+        # One act, asked about in its own words: without who it was put to or how ("can you"). LIVE 7 December 2026
+        # she asked her sources "How do I can you play a game ...?".
+        first = following["doing"] = told[0]
+        current = asyncio.current_task()
+        if current is not None:
+            following["asking"][first] = current
     question = the_question(first, app)
     if not question or question in following["asked"] or len(following["asked"]) >= QUESTIONS_AT_MOST:
         return first in following["read"]
@@ -339,14 +346,22 @@ async def find_out_how_a_step_is_done(keep: dict[str, Any], doing: str, app: str
         return False
     step = held["steps"][index]
     inner = None
-    if held["depth"] < DEEPEST and await find_out_how(keep, step, app, wait_s=wait_s, depth=held["depth"] + 1):
+    opened = held.setdefault("opened", [])
+    if (held["depth"] < DEEPEST and step not in opened
+            and await find_out_how(keep, step, app, wait_s=wait_s, depth=held["depth"] + 1)):
         inner = found_out_how(keep, step)
+    # Steps of it that hold it again do not say how it is done, and a step is put in its own steps' place once. LIVE 7
+    # December 2026 asked how a step was done, she was given the page she had read it on: its steps stood where it
+    # stood, she was at it again, and her steps grew at every look, so no look was fruitless and the run never ended.
+    if inner is not None and _plain(step).casefold() in {_plain(one).casefold() for one in inner["steps"]}:
+        inner = None
     if inner is None or inner is held:
         held["cannot"] = sorted(set(held["cannot"]) | {index})
         logger.info("a step of how to %r she cannot do: %r", doing[:60], step[:80])
         return False
     # The step's own steps stand where it stood, and it is done when they are.
     more = len(inner["steps"]) - 1
+    opened.append(step)
     held["steps"] = [*held["steps"][:index], *inner["steps"], *held["steps"][index + 1:]]
     held["cannot"] = [i + more if i > index else i for i in held["cannot"]]
     return True
