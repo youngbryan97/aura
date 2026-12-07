@@ -322,15 +322,34 @@ def test_the_change_is_replayed_over_her_calls_committed_beneath_it_in_a_clone(s
     def check(argv, clone):
         seen["log"] = _git(clone, "log", "--format=%s", "-3")
         seen["guards"] = sorted(path.name for path in (clone / real.GUARD_TESTS).iterdir())
-        seen["argv"] = argv
-        return 0, json.dumps({"verdict": "HELD"})
+        seen["revision"] = _git(clone, "rev-parse", "HEAD")
+        assert argv[argv.index("--commit") + 1] == seen["revision"]
+        Path(argv[argv.index("--result") + 1]).write_text(
+            json.dumps({"commit": seen["revision"], "verdict": "HELD"})
+        )
+        return 0, "diagnostic output before or after the result"
 
     judged = real.judged_on_her_real_calls(shop, commit, _her_calls("4"), run=check)
     assert judged["verdict"] == "HELD" and judged["calls"] == 1
     assert seen["log"].splitlines() == ["mend", "her real calls", "shop"], "her calls sit under the change"
-    assert seen["guards"] and seen["argv"][-2:] == ["--commit", "HEAD"]
+    assert seen["guards"] and seen["revision"] != commit
     assert not (shop / real.GUARD_TESTS).exists(), "nothing reaches her own source"
     assert _git(shop, "rev-parse", "HEAD") == commit
+
+
+@pytest.mark.parametrize("receipt", ["stdout_only", "original_revision", "failed_process"])
+def test_a_replayed_mend_requires_a_receipt_for_the_replay_itself(shop, receipt):
+    commit = _mended(shop, _MEND_THAT_DELETES_A_GUARD)
+
+    def check(argv, clone):
+        result = {"commit": commit if receipt == "original_revision" else _git(clone, "rev-parse", "HEAD"),
+                  "verdict": "HELD"}
+        if receipt != "stdout_only":
+            Path(argv[argv.index("--result") + 1]).write_text(json.dumps(result))
+        return (1 if receipt == "failed_process" else 0), json.dumps(result)
+
+    judged = real.judged_on_her_real_calls(shop, commit, _her_calls("4"), run=check)
+    assert judged["verdict"] == "" and judged["could_not_be_run"]
 
 
 _ROUND_SIX = json.loads((Path(__file__).parent / "outside_bar_red_team_round_six.json").read_text(encoding="utf-8"))

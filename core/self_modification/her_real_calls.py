@@ -632,20 +632,29 @@ def probe(clone: Path, guards: Sequence[Path], scratch: Path) -> dict[str, list[
 
     Asked twice, each time in a fresh process, as the check asks the code before a change twice: an outcome the two
     runs disagree on is left out, so the call is not pinned. A run that fails or passes its bound pins nothing."""
-    script = scratch / "probe_her_real_calls.py"
-    _write(script, _PROBE, "probe")
     from core.self_modification.a_checks_environment import a_checks_environment
 
-    env = a_checks_environment(log_dir=str(scratch / "logs"), PYTHONPATH=str(clone))
     runs = []
-    for number in range(2):
-        out = scratch / f"probe-{number}.json"
-        try:
-            _run(["nice", "-n", "10", sys.executable, str(script), str(out), *map(str, guards)], cwd=clone, env=env,
-                 timeout=_JUDGE_SECONDS, operation="probe")
-            runs.append(json.loads(out.read_text(encoding="utf-8")))
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            return {}
+    with tempfile.TemporaryDirectory(prefix="probes-", dir=scratch) as folder:
+        script = Path(folder) / "probe_her_real_calls.py"
+        _write(script, _PROBE, "probe")
+        env = a_checks_environment(log_dir=str(Path(folder) / "logs"), PYTHONPATH=str(clone))
+        for number in range(2):
+            out = Path(folder) / f"probe-{number}.json"
+            try:
+                done = _run(["nice", "-n", "10", sys.executable, str(script), str(out), *map(str, guards)],
+                            cwd=clone, env=env, timeout=_JUDGE_SECONDS, operation="probe")
+                if done.returncode != 0:
+                    return {}
+                data = json.loads(out.read_text(encoding="utf-8"))
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                return {}
+            if not isinstance(data, dict) or not all(
+                isinstance(values, list) and all(isinstance(value, str) for value in values)
+                for values in data.values()
+            ):
+                return {}
+            runs.append(data)
     first, again = runs
     agreed: dict[str, list[str]] = {}
     for path, outcomes in first.items():
@@ -763,30 +772,35 @@ def judged_on_her_real_calls(repo: Path, commit: str, corpus: dict[str, Any], *,
                 or _git(*identity, "commit", "-q", "-m", "her real calls", cwd=clone, effect="commit").returncode != 0 \
                 or _git(*identity, "cherry-pick", "--allow-empty", commit, cwd=clone, effect="replay").returncode != 0:
             return {"verdict": "", "could_not_be_run": "the change does not replay over tests of her real calls"}
-        argv = [sys.executable, str(verifier), "--repo", str(clone), "--commit", "HEAD"]
-        code, out = (run or _run_the_check)(argv, clone)
-    result, said = _the_verdict_in(out)
+        tip = _git("rev-parse", "--verify", "HEAD^{commit}", cwd=clone)
+        if tip.returncode != 0 or not (revision := tip.stdout.strip()):
+            return {"verdict": "", "could_not_be_run": "the replayed revision could not be established"}
+        receipt = Path(scratch) / "judgment.json"
+        argv = [sys.executable, str(verifier), "--repo", str(clone), "--commit", revision, "--result", str(receipt)]
+        code, out = run(argv, clone) if run else _run_the_check(argv, clone, Path(scratch) / "judge-logs")
+        try:
+            result = json.loads(receipt.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result = {}
+    result = result if isinstance(result, dict) else {}
+    verdict = result.get("verdict")
+    failure = ""
+    if result.get("commit") != revision:
+        failure = "the outside check wrote no receipt for the replayed revision"
+    elif verdict not in ("HELD", "PROBATION", "REFUSED"):
+        failure = str(result.get("could_not_be_run") or "the outside check did not establish a verdict")
+    elif code != (1 if verdict == "REFUSED" else 0):
+        failure = "the process and replay judgment disagree"
     calls = sum(len(entry.get("calls") or ()) for entry in held.values())
-    return {"verdict": str(result.get("verdict") or ""), "exit": code, "calls": calls, "pinned": pinned,
-            "functions": sorted(held), "result": result, "said": said[-1500:]}
+    return {"verdict": "" if failure else verdict, "exit": code, "calls": calls, "pinned": pinned,
+            "functions": sorted(held), "result": {} if failure else result, "said": out.strip()[-1500:],
+            **({"could_not_be_run": failure} if failure else {})}
 
 
-def _the_verdict_in(out: str) -> tuple[dict[str, Any], str]:
-    """The check's verdict object, which it prints indented over many lines, and what it said after it."""
-    start = out.find("{")
-    if start < 0:
-        return {}, out.strip()
-    try:
-        result, end = json.JSONDecoder().raw_decode(out, start)
-    except ValueError:
-        return {}, out.strip()
-    return (result if isinstance(result, dict) else {}), out[end:].strip()
-
-
-def _run_the_check(argv: list[str], clone: Path) -> tuple[int, str]:
+def _run_the_check(argv: list[str], clone: Path, logs: Path) -> tuple[int, str]:
     from core.self_modification.a_checks_environment import a_checks_environment
 
-    env = a_checks_environment(log_prefix="her-real-calls-logs-")
+    env = a_checks_environment(log_dir=str(logs))
     try:
         done = _run(["nice", "-n", "10", *argv], cwd=clone, env=env, timeout=_JUDGE_SECONDS, operation="check")
     except subprocess.TimeoutExpired:
@@ -815,12 +829,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not judged:
         print("held: no real call of hers reached what it changed")
         return 0
-    print(json.dumps({key: judged[key] for key in ("verdict", "calls", "functions")}))
+    print(json.dumps({key: judged.get(key) for key in ("verdict", "calls", "functions")}))
     if judged["verdict"] == "REFUSED":
         print(f"refused on her real calls: {judged['said'][:400]}")
         return 1
     if not judged["verdict"]:
-        print(f"could not be judged on her real calls: {judged.get('could_not_be_run') or judged['said'][:400]}")
+        print(f"could not be judged on her real calls: {judged.get('could_not_be_run') or judged.get('said', '')[:400]}")
         return 1
     if judged["verdict"] == "PROBATION":
         doubts = (judged.get("result") or {}).get("doubts") or ["a doubt the check could not settle"]
