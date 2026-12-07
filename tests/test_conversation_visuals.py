@@ -101,3 +101,31 @@ def test_changed_source_has_no_current_measurement(tmp_path):
     (tmp_path / SOURCES[0]).write_text("unmeasured change")
     with pytest.raises(NothingMeasured):
         measured_presentation(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_a_delayed_overlay_acknowledgement_does_not_taint_an_action_or_skip_capture_suspension(monkeypatch):
+    from core.event_bus import get_event_bus
+
+    async def publish(*args):
+        return None
+
+    class DelayedAcknowledgement(Page):
+        async def evaluate(self, script, *args):
+            self.calls.append((script, args))
+            if "?.show" in script:
+                raise TimeoutError
+            return True
+
+    faults = []
+    monkeypatch.setattr(get_event_bus(), "publish", publish)
+    monkeypatch.setattr(presence, "record_degradation", lambda *args, **kwargs: faults.append(args))
+    page = DelayedAcknowledgement()
+    browser = SimpleNamespace(page=page, visible=True, _presence_available=True)
+
+    await presence.show_activity(browser, "reading")
+    async with presence.without_presence(page):
+        assert "suspend" in page.calls[-1][0]
+
+    assert "resume" in page.calls[-1][0]
+    assert faults == []

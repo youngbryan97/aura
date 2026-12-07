@@ -91,6 +91,13 @@ async def show_activity(browser: Any, action: str, *, stage: str = "started", bo
     if page is None:
         return
     try:
+        # The page may apply the mark before the transport acknowledges it.
+        # Keep it eligible for suspension during a capture even after timeout.
+        if action != "closed":
+            try:
+                _VISIBLE_UNTIL[page] = math.inf
+            except TypeError:
+                pass  # A transport without weak-reference support cannot track its overlay.
         point = await asyncio.wait_for(page.evaluate(
             "data => window.__auraBrowserPresence?.show(data)",
             {"action": action, "stage": stage, "box": box, "point": _last_point_of(browser)},
@@ -100,7 +107,10 @@ async def show_activity(browser: Any, action: str, *, stage: str = "started", bo
                 _LAST_POINT[browser] = {"x": float(point["x"]), "y": float(point["y"])}
             except TypeError:
                 pass  # not a failure: a browser object that cannot be weakly referenced keeps no pointer
-        _VISIBLE_UNTIL[page] = 0.0 if action == "closed" else math.inf
+        if action == "closed":
+            _VISIBLE_UNTIL[page] = 0.0
+    except TimeoutError:
+        logger.debug("Browser activity overlay did not acknowledge %s/%s within its display budget", action, stage)
     except (*_ERRORS, _PageError) as why:
         record_degradation("browser_presence", why, severity="debug", action="continued without the browser activity overlay")
 
