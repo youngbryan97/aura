@@ -152,6 +152,48 @@ def _kinds_met_again_under_new_looks(start: dict, learned: Any) -> dict[str, str
     return again
 
 
+def _kinds_drawn_another_way(start: dict, learned: Any, looks: Any) -> dict[str, str]:
+    """Each kind a board read at its start names that her record's start does not, standing on some of the squares one
+    kind of her record's start began on while that kind stands on the rest, and whose look is likest that kind's of all
+    she keeps, as that kind's is likest it: the name of that kind, of which it is another drawing. A piece can show
+    another outline in one side's colour than in the other's. LIVE 5 December 2026, after her knight's name was put back,
+    the other side's knights read under a second look of the knight, a hair past the cut between alike and unlike; the
+    start was written over with her knights as one kind and theirs as another, worth 131 to her search where hers were
+    worth 280, and none of the 409 answers she had prepared stood at the start of a game any more."""
+    from core.perception.pieces_by_their_look import _apart
+
+    kept = getattr(learned, "start", None) or {}
+    drawings = list(getattr(looks, "kinds", None) or [])
+    if not kept or not start or len(drawings) < 2:
+        return {}
+    columns = 1 + max(column for _row, column in kept)
+    kept_kinds = {kind for _side, kind in kept.values()}
+    read_kinds = {kind for _side, kind in start.values() if kind is not None}
+
+    def where(board: dict, kind: str, turned: bool) -> frozenset:
+        return frozenset((row, columns - 1 - column) if turned else (row, column)
+                         for (row, column), (_side, named) in board.items() if named == kind)
+
+    def a_look(kind: str) -> int | None:
+        return int(kind) if kind.isdecimal() and int(kind) < len(drawings) else None
+
+    def likest(one: int) -> int:
+        return min((_apart(drawings[one], drawings[other]), other) for other in range(len(drawings)) if other != one)[1]
+
+    drawn: dict[str, str] = {}
+    for new in sorted(read_kinds - kept_kinds):
+        if a_look(new) is None:
+            continue
+        for turned in (False, True):
+            stands = where(start, new, turned)
+            was = [kind for kind in kept_kinds & read_kinds if a_look(kind) is not None
+                   and stands < where(kept, kind, False) <= stands | where(start, kind, turned)]
+            if len(was) == 1 and likest(int(new)) == int(was[0]) and likest(int(was[0])) == int(new):
+                drawn[new] = was[0]
+                break
+    return drawn
+
+
 def _fewer_than_it_begins_with(start: dict, learned: Any) -> bool:
     """Whether a board read as two sides at their start holds fewer pieces than her record says this board's game
     begins with."""
@@ -327,6 +369,11 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             seat.start = {square: (side, was if kind == new else kind) for square, (side, kind) in seat.start.items()}
             logger.warning("in %r a look read as a new kind %s stands where kind %s began, and is read as %s",
                            target_app, new, was, was)
+        for drawn, kind in _kinds_drawn_another_way(seat.start, learned, seat.looks).items():
+            seat.looks.also_drawn_as(int(drawn), int(kind))
+            seat.start = {square: (side, kind if named == drawn else named) for square, (side, named) in seat.start.items()}
+            logger.warning("in %r a look read as kind %s stands on some of the squares kind %s began on, and is another "
+                           "drawing of it", target_app, drawn, kind)
     if retained is None and _fewer_than_it_begins_with(seat.start, learned):
         # A game begins with every piece it will have and loses them as it goes: a board of two sides with fewer is a
         # game under way or over. LIVE 25 November 2026 a finished game's board, its sides still apart, was taken for

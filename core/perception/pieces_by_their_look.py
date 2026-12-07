@@ -413,6 +413,10 @@ class Looks:
     #: Looks whose colour read as the other side where they stood at a game's start: their side is the one they began
     #: on, whatever their colour says.
     side_of_kind: dict[int, int] = field(default_factory=dict)
+    #: Looks that are another drawing of a kind kept under another look's name, each with that kind's name: read, they
+    #: are that kind. One kind can show two outlines on one board, one in each side's colour against the empty square,
+    #: and a look learned of each is two looks of one kind.
+    drawn_also: dict[int, int] = field(default_factory=dict)
     #: While the looks are being learned again: the looks kept before, and the cut they were told apart by, so each
     #: look learned again takes the name of the one it is alike with.
     before: list[np.ndarray] = field(default_factory=list, repr=False)
@@ -428,6 +432,23 @@ class Looks:
         sides = {kind: self.side_of_kind[look]} if look in self.side_of_kind else {}
         sides.update({look: self.side_of_kind[kind]} if kind in self.side_of_kind else {})
         self.side_of_kind = {k: v for k, v in self.side_of_kind.items() if k not in (look, kind)} | sides
+        traded = {look: kind, kind: look}
+        drawn = {traded.get(one, one): traded.get(was, was) for one, was in self.drawn_also.items()}
+        self.drawn_also = {one: was for one, was in drawn.items() if one != was}
+
+    def also_drawn_as(self, look: int, kind: int) -> None:
+        """The look named ``look`` is another drawing of the kind named ``kind``: read, it is that kind, and so is every
+        look that was read as ``look``. Its own look is kept, so each drawing is still told apart from the rest."""
+        if not (0 <= look < len(self.kinds) and 0 <= kind < len(self.kinds)):
+            return
+        kind = self.drawn_also.get(kind, kind)
+        if look == kind:
+            return
+        self.drawn_also = {one: (kind if was == look else was) for one, was in self.drawn_also.items()} | {look: kind}
+
+    def _drawn(self, look: int | None) -> int | None:
+        """The kind a look is read as: its own name, or the kind it is another drawing of."""
+        return look if look is None else self.drawn_also.get(look, look)
 
     def as_memory(self) -> dict:
         """The looks she knows on this board, kept with what she learned of the game, so the next sitting calls each
@@ -446,7 +467,8 @@ class Looks:
                                                                                .tobytes()).decode("ascii")}
                           for e in self.empty],
                 "side_colours": [list(c) for c in self.side_colours],
-                "side_of_kind": {str(k): int(v) for k, v in self.side_of_kind.items()}}
+                "side_of_kind": {str(k): int(v) for k, v in self.side_of_kind.items()},
+                "drawn_also": {str(k): int(v) for k, v in self.drawn_also.items()}}
 
     @classmethod
     def from_memory(cls, kept: dict) -> Looks:
@@ -471,9 +493,12 @@ class Looks:
                 return cls()
             empty = [np.frombuffer(base64.b64decode(e["pixels"]), dtype=np.uint8).reshape(e["shape"]).astype(np.float32)
                      for e in kept.get("empty", [])]
+            drawn = {int(k): int(v) for k, v in (kept.get("drawn_also") or {}).items()}
             return cls(kinds=kinds, cut=float(kept.get("cut", 0.0)), sides=[float(s) for s in kept.get("sides", [])],
                        empty=empty, side_colours=[[float(v) for v in c] for c in kept.get("side_colours", [])],
-                       side_of_kind={int(k): int(v) for k, v in kept.get("side_of_kind", {}).items()})
+                       side_of_kind={int(k): int(v) for k, v in kept.get("side_of_kind", {}).items()},
+                       drawn_also={k: v for k, v in drawn.items()
+                                   if 0 <= k < len(kinds) and 0 <= v < len(kinds) and k != v})
         except (TypeError, ValueError, binascii.Error, zlib.error):
             return cls()
 
@@ -529,9 +554,10 @@ class Looks:
                 closest = int(np.argmin(apart))
                 kind: int | None = closest if apart[closest] <= self.cut else None
                 if kind is None:
-                    nearest[(row, column)] = closest
+                    nearest[(row, column)] = self._drawn(closest)
             else:
                 kind = self._kind_of(look)
+            kind = self._drawn(kind)
             side = self.side_of_kind.get(kind, self._side_of(colour)) if kind is not None else self._side_of(colour)
             cells[row][column] = (side, kind)
         return PiecesSeen(lattice, cells, nearest)
@@ -631,16 +657,16 @@ class Looks:
         for current, previous in by_kind.items():
             kinds[previous] = self.kinds[current]
         return replace(self, kinds=kinds, side_of_kind={by_kind[k]: side for k, side in self.side_of_kind.items()
-                                                       if k in by_kind})
+                                                       if k in by_kind}, drawn_also=dict(kept.drawn_also))
 
     def _kind_of(self, look: np.ndarray, among: set[int] | None = None) -> int:
         """The kind a look is, a new one where it is like none kept; a kind's look is kept as the first seen of it."""
-        choices = [i for i in range(len(self.kinds)) if among is None or i in among]
+        choices = [i for i in range(len(self.kinds)) if among is None or self._drawn(i) in among]
         if choices:
             apart = [_apart(look, self.kinds[i]) for i in choices]
             nearest = int(np.argmin(apart))
             if apart[nearest] <= self.cut:
-                return choices[nearest]
+                return self._drawn(choices[nearest])
         self.kinds.append(look)
         return len(self.kinds) - 1
 

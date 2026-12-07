@@ -255,7 +255,7 @@ def a_start_known_again(picture: Any, looks: Looks, learned: HowThePiecesMove) -
         grid = detect(picture)
         if grid is None or (grid.rows, grid.columns) != (learned.rows, learned.columns):
             continue
-        current = Looks(before=list(looks.kinds), cut_before=looks.cut)
+        current = Looks(before=list(looks.kinds), cut_before=looks.cut, drawn_also=dict(looks.drawn_also))
         seat = a_board_of_two_sides_at_its_start(picture, current, lattice=grid)
         if seat is not None and (seat.start == opening or seat.start == turned):
             return seat
