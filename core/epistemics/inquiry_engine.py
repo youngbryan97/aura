@@ -1,6 +1,7 @@
 """Persistent inquiries with bounded local research and checked answers."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -42,6 +43,8 @@ from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
 
 _DISPUTE_ID_PREFIX = "fact-dispute:"
+#: A claim about the world that a person told her, held open until her sources settle it.
+_TOLD_ID_PREFIX = "told-claim:"
 #: The unknown an open question's possible answers are held under (core/cognition/what_could_still_be.py): every
 #: answer a source told, held at once and weighed by the sources that told it, until a checked answer rules the rest out.
 THE_ANSWER = "the answer"
@@ -305,6 +308,26 @@ def possible_answers(q: OpenQuestion) -> list[tuple[str, float]]:
     return list(held.spread(THE_ANSWER).items()) if held is not None else []
 
 
+def a_person(by: str) -> str:
+    """A person as a source with a record of their own: what ``by`` tells her is scored apart from what anyone else
+    tells her, and apart from her library and the web."""
+    return f"what {' '.join(str(by).split()) or 'a person'} told her"
+
+
+def how_much_a_check_would_teach(record: dict[str, list[int]], where: str, *, waiting: int = 0) -> float:
+    """How much settling one more of ``where``'s tellings would tell her about how often it is right: the spread of
+    Beta(right + 1, wrong + 1) over its spread before any check. 1.0 for a source never checked, falling toward 0.0 as
+    checks accumulate, whichever way they went.
+
+    ``waiting`` tellings of the same source already held open will be checked first, so they count as checks under
+    way, split between right and wrong by the record so far: ten claims from one person teach less each than one."""
+    right, of = (record.get(where) or [0, 0])[:2]
+    p = (right + 1.0) / (of + 2.0)
+    a, b = right + waiting * p + 1.0, max(0, of - right) + waiting * (1.0 - p) + 1.0
+    spread = math.sqrt(a * b / ((a + b) ** 2 * (a + b + 1.0)))
+    return spread / math.sqrt(1.0 / 12.0)
+
+
 # ─── InquiryEngine ───────────────────────────────────────────────────────────
 
 class InquiryEngine:
@@ -393,6 +416,44 @@ class InquiryEngine:
         self._trim_to_max()
         self._save()
         logger.info("New inquiry: [%s] %s", domain, question[:80])
+        return q
+
+    def hear_a_claim(self, claim: str, by: str) -> OpenQuestion | None:
+        """A claim about the world that ``by`` told her, held open as a question whose answer they told: the claim
+        holds. Their telling is weighed by their own record (``a_person``), and when her sources settle the claim that
+        record moves. The same claim told again by someone else is the same question with a second telling.
+
+        Its urgency is ``how_much_a_check_would_teach`` about the teller, so with only ``MAX_ACTIVE`` questions held, a
+        claim from someone she has rarely checked keeps its place over one from someone she has checked often."""
+        claim = " ".join(str(claim or "").split())
+        if not claim or len(claim) > 500:
+            return None
+        where, record = a_person(by), self._reliability_record()
+        identity = f"{_TOLD_ID_PREFIX}{hashlib.sha256(claim.lower().encode()).hexdigest()[:16]}"
+        waiting = sum(
+            1 for held in self._questions
+            if held.id != identity and any(t.get("where") == where for t in held.told)
+        )
+        teaches = how_much_a_check_would_teach(record, where, waiting=waiting)
+        q = self._get_by_id(identity)
+        if q is None:
+            now = time.time()
+            q = OpenQuestion(identity, claim, "told_claim", teaches, now, now)
+            self._questions.append(q)
+        else:
+            q.urgency = max(q.urgency, teaches)
+            q.last_active = time.time()
+        told_answer(
+            q, HOLDS, f"{by} said so", reliability_of(record, where)[0], where=where, address=f"conversation:{by}",
+            digest=hashlib.sha256(f"{by}\n{claim}".encode()).hexdigest(),
+        )
+        self._trim_to_max()
+        return q if self._get_by_id(identity) is q else None
+
+    async def hear_a_claim_async(self, claim: str, by: str) -> OpenQuestion | None:
+        """``hear_a_claim`` on the event loop, with the record written off it."""
+        q = self.hear_a_claim(claim, by)
+        await off_the_loop(self._save)
         return q
 
     def add_evidence(self, question_id: str, content: str, source: str,
@@ -843,6 +904,10 @@ class InquiryEngine:
             "avg_confidence":   round(
                 sum(q.confidence for q in self._questions) / max(1, len(self._questions)), 2
             ),
+            "told_claims_open": sum(q.id.startswith(_TOLD_ID_PREFIX) for q in self._questions),
+            "how_often_each_source_was_right": {
+                where: {"right": right, "of": of} for where, (right, of, *_) in self._reliability_record().items()
+            },
         }
 
 

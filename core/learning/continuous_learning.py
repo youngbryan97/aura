@@ -223,17 +223,22 @@ class ContinuousLearningEngine(AuraBaseModule):
 
         Her model was asked to extract facts from the exchange until 6 December 2026, her own reply included, and every
         fact it wrote was kept as a fact. Her reply is not read here: what she said is not something she learned. A claim
-        about the world is kept as theirs and unverified, for a source of hers to settle.
+        about the world is kept as theirs and unverified, and held open in her inquiries as their telling, so that when
+        her sources settle it, how often this person is right is scored (InquiryEngine.hear_a_claim).
         """
         if not self.knowledge:
             return
         by = user_name or "the person"
+
+        claims: list[str] = []
 
         def keep() -> int:
             from core.cognition.what_a_person_tells import CLAIM, DISLIKES, LIKES, what_a_person_tells
 
             kept = 0
             for told in what_a_person_tells(user_input, by=by):
+                if told.kind == CLAIM:
+                    claims.append(told.said)
                 self.knowledge.add_knowledge(
                     content=f"{by} said: {told.said}",
                     type="preference" if told.kind in (LIKES, DISLIKES) else "user_message",
@@ -251,6 +256,19 @@ class ContinuousLearningEngine(AuraBaseModule):
         except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as e:
             record_degradation('continuous_learning', e)
             self.logger.debug("What the person told her was not kept: %s", e)
+        if not claims:
+            return
+        from core.container import ServiceContainer
+
+        inquiries = ServiceContainer.get("inquiry_engine", default=None)
+        if inquiries is None:
+            return
+        try:
+            for claim in claims:
+                await inquiries.hear_a_claim_async(claim, by)
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as e:
+            record_degradation('continuous_learning', e)
+            self.logger.debug("A claim %s told her was not held open: %s", by, e)
 
     async def get_relevant_context(self, current_input: str, user_name: Optional[str] = None) -> str:
         """Retrieves synthesized context (patterns + person info) for prompt augmentation.
