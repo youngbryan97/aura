@@ -51,7 +51,7 @@ class EnhancedWebSearchSkill(BaseSkill):
     inquiry_registration: ClassVar[str] = name
     default_inquiry_source: ClassVar[str] = "public_web"
     inquiry_locator: ClassVar[str] = "on"
-    inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"search"})
+    inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"search", "find"})
     # Page reads use the caller's count and share the search owner's work bounds.
     timeout_seconds = 180.0
     metabolic_cost = 2

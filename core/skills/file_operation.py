@@ -122,6 +122,7 @@ class FileOpInput(OperationInput):
             literal_content_readback,
             literal_end_placement,
             literal_existence_question,
+            literal_ordered_replacement,
             literal_ordered_selection,
             literal_owned_referent,
             literal_resource_revision,
@@ -149,6 +150,13 @@ class FileOpInput(OperationInput):
             return file_operation_evidence(request, source=operand.source, requested=expected, observed_arguments={
                 "path": operand.value, "start_line": int(start.value), "end_line": int(end.value),
             }), selection
+        replacement = literal_ordered_replacement(request, ArgumentType.FILESYSTEM_PATH, cls.model_fields)
+        if replacement is not None:
+            target, payload, bounds = replacement
+            expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.REPLACE_LINES.value),))
+            return file_operation_evidence(request, source=target.source, requested=expected, observed_arguments={
+                "path": target.value, "content": payload.value, **{name: value for name, (value, _) in bounds.items()},
+            }), (target, payload)
         referred = literal_owned_referent(request, ArgumentType.FILESYSTEM_PATH, nominal_class="file")
         if referred is not None and referred[0] == "delete":
             _, target = referred

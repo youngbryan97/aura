@@ -96,6 +96,21 @@ def admits_inquiry_relation(owner: Any, relation: tuple[str, str, str]) -> bool:
             and predicate in getattr(owner, "inquiry_locator_predicates", ()))
 
 
+
+def points_back_to_an_inquiry(request: str) -> bool:
+    """Prove only the need for a reference, leaving its subject unresolved."""
+    from core.language.search_request import read_search_request
+
+    read = read_search_request(request, grammar_only=True)
+    if read.decided_by != "instruction" or not read.about_the_world or read.query:
+        return False
+    if _written_in(request):
+        return False
+    document, _ = _read_as_asked(request)
+    if document is None or len(tuple(document.sents)) != 1 or len(requested_predicates(document)) != 1:
+        return False
+    return sum(part.reference for part in held_in(request)) == 1
+
 def _instruction_topic(request: str, observations: list[Any]) -> str:
     """Keep a single established search direction and its owned topic."""
     from core.language.search_request import read_search_request

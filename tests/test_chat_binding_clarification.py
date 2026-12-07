@@ -447,3 +447,65 @@ async def test_registered_command_checks_current_identity_before_governed_dispat
     name, arguments, context = calls[0]
     assert name == registration.name and arguments == {"package_name": "local-example"}
     assert context["authorised_effect_scope"] == "privileged_mutation"
+
+
+def test_fronted_resource_and_ordered_replacement_bind_as_one_effect():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.file_operation import FileOpInput
+
+    said = "In `/tmp/aura/outline.txt`, replace lines 14 through 19 with 'A separate section'."
+    proof, detail = bind_exact_operation_request(FileOpInput, said, eligible={"write", "patch"})
+    assert not detail and proof is not None
+    assert proof.given == {
+        "action": "patch", "path": "/tmp/aura/outline.txt", "start_line": 14,
+        "end_line": 19, "content": "A separate section",
+    }
+    assert bind_exact_operation_request(FileOpInput, said, eligible={"write"})[0] is None
+    assert bind_exact_operation_request(
+        FileOpInput, said.removesuffix(".") + " and email it.", eligible={"patch"},
+    )[0] is None
+    assert bind_exact_operation_request(
+        FileOpInput, said.replace("14 through 19", "19 through 14"), eligible={"patch"},
+    )[0] is None
+
+
+@pytest.mark.asyncio
+async def test_referential_inquiry_requires_a_same_session_public_query(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_memory_state, chat_no_reply
+
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, web)
+    history = []
+    calls = []
+
+    async def recent(**request):
+        assert (request["session_id"], request["allow_cross_session"]) == ("session", False)
+        return history
+
+    async def dispatch(name, arguments, **_context):
+        calls.append((name, arguments))
+        return {"ok": False, "status": "replay_effect_intercepted"}
+
+    async def no_reply(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        missing = await clarification.run_bound_inquiry("Search that")
+        assert json.loads(missing.body)["status"] == "inquiry_arguments_open"
+    history.append({"exchange_id": "owned-referent", "user": "Here is a message from my colleague."})
+    with _owned_turn("unrelated"), bind_turn(TurnOutcome()):
+        unrelated = await clarification.run_bound_inquiry("Search that")
+        assert json.loads(unrelated.body)["status"] == "inquiry_arguments_open"
+    assert not calls
+    history[-1]["user"] = "On the internet, find `coastal dune restoration`."
+    with _owned_turn("repeat"), bind_turn(TurnOutcome()) as outcome:
+        result = await clarification.run_bound_inquiry("Search that")
+        assert json.loads(result.body)["status"] == "replay_effect_intercepted"
+        receipt, = [row for row in outcome.receipts() if row["kind"] == "inquiry_arguments_bound"]
+        assert receipt["payload"]["query_from_exchange"] == "owned-referent"
+    assert calls == [(web.name, {"query": "coastal dune restoration"})]

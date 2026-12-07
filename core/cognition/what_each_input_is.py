@@ -1380,6 +1380,65 @@ def literal_container_membership(
         return None
     return operand
 
+
+def literal_ordered_replacement(
+    said: str, kind: ArgumentType, fields: Mapping[str, Any],
+) -> tuple[Held, Held, dict[str, tuple[Any, Held]]] | None:
+    """Read a literal replacement inside an interval of a named resource."""
+    written = _written_in(said)
+    literals = [row for row in written if row[0] != "number"]
+    if len(literals) != 2 or literals[1][0] != "quoted words":
+        return None
+    plain, begins = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    root = next(doc.sents).root
+    if (root.lemma_ != "replace" or requested_predicates(doc) != {root.i}
+            or the_verbs_asked_of_her(plain) != ["replace"]):
+        return None
+    participants = [
+        token for token in doc if (index := begins.get(token.idx - ahead)) is not None
+        and written[index][0] != "number"
+    ]
+    if len(participants) != 2:
+        return None
+    locator, replacement = participants
+    for part, relation in ((locator, "in"), (replacement, "with")):
+        if (part.dep_ != "pobj" or part.head.dep_ != "prep"
+                or part.head.lemma_ != relation or part.head.head != root):
+            return None
+    if not locator.i < root.i < replacement.i:
+        return None
+    input_values: dict[str, tuple[Any, Held]] = {}
+    gaps: dict[str, str] = {}
+    _addressed_intervals(said, held_in(said), fields, (), input_values, gaps, {})
+    if gaps or len(input_values) != 2:
+        return None
+    intervals = {part.construction_span for _, part in input_values.values()}
+    if len(intervals) != 1 or None in intervals:
+        return None
+    interval = next(iter(intervals))
+    assert interval is not None
+    covered = {root.i, locator.i, locator.head.i, replacement.i, replacement.head.i}
+    covered.update(word.i for noun in participants for word in noun.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if any(word.i not in covered and not (word.is_space or word.is_punct
+                or (word.head == root and word.dep_ in {"nsubj", "aux", "intj"})
+                or interval[0] <= _back(written, word.idx - ahead) < interval[1])
+           for word in doc if word.idx >= ahead):
+        return None
+    digest = hashlib.sha256(said.encode()).hexdigest()
+
+    def observed(item: tuple[str, str, int, int], relation: ClauseContent) -> Held:
+        sort, value, start, end = item
+        return Held(value, sort, relation.value, "what was said", (start, end),
+                    utterance_digest=digest, clause_content=relation)
+
+    target = observed(literals[0], ClauseContent.DIRECT_OPERAND)
+    payload = observed(literals[1], ClauseContent.QUOTATION)
+    return (target, payload, input_values) if _has_the_semantic_type(target, kind) else None
+
 def literal_owned_referent(
     said: str, kind: ArgumentType, *, nominal_class: str,
 ) -> tuple[str, Held] | None:

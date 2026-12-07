@@ -282,10 +282,11 @@ def _observed_entries(result: Mapping[str, Any], identity: str, limit: int, coll
 
 async def run_bound_inquiry(said: str) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
+    from core.cognition.inquiry_sources import points_back_to_an_inquiry
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.runtime.turn_outcome import current_turn
     from core.verify.turn_receipt import record_response_path
-    from interface.routes import chat_no_reply, chat_preflight
+    from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
     if not _active_owner(said):
@@ -293,14 +294,34 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
     if scope is None or custody is None or turn is None:
         return None
-    bound = await asyncio.to_thread(_bound_inquiries, said)
-    if not bound:
-        return None
-
     async def notice(why: str, status: str) -> JSONResponse:
         return await chat_no_reply.no_reply_response(
             why=the_runtimes_notice(why), status=status, user_message=said,
         )
+
+    bound = await asyncio.to_thread(_bound_inquiries, said)
+    reference_exchange = ""
+    if not bound:
+        if not await asyncio.to_thread(points_back_to_an_inquiry, said):
+            return None
+        recent = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
+        )
+        if recent and recent[-1].get("exchange_id"):
+            prior = recent[-1]
+            # A repeat can carry an earlier public query. Other exchanges
+            # have no evidence of a topic admitted to a public source.
+            earlier = await asyncio.to_thread(_bound_inquiries, str(prior.get("user") or ""))
+            if len(earlier) == 1:
+                name, registration, identity, arguments, gap = earlier[0]
+                query_contract = _query_field(registration, "auraOptionalInquirySource")
+                if identity == "public_web" and arguments is not None and query_contract:
+                    query_name, _ = query_contract
+                    if query_name in arguments:
+                        bound = [(name, registration, identity, {query_name: arguments[query_name]}, gap)]
+                        reference_exchange = str(prior["exchange_id"])
+        if not bound:
+            return await notice("What would you like Aura to search for?", "inquiry_arguments_open")
 
     if len(bound) != 1:
         return await notice("Which source should Aura search?", "inquiry_arguments_open")
@@ -316,6 +337,7 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
     turn.record_receipt("inquiry_arguments_bound", {
         "utterance_digest": sha256(said.encode()).hexdigest(), "source": identity,
         "capability": name, "arguments": sorted(arguments),
+        **({"query_from_exchange": reference_exchange} if reference_exchange else {}),
     }, once=True)
     route = "chat.required_search_evidence" if identity == "public_web" else "chat.bound_inquiry"
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
