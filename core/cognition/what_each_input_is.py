@@ -166,10 +166,13 @@ class ReferenceFrame:
             valid = [item for item in revision if item.valid_until is None or (
                 math.isfinite(item.valid_until) and self.admitted_at < item.valid_until
             )]
-            outside_values = {item.value for item in valid if item.outside}
+            if not finds_out and len({item.value for item in valid}) > 1:
+                # Selecting a spelling from the request cannot settle a
+                # contradiction in the evidence about this identity.
+                continue
             for item in valid:
                 identity = (item.identity, item.value, item.inquiry_predicate, item.inquiry_preposition)
-                if not finds_out and (item.outside or (outside_values and outside_values != {item.value})):
+                if not finds_out and item.outside:
                     continue
                 previous = current.get(identity)
                 if previous is None or (previous.outside and not item.outside):

@@ -1907,13 +1907,31 @@ def test_same_time_reference_does_not_choose_effect_authority_from_a_conflict():
         1.0, frozenset({"filesystem:one"}),
     )
     other = replace(one, value="/other/artifact", outside=True, roots=frozenset({"filesystem:other"}))
-    for revision in ((one, other), (other, one)):
-        frame = inputs.ReferenceFrame("owner", "work", 2.0, revision)
-        assert frame.resolve(one.kind, finds_out=False) is None
-        assert frame.resolve(one.kind, finds_out=True) is None
-        assert frame.resolve_named(one.kind, one.value, finds_out=True) == one
+    for rival in (other, replace(other, outside=False)):
+        for revision in ((one, rival), (rival, one)):
+            frame = inputs.ReferenceFrame("owner", "work", 2.0, revision)
+            assert frame.resolve(one.kind, finds_out=False) is None
+            assert frame.resolve(one.kind, finds_out=True) is None
+            assert frame.resolve_named(one.kind, one.value, finds_out=False) is None
+            assert frame.resolve_named(one.kind, one.value, finds_out=True) == one
 
     same = replace(other, value=one.value)
     frame = inputs.ReferenceFrame("owner", "work", 2.0, (one, same))
     assert frame.resolve(one.kind, finds_out=False) == one
     assert frame.resolve(one.kind, finds_out=True) == one
+
+
+def test_inquiry_source_name_cannot_choose_one_side_of_a_current_identity_conflict():
+    source = inputs.ReferenceObservation(
+        "corpus:reference", ArgumentType.INQUIRY_SOURCE, "Field Notes", "owner", "work",
+        1.0, frozenset({"catalog:first"}), inquiry_predicate="search", inquiry_preposition="in",
+    )
+    conflicting = replace(source, value="Trip Journal", roots=frozenset({"catalog:other"}))
+    frame = inputs.ReferenceFrame("owner", "work", 2.0, (source, conflicting))
+    assert frame.resolve_inquiry_source("Field Notes", "search", "in") is None
+    assert frame.resolve_inquiry_source("Trip Journal", "search", "in") is None
+
+    equivalent_relation = replace(source, inquiry_predicate="look")
+    consistent = replace(frame, observations=(source, equivalent_relation))
+    assert consistent.resolve_inquiry_source("Field Notes", "search", "in") == source
+    assert consistent.resolve_inquiry_source("Field Notes", "look", "in") == equivalent_relation
