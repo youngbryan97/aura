@@ -29,10 +29,10 @@ async def pages_from_browser_results(results: Sequence[tuple[str, str, str]], *,
 
 async def pages_about(query: str, *, at_most: int = 4, deep: bool = False, pipeline: Any = None) -> list[Any]:
     """The pages ``query`` finds, best first, each read whole; [] where the query is empty or finds nothing."""
-    from core.search.research_pipeline import ResearchSearchPipeline, _normalize_query
+    from core.search.research_pipeline import ResearchSearchPipeline
 
     pipeline = pipeline or ResearchSearchPipeline()
-    cleaned = _normalize_query(query)
+    cleaned = query.strip()
     if not cleaned:
         return []
     hits = pipeline._rerank_hits(cleaned, await pipeline._search_candidates([cleaned], num_results=max(at_most, 5)))

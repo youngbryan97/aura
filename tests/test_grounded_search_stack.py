@@ -196,9 +196,6 @@ async def test_research_pipeline_prioritizes_exact_title_page(tmp_path: Path):
     wrong_url = "https://example.com/future-ai-overview"
     seen_fetch_order: dict[str, list[str]] = {}
 
-    async def _expand_queries(q, context):
-        return [q]
-
     async def _search_candidates(queries, *, num_results, recent_days=0):
         return [
             SearchHit(
@@ -253,7 +250,6 @@ async def test_research_pipeline_prioritizes_exact_title_page(tmp_path: Path):
                 )
         return pages
 
-    pipeline._expand_queries = _expand_queries  # type: ignore[method-assign]
     pipeline._search_candidates = _search_candidates  # type: ignore[method-assign]
     pipeline._fetch_pages = _fetch_pages  # type: ignore[method-assign]
 

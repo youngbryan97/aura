@@ -16,6 +16,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.page_gateway import get_page_gateway, page_script
+from core.search.recent_pages import ddg_within
 from core.security.search_query_privacy import has_private_search_address
 
 logger = logging.getLogger("Aura.Search.Browser")
@@ -23,10 +24,11 @@ logger = logging.getLogger("Aura.Search.Browser")
 __all__ = ["ENGINES", "are_decoys", "hits_in_her_browser", "result_links", "search_in_her_browser"]
 
 #: The engines asked, in order, by the address of a search.
+_DUCKDUCKGO = "https://duckduckgo.com/?q={}"
 ENGINES: tuple[str, ...] = (
     "https://search.yahoo.com/search?p={}",
     "https://www.startpage.com/do/search?q={}",
-    "https://duckduckgo.com/?q={}",
+    _DUCKDUCKGO,
 )
 #: What a page's links are read as: each with its words and the words around it.
 _LINKS = page_script("""() => [...document.querySelectorAll('a[href^="http"]')].map(a => ({
@@ -81,7 +83,7 @@ def are_decoys(query: str, hits: Sequence[Any], words_of: Any) -> bool:
 
 
 async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, principal: str = "research_pipeline",
-                                browser: Any = None) -> dict[str, list[tuple[str, str, str]]]:
+                                browser: Any = None, recent_days: int = 0) -> dict[str, list[tuple[str, str, str]]]:
     """For each query, what the first engine that answers it finds: (address, title, words around it)."""
     answers: dict[str, list[tuple[str, str, str]]] = {query: [] for query in queries}
     admitted = [query for query in queries if not has_private_search_address(query)]
@@ -93,11 +95,12 @@ async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, pr
     own = browser is None
     browser = browser or PhantomBrowser(visible=False, principal=principal)
     refused: set[str] = set()
+    engines = (_DUCKDUCKGO + ddg_within(recent_days),) if recent_days else ENGINES
     try:
         if not await browser.ensure_ready():
             return answers
         for query in admitted:
-            for engine in ENGINES:
+            for engine in engines:
                 if engine in refused:
                     continue
                 try:
@@ -122,8 +125,8 @@ async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, pr
     return answers
 
 
-async def hits_in_her_browser(query: str, at_most: int, hit: Any) -> list[Any]:
+async def hits_in_her_browser(query: str, at_most: int, hit: Any, *, recent_days: int = 0) -> list[Any]:
     """What a query finds in her browser, as the search pipeline's hits."""
-    rows = (await search_in_her_browser([query], at_most=at_most)).get(query) or []
+    rows = (await search_in_her_browser([query], at_most=at_most, recent_days=recent_days)).get(query) or []
     return [hit(title=title, url=url, snippet=around[:360], source_engine="her_browser", position=n)
             for n, (url, title, around) in enumerate(rows, 1)]

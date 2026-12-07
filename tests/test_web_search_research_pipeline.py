@@ -46,7 +46,7 @@ async def test_private_address_is_refused_before_discovery_or_browser_start(tmp_
 
 
 @pytest.mark.asyncio
-async def test_candidate_admission_checks_expansions_before_any_provider(tmp_path, monkeypatch):
+async def test_candidate_admission_checks_each_query_before_any_provider(tmp_path, monkeypatch):
     pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "unused.jsonl"))
     passed = []
     permitted = "read https://docs.python.org/3/ about context variables"
@@ -59,7 +59,7 @@ async def test_candidate_admission_checks_expansions_before_any_provider(tmp_pat
 
     monkeypatch.setattr(pipeline, "_load_cached_search_hits", cached)
     assert await pipeline._search_candidates([blocked, permitted], num_results=1) == [hit]
-    assert passed == [permitted]
+    assert passed == [(permitted, 0)]
 
 
 @pytest.mark.asyncio
@@ -161,10 +161,6 @@ async def test_an_evidence_scope_change_cannot_reuse_an_answer_draft(tmp_path, m
         searched.extend(queries)
         return []
 
-    async def expand(query, _context):
-        return [query]
-
-    monkeypatch.setattr(pipeline, "_expand_queries", expand)
     monkeypatch.setattr(pipeline, "_search_candidates", search)
     result = await pipeline.search(query, context=context)
 
@@ -240,9 +236,6 @@ async def test_search_pipeline_retains_successful_search(tmp_path: Path):
         "become more prominent."
     )
 
-    async def _expand_queries(query, context):
-        return [query]
-
     async def _search_candidates(queries, *, num_results, recent_days=0):
         return [
             SearchHit(
@@ -266,7 +259,6 @@ async def test_search_pipeline_retains_successful_search(tmp_path: Path):
             )
         ]
 
-    pipeline._expand_queries = _expand_queries  # type: ignore[method-assign]
     pipeline._search_candidates = _search_candidates  # type: ignore[method-assign]
     pipeline._fetch_pages = _fetch_pages  # type: ignore[method-assign]
 
@@ -540,15 +532,60 @@ async def test_source_discovery_uses_the_exact_query_and_no_synthesis(tmp_path, 
 
 
 @pytest.mark.asyncio
-async def test_an_open_evidence_request_does_not_ask_the_model_to_rewrite_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("consult", [False, True])
+async def test_search_preserves_the_query_and_model_wording_cannot_set_confidence(tmp_path, monkeypatch, consult):
+    from hashlib import sha256
+
     pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "web_artifacts.jsonl"))
-    asked = 'Where is "Sierra Lake"?'
+    query = 'Where is "Sierra Lake" and which USGS office mapped it?'
+    address = "https://www.usgs.gov/maps"
+    material = "USGS maps show Sierra Lake in the northern survey area. The North District office prepared the map."
+    hit = SearchHit("Sierra Lake quadrangle", address)
+    calls = []
 
-    async def unexpected(*_args, **_kwargs):
-        raise AssertionError("the model was asked to change the scope of an evidence request")
+    async def discover(queries, **_):
+        assert list(queries) == [query]
+        calls.append("discover")
+        return [hit]
 
-    monkeypatch.setattr(pipeline, "_reason", unexpected)
-    assert await pipeline._expand_queries(asked, {"evidence_only": True}) == [asked]
+    async def fetch(hits, **_):
+        assert hits == [hit]
+        calls.append("fetch")
+        return [SearchPage(address, hit.title, material, resolved_url=address)]
+
+    async def word(_prompt, **_):
+        assert consult
+        calls.append("word")
+        return '{"answer": "A proposed description.", "facts": ["Invented coordinates."], "confidence": 1.0}'
+
+    monkeypatch.setattr(pipeline, "_search_candidates", discover)
+    monkeypatch.setattr(pipeline, "_fetch_pages", fetch)
+    monkeypatch.setattr(pipeline, "_reason", word)
+    result = await pipeline.search(query, retain=True, context={"consult_model": consult})
+
+    assert calls == ["discover", "fetch"] + (["word"] if consult else [])
+    assert result["query"] == query and result["confidence"] == 0.0 and result["answer_verified"] is False
+    assert "Invented coordinates." not in result["facts"]
+    assert result["chunks"][0]["document_sha256"] == sha256(material.encode()).hexdigest()
+    assert result["synthesis_mode"] == ("model_wording" if consult else "deterministic_evidence")
+    cached = await pipeline.search(query, retain=False)
+    assert cached["cached"] and cached["answer_verified"] is False and cached["confidence"] == 0.0
+
+
+def test_candidate_cache_preserves_query_literals_and_filter_identity(tmp_path, monkeypatch):
+    from core.search import research_pipeline
+    from core.search.recent_pages import recency_key
+
+    monkeypatch.setattr(research_pipeline, "_SEARCH_HIT_CACHE", {})
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "unused.jsonl"))
+    literal = 'Look up "Don\'t wait"'
+    hit = SearchHit("Literal result", "https://example.org/one")
+    current = recency_key(literal, 7)
+    pipeline._store_cached_search_hits(current, [hit])
+    assert pipeline._load_cached_search_hits(current, limit=1)[0].url == hit.url
+    for different in (recency_key(literal.lower(), 7), recency_key(literal.replace('"', ""), 7),
+                      recency_key(literal, 0), recency_key(f"{literal} |within 7d", 0)):
+        assert pipeline._load_cached_search_hits(different, limit=1) == []
 
 
 @pytest.mark.asyncio
@@ -610,7 +647,6 @@ async def test_evidence_only_search_skips_model_work_and_preserves_source_divers
     assert result["ok"] is True
     assert result["synthesis_mode"] == "deterministic_evidence"
     assert set(result["timing_ms"]) == {
-        "query_expansion",
         "candidate_search",
         "source_fetch",
         "synthesis",

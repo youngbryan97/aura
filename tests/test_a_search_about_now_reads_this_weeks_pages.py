@@ -23,7 +23,7 @@ def test_the_engines_filter_covers_the_days_asked_for():
 
 
 def test_a_recent_search_is_cached_apart_from_the_same_words_unfiltered():
-    assert recency_key("israel gaza", 7) != recency_key("israel gaza", 0) == "israel gaza"
+    assert recency_key("israel gaza", 7) != recency_key("israel gaza", 0)
 
 
 def test_the_html_lane_asks_duckduckgo_for_this_weeks_pages(monkeypatch):
@@ -38,7 +38,7 @@ def test_the_html_lane_asks_duckduckgo_for_this_weeks_pages(monkeypatch):
     pipeline = research_pipeline.ResearchSearchPipeline()
     pipeline._legacy_html_search("israel gaza ceasefire", 5, 7)
     ddg = [url for url in asked if "duckduckgo" in url]
-    assert ddg and all(url.endswith("&df=w") for url in ddg)
+    assert ddg and ddg == asked and all(url.endswith("&df=w") for url in ddg)
     asked.clear()
     pipeline._legacy_html_search("how photosynthesis works", 5)
     assert not any("&df=" in url for url in asked)
@@ -53,11 +53,7 @@ async def test_the_search_hands_the_turns_recency_to_the_candidate_search(monkey
         seen["recent_days"] = recent_days
         return []
 
-    async def expand(query, ctx):
-        return [query]
-
     monkeypatch.setattr(pipeline, "_search_candidates", candidates)
-    monkeypatch.setattr(pipeline, "_expand_queries", expand)
     await pipeline.search("what is happening in gaza now", context={"recent_days": 7, "evidence_only": True},
                           force_refresh=True)
     assert seen["recent_days"] == 7

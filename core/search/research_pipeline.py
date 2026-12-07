@@ -22,6 +22,7 @@ from core.governance_context import local_internal_governed_scope
 from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.lockdep import checked_lock
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.state_ownership import state_root
 from core.search.page_text import observed_page_passages
@@ -171,7 +172,9 @@ _NOISY_RESULT_HOST_TERMS = (
 )
 
 _SEARCH_HIT_CACHE_TTL_SECONDS = 10 * 60
-_SEARCH_HIT_CACHE: dict[str, tuple[float, list[SearchHit]]] = {}
+_MAX_CACHED_QUERIES = 512
+_SEARCH_HIT_CACHE_LOCK = checked_lock("search.retrieval_cache")
+_SEARCH_HIT_CACHE: dict[tuple[str, int], tuple[float, list[SearchHit]]] = {}
 
 
 def _ddgs_enabled() -> bool:
@@ -484,7 +487,7 @@ class ResearchSearchPipeline:
         if has_private_search_address(query):
             return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
         evidence_only = bool(ctx.get("evidence_only"))
-        cleaned_query = query.strip() if evidence_only else _normalize_query(query)
+        cleaned_query = query.strip()
         if not cleaned_query:
             return {"ok": False, "error": "No search query provided."}
 
@@ -505,12 +508,7 @@ class ResearchSearchPipeline:
             return result
 
         emitter.emit("Searching...", f"Gathering sources for: {cleaned_query}", category="Research")
-        stage_started = time.perf_counter()
-        expanded_queries = await self._expand_queries(cleaned_query, ctx)
-        timing_ms["query_expansion"] = round(
-            (time.perf_counter() - stage_started) * 1000.0,
-            1,
-        )
+        admitted_queries = [cleaned_query]
         source_reading = query_requires_source_reading(cleaned_query)
         candidate_count = (
             max(1, num_results)
@@ -519,7 +517,7 @@ class ResearchSearchPipeline:
         )
         stage_started = time.perf_counter()
         hits = await self._search_candidates(
-            expanded_queries,
+            admitted_queries,
             num_results=candidate_count, recent_days=recent_days,
         )
         timing_ms["candidate_search"] = round(
@@ -573,44 +571,42 @@ class ResearchSearchPipeline:
             logger.warning("Gathered sources were not recorded: %s", exc)
 
         if pages:
-            emitter.emit("Synthesizing", f"Cross-referencing {len(pages)} sources to synthesize an accurate answer...", category="Research")
+            emitter.emit("Reading Results", f"Selecting passages from {len(pages)} pages.", category="Research")
         else:
-            emitter.emit("Fallback Synthesis", "No full pages could be extracted. Attempting synthesis from search snippets...", level="warning", category="Research")
+            emitter.emit("Search Snippets", "The result contains search snippets.", level="warning", category="Research")
 
-        chunks = self._rerank_chunks(cleaned_query, expanded_queries, pages, hits)
+        chunks = self._rerank_chunks(cleaned_query, admitted_queries, pages, hits)
+        allow_model = (ctx.get("consult_model") is True and not evidence_only
+                       and bool(observed_page_passages(chunks[:5])))
         stage_started = time.perf_counter()
         synthesized = await self._synthesize_answer(
             cleaned_query,
             chunks,
             ctx,
-            allow_model=not evidence_only,
+            allow_model=allow_model,
         )
         timing_ms["synthesis"] = round(
             (time.perf_counter() - stage_started) * 1000.0,
             1,
         )
 
-        # Component A2: Cross-validation warning for low confidence
-        if deep and synthesized["confidence"] < 0.5:
-            emitter.emit("Low Confidence", "Synthesized answer has low confidence. Discrepancies exist across sources.", level="warning", category="Research")
-        else:
-            emitter.emit("Research Complete", f"Compiled concise answer with {len(synthesized['citations'])} citations.", level="success", category="Research")
+        emitter.emit("Research Complete", f"Collected material from {len(synthesized['citations'])} citations.",
+                     level="success", category="Research")
 
         result = {
             "ok": True,
             "query": cleaned_query,
-            "expanded_queries": expanded_queries,
+            "expanded_queries": admitted_queries,
             "results": [asdict(hit) for hit in hits[:num_results]],
             "answer": synthesized["answer"],
             "facts": synthesized["facts"],
-            "confidence": synthesized["confidence"],
+            "confidence": 0.0,
+            "answer_verified": False,
             "citations": synthesized["citations"],
             "summary": synthesized["answer"] or hits[0].snippet,
             "source": synthesized["citations"][0]["url"] if synthesized["citations"] else hits[0].url,
             "mode": "deep" if deep else "standard",
-            "synthesis_mode": (
-                "deterministic_evidence" if evidence_only else "model_with_deterministic_fallback"
-            ),
+            "synthesis_mode": synthesized["mode"],
             "timing_ms": timing_ms,
             "count": len(hits[:num_results]),
             "chunks": synthesized["evidence"],
@@ -623,10 +619,8 @@ class ResearchSearchPipeline:
             1,
         )
         logger.info(
-            "Research stages for %r: query=%.1fms candidates=%.1fms fetch=%.1fms "
-            "synthesis=%.1fms total=%.1fms mode=%s",
+            "Research stages for %r: candidates=%.1fms fetch=%.1fms synthesis=%.1fms total=%.1fms mode=%s",
             cleaned_query[:100],
-            timing_ms["query_expansion"],
             timing_ms["candidate_search"],
             timing_ms["source_fetch"],
             timing_ms["synthesis"],
@@ -645,48 +639,6 @@ class ResearchSearchPipeline:
 
         return result
 
-    async def _expand_queries(self, query: str, context: dict[str, Any]) -> list[str]:
-        expansions = [query]
-
-        # An evidence request carries its own scope and searches in the
-        # words admitted by its caller.
-        if context.get("evidence_only"):
-            return expansions
-
-        llm_prompt = (
-            "Rewrite this web research query into 3 concise search variants, as a JSON array of strings.\n"
-            f"Query: {query}"
-        )
-        llm_output = await self._reason(
-            llm_prompt, context=context, timeout_seconds=6.0, output_shape="json_array"
-        )
-        if llm_output:
-            try:
-                start = llm_output.find("[")
-                end = llm_output.rfind("]") + 1
-                if start != -1 and end > start:
-                    parsed = json.loads(llm_output[start:end])
-                    if isinstance(parsed, list):
-                        for item in parsed:
-                            cleaned = _normalize_query(str(item or ""))
-                            if cleaned and cleaned not in expansions:
-                                expansions.append(cleaned)
-            except (json.JSONDecodeError, TypeError, ValueError):
-                logger.debug("Search query expansion parse failed for %s", query)
-
-        base = _normalize_query(query)
-        if base not in expansions:
-            expansions.insert(0, base)
-        if _query_is_current(query):
-            recent_variant = _normalize_query(f"{base} latest updates")
-            if recent_variant not in expansions:
-                expansions.append(recent_variant)
-        elif not names_any(base, {"overview", "explained", "guide"}):
-            overview_variant = _normalize_query(f"{base} overview")
-            if overview_variant not in expansions:
-                expansions.append(overview_variant)
-        return expansions[:4]
-
     async def _search_candidates(self, queries: Iterable[str], *, num_results: int, recent_days: int = 0) -> list[SearchHit]:
         aggregated: dict[str, SearchHit] = {}
         ordered: list[SearchHit] = []
@@ -704,12 +656,11 @@ class ResearchSearchPipeline:
             if not found:  # no engine answers a fetch: asked in her own browser
                 from core.search.engines_in_her_browser import hits_in_her_browser
 
-                found = await hits_in_her_browser(query, num_results, SearchHit)
+                found = await hits_in_her_browser(query, num_results, SearchHit, recent_days=recent_days)
                 self._store_cached_search_hits(recency_key(query, recent_days), found)
             return found
 
-        # Generated query expansions pass through the same admission as the
-        # original query before cache lookup or provider selection.
+        # Each supplied query is admitted before cache lookup or provider selection.
         query_list = [query for query in queries if not has_private_search_address(query)]
         batches = await asyncio.gather(
             *(_search_one(query) for query in query_list),
@@ -770,6 +721,8 @@ class ResearchSearchPipeline:
                     try:
                         rows = method(query, **kwargs)
                     except TypeError:
+                        if recent_days:
+                            continue
                         rows = method(query)
                     for idx, row in enumerate(list(rows or [])[:num_results], start=1):
                         title = _normalize_text(str(row.get("title") or row.get("body") or ""), limit=220)
@@ -815,7 +768,10 @@ class ResearchSearchPipeline:
         seen_urls: set[str] = set()
 
         for base_url, source_engine, parser in endpoints:
-            url = f"{base_url}{encoded}{ddg_within(recent_days) if source_engine.startswith('ddg') else ''}"
+            filter_suffix = ddg_within(recent_days)
+            if filter_suffix and not source_engine.startswith("ddg"):
+                continue
+            url = f"{base_url}{encoded}{filter_suffix}"
 
             try:
                 response = get_network_gateway().request(
@@ -1407,7 +1363,7 @@ class ResearchSearchPipeline:
         chunks: list[dict[str, Any]],
         context: dict[str, Any],
         *,
-        allow_model: bool = True,
+        allow_model: bool = False,
     ) -> dict[str, Any]:
         top_chunks = chunks[:5]
         source_reading = query_requires_source_reading(query)
@@ -1417,115 +1373,48 @@ class ResearchSearchPipeline:
             if item.get("url")
         ]
 
-        if not top_chunks:
-            return {
-                "answer": "",
-                "facts": [],
-                "confidence": 0.0,
-                "citations": citations,
-                "evidence": [],
-            }
+        answer, facts = self._deterministic_synthesis(query, top_chunks) if top_chunks else ("", [])
+        mode = "deterministic_evidence"
+        if allow_model and top_chunks:
+            from core.security.injection_canary import canaried_lane
+            from core.security.prompt_fencing import fence
 
-        prompt_lines = [
-            "You are a research analyst. Synthesize a thorough, accurate answer using ONLY the evidence below.",
-            "Cross-reference multiple sources. Note where sources agree and where they conflict.",
-            "The result is a JSON object with keys: answer, facts, confidence.",
-            "- answer: A comprehensive, well-sourced response (2-4 paragraphs for complex topics, 1-2 for simple facts).",
-            "- facts: An array of 3-8 concrete, verifiable statements extracted from the evidence.",
-            "- confidence: Float 0.0-1.0 reflecting how well the evidence supports the answer.",
-            f"Question: {query}",
-            "Evidence:",
-        ]
-        if source_reading:
-            prompt_lines.insert(
-                1,
-                "This query is asking about a specific document, story, page, or source. Summarize ONLY what the retrieved page evidence actually says, and include concrete details that would only be visible after reading it.",
-            )
-        # Use much more content per source for M5/64GB — 8000 chars for deep, 4000 for standard
-        chars_per_source = 8000 if len(top_chunks) <= 3 else 4000
-        # A fetched page is the whole of indirect prompt injection: it does
-        # not act, it persuades the instructions around it. Each source goes
-        # in behind a fence with a per-call id, so a page cannot end its own
-        # block and speak as the analyst. Threat model #13.
-        from core.security.injection_canary import canaried_lane
-        from core.security.prompt_fencing import fence
-
-        # A decoy rides the real synthesis request, inside the same fences
-        # the pages already get, so "did the fence hold?" is answered from
-        # fetched pages rather than from a validator's synthetic material.
-        with canaried_lane("research_pipeline.synthesis") as lane:
-            for index, item in enumerate(top_chunks, start=1):
-                prompt_lines.append(
-                    f"[{index}] {item['title']} | {item['url']}\n"
-                    + fence(
-                        item["text"],
+            prompt_lines = [
+                "Write a short account of what these passages say in response to the question.",
+                "Return a JSON object with one field named answer.",
+                fence(query, label="research question"),
+            ]
+            if source_reading:
+                prompt_lines.append("Describe the requested source from the observed passages.")
+            chars_per_source = 8000 if len(top_chunks) <= 3 else 4000
+            with canaried_lane("research_pipeline.synthesis") as lane:
+                for index, item in enumerate(top_chunks, start=1):
+                    prompt_lines.append(fence(
+                        f"{item['title']} | {item['url']}\n{item['text']}",
                         label=f"fetched page {index}",
                         limit=chars_per_source,
-                    )
+                    ))
+                output = await self._reason(
+                    "\n\n".join(prompt_lines), context=context,
+                    timeout_seconds=20.0 if len(top_chunks) >= 4 else 12.0, output_shape="json_object",
                 )
+                lane.inspect(output)
+            if wording := self._parse_synthesis_json(output):
+                answer, mode = wording, "model_wording"
+        return {"answer": answer, "facts": facts, "mode": mode, "citations": citations, "evidence": top_chunks}
 
-            # Deep mode gets more synthesis time for thorough analysis
-            synthesis_timeout = 20.0 if len(top_chunks) >= 4 else 12.0
-            llm_output = ""
-            if allow_model:
-                llm_output = await self._reason(
-                    "\n\n".join(prompt_lines),
-                    context=context,
-                    timeout_seconds=synthesis_timeout,
-                    output_shape="json_object",
-                )
-                lane.inspect(llm_output)
-        if llm_output:
-            parsed = self._parse_synthesis_json(llm_output)
-            if parsed is not None:
-                return {
-                    "answer": parsed["answer"],
-                    "facts": parsed["facts"],
-                    "confidence": parsed["confidence"],
-                    "citations": citations,
-                    "evidence": top_chunks,
-                }
-
-        answer, facts, confidence = self._deterministic_synthesis(query, top_chunks)
-        return {
-            "answer": answer,
-            "facts": facts,
-            "confidence": confidence,
-            "citations": citations,
-            "evidence": top_chunks,
-        }
-
-    def _parse_synthesis_json(self, raw: str) -> dict[str, Any] | None:
+    def _parse_synthesis_json(self, raw: str) -> str:
         try:
-            start = raw.find("{")
-            end = raw.rfind("}") + 1
-            if start == -1 or end <= start:
-                return None
-            data = json.loads(raw[start:end])
-            answer = _normalize_text(str(data.get("answer") or ""), limit=25000)
-            facts = [
-                _normalize_text(str(item or ""), limit=2000)
-                for item in list(data.get("facts") or [])[:8]
-                if _normalize_text(str(item or ""))
-            ]
-            confidence = float(data.get("confidence", 0.55) or 0.55)
-            if not answer:
-                return None
-            return {
-                "answer": answer,
-                "facts": facts,
-                "confidence": max(0.0, min(1.0, confidence)),
-            }
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-            # not a failure: an answer that will not parse into the three
-            # fields is not one this can hand back, and None says so.
-            return None
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return ""
+        return _normalize_text(data["answer"], limit=25000) if isinstance(data, dict) and isinstance(data.get("answer"), str) else ""
 
     def _deterministic_synthesis(
         self,
         query: str,
         chunks: list[dict[str, Any]],
-    ) -> tuple[str, list[str], float]:
+    ) -> tuple[str, list[str]]:
         query_tokens = set(_tokenize(query))
         source_reading = query_requires_source_reading(query)
         quoted_phrases = _quoted_phrases(query)
@@ -1588,14 +1477,7 @@ class ResearchSearchPipeline:
             answer = " ".join(best_sentences)
             facts = best_sentences[:4]
             
-        top_score = float(chunks[0].get("score", 0.0) or 0.0) if chunks else 0.0
-        confidence = min(0.92, max(0.40, 0.42 + (len(chunks) * 0.05) + min(top_score, 1.5) * 0.12))
-        
-        # Component A4: Confidence marker
-        if confidence < 0.5:
-            answer = f"[Confidence: Low] {answer}"
-            
-        return answer, facts, round(confidence, 2)
+        return answer, facts
 
     async def _retain_artifact(self, artifact: SearchArtifact, context: dict[str, Any]) -> tuple[bool, str]:
         replayable = bool(await asyncio.to_thread(self.artifact_store.keep, artifact))
@@ -1793,7 +1675,7 @@ class ResearchSearchPipeline:
             created_at=now,
             updated_at=now,
             freshness_seconds=freshness_seconds,
-            confidence=float(result.get("confidence", 0.6) or 0.6),
+            confidence=float(result.get("confidence") or 0.0),
             current=_query_is_current(query),
             source=_normalize_text(str(result.get("source") or ""), limit=500),
         )
@@ -1816,7 +1698,8 @@ class ResearchSearchPipeline:
             "results": [asdict(hit) for hit in hits],
             "answer": artifact.answer,
             "facts": artifact.facts,
-            "confidence": artifact.confidence,
+            "confidence": 0.0,
+            "answer_verified": False,
             "citations": artifact.citations,
             "summary": artifact.summary or artifact.answer,
             "source": artifact.source or (artifact.citations[0]["url"] if artifact.citations else ""),
@@ -1956,17 +1839,16 @@ class ResearchSearchPipeline:
             deduped.append(hit)
         return deduped
 
-    def _load_cached_search_hits(self, query: str, *, limit: int) -> list[SearchHit]:
-        normalized_query = _normalize_query(query)
-        if not normalized_query:
-            return []
-        cached = _SEARCH_HIT_CACHE.get(normalized_query)
-        if not cached:
-            return []
-        cached_at, hits = cached
-        if (_now() - cached_at) > _SEARCH_HIT_CACHE_TTL_SECONDS:
-            _SEARCH_HIT_CACHE.pop(normalized_query, None)
-            return []
+    def _load_cached_search_hits(self, key: tuple[str, int], *, limit: int) -> list[SearchHit]:
+        now = _now()
+        with _SEARCH_HIT_CACHE_LOCK:
+            cached = _SEARCH_HIT_CACHE.get(key)
+            if cached is None:
+                return []
+            cached_at, hits = cached
+            if now - cached_at > _SEARCH_HIT_CACHE_TTL_SECONDS:
+                _SEARCH_HIT_CACHE.pop(key, None)
+                return []
         return [
             SearchHit(
                 title=hit.title,
@@ -1978,26 +1860,17 @@ class ResearchSearchPipeline:
             for index, hit in enumerate(hits[:limit], start=1)
         ]
 
-    def _store_cached_search_hits(self, query: str, hits: Iterable[SearchHit]) -> None:
-        normalized_query = _normalize_query(query)
-        if not normalized_query:
-            return
+    def _store_cached_search_hits(self, key: tuple[str, int], hits: Iterable[SearchHit]) -> None:
         deduped = self._dedupe_hits(hits)
         if not deduped:
             return
-        _SEARCH_HIT_CACHE[normalized_query] = (
-            _now(),
-            [
-                SearchHit(
-                    title=hit.title,
-                    url=hit.url,
-                    snippet=hit.snippet,
-                    source_engine=hit.source_engine,
-                    position=index,
-                )
-                for index, hit in enumerate(deduped, start=1)
-            ],
-        )
+        entry = (_now(), [SearchHit(hit.title, hit.url, hit.snippet, hit.source_engine, index)
+                         for index, hit in enumerate(deduped, start=1)])
+        with _SEARCH_HIT_CACHE_LOCK:
+            _SEARCH_HIT_CACHE.pop(key, None)
+            _SEARCH_HIT_CACHE[key] = entry
+            if len(_SEARCH_HIT_CACHE) > _MAX_CACHED_QUERIES:
+                _SEARCH_HIT_CACHE.pop(next(iter(_SEARCH_HIT_CACHE)))
 
     @staticmethod
     def _extract_ddg_url(href: str) -> str:

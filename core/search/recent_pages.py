@@ -21,6 +21,6 @@ def ddgs_timelimit(days: int) -> dict[str, str]:
     return {"timelimit": ddg_within(days)[4:]} if days > 0 else {}
 
 
-def recency_key(query: str, days: int) -> str:
-    """The cache key of a search held to recent pages, apart from the same words searched without the filter."""
-    return f"{query} |within {days}d" if days > 0 else query
+def recency_key(query: str, days: int) -> tuple[str, int]:
+    """Key the original text and the provider's recency constraint separately."""
+    return query.strip(), max(0, days)
