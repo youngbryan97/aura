@@ -46,6 +46,10 @@ class ProcedurePlan:
     frontier: tuple[ProcedureFrontier, ...] = ()
     frontier_truncated: bool = False
 
+    def requirements_without_provider(self) -> tuple[Precondition, ...]:
+        """Read unsupported observables from the retained planning frontier."""
+        return _without_provider(self.frontier)
+
     def verify_bindings(self, registry: ProcedureRegistry) -> None:
         """Check that this plan still addresses the procedures it selected."""
         if self.execution_bindings is None:
@@ -88,11 +92,20 @@ class ProcedurePlanSearch:
             need.requirement for path in self.frontier for need in path.obstructions if need.state == "unobserved"
         ]))
 
+    def requirements_without_provider(self) -> tuple[Precondition, ...]:
+        """Report task observables with no declared producer in the admitted search.
+
+        These can prompt a new observation or a capability investigation.
+        Existing providers with unbound inputs remain visible on the frontier.
+        """
+        return _without_provider(self.frontier)
+
 
 @dataclass(frozen=True, slots=True)
 class ProcedureObstruction:
     requirement: Precondition
     state: Literal["unobserved", "incompatible"]
+    providers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +117,12 @@ class ProcedureFrontier:
     obstructions: tuple[ProcedureObstruction, ...]
     value_obligations: tuple[tuple[str, Precondition], ...]
     reason: Literal["no_predecessor", "depth_limit", "expansion_limit"]
+
+
+def _without_provider(frontier: Sequence[ProcedureFrontier]) -> tuple[Precondition, ...]:
+    return tuple(item for _, item in _canonical([
+        need.requirement for path in frontier for need in path.obstructions if not need.providers
+    ]))
 
 
 def _requirement_key(requirement: Precondition) -> str:
@@ -232,10 +251,10 @@ def _search_procedure_plans(
         (p for p in available if not p.retired),
         key=lambda p: (-p.value.net, p.procedure_id),
     )
-    by_effect: dict[str, set[str]] = {}
+    by_effect: dict[str, list[tuple[str, Effect]]] = {}
     for procedure in candidates:
         for effect in procedure.signature.effects:
-            by_effect.setdefault(effect.key, set()).add(procedure.procedure_id)
+            by_effect.setdefault(effect.key, []).append((procedure.procedure_id, effect))
     frontier = deque([(initial, (), ())])
     initial_key = tuple(key for key, _ in initial)
     seen = {(initial_key, ()) if distinct_paths else initial_key}
@@ -256,8 +275,12 @@ def _search_procedure_plans(
         bindings = tuple(registry.plan_binding(identity) for identity in path)
         if None in bindings:
             return
-        missing = tuple(ProcedureObstruction(item, "incompatible" if item.key in state else "unobserved")
-                        for _, item in needed if not item.satisfied_by(state))
+        missing = tuple(
+            ProcedureObstruction(item, "incompatible" if item.key in state else "unobserved",
+                                 tuple(identity for identity, effect in by_effect.get(item.key, ())
+                                       if _effect_may_meet(effect, item)))
+            for _, item in needed if not item.satisfied_by(state)
+        )
         if missing:
             blocked.append(ProcedureFrontier(path, bindings, missing, observations, reason))
 
@@ -270,7 +293,8 @@ def _search_procedure_plans(
             depth_limited = True
             keep_blocked(needed, suffix, obligations, "depth_limit")
             continue
-        relevant = set().union(*(by_effect.get(item.key, set()) for _, item in needed))
+        relevant = {identity for _, item in needed for identity, effect in by_effect.get(item.key, ())
+                    if _effect_may_meet(effect, item)}
         has_predecessor = False
         for procedure in candidates:
             if procedure.procedure_id not in relevant:

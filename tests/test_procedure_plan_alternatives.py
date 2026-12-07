@@ -95,6 +95,25 @@ def test_a_failed_search_retains_the_specific_observations_that_open_an_alternat
     assert not depth.complete and all(path.reason == "depth_limit" for path in depth.frontier)
 
 
+def test_an_unexplored_provider_stays_visible_at_a_depth_limit():
+    registry = ProcedureRegistry()
+    target = Precondition("reading", "integer", 7)
+    wrong = registry.register("unrelated value", Backend.TOOL,
+        Signature(effects=(Effect("reading", "integer", 9),)))
+    provider = registry.register("produce a reading", Backend.TOOL,
+        Signature(preconditions=(Precondition("measurement", "integer"),), effects=(Effect("reading", "integer"),)))
+    limited = _search(registry, {}, (target,), max_steps=0)
+    [path] = limited.frontier
+    [obstruction] = path.obstructions
+    assert obstruction.providers == (provider.procedure_id,)
+    assert not limited.requirements_without_provider()
+    excluded = _search(registry, {}, (target,), eligible=(wrong.procedure_id,))
+    assert excluded.complete and excluded.requirements_without_provider() == (target,)
+    preconditions = _search(registry, {}, (target,), max_expansions=1)
+    assert preconditions.complete
+    assert preconditions.requirements_without_provider() == (Precondition("measurement", "integer"),)
+
+
 def test_satisfied_goal_needs_no_ranked_action_or_execution():
     registry, _, _ = _registry()
     result = search_valued_procedure_plans(registry, {"total": 5},

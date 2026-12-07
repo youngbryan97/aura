@@ -87,7 +87,9 @@ def analyze_observed_floor_problem(
         state_sources={FLOOR_REQUEST: roots},
     )
     if worked.execution is None:
-        raise ValueError("Floor analysis could not be planned")
+        unprovided = ", ".join(item.key for item in plan.requirements_without_provider())
+        raise ValueError(f"The admitted procedure has no producer for {unprovided}" if unprovided
+                         else f"Floor analysis could not be planned ({plan.reason})")
     if not worked.requirements_met or not worked.execution.completed:
         raise ValueError(worked.execution.execution.failed or "Floor analysis did not produce a receipt")
     return worked.execution.resulting_state[FLOOR_RESULT]
