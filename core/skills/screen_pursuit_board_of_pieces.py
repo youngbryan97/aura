@@ -363,6 +363,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             seat = fresh
     if seat is None:
         return None
+    input_record = {"observed_board": True, "coordinate_source": "window_pixels",
+                    "input": "window_coordinate_click", "attempts": 0, "posted": 0, "outcome": ""}
+    keep["board_input"] = input_record
     if retained is None and learned is not None and kept.get("looks") is not None:
         for new, was in _kinds_met_again_under_new_looks(seat.start, learned).items():
             seat.looks.is_the_kind(int(new), int(was))
@@ -463,6 +466,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
 
     async def click(x: float, y: float) -> bool:
         # Her press waits while someone uses the machine, so it never lands in their work (screen_back, above).
+        input_record["attempts"] += 1
         if still_hers is not None and not still_hers() and not (screen_back is not None and await screen_back()):
             return False
         current = await asyncio.to_thread(window_server.window_of, target_app)
@@ -479,6 +483,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             logger.info("the game's window in %r changed as it was brought forward", target_app)
             return False
         pressed = await click_normalized(x, y, expect_app=target_app, bounds=list(focused.bounds))
+        input_record["posted"] += int(pressed)
         if pressed and their_use is not None:
             their_use.acted()
         if not pressed:
@@ -592,6 +597,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                     await save(playing)
         finally:
             _ACTIVE_GAMES.discard(app_key)
+    input_record["outcome"] = came.get("ended", "")
     learned_now, rehearsal_now = came.pop("learned", None), came.pop("rehearsal", None)
     went_wrong_now = came.pop("went_wrong", None)
     if went_wrong_now is not None:

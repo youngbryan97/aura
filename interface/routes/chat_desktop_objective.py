@@ -399,6 +399,14 @@ async def _execute_desktop_objective_from_chat(
     if _the_page_goes_to_her_turn(result, objective):
         # No reply from here: the turn goes on into her cognition, with the page beside it.
         return {"ok": True, "status": "desktop_objective_page_read", "response": "", "result": result}
+    if not result.get("ok") and not _asks_for_information(objective):
+        for step in result.get("failures") or ():
+            child = step.get("result") if isinstance(step, dict) and step.get("action") == "pursue_on_screen" else None
+            board = child.get("board_input") if isinstance(child, dict) else None
+            if isinstance(board, dict) and board.get("observed_board") is True and child.get("said"):
+                # A failed native attempt already identifies the layer where it stopped.
+                # Report its measured result instead of asking prose why the tool was absent.
+                return {"ok": False, "status": "desktop_objective_failed", "response": child["said"], "result": result}
     if result.get("played"):
         # A game played on their screen: how it went is hers to tell, in her own turn, from the game's record, as a
         # person tells how a game went. LIVE 21 November 2026 the record was served as her reply ("Played a game: 20

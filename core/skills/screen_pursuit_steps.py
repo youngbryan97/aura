@@ -252,6 +252,8 @@ def _pursue_on_screen_part_5(
         # offered a move", her reply said "En Croissant isn't presenting an interactive board on the screen right now"
         # with the board in front of her (LIVE 5 December 2026, 01:50 local): her record of its pieces was broken.
         result["her_reading_refused"] = pending["her_reading_refused"]
+    if "board_input" in pending:
+        result["board_input"] = dict(pending["board_input"])
     if plan["changes"]:
         result["changed_approach"] = plan["changes"]
     if plan["held"] is not None:

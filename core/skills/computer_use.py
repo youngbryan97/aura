@@ -127,6 +127,12 @@ class ComputerUseParams(BaseModel):
             "render_text_pdf|move_file|create_folder|list_directory|fetch_topic_image|system_control|"
             "move_aura_bubble|pursue_on_screen"
         ),
+        json_schema_extra={"auraOperations": {
+            "click": "Press a named visible control or explicitly supplied screen coordinates.",
+            "pursue_on_screen": "Observe and act until a screen goal is verified or its budget ends. "
+                                "A window-scoped pursuit can click or carry the pointer between observed positions. "
+                                "The board player finds square positions from window pixels and presses them by coordinate.",
+        }},
     )
     target: str = Field(
         "", description="Element description, text to type, key combo, command, app name, or URL"
@@ -270,8 +276,10 @@ class ComputerUseSkill(_ReadsAndDrivesTheBrowser, _MakesFilesToShow, BaseSkill):
 
     name = "computer_use"
     description = (
-        "Directly control the computer and Aura's own desktop surface: click, type, "
-        "read screen text, run commands, open apps, or move her companion bubble."
+        "Directly control the computer and Aura's own desktop surface. Click named controls or screen coordinates, "
+        "type, read screen text, run commands, open apps, or move her companion bubble. For a sustained screen goal, "
+        "pursue_on_screen observes effects after input. Its board player locates squares in window pixels and clicks "
+        "their coordinates even when the accessibility tree does not list the squares."
     )
     input_model = ComputerUseParams
     metabolic_cost = 2
@@ -1813,6 +1821,9 @@ end tell
         # blocked by something named, it lost the page, it ran out of moves,
         # or it could not decide.
         reason = ""
+        board_input = result.get("board_input")
+        observed_board = isinstance(board_input, dict) and board_input.get("observed_board") is True
+        board_outcome = str(board_input.get("outcome") or "") if observed_board else ""
         if not result.get("completed"):
             reason = (
                 str(result.get("cannot_see") or "")
@@ -1822,6 +1833,7 @@ end tell
                 or str(result.get("blocked_by") or "")
                 or str(result.get("could_not_get_there") or "")
                 or str(result.get("stopped_because") or "")
+                or (_how_a_game_ended(board_outcome) if board_outcome else "")
                 or {
                     "could_not_get_there": "she could not get to where the task happens",
                     "out_of_cycles": "ran out of moves before reaching the goal",
@@ -1837,6 +1849,17 @@ end tell
             handed = result.get("handed_over") or {}
             counted = handed.get("moves", 0) if handed else len(moves)
             reason = f"{reason} (after {counted} move(s))"
+            if observed_board:
+                from core.conversation.failure_context import record_capability_failure
+
+                record_capability_failure(
+                    "computer_use.pursue_on_screen",
+                    intent=goal,
+                    cause="failed",
+                    detail=f"Located board from window pixels. Coordinate clicks attempted {board_input['attempts']}, "
+                           f"posted {board_input['posted']}. {reason}",
+                    still_possible=("Window-coordinate input does not require accessible square elements.",),
+                )
         # What she did, in words, so the turn can report it rather than
         # handing somebody a step count. General to any pursuit: how many
         # moves, how many did what she expected, and how it ended.
@@ -1883,12 +1906,17 @@ end tell
             said += f" {held} of them did what I expected."
         if result.get("restarts"):
             said += f" Began again {result['restarts']} time(s)."
+        if observed_board and not result.get("completed"):
+            said += (f" The board was located in the window image. Of {board_input['attempts']} coordinate click "
+                     f"attempts, {board_input['posted']} posted.")
         pace = result.get("pacing") or {}
         if pace.get("chose"):
             said += f" I chose to {pace['chose']} to keep my commentary with my hands."
 
-        dispatched = bool(game) and (int(game.get("moves", 0)) > int(game.get("moves_before_resume", 0))
-                                     or game.get("closed") is True)
+        dispatched = bool(observed_board and board_input["posted"]) or (
+            bool(game) and (int(game.get("moves", 0)) > int(game.get("moves_before_resume", 0))
+                            or game.get("closed") is True)
+        )
         # A game she played is not played again by a retry: the moves are in the world, and a second try begins another
         # game. LIVE 29 November 2026 a practice game ended unread after 15 moves, the call was retried, and a second
         # game was begun and left half played when its time ran out. Nor is a game whose resume is unavailable (which
@@ -1897,7 +1925,7 @@ end tell
             game.get("ended") != "resume unavailable")
         return {
             "ok": bool(result.get("completed")),
-            **({"input_dispatched": dispatched} if game else {}),
+            **({"input_dispatched": dispatched} if game or observed_board else {}),
             "error": reason,
             "said": said,
             "summary": said,
@@ -1905,6 +1933,7 @@ end tell
             "goal": goal,
             "outcome": outcome,
             "handed_over": game,
+            **({"board_input": board_input} if isinstance(board_input, dict) else {}),
             "said_along_the_way": lines,
             "cycles": result.get("cycles"),
             "moves": result.get("moves") or [],

@@ -197,11 +197,14 @@ def _capability_record(cards: Mapping[str, Can]) -> list[str]:
     return output
 
 
-def _capability_details(card: Can) -> str:
+def _capability_details(card: Can, operation: tuple[str, str] | None = None) -> str:
     from core.cognition.what_she_can_do import METHOD, SKILL
     from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
     details = [f"{card.name} ({card.sort}) — {card.what_for.rstrip('.')}."]
+    if operation is not None:
+        field, value = operation
+        details.insert(0, f"{card.name} with {field}={value} — {card.operations[operation]}")
     if card.usable is False:
         details.append("Unavailable" + (": " + ". ".join(card.why_not) if card.why_not else "."))
     elif card.usable is None:
@@ -269,6 +272,12 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
                        *(name for name in (card.gives or ()) if card.sort != SKILL or name not in shared)))
         for key, card in cards.items() if card.what_for
     }
+    operations = {}
+    for key, card in cards.items():
+        for (field, value), purpose in card.operations.items():
+            operation_key = f"{key} [{field}={value}]"
+            purposes[operation_key] = f"{card.name} {purpose}"
+            operations[operation_key] = (key, (field, value))
     fits = how_parts_fit((*parts, request), purposes)
     by_part = [
         sorted((key for key, score in scores.items() if score >= FITS),
@@ -278,7 +287,11 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
     # Include different parts of a compound request before more alternatives
     # for the same part. The display limit never limits which records are considered.
     selected = list(dict.fromkeys(key for row in zip_longest(*by_part) for key in row if key is not None))
-    return [_capability_details(cards[key]) for key in selected[:4]]
+    result = []
+    for key in selected[:4]:
+        owner, operation = operations.get(key, (key, None))
+        result.append(_capability_details(cards[owner], operation))
+    return result
 
 
 def _bounded_self_context(lines: Iterable[str], *, room: int) -> str:

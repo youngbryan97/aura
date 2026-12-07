@@ -28,6 +28,7 @@ consulted when choosing what to offer.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any
 
@@ -170,6 +171,31 @@ def action_field_and_default(target: Any) -> tuple[str, str]:
             default = getattr(field, "default", None)
             return str(name), str(default).strip().lower() if isinstance(default, str) else ""
     return "", ""
+
+
+def describe_operations(schema: Mapping[str, Any]) -> dict[tuple[str, str], str]:
+    """Read operation descriptions published by the same schema callers validate against."""
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        return {}
+    operations = {}
+    for field, rule in properties.items():
+        if not isinstance(rule, Mapping):
+            continue
+        choices, descriptions = rule.get("enum"), rule.get("enumDescriptions")
+        if choices is None:
+            # Extensible legacy selectors can publish the operations they own.
+            declared = rule.get("auraOperations")
+            if isinstance(declared, Mapping):
+                choices, descriptions = tuple(declared), tuple(declared.values())
+        if not isinstance(choices, (list, tuple)) or not isinstance(descriptions, (list, tuple)):
+            continue
+        if len(choices) != len(descriptions):
+            continue
+        for value, description in zip(choices, descriptions, strict=True):
+            if isinstance(value, str) and isinstance(description, str) and description.strip():
+                operations[field, value] = description.strip()
+    return operations
 
 
 def declared_action_name(target: Any, args: Any) -> str:

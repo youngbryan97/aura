@@ -41,3 +41,26 @@ async def test_the_reason_she_is_given_is_her_reading_and_not_an_empty_screen(mo
     report = await ComputerUseSkill()._pursue_on_screen(json.dumps({"goal": "play a game", "success_when": "x"}))
     assert REFUSED in report["error"], report
     assert "nothing on screen offered a move" not in report["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_coordinate_click_survives_an_unconfirmed_board_move(monkeypatch) -> None:
+    from core.conversation.failure_context import bind_failure_ledger
+
+    board_input = {"observed_board": True, "coordinate_source": "window_pixels", "input": "window_coordinate_click",
+                   "attempts": 2, "posted": 1, "outcome": "not taking moves"}
+    result = _part_5({"board_input": board_input}, completed=False)
+
+    async def pursued(**_kwargs):
+        return {**result, "outcome": "no_move_available", "moves": []}
+
+    monkeypatch.setattr(pursuit, "pursue_on_screen", pursued)
+    with bind_failure_ledger() as ledger:
+        report = await ComputerUseSkill()._pursue_on_screen(json.dumps({"goal": "play a game"}))
+        assert ledger.records[0].capability == "computer_use.pursue_on_screen"
+        assert "posted 1" in ledger.records[0].detail
+    assert report["board_input"] == board_input
+    assert report["input_dispatched"] is True and report["retryable"] is False
+    assert report["ok"] is False
+    assert "1 posted" in report["said"]
+    assert "nothing on screen offered a move" not in report["error"]

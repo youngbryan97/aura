@@ -109,6 +109,37 @@ def test_reading_the_catalogue_does_not_load_skill_implementations(hers, monkeyp
     assert found[f"{SKILL}:unread"].takes is None
 
 
+def test_the_same_operation_contract_reaches_conversation_and_invocation(hers, monkeypatch):
+    from core.cognition import what_fits
+    from core.conversation.her_operational_self import _current_capability_evidence
+    from core.skills.computer_use import ComputerUseParams
+
+    meta = _skill("computer_use", takes=ComputerUseParams, effect_scope="foreground_desktop_control")
+    hers.skills[meta.name] = meta
+    cards = what_she_can_do()
+    record = cards[f"{SKILL}:{meta.name}"]
+    operation = ("action", "pursue_on_screen")
+    assert "window pixels" in record.operations[operation]
+
+    def fit(questions, purposes):
+        return {next(iter(questions)): {key: 10.0 for key, purpose in purposes.items() if "window pixels" in purpose}}
+
+    monkeypatch.setattr(what_fits, "how_parts_fit", fit)
+    description, = _current_capability_evidence("Can you interact using what you see?", cards)
+    assert "action=pursue_on_screen" in description and record.operations[operation] in description
+
+    unbound = invoking.Concern("Play from what you see", "a screen goal")
+    assert invoking.available_ways(unbound)[0] == []
+
+    grounded = invoking.Concern(
+        "Play from what you see", "a screen goal",
+        skill_arguments={meta.name: {"action": operation[1], "target": '{"goal":"Play from what you see"}'}},
+    )
+    ways, purposes = invoking.available_ways(grounded)
+    assert [way.name for way in ways] == [meta.name]
+    assert purposes[meta.name] == record.operations[operation]
+
+
 def test_one_thing_that_cannot_be_read_is_there_and_hides_nothing(hers, monkeypatch):
     class Broken(BaseModel):
         @classmethod

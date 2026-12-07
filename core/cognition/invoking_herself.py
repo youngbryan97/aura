@@ -183,6 +183,7 @@ def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
     those her cognition registered that belong to what she is doing; and every skill her capability engine holds and
     has enabled in the discovery view."""
     from core.cognition import her_ways_of_thinking  # noqa: F401 - read, it registers them
+    from core.skills.action_scope import describe_operations
 
     ways = [*offered, *[w for w in _WAYS.values() if (w.in_tasks is None or concern.task in w.in_tasks)
                         and w.name not in {o.name for o in offered}]]
@@ -191,6 +192,17 @@ def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
         description = str(getattr(meta, "description", "") or "").strip()
         if (getattr(meta, "enabled", True) and description and name not in known
                 and _can_stay_within(meta, _most_there_is(concern))):
+            supplied = concern.skill_arguments.get(name)
+            if supplied is not None:
+                try:
+                    schema = getattr(meta, "schema_def", None)
+                    operations = describe_operations(schema) if isinstance(schema, Mapping) else {}
+                    matching = [purpose for (field, value), purpose in operations.items()
+                                if type(supplied.get(field)) is str and supplied[field] == value]
+                    if matching:
+                        description = " ".join(matching)
+                except _UNTOLD as exc:
+                    logger.info("could not read operation descriptions for %s: %s", name, exc)
             ways.append(AWay(str(name), description, _a_skill(str(name)),
                              available=lambda query, name=str(name), meta=meta: _bound_skill(name, meta, query) is not None))
     return ways

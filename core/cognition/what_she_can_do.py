@@ -99,6 +99,7 @@ class Can:
     #: The backend and input gate supplied by the registered way.
     backend: str = ""
     exact_input: bool = False
+    operations: Mapping[tuple[str, str], str] = field(default_factory=dict)
 
     def how_it_does(self, task: str | None = None) -> Done:
         """How it did at ``task``, or at all of them."""
@@ -160,6 +161,7 @@ def _usable(name: str, meta: Any, read_availability: Any) -> tuple[bool | None, 
 
 def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
     from core.cognition.invoking_herself import _engine, discoverable_skills, form_of
+    from core.skills.action_scope import describe_operations
     from core.skills.catalog_policy import effect_scope_of
     from core.skills.what_each_gives import what_each_has_given
 
@@ -177,6 +179,7 @@ def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
         found.append(Can(
             key=f"{SKILL}:{name}", sort=SKILL, name=str(name), what_for=" ".join(str(getattr(meta, "description", "") or "").split()),
             takes=_in(given) if given else None, needs=tuple(str(one) for one in (given.get("required") or ()) if isinstance(given, Mapping)) if given else (),
+            operations=describe_operations(given) if isinstance(given, Mapping) else {},
             gives=gives or None, gave=dict(gave.get(str(name)) or {}),
             rests_on=tuple(dict.fromkeys([*(f"package:{one}" for one in getattr(requires, "packages", None) or ()),
                                           *(f"command:{one}" for one in getattr(requires, "commands", None) or ()),
