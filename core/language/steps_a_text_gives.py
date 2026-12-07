@@ -24,6 +24,7 @@ that cannot be parsed gives no steps.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from core.language.universal_dependencies import parse
@@ -167,6 +168,38 @@ def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str) -> st
     return " ".join(said.split())
 
 
+#: What a path through an application's menus is written with: "File > Open Folder", "Settings › Privacy".
+_ON_TO = re.compile(r"\s*(?:>|›|→|»)\s*")
+
+
+def _one_press_each(step: str) -> list[str]:
+    """A step that names a path through menus is one press of each item on it, in turn: "select File > Open Folder" is
+    "select File", then "select Open Folder". Read whole, the first press opened the menu, the screen changed, and the
+    step was taken as done before its last item was pressed. Where a part after the first begins with no letter, it is
+    no path ("make sure the count > 5") and the step is left whole."""
+    parts = [part for part in _ON_TO.split(step)]
+    if len(parts) < 2 or not all(part[:1].isalpha() for part in parts[1:]) or not parts[0].strip():
+        return [step]
+    return [parts[0], *(_the_same_way(parts[0], part) for part in parts[1:])]
+
+
+def _the_same_way(first: str, item: str) -> str:
+    """``item`` put where the last thing the step ``first`` acts on stands, so it is done as that was: "Go to File" and
+    "Settings" make "Go to Settings". The step's own first word and ``item`` where the parse gives no such thing."""
+    for parsed in parse(first):
+        sentence = _Sentence(parsed)
+        verbs = sentence.steps()
+        if not verbs:
+            break
+        things = [kid for kid in sentence.of(verbs[0]) if _relation(kid) in ("obj", "obl")]
+        if not things:
+            break
+        own = [word for word in sentence.subtree(things[-1])
+               if not (_relation(word) == "case" and int(word.head) == int(things[-1].id))]
+        return first[:min(_start(word) for word in own)] + item
+    return f"{first.split()[0]} {item}"
+
+
 def steps_in(text: str, toward: str = "") -> list[str]:
     """The steps ``text`` tells its reader to take, in order, each in its own words; [] where it gives none. Each line
     is read on its own, as the writer laid it out. Of steps offered as a choice, the one nearest ``toward`` in meaning
@@ -192,8 +225,9 @@ def steps_in(text: str, toward: str = "") -> list[str]:
                     offered[among].append(len(found))
                 found.append((step, among))
     taken = _taken_of(toward, [[found[i][0] for i in one] for one in offered])
-    return [step for at, (step, among) in enumerate(found)
-            if among is None or taken.get(among) is None or offered[among][taken[among]] == at]
+    return [press for at, (step, among) in enumerate(found)
+            if among is None or taken.get(among) is None or offered[among][taken[among]] == at
+            for press in _one_press_each(step)]
 
 
 def _taken_of(toward: str, offered: list[list[str]]) -> dict[int, int | None]:

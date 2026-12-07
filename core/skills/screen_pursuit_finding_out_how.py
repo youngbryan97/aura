@@ -88,15 +88,20 @@ def the_question(doing: str, app: str) -> str:
     return f"How do I {act}{where}?"
 
 
+#: The ellipsis a control's name ends with where it asks for more before it acts ("Open Folder...", "Save As…").
+_ASKS_FOR_MORE = re.compile(r"\s*(?:\.{3}|…)$")
+
+
 def named_in(step: str, controls: Sequence[Sequence[str]]) -> int | None:
     """The control a step names word for word, by the longest of its runs of words that the step holds; None where it
-    names none, or two as fully as each other."""
+    names none, or two as fully as each other. A trailing ellipsis is no part of a control's name: it says the control
+    asks for more before it acts, and a step that names it leaves it out ("select Open Folder" for "Open Folder...")."""
     said = _plain(step).lower()
     best: list[tuple[int, int]] = []
     for at, runs in enumerate(controls):
         longest = 0
         for run in runs:
-            words = _plain(run).lower()
+            words = _ASKS_FOR_MORE.sub("", _plain(run)).lower()
             if words and re.search(r"(?<![\w])" + re.escape(words) + r"(?![\w])", said):
                 longest = max(longest, len(words))
         if longest:

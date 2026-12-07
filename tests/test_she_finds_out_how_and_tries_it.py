@@ -120,6 +120,20 @@ def test_a_step_names_a_control_by_its_words_as_written():
     # The longest run it names decides; two named as fully as each other are not told apart.
     assert how.named_in("choose the Play Chess card", [["Play"], ["Play Chess", "Play"]]) == 1
     assert how.named_in("press Play", [["Play"], ["Play", "Analyze"]]) is None
+    # An ellipsis says the control asks for more before it acts; the step that names it leaves it out.
+    assert how.named_in("select Open Folder", [["New File..."], ["Open Folder..."], ["Save As…"]]) == 1
+    assert how.named_in("choose Save As", [["New File..."], ["Open Folder..."], ["Save As…"]]) == 2
+
+
+def test_a_path_through_menus_is_one_press_of_each_item_on_it(the_parse):
+    """Read whole, the first press opened the menu, the screen changed, and the step was taken as done."""
+    assert steps_in("Go to Settings > Privacy > Location Services.") == [
+        "Go to Settings", "Go to Privacy", "Go to Location Services"]
+    assert steps_in("Choose System Settings › General › About.") == [
+        "Choose System Settings", "Choose General", "Choose About"]
+    from core.language.steps_a_text_gives import _one_press_each
+
+    assert _one_press_each("set the count > 5") == ["set the count > 5"]
 
 
 def _holding(steps, *, done=(), cannot=()):
