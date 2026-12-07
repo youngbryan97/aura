@@ -1297,6 +1297,14 @@ def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
         return None
     subject, = markers
     copula = subject.head
+    if subject.dep_ == "nsubj" and copula.lemma_ == "exist" and copula.dep_ == "ROOT":
+        auxiliary = [word for word in copula.children if word.dep_ == "aux" and word.lemma_ == "do"
+                     and "Pres" in word.morph.get("Tense") and word.i < subject.i]
+        if len(auxiliary) != 1 or not said.rstrip().endswith("?"):
+            return None
+        terms = {subject.i, copula.i, auxiliary[0].i, *(word.i for word in subject.children if word.dep_ == "det")}
+        covered = {word.i for word in doc if word.idx >= ahead and not (word.is_space or word.is_punct)}
+        return probe if covered == terms else None
     if subject.dep_ not in {"nsubj", "attr"} or copula.lemma_ != "be" or "Pres" not in copula.morph.get("Tense"):
         return None
     there = [word for word in (*copula.children, *subject.children) if word.dep_ in {"expl", "advmod"}
@@ -1320,6 +1328,66 @@ def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
     clause_end = _back(written, doc[hi].idx + len(doc[hi].text) - ahead)
     return probe if checked.only_explicit_claim and checked.claim == said[clause_start:clause_end] else None
 
+
+
+def literal_owned_referent(
+    said: str, kind: ArgumentType, *, nominal_class: str,
+) -> tuple[str, Held] | None:
+    """Resolve a unary instruction against its sole positive, same-turn referent."""
+    from core.language.concepts import object_class_of
+
+    written = _written_in(said)
+    if len(written) != 1:
+        return None
+    sort, value, start, end = written[0]
+    operand = Held(value, sort, "the stated referent", "what was said", (start, end),
+                   utterance_digest=hashlib.sha256(said.encode()).hexdigest(),
+                   clause_content=ClauseContent.DIRECT_OPERAND)
+    if not _has_the_semantic_type(operand, kind):
+        return None
+    plain, starts = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None:
+        return None
+    sentences = tuple(doc.sents)
+    if len(sentences) != 2:
+        return None
+    affirmation, instruction = sentences
+    possession, action = affirmation.root, instruction.root
+    if (possession.lemma_ != "have" or "Pres" not in possession.morph.get("Tense")
+            or requested_predicates(doc) != {action.i}):
+        return None
+    names = object_class_of(nominal_class) or frozenset({nominal_class})
+    resources = [
+        word for word in possession.children if word.dep_ in {"obj", "dobj"}
+        and word.lemma_.casefold() in names and "Sing" in word.morph.get("Number")
+    ]
+    speakers = [word for word in possession.children if word.dep_ == "nsubj" and word.pos_ == "PRON"
+                and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number")]
+    locations = [word for word in affirmation if word.idx - ahead in starts and word.dep_ == "pobj"
+                 and word.head.dep_ == "prep" and word.head.lemma_ == "at"]
+    if len(resources) != 1 or len(speakers) != 1 or len(locations) != 1:
+        return None
+    resource, = resources
+    locator, = locations
+    if locator.head.head not in (possession, resource):
+        return None
+    assertion_terms = {possession.i, speakers[0].i, resource.i, locator.i, locator.head.i}
+    assertion_terms.update(word.i for part in (resource, locator) for word in part.children
+                           if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if any(word.i not in assertion_terms and not (word.is_punct or word.is_space) for word in affirmation):
+        return None
+    pronouns = [word for word in action.children if word.dep_ in {"obj", "dobj"} and word.pos_ == "PRON"
+                and "3" in word.morph.get("Person") and "Sing" in word.morph.get("Number")
+                and "Neut" in word.morph.get("Gender")]
+    if len(pronouns) != 1:
+        return None
+    pronoun, = pronouns
+    if any(word.i not in {action.i, pronoun.i} and not (word.is_punct or word.is_space or (
+            word.head == action and word.dep_ == "intj"))
+           for word in instruction):
+        return None
+    return action.lemma_.casefold(), operand
 
 def literal_content_readback(said: str, kind: ArgumentType) -> Held | None:
     """Bind a resource opened so its contents can be reported to the requester."""

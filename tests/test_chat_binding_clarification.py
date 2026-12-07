@@ -361,3 +361,26 @@ def test_default_inquiry_binds_owned_topic_without_assuming_one_for_other_reques
         ):
             arguments, gap = bind_observed_read_arguments(web, said)
             assert arguments is None, (said, arguments, gap)
+
+
+def test_file_operation_reads_same_turn_referent_without_borrowing_other_targets():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.file_operation import FileOpInput
+
+    def bind(said):
+        return bind_exact_operation_request(FileOpInput, said, eligible={"delete", "exists"})[0]
+
+    said = "I have a document at `/tmp/aura/review.md`. Please delete it."
+    proof = bind(said)
+    assert proof is not None and proof.given == {"path": "/tmp/aura/review.md", "action": "delete"}
+    assert said[slice(*proof.came_from["path"].at)] == "`/tmp/aura/review.md`"
+    presence = bind("Does `/tmp/aura/review.md` exist?")
+    assert presence is not None and presence.given == {"path": "/tmp/aura/review.md", "action": "exists"}
+    for denied in (
+        "I do not have a document at `/tmp/aura/review.md`. Please delete it.",
+        "I have a document at `/tmp/aura/first.md` and a document at `/tmp/aura/next.md`. Please delete it.",
+        "I have an address at https://example.net/review. Please delete it.",
+        "Does `/tmp/aura/review.md` still exist?",
+        "Doesn't `/tmp/aura/review.md` exist?",
+    ):
+        assert bind(denied) is None, denied

@@ -121,6 +121,7 @@ class FileOpInput(OperationInput):
             literal_content_readback,
             literal_end_placement,
             literal_existence_question,
+            literal_owned_referent,
             literal_resource_revision,
             literal_transfer_disposition,
         )
@@ -132,6 +133,15 @@ class FileOpInput(OperationInput):
                 expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", result.value),))
                 return file_operation_evidence(request, source=operand.source, requested=expected,
                                                observed_arguments={"path": operand.value}), (operand,)
+        referred = literal_owned_referent(request, ArgumentType.FILESYSTEM_PATH, nominal_class="file")
+        if referred is not None and referred[0] == "delete":
+            _, target = referred
+            expected = RequestedEffects(required=(
+                Precondition(FileEffect.REMOVED_SOURCE, "boolean", True),
+                Precondition(FileEffect.TRANSFERRED_SOURCE, "boolean", False),
+            ))
+            return file_operation_evidence(request, source=target.source, requested=expected,
+                                           observed_arguments={"path": target.value}), (target,)
         placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH)
         if placement is not None:
             payload, target = placement
