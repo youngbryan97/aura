@@ -653,7 +653,7 @@ def test_taking_up_opens_begins_and_records_the_call(tmp_path, monkeypatch):
         return await chat.take_up_what_is_asked(said, session_id="c"), held.this_turn().request_id
 
     taken, request_id = asyncio.run(turn())
-    assert taken and begun and begun[0].said == said and recorded[-1]["status"] == "started"
+    assert taken and begun and begun[0].said == said and recorded[-1]["status"] == "queued"
     assert request_id == begun[0].id
 
     held.clear()
@@ -821,8 +821,8 @@ def test_an_unbound_reply_cannot_begin_or_release_work(monkeypatch, tmp_path):
     ledger = RequestsOfHer(tmp_path / "told.json")
     monkeypatch.setattr(chat, "get_requests_of_her", lambda: ledger)
     request = ledger.asked("Make the tide clock.", effect="program", conversation="c")
-    chat.record_work_reply("", {"response": "I'll build a tide clock now."})
-    chat.record_work_reply(request.id, {"response": "I'll add new features."})
+    chat.work_delivery_commit("")({"response": "I'll build a tide clock now.", "delivery_state": "completed"})
+    chat.work_delivery_commit(request.id)({"response": "I'll add new features.", "delivery_state": "completed"})
     assert ledger.of("c") == [request]
     assert not request.told and not carrying_out.is_under_way(request)
 
@@ -976,7 +976,7 @@ def _turns(tmp_path, monkeypatch):
     monkeypatch.setattr(said_unasked, "she_said_unasked", unasked)
     monkeypatch.setattr(carrying_out, "begin", lambda request, **kw: begun.append(request) or True)
 
-    def turn(said, effect, decision="act", reply=""):
+    def turn(said, effect, decision="act", reply="", delivery_state="completed"):
         async def whole():
             held.clear()
             hold(Asked(said=said, effect=effect, decision=decision, asking=0.6, by_effect=_p(program=0.6, talk=0.4)) if decision == "ask_first"
@@ -984,7 +984,7 @@ def _turns(tmp_path, monkeypatch):
             admitted = []
             taken = await chat.take_up_what_is_asked(said, session_id="c", on_admitted=admitted.append)
             for request_id in admitted:
-                chat.record_work_reply(request_id, {"response": reply})
+                chat.work_delivery_commit(request_id)({"response": reply, "delivery_state": delivery_state})
             for _ in range(20):
                 await asyncio.sleep(0)
             return taken
@@ -1013,6 +1013,16 @@ def test_a_different_question_in_prose_cannot_change_the_pending_clarification(t
     assert sent == [request.asks[0].words] == ["Should I go ahead with that: A tide clock on the wall would be nice?"]
     turn("Nah, just thinking aloud.", "talk", "talk", reply="Fair enough.")
     assert request.stands == SET_ASIDE and not begun and len(sent) == 1
+
+
+def test_a_failed_delivery_cannot_leave_an_unseen_work_offer_waiting_for_yes(tmp_path, monkeypatch):
+    ledger, begun, _recorded, sent, turn = _turns(tmp_path, monkeypatch)
+    older = ledger.asked("Make a recipe organizer.", effect="program", conversation="c")
+    assert turn("A tide clock on the wall would be nice.", "program", "ask_first", delivery_state="failed")
+    first, latest = ledger.of("c")
+    assert first is older and latest.stands == SET_ASIDE and not sent and not begun
+    assert not turn("Yes, please.", "resume", reply="I heard you.")
+    assert not begun
 
 
 def test_what_work_asks_is_kept_with_the_request_and_taken_to_them(tmp_path, monkeypatch):
@@ -1099,14 +1109,15 @@ def test_work_her_model_went_from_for_a_while_is_gone_on_with_when_it_is_back(tm
     assert gone.stands == CUT_SHORT and len(tries) == carrying_out.AWAY_TRIES + 1 and ledger.left_off() == []
 
 
-def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tmp_path):
+@pytest.mark.parametrize("terminal", ["completed", "cancelled_by_user", "no_reply_formed", "deadline"])
+def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tmp_path, terminal):
     """LIVE 28 November 2026 the work began in the second her reply was still being finished, before her word on it was kept,
     and was designed against what she had told them."""
     import asyncio
 
     from core.conversation import surface_disposition
     from core.understanding import carrying_out
-    from core.understanding.requests_of_her import Part
+    from core.understanding.requests_of_her import Part, SET_ASIDE
     from interface.routes import chat_carrying_out as chat
 
     async def nobody():
@@ -1114,6 +1125,7 @@ def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tm
 
     for name in ("nobody_waiting", "_keeps_the_bench", "_bench_kept"):
         monkeypatch.setattr(carrying_out, name, nobody)
+    monkeypatch.setattr(carrying_out, "REPLY_S", 0.05)
     monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: ())
     ledger = RequestsOfHer(tmp_path / "r.json")
     ledger.keep = nobody
@@ -1131,16 +1143,25 @@ def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tm
 
     async def turn():
         hold(dataclasses.replace(_read(said, "program"), request_id=request.id))
-        assert carrying_out.begin(request, tell=lambda line: None, told=told, carrier=carrier, ledger=ledger)
-        carrying_out.a_reply_comes(request.id)
+        unbound = chat.work_delivery_commit(request.id)
+        assert carrying_out.begin(request, tell=lambda line: None, told=told, carrier=carrier, ledger=ledger,
+                                  wait_for_reply=True)
+        commit = chat.work_delivery_commit(request.id)
+        unbound({"response": "An unrelated reply.", "delivery_state": "completed"})
         for _ in range(5):
             await asyncio.sleep(0)
         assert held_to == [], "it waits for the reply"
-        chat.record_work_reply(request.id, {"response": "A web app, to open in your browser."})
+        if terminal != "deadline":
+            commit({"response": "A web app, to open in your browser." if terminal == "completed" else "",
+                    "status": terminal, "delivery_state": "completed" if terminal == "completed" else "failed"})
         await carrying_out._UNDER_WAY[request.id]
 
     asyncio.run(turn())
-    assert held_to == ["A web app, to open in your browser."] and request.id not in carrying_out._REPLY
+    assert request.id not in carrying_out._REPLY
+    if terminal == "completed":
+        assert held_to == ["A web app, to open in your browser."]
+    else:
+        assert not held_to and request.stands == SET_ASIDE and request.now
 
 
 def test_a_turn_that_takes_a_request_up_as_work_has_done_what_it_says(monkeypatch):

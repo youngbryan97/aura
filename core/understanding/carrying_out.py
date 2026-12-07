@@ -26,6 +26,7 @@ from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.wall_clock import monotonic_time
 from core.understanding.her_model_between_turns import nobody_waiting
 from core.understanding.requests_of_her import (
+    ASKED,
     CUT_SHORT,
     HERSELF,
     LEFT_OFF,
@@ -89,38 +90,22 @@ def carriers() -> dict[str, Carrier]:
 
 
 _UNDER_WAY: dict[str, asyncio.Task[Any]] = {}
-#: The requests whose turn has not given its reply yet, and how long that reply is waited for, in seconds: longer than the
-#: slowest typed turn measured, 109 s on 25 November 2026. This orders work after the foreground answer.
-_REPLY: dict[str, asyncio.Event] = {}
+#: Each launch owns its delivery receipt. A result of None is a sealed reply;
+#: a string records why work cannot start.
+_REPLY: dict[str, asyncio.Future[str | None]] = {}
 REPLY_S = 180.0
 
 
-def a_reply_comes(request_id: str) -> None:
-    """The turn that began a request has yet to give its reply: its work waits for it."""
-    _REPLY.setdefault(request_id, asyncio.Event())
+def reply_for(request_id: str) -> asyncio.Future[str | None] | None:
+    """Read the reply barrier belonging to the current launch of this request."""
+    return _REPLY.get(request_id)
 
 
-def awaiting_reply(request_id: str) -> bool:
-    return request_id in _REPLY
-
-
-def the_reply_came(request_id: str) -> None:
-    """The turn that began a request has given its reply."""
-    came = _REPLY.pop(request_id, None)
-    if came is not None:
-        came.set()
-
-
-async def _the_reply(request_id: str) -> None:
-    came = _REPLY.get(request_id)
-    if came is None:
-        return
+async def _the_reply(reply: asyncio.Future[str | None]) -> str | None:
     try:
-        await asyncio.wait_for(came.wait(), timeout=REPLY_S)
+        return await asyncio.wait_for(reply, timeout=REPLY_S)
     except TimeoutError:
-        logger.info("Request %s went on without its turn's reply, which did not come in %.0f s.", request_id, REPLY_S)
-    finally:
-        _REPLY.pop(request_id, None)
+        return "The initiating turn did not deliver a sealed reply within its work admission budget."
 
 
 def is_under_way(request: Request) -> bool:
@@ -318,7 +303,8 @@ def told_what_it_came_to(request: Request) -> bool:
 
 def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[None]],
           carrier: Carrier | None = None, ledger: RequestsOfHer | None = None,
-          asks: Callable[[Request, Any], Awaitable[None]] | None = None, by_them: bool = True) -> bool:
+          asks: Callable[[Request, Any], Awaitable[None]] | None = None, by_them: bool = True,
+          wait_for_reply: bool = False) -> bool:
     """Start carrying a request out on her own time; False where nothing does this kind of thing or it is under way.
 
     ``by_them`` is whether whoever asked for it began it now, by asking or by telling it to go on. Begun by them, it is
@@ -336,27 +322,50 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     bench = get_workbench().begin(request.id, _title(request), request.effect)
     bench.when_asked = lambda words, goes_with: _asked_of_them(request, words, goes_with, asks)
     somebody_waits = request.conversation != HERSELF and (by_them or not told_what_it_came_to(request))
+    reply = asyncio.get_running_loop().create_future() if wait_for_reply else None
+    if reply is not None:
+        _REPLY[request.id] = reply
 
     async def work() -> None:
         # What she does of her own holds nothing else back as somebody's work does. Until 30 November 2026 it did.
         if somebody_waits:
             work_somebody_asked_for.begun(request.id)
         keeper = get_task_tracker().create_task(_keeps_the_bench(), name=f"request.bench.{request.id}")
+        held_back = None
         try:
             # Give the foreground conversation its turn before consuming the model and compute lanes.
             bench.waits("the conversation, which comes first")
             await nobody_waiting()
-            await _the_reply(request.id)
+            if reply is not None:
+                try:
+                    held_back = await _the_reply(reply)
+                finally:
+                    if _REPLY.get(request.id) is reply:
+                        del _REPLY[request.id]
+            if held_back is not None:
+                bench.says(held_back)
+                stands = SET_ASIDE if request.stands in {OPEN, ASKED} else None
+                await (ledger or get_requests_of_her()).changed(request, stands=stands, now=held_back)
+                return
             with working_on(bench):
                 await carry_out(request, carrier, tell=tell, ledger=ledger)
         finally:
             _UNDER_WAY.pop(request.id, None)
             work_somebody_asked_for.ended(request.id)
-            bench.finished("stopped" if bench.stopped or request.stands in {CUT_SHORT, SET_ASIDE} else "done")
+            bench.finished("stopped" if held_back or bench.stopped or request.stands in {CUT_SHORT, SET_ASIDE} else "done")
             keeper.cancel()
             await _bench_kept()
         if request.stands not in {OPEN, SET_ASIDE, CUT_SHORT}:
             await told(request)
 
-    _UNDER_WAY[request.id] = get_task_tracker().create_task(work(), name=f"request.{request.effect}.{request.id}")
+    task = get_task_tracker().create_task(work(), name=f"request.{request.effect}.{request.id}")
+    _UNDER_WAY[request.id] = task
+
+    def retire(completed: asyncio.Task[Any]) -> None:
+        if _UNDER_WAY.get(request.id) is completed:
+            del _UNDER_WAY[request.id]
+        if reply is not None and _REPLY.get(request.id) is reply:
+            del _REPLY[request.id]
+
+    task.add_done_callback(retire)
     return True

@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 
 from core.runtime.what_this_turn_asks import Asked
 from core.understanding.effects import ABOUT_WORK_ASKED_FOR, TALK
-from core.understanding.requests_of_her import MET, UNFINISHED, WORKING, Request, RequestsOfHer
+from core.understanding.requests_of_her import MET, SET_ASIDE, UNFINISHED, WORKING, Request, RequestsOfHer
 from core.understanding.what_is_asked import decide
 
 __all__ = ["Settled", "left_since", "settle"]
@@ -60,11 +60,15 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
     # What a turn about work may be about, the work last touched last; and what one that names nothing may go on with, which
     # is no work the conversation has since left for something else.
     may_be = named or held
+    latest = may_be[-1] if may_be else None
+    if (asked.effect == "resume" and not named and latest is not None
+            and latest.stands == SET_ASIDE and not (latest.tries or latest.made)):
+        # A launch that never ran cannot anchor an unnamed continuation.
+        return Settled(replace(asked, effect=TALK, decision="talk", request_id=""))
     asked = _of_what_was_made(asked, may_be)
     if len(named) > 1 and asked.effect in ABOUT_WORK_ASKED_FOR and asked.decision != "talk":
         return Settled(replace(asked, effect=TALK, decision="talk", request_id=""), what="ambiguous")
     may_go_on = named or [request for request in held if request.id not in left]
-    latest = may_be[-1] if may_be else None
     unfinished = next((request for request in reversed(may_go_on) if request.stands in UNFINISHED), None)
     if not may_be and not hers_stopped_at:
         asked = _without(asked, "resume", "status")

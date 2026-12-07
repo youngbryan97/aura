@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -35,7 +36,8 @@ from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
 logger = logging.getLogger("Aura.Chat")
 
-__all__ = ["ORIGIN", "ask_them", "record_work_reply", "said_to_work", "take_up_what_is_asked", "tell_what_it_came_to", "the_message"]
+__all__ = ["ORIGIN", "ask_them", "said_to_work", "take_up_what_is_asked", "tell_what_it_came_to", "the_message",
+           "work_delivery_commit"]
 
 #: The least time her words on what a request came to may take to form.
 LEAST_S = 60.0
@@ -333,16 +335,14 @@ async def _take_up(
         return True
     from core.skills.screen_pursuit import _tell
 
-    begun = carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them)
-    if begun:  # before its work has run at all: it runs once this turn next waits on anything
-        carrying_out.a_reply_comes(request.id)
-        if on_admitted is not None:
-            on_admitted(request.id)
-    _recorded(said, {"status": "started" if begun else "not_started", "working_on": _what_is_met(request),
+    begun = carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them, wait_for_reply=True)
+    if begun and on_admitted is not None:
+        on_admitted(request.id)
+    _recorded(said, {"status": "queued" if begun else "not_started", "working_on": _what_is_met(request),
                      "for": request.what, "where": "in the background, after this reply",
                      "when_done": "what it came to is said here, in the conversation",
                      **({"how_it_stood": request.account()} if request.tries else {})}, ok=begun, request=request)
-    logger.info("Request %s (%s) %s.", request.id, request.effect, "begun" if begun else "not begun")
+    logger.info("Request %s (%s) %s.", request.id, request.effect, "queued" if begun else "not queued")
     return True
 
 
@@ -401,25 +401,43 @@ def _answered(request: Request, asked: Asked, said: str) -> None:
         ask.answer, request.stands = said, SET_ASIDE
 
 
-def record_work_reply(request_id: str, payload: Mapping[str, Any]) -> None:
-    """Release the exact admitted request when the turn has a sealed delivery."""
+def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]:
+    """Bind the terminal delivery to the launch or clarification that requested it."""
+    from core.runtime.chat_delivery_journal import DeliveryState
     from core.understanding import carrying_out
     from core.utils.task_tracker import get_task_tracker
 
-    request = get_requests_of_her().get(request_id)
-    if request is None or request.removed_at:
-        return
-    cancelled = payload.get("status") == "cancelled_by_user"
-    reply = "" if cancelled else str(payload.get("response") or "").strip()
-    if carrying_out.awaiting_reply(request_id):
-        if reply and not request.tries and not request.told:
-            request.told = reply[:1600]
-        carrying_out.the_reply_came(request_id)
+    ledger = get_requests_of_her()
+    request = ledger.get(request_id)
+    launch = carrying_out.reply_for(request_id)
+    clarification = request.waits_on() if request is not None else None
 
-    ask = request.waits_on()
-    if (not cancelled and request.stands == ASKED
-            and ask is not None and ask.about == "wanted" and ask.words not in reply):
-        get_task_tracker().create_task(ask_them(request, ask), name=f"request.asks.{request.id}")
+    def commit(payload: Mapping[str, Any]) -> None:
+        if request is None or request.removed_at or ledger.get(request_id) is not request:
+            return
+        reply = str(payload.get("response") or "").strip()
+        cancelled = payload.get("status") == "cancelled_by_user"
+        delivered = bool(reply) and not cancelled and payload.get("delivery_state") == DeliveryState.COMPLETED.value
+        held_back = ("The person cancelled the initiating turn before this work started."
+                     if cancelled else "The initiating turn ended without a sealed reply.")
+        if launch is not None:
+            if carrying_out.reply_for(request_id) is not launch or launch.done():
+                return
+            if delivered and not request.tries and not request.told:
+                request.told = reply[:1600]
+            launch.set_result(None if delivered else held_back)
+            return
+
+        if (request.stands != ASKED or clarification is None or clarification.about != "wanted"
+                or request.waits_on() is not clarification):
+            return
+        if not delivered:
+            request.stands, request.now, request.changed_at = SET_ASIDE, held_back, time.time()
+            get_task_tracker().create_task(ledger.keep(), name=f"request.held.{request.id}")
+        elif clarification.words not in reply:
+            get_task_tracker().create_task(ask_them(request, clarification), name=f"request.asks.{request.id}")
+
+    return commit
 
 
 async def ask_them(request: Request, ask: Ask) -> None:

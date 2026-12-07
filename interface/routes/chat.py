@@ -9258,7 +9258,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
         def watch_work_delivery(request_id: str) -> None:
             _chat_delivery.register_chat_delivery_commit_hook(
-                request, lambda payload: _chat_carrying_out.record_work_reply(request_id, payload),
+                request, _chat_carrying_out.work_delivery_commit(request_id),
             )
 
         if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
