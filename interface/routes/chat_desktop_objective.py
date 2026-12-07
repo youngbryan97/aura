@@ -103,6 +103,46 @@ async def _her_turn_on_where_she_stopped(request: str, need: str) -> str:
     return told
 
 
+#: What a desktop task that stopped to ask the person something is kept as, before its words
+#: (core/state/stopping_and_starting_again.py).
+WAITS_ON_THEM = "a desktop task waiting on them: "
+
+
+def _kept_until_they_answer(objective: str, need: str) -> None:
+    """A task she stopped to ask the person something, kept as waiting for them, so the turn that answers it goes on
+    with it. Waiting for a person is resumable the moment they answer."""
+    from core.state.stopping_and_starting_again import WhyItStopped, interrupt
+
+    try:
+        interrupt(WAITS_ON_THEM + objective, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": need})
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+        record_degradation("chat", exc, severity="info", action="what she asked is not kept for their answer")
+
+
+def _the_task_this_turn_answers(said: str) -> str:
+    """The desktop task this turn goes on with: the one last stopped to ask them something, where her reading of the
+    turn is that it goes on with work already asked for, with what was just given (core/understanding/effects.py
+    ``resume``). Taken up once. "" where none waits, or the turn was read as anything else.
+
+    The reading is of the turn with what was said before it, her question last, and its invented examples read an
+    answer to a question of hers so ("Under two thousand, two bedrooms, cats ok." after "What's your budget?"). An
+    answer seldom looks like desktop work by itself ("It's under the File menu"), and taken as a request of its own it
+    named no application to act in."""
+    from core.runtime.what_this_turn_asks import asked_by
+    from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable, resume
+
+    waiting = latest_resumable(WhyItStopped.ASKED_A_PERSON)
+    if waiting is None or not waiting.what.startswith(WAITS_ON_THEM):
+        return ""
+    read = asked_by(said)
+    # Read as going on with a request in her ledger, it is that request's (interface/routes/chat_carrying_out.py).
+    if read is None or read.effect != "resume" or read.decision == "talk" or read.request_id:
+        return ""
+    resume(waiting.what)
+    logger.info("this turn goes on with a desktop task that waited on them (read as %s, %.2f)", read.effect, read.sure)
+    return waiting.what[len(WAITS_ON_THEM):]
+
+
 def _her_tool_names() -> list[str]:
     """The names of the tools she has, as the capability engine holds them; none where it is not running."""
     from core.container import ServiceContainer
@@ -332,13 +372,15 @@ async def _execute_desktop_objective_from_chat(
             "Desktop objective execution blocked by explicit non-execution/planning-only request."
         )
         return None
-    if not (await asyncio.to_thread(_chat_preflight._looks_like_desktop_objective, user_message)):
+    # A turn that answers what a stopped task of hers asked them goes on with that task, its words added to the task's.
+    answered = await asyncio.to_thread(_the_task_this_turn_answers, user_message)
+    if not answered and not (await asyncio.to_thread(_chat_preflight._looks_like_desktop_objective, user_message)):
         return None
 
     # When this turn's work begins, so a report can only draw on records this
     # turn created (see _what_she_got_through).
     turn_began_at = time.time()
-    objective = str(user_message or "").strip()
+    objective = "\n".join(part for part in (answered, str(user_message or "").strip()) if part)
     # The visible desktop lane is already consuming the foreground Cortex turn.
     # A second hidden model synthesis inside desktop_task can starve the
     # generation gate and prevent any governed receipts from being emitted.
@@ -443,6 +485,7 @@ async def _execute_desktop_objective_from_chat(
     if need:
         # Stopped for want of being told something: what she asks is hers, held to the task's steps as every reply of
         # this lane is.
+        await asyncio.to_thread(_kept_until_they_answer, objective, need)
         told = await _her_turn_on_where_she_stopped(objective, need)
         if told:
             told = await _what_her_steps_leave(objective, told, result.get("receipts"))

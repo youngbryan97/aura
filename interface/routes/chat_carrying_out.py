@@ -345,11 +345,13 @@ async def _take_up(
 
 
 def _hers_stopped_at() -> float:
-    """When work of her own last stopped for the person at the machine and has not gone on since, or nought."""
+    """When work she was doing last stopped for the person and has not gone on since, or nought: for someone at the
+    machine, or to ask them something (interface/routes/chat_desktop_objective.py WAITS_ON_THEM). A turn going on with
+    work then goes on with that, not with something asked for days before."""
     from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
 
-    stopped = latest_resumable(WhyItStopped.SOMEONE_CAME)
-    return stopped.at if stopped is not None else 0.0
+    stopped = [latest_resumable(why) for why in (WhyItStopped.SOMEONE_CAME, WhyItStopped.ASKED_A_PERSON)]
+    return max((one.at for one in stopped if one is not None), default=0.0)
 
 
 def _what_is_met(request: Request) -> str:

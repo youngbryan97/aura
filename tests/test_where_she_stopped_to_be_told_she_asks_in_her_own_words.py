@@ -91,3 +91,116 @@ async def test_where_her_turn_gives_nothing_the_lane_still_gives_its_account(mon
                                                                         cognitive_reply="On it.", her_reply_first=True)
     assert result["status"] == "desktop_objective_failed"
     assert route._what_she_needs_to_be_told(result["result"]) == NEED
+
+
+TASK = "Export the tide chart for Tuesday"
+ANSWER = "It's under the File menu, then Export as."
+
+
+@pytest.fixture
+def nothing_waits():
+    from core.runtime.what_this_turn_asks import clear
+    from core.state.stopping_and_starting_again import forget_everything
+
+    forget_everything()
+    yield
+    forget_everything()
+    clear()
+
+
+def _recording(result, given: list[str]):
+    class _Engine:
+        async def execute(self, skill_name, params, context=None):
+            given.append(str((params or {}).get("objective") or ""))
+            return dict(result)
+
+    return _Engine()
+
+
+def _route_to(monkeypatch, engine, *, looks_like_desktop_work: bool):
+    from interface.routes import chat as chat_routes
+    from interface.routes import chat_desktop_objective as route
+
+    async def her_turn(request, observation, said, **_kw):
+        return "Where is Export in tide charts?"
+
+    async def as_it_is(objective, response, steps):
+        return response
+
+    monkeypatch.setattr("core.skills.watching_along.her_turn", her_turn)
+    monkeypatch.setattr(route, "_what_her_steps_leave", as_it_is)
+    monkeypatch.setattr(chat_routes.ServiceContainer, "get", staticmethod(
+        lambda name, default=None: engine if name == "capability_engine" else default))
+    monkeypatch.setattr(route._chat_preflight, "_looks_like_desktop_objective", lambda message: looks_like_desktop_work)
+    return chat_routes, route
+
+
+@pytest.mark.asyncio
+async def test_a_task_stopped_to_ask_them_something_waits_on_their_answer(monkeypatch, nothing_waits):
+    from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
+
+    chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, []), looks_like_desktop_work=True)
+    with bind_turn_evidence_custody(session_id="s", turn_id="t"):
+        await chat_routes._execute_desktop_objective_from_chat(TASK, cognitive_reply="On it.", her_reply_first=True)
+    waiting = latest_resumable(WhyItStopped.ASKED_A_PERSON)
+    assert waiting is not None and waiting.what == route.WAITS_ON_THEM + TASK
+    assert waiting.was_about_to == {"asked": NEED}
+
+
+@pytest.mark.asyncio
+async def test_their_answer_goes_on_with_the_task_that_asked_with_its_words_added(monkeypatch, nothing_waits):
+    from core.runtime.what_this_turn_asks import Asked, hold
+    from core.state.stopping_and_starting_again import WhyItStopped, interrupt, what_was_interrupted
+
+    given: list[str] = []
+    chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, given), looks_like_desktop_work=False)
+    interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    # Her reading of the turn, with her question before it: it goes on with work already asked for.
+    hold(Asked(said=ANSWER, effect="resume", decision="act", sure=0.8))
+    with bind_turn_evidence_custody(session_id="s", turn_id="t"):
+        result = await chat_routes._execute_desktop_objective_from_chat(ANSWER, cognitive_reply="", her_reply_first=True)
+    assert result is not None
+    assert given == [f"{TASK}\n{ANSWER}"], "the task was not taken up with their answer added"
+    # Taken up once: the task waits again only as what it is now, stopped again with their answer in it.
+    assert set(what_was_interrupted()["each"]) == {route.WAITS_ON_THEM + f"{TASK}\n{ANSWER}"}
+
+
+@pytest.mark.asyncio
+async def test_talk_after_her_question_leaves_the_task_waiting(monkeypatch, nothing_waits):
+    from core.runtime.what_this_turn_asks import Asked, hold
+    from core.state.stopping_and_starting_again import WhyItStopped, interrupt, latest_resumable
+
+    given: list[str] = []
+    chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, given), looks_like_desktop_work=False)
+    interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    said = "Ha, that program confuses everybody."
+    hold(Asked(said=said, effect="talk", decision="talk"))
+    with bind_turn_evidence_custody(session_id="s", turn_id="t"):
+        result = await chat_routes._execute_desktop_objective_from_chat(said, cognitive_reply="", her_reply_first=True)
+    assert result is None and given == []
+    assert latest_resumable(WhyItStopped.ASKED_A_PERSON).what == route.WAITS_ON_THEM + TASK
+
+
+@pytest.mark.asyncio
+async def test_a_turn_her_ledger_took_for_other_work_is_not_an_answer(monkeypatch, nothing_waits):
+    from core.runtime.what_this_turn_asks import Asked, hold
+    from core.state.stopping_and_starting_again import WhyItStopped, interrupt
+
+    given: list[str] = []
+    chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, given), looks_like_desktop_work=False)
+    interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    said = "Keep going with it."
+    hold(Asked(said=said, effect="resume", decision="act", sure=0.8, request_id="r-the-garden-planner"))
+    with bind_turn_evidence_custody(session_id="s", turn_id="t"):
+        result = await chat_routes._execute_desktop_objective_from_chat(said, cognitive_reply="", her_reply_first=True)
+    assert result is None and given == []
+
+
+def test_work_stopped_to_ask_them_is_what_a_turn_going_on_goes_on_with(nothing_waits):
+    from core.state.stopping_and_starting_again import WhyItStopped, interrupt
+    from interface.routes import chat_carrying_out
+    from interface.routes import chat_desktop_objective as route
+
+    assert chat_carrying_out._hers_stopped_at() == 0.0
+    waiting = interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    assert chat_carrying_out._hers_stopped_at() == waiting.at

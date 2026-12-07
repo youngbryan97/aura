@@ -24,6 +24,9 @@ they can see a way to do; where a step does not work, they ask how that step is 
   she was doing, and asked first the next time. Where she followed steps and what she was doing did not come of them,
   the place they came from is passed over the next time she asks, and steps kept from a time they worked are no longer
   asked first: a person who followed a page and got nowhere reads another.
+- Where nothing she can see, has pressed or has found out leads on, the pursuit ends with what she needs to be told:
+  how the step she is stuck at is done, and where she read it. Her own turn asks the person it, and their answer goes
+  on with the task, its words added to what she was asked (interface/routes/chat_desktop_objective.py).
 
 What a page says never acts: it is read in a record of its own of what was read (content_provenance.turn_scope), apart
 from the undertaking that acts, and all it gives back is which of the controls she can see, in the application she
