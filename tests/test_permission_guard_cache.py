@@ -75,6 +75,26 @@ class TestPermissionGuardCache(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(refreshed["granted"])
         self.assertEqual(screen_probe.calls, 1)
 
+    async def test_an_unavailable_screen_probe_does_not_refresh_stale_or_revoked_evidence(self):
+        guard = PermissionGuard()
+        guard._screen_preflight_probe = lambda: None
+        guard._cache[PermissionType.SCREEN] = {"granted": True, "status": "active"}
+        guard._cache_ts[PermissionType.SCREEN] = time.monotonic() - 400.0
+
+        with patch.object(guard, "_native_bridge_permission_result", return_value=None):
+            with TemporaryEnv({"AURA_ASSUME_SCREEN_PERMISSION": "1", "AURA_PERMISSION_ASSERTIONS_ALLOWED": "0"}):
+                self.assertIsNone(guard.cached_permission(PermissionType.SCREEN))
+                expired = await guard.check_permission(PermissionType.SCREEN)
+            guard._cache_ts[PermissionType.SCREEN] = time.monotonic() - 400.0
+            with TemporaryEnv({"AURA_ASSUME_SCREEN_PERMISSION": "1", "AURA_PERMISSION_ASSERTIONS_ALLOWED": "1"}):
+                asserted = await guard.check_permission(PermissionType.SCREEN, force=True)
+            with TemporaryEnv({"AURA_ASSUME_SCREEN_PERMISSION": "1", "AURA_PERMISSION_ASSERTIONS_ALLOWED": "0"}):
+                after_revocation = await guard.check_permission(PermissionType.SCREEN)
+
+        self.assertEqual(expired["status"], "deferred")
+        self.assertEqual(asserted["status"], "asserted_env")
+        self.assertEqual(after_revocation["status"], "deferred")
+
     async def test_direct_probe_bypasses_env_permission_assertion(self):
         guard = PermissionGuard()
         guard._screen_preflight_probe = lambda: {

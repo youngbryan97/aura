@@ -464,12 +464,11 @@ def _probe_screen_sight() -> Availability:
     try:
         from core.security.permission_guard import PermissionType, get_permission_guard
 
-        cache = getattr(get_permission_guard(), "_cache", {}) or {}
-        entry = cache.get(PermissionType.SCREEN)
+        entry = get_permission_guard().cached_permission(PermissionType.SCREEN)
     except _PROBE_ERRORS as exc:
         detail = {"permission_probe_error": str(exc)}
 
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or entry.get("status") not in {"active", "active_native_bridge", "denied"}:
         return Availability(
             name="screen_sight",
             present=True,
@@ -1194,32 +1193,39 @@ def _probe_world_access() -> Availability:
 
 
 def _probe_browser() -> Availability:
-    """Whether she can drive a browser of her own: open a page, click, type, work a form.
-
-    LIVE, 2026-09-26, asked to take a personality test on a named site: "My
-    browser tools are registered but I have no evidence in hand that they're
-    reachable this turn". She was right that nothing in her readings said so.
-    World access names web search, the screen and the camera; nothing named the
-    browser she drives, which had been working through questionnaires since
-    August.
-    """
+    """Read the browser capability's exact runtime registration without starting it."""
     import importlib.util
 
-    skill = importlib.util.find_spec("core.skills.sovereign_browser") is not None
+    from core.container import ServiceContainer
+
+    name = "sovereign_browser"
+    engine = ServiceContainer.peek("capability_engine", default=None)
+    registrations = getattr(engine, "skills", None)
+    registration = registrations.get(name) if isinstance(registrations, dict) else None
+    read = getattr(engine, "read_skill_availability", None)
+    if registration is None or not callable(read):
+        return Availability(
+            name="browser", present=False, usable_now=False, known=False,
+            summary="I could not establish my browser capability's current registration.",
+            blocker="the browser readiness owner could not be read",
+        )
+    ready, reason = read(name, registration)
     driver = importlib.util.find_spec("playwright") is not None
-    usable = skill and driver
+    usable = ready is True and driver
+    blocker = "" if usable else (
+        "the browser driver is not installed" if not driver else (reason or "the browser registration is unavailable")
+    )
     return Availability(
         name="browser",
-        present=skill,
+        present=True,
         usable_now=usable,
         summary=(
-            "I can drive a browser of my own: open a page, read it, click, type, "
-            "and work through a form or a questionnaire item by item."
-            if usable
-            else "I have no browser I can drive on this build."
+            "My browser capability is ready to attempt opening pages, reading them and using their controls."
+            if usable else "My browser capability is registered."
         ),
-        blocker="" if usable else ("the browser driver is not installed" if skill else "the browser skill is not installed"),
-        evidence={"browser_skill_installed": skill, "browser_driver_installed": driver},
+        blocker=blocker,
+        evidence={"browser_registration_ready": ready, "browser_driver_installed": driver},
+        known=ready is not None,
     )
 
 

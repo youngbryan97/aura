@@ -55,28 +55,25 @@ class PermissionGuard(AuraBaseModule):
         self._cache_ttl_granted_s: float = 300.0
         self._force_refresh_floor_s: float = 20.0
 
-    async def check_permission(self, ptype: PermissionType, force: bool = False) -> dict[str, Any]:
-        """Check if a hardware permission is granted.
-
-        Returns:
-            {"granted": bool, "status": str, "guidance": str}
-        """
-        now = time.monotonic()
+    def cached_permission(self, ptype: PermissionType, *, force: bool = False) -> dict[str, Any] | None:
+        """Read current cached evidence without probing or prompting."""
         cached = self._cache.get(ptype)
         cached_at = float(self._cache_ts.get(ptype, 0.0) or 0.0)
-        if cached is not None:
-            cache_age = max(0.0, now - cached_at)
-            ttl = (
-                self._cache_ttl_granted_s
-                if cached.get("granted")
-                else self._cache_ttl_s
-            )
-            if force:
-                if cache_age < self._force_refresh_floor_s:
-                    return cached
-            elif cache_age < ttl:
-                return cached
+        if cached is None or not cached_at:
+            return None
+        if cached.get("status") == "asserted_env" and self._env_override(ptype) is None:
+            return None
+        ttl = self._cache_ttl_granted_s if cached.get("granted") else self._cache_ttl_s
+        lifetime = self._force_refresh_floor_s if force else ttl
+        return dict(cached) if 0.0 <= time.monotonic() - cached_at < lifetime else None
 
+    async def check_permission(self, ptype: PermissionType, force: bool = False) -> dict[str, Any]:
+        """Check if a hardware permission is granted."""
+        cached = self.cached_permission(ptype, force=force)
+        if cached is not None:
+            return cached
+
+        now = time.monotonic()
         # Env-override path: when the user has granted permission to a parent
         # process Aura can't see (different terminal host), let them assert it
         # with AURA_ASSUME_*_PERMISSION=1 so vision/automation aren't blocked
@@ -560,13 +557,6 @@ class PermissionGuard(AuraBaseModule):
         result = await loop.run_in_executor(None, self._screen_preflight_probe)
         if result is not None:
             return result
-
-        if os.getenv("AURA_ASSUME_SCREEN_PERMISSION", "0") == "1":
-            return {"granted": True, "status": "assumed", "guidance": ""}
-
-        cached = self._cache.get(PermissionType.SCREEN)
-        if cached:
-            return cached
 
         return {
             "granted": False,

@@ -997,13 +997,51 @@ def test_the_browser_she_drives_is_in_her_readings(monkeypatch):
     assert "browser" in flagged
 
 
-def test_the_browser_probe_reads_what_is_installed():
+def test_screen_self_knowledge_requires_a_current_measured_permission(monkeypatch):
+    import time
+
+    from core.security import permission_guard
+
+    screen = permission_guard.PermissionType.SCREEN
+    guard = permission_guard.PermissionGuard()
+    monkeypatch.setattr(permission_guard, "get_permission_guard", lambda: guard)
+    guard._cache[screen] = {"granted": True, "status": "active_native_bridge"}
+    guard._cache_ts[screen] = time.monotonic()
+    assert cl._probe_screen_sight().usable_now
+
+    guard._cache_ts[screen] -= 400
+    assert not cl._probe_screen_sight().known
+    guard._cache_ts[screen] = time.monotonic()
+    guard._cache[screen] = {"granted": False, "status": "deferred"}
+    assert not cl._probe_screen_sight().known
+    guard._cache[screen] = {"granted": False, "status": "denied"}
+    denied = cl._probe_screen_sight()
+    assert denied.known and not denied.usable_now
+
+
+@pytest.mark.parametrize("ready", [True, False, None])
+def test_the_browser_probe_reads_the_exact_dispatch_registration(monkeypatch, ready):
+    from types import SimpleNamespace
+
+    from core.container import ServiceContainer
+
+    name = "sovereign_browser"
+    current = object()
+
+    def readiness(skill, registration):
+        assert skill == name and registration is current
+        return ready, None if ready else "the registration was not ready"
+
+    engine = SimpleNamespace(skills={name: current}, read_skill_availability=readiness)
+    monkeypatch.setattr(ServiceContainer, "peek", lambda service, default=None: engine
+                        if service == "capability_engine" else default)
+    monkeypatch.setattr("importlib.util.find_spec", lambda module: object() if module == "playwright" else None)
+
     measured = cl._probe_browser()
-    assert measured.name == "browser"
-    assert set(measured.evidence) == {"browser_skill_installed", "browser_driver_installed"}
-    assert measured.usable_now == (
-        measured.evidence["browser_skill_installed"] and measured.evidence["browser_driver_installed"]
-    )
+    assert measured.name == "browser" and measured.present
+    assert measured.known is (ready is not None)
+    assert measured.usable_now is (ready is True)
+    assert measured.evidence["browser_registration_ready"] is ready
 
 
 def test_a_page_that_does_not_support_a_browser_is_not_her_denying_hers():
