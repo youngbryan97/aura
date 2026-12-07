@@ -17,13 +17,13 @@ import re
 import signal
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core.governance_context import local_internal_governed_scope
 from core.runtime.control_plane import (
     DesiredServiceSpec,
     DesiredServiceState,
@@ -33,7 +33,6 @@ from core.runtime.control_plane import (
     get_runtime_control_plane,
 )
 from core.runtime.errors import record_degradation
-from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.flags import FlagKind, declare
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.subprocess_gateway import get_subprocess_gateway
@@ -96,6 +95,7 @@ class OrganSupervisor:
         self._organs: dict[str, OrganRecord] = {}
         self._control_plane = control_plane or get_runtime_control_plane()
         self._last_report: dict[str, Any] = {}
+        self._socket_directory: tempfile.TemporaryDirectory[str] | None = None
 
     @staticmethod
     def _service_name(name: str) -> str:
@@ -122,21 +122,11 @@ class OrganSupervisor:
         if normalized in self._organs:
             raise ValueError(f"organ already registered: {normalized}")
 
-        sock = _SOCK_DIR / f"aura-{os.getpid()}-{normalized}.sock"
-        if sock.exists() or sock.is_symlink():
-            try:
-                with local_internal_governed_scope(
-                    "runtime.organ_supervisor.stale_socket",
-                    domain="file_write",
-                ):
-                    get_file_write_gateway().delete_file(
-                        sock,
-                        source="runtime.organ_supervisor.stale_socket",
-                    )
-            except OSError as exc:
-                raise RuntimeError(
-                    f"cannot clear stale organ socket for {normalized}: {sock}"
-                ) from exc
+        if self._socket_directory is None:
+            self._socket_directory = tempfile.TemporaryDirectory(prefix="aura-ipc-", dir=_SOCK_DIR)
+        # The private directory keeps socket discovery within this owner.
+        # A short local name leaves room for the Unix socket path limit.
+        sock = Path(self._socket_directory.name) / (hashlib.sha256(normalized.encode()).hexdigest()[:24] + ".sock")
         effective_policy = policy or RestartPolicy()
         service_name = self._service_name(normalized)
         record = OrganRecord(

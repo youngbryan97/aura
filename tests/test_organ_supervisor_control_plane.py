@@ -225,30 +225,21 @@ def test_actor_spec_rejects_invalid_recovery_envelope():
         ActorSpec(name="worker", entry_point=lambda: None, backoff_factor=0.5)
 
 
-def test_stale_organ_socket_cleanup_uses_file_gateway(monkeypatch, tmp_path):
+def test_organ_sockets_use_a_private_directory_for_each_supervisor(monkeypatch, tmp_path):
+    from pathlib import Path
+    from stat import S_IMODE
+
     from core.runtime import organ_supervisor
 
-    class _Gateway:
-        def __init__(self) -> None:
-            self.calls = []
-
-        def delete_file(self, path, *, source):
-            self.calls.append((path, source))
-            path.unlink()
-            return True
-
-    gateway = _Gateway()
     monkeypatch.setattr(organ_supervisor, "_SOCK_DIR", tmp_path)
-    monkeypatch.setattr(organ_supervisor, "get_file_write_gateway", lambda: gateway)
-    stale = tmp_path / f"aura-{organ_supervisor.os.getpid()}-voice.sock"
-    stale.write_text("stale", encoding="utf-8")
+    first = OrganSupervisor(control_plane=_plane())
+    second = OrganSupervisor(control_plane=_plane())
+    first.register_organ("voice", cmd=["worker"])
+    second.register_organ("voice", cmd=["worker"])
 
-    OrganSupervisor(control_plane=_plane()).register_organ("voice", cmd=["worker"])
-
-    assert not stale.exists()
-    assert gateway.calls == [
-        (stale, "runtime.organ_supervisor.stale_socket"),
-    ]
+    a, b = (Path(owner._organs["voice"].sock_path) for owner in (first, second))
+    assert a.parent != b.parent and a.parent.parent == b.parent.parent == tmp_path
+    assert S_IMODE(a.parent.stat().st_mode) == S_IMODE(b.parent.stat().st_mode) == 0o700
 
 
 @pytest.mark.asyncio

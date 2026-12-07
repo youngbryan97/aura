@@ -6193,14 +6193,6 @@
       "scope": "<module>._append_shed_log"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_file",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/runtime/organ_supervisor.py",
-      "scope": "<module>.OrganSupervisor.register_organ"
-    },
-    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17714,6 +17706,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "25b3cd09de3e5c8c3eb480cb9617c182cd6c24aefa8d930be852d88bad80c50b",
+  "inventory_sha256": "bcd909e8dbe3822010813b9bc05a2f7e5c7ba6382759f87fe285656759967f8c",
   "schema_version": 1
 }
