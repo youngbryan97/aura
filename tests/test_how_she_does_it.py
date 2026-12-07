@@ -90,7 +90,6 @@ def test_what_a_turn_is_about_is_read_by_her_models_states_once(tmp_path, monkey
     reads = WhatOfHers(root=tmp_path)
     for kind, text in reads.examples():
         where[text] = kinds[kind]
-    fitted_on_her_model._JUST_READ.clear()
 
     async def saved(self, model, states):
         return None
@@ -104,13 +103,23 @@ def test_what_a_turn_is_about_is_read_by_her_models_states_once(tmp_path, monkey
         client = Client()
         assert await reads.learn(client)
         before = len(asked)
-        first = await reads.read("you got mated in twelve", client=client)
-        again = await reads.read("you got mated in twelve", client=client)
+        said = "you got mated in twelve"
+        from core.runtime.evidence_ancestry import MODEL_ROOT, observe_evidence
+
+        with fitted_on_her_model.share_transcript_observations():
+            with observe_evidence() as sampled:
+                first = await reads.read(said, client=client)
+                assert sampled.snapshot() == {MODEL_ROOT}
+            with observe_evidence() as reused:
+                again = await reads.read(said, client=client, observed_only=True)
+                assert reused.snapshot() == {MODEL_ROOT}
+            assert await reads.read(said, client=Client(), observed_only=True) is None
+        assert await reads.read(said, client=client, observed_only=True) is None
+        assert await reads.read(said, client=client) == first
         return first, again, len(asked) - before
 
     first, again, passes = asyncio.run(go())
-    fitted_on_her_model._JUST_READ.clear()
-    assert first == again == ["play"] and passes == 1
+    assert first == again == ["play"] and passes == 2
 
 
 def test_the_reading_is_taken_with_the_turn():
@@ -140,3 +149,44 @@ def test_the_same_words_are_about_her_or_not_by_what_came_before_them():
     for key, said, _before in how.examples():
         by_said.setdefault(said, set()).add(key)
     assert by_said["and you?"] == {how.HER_STATE, ""}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unavailable", [TimeoutError, RuntimeError])
+async def test_optional_self_context_leaves_the_completed_request_reading_intact(monkeypatch, unavailable):
+    from core.runtime.what_this_turn_asks import Asked, in_request_reading, this_turn, was_not_read
+    from core.understanding import what_is_asked, what_of_hers
+    from interface.routes import chat_reply_as_it_forms, chat_what_is_asked, her_own_time
+
+    said = "How is the program coming along?"
+    expected = Asked(said, "status", "act")
+    client = object()
+
+    class RequestReader:
+        def ready(self, chosen):
+            return chosen is client
+
+        async def read(self, words, history, *, client):
+            return expected
+
+    class OptionalReader:
+        async def read(self, words, history, *, client, observed_only):
+            assert observed_only
+            raise unavailable("self-context absent")
+
+    async def history(*args):
+        return []
+
+    monkeypatch.setattr(chat_what_is_asked, "her_client", lambda: client)
+    monkeypatch.setattr(chat_what_is_asked, "_beside", history)
+    monkeypatch.setattr(her_own_time, "somebody_spoke", lambda: None)
+    monkeypatch.setattr(what_is_asked, "get_what_is_asked", RequestReader)
+    monkeypatch.setattr(what_of_hers, "get_what_of_hers", OptionalReader)
+    monkeypatch.setattr(chat_reply_as_it_forms, "tell_the_window", lambda **kwargs: None)
+    monkeypatch.setattr(chat_what_is_asked, "record_degradation", lambda *args, **kwargs: None)
+
+    with in_request_reading():
+        result = await chat_what_is_asked.read_what_this_turn_asks(said, session_id="session")
+        assert result == expected == this_turn()
+        assert not was_not_read(said)
+        assert how.about_her_state() is None

@@ -29,9 +29,13 @@ class WhatOfHers(FittedOnHerModel):
 
         super().__init__("what_of_hers", pairs, kind_of_nothing=NONE, root=root)
 
-    async def read(self, said: str, before: Sequence[Turn] = (), *, client: Any) -> list[str] | None:
+    async def read(
+        self, said: str, before: Sequence[Turn] = (), *, client: Any, observed_only: bool = False,
+    ) -> list[str] | None:
         """The things she does that a turn is about, or None where it is not read."""
-        p = await self.read_one(transcript(said, before), client=client) if str(said or "").strip() else None
+        if not str(said or "").strip():
+            return None
+        p = await self.read_one(transcript(said, before), client=client, observed_only=observed_only)
         return None if p is None else [key for key, value in p.items() if key != NONE and value >= SURE]
 
 

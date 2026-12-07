@@ -13,7 +13,9 @@ import io
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,11 +24,12 @@ from zipfile import BadZipFile
 import numpy as np
 
 from core.runtime.errors import record_degradation
+from core.runtime.evidence_ancestry import note_model_evidence
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["Fitted", "FittedOnHerModel", "fit"]
+__all__ = ["Fitted", "FittedOnHerModel", "fit", "share_transcript_observations"]
 
 #: How strongly the classifier is held back. Chosen on the examples' own folds, 23 November 2026.
 REGULARISED = 0.01
@@ -34,11 +37,23 @@ REGULARISED = 0.01
 FOLDS = 5
 #: How many examples one job of the worker reads.
 A_BATCH = 8
-#: How many of the states just read are held, for whatever else the same words are read for.
-JUST_READ = 8
-_JUST_READ: dict[tuple[str, str], Any] = {}
+_TRANSCRIPT_STATES: ContextVar[dict[tuple[int, str, str], np.ndarray] | None] = ContextVar(
+    "aura_transcript_states", default=None,
+)
 #: How long a batch waits for room on the lane, in all, and the longest pause between two tries at it.
 PATIENCE_S, LONGEST_PAUSE_S = 1800.0, 60.0
+
+
+@contextmanager
+def share_transcript_observations() -> Iterator[None]:
+    """Share observed states between readers during one admitted read of a turn."""
+    observations = {}
+    token = _TRANSCRIPT_STATES.set(observations)
+    try:
+        yield
+    finally:
+        observations.clear()
+        _TRANSCRIPT_STATES.reset(token)
 
 
 @dataclass
@@ -315,20 +330,25 @@ class FittedOnHerModel:
 
     # ── reading one ───────────────────────────────────────────────────
 
-    async def read_one(self, text: str, *, client: Any) -> dict[str, float] | None:
+    async def read_one(
+        self, text: str, *, client: Any, observed_only: bool = False,
+    ) -> dict[str, float] | None:
         """The probability of each kind for one transcript, or None where it is not read."""
         with self._lock:
             fitted, model = self._held.fitted, self._held.model
         if fitted is None or model != await asyncio.to_thread(self.model_of, client):
             return None
-        # One turn is read for several things, and her model's states at its end are the same for all of them.
-        key = (model, self._key(text))
-        state = _JUST_READ.get(key)
+        observations = _TRANSCRIPT_STATES.get()
+        key = (id(client), model, self._key(text))
+        state = observations.get(key) if observations is not None else None
         if state is None:
+            if observed_only:
+                return None
             got = await client.states_at_turn([text], in_a_turn=True)
             if not got:
                 return None
-            state = _JUST_READ[key] = got[0]
-            while len(_JUST_READ) > JUST_READ:
-                _JUST_READ.pop(next(iter(_JUST_READ)), None)
+            state = got[0]
+            if observations is not None:
+                observations[key] = state
+        note_model_evidence()
         return fitted.probabilities(state)

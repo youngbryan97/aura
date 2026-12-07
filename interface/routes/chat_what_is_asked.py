@@ -105,41 +105,48 @@ def files_meant(asked: Asked | None, session_id: str, attachments: Sequence[str]
 async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: Sequence[str] = (),
                                    skip: bool = False, closed_request: bool = False) -> Asked | None:
     """What this turn asks for, held for every door; None where it was not read."""
+    from core.self.how_she_does_it import hold_ways
+
     clear()
+    hold_ways(None)
     if skip or not str(said or "").strip():
         return None
     from core.runtime.what_this_turn_asks import not_read
-    from core.self.how_she_does_it import hold_ways
     from core.understanding.what_of_hers import get_what_of_hers
     from interface.routes.her_own_time import somebody_spoke
 
-    hold_ways(None)
     somebody_spoke()
     if closed_request:
         return None
+    asked: Asked | None = None
     try:
         from core.understanding.examples import attached
+        from core.understanding.fitted_on_her_model import share_transcript_observations
         from core.understanding.what_is_asked import get_what_is_asked
 
-        client, reads = her_client(), get_what_is_asked()
-        if client is None:
-            return None
-        if not await asyncio.to_thread(reads.ready, client):
-            begin_reading_what_is_asked()
-            not_read(said)
-            return None
-        names = await asyncio.to_thread(names_of, attachments) if attachments else []
-        beside = await _beside(said, session_id)
-        asked = await asyncio.wait_for(reads.read(attached(said, names), beside, client=client), timeout=READ_WITHIN_S)
-        hold_ways(await asyncio.wait_for(get_what_of_hers().read(attached(said, names), beside, client=client), timeout=READ_WITHIN_S) if asked is not None else None)
+        with share_transcript_observations():
+            async with asyncio.timeout(READ_WITHIN_S):
+                client, reads = her_client(), get_what_is_asked()
+                if client is None:
+                    return None
+                if not await asyncio.to_thread(reads.ready, client):
+                    begin_reading_what_is_asked()
+                    not_read(said)
+                    return None
+                names = await asyncio.to_thread(names_of, attachments) if attachments else []
+                beside = await _beside(said, session_id)
+                words = attached(said, names)
+                asked = await reads.read(words, beside, client=client)
+                if asked is not None:
+                    hold_ways(await get_what_of_hers().read(words, beside, client=client, observed_only=True))
     except TimeoutError:
-        logger.info("This turn was not read for what it asks within %.0f s.", READ_WITHIN_S)
-        not_read(said)
-        return None
+        logger.info(
+            "The %s reading did not finish within the %.0f s preparation budget.",
+            "request" if asked is None else "self-context", READ_WITHIN_S,
+        )
     except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("what_is_asked", exc, severity="warning", action="this turn was not read for what it asks")
-        not_read(said)
-        return None
+        stage = "what_is_asked" if asked is None else "what_of_hers"
+        record_degradation(stage, exc, severity="warning", action="continued the turn without this reading")
     if asked is None:
         not_read(said)
         return None
