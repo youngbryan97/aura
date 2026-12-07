@@ -15,11 +15,16 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.container import ServiceContainer
 from core.conversation.runtime_notice import NO_REPLY_FORMED, no_reply_fields
 from core.runtime.errors import record_degradation
 from interface.routes import chat_memory_state as _chat_memory_state
 from interface.routes import chat_preflight as _chat_preflight
-from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
+from interface.routes.chat_common import (
+    _CHAT_RECOVERABLE_ERRORS,
+    _CHAT_REQUEST_PRINCIPAL,
+    _CHAT_REQUEST_SURFACE,
+)
 
 logger = logging.getLogger("Aura.Server.Chat")
 
@@ -42,6 +47,8 @@ async def close_unanswered(exchange_id: str | None, user_message: str, *, notice
              if exchange_id and str(entry.get("id") or "") == str(exchange_id)),
             None,
         )
+        if target is not None and str(target.get("aura") or "").strip():
+            return "committed" if target.get("user_persisted") else "pending"
         if target is None:
             principal_id, principal_surface = _chat_memory_state._chat_memory_identity()
             target = {
@@ -72,6 +79,22 @@ async def close_unanswered(exchange_id: str | None, user_message: str, *, notice
     return state
 
 
+async def _persist_terminal_notice(exchange_id: str, session: str, user: str, notice: str) -> str:
+    """Commit the UI record after its user turn settles."""
+    scope = _chat_preflight._chat_principal_scope_kwargs()
+    if not scope:
+        return "committed"
+    persistence = ServiceContainer.get("persistence", default=None)
+    write = getattr(persistence, "record_terminal_notice", None)
+    if not callable(write):
+        return "failed"
+    fields = {"exchange_id": exchange_id, "session_id": session, "user": user, "notice": notice, **scope}
+    record = _chat_preflight._start_durable_conversation_write(
+        operation_id=f"{exchange_id}:terminal_notice", payload=fields, operation=lambda: write(**fields),
+    )
+    return await _chat_preflight._await_durable_conversation_write(record)
+
+
 async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> bool:
     """The delivery boundary's close of a sealed turn that carried a notice and no reply."""
     notice = str(payload.get("notice") or "")
@@ -79,7 +102,18 @@ async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> b
     committed = True
     try:
         for exchange_id, entry in capture.exchanges.items():
-            state = await close_unanswered(exchange_id, str(entry.get("user") or ""), notice=notice)
+            principal_token = _CHAT_REQUEST_PRINCIPAL.set(entry["principal"])
+            surface_token = _CHAT_REQUEST_SURFACE.set(entry["surface"])
+            session_token = _chat_preflight._CHAT_REQUEST_SESSION.set(entry["session"])
+            try:
+                user = str(entry["user"])
+                state = await close_unanswered(exchange_id, user, notice=notice)
+                if state == "committed":
+                    state = await _persist_terminal_notice(exchange_id, str(entry["session"]), user, notice)
+            finally:
+                _chat_preflight._CHAT_REQUEST_SESSION.reset(session_token)
+                _CHAT_REQUEST_SURFACE.reset(surface_token)
+                _CHAT_REQUEST_PRINCIPAL.reset(principal_token)
             committed = committed and state == "committed"
     finally:
         _chat_preflight._TERMINAL_EXCHANGES.reset(token)
@@ -182,9 +216,9 @@ async def what_a_turn_with_no_reply_returns(
     "fallback", which the page tags as the smaller model's. With neither, the
     notice says no reply formed.
     """
-    from . import chat as _chat
-
     from core.runtime.turn_outcome import current_turn
+
+    from . import chat as _chat
 
     turn = current_turn()
     interrupted = turn is not None and any(

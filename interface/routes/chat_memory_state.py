@@ -1786,6 +1786,7 @@ def _load_durable_conversation_exchanges_sync(
     session_id: str = "",
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
+    include_terminal_notices: bool = False,
     persistence: Any = _UNBOUND_TRANSCRIPT_STORE,
 ) -> list[dict[str, Any]]:
     from core.conversation.transcript_scope import desktop_transcript_host
@@ -1809,26 +1810,27 @@ def _load_durable_conversation_exchanges_sync(
         if principal_id and principal_surface
         else {}
     )
+    history_kwargs = {**scope_kwargs, "include_terminal_notices": True} if include_terminal_notices else scope_kwargs
 
     current_rows: list[dict[str, Any]] = []
     chronological_rows: list[dict[str, Any]] | None = None
     if allow_cross_session and callable(get_recent_history):
         if desktop_host is not None:
             try:
-                history = get_recent_history(limit=fetch_limit, desktop_host=desktop_host, **scope_kwargs)
+                history = get_recent_history(limit=fetch_limit, desktop_host=desktop_host, **history_kwargs)
             except TypeError:
                 # Older persistence implementations can still honor the
                 # transcript filter through the session reader below.
                 history = None
         else:
-            history = get_recent_history(limit=fetch_limit, **scope_kwargs)
+            history = get_recent_history(limit=fetch_limit, **history_kwargs)
         if history is not None:
             chronological_rows = [item for item in history if isinstance(item, dict)]
     elif safe_session_id:
         history = get_session_history(
             safe_session_id,
             limit=fetch_limit,
-            **scope_kwargs,
+            **history_kwargs,
         )
         current_rows = [item for item in list(history or []) if isinstance(item, dict)]
 
@@ -1894,7 +1896,7 @@ def _load_durable_conversation_exchanges_sync(
             history = get_session_history(
                 durable_session_id,
                 limit=fetch_limit,
-                **scope_kwargs,
+                **history_kwargs,
             )
             rows.extend(item for item in list(history or []) if isinstance(item, dict))
 
@@ -1999,7 +2001,20 @@ def _load_durable_conversation_exchanges_sync(
     for state in identified.values():
         user_row = state.get("user")
         aura_row = state.get("aura")
-        if state.get("ambiguous") or user_row is None or aura_row is None:
+        if state.get("ambiguous") or user_row is None:
+            continue
+        if aura_row is None:
+            notice = user_row.get("terminal_notice")
+            if include_terminal_notices and isinstance(notice, str) and notice:
+                candidates.append((int(state.get("position") or 0), {
+                    "exchange_id": str(state.get("exchange_id") or ""),
+                    "user": str(user_row.get("content") or "").strip(),
+                    "aura": "",
+                    "timestamp": str(user_row.get("created_at") or ""),
+                    "session_id": str(state.get("session_id") or "")[:64],
+                    "unanswered": True,
+                    "notice": notice,
+                }))
             continue
         aura_metadata = aura_row.get("metadata")
         work_subject_id = aura_metadata.get("work_subject_id") if isinstance(aura_metadata, dict) else None
@@ -2060,6 +2075,7 @@ async def _read_durable_conversation_history(
     session_id: str = "",
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
+    include_terminal_notices: bool = False,
 ) -> ConversationHistorySnapshot:
     from core.runtime.executors import run_durable_receipt_io
 
@@ -2082,6 +2098,7 @@ async def _read_durable_conversation_history(
             allow_cross_session=allow_cross_session,
             persistence=store,
             **({"desktop_host": desktop_host} if desktop_host is not None else {}),
+            **({"include_terminal_notices": True} if include_terminal_notices else {}),
             timeout_s=None,
             label="conversation_history_read",
         )
@@ -2093,6 +2110,7 @@ async def _read_durable_conversation_history(
             read_key = (
                 id(store), getattr(store, "_db", ""), revision,
                 principal, surface, safe_session, bool(allow_cross_session), desktop_host, safe_limit,
+                include_terminal_notices,
             )
             rows = await _durable_history_reads.read(
                 read_key, lambda store=store: read_history(store), wait_s=remaining, wait_for_slot=True,

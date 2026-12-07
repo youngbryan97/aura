@@ -52,7 +52,12 @@ async def ui_conversation_snapshot(
                 if legacy_device_row or chat_memory_state._conversation_record_visible_to_principal(
                     entry, principal_id=principal, principal_surface=surface,
                 ):
-                    visible.append(dict(entry))
+                    record = dict(entry)
+                    if record.get("unanswered"):
+                        metadata = record.get("metadata")
+                        if isinstance(metadata, dict) and isinstance(metadata.get("runtime_notice"), str):
+                            record["notice"] = metadata["runtime_notice"]
+                    visible.append(record)
             return visible[-limit:]
 
     live = await live_snapshot()
@@ -63,6 +68,7 @@ async def ui_conversation_snapshot(
     try:
         durable = await chat_memory_state._read_durable_conversation_history(
             limit=limit, session_id=session, allow_cross_session=not paired,
+            include_terminal_notices=True,
             **({"desktop_host": host} if host is not None else {}),
         )
     finally:
@@ -87,6 +93,7 @@ async def ui_conversation_snapshot(
             "timestamp": entry.get("timestamp", ""),
             "session_id": entry.get("session_id", ""),
             "status": "complete",
+            **({"unanswered": True, "notice": entry["notice"]} if entry.get("unanswered") else {}),
             # What she said after it unasked: dropped here, her remarks never reached either window after a restart.
             "said_after": list(entry.get("said_after") or []),
             "said_after_ids": list(entry.get("said_after_ids") or []),

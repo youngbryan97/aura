@@ -71,6 +71,26 @@ def test_delayed_reader_keeps_a_contiguous_suffix_within_its_budget(tmp_path):
     assert store.get_delivered_exchange_window(**{**arguments, "reply": "Older"}, max_context_chars=2) == ()
 
 
+def test_terminal_notices_are_scoped_to_the_exact_user_turn(tmp_path):
+    store = ConversationPersistence(tmp_path / "delivered.db")
+    scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
+    store.record_turn("user", "What happened?", cid="asked:user", **scope)
+    notice = dict(exchange_id="asked", user="What happened?", notice="No reply formed.", **scope)
+    for conflict in ({"principal_id": "someone-else"}, {"user": "A different question"}, {"exchange_id": "unknown"}):
+        with pytest.raises(ValueError):
+            store.record_terminal_notice(**(notice | conflict))
+    store.record_terminal_notice(**notice)
+    revision = store.history_revision
+    store.record_terminal_notice(**notice)
+    assert store.history_revision == revision
+    with pytest.raises(ValueError):
+        store.record_terminal_notice(**(notice | {"notice": "A different outcome."}))
+    history = store.get_session_history(**scope, include_terminal_notices=True)
+    assert [(row["role"], row["terminal_notice"]) for row in history] == [("user", "No reply formed.")]
+    assert "terminal_notice" not in store.get_session_history(**scope)[0]
+    assert "terminal_notice" not in store.get_session_history("desk", include_terminal_notices=True)[0]
+
+
 def test_conversation_persistence_records_turn_and_publishes_threadsafe(monkeypatch, tmp_path):
     published: list[tuple[str, dict[str, object]]] = []
 

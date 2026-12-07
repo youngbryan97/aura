@@ -77,6 +77,11 @@ CREATE INDEX IF NOT EXISTS idx_turns_created ON turns(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_turns_session_cid ON turns(session_id, cid);
 CREATE INDEX IF NOT EXISTS idx_sessions_active ON sessions(last_active DESC);
 
+CREATE TABLE IF NOT EXISTS conversation_terminal_notices (
+    user_turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+    notice       TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS turn_revisions (
     turn_id         TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
     revision        INTEGER NOT NULL CHECK (revision >= 1),
@@ -1255,6 +1260,44 @@ class ConversationPersistence:
             )
             logger.debug("Turn recorded but event bus failed to publish: %s", exc)
 
+    def record_terminal_notice(
+        self, *, session_id: str, exchange_id: str, user: str, notice: str,
+        principal_id: str, principal_surface: str,
+    ) -> None:
+        """Attach a sealed runtime outcome to its exact authorized user turn."""
+        principal, surface = _principal_binding(principal_id, principal_surface)
+        user = _safe_text(user, max_chars=MAX_CONTENT_CHARS)
+        notice = _safe_text(notice, max_chars=MAX_TURN_METADATA_CHARS).strip()
+        if not all((principal, surface, session_id, exchange_id, user, notice)):
+            raise ValueError("a terminal notice needs an exact conversation and user turn")
+        with self._write_lock, connecting(self._connect()) as con:
+            con.execute("BEGIN IMMEDIATE")
+            session = con.execute("SELECT metadata FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if session is None or _metadata_principal_binding(session["metadata"]) != (principal, surface):
+                raise ValueError("the terminal notice belongs to a different conversation scope")
+            rows = con.execute(
+                "SELECT id, content FROM turns WHERE session_id = ? AND cid = ? AND role = 'user' LIMIT 2",
+                (session_id, f"{exchange_id}:user"),
+            ).fetchall()
+            if len(rows) != 1 or rows[0]["content"] != user:
+                raise ValueError("the terminal notice has no matching durable user turn")
+            answered = con.execute(
+                "SELECT 1 FROM turns WHERE session_id = ? AND cid = ? AND role = 'aura' AND content <> '' LIMIT 1",
+                (session_id, f"{exchange_id}:aura"),
+            ).fetchone()
+            if answered is not None:
+                return
+            turn_id = rows[0]["id"]
+            existing = con.execute(
+                "SELECT notice FROM conversation_terminal_notices WHERE user_turn_id = ?", (turn_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing["notice"] != notice:
+                    raise ValueError("terminal notice differs from the original outcome")
+                return
+            con.execute("INSERT INTO conversation_terminal_notices VALUES (?, ?)", (turn_id, notice))
+            self._commit_history(con)
+
     def get_session_history(
         self,
         session_id: str | None = None,
@@ -1265,6 +1308,7 @@ class ConversationPersistence:
         before: float | None = None,
         role: str | None = None,
         earliest: bool = False,
+        include_terminal_notices: bool = False,
     ) -> list[dict[str, Any]]:
         sid = _safe_text(session_id or self._current_session_id, max_chars=64)
         if not sid:
@@ -1295,7 +1339,10 @@ class ConversationPersistence:
             if role is not None:
                 where.append("t.role = ?")
                 parameters.append(role)
-            return self._read_turn_history(con, " AND ".join(where), tuple(parameters), limit, earliest=earliest)
+            return self._read_turn_history(
+                con, " AND ".join(where), tuple(parameters), limit, earliest=earliest,
+                include_terminal_notices=bool(principal and include_terminal_notices),
+            )
 
     def get_delivered_exchange_window(
         self,
@@ -1373,13 +1420,16 @@ class ConversationPersistence:
         principal_id: str = "",
         principal_surface: str = "",
         desktop_host: str | None = None,
+        include_terminal_notices: bool = False,
     ) -> list[dict[str, Any]]:
         """Read recent authorized turns, independent of session boundaries."""
         limit = _safe_limit(limit, 100)
         principal, surface = _principal_binding(principal_id, principal_surface)
         with connecting(self._connect()) as con:
             where = self._transcript_filter(con, principal, surface, desktop_host)
-            return self._read_turn_history(con, where, (), limit)
+            return self._read_turn_history(
+                con, where, (), limit, include_terminal_notices=bool(principal and include_terminal_notices),
+            )
 
     @staticmethod
     def _transcript_filter(
@@ -1438,13 +1488,18 @@ class ConversationPersistence:
         limit: int,
         *,
         earliest: bool = False,
+        include_terminal_notices: bool = False,
     ) -> list[dict[str, Any]]:
         direction = "ASC" if earliest else "DESC"
+        notice_column = ", n.notice AS terminal_notice " if include_terminal_notices else " "
+        notice_join = ("LEFT JOIN conversation_terminal_notices n ON n.user_turn_id = t.id "
+                       if include_terminal_notices else "")
         rows = con.execute(
             "SELECT * FROM ("
             "SELECT t.*, t.rowid AS history_position, r.revision AS revision, "
-            "r.content_sha256 AS revision_content_sha256 "
+            f"r.content_sha256 AS revision_content_sha256{notice_column}"
             "FROM turns t JOIN sessions s ON s.id = t.session_id "
+            f"{notice_join}"
             "LEFT JOIN turn_revisions r "
             "ON r.turn_id = t.id AND r.revision = ("
             "SELECT MAX(r2.revision) FROM turn_revisions r2 "
@@ -1458,6 +1513,8 @@ class ConversationPersistence:
         for row in rows:
             item = dict(row)
             item.pop("history_position")
+            if item.get("terminal_notice") is None:
+                item.pop("terminal_notice", None)
             item["metadata"] = _turn_metadata(item.pop("metadata_json", "{}"))
             item["revision"] = int(item.get("revision") or 1)
             item["content_sha256"] = str(

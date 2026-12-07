@@ -59,6 +59,33 @@ async def test_bootstrap_restores_full_exchange_and_original_identity(history_st
 
 
 @pytest.mark.asyncio
+async def test_a_replayed_terminal_notice_restores_the_original_user_message(history_store, monkeypatch):
+    from interface.routes import chat_preflight
+
+    history_store.record_turn("user", "What did you try?", session_id=DESKTOP, cid="unanswered:user",
+                              principal_id="owner-a", principal_surface="owner")
+    history_store.record_turn("user", "A pending follow-up", session_id=DESKTOP, cid="pending:user",
+                              principal_id="owner-a", principal_surface="owner")
+    monkeypatch.setattr(chat_preflight, "_conversation_log", chat_memory_state._conversation_log)
+    capture = chat_preflight.TerminalExchangeCapture({"unanswered": {
+        "session": DESKTOP, "principal": "owner-a", "surface": "owner", "user": "What did you try?",
+    }})
+    payload = {"response": "", "notice": "No reply formed for that message.", "said_by": "runtime"}
+    wrong_principal = _CHAT_REQUEST_PRINCIPAL.set("owner-b")
+    try:
+        assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
+        assert _CHAT_REQUEST_PRINCIPAL.get() == "owner-b"
+    finally:
+        _CHAT_REQUEST_PRINCIPAL.reset(wrong_principal)
+    chat_memory_state._conversation_log.clear()
+
+    row, = await chat_history.recent_ui_conversation(owner_request())
+    assert row["id"] == "unanswered" and row["user"] == "What did you try?"
+    assert row["aura"] == "" and row["unanswered"] is True and row["notice"] == payload["notice"]
+    assert await chat_memory_state._load_durable_conversation_exchanges(limit=10, session_id=DESKTOP) == []
+
+
+@pytest.mark.asyncio
 async def test_identical_text_in_distinct_turns_survives_but_live_ids_do_not_duplicate(history_store):
     record(history_store, "first")
     record(history_store, "second")

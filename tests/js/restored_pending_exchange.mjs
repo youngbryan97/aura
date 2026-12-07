@@ -38,6 +38,16 @@ assert.deepEqual(messages.children.map(node => node.text), ['why?', 'first answe
 hydrate([{ id: 'one', user: 'why?', aura: 'first answer' }]);
 assert.equal(messages.children.length, 2);
 
+messages.children.length = 0;
+const failed = { id: 'failed', user: 'What happened?', aura: '', unanswered: true, notice: 'No reply formed.' };
+hydrate([{ id: 'failed', user: 'What happened?', aura: '' }, { id: 'later', user: 'Next?', aura: 'Next answer' }]);
+hydrate([failed, { id: 'later', user: 'Next?', aura: 'Next answer' }]);
+hydrate([failed, { id: 'later', user: 'Next?', aura: 'Next answer' }]);
+assert.deepEqual(messages.children.map(node => [node.role, node.text]),
+    [['user', 'What happened?'], ['system', 'No reply formed.'], ['user', 'Next?'], ['aura', 'Next answer']]);
+messages.children.length = 0;
+hydrate([{ id: 'one', user: 'why?', aura: 'first answer' }]);
+
 // The same words in another exchange do not identify the first exchange.
 appendMsg('user', 'why?', false, { historyTurnId: 'two' });
 hydrate([{ id: 'two', user: 'why?', aura: 'second answer' }]);

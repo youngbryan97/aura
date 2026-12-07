@@ -1859,6 +1859,13 @@ function conversationEntriesToMessages(entries) {
         }
         if (typeof answered === 'string' && answered.trim()) {
             out.push({ role: 'aura', text: answered, metadata: withEntryTimestamp(entry.metadata, entry) });
+        } else if (entry.unanswered && typeof entry.notice === 'string' && entry.notice.trim()) {
+            const metadata = withEntryTimestamp({ system: true, diagnostic: true }, entry);
+            if (entry.id) {
+                metadata.historyTurnId = `${entry.id}:notice`;
+                metadata.historyParentId = String(entry.id);
+            }
+            out.push({ role: 'system', text: entry.notice, metadata });
         }
         // What she said after it without being asked (her remarks in the bubble), each under an id of its own.
         (Array.isArray(entry.said_after) ? entry.said_after : []).forEach((remark, nth) => {
@@ -1954,18 +1961,19 @@ function hydrateRecentConversation(entries) {
             const older = restored.slice(0, anchorAt).filter(item =>
                 item.metadata.historyTurnId && !knownIds.has(item.metadata.historyTurnId));
             const prefix = capacity ? older.slice(-capacity) : [];
-            if (prefix[0] && prefix[0].role === 'aura') prefix.shift();
+            if (prefix[0] && (prefix[0].role === 'aura' || prefix[0].metadata.historyParentId)) prefix.shift();
             for (const item of prefix) {
                 appendMsg(item.role, item.text, false, item.metadata, first);
             }
         }
         for (const item of restored) {
             const id = item.metadata.historyTurnId;
-            if (item.role !== 'aura' || !id) continue;
+            const parentId = item.metadata.historyParentId || (item.role === 'aura' ? id : '');
+            if (!parentId || !id) continue;
             const children = Array.from(messages.children);
             if (children.some(node => node.dataset.historyTurnId === id
-                && node.dataset.historyRole === 'aura')) continue;
-            const at = children.findIndex(node => node.dataset.historyTurnId === id
+                && node.dataset.historyRole === item.role)) continue;
+            const at = children.findIndex(node => node.dataset.historyTurnId === parentId
                 && node.dataset.historyRole === 'user');
             if (at < 0) continue;
             const successor = children[at + 1] || null;
