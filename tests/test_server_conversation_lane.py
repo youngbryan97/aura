@@ -18544,7 +18544,8 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
 
 
 @pytest.mark.asyncio
-async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(monkeypatch):
+@pytest.mark.parametrize("problem_kind", ["minimax", "observation"])
+async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(monkeypatch, problem_kind):
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
@@ -18562,8 +18563,18 @@ async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(
     patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_draft)
     _force_full_mind_runtime(monkeypatch, chat_routes)
 
+    expression = "max x in [0, 4] min y in [1, 3]: x*y"
+    if problem_kind == "observation":
+        reading = {"head": "the one it was given", "value": 0}
+        expression = json.dumps({
+            "schema": "aura.floor_problem.v1",
+            "problem": {
+                "kind": "observation", "state_space": {"channel": [0, 1, 2]}, "hypothesis": reading,
+                "probes": {"channel": {"measure": reading, "cost_in_bits": 0.25}},
+            },
+        })
     response = await server_module.api_chat(
-        server_module.ChatRequest(message="max x in [0, 4] min y in [1, 3]: x*y", session_id="floor-arithmetic"),
+        server_module.ChatRequest(message=expression, session_id=f"floor-{problem_kind}"),
         SimpleNamespace(
             headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
             client=SimpleNamespace(host="test"),
@@ -18575,7 +18586,13 @@ async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(
     payload = json.loads(response.body)
     assert response.status_code == 200
     assert payload["status"] == "floor_proved"
-    assert payload["response"] == "The exact minimax value is 4. The policy chooses 4 for x at the supplied position."
+    if problem_kind == "observation":
+        summary, proof = payload["response"].split("\n\n```json\n", 1)
+        assert summary == "Under the supplied state model, I would measure channel."
+        receipt = json.loads(proof.removesuffix("\n```"))
+        assert receipt["best_measurement"] == "channel" and receipt["population"] == "3"
+    else:
+        assert payload["response"] == "The exact minimax value is 4. The policy chooses 4 for x at the supplied position."
     contract = payload["live_turn_contract"]
     assert contract["model_native_output"] is False
     assert contract["semantic_completion_satisfied"] is True
