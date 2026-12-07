@@ -5753,7 +5753,7 @@
       "scope": "<module>.DeadLetterQueue.capture_failure"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
+      "callee": "<file_write_gateway>.write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
@@ -13057,22 +13057,6 @@
       "scope": "<module>.EternalRecord.__init__"
     },
     {
-      "callee": "shutil.copy2",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/resilience/eternal_record.py",
-      "scope": "<module>.EternalRecord.create_snapshot"
-    },
-    {
-      "callee": "snapshot_dir.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/resilience/eternal_record.py",
-      "scope": "<module>.EternalRecord.create_snapshot"
-    },
-    {
       "callee": "p.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17706,6 +17690,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "703bc6494650ea430dcde396312b0648bdffbb0e45220d42ed66b90b5856836b",
+  "inventory_sha256": "55ef71031b554cf914449a7243728ecc9f0a5baabee8bc6900318b7a97fd5346",
   "schema_version": 1
 }

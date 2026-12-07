@@ -143,7 +143,8 @@ def register_memory_services(container):
         try:
             from core.config import config
             from core.memory.knowledge_graph import PersistentKnowledgeGraph
-            kg_dir = config.paths.data_dir / "knowledge_graph"
+            db_path = config.paths.knowledge_graph_db
+            kg_dir = db_path.parent
             if kg_dir.exists() and not kg_dir.is_dir():
                 staging_dir = kg_dir.with_name(f".{kg_dir.name}.migration-{os.getpid()}")
                 staging_db = staging_dir / "knowledge.db"
@@ -189,7 +190,6 @@ def register_memory_services(container):
                         kg_dir,
                         source="memory_provider.knowledge_graph_directory",
                     )
-            db_path = kg_dir / "knowledge.db"
             return PersistentKnowledgeGraph(str(db_path))
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("memory_provider", exc)

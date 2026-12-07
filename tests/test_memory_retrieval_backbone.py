@@ -165,6 +165,38 @@ class TestKnowledgeSearchIsRanked:
         results = kg.search_knowledge("timeline budget")
         assert results, "out-of-order terms must still match under FTS"
 
+    def test_boot_reconciles_the_flat_graph_and_indexes_restored_observations(self, tmp_path, monkeypatch):
+        import json
+
+        import core.config as config_module
+        from core.config import Paths
+        from core.memory.knowledge_graph import PersistentKnowledgeGraph
+
+        monkeypatch.setattr(Paths, "_runtime_home_cache", (config_module.state_root(), tmp_path))
+        canonical = config_module.config.paths.knowledge_graph_db
+        graph = PersistentKnowledgeGraph()
+        assert graph.db_path == str(canonical)
+        shared = graph.add_knowledge("The case shared by both stores.", "fact", metadata={"revision": "current"})
+        legacy = PersistentKnowledgeGraph(str(canonical.parent.parent / "knowledge.db"))
+        legacy.add_knowledge("The case shared by both stores.", "fact", metadata={"revision": "older"})
+        retained = legacy.add_knowledge("A design measurement from the earlier graph.", "fact",
+                                        metadata={"revision": "observed"})
+        legacy.add_relationship(shared, retained, "supports", 0.8)
+
+        restored = PersistentKnowledgeGraph(str(canonical))
+        [matched] = restored.search_knowledge("measurement earlier")
+        assert matched["id"] == retained and matched["metadata"] == {"revision": "observed"}
+        assert restored.get_knowledge(shared)["metadata"] == {"revision": "current"}
+        assert restored.get_relationships(shared)[0]["to_id"] == retained
+        assert legacy.get_knowledge(shared)["metadata"] == {"revision": "older"}
+        with restored._get_conn() as conn:
+            [recorded] = conn.execute("SELECT report FROM legacy_graph_reconciliation").fetchone()
+            assert json.loads(recorded)["knowledge"] == {
+                "imported": 1, "retained_overlap": 1, "conflicts": 1, "invalid_identity": 0,
+            }
+            conn.execute("DELETE FROM knowledge WHERE id = ?", (retained,))
+        assert PersistentKnowledgeGraph().get_knowledge(retained) is None
+
     def test_backfill_indexes_preexisting_rows(self, tmp_path):
         import sqlite3
 

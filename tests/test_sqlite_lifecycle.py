@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,39 @@ def _clean_sqlite_lifecycle() -> Iterator[None]:
     yield
     clear_shutdown_request()
     db_config.close_all_connections()
+
+
+def test_knowledge_snapshot_includes_committed_wal_rows(tmp_path: Path) -> None:
+    from core.resilience.eternal_record import EternalRecord
+
+    source = tmp_path / "source.db"
+    with closing(sqlite3.connect(source)) as live:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("PRAGMA wal_autocheckpoint=0")
+        live.execute("CREATE TABLE knowledge (value TEXT)")
+        live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        with live:
+            live.execute("INSERT INTO knowledge VALUES ('committed after the checkpoint')")
+        with closing(sqlite3.connect(source.as_uri() + "?immutable=1", uri=True)) as stale_image:
+            assert stale_image.execute("SELECT value FROM knowledge").fetchall() == []
+
+        archive = EternalRecord(tmp_path / "archive")
+        record = archive.create_snapshot(source)
+        assert record is not None and archive.list_records() == [record.name]
+        with closing(sqlite3.connect(record / "knowledge_graph.db")) as restored:
+            assert restored.execute("SELECT value FROM knowledge").fetchall() == [
+                ("committed after the checkpoint",),
+            ]
+
+
+def test_corrupt_knowledge_snapshot_never_appears_in_the_archive(tmp_path: Path) -> None:
+    from core.resilience.eternal_record import EternalRecord
+
+    source = tmp_path / "source.db"
+    source.write_bytes(b"unreadable input")
+    archive = EternalRecord(tmp_path / "archive")
+    assert archive.create_snapshot(source) is None
+    assert list(archive.records_dir.iterdir()) == []
 
 
 def test_cached_connections_are_globally_closed_and_recreated(tmp_path: Path) -> None:

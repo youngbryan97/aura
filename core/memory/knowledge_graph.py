@@ -32,8 +32,9 @@ class PersistentKnowledgeGraph:
     """SQLite-backed knowledge that never forgets. v5.0: Thread-safe."""
     
     def __init__(self, db_path: str = None):
+        canonical_path = config.paths.knowledge_graph_db
         if db_path is None:
-            db_path = str(config.paths.data_dir / "knowledge.db")
+            db_path = str(canonical_path)
         self.db_path = db_path
         
         # Issue 13 Hardening: SafeDatabaseLock with timeout protection
@@ -43,6 +44,16 @@ class PersistentKnowledgeGraph:
         
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
+        if Path(db_path) == canonical_path:
+            from core.memory.knowledge_graph_migration import reconcile_legacy_graph
+
+            try:
+                report = reconcile_legacy_graph(canonical_path, config.paths.data_dir / "knowledge.db")
+                if report is not None:
+                    logger.info("Legacy knowledge graph reconciliation: %s", report)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                record_degradation("knowledge_graph.reconciliation", exc,
+                                   action="kept the canonical graph available and deferred legacy reconciliation")
         
         logger.info("✓ Knowledge Graph: %s", db_path)
         logger.info("   Nodes: %s", self.count_nodes())

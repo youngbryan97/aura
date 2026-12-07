@@ -179,6 +179,10 @@ class Paths(BaseModel):
         return self.data_dir / "memory"
 
     @property
+    def knowledge_graph_db(self) -> Path:
+        return self.data_dir / "knowledge_graph" / "knowledge.db"
+
+    @property
     def brain_dir(self) -> Path:
         """Alias for home_dir used by Volition and audit logs."""
         return self._effective_home_dir() / "brain"

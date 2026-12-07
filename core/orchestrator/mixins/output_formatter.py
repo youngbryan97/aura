@@ -143,7 +143,7 @@ class OutputFormatterMixin:
                 record_store = config.paths.home_dir / "eternal_archive"
                 archivist = EternalRecord(record_store)
 
-                kg_path = config.paths.data_dir / "knowledge.db"
+                kg_path = config.paths.knowledge_graph_db
 
                 # Massive snapshot operation must NOT block the main thread
                 snapshot_dir = await run_io_bound(archivist.create_snapshot, kg_path)
@@ -175,7 +175,7 @@ class OutputFormatterMixin:
 
                 record_store = config.paths.home_dir / "eternal_archive"
                 archivist = EternalRecord(record_store)
-                archivist.create_snapshot(config.paths.data_dir / "knowledge.db")
+                archivist.create_snapshot(config.paths.knowledge_graph_db)
             except _OUTPUT_FORMATTER_ERRORS as e:
                 _record_output_degradation(
                     e,

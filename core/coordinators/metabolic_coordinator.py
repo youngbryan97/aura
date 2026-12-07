@@ -1060,7 +1060,7 @@ class MetabolicCoordinator(_TriggersTheImpulses):
                     self.track_metabolic_task("persona_evolution", orch.persona_evolver.run_evolution_cycle())
             # 8. Eternal Record (Phase 21 Singularity)
             if orch.status.singularity_threshold and orch.status.cycle_count % 1000 == 0:
-                self.emit_eternal_record()
+                self.track_metabolic_task("eternal_record", self.emit_eternal_record())
             return bool(message)
         except _METABOLIC_BOUNDARY_ERRORS as e:
             _record_metabolic_degradation(e, action="metabolic task cycle returned failure")
@@ -1194,15 +1194,17 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             if hasattr(orch, "_recover_from_stall"):
                 self.track_metabolic_task("metabolic.recover_from_stall", self.recover_from_stall())
 
-    def emit_eternal_record(self):
+    async def emit_eternal_record(self):
         """Archives a snapshot of the system's current state into the Eternal Record."""
         try:
             from core.config import config
             from core.resilience.eternal_record import EternalRecord
-            record_store = config.paths.home_dir / "eternal_archive"
-            archivist = EternalRecord(record_store)
-            kg_path = config.paths.data_dir / "knowledge.db"
-            snapshot_dir = archivist.create_snapshot(kg_path)
+
+            def snapshot():
+                archivist = EternalRecord(config.paths.home_dir / "eternal_archive")
+                return archivist.create_snapshot(config.paths.knowledge_graph_db)
+
+            snapshot_dir = await asyncio.to_thread(snapshot)
             if snapshot_dir:
                 self.orch._emit_thought_stream(f"Eternal Record Snapshot secured: {snapshot_dir.name}")
         except _METABOLIC_BOUNDARY_ERRORS as e:
