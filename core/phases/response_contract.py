@@ -1286,23 +1286,14 @@ def _orders_a_named_file_changed(objective: str) -> bool:
 
 
 def derive_required_skill(objective: str) -> str | None:
-    """The one capability this request needs, or None.
+    """Require a capability only when the runtime can resolve the action."""
+    from core.intent.capability_selection import foreground_instruction, the_one_asked_for
 
-    LIVE DEFECT, 2026-08-19. `required_skill` existed as a general field and
-    only ever held one value — `"web_search" if requires_search else None`.
-    `should_force_tool_handoff` reads it, so the runtime's whole tool-calling
-    loop (parse, bind to the advertised schema, execute, feed the result back)
-    was reachable for search and for nothing else. Asked to run Python with
-    `code_repl` READY, the model had no tool to call, wrote an answer instead,
-    and stated an invented "Output:". Sixty-odd other capabilities were in the
-    same position.
-
-    The skill is chosen from what each one declares about itself rather than
-    from a list kept here, so a capability registered tomorrow is reachable
-    with nothing to add.
-    """
-    chosen = derive_capability_set(objective, limit=1)
-    return chosen[0] if chosen else None
+    instruction = foreground_instruction(str(objective or "")).strip()
+    if not instruction:
+        return None
+    candidates = derive_capability_set(instruction)
+    return the_one_asked_for(instruction, dict.fromkeys(candidates))
 
 
 #: How many capabilities one turn may be handed at once.

@@ -84,3 +84,18 @@ def test_no_capability_engine_means_no_inferred_skill():
     from core.phases.response_contract import derive_required_skill
 
     assert derive_required_skill("") is None
+
+
+def test_a_provisional_working_set_is_not_a_required_capability(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.phases import response_contract
+
+    monkeypatch.setattr(response_contract, "derive_capability_set", lambda text: ["one", "two"])
+    assert response_contract.derive_required_skill("Could you find out why this is happening?") is None
+
+    catalogue = SimpleNamespace(skills={"one": SimpleNamespace(description="Print a calendar")})
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *args, **kwargs: catalogue)
+    monkeypatch.setattr(response_contract, "derive_capability_set", lambda text: ["one"])
+    assert response_contract.derive_required_skill("Could you find out why this is happening?") is None
+    assert response_contract.derive_required_skill('“Print a calendar.”') is None

@@ -36,6 +36,7 @@ from core.verify import invariant
 
 __all__ = [
     "DEFAULT_CAPABILITY_SET",
+    "foreground_instruction",
     "points_at_something_real",
     "select_capabilities",
 ]
@@ -44,6 +45,23 @@ __all__ = [
 #: offered is also context the model must hold, so this is a working set
 #: rather than the catalogue.
 DEFAULT_CAPABILITY_SET = 5
+
+
+def foreground_instruction(text: str) -> str:
+    """Read the instruction with quoted and fenced material removed."""
+    from core.conversation.request_coverage import markdown_fences
+    from core.language.typography import quotation_spans
+    from core.runtime.structured_input import extract_supplied_material
+
+    instruction = text
+    for fence in reversed(markdown_fences(text)):
+        instruction = instruction[:fence.start] + "\n" + instruction[fence.end:]
+    supplied = extract_supplied_material(instruction)
+    if supplied.has_material:
+        instruction = supplied.instruction_text
+    for start, end in reversed(quotation_spans(instruction)):
+        instruction = instruction[:start] + " " + instruction[end:]
+    return instruction
 
 
 def _asks_for_a_thing(text: str) -> bool:

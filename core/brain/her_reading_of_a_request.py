@@ -12,28 +12,13 @@ import contextvars
 import logging
 from typing import Any
 
+from core.intent.capability_selection import foreground_instruction
+
 logger = logging.getLogger("Aura.InferenceGate")
 
 __all__ = ["foreground_instruction", "her_reading", "her_reading_chose"]
 
 _CHOSE: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar("aura_her_reading_chose", default=("", ""))
-
-
-def foreground_instruction(text: str) -> str:
-    """Read the instruction with quoted and fenced material removed."""
-    from core.conversation.request_coverage import markdown_fences
-    from core.language.typography import quotation_spans
-    from core.runtime.structured_input import extract_supplied_material
-
-    instruction = text
-    for fence in reversed(markdown_fences(text)):
-        instruction = instruction[:fence.start] + "\n" + instruction[fence.end:]
-    supplied = extract_supplied_material(instruction)
-    if supplied.has_material:
-        instruction = supplied.instruction_text
-    for start, end in reversed(quotation_spans(instruction)):
-        instruction = instruction[:start] + " " + instruction[end:]
-    return instruction
 
 
 async def her_reading(text: str, required: list[str], ceiling: str, scopes: Any) -> tuple[list[str], str, Any]:

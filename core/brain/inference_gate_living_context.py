@@ -17,10 +17,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from core.brain.her_reading_of_a_request import foreground_instruction
 from core.brain.living_mind_context import PRIORITY_COLOUR, TRUST_LEARNED
 from core.conversation.surface_disposition import capabilities_run_this_turn
-from core.intent.capability_selection import the_one_asked_for
+from core.intent.capability_selection import foreground_instruction, the_one_asked_for
 from core.utils.completed_capability import remaining_capabilities
 from core.verify.turn_receipt import timed_as
 
