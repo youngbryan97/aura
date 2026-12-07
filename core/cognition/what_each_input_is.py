@@ -1039,37 +1039,76 @@ def _addressed_inquiry(
     return {name: (value, question)}, {}, [question]
 
 
-def _direct_identity_operand(said: str, observations: Sequence[Held], digest: str) -> tuple[Held, ...]:
+def _direct_operand(said: str, written: Sequence[tuple[str, str, int, int]]) -> tuple[int, int, str] | None:
     """Find the entire direct nominal operand of a single requested act."""
-    written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
     if doc is None or not the_acts_asked_of_her(doc.text):
-        return ()
+        return None
     sentences = tuple(doc.sents)
     requested = requested_predicates(doc)
     if len(sentences) != 1 or requested != frozenset({sentences[0].root.i}):
-        return ()
+        return None
     predicate = sentences[0].root
     arguments = [word for word in predicate.children if word.dep_ in ("dobj", "obj")]
     if len(arguments) != 1 or arguments[0].pos_ not in ("NOUN", "PROPN"):
-        return ()
+        return None
     operand, = arguments
     tokens = tuple(operand.subtree)
     if (any(word.dep_ in ("cc", "conj") or word.pos_ in ("VERB", "AUX") for word in tokens)
             or len(tokens) != operand.right_edge.i - operand.left_edge.i + 1):
-        return ()
+        return None
     first, last = operand.left_edge, operand.right_edge
     begin = _back(written, first.idx - ahead)
     end = _back(written, last.idx + len(last.text) - ahead)
     observed = next((value for _, value, start, stop in written if (start, stop) == (begin, end)),
                     said[begin:end])
-    return tuple(
-        item for item in observations
-        if item.at == (begin, end) and item.utterance_digest == digest and item.source
-        and isinstance(item.value, str) and item.value == observed
-        and not (item.outside or item.asks or item.reference or item.address_only or item.computation is not None)
-    )
+    return begin, end, observed
+
+
+def _direct_identity_operand(
+    said: str, observations: Sequence[Held], digest: str, *,
+    kind: ArgumentType | None, references: ReferenceFrame | None, finds_out: bool,
+) -> tuple[Held, ...]:
+    written = _written_in(said)
+    direct = _direct_operand(said, written)
+    if direct is not None:
+        begin, end, observed = direct
+        return tuple(
+            item for item in observations
+            if item.at == (begin, end) and item.utterance_digest == digest and item.source
+            and isinstance(item.value, str) and item.value == observed
+            and not (item.outside or item.asks or item.reference or item.address_only or item.computation is not None)
+        )
+    if kind is None or references is None:
+        return ()
+    # A catalogued nominal can be tagged as the sentence's finite verb.
+    # Read the same clause with that exact observed name masked, just as
+    # we read a literal path or quote. No unobserved span becomes a name.
+    document = parse(said)
+    if document is None:
+        return ()
+    sentences = tuple(document.sents)
+    if len(sentences) != 1 or requested_predicates(document):
+        return ()
+    root = sentences[0].root
+    if root.pos_ != "VERB" or any(child.dep_ in {"aux", "auxpass", "neg"} for child in root.children):
+        return ()
+    begin, end = root.idx, root.idx + len(root.text)
+    if any(begin < stop and start < end for _, _, start, stop in written):
+        return ()
+    identity = references.resolve_named(kind, root.text, finds_out=finds_out)
+    if identity is None:
+        return ()
+    projected = sorted([*written, ("known identity", root.text, begin, end)], key=lambda item: item[2])
+    if _direct_operand(said, projected) != (begin, end, root.text):
+        return ()
+    sources = {
+        item.source for item in observations
+        if item.utterance_digest == digest and item.source and not item.outside
+    }
+    return tuple(Held(root.text, "words", "the direct operand", source, (begin, end),
+                      utterance_digest=digest) for source in sorted(sources))
 
 
 def _addressed_arguments(
@@ -1102,7 +1141,10 @@ def _addressed_arguments(
 
     bound: dict[str, tuple[Any, Held]] = {}
     unresolved: dict[str, str] = {}
-    direct = _direct_identity_operand(said, has, digest) if direct_roles else ()
+    direct_kind = _semantic_type(fields[direct_roles[0]]) if len(direct_roles) == 1 else None
+    direct = _direct_identity_operand(
+        said, has, digest, kind=direct_kind, references=references, finds_out=finds_out,
+    ) if direct_roles else ()
     if direct:
         if len(direct_roles) == 1 and len({item.source for item in direct}) == 1:
             mentions.setdefault(direct_roles[0], [direct[0]])

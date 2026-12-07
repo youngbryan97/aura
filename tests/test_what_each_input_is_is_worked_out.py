@@ -2015,3 +2015,21 @@ def test_two_distinct_source_records_cannot_admit_a_direct_operand():
     bound = what_each_input_is(InstallPackageParams, readings, said=said, references=frame, near=lambda *_: {})
     assert not bound.given
     assert "one observed role and source" in bound.open["package_name"]
+
+
+def test_catalogued_direct_operand_can_be_reparsed_as_a_nominal():
+    from core.skills.install_package import InstallPackageParams
+
+    said = "Install idna"
+    observation = inputs.ReferenceObservation(
+        "distribution:index:idna", ArgumentType.PYTHON_DISTRIBUTION, "idna",
+        "owner", "session", 2.0, frozenset({"package-index"}),
+    )
+    frame = inputs.ReferenceFrame("owner", "session", 3.0, (observation,))
+    candidates = held_in(said)
+    bound = what_each_input_is(InstallPackageParams, candidates, said=said, references=frame, near=lambda *_: {})
+    assert bound.given == {"package_name": "idna"}
+    assert bound.came_from["package_name"].antecedent is observation
+    assert said[slice(*bound.came_from["package_name"].at)] == "idna"
+    assert not what_each_input_is(InstallPackageParams, candidates, said=said, near=lambda *_: {}).given
+    assert not what_each_input_is(InstallPackageParams, [], said=said, references=frame, near=lambda *_: {}).given
