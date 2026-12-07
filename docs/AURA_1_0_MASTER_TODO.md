@@ -9390,6 +9390,15 @@ needs her 27B free (her app down, or her app's own influence trials).
       - Which of the things kept is most of something ("which recipe is the quickest") is worked out wherever her encoder
         read it as kept. No better on the 12 written for it, where her encoder had set them aside already; of 263
         measured before, 4 known cases are no longer fields. Open: "furthest" parsed as a noun.
+      - An app that keeps things is checked by what it keeps, and her model writes none of its tests (7 December, Bryan:
+        "that's the speed i want ... for completed fully done and checked version"). Her workbench showed a houseplant
+        tracker take 85 minutes, 47 of them her model writing tests, reading them again and mending to them, and her plant
+        keeper gone on with fourteen times in a day to end at 5 of 9. The kit writes it whole from what was read; her system
+        writes its checks (each kind added with all it keeps, changed, removed, refused without what it is called; each
+        thing done again late and then not; each figure and sum shown); nothing is mended there. On her 4 kit apps and the
+        7 of the kit's tests every check held, each in under half a second, and five breaks made in the kit each failed one.
+        Open: a field that points at another thing kept is not filled in by a check, whether a sum is the right sum is
+        not checked, and the steps before the kit still take her model 2 to 6 minutes.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

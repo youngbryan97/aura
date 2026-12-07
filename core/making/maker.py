@@ -897,9 +897,50 @@ class _Maker:
             logger.info("Its pictures were not all painted: %s", why)
             self.work.trouble(f"Its pictures could not all be painted ({type(why).__name__}).")
 
+    def _a_kit_app(self) -> Kit | None:
+        """The kit an app that keeps things is built on, the records kit or the engine; None for anything else."""
+        design = self.design
+        if design is None or design.kind != "app" or not (design.course or {}).get("kinds"):
+            return None
+        kit = next((k for name in design.pieces if (k := kit_named(name))), None)
+        return kit if kit is not None and kit.of == "app" else None
+
+    async def _checked_by_what_it_keeps(self) -> bool:
+        """An app that keeps things, written whole by its kit from what it keeps and checked by what it keeps
+        (core/making/what_an_app_is_checked_by.py), and kept: her model writes none of its tests and mends nothing the kit
+        wrote. A check that fails is said, for it is a fault of the kit or of how what was asked was read, and either is
+        mended there and not in this app. Bryan, 7 December 2026: "think about how fast it would take you to build all of these
+        apps. or chatgpt. that's the speed i want. or better. for completed fully done and checked version". MEASURED that day
+        from her workbench: a houseplant tracker took 85 minutes, 47 of them her model writing tests, reading them again and
+        mending to them, the same fault diagnosed seven times; her plant keeper was gone on with fourteen times in a day and
+        ended with 5 of its 9 checks holding. Her own look at what she made is not taken here: of 59 changes it gave, none was
+        kept."""
+        kit = self._a_kit_app()
+        if kit is None or self.browser is None:
+            return False
+        from core.making.what_an_app_is_checked_by import checks_of
+
+        design = self.design
+        assert design is not None
+        self._on_its_day()
+        checks = checks_of(design.course, design.tried_on)
+        design.rules = [Rule(says=says) for says, _test in checks]
+        self.parts = Parts(kit.written(design.course), "", "\n\n".join(test for _says, test in checks))
+        self.has = [says for says, _test in checks]
+        self.work.says(f"It is written whole by the {kit.name} kit from what it keeps, and checked by what it keeps: {len(checks)} "
+                       "checks of it, written by her system.")
+        self.work.wrote("tests", self.parts.tests)
+        self.trial = await self.tried()
+        if failing := self.trial.failing():
+            self.work.trouble("Not so of it as the kit wrote it: " + "; ".join(r.name for r in failing)[:600] + ".")
+        await self.kept()
+        return True
+
     async def built(self) -> None:
         """The program, a layer of its rules at a time: tests of the layer, its code, and what fails mended before the next."""
         self.begin_painting()
+        if await self._checked_by_what_it_keeps():
+            return
         layers = self.layers()
         for n, rules in enumerate(layers):
             rules = [rule for rule in rules if rule not in self.has]
@@ -1035,8 +1076,15 @@ class _Maker:
 
     async def gone_on_with(self) -> None:
         """A program as it was kept: what fails of it mended, and what of it was not built yet built. One kept as it was
-        designed, before any of it was written, is built from its design."""
+        designed, before any of it was written, is built from its design. An app that keeps things is read again from what
+        was asked and written whole by its kit, whatever was mended in it before."""
         if not (self.parts.functions or self.parts.text.strip()):
+            await self.built()
+            return
+        if self._a_kit_app() is not None and (records := kit_named("records")) is not None:
+            again = await self._on_a_kit(self.design, records)
+            if again.course:
+                self.design = again
             await self.built()
             return
         await self.asks_of_the_whole_let_go()
@@ -2881,6 +2929,10 @@ def maker_again(maker: _Maker) -> Callable[[], Awaitable[None]]:
         rules = [rule.says for rule in before.rules] if before is not None else []
         await maker.designed(before)
         if maker.design is None:
+            return
+        if maker._a_kit_app() is not None:
+            # An app that keeps things is read again from all that was asked, and written whole by its kit.
+            await maker.built()
             return
         new = [rule.says for rule in maker.design.rules if rule.says not in rules]
         new += [rule for rule in maker.tests_of_another_shape(before) if rule not in new]

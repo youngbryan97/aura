@@ -193,6 +193,8 @@ def test_clash_qualifies_the_outer_field_even_when_both_kinds_call_it_the_same()
 
 @pytest.mark.asyncio
 async def test_revision_uses_the_new_kit_data_in_the_first_trial():
+    """An app that keeps things, designed again, is written whole by its kit from what it keeps now, and nothing is added to
+    what it was: what her model had changed in it before goes with what it was (core/making/what_an_app_is_checked_by.py)."""
     from core.making.kits import ENGINE_APP
     from core.making.maker import Parts
 
@@ -204,6 +206,8 @@ async def test_revision_uses_the_new_kit_data_in_the_first_trial():
         design = Design(kind="app", name="Runs", about="A running log", pieces=[ENGINE_APP.name], course=old)
         parts = Parts(ENGINE_APP.written(old), "", "// retained test")
         parts.functions["view"] = "view(s, ui) { return engine.view(s, ui, this); /* kept */ }"
+        built_from = None
+        _a_kit_app = maker._Maker._a_kit_app
 
         async def designed(self, previous):
             self.design = previous.model_copy(update={"course": new})
@@ -212,14 +216,14 @@ async def test_revision_uses_the_new_kit_data_in_the_first_trial():
             return []
 
         async def added_where_it_is_not(self, _rules, _asked):
-            assert self.parts.functions["made"] == ENGINE_APP.written(new)["made"]
-            assert self.parts.functions["view"].endswith("/* kept */ }")
-            assert self.parts.tests == "// retained test"
+            raise AssertionError("an app that keeps things is written whole by its kit, and nothing is added to what it was")
 
         async def kept(self):
             pass
 
         async def built(self):
-            pass
+            self.built_from = self.design.course
 
-    await maker.maker_again(Revision())()
+    revision = Revision()
+    await maker.maker_again(revision)()
+    assert revision.built_from == new

@@ -254,3 +254,62 @@ def test_a_sum_that_names_what_is_not_put_in_is_left_out():
     got = sums_taken(Sums(given=[Given(name="Bill", kind="money")], found=[Found(name="Half", sum="bill / 2"), Found(name="Each", sum="bill / people"),
                                                                            Found(name="Rounded", sum="round(bill, 0)")]))
     assert [f["name"] for f in got["found"]] == ["Half", "Rounded"]
+
+
+@pytest.mark.parametrize(("name", "about", "kept", "controls"), _APPS, ids=[a[0] for a in _APPS])
+def test_an_app_that_keeps_things_is_checked_by_what_it_keeps_and_her_model_writes_none_of_it(tmp_path, monkeypatch, name, about, kept, controls):
+    """Bryan, 7 December 2026: "that's the speed i want ... for completed fully done and checked version". An app on the kit is
+    written whole by the kit and checked by her system from what it keeps, and every check holds."""
+    from core.making import what_an_app_keeps, what_an_app_works_out
+
+    monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: _Read(kept))
+    monkeypatch.setattr(what_an_app_works_out, "read", lambda asked, kinds: [])
+
+    async def ask(*_a, **_k):
+        raise AssertionError("her model is asked nothing of an app on a kit once it is designed")
+
+    async def write(*_a, **_k):
+        raise AssertionError("her model writes none of an app on a kit, and none of its tests")
+
+    async def run(browser):
+        made = maker._Maker(about, ask=ask, write=write, work=Work("w", name), folder=tmp_path, browser=browser)
+        made.design = await made._on_a_kit(_app(name, about), kit_for(_app(name, about)))
+        await made.built()
+        return made
+
+    made = _in_a_browser(run)
+    assert made.parts.tests and [r.says for r in made.design.rules] == made.has
+    assert made.trial.rules and not made.trial.failing(), [(r.name, r.why) for r in made.trial.failing()]
+    assert (tmp_path / "program.json").exists()
+
+
+def test_what_an_app_is_checked_by_tells_it_from_a_broken_kit(tmp_path, monkeypatch):
+    """Each of three breaks made in the records kit fails a check of the plant app: doing it again does nothing, removing
+    does nothing, and what was changed is not kept."""
+    from core.making import trying, what_an_app_keeps, what_an_app_works_out
+    from core.making.what_an_app_is_checked_by import checks_of
+
+    monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: _Read(_PLANTS))
+    monkeypatch.setattr(what_an_app_works_out, "read", lambda asked, kinds: [])
+    whole = trying.bundle
+    breaks = {"A plant is said to be late by when it was last watered, and watered today it is not": ('if (name === "again") {', 'if (name === "again") { return; '),
+              "A plant can be removed": ('if (name === "remove") {', 'if (name === "remove") { return; '),
+              "A plant can be changed": ("if (r) Object.assign(r, values);", "")}
+
+    async def run(browser):
+        made = maker._Maker("plants", ask=None, write=None, work=Work("w", "Plants"), folder=tmp_path, browser=browser)
+        design = await made._on_a_kit(_app("Plant Care", "plants"), kit_for(_app("Plant Care", "plants")))
+        checks = checks_of(design.course, "2026-12-07")
+        design.rules = [Rule(says=says) for says, _ in checks]
+        tests = "\n\n".join(test for _, test in checks)
+        failed = {}
+        for rule, (was, now) in breaks.items():
+            assert was in whole(design.pieces)
+            monkeypatch.setattr(trying, "bundle", lambda pieces, was=was, now=now: whole(pieces).replace(was, now, 1))
+            trial = await try_page(page_of(design, maker.assembled(maker.kit_named(design.pieces[0]).written(design.course)), tests=tests),
+                                   tmp_path / "trial.html", browser)
+            failed[rule] = {r.name for r in trial.failing()}
+        return failed
+
+    for rule, failing in _in_a_browser(run).items():
+        assert rule in failing, (rule, failing)
