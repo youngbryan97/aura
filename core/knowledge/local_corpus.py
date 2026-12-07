@@ -270,24 +270,27 @@ class LocalCorpusStore:
     # ── retrieval ────────────────────────────────────────────────────
 
     @staticmethod
-    def _fts_query(text: str, *, any_term: bool = False) -> str:
+    def _fts_query(text: str, *, any_term: bool = False, as_written: bool = False) -> str:
         """Sanitize free text into an FTS5 match expression.
 
         Terms are extracted and double-quoted so FTS5 operators/syntax in
         the input cannot be injected; joined with implicit AND (or OR for
         the fallback pass).
         """
-        terms = _TERM_RE.findall(text or "")[:16]
+        terms = _TERM_RE.findall(text or "")
         if not terms:
             return ""
-        quoted = [f'"{t}"' for t in terms]
+        if as_written:
+            return '"' + " ".join(terms) + '"'
+        quoted = [f'"{t}"' for t in terms[:16]]
         return " OR ".join(quoted) if any_term else " ".join(quoted)
 
     def search(
         self, query: str, limit: int = 5, *, deadline_s: float = SEARCH_DEADLINE_S,
-        source: str = "", not_source: str = "", require_complete: bool = False,
+        source: str = "", not_source: str = "", require_complete: bool = False, as_written: bool = False,
     ) -> list[CorpusHit]:
-        """BM25 search; AND semantics with an OR fallback pass.
+        """BM25 search; AND semantics with an OR fallback pass. ``as_written`` finds only the documents that hold the
+        query's words in its order, with no fallback.
 
         Never raises on malformed input; missing/empty corpus returns [].
         ``source`` keeps only documents from that source and ``not_source``
@@ -305,7 +308,7 @@ class LocalCorpusStore:
         TimeoutError for an interrupted search or LookupError for an
         unavailable index. A completed query with no matches returns [].
         """
-        match = self._fts_query(query)
+        match = self._fts_query(query, as_written=as_written)
         if not match:
             return []
         budget = max(0.01, float(deadline_s))
@@ -321,7 +324,7 @@ class LocalCorpusStore:
         conn.set_progress_handler(lambda: 1 if time.monotonic() > expires_at else 0, 2000)
         try:
             rows = self._search_conn(conn, match, limit, source=source, not_source=not_source)
-            if not rows:
+            if not rows and not as_written:
                 fallback = self._fts_query(query, any_term=True)
                 if fallback and fallback != match:
                     remaining = expires_at - time.monotonic()
@@ -340,6 +343,34 @@ class LocalCorpusStore:
                 raise LookupError("local corpus index could not be read") from exc
             logger.debug("Corpus search unavailable: %s", exc)
             return []
+        finally:
+            conn.set_progress_handler(None, 0)
+            conn.close()
+
+    def holding(self, phrase: str, *, up_to: int, deadline_s: float = SEARCH_DEADLINE_S) -> int | None:
+        """How many documents hold ``phrase``, its words in that order, counted no further than ``up_to``. None where
+        the count did not finish in time or the library cannot be read: how common it is, is then not known."""
+        match = self._fts_query(phrase, as_written=True)
+        if not match:
+            return None
+        if up_to <= 0:
+            return 0
+        budget = max(0.01, float(deadline_s))
+        try:
+            conn = self._connect_ro(timeout_s=budget)
+        except sqlite3.DatabaseError:
+            return None
+        expires_at = time.monotonic() + budget
+        conn.set_progress_handler(lambda: 1 if time.monotonic() > expires_at else 0, 2000)
+        try:
+            row = conn.execute(
+                "SELECT count(*) FROM (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ? LIMIT ?)",
+                (match, int(up_to)),
+            ).fetchone()
+            return int(row[0]) if row else 0
+        except sqlite3.DatabaseError as exc:
+            logger.debug("a count in the corpus did not finish (%s)", exc)
+            return None
         finally:
             conn.set_progress_handler(None, 0)
             conn.close()

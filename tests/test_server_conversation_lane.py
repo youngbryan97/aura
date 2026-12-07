@@ -14286,6 +14286,46 @@ async def test_claimed_memory_work_stops_when_its_answer_was_replaced(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_shared_ground_uses_the_claimed_transcript_window(monkeypatch, tmp_path, service_container):
+    from core.conation import what_they_took_up_from_each_other as reader
+    from core.conversation.persistence import ConversationPersistence
+    from core.conversation import response_reliability
+    from core.memory import chat_turn_logger
+    from core.runtime import conversation_support
+    from core.social.relational_memory import RelationalMemoryAuthority
+    from interface.routes import chat as chat_routes
+
+    store = ConversationPersistence(tmp_path / "grounded-outbox.db")
+    authority = RelationalMemoryAuthority(tmp_path / "shared.json", encryption_key=b"a" * 32,
+                                         auto_provision_key=False, legacy_paths=())
+    service_container.register_instance("persistence", store)
+    service_container.register_instance("relational_memory", authority)
+    owner = {"principal_id": "alice", "principal_surface": "owner"}
+    store.record_exchange("Our word is Zorbo.", "I heard Zorbo.", session_id="desk", cid="one", **owner)
+    store.record_exchange("Zorbo again.", "Yes, Zorbo.", session_id="desk", cid="two",
+                          enqueue_memory_log=True, **owner)
+    store.record_exchange("Private question.", "Private reply.", session_id="another", cid="one", **owner)
+    store.record_exchange("Later question.", "Later reply.", session_id="desk", cid="three", **owner)
+
+    def read(messages):
+        assert messages == [("user", "Our word is Zorbo."), ("assistant", "I heard Zorbo."),
+                            ("user", "Zorbo again."), ("assistant", "Yes, Zorbo.")]
+        return [reader.TakenUp("Zorbo", "user", "assistant", (0, 1, 2, 3), False, 0.01)]
+
+    monkeypatch.setattr(reader, "what_they_took_up", read)
+    monkeypatch.setattr(response_reliability, "assess_conversation_learning_admission",
+                        lambda *a, **kw: SimpleNamespace(ok=True, reasons=()))
+    monkeypatch.setattr(chat_turn_logger, "local_chat_turn_learning_rejection_reason", lambda *a, **kw: "")
+    monkeypatch.setattr(chat_turn_logger, "log_chat_turn_auto", AsyncCallFixture(return_value=True))
+    monkeypatch.setattr(conversation_support, "record_conversation_experience", AsyncCallFixture())
+    work, = store.claim_memory_log_batch(limit=1)
+    assert await chat_routes._run_chat_turn_memory_log_item({**work, "consciousness_updated": True}) == ("completed", "")
+    record, = authority.query("alice", kinds=["shared_ground"])
+    assert record.content == "Zorbo" and record.metadata["exchange_id"] == "two"
+    assert not authority.query("another", kinds=["shared_ground"])
+
+
+@pytest.mark.asyncio
 async def test_memory_outbox_retry_skips_durably_completed_effect_stages(
     monkeypatch,
     tmp_path,

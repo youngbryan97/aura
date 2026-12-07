@@ -37,7 +37,6 @@
   "core/context/chat_compression.py:ChatCompressionService.compress": 1,
   "core/conversation/conversation_loop.py:AutonomousConversationLoop._generate_conversational_response": 1,
   "core/conversation/hierarchical_memory_orchestrator.py:HierarchicalMemoryOrchestrator._perform_hierarchical_compaction": 1,
-  "core/conversation_reflection.py:ConversationReflector._extract_shared_ground": 1,
   "core/coordinators/cognitive_coordinator.py:CognitiveCoordinator.perform_autonomous_thought": 1,
   "core/council/debate.py:ParliamentDebate.conduct": 5,
   "core/ethics/adversarial_conscience.py:AdversarialConscienceEngine.challenge": 1,

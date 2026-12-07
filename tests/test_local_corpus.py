@@ -60,6 +60,16 @@ class TestLocalCorpusStore:
         titles = {h.title for h in hits}
         assert titles & {"Photosynthesis", "Apollo 11"}
 
+    def test_phrase_reads_keep_all_terms_and_never_fall_back_to_unordered_hits(self, tmp_path):
+        store = _seeded_store(tmp_path)
+        assert store.holding("green pigment", up_to=1) == 1
+        assert store.search("green pigment", as_written=True)[0].title == "Chlorophyll"
+        assert store.holding("pigment green", up_to=1) == 0
+        assert store.search("pigment green", as_written=True) == []
+        prefix = "Chlorophyll is the green pigment in chloroplasts that absorbs light for photosynthesis most strongly in the"
+        assert store.holding(prefix, up_to=1) == 1
+        assert store.holding(prefix + " sea", up_to=1) == 0
+
     def test_fts_syntax_cannot_be_injected(self, tmp_path):
         store = _seeded_store(tmp_path)
         # FTS5 operators/quotes in user text must be neutralized, not raise.

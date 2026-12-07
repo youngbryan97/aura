@@ -975,6 +975,8 @@ async def _run_chat_turn_memory_log_item(
     revision = int(payload.get("revision") or 1)
     exchange_id = str(payload.get("exchange_id") or "")[:128]
     try:
+        window = ()
+        relational = None
         # Claimed work may outlive a regeneration. Use the current durable
         # pair before letting an authenticated revision produce new effects.
         if user_id and principal_surface and payload.get("state") == "processing":
@@ -982,9 +984,11 @@ async def _run_chat_turn_memory_log_item(
             read = getattr(store, "get_delivered_exchange_window", None)
             if not callable(read):
                 return "retry", "delivered_exchange_reader_unavailable"
+            relational = ServiceContainer.peek("relational_memory", default=None)
             window = await asyncio.to_thread(
                 read, session_id=session_id, principal_id=user_id, principal_surface=principal_surface,
-                exchange_id=exchange_id, revision=revision, user=user_message, reply=aura_response, limit=1,
+                exchange_id=exchange_id, revision=revision, user=user_message, reply=aura_response,
+                limit=8 if relational is not None and not payload.get("experience_recorded") else 1,
             )
             if not window:
                 return "rejected", "transcript_revision_is_no_longer_current"
@@ -1037,6 +1041,15 @@ async def _run_chat_turn_memory_log_item(
                                                  tool_receipts=receipts)
             watch_a_typed_exchange(user_id, user_message, aura_response)  # her model of them: a typed turn runs no phase
             await asyncio.to_thread(hear_what_she_said_she_cannot, user_message, aura_response, receipts)
+            if admission.ok and not local_rejection and relational is not None and len(window) > 1:
+                from core.conversation.shared_ground_observations import keep_observed_reuse
+
+                try:
+                    await asyncio.to_thread(
+                        keep_observed_reuse, window, principal=user_id, session_id=session_id, authority=relational,
+                    )
+                except _CHAT_RECOVERABLE_ERRORS as exc:
+                    record_degradation("chat.shared_ground", exc, action="kept the transcript after phrase reuse could not be read")
             await _mark_chat_turn_memory_log_stage(operation_id, "experience")
 
         if not admission.ok:

@@ -18,6 +18,8 @@ include_rules = [
     "+core.brain",
     "+core.capability_engine",
     "+core.cognition",
+    # Shared-ground storage consumes observed phrase reuse from its native reader.
+    "+core.conation.what_they_took_up_from_each_other",
     "+core.config",
     "+core.consciousness",
     "+core.constitution",
