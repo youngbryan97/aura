@@ -1109,11 +1109,15 @@ class ResearchSearchPipeline:
         # Its prose, not its menus: what a search keeps in her memory starts
         # with this text, and on 3 October it started "Jump to content Main
         # menu" (core/utils/readable_text.py).
+        from core.search.page_text import the_page_text
         from core.utils.readable_text import prose_of, published_canonical_url
 
         read = _html_to_text(body)
-        prose = "" if "json" in content_type.lower() else prose_of(read)
-        text = prose if len(prose) >= 200 else read
+        # Its own content where its markup says which that is, whole: cut by its median line as well, the short steps
+        # of a procedure went with the menus (core/search/page_text.py).
+        own, marked = await asyncio.to_thread(the_page_text, body) if "json" not in content_type.lower() else ("", False)
+        prose = "" if "json" in content_type.lower() or marked else prose_of(read)
+        text = own if marked else (prose if len(prose) >= 200 else read)
         if len(text) < 200:
             return None
 
