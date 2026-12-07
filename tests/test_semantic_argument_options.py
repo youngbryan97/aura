@@ -806,3 +806,65 @@ def test_conflicting_uses_of_one_computation_are_refuted_without_expanding_world
     assessment = forecast.assess(asked, {"second": 9})
     assert assessment.refuted and assessment.jointly_incompatible == {"first", "second"}
     assert not forecast.assess(asked, {"x": -1, "second": 9}).refuted
+
+
+@pytest.mark.parametrize("required, target", [(True, -11), (False, -9)])
+def test_binder_refutes_requirements_on_scaled_reordered_polynomials(monkeypatch, required, target):
+    import core.cognition.semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import MINUS, N, PLUS, TIMES, V
+
+    def no_partition(*args, **kwargs):
+        pytest.fail("the common polynomial proves the conflict without partitioning")
+
+    monkeypatch.setattr(options, "classify_floor_program", no_partition)
+    first = OpenFloorProgram.from_expression(TIMES(V("x"), V("y")), ("x", "y"))
+    second = OpenFloorProgram.from_expression(
+        MINUS(
+            PLUS(N(5), MINUS(V("context"), V("context"))),
+            TIMES(TIMES(N(2), V("y")), V("x")),
+        ),
+        ("context", "y", "x"),
+    )
+    forecast = EffectForecast(
+        Signature(effects=(Effect("first", "integer"), Effect("second", "integer"))),
+        integer_outputs=(("first", first), ("second", second)),
+        input_domains={"x": range(10**32), "y": range(10**32), "context": range(10**32)},
+    )
+    first_effect = Precondition("first", "integer", 7)
+    second_effect = Precondition("second", "integer", target)
+    requested = (
+        RequestedEffects(required=(first_effect, second_effect))
+        if required
+        else RequestedEffects(required=(first_effect,), prohibited=(second_effect,))
+    )
+    assert forecast.assess(requested, {}).jointly_incompatible == {"first", "second"}
+
+
+def test_polynomial_effect_refutation_preserves_distinct_quantities_and_equal_targets():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import N, PLUS, TIMES, V
+
+    first = OpenFloorProgram.from_expression(PLUS(V("x"), V("y")), ("x", "y"))
+    equivalent = OpenFloorProgram.from_expression(
+        PLUS(PLUS(TIMES(N(2), V("y")), N(5)), TIMES(N(2), V("x"))), ("x", "y"),
+    )
+    different = OpenFloorProgram.from_expression(
+        PLUS(PLUS(TIMES(N(2), V("y")), N(5)), TIMES(N(3), V("x"))), ("x", "y"),
+    )
+
+    def assess(second, target):
+        forecast = EffectForecast(
+            Signature(effects=(Effect("first", "integer"), Effect("second", "integer"))),
+            integer_outputs=(("first", first), ("second", second)),
+            input_domains={"x": (0, 1), "y": (1, 2)},
+        )
+        requested = RequestedEffects(required=(
+            Precondition("first", "integer", 2),
+            Precondition("second", "integer", target),
+        ))
+        return forecast.assess(requested, {})
+
+    assert not assess(equivalent, 9).refuted
+    assert not assess(different, 10).refuted
+    assert assess(equivalent, 11).jointly_incompatible == {"first", "second"}

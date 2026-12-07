@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from math import gcd
 
 from core.cognition.the_floor_she_stands_on import (
     ARITHMETIC,
@@ -15,6 +16,7 @@ from core.cognition.the_floor_she_stands_on import (
 )
 
 Monomial = tuple[int, ...]
+type NamedFloorPolynomial = tuple[tuple[tuple[tuple[str, int], ...], int], ...]
 
 
 class _UnprovedPolynomialError(Exception):
@@ -103,3 +105,29 @@ def polynomial_floor_form(
         return None
     finally:
         meter.algebra = None
+
+
+def primitive_floor_form(
+    code: Code, scope: tuple[str, ...], *, meter: _Meter,
+) -> tuple[NamedFloorPolynomial, int, int] | None:
+    """Write a nonconstant polynomial as a signed integer scale and offset of a primitive form.
+
+    Variables use their names so the representation is independent of frame order.
+    The coefficient of the first term is positive and the coefficients are coprime.
+    """
+    form = polynomial_floor_form(code, (None,) * len(scope), meter=meter)
+    if form is None:
+        return None
+    offset = form.pop((0,) * len(scope), 0)
+    if not form:
+        return None
+    meter.step(len(form) * (len(scope) + len(form).bit_length()))
+    order = tuple(reversed(scope))
+    terms = sorted(
+        (tuple(sorted((name, exponent) for name, exponent in zip(order, powers, strict=True) if exponent)), value)
+        for powers, value in form.items()
+    )
+    scale = gcd(*(value for _, value in terms))
+    if terms[0][1] < 0:
+        scale = -scale
+    return tuple((powers, value // scale) for powers, value in terms), scale, offset

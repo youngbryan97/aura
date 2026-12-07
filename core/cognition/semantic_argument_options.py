@@ -27,8 +27,13 @@ from core.cognition.floor_classes import (
     integer_choices,
     prove_floor_constant,
 )
+from core.cognition.floor_polynomial import NamedFloorPolynomial, primitive_floor_form
 from core.cognition.integer_possibilities import (
-    IntegerPossibilities, RetainedWorldsKey, _intersect_axis, _intersection_work, choices_size,
+    IntegerPossibilities,
+    RetainedWorldsKey,
+    _intersect_axis,
+    _intersection_work,
+    choices_size,
 )
 from core.cognition.procedure import (
     Precondition,
@@ -37,7 +42,7 @@ from core.cognition.procedure import (
     _same_constant,
     validate_structural_declaration,
 )
-from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS
+from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS, OutOfFuel, _Meter
 from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
 from core.learning.semantic_context_binding import (
     BindingContext,
@@ -265,9 +270,9 @@ def _observed_constraint(assertion: Precondition, state: Mapping[str, Any]) -> b
 
 
 def _incompatible_shared_results(
-    computed: Mapping[str, OpenFloorProgram], request: RequestedEffects, before: Mapping[str, Any],
+    computed: Mapping[str, OpenFloorProgram], request: RequestedEffects, before: Mapping[str, Any], meter: _Meter,
 ) -> frozenset[str]:
-    """Deduce contradictions where several fields must carry the same exact result."""
+    """Deduce contradictions where output requirements constrain the same quantity."""
     equalities = (
         (assertion.key, assertion.equals, required)
         for assertions, required in ((request.required, True), (request.prohibited, False))
@@ -276,16 +281,13 @@ def _incompatible_shared_results(
         and _kind_accepts_value(assertion.kind, assertion.equals)
     )
     preservation = ((key, before[key], True) for key in sorted(request.preserved) if type(before.get(key)) is int)
-    groups: dict[OpenFloorProgram, tuple[dict[int, str], dict[int, str]]] = {}
-    for key, value, required in (*equalities, *preservation):
-        program = computed.get(key)
-        if program is None:
-            continue
-        try:
-            needs, excludes = groups.setdefault(program, ({}, {}))
-        except RecursionError:
-            # The bounded Floor evaluator can still handle deeper terms.
-            continue
+    conditions = [(key, value, required) for key, value, required in (*equalities, *preservation) if key in computed]
+    groups: dict[OpenFloorProgram | NamedFloorPolynomial, tuple[dict[int, str], dict[int, str]]] = {}
+
+    def conflict(
+        form: OpenFloorProgram | NamedFloorPolynomial, key: str, value: int, required: bool,
+    ) -> frozenset[str]:
+        needs, excludes = groups.setdefault(form, ({}, {}))
         if required:
             if needs and value not in needs:
                 return frozenset((key, next(iter(needs.values()))))
@@ -296,6 +298,38 @@ def _incompatible_shared_results(
             if value in needs:
                 return frozenset((key, needs[value]))
             excludes[value] = key
+        return frozenset()
+
+    for key, value, required in conditions:
+        try:
+            result = conflict(computed[key], key, value, required)
+        except RecursionError:
+            # Deep terms can be evaluated by Floor without recursive hashing.
+            continue
+        if result:
+            return result
+
+    if len({key for key, _, _ in conditions}) < 2:
+        return frozenset()
+    forms: dict[str, tuple[NamedFloorPolynomial, int, int] | None] = {}
+    try:
+        for key, value, required in conditions:
+            if key not in forms:
+                program = computed[key]
+                forms[key] = primitive_floor_form(program.code, program.scope, meter=meter)
+            form = forms[key]
+            if form is None:
+                continue
+            terms, scale, offset = form
+            meter.step(len(terms))
+            target, remainder = divmod(value - offset, scale)
+            if remainder == 0:
+                result = conflict(terms, key, target, required)
+                if result:
+                    return result
+    except OutOfFuel:
+        # Fall through to the other checked reasoning paths with their remaining work.
+        pass
     return frozenset()
 
 
@@ -392,7 +426,10 @@ class EffectForecast:
         preserved = {key: before[key] for key in self.unchanged if key in before}
         after = self.signature.apply(preserved | dict.fromkeys(self.absent))
         computed = dict(self.integer_outputs)
-        shared_conflict = _incompatible_shared_results(computed, request, before)
+        # Reserve the rest of the shared budget for the per-effect proof methods.
+        normalization = _Meter(evaluation.remaining // 4, integer_bits=4096)
+        shared_conflict = _incompatible_shared_results(computed, request, before, normalization)
+        evaluation.remaining -= normalization.used
         if shared_conflict:
             return EffectAssessment(frozenset(), frozenset(), jointly_incompatible=shared_conflict)
         comparisons_with_refutations: list[tuple[str, bool, FloorPartition]] = []
