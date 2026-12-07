@@ -71,6 +71,33 @@ async def test_open_url_retains_the_browser_owned_outcome(state, monkeypatch, ou
 
 
 @pytest.mark.asyncio
+async def test_concurrent_missions_with_the_same_objective_keep_separate_records(state, monkeypatch):
+    import time
+
+    from core.planning.task_decomposer import TaskDecomposer
+
+    monkeypatch.setattr(time, "time", lambda: 1_796_665_000.0)
+    decomposer = TaskDecomposer()
+    monkeypatch.setattr(decomposer, "_get_available_apps", AsyncMock(return_value=""))
+    monkeypatch.setattr(decomposer, "_get_current_state", lambda: "")
+    monkeypatch.setattr(decomposer, "_cognitive_situation_for_objective", lambda *_args: {})
+    monkeypatch.setattr(decomposer, "_llm_decompose", AsyncMock(return_value=[
+        {"id": "read", "action": "get_screen_text", "params": {}},
+    ]))
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: decomposer
+                        if name == "task_decomposer" else default)
+    monkeypatch.setattr(state, "_log_to_life_trace", lambda *_args: None)
+    objective = "Read the current display"
+
+    first, second = await asyncio.gather(state.create_mission(objective), state.create_mission(objective))
+    assert first.mission_id != second.mission_id
+    assert {entry["mission_id"] for entry in state.list_all_missions()} == {first.mission_id, second.mission_id}
+    state._load_active_missions()
+    assert state.get_mission(first.mission_id).graph.mission_id == first.mission_id
+    assert state.get_mission(second.mission_id).graph.mission_id == second.mission_id
+
+
+@pytest.mark.asyncio
 async def test_an_empty_plan_waits_instead_of_reporting_completed_work(state, monkeypatch):
     graph = TaskGraph("unplanned", "work that has no grounded next step")
     decomposer = SimpleNamespace(decompose=AsyncMock(return_value=graph))

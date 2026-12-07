@@ -17,9 +17,9 @@ import hashlib
 import json
 import logging
 import re
-import time
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from core.container import ServiceContainer
 from core.conversation.word_markers import names_any
@@ -146,7 +146,7 @@ class TaskDecomposer:
         """
         context = context or {}
         self._decomposition_count += 1
-        mission_id = f"m_{int(time.time())}_{hashlib.sha256(objective.encode()).hexdigest()[:8]}"
+        mission_id = f"m_{uuid4().hex}"
 
         # Gather environment info
         available_apps = await self._get_available_apps()
