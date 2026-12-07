@@ -62,7 +62,7 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 
 
 class HttpRequestInput(OperationInput):
-    url: Annotated[WebAddress, ClauseContent.DIRECT_OPERAND] = Field(
+    url: Annotated[WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on")] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )
     method: Annotated[Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], ArgumentRole("request")] = Field(

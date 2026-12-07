@@ -285,3 +285,58 @@ def test_the_same_document_only_counts_once_and_stays_with_its_collection():
     rows = [entry, {**entry, "title": "Alternate title"}, {**entry, "source": "Other Shelf", "doc_id": 13}]
     entries = clarification._observed_entries({"results": rows}, "local_corpus", 3, "Watershed Atlas")
     assert entries == ["**Glacier** · Watershed Atlas"]
+
+
+def test_nominal_operation_retains_its_source_spans_and_requires_full_coverage():
+    from hashlib import sha256
+
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.http_request import HttpRequestInput
+
+    said = "Please make a HEAD request on https://example.org/tide with a 4 second timeout."
+    bind = lambda request: bind_exact_operation_request(HttpRequestInput, request, eligible={"head"})[0]
+    proof = bind(said)
+    assert proof is not None
+    assert proof.given == {"method": "HEAD", "url": "https://example.org/tide", "timeout_seconds": 4.0}
+    assert {key: said[slice(*part.at)] for key, part in proof.came_from.items()} == {
+        "method": "HEAD", "url": "https://example.org/tide", "timeout_seconds": "4 second",
+    }
+    assert {part.utterance_digest for part in proof.came_from.values()} == {sha256(said.encode()).hexdigest()}
+    assert bind("Do not make a HEAD request on https://example.org/tide") is None
+    assert bind("Make a HEAD request on https://example.org/tide through a proxy") is None
+    assert bind("Make a HEAD request on https://example.org/tide and delete it") is None
+
+
+@pytest.mark.asyncio
+async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_no_reply
+
+    registration = _registration(HttpRequestSkill, "external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
+    calls = []
+
+    async def dispatch(name, arguments, *, objective, extra_context):
+        calls.append((name, arguments, extra_context))
+        return {"ok": False, "status": "approval_required", "approval": {"id": "turn-approval"}}
+
+    async def no_reply(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
+        assert await chat_bound_operation.run_bound_operation("Delete /tmp/file.txt") is None
+        response = await chat_bound_operation.run_bound_operation("PUT https://example.org/tide with a 4 second timeout")
+        assert json.loads(response.body)["approval"] == {"id": "turn-approval"}
+        assert sum(row["kind"] == "operation_arguments_bound" for row in outcome.receipts()) == 1
+    name, arguments, context = calls.pop()
+    assert name == "http_request" and context["authorised_effect_scope"] == "external_io"
+    assert arguments["url"] == "https://example.org/tide" and arguments["method"] == "PUT"
+    assert arguments["timeout_seconds"] == 4.0
+    with _owned_turn(surface="paired"), bind_turn(TurnOutcome()):
+        assert await chat_bound_operation.run_bound_operation("HEAD https://example.org/tide") is None
+    assert not calls

@@ -7964,8 +7964,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         clarification = await asyncio.to_thread(build_binding_clarification, _semantic_user_message)
         if clarification is not None:
             return await serve_binding_clarification(clarification, said=_semantic_user_message)
+        from interface.routes.chat_bound_operation import run_bound_operation
         from interface.routes.chat_file_binding import run_bound_file_operation
 
+        if (operation_result := await run_bound_operation(_semantic_user_message)) is not None:
+            return operation_result
         if (file_result := await run_bound_file_operation(_semantic_user_message)) is not None:
             return file_result
         if (inquiry_result := await run_bound_inquiry(_semantic_user_message)) is not None:

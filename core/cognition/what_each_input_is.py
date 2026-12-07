@@ -2588,6 +2588,11 @@ def bind_exact_operation_request(
                                       order=lambda *_: None, operation_effects=forecast)
         if verified.ready:
             return (verified, "") if verified.given.get(selector) in eligible else (None, "")
+    original = said
+    projection = _nominal_operation(form, selector, operations, said)
+    if projection is not None:
+        operator_at, operator_end, operand_at = projection
+        said = original[operator_at:operator_end] + " " + original[operand_at:]
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     plain = _operation_grammar(plain, operations)
@@ -2636,7 +2641,80 @@ def bind_exact_operation_request(
         end = _back(written, token.idx + len(token.text) - ahead)
         if not any(left <= begin and end <= right and begin < right for left, right in spans):
             return None, "Part of the request is outside the bound input contract"
+    if projection is not None:
+        digest = hashlib.sha256(original.encode()).hexdigest()
+        offset = operand_at - (operator_end - operator_at + 1)
+        sources = {}
+        for name, source in inputs.came_from.items():
+            if name == selector:
+                sources[name] = replace(source, at=(operator_at, operator_end), utterance_digest=digest,
+                                        construction_span=(0, operand_at))
+                continue
+            assert source.at is not None
+            span = source.construction_span
+            sources[name] = replace(
+                source, at=(source.at[0] + offset, source.at[1] + offset), utterance_digest=digest,
+                clause_at=operator_at if source.clause_at is not None else None,
+                construction_span=(span[0] + offset, span[1] + offset) if span else None,
+            )
+        inputs = replace(inputs, came_from=sources)
     return inputs, ""
+
+
+def _nominal_operation(
+    form: Any, selector: str, operations: Collection[str], said: str,
+) -> tuple[int, int, int] | None:
+    """Recognize an operation named inside its declared noun and a literal complement."""
+    written = _written_in(said)
+    plain, begins = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    root = next(doc.sents).root
+    if requested_predicates(doc) != frozenset({root.i}) or not the_verbs_asked_of_her(plain):
+        return None
+    selector_info = form.model_fields[selector]
+    mention = _operation_mentions(said, selector_info, operations)
+    if mention.conflicted or mention.choice is None:
+        return None
+    roles = {rule.label for rule in _argument_metadata(selector_info) if isinstance(rule, ArgumentRole)}
+    nouns = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ in roles]
+    if len(nouns) != 1:
+        return None
+    noun, = nouns
+    modifiers = [word for word in noun.children if word.dep_ in {"compound", "amod"}
+                 and word.text.casefold() == mention.choice.casefold()]
+    if len(modifiers) != 1:
+        return None
+    operator, = modifiers
+    bindings = [(kind, rule.preposition)
+                for info in form.model_fields.values()
+                if ClauseContent.DIRECT_OPERAND in _argument_metadata(info)
+                and (kind := _semantic_type(info)) is not None
+                for rule in _argument_metadata(info) if isinstance(rule, PrepositionalOperand)
+                and rule.anchor is None]
+    candidates = []
+    for prep in (*noun.children, *root.children):
+        if prep.dep_ != "prep":
+            continue
+        for complement in prep.children:
+            index = begins.get(complement.idx - ahead)
+            if complement.dep_ != "pobj" or index is None:
+                continue
+            sort, value, begin, _ = written[index]
+            if any(prep.lemma_ == relation and _has_the_semantic_type(Held(value, sort, sort, "what was said"), kind)
+                   for kind, relation in bindings):
+                candidates.append((prep, begin))
+    if len(candidates) != 1:
+        return None
+    prep, begin = candidates[0]
+    allowed = {root.i, noun.i, operator.i, prep.i}
+    if any(not (word.i in allowed or word.is_space or word.is_punct
+                or (word.head.i == root.i and word.dep_ in {"nsubj", "aux", "intj"})
+                or (word.head.i == noun.i and word.dep_ == "det" and "Art" in word.morph.get("PronType")))
+           for word in doc if word.idx >= ahead and _back(written, word.idx - ahead) < begin):
+        return None
+    return _back(written, operator.idx - ahead), _back(written, operator.idx + len(operator.text) - ahead), begin
 
 
 def display_restatement(form: Any, said: str, *, read_operation: str) -> str | None:
