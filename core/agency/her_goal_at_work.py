@@ -242,6 +242,17 @@ def source_head() -> str:
     return made.stdout.strip() if made.returncode == 0 else ""
 
 
+class WorkspaceEvidenceUnavailable(RuntimeError):
+    """The worktree could not establish a revision needed to preserve its draft."""
+
+
+def _revision_count(base: str, tip: str, *, workspace: Path) -> int | None:
+    """Count commits outside the base, preserving an unavailable reading."""
+    result = _git("rev-list", "--count", f"{base}..{tip}", cwd=workspace)
+    count = result.stdout.strip()
+    return int(count) if result.returncode == 0 and count.isascii() and count.isdecimal() else None
+
+
 def brought_up(record: GoalRecord, head: str) -> str:
     """Her draft carried onto her source as it is now, in her workspace, and the commit it is there; "" when it could not
     be. A draft is taken only by fast-forward (approve), and her workspace is brought up only while its goal is being
@@ -253,11 +264,15 @@ def brought_up(record: GoalRecord, head: str) -> str:
         ensure_workspace(record)
     finally:
         record.status = status
+    if record.base != head:
+        return ""
     workspace = record.workspace
-    now = _git("rev-parse", "HEAD", cwd=workspace).stdout.strip()
-    on_it = _git("merge-base", "--is-ancestor", head, now, cwd=workspace).returncode == 0
-    ahead = _git("rev-list", "--count", f"{head}..{now}", cwd=workspace).stdout.strip()
-    return now if now and on_it and ahead not in ("", "0") else ""
+    tip = _git("rev-parse", "HEAD", cwd=workspace)
+    now = tip.stdout.strip()
+    if tip.returncode != 0 or not now or _git("merge-base", "--is-ancestor", head, now, cwd=workspace).returncode != 0:
+        return ""
+    ahead = _revision_count(head, now, workspace=workspace)
+    return now if ahead is not None and ahead > 0 else ""
 
 
 def ensure_workspace(record: GoalRecord) -> Path:
@@ -268,7 +283,9 @@ def ensure_workspace(record: GoalRecord) -> Path:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     root = source_root()
-    base = _git("rev-parse", "HEAD", cwd=root).stdout.strip()
+    base = source_head()
+    if not base:
+        raise WorkspaceEvidenceUnavailable("the current source revision could not be read")
     made = _git("worktree", "add", "-B", branch_of(record.slug), str(path), base, cwd=root, effect="workspace")
     if made.returncode != 0:
         raise RuntimeError(f"her workspace could not be made: {made.stderr.strip()[:300]}")
@@ -301,10 +318,14 @@ def _bring_it_up_to_the_source(record: GoalRecord) -> None:
     if record.status != WORKING:
         return
     head = source_head()
-    if not head or head == record.base:
+    if not head:
+        raise WorkspaceEvidenceUnavailable("the current source revision could not be read")
+    if head == record.base:
         return
-    ahead = _git("rev-list", "--count", f"{head}..HEAD", cwd=record.workspace).stdout.strip()
-    if ahead not in ("", "0"):
+    ahead = _revision_count(head, "HEAD", workspace=record.workspace)
+    if ahead is None:
+        raise WorkspaceEvidenceUnavailable("the workspace revision count could not be read")
+    if ahead:
         _put_back_her_fault_tests(record.workspace)
         # Commits of hers on the branch (a draft Bryan declined): replayed onto the new source, never dropped. A
         # rebase needs a clean tree, and an autostash would use the stash this checkout shares, so a branch that is
@@ -761,14 +782,22 @@ def take_it_herself(slug: str) -> dict[str, Any]:
         # asked of every gate four times behind a change on probation 34 hours, and waited each time.
         logger.info("her draft for '%s' waits: '%s' is still on probation", record.goal[:60], standing.goal[:60])
         return {"ok": False, "why": f"another change of hers is on probation: {standing.slug}"}
-    head = record.base or source_head()
+    head = source_head()
     commit = str(record.offer.get("commit") or "")
-    if head and commit and _git("merge-base", "--is-ancestor", head, commit, cwd=source_root()).returncode != 0:
+    if not head or not commit:
+        return {"ok": False, "why": "the source or offered revision could not be read"}
+    relation = _git("merge-base", "--is-ancestor", head, commit, cwd=source_root())
+    if relation.returncode not in (0, 1):
+        return {"ok": False, "why": "the offered revision's relation to the current source could not be read"}
+    if relation.returncode == 1:
         # Her source moved past the draft, and approve takes a draft only by fast-forward: it is carried onto her source
         # as it is now before a gate is asked. LIVE 26 November 2026 her yes asked every gate of her morphogenesis draft,
         # the outside check among them, on each pass for hours, and each time approve said only that her source had
         # moved, which nothing wrote down.
-        replayed = brought_up(record, head)
+        try:
+            replayed = brought_up(record, head)
+        except WorkspaceEvidenceUnavailable as exc:
+            return {"ok": False, "why": str(exc)}
         record = load(slug, require_readable=True) or record
         if not replayed:
             record.status, record.quiet_passes = WORKING, 0
@@ -778,6 +807,7 @@ def take_it_herself(slug: str) -> dict[str, Any]:
             logger.info("her draft for '%s' could not be carried onto her source as it is now; it is hers to make again",
                         record.goal[:60])
             return {"ok": False, "why": "her draft could not be carried onto the source she runs on"}
+        record.base = head
         record.offer = {**record.offer, "commit": replayed, "asked_on": head}
         record.said.append({"words": f"My draft is on my source as it is now ({head[:9]}); I asked my gates of it there.",
                             "at": time.time()})

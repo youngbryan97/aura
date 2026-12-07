@@ -181,3 +181,48 @@ def test_a_crash_on_a_none_the_check_put_in_is_not_kept():
              "kind": "a refusal gone", "counted": "lost"}
     assert not keepable(crash)
     assert keeping_test_source([crash], goal="round seven") == ""
+
+
+def test_unavailable_revision_count_preserves_the_draft_until_it_can_be_rebased(her_source, monkeypatch):  # noqa: F811
+    record = _refused_draft(her_source, [])
+    draft = record.offer["commit"]
+    base = record.base
+    record.status = work.WORKING
+    (her_source / "notice.txt").write_text("Another change arrived.")
+    _git(her_source, "add", "notice.txt")
+    _git(her_source, "commit", "-qm", "Move source")
+    current = _git(her_source, "rev-parse", "HEAD")
+    git = work._git
+
+    def unavailable_count(*args, **kwargs):
+        if args[:2] == ("rev-list", "--count"):
+            return subprocess.CompletedProcess(args, 128, stdout="", stderr="Revision read unavailable.")
+        return git(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(work, "_git", unavailable_count)
+        with pytest.raises(work.WorkspaceEvidenceUnavailable, match="revision count"):
+            work.ensure_workspace(record)
+        assert record.base == base
+        assert _git(record.workspace, "rev-parse", "HEAD") == draft
+
+    work.ensure_workspace(record)
+    assert record.base == current
+    assert _git(record.workspace, "rev-parse", "HEAD^") == current
+    assert (record.workspace / "core" / "notes.py").read_text() == "def note_count():\n    return 1\n"
+
+
+def test_failed_revision_read_keeps_a_refused_mend_available_for_retry(her_source, monkeypatch):  # noqa: F811
+    record = _refused_draft(her_source, [])
+    record.offer["gates"] = {"lint": {"passed": False}}
+    work._write_now(record)
+    original = dict(record.offer)
+
+    def unreadable(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(work, "_revision_count", unreadable)
+    outcome = asyncio.run(mending._her_draft_asked_again(record, record.workspace, fault=None))
+    assert outcome["worked"] is False
+    assert record.offer == original == work.load(record.slug).offer
+    assert "revision count was unavailable" in outcome["why"]

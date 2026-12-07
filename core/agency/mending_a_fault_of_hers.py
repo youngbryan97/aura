@@ -413,9 +413,14 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         # Taken up again: worked again, so its workspace is brought up to her source before anything runs in it.
         # LIVE 16 November 2026 her drill's retry ran in the workspace of the try before, on the old source.
         record.status = goals.WORKING
-    workspace = await asyncio.to_thread(goals.ensure_workspace, record)
-    source_head = await asyncio.to_thread(goals.source_head)
-    if not source_head or record.base != source_head:
+    try:
+        workspace = await asyncio.to_thread(goals.ensure_workspace, record)
+        source_head = await asyncio.to_thread(goals.source_head)
+        if not source_head:
+            raise goals.WorkspaceEvidenceUnavailable("the current source revision could not be read")
+    except goals.WorkspaceEvidenceUnavailable as exc:
+        return {"slug": record.slug, "status": record.status, "why": str(exc), "worked": False}
+    if record.base != source_head:
         # A replay conflict leaves the draft intact on its previous source.
         # Neither its reproduction nor its gates can describe today's code.
         return await _stop(
@@ -429,7 +434,8 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
         return again
 
     file = fault.call.file
-    sources = {file: (Path(workspace) / file).read_text(encoding="utf-8")}
+    source = await asyncio.to_thread((Path(workspace) / file).read_text, encoding="utf-8")
+    sources = {file: source}
     # Found before it is made again: a watchdog's report of a lag or a stall says what happened on the machine then, and
     # no test makes it again. LIVE 27 November 2026 eight of the fifteen faults she held were raised by her own
     # functions, and those her loop took up stalled on "its test did not raise what she raised".
@@ -647,15 +653,24 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
         # The outside check refused the draft itself, not her source around it: asked again, the same draft gets the
         # same verdict every cycle. So it is set aside and searched for again, keeping what the refusal said it lost.
         return await _search_again_keeping_what_was_lost(record, workspace, judged)
-    _, ahead = await _governed_run(["git", "-c", "core.fsmonitor=false", "rev-list", "--count",
-                                    f"{record.base}..HEAD"], cwd=workspace, env=None, timeout=30.0, effect="compute")
-    if ahead.strip() in ("", "0"):
+    ahead = await asyncio.to_thread(goals._revision_count, record.base, "HEAD", workspace=workspace)
+    if ahead == 0:
         return None
-    _, head = await _governed_run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
-                                  effect="compute")
+    if ahead is None:
+        return {"slug": record.slug, "status": record.status, "why": "the workspace revision count was unavailable",
+                "worked": False}
+    head_status, head = await _governed_run(
+        ["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None,
+        timeout=30.0, effect="compute",
+    )
     file = fault.call.file
-    _, before = await _governed_run(["git", "-c", "core.fsmonitor=false", "show", f"{record.base}:{file}"], cwd=workspace, env=None, timeout=30.0,
-                                    effect="compute")
+    before_status, before = await _governed_run(
+        ["git", "-c", "core.fsmonitor=false", "show", f"{record.base}:{file}"], cwd=workspace, env=None,
+        timeout=30.0, effect="compute",
+    )
+    if head_status != 0 or not head.strip() or before_status != 0:
+        return {"slug": record.slug, "status": record.status, "why": "the draft or its source revision was unreadable",
+                "worked": False}
     left = await _a_draft_that_silences(record, fault, before, Path(workspace))
     if left is not None:
         return await _left_as_it_is(record, workspace, fault, *left)
