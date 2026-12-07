@@ -197,3 +197,31 @@ async def test_the_read_contract_can_resolve_a_working_set_but_leaves_equal_matc
         dispatch.assert_awaited_once()
         assert dispatch.await_args.args[0] == base.name
         assert dispatch.await_args.kwargs["arguments"]["path"] == "/tmp/notes.txt"
+
+
+@pytest.mark.asyncio
+async def test_normal_foreground_dispatch_finds_the_read_from_its_own_contract(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.brain import inference_gate_living_context as living
+    from core.brain.inference_gate import InferenceGate
+    from core.capability_engine import CapabilityEngine
+    from core.container import ServiceContainer
+
+    engine = CapabilityEngine()
+    engine.reload_skills()
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: engine if name == "capability_engine" else default)
+    dispatch = AsyncMock(return_value={"tool_calls": []})
+    monkeypatch.setattr(living, "_call_the_one", dispatch)
+
+    def no_legacy_selection(*_args, **_kw):
+        pytest.fail("a fully bound native operation needs no inference from a general skill description")
+
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", no_legacy_selection)
+    await InferenceGate.dispatch_foreground_capability(
+        None, visible="GET https://example.com/Report", timeout_s=15, origin="user",
+    )
+    dispatch.assert_awaited_once()
+    assert dispatch.await_args.args[0] == "http_request"
+    given = dispatch.await_args.kwargs["arguments"]
+    assert given["method"] == "GET" and given["url"] == "https://example.com/Report"

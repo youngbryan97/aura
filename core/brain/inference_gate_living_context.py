@@ -117,6 +117,26 @@ def what_is_left_once_the_world_was_read(required: list[str], text: str) -> list
         left = [name for name in left if effect_scope_of(name) != "sandboxed_compute"]
     return left
 
+def _foreground_capabilities(text: str) -> tuple[list[str], bool]:
+    """Resolve complete native read contracts before widening to semantic discovery."""
+    from core.cognition.invoking_herself import bind_observed_read_arguments, discoverable_skills
+    from core.phases.response_contract import derive_capability_set
+    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
+
+    plausible = []
+    for name, registration in discoverable_skills().items():
+        if name in NOT_OFFERED_TO_A_TURN:
+            continue
+        bound, detail = bind_observed_read_arguments(registration, text)
+        if bound is not None or detail:
+            plausible.append(name)
+    # An unresolved native rival cannot be displaced by the candidate that
+    # bound more readily. Keep the same working set for dispatch to resolve.
+    if plausible:
+        return plausible, True
+    return derive_capability_set(foreground_instruction(text)), False
+
+
 class _BuildsTheLivingContext:
     """Lifted whole out of InferenceGate; see inference_gate.py."""
 
@@ -191,7 +211,10 @@ class _BuildsTheLivingContext:
     ) -> dict[str, Any] | None:
         from core.brain.llm.mlx_client import _tool_arguments_schema_error
         from core.brain.llm_health_router_waiting import _await_while_it_is_working
-        from core.cognition.invoking_herself import bind_observed_read_arguments, bind_skill_arguments
+        from core.cognition.invoking_herself import (
+            bind_observed_read_arguments,
+            bind_skill_arguments,
+        )
         from core.container import ServiceContainer
         from core.conversation.turn_evidence_custody import record_turn_tools_offered
         from core.runtime.named_referents import named_referents
@@ -337,10 +360,7 @@ class _BuildsTheLivingContext:
             return ForegroundDispatch()
         try:
             from core.brain.llm.runtime_wiring import build_agentic_tool_map
-            from core.phases.response_contract import (
-                derive_capability_set,
-                requested_effect_ceiling,
-            )
+            from core.phases.response_contract import requested_effect_ceiling
 
             # The same ceiling selection used. Offering a capability the
             # dispatch then refuses is worse than not offering it: the turn
@@ -351,7 +371,19 @@ class _BuildsTheLivingContext:
 
             # A requested working set is a search boundary. Execution still
             # needs an independent selection and the selected capability's inputs.
-            required = [required_skill] if required_skill else derive_capability_set(foreground_instruction(text))
+            started = time.monotonic()
+            native_read = False
+            if required_skill:
+                required = [required_skill]
+            else:
+                required, native_read = await asyncio.wait_for(
+                    asyncio.to_thread(_foreground_capabilities, text), timeout=timeout_s,
+                )
+                if native_read and len(required) > 1:
+                    return cls._foreground_not_dispatched({
+                        "reason": "unresolved_capability", "candidates": sorted(required),
+                        "detail": "More than one registered read contract could own this request.",
+                    })
             if not required:
                 # Said, so a request that should have reached a capability and
                 # was answered in words can be traced: LIVE 2026-10-05 a repair
@@ -373,7 +405,7 @@ class _BuildsTheLivingContext:
             # five lookup tools again and spent 45 seconds on them.
             from core.conversation.turn_evidence_custody import turn_world_evidence
 
-            if turn_world_evidence():
+            if not native_read and turn_world_evidence():
                 required = await asyncio.to_thread(what_is_left_once_the_world_was_read, required, text)
                 if not required:
                     logger.info("Tool handoff skipped: this turn already read the world for its answer.")
@@ -412,7 +444,10 @@ class _BuildsTheLivingContext:
                     ceiling,
                 )
                 return ForegroundDispatch()
-            result = await cls._tool_grounded_answer_part_1(ceiling, client, origin, required, text, timeout_s, tools)
+            remaining = timeout_s - (time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError("foreground capability budget ended during capability resolution")
+            result = await cls._tool_grounded_answer_part_1(ceiling, client, origin, required, text, remaining, tools)
         except asyncio.CancelledError:
             # Stop belongs to the whole turn, including its fallback path.
             raise
@@ -444,28 +479,7 @@ class _BuildsTheLivingContext:
             return ForegroundDispatch()
         unbound = result.get("unbound_capability")
         if isinstance(unbound, dict):
-            from core.runtime.turn_outcome import AlreadyFinalized, current_turn
-
-            turn = current_turn()
-            if turn is not None:
-                try:
-                    turn.record_receipt("capability_not_dispatched", unbound)
-                except AlreadyFinalized:
-                    pass
-            # No one action could be named, and the turn has read the world for its answer: nothing was asked of the
-            # runtime that it can name, and what was read is in her hands. LIVE 4 December 2026, 05:23, typed into her
-            # window, "How tall is Mount Everest, exactly? ...": the search ran and read mount-everest.org and
-            # Wikipedia, what was left after the lookups could not be narrowed to one, and "The runtime could not
-            # identify one action to perform" stood in for her answer, so her model was never asked.
-            from core.conversation.turn_evidence_custody import turn_world_evidence
-
-            if unbound.get("reason") == "unresolved_capability" and turn_world_evidence():
-                logger.info("Tool handoff: no one action among %s, and the turn read the world for its answer; "
-                            "nothing dispatched.", ",".join(unbound.get("candidates") or ()))
-                return ForegroundDispatch()
-            return ForegroundDispatch(notice=the_runtimes_notice(
-                why=str(unbound["detail"]).rstrip(".") + ".",
-            ))
+            return cls._foreground_not_dispatched(unbound)
 
         called = tuple(call for call in (result.get("tool_calls") or ()) if isinstance(call, dict))
         from core.conversation.surface_disposition import record_tool_receipt
@@ -493,6 +507,25 @@ class _BuildsTheLivingContext:
                          "returned": str(call.get("result") or "")},
             )
         return ForegroundDispatch(calls=called)
+
+    @staticmethod
+    def _foreground_not_dispatched(unbound: dict[str, Any]) -> ForegroundDispatch:
+        """Keep an open action's actual evidence without claiming a tool ran."""
+        from core.conversation.runtime_notice import the_runtimes_notice
+        from core.conversation.turn_evidence_custody import turn_world_evidence
+        from core.runtime.turn_outcome import AlreadyFinalized, current_turn
+
+        turn = current_turn()
+        if turn is not None:
+            try:
+                turn.record_receipt("capability_not_dispatched", unbound)
+            except AlreadyFinalized:
+                pass
+        # A turn that already read its requested sources can proceed to answer
+        # from that evidence when it has no independently resolved next action.
+        if unbound.get("reason") == "unresolved_capability" and turn_world_evidence():
+            return ForegroundDispatch()
+        return ForegroundDispatch(notice=the_runtimes_notice(why=str(unbound["detail"]).rstrip(".") + "."))
 
     @staticmethod
     def _build_living_mind_context_memory_pressure(
