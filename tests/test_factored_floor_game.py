@@ -207,6 +207,27 @@ def test_algebraic_cancellation_discovers_independent_decisions_inside_a_coupled
     assert small.unresolved is None and small.value == expected
 
 
+def test_independent_large_axes_do_not_repeat_the_analysis_of_a_coupled_game():
+    axes = tuple(f"axis_{index}" for index in range(8))
+    offer, reply = "offer", "reply"
+    local = [MINUS(V(name), N(index)) for index, name in enumerate(axes, 1)]
+    payoff = OpenFloorProgram.from_expression(
+        reduce(PLUS, (TIMES(distance, distance) for distance in local), SAME(V(offer), V(reply))),
+        (*axes, offer, reply),
+    )
+    domain_size = 10**22
+    decisions = [FloorDecision(name, "min", range(domain_size)) for name in axes]
+    decisions.extend((FloorDecision(offer, "max", range(2)), FloorDecision(reply, "min", range(2))))
+
+    result = solve_factored_floor_game(decisions, payoff, fuel=2000, max_table_entries=18)
+
+    assert result.unresolved is None and result.value == 0
+    assert result.possible_sequences == 4 * domain_size**len(axes)
+    for index, name in enumerate(axes, 1):
+        assert result.next_action((0,) * (index - 1)) == (name, index)
+    assert result.next_action((0,) * len(axes) + (1,)) == (reply, 0)
+
+
 
 def test_a_lower_value_at_an_observed_position_replaces_the_root_value():
     names = ("offer", "reply")

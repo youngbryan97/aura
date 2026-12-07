@@ -223,10 +223,24 @@ def solve_factored_floor_game(
     def rows(positions: tuple[int, ...]) -> Iterable[tuple[int, ...]]:
         return itertools.product(*(_ordered(domains[position]) for position in positions))
 
+    can_store_policy = len(decisions) - origin <= max_table_entries
+    affine_checked = False
+    domain_by_name = dict(zip(names, domains, strict=True))
+    objectives = {choice.name: choice.objective == "max" for choice in decisions}
+
+    def whole_result(value: int, assignment: Mapping[str, int], witnessed: int) -> FloorGameResult:
+        buckets.clear()
+        rules.clear()
+        policy = tuple(FloorDecisionRule(name, (), MappingProxyType({(): assignment[name]}))
+                       for name in names[origin:])
+        return FloorGameResult(value, policy, leaves, payoff_evaluations + witnessed, abstract_factors + 1,
+                               reduction_rows, meter.used, max(peak_table_entries, len(policy)),
+                               largest_separator, None, decisions, payoff, observed_prefix)
+
     def materialize(
         term: Code, needed: frozenset[str], positions: tuple[int, ...],
     ) -> FloorGameResult | None:
-        nonlocal total, abstract_factors, payoff_evaluations
+        nonlocal total, abstract_factors, payoff_evaluations, affine_checked
         if term.head == "a number" and not term.parts and type(term.value) is int:
             meter.step()
             total = meter.check_value(total + meter.check_value(term.value))
@@ -244,33 +258,13 @@ def solve_factored_floor_game(
                 total = meter.check_value(total + partition.counts[0][0])
                 abstract_factors += 1
                 return None
-            if len(decisions) - origin <= max_table_entries:
-                domain_by_name = dict(zip(names, domains, strict=True))
-                objectives = {choice.name: choice.objective == "max" for choice in decisions}
-                extreme = affine_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
-                if extreme is None:
-                    extreme = monotone_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
-                if extreme is None and len(decisions) > 1:
-                    extreme = separable_quadratic_assignment(payoff, domain_by_name, objectives, meter=meter)
-                witnessed = 1
-                if extreme is None and len(decisions) == 1 and isinstance(domains[0], (range, IntegerProgressions)):
-                    piecewise = piecewise_integer_extremum(
-                        payoff, domains[0], maximize=objectives[names[0]], meter=meter,
-                    )
-                    if piecewise is not None:
-                        value, assignment, witnessed = piecewise
-                        extreme = value, assignment
-                if extreme is not None:
-                    value, assignment = extreme
-                    buckets.clear()
-                    rules.clear()
-                    policy = tuple(FloorDecisionRule(name, (), MappingProxyType({(): assignment[name]}))
-                                   for name in names[origin:])
-                    return FloorGameResult(value, policy, leaves, payoff_evaluations + witnessed, abstract_factors + 1,
-                                           reduction_rows, meter.used, max(peak_table_entries, len(policy)),
-                                           largest_separator, None, decisions, payoff, observed_prefix)
-            # An axis that no other factor reads can be eliminated in
-            # its own objective, regardless of where its turn falls.
+            if can_store_policy and not affine_checked:
+                affine_checked = True
+                affine = affine_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
+                if affine is not None:
+                    return whole_result(*affine, witnessed=1)
+            # A variable that appears in just this factor can be eliminated
+            # without analyzing the rest of the payoff or its turn order.
             if len(decisions) > 1 and len(positions) == 1:
                 index, = positions
                 decision = decisions[index]
@@ -289,6 +283,18 @@ def solve_factored_floor_game(
                         payoff_evaluations += witnessed
                         abstract_factors += 1
                         return None
+            if can_store_policy:
+                extreme = monotone_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
+                if extreme is None and len(decisions) > 1:
+                    extreme = separable_quadratic_assignment(payoff, domain_by_name, objectives, meter=meter)
+                if extreme is not None:
+                    return whole_result(*extreme, witnessed=1)
+                if len(decisions) == 1 and isinstance(domains[0], (range, IntegerProgressions)):
+                    piecewise = piecewise_integer_extremum(
+                        payoff, domains[0], maximize=objectives[names[0]], meter=meter,
+                    )
+                    if piecewise is not None:
+                        return whole_result(*piecewise)
             raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
         reserve(count)
         table = {}
