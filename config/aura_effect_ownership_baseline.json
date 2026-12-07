@@ -7529,14 +7529,6 @@
       "scope": "<module>._mark_refused"
     },
     {
-      "callee": "core.runtime.file_write_gateway.write_text_behind",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/together/taking_it_up.py",
-      "scope": "<module>.TakingItUp._keep"
-    },
-    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text_async",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17690,6 +17682,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "55ef71031b554cf914449a7243728ecc9f0a5baabee8bc6900318b7a97fd5346",
+  "inventory_sha256": "10464ff2b6fc9810ef1f433b99d8078ca183e41cc65e69fa40344ce1429c5717",
   "schema_version": 1
 }

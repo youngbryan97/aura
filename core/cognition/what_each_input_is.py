@@ -1663,12 +1663,13 @@ def _otherwise(
     column: int,
     same: Collection[int],
     solve: Callable[..., _Assignment],
+    exclusive: Mapping[_Edge, set[_Edge]],
 ) -> float:
-    """Best competing assignment that uses the slot or occupies the selected evidence.
+    """Reoptimize with a competing value, span, or relational placement.
 
-    An intersecting span can displace a value even when it goes into an
-    unrelated slot. Test each competing edge with the whole assignment
-    reoptimized and exclude equivalent bindings for the original slot.
+    Each alternative can displace the chosen binding even when it takes a
+    different role and a disjoint span. Equivalent bindings for the chosen
+    role cannot witness that the evidence supports leaving it open.
     """
     occupied = {row}
     for first, last in apart:
@@ -1679,8 +1680,9 @@ def _otherwise(
 
     without = worth.copy()
     without[list(same), column] = _NEVER
+    opposing = exclusive.get((row, column), ())
     alternatives = [(thing, to) for thing, to in zip(*np.nonzero(without > 0), strict=True)
-                    if to == column or thing in occupied]
+                    if to == column or thing in occupied or (thing, to) in opposing]
     return solve(without, require_one_of=alternatives)[0] if alternatives else -np.inf
 
 
@@ -2065,6 +2067,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                 worth, names, excluded_fields, solve,
             )
         best, placed = solve(worth)
+        exclusive: dict[_Edge, set[_Edge]] = {}
+        for first, second in excluded_pairs:
+            exclusive.setdefault(first, set()).add(second)
+            exclusive.setdefault(second, set()).add(first)
         placed_obligations: set[int] = set()
         for row, column in placed.items():
             name = names[column]
@@ -2080,7 +2086,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     or (types[name] is None and type(value) is str and _extends_text_span(said, selected, one))
                 )
             ]
-            if best - _otherwise(worth, apart, row, column, same, solve) < AHEAD:
+            if best - _otherwise(worth, apart, row, column, same, solve, exclusive) < AHEAD:
                 why[name] = ambiguous[name] = "what she has could be put there in more than one way"
             elif value is unbound:
                 why[name] = "the reference has no unique observed referent in this conversation"
