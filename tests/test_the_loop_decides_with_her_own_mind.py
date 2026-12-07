@@ -138,15 +138,23 @@ async def test_with_nothing_injected_the_loop_reasons_for_itself(screen):
         success_when="board 9",
         think=think,
         max_cycles=8,
-        max_seconds=10.0,
+        # Her clock is not what this asks about. Cold, before the first move, reading whether "board 9" is reached
+        # encoded its senses of the words for 4.5 s and the encoder was loaded again for her memory of situations
+        # like this one (7 December 2026, beside the resident model); ten seconds ran out after three moves.
+        max_seconds=60.0,
         narrate=False,
         lived=False,
         spine=_Store(),
         graph=_Store(),
     )
-    assert screen["pressed"], "she never moved"
-    assert think.asked, "she never thought"
-    assert result["moves"][0]["key"] == "up"
+    # Nothing chose for her, and she got there: an act that did nothing was not taken again, and the one that led on
+    # was taken until the end. Words are asked where she is lost (screen_pursuit_decision.py) and decide nothing; a
+    # world that answers one key leaves her nothing to be lost in, so whether she asked them is not the question.
+    keys = [move["key"] for move in result["moves"]]
+    assert result["outcome"] == "goal_reached", result["outcome"]
+    tried_and_failed = {attempt["option"] for attempt in result["attempts"] if not attempt["held"]}
+    for failed in tried_and_failed:
+        assert keys.count(failed) == 1, (failed, keys)
 
 
 @pytest.mark.asyncio

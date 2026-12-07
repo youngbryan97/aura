@@ -15,11 +15,15 @@ What this refuses, during a test not marked ``live``, ``hardware`` or
   browser.
 - ``osascript`` whose script tells an application other than System Events
   to do anything (telling an app launches it), activates or launches one,
-  opens a location, or brings a process to the front.
+  opens a location, or brings a process to the front; or acts through System
+  Events: types, presses a key, clicks, or hides, moves, sizes or fills in
+  what is on the screen.
 - ``webbrowser.open`` and its two siblings.
 
 Reading through System Events — which app is in front, the window titles — is
-left alone: it changes nothing a person sees. A refused command runs as a
+left alone: it changes nothing a person sees. Acting through it was let through
+too until 7 December 2026, and a screen-pursuit test hid the running Aura
+window on the machine it ran on ("set visible of ... to false"). A refused command runs as a
 shell that exits 1 with the reason on stderr, so the caller takes its own
 failure path. Each refusal is recorded with the test that asked, in
 ``$AURA_LOG_DIR/host_actuation_refused.jsonl``.
@@ -42,7 +46,8 @@ ALLOWED_MARKERS = ("live", "hardware", "host_actuation")
 _SCRIPT_ACTS = re.compile(
     r"\btell\s+application\s+(?:id\s+)?\"(?!System Events\")[^\"]+\""
     r"|\bactivate\b|\blaunch\b|\bopen\s+location\b"
-    r"|\bset\s+frontmost\b",
+    r"|\bset\s+(?:frontmost|visible|position|size|bounds|value|focused|selected)\b"
+    r"|\bkeystroke\b|\bkey\s+code\b|\bclick\b|\bperform\s+action\b",
     re.IGNORECASE,
 )
 

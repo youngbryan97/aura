@@ -26,6 +26,10 @@ pytestmark = pytest.mark.unit
         ["osascript", "-e", 'tell application "Notes" to make new note'],
         ["osascript", "-e", 'tell application "Safari" to open location "https://x.test"'],
         ["osascript", "-e", 'tell application "System Events" to set frontmost of process "Notes" to true'],
+        ["osascript", "-e", 'tell application "System Events" to set visible of first process whose name is "Aura" to false'],
+        ["osascript", "-e", 'tell application "System Events" to keystroke "v" using command down'],
+        ["osascript", "-e", 'tell application "System Events" to key code 36'],
+        ["osascript", "-e", 'tell application "System Events" to click button 1 of window 1 of process "Notes"'],
         ["/bin/sh", "-c", "sleep 0; open -a Notes"],
     ],
 )
@@ -37,6 +41,7 @@ def test_what_would_show_something_is_recognised(args):
     "args",
     [
         ["osascript", "-e", 'tell application "System Events" to get name of first process whose frontmost is true'],
+        ["osascript", "-e", 'tell application "System Events" to get visible of process "Notes"'],
         ["git", "-c", "core.fsmonitor=false", "status"],
         ["ls", "-la"],
         ["/bin/sh", "-c", "echo opened"],

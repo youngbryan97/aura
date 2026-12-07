@@ -199,6 +199,19 @@ async def test_she_can_decide_to_play_it_out_instead(screen, monkeypatch):
     from core.agency import task_knowledge as tk
 
     monkeypatch.setattr(tk, "learn_about", _no_learning)
+
+    # Stuck, and not ended: a notification sits over the board and will not close, so nothing she presses answers
+    # while the game under it is still going. Until 5 December 2026 this test read what was on top from the real
+    # desktop, and passed where some window of the machine's was over the board; with no windows, every key doing
+    # nothing reads as a finished game, which has nothing to see through.
+    async def a_notification_on_top(*_args, **_kwargs):
+        return "a notification"
+
+    async def it_will_not_close(*_args, **_kwargs):
+        return False
+
+    patch_pursuit(monkeypatch, "_whats_on_top", a_notification_on_top)
+    patch_pursuit(monkeypatch, "clear_what_is_in_front", it_will_not_close)
     result = await sp.pursue_on_screen(
         goal="raise the number",
         success_when="never happens",
