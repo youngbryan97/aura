@@ -422,14 +422,14 @@ class ResourceGovernor:
             return ()
         observer = self._observer or get_resource_observer()
 
-        def free_bytes_now() -> int:
+        def free_bytes_now() -> int | None:
             reading = observer.memory()
-            return int(getattr(reading, "available_bytes", 0) or 0)
+            return int(reading.available_bytes) if reading.available else None
 
         try:
             reading = observer.memory()
             total = int(getattr(reading, "total_bytes", 0) or 0)
-            if total <= 0:
+            if not reading.available or total <= 0:
                 return ()
             head_room = 1.0 - (self._threshold_for(tier) / 100.0)
             steps = [

@@ -528,6 +528,38 @@ def test_oom_does_not_re_pick_a_victim_that_freed_nothing():
     assert "real" in victims
 
 
+def test_oom_pauses_the_pass_when_the_next_measurement_is_unavailable(monkeypatch):
+    monkeypatch.setattr(oom_mod, "_append_shed_log", lambda _event: None)
+    policy = OomPolicy()
+    _organ(policy, "first", adj=900, size=300_000)
+    _organ(policy, "second", adj=200, size=300_000)
+    measurements = iter((0, None))
+
+    attempts = policy.shed_until(target_free_bytes=100_000, free_bytes_now=lambda: next(measurements), reason="test")
+
+    assert [event.victim for event in attempts] == ["first"]
+
+
+@pytest.mark.parametrize(("after", "restarts"), [(None, False), ((0, 100_000), True)])
+def test_terminal_reclaim_requires_a_fresh_hard_pressure_sample(monkeypatch, after, restarts):
+    from core.runtime import lease
+    from core.runtime.foundations import MemorySentinel
+
+    policy = OomPolicy()
+    requested = []
+    monkeypatch.setattr(oom_mod, "get_oom_policy", lambda: policy)
+    monkeypatch.setattr(policy, "request_controlled_restart", lambda reason: requested.append(reason))
+    monkeypatch.setattr(lease, "should_act_as_singleton", lambda _lease: False)
+    sentinel = MemorySentinel()
+    observations = iter(((0, 100_000), None, after))
+    monkeypatch.setattr(sentinel, "_sample_memory", lambda: next(observations))
+    monkeypatch.setattr(sentinel, "_record_observability", lambda _fraction: None)
+
+    sentinel._evaluate()
+
+    assert bool(requested) is restarts
+
+
 def test_empty_reclaim_preserves_integrity_and_keeps_the_cache_registered(monkeypatch):
     from core.runtime import lockdep, oom_policy
 

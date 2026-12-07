@@ -218,15 +218,14 @@ class OomPolicy:
         self,
         *,
         target_free_bytes: int,
-        free_bytes_now: Callable[[], int],
+        free_bytes_now: Callable[[], int | None],
         reason: str,
         max_victims: int = 4,
     ) -> list[ShedEvent]:
         """Shed the best victims, in order, until the target is met.
 
-        Stops as soon as ``free_bytes_now()`` clears the target, so a
-        single well-chosen victim usually ends it. Each shed is logged
-        with the full scoring table that justified it.
+        Each shed requires a current measurement below the target. Each
+        attempt carries the scoring table that justified it.
         """
         # The sentinel and the governor can observe the same pressure. One
         # pass owns reclaim; the other can observe the resulting headroom.
@@ -244,7 +243,7 @@ class OomPolicy:
                 self._pass_active = False
 
     def _shed_pass(
-        self, *, target_free_bytes: int, free_bytes_now: Callable[[], int],
+        self, *, target_free_bytes: int, free_bytes_now: Callable[[], int | None],
         reason: str, max_victims: int,
     ) -> list[ShedEvent]:
         events: list[ShedEvent] = []
@@ -252,10 +251,15 @@ class OomPolicy:
         total = _total_memory_bytes()
         for _ in range(max_victims):
             try:
-                if free_bytes_now() >= target_free_bytes:
-                    break
-            except Exception:  # noqa: BLE001 — probe failure means keep shedding
-                logger.debug("free-memory probe failed", exc_info=True)
+                free_bytes = free_bytes_now()
+            except Exception:  # noqa: BLE001 — resource observation boundary
+                logger.debug("free-memory probe failed during reclaim", exc_info=True)
+                break
+            if type(free_bytes) is not int or free_bytes < 0:
+                logger.debug("reclaim paused without a current free-memory measurement")
+                break
+            if free_bytes >= target_free_bytes:
+                break
             victim = self.select_victim(total, attempted=attempted)
             if victim is None:
                 break
