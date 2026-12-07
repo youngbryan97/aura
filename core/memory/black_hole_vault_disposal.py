@@ -1,16 +1,14 @@
 """Letting a memory go, and saying how much is left.
 
-Evaporation, deletion by ID and in bulk, and the counts that make the vault
-legible from outside. The mutation lock covers changes to the collection.
-Durable saves wait after releasing that lock.
+Deletion by ID and in bulk, and the counts that make the vault legible from
+outside. The mutation lock covers changes to the collection. Durable saves
+wait after releasing that lock.
 """
 from __future__ import annotations
 
 import json
 import logging
 from typing import Any, Dict, List, Optional
-
-from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.BlackHoleVault")
 
@@ -28,26 +26,6 @@ class _LetsMemoriesGo:
         """Returns the current mass of the vault in KB."""
         total_bytes = len(json.dumps(self.memories).encode()) if self.memories else 0
         return round(total_bytes / 1024, 2)
-
-    def _evaporate(self) -> None:
-        if not self.memories: return
-        
-        # Notify Mycelium of qualitative shift (Evolution 8)
-        try:
-            from core.container import ServiceContainer
-            mycelium = ServiceContainer.get("mycelium", default=None)
-            if mycelium:
-                mycelium.log_hypha(
-                    "memory", "vault", "EVAPORATION: Qualitative shift in history."
-                )
-                mycelium.pulse_hypha("memory", "vault", success=True)
-        except (ImportError, AttributeError, RuntimeError) as _e:
-            record_degradation('black_hole_vault', _e)
-            logger.debug('Ignored Exception in black_hole_vault.py: %s', _e)
-
-        keep_count = self._policy().keep_count(len(self.memories))
-        self.memories = self._select_semantically_important(self.memories, keep_count)
-        self._dirty = True
 
     def clear(self) -> Any:
         """Standard interface: Reset the vault."""

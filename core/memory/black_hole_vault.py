@@ -15,7 +15,7 @@ from core.governance_context import local_internal_governed_scope
 from core.memory import embedding_model
 from core.memory.black_hole import BlackHoleDecodeError, decode_payload, encode_payload
 from core.memory.horcrux import HorcruxManager
-from core.memory.physics import bekenstein_check, hawking_decay
+from core.memory.physics import hawking_decay
 from core.memory.retention_policy import MemoryRetentionPolicy, black_hole_retention_policy
 from core.runtime.errors import record_degradation
 from core.runtime.executors import submit_blocking_io
@@ -300,58 +300,32 @@ class BlackHoleVault(_LetsMemoriesGo):
     ):
         """Standard interface matching VectorMemory and legacy content= callers."""
         self._ensure_ready()
-        with self._mutation_guard():
-            added = self._add_memory_locked(text=text, metadata=metadata, **kwargs)
-        if added:
-            self._save_vault()
-        return added
-
-    def _add_memory_locked(
-        self,
-        text: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-        **kwargs,
-    ):
         if text is None:
-            text = kwargs.pop("content", None)
-        if not text or not str(text).strip():
+            text = kwargs.get("content")
+        content = str(text) if text else ""
+        if not content.strip():
             return False
-
-        text = str(text)
-        metadata = metadata or {}
-        current_bytes = len(json.dumps(self.memories).encode()) if self.memories else 0
-        new_bytes = len(text.encode())
-        
-        # Physics bounds check
-        check = bekenstein_check((current_bytes + new_bytes) * 8, radius_cm=10.0, energy_mj=50.0)
-        if not check["fits"]:
-            logger.warning("Bekenstein Bound Exceeded! Evaporating oldest memories...")
-            self._evaporate()
-            
-        # One memory, one vector — unless it genuinely overflows the encoder.
-        # The old fixed 800-word split predated a 256-token window; it shredded
-        # every episode into pieces whose facts could never co-occur in a
-        # single vector, so nothing downstream could score them together.
-        chunks = embedding_model.chunk_for_embedding(text)
+        chunks = embedding_model.chunk_for_embedding(content)
+        if not chunks:
+            return False
         now_ms = int(time.time() * 1000)
-        semantic_meta = self._normalize_memory_metadata(metadata)
-        
-        for c in chunks:
-            tokens = tokenize(c)
-            vec = compute_term_freq(tokens)
-            
-            self.memories.append({
+        semantic_meta = self._normalize_memory_metadata(deepcopy(metadata or {}))
+        records = [
+            {
                 "id": f"bhv-{uuid.uuid4().hex}",
-                "text": c,
+                "text": chunk,
                 "metadata": semantic_meta,
-                "vec": vec,
+                "vec": compute_term_freq(tokenize(chunk)),
                 "created": now_ms,
-                "access_count": 0
-            })
-            
-        self._enforce_retention_cap()
-            
-        self._dirty = True
+                "access_count": 0,
+            }
+            for chunk in chunks
+        ]
+        with self._mutation_guard():
+            self.memories.extend(records)
+            self._enforce_retention_cap()
+            self._dirty = True
+        self._save_vault()
         return True
 
     def _policy(self) -> MemoryRetentionPolicy:

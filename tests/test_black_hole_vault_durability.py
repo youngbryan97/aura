@@ -20,6 +20,33 @@ def _vault(monkeypatch):
     return vault
 
 
+def test_vault_insert_prepares_records_and_serializes_outside_the_mutation_lock(monkeypatch):
+    vault = _vault(monkeypatch)
+    encode_json = json.dumps
+    saved = []
+
+    def serialize(*args, **kwargs):
+        assert "test.black_hole_vault.durable" not in get_validator().held_names()
+        return encode_json(*args, **kwargs)
+
+    def chunk(content):
+        assert get_validator().held_names() == []
+        return [content]
+
+    monkeypatch.setattr(json, "dumps", serialize)
+    monkeypatch.setattr(black_hole_vault.embedding_model, "chunk_for_embedding", chunk)
+    monkeypatch.setattr(vault, "_persist_encoded_vault", saved.append)
+    metadata = {"evidence": {"identities": ["original"]}}
+    assert vault.add_memory(content="A durable observation.", metadata=metadata)
+    metadata["evidence"]["identities"].append("outside the vault")
+    [persisted] = saved
+    *prior, stored = json.loads(decode_payload(persisted, vault.key, strict=True)["decoded"])
+    assert [row["id"] for row in prior] == ["a", "b"]
+    assert stored["text"] == "A durable observation."
+    assert stored["metadata"]["evidence"]["identities"] == ["original"]
+    assert vault.memories[-1]["metadata"]["evidence"]["identities"] == ["original"]
+
+
 def test_vault_mutation_does_not_wait_with_its_lock_held(monkeypatch):
     vault = _vault(monkeypatch)
     first_started = threading.Event()
