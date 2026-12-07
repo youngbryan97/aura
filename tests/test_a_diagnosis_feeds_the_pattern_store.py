@@ -135,3 +135,26 @@ def test_a_project_that_passes_records_nothing(tmp_path: Path):
         if event.skill_name == "diagnose_repo" and str(good) in str(event.context.get("project", ""))
     ]
     assert not recorded
+
+
+@pytest.mark.asyncio
+async def test_repair_scan_reports_unlocated_faults_and_failed_diagnosis_separately(tmp_path, monkeypatch):
+    import time
+
+    from core.self_modification.error_intelligence import ErrorEvent, ErrorIntelligenceSystem
+
+    engine = ErrorIntelligenceSystem(None, str(tmp_path))
+    now = time.time()
+    supported = ErrorEvent(now, "ValueError", "owned failure", "", {}, file_path="core/x.py", line_number=3)
+    unknown = ErrorEvent(now, "RuntimeError", "measurement unavailable", "", {"subsystem": "a fixture"})
+    engine.logger_system.recent_errors = [supported, unknown, supported, unknown]
+
+    async def unavailable(pattern):
+        assert pattern.events[0].file_path == "core/x.py"
+        return {"ok": False}
+
+    monkeypatch.setattr(engine.diagnostics, "diagnose_pattern", unavailable)
+    assert await engine.find_bugs_to_fix() == []
+    scan = engine.get_status()["last_repair_scan"]
+    assert scan["patterns"] == 2 and scan["eligible"] == 1 and scan["diagnosed"] == 0
+    assert scan["without_diagnosis"] == 1 and scan["blocked"] == {"no_source_location": 1}

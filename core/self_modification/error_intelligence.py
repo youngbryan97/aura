@@ -472,48 +472,24 @@ class ErrorPatternAnalyzer:
         return [p for p in self.patterns.values() if p.severity == 'critical']
     
     def should_trigger_fix(self, pattern: ErrorPattern) -> bool:
-        """Determine if a pattern warrants autonomous fix attempt.
-        
-        Args:
-            pattern: Error pattern to evaluate
-            
-        Returns:
-            True if should attempt fix
+        """Whether the pattern meets the current repair scope."""
+        return self.repair_blocker(pattern) is None
 
-        """
-        # Criteria for autonomous fixing (v18 Overdrive):
-        # 1. At least 1-2 occurrences depending on severity
-        # 2. Recent (within last hour or critical severity)
-        # 3. Same error location (file + line) or critical type
-        # 4. Not a systemic issue (doesn't affect too many different skills)
-        
-        needed = self.pattern_threshold if pattern.severity != 'critical' else 1
+    def repair_blocker(self, pattern: ErrorPattern) -> str | None:
+        """Name the first missing requirement for diagnosis of this pattern."""
+        needed = self.pattern_threshold if pattern.severity != "critical" else 1
         if pattern.occurrences < needed:
-            return False
-        
-        # Check recency
-        one_hour_ago = time.time() - 3600
-        recent = pattern.last_seen > one_hour_ago
-        
-        if pattern.severity == 'critical' or recent:
-            # Check if it's localized (fixable)
-            located_events = [
-                event
-                for event in pattern.events
-                if event.file_path and event.line_number
-            ]
-            if not located_events:
-                return False
-
-            unique_files = set(e.file_path for e in located_events if e.file_path)
-            unique_skills = set(e.skill_name for e in pattern.events if e.skill_name)
-            
-            # If error is in 1-2 files and 1-3 skills, it's probably fixable
-            is_localized = len(unique_files) <= 2 and len(unique_skills) <= 3
-            
-            return is_localized
-        
-        return False
+            return "insufficient_occurrences"
+        if pattern.severity != "critical" and pattern.last_seen <= time.time() - 3600:
+            return "outside_recency_window"
+        located_events = [event for event in pattern.events if event.file_path and event.line_number]
+        if not located_events:
+            return "no_source_location"
+        unique_files = {event.file_path for event in located_events}
+        unique_skills = {event.skill_name for event in pattern.events if event.skill_name}
+        if len(unique_files) > 2 or len(unique_skills) > 3:
+            return "distributed_fault"
+        return None
 
 
 class AutomatedDiagnosisEngine:
@@ -732,6 +708,7 @@ class ErrorIntelligenceSystem:
         self.logger_system = StructuredErrorLogger(log_dir)
         self.analyzer = ErrorPatternAnalyzer(self.logger_system)
         self.diagnostics = AutomatedDiagnosisEngine(cognitive_engine)
+        self._last_repair_scan: dict[str, Any] | None = None
         
         logger.info("ErrorIntelligenceSystem fully initialized")
     
@@ -765,8 +742,14 @@ class ErrorIntelligenceSystem:
         # Analyze recent errors
         patterns = self.analyzer.analyze_recent(window=200)
         
-        # Filter to fixable patterns
-        fixable = [p for p in patterns if self.analyzer.should_trigger_fix(p)]
+        fixable = []
+        blocked: dict[str, int] = defaultdict(int)
+        for pattern in patterns:
+            blocker = self.analyzer.repair_blocker(pattern)
+            if blocker is None:
+                fixable.append(pattern)
+            else:
+                blocked[blocker] += 1
         
         # Generate diagnoses
         bugs_with_diagnosis: list[dict[str, Any]] = []
@@ -782,9 +765,18 @@ class ErrorIntelligenceSystem:
         # Sort by priority
         bugs_with_diagnosis.sort(key=lambda x: x["priority"], reverse=True)
         
+        self._last_repair_scan = {
+            "observed_at": time.time(),
+            "patterns": len(patterns),
+            "eligible": len(fixable),
+            "diagnosed": len(bugs_with_diagnosis),
+            "without_diagnosis": len(fixable) - len(bugs_with_diagnosis),
+            "blocked": dict(sorted(blocked.items())),
+        }
         logger.info(
-            "Repair evidence scan: %d recent patterns, %d eligible for diagnosis, %d diagnosed candidates.",
-            len(patterns), len(fixable), len(bugs_with_diagnosis),
+            "Repair evidence scan: %d recent patterns, %d eligible for diagnosis, %d diagnosed candidates. "
+            "Blocked by: %s",
+            len(patterns), len(fixable), len(bugs_with_diagnosis), dict(blocked),
         )
         return bugs_with_diagnosis
     
@@ -824,6 +816,7 @@ class ErrorIntelligenceSystem:
         return {
             "recent_error_count": len(recent_errors),
             "total_patterns": len(patterns),
+            "last_repair_scan": self._last_repair_scan,
             "critical_patterns": len(critical),
             "patterns_by_severity": {
                 "critical": len([p for p in patterns if p.severity == 'critical']),
