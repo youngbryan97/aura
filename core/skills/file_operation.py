@@ -92,7 +92,8 @@ class FileOpInput(OperationInput):
         "Removes a file or folder.",
     ]})
     path: Annotated[FilesystemPath, ClauseContent.DIRECT_OPERAND] = Field(..., description="Target file or directory path.")
-    content: Annotated[Optional[str], OperationField("action", frozenset({"write", "append", "patch"}), _PATCH)] = Field(
+    content: Annotated[Optional[str], ClauseContent.QUOTATION,
+                       OperationField("action", frozenset({"write", "append", "patch"}), _PATCH)] = Field(
         None, description="Content for write, append, or patch actions.")
     destination: Annotated[
         str | None, ArgumentType.FILESYSTEM_PATH, PrepositionalOperand("to", anchor="path"),
@@ -106,18 +107,24 @@ class FileOpInput(OperationInput):
 
     @classmethod
     def observed_argument_effect(cls, request: str):
-        """A closed question about path presence is a read of that property."""
+        """Convert closed file observations into the skill's effect vocabulary."""
         from core.cognition.procedure import Precondition
         from core.cognition.semantic_argument_options import RequestedEffects
-        from core.cognition.what_each_input_is import literal_existence_question
-        from core.skills.file_operation_effects import FileEffect, FileResult, file_operation_evidence
+        from core.cognition.what_each_input_is import literal_end_placement, literal_existence_question
+        from core.skills.file_operation_effects import FileEdit, FileEffect, FileResult, file_operation_evidence
 
         operand = literal_existence_question(request, ArgumentType.FILESYSTEM_PATH)
-        if operand is None:
-            return None
-        expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.PRESENCE.value),))
-        return file_operation_evidence(request, source=operand.source, requested=expected,
-                                       observed_arguments={"path": operand.value}), (operand,)
+        if operand is not None:
+            expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.PRESENCE.value),))
+            return file_operation_evidence(request, source=operand.source, requested=expected,
+                                           observed_arguments={"path": operand.value}), (operand,)
+        placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH)
+        if placement is not None:
+            payload, target = placement
+            expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.APPEND.value),))
+            return file_operation_evidence(request, source=target.source, requested=expected,
+                                           observed_arguments={"path": target.value, "content": payload.value}), placement
+        return None
 
     @model_validator(mode="after")
     def _requirements_for_operation(self) -> "FileOpInput":

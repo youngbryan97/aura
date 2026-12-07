@@ -111,3 +111,23 @@ def test_polar_presence_questions_bind_only_the_complete_read(said, admitted):
         assert bound is not None and bound.given == {"action": "exists", "path": _PATH}
     else:
         assert bound is None
+
+
+@pytest.mark.parametrize(("said", "wanted"), [
+    (f"Tack 'literal payload' onto the end of {_PATH}", "append"),
+    (f"Add 'literal payload' onto the end of {_PATH}", "append"),
+    (f"Tack 'literal payload' onto the front of {_PATH}", None),
+    (f"Tack 'literal payload' onto the end of {_PATH} after review", None),
+    (f"Describe what it means to tack 'literal payload' onto the end of {_PATH}", None),
+    (f"Don't tack 'literal payload' onto the end of {_PATH}", None),
+    (f"Replace {_PATH} with 'literal payload'", None),
+])
+def test_position_and_payload_prove_an_append_without_choosing_from_the_verb(said, wanted):
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=lambda *_: {})
+    assert bound.given.get("action") == wanted
+    if wanted is not None:
+        assert bound.ready and bound.given == {"action": "append", "path": _PATH, "content": "literal payload"}
+        screened, _ = bind_exact_operation_request(FileOpInput, said, eligible={"read", "exists", "list"})
+        assert screened is None

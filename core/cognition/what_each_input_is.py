@@ -1263,6 +1263,43 @@ def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
     return probe if checked.only_explicit_claim and checked.claim == said[clause_start:clause_end] else None
 
 
+def literal_end_placement(said: str, kind: ArgumentType) -> tuple[Held, Held] | None:
+    """Read a literal payload placed at the end of an exact ordered resource."""
+    written = _written_in(said)
+    if len(written) != 2 or written[0][0] != "quoted words":
+        return None
+    plain, offsets = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    entries = [word for word in doc if word.idx - ahead in offsets]
+    if len(entries) != 2:
+        return None
+    payload, resource = entries
+    predicate = payload.head
+    belonging, endpoint = resource.head, resource.head.head
+    placement = endpoint.head
+    if (requested_predicates(doc) != frozenset({predicate.i}) or predicate.dep_ != "ROOT"
+            or payload.dep_ not in {"dobj", "obj"} or placement.head.i != predicate.i
+            or resource.dep_ != "pobj" or belonging.dep_ != "prep" or belonging.lemma_ != "of"
+            or endpoint.dep_ != "pobj" or endpoint.lemma_ != "end" or placement.dep_ != "prep"
+            or placement.lemma_ != "onto"):
+        return None
+    terms = {word.i for word in (predicate, payload, placement, endpoint, belonging, resource)}
+    nominal_heads = {payload.i, endpoint.i, resource.i}
+    if any(word.i not in terms and not (word.is_space or word.is_punct or (
+        word.dep_ == "det" and word.head.i in nominal_heads and "Art" in word.morph.get("PronType")
+    )) for word in doc if word.idx >= ahead):
+        return None
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    content, target = (
+        Held(value, sort, "literal end placement", "what was said", (start, end), utterance_digest=digest,
+             clause_content=role)
+        for (sort, value, start, end), role in zip(written, (ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND), strict=True)
+    )
+    return (content, target) if _has_the_semantic_type(target, kind) else None
+
+
 def _direct_identity_operand(
     said: str, observations: Sequence[Held], digest: str, *,
     kind: ArgumentType | None, references: ReferenceFrame | None, finds_out: bool,
@@ -2235,9 +2272,8 @@ def bind_exact_operation_request(
         evidence = tuple(held_in(said)) + tuple(observed_operands)
         verified = what_each_input_is(form, evidence, said=said, near=lambda *_: {},
                                       order=lambda *_: None, operation_effects=forecast)
-        if verified.ready and verified.given.get(selector) in eligible:
-            return verified, ""
-        return None, "The requested effect could not be bound to a complete read"
+        if verified.ready:
+            return (verified, "") if verified.given.get(selector) in eligible else (None, "")
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     plain = _operation_grammar(plain, operations)
