@@ -40,7 +40,6 @@
   "core/conversation_reflection.py:ConversationReflector._extract_preferences": 1,
   "core/conversation_reflection.py:ConversationReflector._extract_shared_ground": 1,
   "core/coordinators/cognitive_coordinator.py:CognitiveCoordinator.perform_autonomous_thought": 1,
-  "core/coordinators/knowledge_extractor.py:KnowledgeExtractor._extract_via_llm": 1,
   "core/council/debate.py:ParliamentDebate.conduct": 5,
   "core/ethics/adversarial_conscience.py:AdversarialConscienceEngine.challenge": 1,
   "core/evolution/persona_evolver.py:PersonaEvolver.run_evolution_cycle": 1,

@@ -5,11 +5,13 @@ Focused knowledge extraction coordinator — extracted from cognitive_coordinato
 Handles:
 - Learning from user/Aura conversation exchanges
 - Storing autonomous insights (dreams, reflections, curiosity)
-- Name/identity detection from conversation
+- A name the person tells her is theirs, read by her encoder and the grammar
 - Question extraction from responses
-- LLM-based fact/preference extraction
+
+What a person tells her is kept by her continuous learning (core/cognition/what_a_person_tells.py), not here.
 """
 from core.runtime.errors import record_degradation
+import asyncio
 import logging
 import time
 from typing import Any
@@ -82,11 +84,10 @@ class KnowledgeExtractor:
                 confidence=0.6,
             )
 
-            # LLM-based extraction
-            await self._extract_via_llm(kg, user_message, aura_response)
-
-            # Name detection
-            self._detect_name(kg, user_message)
+            # What the person told her is kept by her continuous learning (core/cognition/what_a_person_tells.py);
+            # her model extracted it here as well until 6 December 2026. A name they tell her is theirs is read by her
+            # encoder and the grammar.
+            await self._a_name_told(kg, user_message)
 
             # Question extraction
             self._extract_questions(kg, aura_response)
@@ -126,58 +127,15 @@ class KnowledgeExtractor:
             logger.debug("Knowledge graph unavailable: %s", e)
             return None
 
-    async def _extract_via_llm(self, kg: Any, user_msg: str, aura_resp: str) -> None:
-        if not self.orch.cognitive_engine:
-            return
-        try:
-            from core.brain.types import ThinkingMode
-
-            extraction_prompt = (
-                "Extract any factual knowledge, user preferences, or skills demonstrated "
-                "from this conversation exchange. Return a JSON array of objects, each with "
-                "'content' (what was learned), 'type' (fact/preference/observation/skill), "
-                "and 'confidence' (0.0-1.0). If nothing notable, return []. Keep it brief.\n\n"
-                f"User: {(user_msg or '')[:300]}\n"
-                f"Aura: {(aura_resp or '')[:300]}\n\nJSON:"
-            )
-            result = await self.orch.cognitive_engine.think(
-                objective=extraction_prompt, context={}, mode=ThinkingMode.FAST
-            )
-            content = result.content.strip()
-            import json as _json
-
-            start = content.find("[")
-            end = content.rfind("]") + 1
-            if start >= 0 and end > start:
-                items = _json.loads(content[start:end])
-                if isinstance(items, list):
-                    for item in items[:5]:
-                        if isinstance(item, dict) and item.get("content"):
-                            kg.add_knowledge(
-                                content=(item.get("content") or "")[:500],
-                                type=item.get("type", "observation"),
-                                source="conversation_extraction",
-                                confidence=float(item.get("confidence", 0.6)),
-                            )
-                            logger.info("Learned: %s", (item.get("content") or "")[:80])
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('knowledge_extractor', e)
-            logger.debug("Knowledge extraction failed: %s", e)
-
     @staticmethod
-    def _detect_name(kg: Any, user_msg: str) -> None:
-        lower_msg = user_msg.lower()
-        for trigger in ["my name is ", "i'm ", "i am ", "call me "]:
-            if trigger in lower_msg:
-                idx = lower_msg.index(trigger) + len(trigger)
-                parts = user_msg[idx : idx + 30].split()
-                name_candidate = parts[0].strip(".,!?") if parts else None
-                if name_candidate and len(name_candidate) > 1:
-                    kg.remember_person(
-                        name_candidate,
-                        {"context": (user_msg or "")[:200], "timestamp": time.time()},
-                    )
-                    break
+    async def _a_name_told(kg: Any, user_msg: str) -> None:
+        """Remember the person by the name they tell her is theirs. Trigger words did it until 6 December 2026, and
+        "I'm tired" remembered a person called "tired"."""
+        from core.cognition.what_a_person_tells import the_name_they_tell
+
+        name = await asyncio.to_thread(the_name_they_tell, user_msg)
+        if name:
+            kg.remember_person(name, {"context": (user_msg or "")[:200], "timestamp": time.time()})
 
     @staticmethod
     def _extract_questions(kg: Any, aura_resp: str) -> None:

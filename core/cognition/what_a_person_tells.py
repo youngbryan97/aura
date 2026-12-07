@@ -36,7 +36,7 @@ from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CLAIM", "DISLIKES", "LIKES", "SELF", "TELLS", "Telling", "what_a_person_tells"]
+__all__ = ["CLAIM", "DISLIKES", "LIKES", "NAMES", "SELF", "TELLS", "Telling", "the_name_they_tell", "what_a_person_tells"]
 
 SELF, LIKES, DISLIKES, CLAIM, NOTHING = "of themselves", "likes", "dislikes", "a claim", "nothing to keep"
 
@@ -52,6 +52,17 @@ TELLS: dict[str, tuple[str, ...]] = {
               "Good night!", "Tell me a joke.", "I'm not sure about that."),
 }
 MEASURED = {"what the patterns kept": (2, 1, 30), "this, weighed whole": (15, 0, 30), "weighed three ways": (17, 1, 30)}
+#: A sentence that tells the speaker's own name, beside ones that name somebody else or say something else of the speaker.
+NAMES: dict[str, tuple[str, ...]] = {
+    "their own name": ("My name is Ana.", "Call me Tom.", "I'm Raj, nice to meet you.", "People call me Kit.",
+                       "I go by Mo."),
+    "not their name": ("My sister is Lena.", "I'm tired.", "I'm with Paul.", "I'm a teacher.", "Call me later.",
+                       "I'm reading Dickens.", "My cat is called Pip."),
+}
+#: Of 18 sentences written before this was built (7 that tell a name), 6 December 2026: the trigger words it replaced
+#: ("i'm ", "call me ") kept 4 names right and 10 wrong ("tired", "not", "in", "going"); this keeps 5 right, none
+#: wrong. It misses "Hi, I am Dr. Okafor." and "This is Marcus speaking."
+MEASURED_NAMES = {"trigger words": (4, 10, 7), "by meaning and the proper noun": (5, 0, 7)}
 
 
 @dataclass(frozen=True)
@@ -135,3 +146,22 @@ def what_a_person_tells(turn: str, *, by: str) -> list[Telling]:
         about = tuple((str(one.value), one.part) for one in held_in(sentence, by))
         out.append(Telling(said=sentence, by=by, kind=kind, about=about))
     return out
+
+
+def the_name_they_tell(said: str) -> str:
+    """The name a person tells her is theirs in ``said``: a sentence her encoder reads as telling their own name, as
+    clearly as the examples are read without themselves, and the last proper noun in it, by the grammar. "" where none
+    is told, or where the grammar or her encoder is not to hand. Blocking: call it off the event loop."""
+    from core.cognition.what_a_sentence_asks import nearness_to
+    from core.language.english_grammar import parse
+
+    for sentence in _sentences(str(said or "")):
+        near = nearness_to([sentence], NAMES)
+        margin = _own_margin(NAMES) if near is not None else None
+        if near is None or margin is None or near[0][0] - near[0][1] < margin:
+            continue
+        doc = parse(sentence)
+        names = [token.text for token in doc or () if token.pos_ == "PROPN"]
+        if names:
+            return names[-1]
+    return ""
