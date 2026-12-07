@@ -247,7 +247,7 @@ async def test_search_pipeline_retains_successful_search(tmp_path: Path):
             )
         ]
 
-    async def _fetch_pages(hits, *, deep, current=False):
+    async def _fetch_pages(hits, *, deep, current=False, completed=None):
         return [
             SearchPage(
                 url="https://example.com/rayleigh",
@@ -613,7 +613,7 @@ async def test_evidence_only_search_skips_model_work_and_preserves_source_divers
             for index in range(1, 4)
         ]
 
-    async def _fetch_pages(hits, *, deep, current=False):
+    async def _fetch_pages(hits, *, deep, current=False, completed=None):
         observed["fetched"] = len(hits)
         observed["deep"] = deep
         return [
@@ -720,7 +720,7 @@ async def test_deep_search_reads_and_keeps_the_requested_count_without_model_wor
         assert list(queries) == [query] and num_results == skill.pipeline.MAX_PAGES
         return hits
 
-    async def open_pages(selected, *, deep, current):
+    async def open_pages(selected, *, deep, current, completed=None):
         assert deep and not current
         fetched.extend(selected)
         return [SearchPage(hit.url, hit.title,
@@ -773,6 +773,56 @@ async def test_page_budget_keeps_completed_reads_when_a_replacement_stalls(tmp_p
         "requested": 2, "attempted": 3, "opened": 1, "budget_ended": True,
     }
     assert {row["url"] for row in result["chunks"] if row["fetched"]} == {hits[0].url}
+
+
+@pytest.mark.asyncio
+async def test_page_budget_keeps_a_completed_read_from_the_same_batch(tmp_path, monkeypatch):
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "research.jsonl"))
+    hits = [SearchHit(f"Source {i}", f"https://example.org/article/{i}", position=i) for i in range(1, 3)]
+    slow_finished = asyncio.Event()
+
+    async def discover(*_, **__):
+        return hits
+
+    async def fetch(_client, hit, **_):
+        if hit is hits[0]:
+            return SearchPage(hit.url, hit.title, "The coastline contains many measured deposits. " * 30,
+                              position=hit.position, resolved_url=hit.url)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            slow_finished.set()
+
+    monkeypatch.setattr(pipeline, "_search_candidates", discover)
+    monkeypatch.setattr(pipeline, "_fetch_page", fetch)
+    monkeypatch.setattr(pipeline, "PAGE_READ_BUDGET_S", 0.05)
+    result = await pipeline.search("coastline deposits", num_results=2, deep=True, retain=False)
+    assert slow_finished.is_set()
+    assert result["reading_coverage"] == {"requested": 2, "attempted": 2, "opened": 1, "budget_ended": True}
+    assert {row["url"] for row in result["chunks"] if row["fetched"]} == {hits[0].url}
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_browser_read_releases_its_worker_for_queued_sources(tmp_path, monkeypatch):
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "research.jsonl"))
+    hits = [SearchHit(f"Source {i}", f"https://example.org/article/{i}", position=i) for i in range(1, 7)]
+    attempted = []
+
+    async def fetch(*_, **__):
+        return None
+
+    async def render(hit):
+        attempted.append(hit.url)
+        if hit in hits[:2]:
+            await asyncio.Event().wait()
+        return SearchPage(hit.url, hit.title, "Recovered article material. " * 20, position=hit.position)
+
+    monkeypatch.setattr(pipeline, "_fetch_page", fetch)
+    monkeypatch.setattr(pipeline, "_fetch_page_with_browser", render)
+    monkeypatch.setattr(pipeline, "BROWSER_READ_BUDGET_S", 0.01)
+    pages = await pipeline._fetch_pages(hits, deep=True)
+    assert attempted == [hit.url for hit in hits]
+    assert [page.url for page in pages] == [hit.url for hit in hits[2:]]
 
 
 @pytest.mark.asyncio

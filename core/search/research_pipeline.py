@@ -11,7 +11,7 @@ import sqlite3
 import sys
 import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -450,6 +450,8 @@ class ResearchSearchPipeline:
 
     MAX_PAGES = 20
     CONCURRENT_REQUESTS = 6
+    CONCURRENT_BROWSER_READS = 2
+    BROWSER_READ_BUDGET_S = 30.0
     PAGE_READ_BUDGET_S = 120.0
 
     def __init__(self, artifact_store: SearchArtifactStore | None = None):
@@ -555,17 +557,20 @@ class ResearchSearchPipeline:
             if not group:
                 break
             attempted.extend(group)
+            completed: dict[str, SearchPage] = {}
             within_budget = asyncio.timeout_at(deadline)
             try:
                 async with within_budget:
-                    observed = await self._fetch_pages(group, deep=deep, current=current)
+                    observed = await self._fetch_pages(group, deep=deep, current=current, completed=completed)
             except TimeoutError:
                 if not within_budget.expired():
                     raise
+                observed = [completed[hit.url] for hit in group if hit.url in completed]
                 budget_ended = True
-                break
             for page in observed:
                 opened.setdefault(page.resolved_url or page.url, page)
+            if budget_ended:
+                break
         pages = list(opened.values())
         timing_ms["source_fetch"] = round((time.perf_counter() - stage_started) * 1000.0, 1)
 
@@ -1000,28 +1005,40 @@ class ResearchSearchPipeline:
                 )
         return results
 
-    async def _fetch_pages(self, hits: list[SearchHit], *, deep: bool, current: bool = False) -> list[SearchPage]:
-        pages: list[SearchPage] = []
-        timeout_val = 14.0 if deep else 8.0 # Component A3: Timeout hardening
-        
-        # The exact requested reading count can exceed the concurrent fetch budget. A page waits for the fetches ahead of
-        # it, each given timeout_val by the network gateway, so its wait is bounded by as many of those as are ahead.
-        from core.runtime.lockdep import ACQUIRE_BUDGET_S, checked_semaphore
+    async def _fetch_pages(
+        self, hits: list[SearchHit], *, deep: bool, current: bool = False,
+        completed: dict[str, SearchPage] | None = None,
+    ) -> list[SearchPage]:
+        pages = completed if completed is not None else {}
+        timeout_val = 14.0 if deep else 8.0
 
-        ahead = -(-len(hits) // self.CONCURRENT_REQUESTS) - 1
-        fetching = checked_semaphore("research_pipeline.page_fetches", self.CONCURRENT_REQUESTS,
-                                     budget_s=max(ACQUIRE_BUDGET_S, ahead * timeout_val))
+        async def read_in_parallel(
+            candidates: list[SearchHit], read: Callable[[SearchHit], Awaitable[SearchPage | None]], width: int,
+        ) -> None:
+            # Only active workers are scheduled. A queued candidate has no
+            # lock or timeout of its own, and a completed page survives the
+            # caller's cancellation of other reads in the batch.
+            queued = iter(candidates)
 
-        async def fetched_page(hit: SearchHit) -> SearchPage | None:
-            async with fetching:
-                return await self._fetch_page(None, hit, timeout_val=timeout_val)
+            async def worker() -> None:
+                for hit in queued:
+                    try:
+                        page = await read(hit)
+                    except Exception as exc:  # noqa: BLE001 - one source cannot fail the batch
+                        record_degradation("research_pipeline", exc, action="continued reading other sources",
+                                           enforce_failure_policy=False)
+                        continue
+                    if page is not None:
+                        pages[hit.url] = page
 
-        tasks = [fetched_page(hit) for hit in hits]
-        fetched = await asyncio.gather(*tasks, return_exceptions=True)
+            async with asyncio.TaskGroup() as group:
+                for _ in range(min(width, len(candidates))):
+                    group.create_task(worker())
 
-        for item in fetched:
-            if isinstance(item, SearchPage):
-                pages.append(item)
+        async def fetched(hit: SearchHit) -> SearchPage | None:
+            return await self._fetch_page(None, hit, timeout_val=timeout_val)
+
+        await read_in_parallel(hits, fetched, self.CONCURRENT_REQUESTS)
 
         # 2. Deep mode: browser-recover only pages that HTTP could not read
         # completely.  Recovery is parallel; a blocked source must not make
@@ -1033,29 +1050,16 @@ class ResearchSearchPipeline:
             browser_hits = [
                 hit
                 for hit in hits
-                if current or not any(page.url == hit.url and max(len(page.text), page.read_chars) > 1000
-                                      for page in pages)
+                if current or hit.url not in pages or max(len(pages[hit.url].text), pages[hit.url].read_chars) <= 1000
             ]
-            # Two browsers at a time: each is its own Chromium, beside her cortex's weights. The wait for one is
-            # bounded (lockdep's acquire budget), so a browser that never returns cannot hold every other page.
-            from core.runtime.lockdep import checked_semaphore
-
-            rendering = checked_semaphore("research_pipeline.browser_pages", 2)
 
             async def rendered(hit: SearchHit) -> SearchPage | None:
-                async with rendering:
+                async with asyncio.timeout(self.BROWSER_READ_BUDGET_S):
                     return await self._fetch_page_with_browser(hit)
 
-            browser_tasks = [rendered(hit) for hit in browser_hits]
-            if browser_tasks:
-                browser_results = await asyncio.gather(*browser_tasks, return_exceptions=True)
-                for item in browser_results:
-                    if isinstance(item, SearchPage):
-                        # Overwrite or append
-                        pages = [p for p in pages if p.url != item.url]
-                        pages.append(item)
+            await read_in_parallel(browser_hits, rendered, self.CONCURRENT_BROWSER_READS)
 
-        return pages
+        return [pages[hit.url] for hit in hits if hit.url in pages]
 
     async def _fetch_page(self, client: Any, hit: SearchHit, *, timeout_val: float = 8.0) -> SearchPage | None:
         try:
