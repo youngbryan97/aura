@@ -16,8 +16,10 @@ they can see a way to do; where a step does not work, they ask how that step is 
   and tried as steps from a page are; her sources are asked how a step of theirs is done where she cannot do it.
 - At each look, the step she is at is the first one not yet done that names, word for word, a control she can see: a
   person who has done the first steps finds themselves further on. That control is what the step says to press, put
-  to her whole mind beside everything else it weighs (what_her_reading_says). A step that names nothing she can see is
-  what she is trying to do now, and her own reading of the controls looks for the way to do it.
+  to her whole mind beside her reading of the controls for what she was asked, and each is weighed by what it has
+  come to before. A step she was told is read for its own words; one from a page is a stranger's words for something
+  that may not be what she was asked. Where the step she is at names nothing she can see, her reading of the controls
+  looks for the way on: for that step where she was told it, for what she was asked where she read it.
 - A step whose control was pressed and changed the screen is done. What worked is kept, for this application and what
   she was doing, and asked first the next time.
 
@@ -41,7 +43,7 @@ logger = logging.getLogger("Aura.ScreenPursuit.FindingOutHow")
 
 __all__ = ["FOUND_OUT", "STEPS_READ", "TOLD", "ask_beside", "find_out_how", "find_out_how_a_step_is_done",
            "found_out_how", "kept_as_worked", "named_in", "the_question", "the_step_now", "the_step_took",
-           "what_she_is_doing"]
+           "told_how", "what_she_is_doing"]
 
 #: Where what she found out of how things are done is kept: per application, per thing done, the steps that worked.
 FOUND_OUT = "how-things-are-done-there"
@@ -109,6 +111,12 @@ def _following(keep: dict[str, Any]) -> dict[str, Any]:
 def found_out_how(keep: dict[str, Any], doing: str) -> dict[str, Any] | None:
     """The steps she holds for ``doing`` in this pursuit, if any."""
     return _following(keep)["read"].get(_plain(doing))
+
+
+def told_how(keep: dict[str, Any], doing: str) -> bool:
+    """Whether the steps she holds for ``doing`` are the ones the person who asked told her, not ones she read."""
+    held = found_out_how(keep, doing)
+    return bool(held) and held.get("where") == TOLD
 
 
 def the_step_now(keep: dict[str, Any], doing: str, controls: Sequence[Sequence[str]]) -> tuple[int, str, int | None] | None:

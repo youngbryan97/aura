@@ -833,7 +833,13 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
 
     doing = how.what_she_is_doing(keep, acts)
     step = how.the_step_now(keep, doing, [[r["text"] for r in control] for control in controls])
-    if step is not None:
+    if step is not None and how.told_how(keep, doing):
+        # Steps she was told are what the person asked, in their order: the one she is at is what she does now. A step
+        # read on a page only adds the control it names, beside her reading of the controls for what she was asked, as
+        # it was measured. Read for its own words, a step always rated the control it names highest, so her mind took
+        # it whatever it had to do with the request. LIVE 7 December 2026, asked to play Stockfish, she pressed
+        # "Database" for a guide's "Add Reference Database", then ">" for its "play a game against the computer", with
+        # a "Player vs. Stockfish" tab on the screen.
         acts = [step[1], *acts]
     transitions = transitions or {}
     spent = {text for done in [*taken, *keep.get("ways_on_answered", [])] for text in str(done).split(" / ")}

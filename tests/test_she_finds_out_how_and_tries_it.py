@@ -395,6 +395,30 @@ def test_where_the_words_and_the_step_differ_her_whole_mind_hears_both(at_a_fini
     assert pressed == ["+"]
 
 
+@pytest.mark.parametrize("where", ["https://example.org/guide", how.TOLD])
+def test_the_controls_are_read_for_what_she_was_asked_unless_she_was_told_the_step(at_a_finished_game, monkeypatch,
+                                                                                  where):
+    """LIVE 7 December 2026, asked to play Stockfish, she read a guide's steps and pressed "Database" for its "Add
+    Reference Database", then ">" for its "play a game against the computer": the controls were read for the step's own
+    words, which always rate what the step names highest, with a "Player vs. Stockfish" tab on the screen."""
+    current, _pressed, _asked = at_a_finished_game
+    read_for: list[str] = []
+
+    def says(act, controls):
+        read_for.append(act)
+        return [0.0] * len(controls)
+
+    monkeypatch.setattr(way_on, "what_each_says_it_does", says)
+    goal = "Play a game of chess against Stockfish"
+    steps = ["Add Reference Database", "play a game against the computer"]
+    keep = _holding(steps)
+    keep["finding_out_how"]["read"][goal] = keep["finding_out_how"]["read"].pop("play a game")
+    keep["finding_out_how"]["read"][goal]["where"] = where
+    asyncio.run(way_on._a_way_on_pressed("en-croissant", goal, keep, current["screen"], None, False))
+    # The first reading is of the screen she is at; where nothing stood out she looked up how again and read it anew.
+    assert read_for[0] == (steps[0] if where == how.TOLD else goal)
+
+
 def test_what_the_steps_she_read_came_to_decides_how_much_they_count():
     from core.cognition.a_decision_asked_of_her_mind import Answer, Asked, _kept_by, _weighed
 
