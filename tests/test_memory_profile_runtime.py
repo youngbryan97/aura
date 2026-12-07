@@ -3,44 +3,21 @@ from pathlib import Path
 import pytest
 
 
-def test_semantic_fact_extractor_records_bad_pattern_without_crashing():
-    from core.memory.semantic_fact_extractor import FactType, SemanticFactExtractor
-
-    extractor = SemanticFactExtractor()
-    extractor._all_patterns = [(FactType.USER_PREFERENCE, "(", "user", "prefers")]
-
-    assert extractor.extract_facts("I prefer concise answers", "Noted.", session_id="test") == []
-
-
 @pytest.mark.asyncio
 async def test_profile_manager_reports_partial_fact_write_failures():
+    from core.cognition.what_a_person_tells import LIKES, SELF, Telling
     from core.memory.profile_manager import ProfileManager
-    from core.memory.semantic_fact_extractor import FactType, SemanticFact
 
-    class Extractor:
-        def extract_user_facts(self, *_args, **_kwargs):
-            return [
-                SemanticFact(
-                    fact_type=FactType.USER_PREFERENCE,
-                    subject="user",
-                    predicate="prefers",
-                    object="concise status updates",
-                    source_text="I prefer concise status updates",
-                    metadata={"source_role": "user"},
-                ),
-                SemanticFact(
-                    fact_type=FactType.RELATIONSHIP_FACT,
-                    subject="relationship",
-                    predicate="shared_goal",
-                    object="ship Aura cleanly",
-                    source_text="we should ship Aura cleanly together",
-                    metadata={"source_role": "user"},
-                ),
-            ]
+    def read(said, by, _kept):
+        return [(Telling(said="I prefer concise status updates", by=by, kind=LIKES), []),
+                (Telling(said="I work on a small team", by=by, kind=SELF), [])]
 
     class FailingUserProfile:
         def __init__(self):
             self.calls = 0
+
+        def get_facts_by_category(self, _user_id, _category):
+            return []
 
         def add_or_update_fact(self, _user_id, **_kwargs):
             self.calls += 1
@@ -55,13 +32,13 @@ async def test_profile_manager_reports_partial_fact_write_failures():
 
     manager = ProfileManager()
     manager._authority = Authority()
-    manager._fact_extractor = Extractor()
+    manager._read = read
     user_profile = FailingUserProfile()
     manager._user_profile = user_profile
 
     user_count, aura_count = await manager.learn_from_turn(
         "bryan",
-        "I prefer concise status updates",
+        "I prefer concise status updates. I work on a small team.",
         "We should ship Aura cleanly together.",
         session_id="test",
     )
@@ -81,7 +58,6 @@ def test_profile_memory_runtime_uses_narrow_recoverable_exceptions():
     for relative in (
         "core/memory/aura_self_profile.py",
         "core/memory/profile_manager.py",
-        "core/memory/semantic_fact_extractor.py",
         "core/memory/user_profile.py",
     ):
         source = (root / relative).read_text(encoding="utf-8")

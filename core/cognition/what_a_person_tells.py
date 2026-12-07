@@ -4,7 +4,8 @@ kept as their word.
 After each exchange her model was asked to "extract factual knowledge" from it, her own reply included, and every fact it
 wrote was kept in her knowledge as a fact (core/learning/continuous_learning.py, 6 December 2026). It could write what
 nobody said, and what she had said wrongly came back to her as something known. Patterns of words did the same for what a
-person likes (core/memory/semantic_fact_extractor.py), and caught two of thirty things people tell.
+person likes (core/memory/semantic_fact_extractor.py, removed with its last use on 6 December 2026), and caught two of
+thirty things people tell.
 
 Here each sentence of what the person said is read in three steps, each by a part of her that reads words:
 
@@ -12,8 +13,10 @@ Here each sentence of what the person said is read in three steps, each by a par
    Such a sentence tells nothing to keep.
 2. What kind of telling the rest is, by her encoder: something of the speaker, a liking, a disliking, a claim about the
    world, or nothing to keep, nearest by meaning to examples of each (``TELLS``). A sentence is placed only where it is
-   clearly nearer one kind than the next, as clearly as the kinds' own examples are when each is read without itself;
-   otherwise it is not kept.
+   clearly nearer one kind than the next, as clearly as the kinds' own examples are when each is read without itself.
+   Where it is not, her inference reader reads it against what each kind says of the speaker (``SAYS``), and places it
+   where it follows as surely as the middle of the kinds' own examples follow from their own kind, or where it follows
+   more than it is contradicted from the kind her encoder found it nearest; otherwise it is not kept.
 3. What it is about: the things it names, each with the part it plays there ("the one who is getting married: my
    sister"), as her binder takes them out of the words (core/cognition/what_each_input_is.py held_in).
 
@@ -24,7 +27,10 @@ learned.
 Measured 6 December 2026 on 44 sentences written before this was built (30 that tell something): 15 of the 30 kept, none
 wrong. The patterns kept 2, and read "I'm not sure whether I like jazz" as liking jazz. Weighed three ways (whole, without
 its things and as its core) it kept 17 with one wrong. Where it does no better: it keeps half of what is told, and lets
-the rest go rather than keep it wrongly.
+the rest go rather than keep it wrongly. The inference step came later the same day. Measured once on 24 sentences written
+before it was settled (17 that tell something): the encoder alone kept 10 with 1 wrong, and with the inference step 15
+with 2 wrong ("I wonder whether I'd enjoy sailing" as a liking, "My friend thinks I should try yoga" as something of the
+speaker). The patterns kept nothing of them. It still lets go of "Honey never spoils".
 """
 from __future__ import annotations
 
@@ -36,7 +42,8 @@ from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CLAIM", "DISLIKES", "LIKES", "NAMES", "SELF", "TELLS", "Telling", "the_name_they_tell", "what_a_person_tells"]
+__all__ = ["CLAIM", "DISLIKES", "LIKES", "NAMES", "SAYS", "SELF", "TELLS", "Telling", "the_name_they_tell",
+           "what_a_person_tells", "what_it_replaces"]
 
 SELF, LIKES, DISLIKES, CLAIM, NOTHING = "of themselves", "likes", "dislikes", "a claim", "nothing to keep"
 
@@ -52,6 +59,11 @@ TELLS: dict[str, tuple[str, ...]] = {
               "Good night!", "Tell me a joke.", "I'm not sure about that."),
 }
 MEASURED = {"what the patterns kept": (2, 1, 30), "this, weighed whole": (15, 0, 30), "weighed three ways": (17, 1, 30)}
+#: What each kind of telling says of the one telling it, as her inference reader reads a sentence against it.
+SAYS: dict[str, str] = {SELF: "The speaker tells something about their own life.",
+                        LIKES: "The speaker says what they like.",
+                        DISLIKES: "The speaker says what they dislike.",
+                        CLAIM: "The speaker states a fact about the world."}
 #: A sentence that tells the speaker's own name, beside ones that name somebody else or say something else of the speaker.
 NAMES: dict[str, tuple[str, ...]] = {
     "their own name": ("My name is Ana.", "Call me Tom.", "I'm Raj, nice to meet you.", "People call me Kit.",
@@ -63,6 +75,11 @@ NAMES: dict[str, tuple[str, ...]] = {
 #: ("i'm ", "call me ") kept 4 names right and 10 wrong ("tired", "not", "in", "going"); this keeps 5 right, none
 #: wrong. It misses "Hi, I am Dr. Okafor." and "This is Marcus speaking."
 MEASURED_NAMES = {"trigger words": (4, 10, 7), "by meaning and the proper noun": (5, 0, 7)}
+#: Kept right, kept wrong, and told: on the 84 tellings read while the inference step was settled, and on 24 sentences
+#: measured once after (6 December 2026).
+MEASURED_INFERRED = {"with her inference reader, while settled": (73, 1, 84), "the patterns, measured once": (0, 0, 17),
+                     "the encoder alone, measured once": (10, 1, 17),
+                     "with her inference reader, measured once": (15, 2, 17)}
 
 
 @dataclass(frozen=True)
@@ -108,6 +125,49 @@ def _own_margin(kinds: Mapping[str, Sequence[str]]) -> float | None:
     return margin
 
 
+_BAR: list[float] = []
+
+
+def _own_bar() -> float | None:
+    """How surely the kinds' own examples follow from what their kind says (``SAYS``), by her inference reader: the
+    middle of those. None where the reader is not to hand."""
+    import numpy as np
+
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    with _MARGIN_LOCK:
+        if _BAR:
+            return _BAR[0]
+    own: list[float] = []
+    for kind, examples in TELLS.items():
+        if kind not in SAYS:
+            continue
+        for example in examples:
+            follows = how_far_each_follows(example, [SAYS[kind]])
+            if follows is None:
+                return None
+            own.append(float(follows[0]))
+    bar = float(np.median(own))
+    with _MARGIN_LOCK:
+        _BAR[:] = [bar]
+    return bar
+
+
+def _as_inferred(sentence: str, nearest: str) -> str | None:
+    """The kind of telling ``sentence`` is by her inference reader, where it follows from what one kind says as surely as
+    the kinds' own examples do, or follows more than it is contradicted from what the kind her encoder found it
+    ``nearest`` says; None where neither, or where the reader is not to hand."""
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    follows = how_far_each_follows(sentence, list(SAYS.values()))
+    bar = _own_bar() if follows is not None else None
+    if follows is None or bar is None:
+        return None
+    best = max(range(len(follows)), key=follows.__getitem__)
+    kind = list(SAYS)[best]
+    return kind if follows[best] >= bar or (kind == nearest and follows[best] > 0) else None
+
+
 def _sentences(turn: str) -> list[str]:
     from core.language.english_grammar import parse
 
@@ -118,7 +178,10 @@ def _sentences(turn: str) -> list[str]:
 
 
 def _asks_her(sentence: str) -> bool:
-    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
+    from core.language.what_she_is_asked_to_do import (
+        the_acts_asked_of_her,
+        the_questions_put_to_her,
+    )
 
     return bool(the_questions_put_to_her(sentence)) or bool(the_acts_asked_of_her(sentence))
 
@@ -142,7 +205,9 @@ def what_a_person_tells(turn: str, *, by: str) -> list[Telling]:
         order = row.argsort()[::-1]
         kind = names[int(order[0])]
         if kind == NOTHING or row[order[0]] - row[order[1]] < margin:
-            continue
+            kind = _as_inferred(sentence, kind)
+            if kind is None:
+                continue
         about = tuple((str(one.value), one.part) for one in held_in(sentence, by))
         out.append(Telling(said=sentence, by=by, kind=kind, about=about))
     return out
@@ -165,3 +230,38 @@ def the_name_they_tell(said: str) -> str:
         if names:
             return names[-1]
     return ""
+
+
+#: How far each of two sentences must contradict the other, read both ways by her inference reader, for the newer to
+#: replace the older: the chance it follows less the chance it is contradicted, at -0.5 or below each way.
+CONTRADICTED_AT = -0.5
+#: Written 6 December 2026 before this was built: pairs of something a person told her and something they said later.
+#: On 14 held out (7 that replace), the shared words her profile went by replaced 2 with one wrong, and kept nothing at
+#: all of 8 of the first sentences; this replaced 7, none wrong. Measured once on 12 more (6 that replace): the shared
+#: words 0, keeping nothing of 10; this 6, none wrong. Read one way only, "I like rock too" contradicts "I like jazz".
+MEASURED_REPLACES = {"shared words": (2, 1, 7), "this, held out": (7, 0, 7), "this, measured once": (6, 0, 6)}
+
+
+def what_it_replaces(said: str, kept: Sequence[str]) -> list[int] | None:
+    """Which of the things a person told her earlier (``kept``) what they say now (``said``) replaces: each one it
+    contradicts and that contradicts it, read both ways by her inference reader, by their positions in ``kept``. A newer
+    word that only adds to what was told replaces nothing. None where the reader is not to hand. Blocking: call it off
+    the event loop."""
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    kept = [str(one) for one in kept]
+    if not kept or not str(said or "").strip():
+        return []
+    forward = how_far_each_follows(str(said), kept)
+    if forward is None:
+        return None
+    replaced: list[int] = []
+    for at, follows in enumerate(forward):
+        if follows > CONTRADICTED_AT:
+            continue
+        back = how_far_each_follows(kept[at], [str(said)])
+        if back is None:
+            return None
+        if back[0] <= CONTRADICTED_AT:
+            replaced.append(at)
+    return replaced

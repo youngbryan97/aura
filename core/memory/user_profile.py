@@ -7,19 +7,19 @@ import hashlib
 import json
 import logging
 import math
-import re
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.state_ownership import state_root
 from core.social.relational_memory import (
     RelationalMemoryAuthority,
     get_relational_memory_authority,
 )
-from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Memory.UserProfile")
 
@@ -36,20 +36,6 @@ _MAX_VALUE_CHARS = 320
 _MAX_KEY_CHARS = 100
 _MAX_EVIDENCE_PER_FACT = 8
 _DEFAULT_LEGACY_PATH = state_root() / "data" / "user_profile.json"
-_CORRECTION_STOPWORDS = {
-    "and",
-    "for",
-    "from",
-    "into",
-    "like",
-    "over",
-    "prefer",
-    "than",
-    "that",
-    "the",
-    "this",
-    "with",
-}
 
 
 def _normalize_user_id(value: Any) -> str:
@@ -102,14 +88,6 @@ def _normalize_digest(value: Any) -> str:
     if len(digest) == 64 and all(char in "0123456789abcdef" for char in digest):
         return digest
     return ""
-
-
-def _correction_tokens(value: str) -> set[str]:
-    return {
-        token
-        for token in re.findall(r"[a-z0-9]+", value.casefold())
-        if len(token) >= 3 and token not in _CORRECTION_STOPWORDS
-    }
 
 
 def _bounded_metadata(value: Any) -> dict[str, Any]:
@@ -314,7 +292,12 @@ class UserProfile:
         source_fact_id: str = "",
         evidence_digest: str = "",
         metadata: dict[str, Any] | None = None,
+        replaces: Sequence[tuple[str, str]] = (),
     ) -> bool:
+        """Keeps a fact the person told her of themselves. ``replaces`` names, by category and key, the facts kept
+        earlier that this one replaces, as whoever read what they said found (core/cognition/what_a_person_tells.py
+        what_it_replaces): each is taken out, and its value's digest kept with this one as superseded. A fact with a key
+        already kept, marked as a correction, takes its place."""
         normalized = _normalize_user_id(user_id)
         normalized_category = _bounded_text(category, 40).lower()
         normalized_key = _bounded_text(key, _MAX_KEY_CHARS)
@@ -337,31 +320,15 @@ class UserProfile:
             before = copy.deepcopy(self._profiles[normalized])
             facts = self._profiles[normalized][normalized_category]
             correction_digests: list[str] = []
-            predicate = str(safe_metadata.get("predicate") or "")
-            if safe_metadata.get("correction") is True and predicate:
-                candidates = [
-                    fact
-                    for fact in facts
-                    if fact.metadata.get("predicate") == predicate
-                    and fact.value != normalized_value
-                ]
-                incoming_tokens = _correction_tokens(normalized_value)
-                correction_targets = [
-                    fact
-                    for fact in candidates
-                    if incoming_tokens & _correction_tokens(fact.value)
-                ]
-                if not correction_targets and candidates:
-                    correction_targets = [
-                        max(candidates, key=lambda fact: fact.last_updated)
-                    ]
-                for target in correction_targets:
+            for category_replaced, key_replaced in replaces:
+                kept_there = self._profiles[normalized].get(str(category_replaced), [])
+                for target in [fact for fact in kept_there if fact.key == key_replaced and fact.key != normalized_key]:
                     correction_digests.append(
                         hashlib.sha256(
                             target.value.encode("utf-8", errors="replace")
                         ).hexdigest()
                     )
-                    facts.remove(target)
+                    kept_there.remove(target)
             existing = next((fact for fact in facts if fact.key == normalized_key), None)
             now = time.time()
             inserted: ProfileFact | None = None
@@ -381,10 +348,14 @@ class UserProfile:
                 )
                 facts.append(inserted)
             elif digest in existing.evidence_digests:
+                self._profiles[normalized] = before
                 return False
             elif existing.value == normalized_value:
                 existing.evidence_digests = (
                     existing.evidence_digests + [digest]
+                )[-_MAX_EVIDENCE_PER_FACT:]
+                existing.superseded_value_digests = (
+                    existing.superseded_value_digests + correction_digests
                 )[-_MAX_EVIDENCE_PER_FACT:]
                 existing.observation_count = min(10_000, existing.observation_count + 1)
                 existing.confidence = max(
@@ -394,12 +365,12 @@ class UserProfile:
                 existing.last_updated = now
                 existing.source_fact_id = _bounded_text(source_fact_id, 120)
                 existing.metadata = safe_metadata
-            elif safe_metadata.get("correction") is True or predicate == "prefers_over":
+            elif safe_metadata.get("correction") is True:
                 previous_digest = hashlib.sha256(
                     existing.value.encode("utf-8", errors="replace")
                 ).hexdigest()
                 existing.superseded_value_digests = (
-                    existing.superseded_value_digests + [previous_digest]
+                    existing.superseded_value_digests + [previous_digest, *correction_digests]
                 )[-_MAX_EVIDENCE_PER_FACT:]
                 existing.value = normalized_value
                 existing.confidence = _bounded_confidence(confidence, 0.0)

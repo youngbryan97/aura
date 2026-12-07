@@ -1,4 +1,13 @@
-"""Exact-agent profile learning from explicit user-origin conversation evidence."""
+"""Exact-agent profile learning from explicit user-origin conversation evidence.
+
+What a person tells her of themselves and of what they like is read by her readers (core/cognition/what_a_person_tells.py)
+and kept as they said it. A newer word replaces what it contradicts of what they told her earlier, read both ways by her
+inference reader, and nothing else: one that only adds to it is kept beside it. Until 6 December 2026 patterns of words
+pulled pieces out of a sentence ("I prefer X") and a correction took the place of whatever kept fact shared a word with
+it. On 26 pairs of a thing told and a thing said later, written before this was built (13 where the later replaces the
+earlier), the patterns kept something of the first in 8 and replaced 2 rightly, 1 wrongly. Told the same, this keeps the
+first in 21 and replaces 9 rightly, none wrongly. The second 12 pairs were looked at while her tellings reader was
+settled. Where it does no better: a correction her tellings reader does not read as a telling replaces nothing."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +15,7 @@ import hashlib
 import logging
 from typing import Any
 
-from core.memory.semantic_fact_extractor import FactType, SemanticFact, SemanticFactExtractor
+from core.cognition.what_a_person_tells import DISLIKES, LIKES, SELF
 from core.memory.user_profile import UserProfile
 from core.runtime.errors import record_degradation
 from core.social.relational_memory import (
@@ -15,6 +24,9 @@ from core.social.relational_memory import (
 )
 
 logger = logging.getLogger("Memory.ProfileManager")
+
+#: Where a telling of each kind is kept in her profile of the person; a claim about the world is not theirs to keep here.
+_KEPT_AS = {LIKES: "preferences", DISLIKES: "preferences", SELF: "characteristics"}
 
 _PROFILE_MANAGER_RECOVERABLE_ERRORS = (
     ImportError,
@@ -30,18 +42,33 @@ def _normalize_user_id(value: Any) -> str:
     return " ".join(str(value or "").strip().split())[:160]
 
 
-def _fact_digest(user_id: str, session_id: str, fact: SemanticFact) -> str:
-    material = "\n".join(
-        (
-            user_id,
-            str(session_id or "")[:120],
-            fact.fact_type.value,
-            str(fact.subject or "")[:80],
-            str(fact.predicate or "")[:120],
-            str(fact.object or "")[:320],
-        )
-    )
+def _telling_digest(user_id: str, session_id: str, kind: str, said: str) -> str:
+    material = "\n".join((user_id, str(session_id or "")[:120], kind[:80], " ".join(said.split())[:320]))
     return hashlib.sha256(material.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _how_sure() -> float:
+    """How surely a telling her readers keep is one: of those they kept when measured, the share right, counted with one
+    more right and one more wrong."""
+    from core.cognition.what_a_person_tells import MEASURED
+
+    right, wrong, _told = MEASURED["this, weighed whole"]
+    return (right + 1) / (right + wrong + 2)
+
+
+def _read(said: str, by: str, kept: list[tuple[str, str, str]]) -> list[tuple[Any, list[tuple[str, str]]]]:
+    """What ``by`` told her of themselves in ``said``, each with the facts of theirs she keeps (category, key, value) it
+    replaces. Blocking: her readers load models."""
+    from core.cognition.what_a_person_tells import what_a_person_tells, what_it_replaces
+
+    out: list[tuple[Any, list[tuple[str, str]]]] = []
+    for telling in what_a_person_tells(said, by=by):
+        if telling.kind not in _KEPT_AS:
+            out.append((telling, []))
+            continue
+        replaced = what_it_replaces(telling.said, [value for _category, _key, value in kept]) or []
+        out.append((telling, [(kept[at][0], kept[at][1]) for at in replaced]))
+    return out
 
 
 class ProfileManager:
@@ -57,7 +84,7 @@ class ProfileManager:
         user_profile: UserProfile | None = None,
     ) -> None:
         self._authority = authority or get_relational_memory_authority()
-        self._fact_extractor = SemanticFactExtractor()
+        self._read = _read
         self._user_profile: UserProfile | None = user_profile
         self._learning_attempts = 0
         self._learning_failures = 0
@@ -97,36 +124,6 @@ class ProfileManager:
             self._record_learning_failure(exc)
             logger.warning("ProfileManager initialization failed: %s", exc)
 
-    @staticmethod
-    def _profile_mapping(fact: SemanticFact) -> tuple[str, str, str] | None:
-        source_role = str(fact.metadata.get("source_role") or "")
-        if source_role != "user":
-            return None
-        object_text = " ".join(str(fact.object or "").strip().split())[:320]
-        predicate = " ".join(str(fact.predicate or "").strip().split())[:100]
-        if not object_text or not predicate:
-            return None
-        object_digest = hashlib.sha256(
-            object_text.encode("utf-8", errors="replace")
-        ).hexdigest()[:16]
-        supplied_profile_key = " ".join(
-            str(fact.metadata.get("profile_key") or "").strip().split()
-        )[:160]
-        profile_key = (
-            hashlib.sha256(supplied_profile_key.encode("utf-8")).hexdigest()[:16]
-            if supplied_profile_key
-            else object_digest
-        )
-        if fact.fact_type == FactType.USER_PREFERENCE:
-            return "preferences", f"{predicate}:{profile_key}", object_text
-        if fact.fact_type == FactType.USER_CHARACTERISTIC:
-            return "characteristics", f"{predicate}:{object_digest}", object_text
-        if fact.fact_type == FactType.USER_LEARNING:
-            return "learnings", f"{predicate}:{object_digest}", object_text
-        if fact.fact_type == FactType.RELATIONSHIP_FACT:
-            return "relationship", f"{predicate}:{object_digest}", object_text
-        return None
-
     async def learn_from_turn(
         self,
         user_id: str,
@@ -154,42 +151,46 @@ class ProfileManager:
 
         self._learning_attempts += 1
         learned = 0
+        profile = self._user_profile
         try:
-            facts = self._fact_extractor.extract_user_facts(
-                user_message,
-                session_id=session_id,
-            )
+            kept = [(category, fact.key, fact.value)
+                    for category in sorted(set(_KEPT_AS.values()))
+                    for fact in profile.get_facts_by_category(normalized_user_id, category)]
+            read = await asyncio.to_thread(self._read, user_message, normalized_user_id, kept)
             session_digest = hashlib.sha256(
                 str(session_id or "").encode("utf-8", errors="replace")
             ).hexdigest()
-            for fact in facts:
-                mapping = self._profile_mapping(fact)
-                if mapping is None:
+            sure = _how_sure()
+            for telling, replaces in read:
+                category = _KEPT_AS.get(telling.kind)
+                said = " ".join(str(telling.said).split())
+                if category is None or not said:
                     self._unsupported_fact_skips += 1
                     continue
-                category, key, value = mapping
-                evidence_digest = _fact_digest(normalized_user_id, session_id, fact)
+                evidence_digest = _telling_digest(normalized_user_id, session_id, telling.kind, said)
+                key = f"{telling.kind}:{hashlib.sha256(said.casefold().encode('utf-8', errors='replace')).hexdigest()[:16]}"
                 try:
-                    changed = self._user_profile.add_or_update_fact(
+                    changed = profile.add_or_update_fact(
                         normalized_user_id,
                         category=category,
                         key=key,
-                        value=value,
-                        confidence=fact.confidence,
-                        source_fact_id=f"semantic-{evidence_digest[:24]}",
+                        value=said,
+                        confidence=sure,
+                        source_fact_id=f"told-{evidence_digest[:24]}",
                         evidence_digest=evidence_digest,
                         metadata={
                             "source_role": "user",
                             "explicit_user_statement": True,
-                            "predicate": fact.predicate,
+                            "predicate": telling.kind,
                             "session_digest": session_digest,
-                            "correction": fact.metadata.get("correction") is True,
+                            "correction": bool(replaces),
                         },
+                        replaces=replaces,
                     )
                     learned += int(changed)
                 except _PROFILE_MANAGER_RECOVERABLE_ERRORS as exc:
                     self._record_learning_failure(exc, fact_level=True)
-                    logger.debug("Failed to project explicit user fact: %s", exc)
+                    logger.debug("Failed to keep what a person told of themselves: %s", exc)
             if learned:
                 logger.info(
                     "Learned %d consented explicit facts for exact agent %s",

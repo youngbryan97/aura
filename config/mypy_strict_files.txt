@@ -25,7 +25,6 @@ core/memory/chat_turn_logger.py
 core/memory/cold_store.py
 core/memory/procedural/store.py
 core/memory/profile_manager.py
-core/memory/semantic_fact_extractor.py
 core/memory/shared_ground.py
 core/memory/social_memory.py
 core/memory/user_profile.py

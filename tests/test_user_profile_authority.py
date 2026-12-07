@@ -153,12 +153,32 @@ def test_session_profile_is_non_durable_and_delete_clears_direct_reads(tmp_path)
     assert profile.get_status()["cached_agents"] == 0
 
 
+def _reader(kinds: dict[str, str], replaces: dict[str, str] | None = None):
+    """Her readers stood in for: each sentence in ``kinds`` found in what is read is told as that kind, and replaces the
+    kept fact whose value is the sentence ``replaces`` names for it. What it was given to read is kept in ``read.seen``."""
+    from core.cognition.what_a_person_tells import Telling
+
+    seen: list[str] = []
+
+    def read(said, by, kept):
+        seen.append(said)
+        return [(Telling(said=sentence, by=by, kind=kind),
+                 [(category, key) for category, key, value in kept if value == (replaces or {}).get(sentence)])
+                for sentence, kind in kinds.items() if sentence in said]
+
+    read.seen = seen
+    return read
+
+
 @pytest.mark.asyncio
 async def test_manager_learns_only_explicit_user_origin_not_aura_self_echo(tmp_path):
+    from core.cognition.what_a_person_tells import LIKES
+
     authority = _authority(tmp_path)
     _grant(authority, "bryan")
     profile = UserProfile(tmp_path / "legacy.json", authority=authority)
     manager = ProfileManager(authority=authority, user_profile=profile)
+    manager._read = _reader({"I prefer concise responses.": LIKES, "I prefer verbose responses.": LIKES})
 
     learned = await manager.learn_from_turn(
         "bryan",
@@ -168,8 +188,9 @@ async def test_manager_learns_only_explicit_user_origin_not_aura_self_echo(tmp_p
     )
 
     assert learned == (1, 0)
+    assert manager._read.seen == ["I prefer concise responses."]
     facts = profile.get_facts_by_category("bryan", "preferences")
-    assert [fact.value for fact in facts] == ["concise responses"]
+    assert [fact.value for fact in facts] == ["I prefer concise responses."]
     assert manager.get_status()["unsupported_fact_skips"] == 0
 
 
@@ -177,10 +198,17 @@ async def test_manager_learns_only_explicit_user_origin_not_aura_self_echo(tmp_p
 async def test_manager_preserves_unrelated_preferences_and_applies_explicit_correction(
     tmp_path,
 ):
+    from core.cognition.what_a_person_tells import LIKES
+
     authority = _authority(tmp_path)
     _grant(authority, "bryan")
     profile = UserProfile(tmp_path / "legacy.json", authority=authority)
     manager = ProfileManager(authority=authority, user_profile=profile)
+    manager._read = _reader(
+        {"I prefer dark mode.": LIKES, "I prefer concise summaries.": LIKES,
+         "Actually, I prefer detailed summaries.": LIKES},
+        replaces={"Actually, I prefer detailed summaries.": "I prefer concise summaries."},
+    )
 
     assert await manager.learn_from_turn(
         "bryan",
@@ -198,7 +226,7 @@ async def test_manager_preserves_unrelated_preferences_and_applies_explicit_corr
     values = {
         fact.value for fact in profile.get_facts_by_category("bryan", "preferences")
     }
-    assert values == {"dark mode", "detailed summaries"}
+    assert values == {"I prefer dark mode.", "Actually, I prefer detailed summaries."}
 
 
 @pytest.mark.asyncio
@@ -219,10 +247,14 @@ async def test_manager_does_not_persist_one_turn_format_commands(tmp_path):
 
 @pytest.mark.asyncio
 async def test_pairwise_preference_reversal_replaces_the_same_relation(tmp_path):
+    from core.cognition.what_a_person_tells import LIKES
+
     authority = _authority(tmp_path)
     _grant(authority, "bryan")
     profile = UserProfile(tmp_path / "legacy.json", authority=authority)
     manager = ProfileManager(authority=authority, user_profile=profile)
+    manager._read = _reader({"I prefer tea over coffee.": LIKES, "I prefer coffee over tea.": LIKES},
+                            replaces={"I prefer coffee over tea.": "I prefer tea over coffee."})
 
     assert await manager.learn_from_turn(
         "bryan", "I prefer tea over coffee.", "Noted.", "session-1"
@@ -233,8 +265,26 @@ async def test_pairwise_preference_reversal_replaces_the_same_relation(tmp_path)
 
     facts = profile.get_facts_by_category("bryan", "preferences")
     assert len(facts) == 1
-    assert facts[0].value == "coffee over tea"
+    assert facts[0].value == "I prefer coffee over tea."
     assert facts[0].metadata["correction"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_word_that_only_adds_is_kept_beside_what_was_told(tmp_path):
+    from core.cognition.what_a_person_tells import LIKES, SELF
+
+    authority = _authority(tmp_path)
+    _grant(authority, "bryan")
+    profile = UserProfile(tmp_path / "legacy.json", authority=authority)
+    manager = ProfileManager(authority=authority, user_profile=profile)
+    manager._read = _reader({"I like jazz.": LIKES, "I like jazz and rock.": LIKES, "I live in York.": SELF})
+
+    assert await manager.learn_from_turn("bryan", "I like jazz. I live in York.", "Noted.", "session-1") == (2, 0)
+    assert await manager.learn_from_turn("bryan", "I like jazz and rock.", "Noted.", "session-2") == (1, 0)
+
+    assert {fact.value for fact in profile.get_facts_by_category("bryan", "preferences")} == {
+        "I like jazz.", "I like jazz and rock."}
+    assert [fact.value for fact in profile.get_facts_by_category("bryan", "characteristics")] == ["I live in York."]
 
 
 def test_full_profile_refuses_evicted_new_fact_instead_of_reporting_success(tmp_path):

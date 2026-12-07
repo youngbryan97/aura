@@ -953,7 +953,6 @@ core/memory/rag_bridge.py
 core/memory/recall_observations.py
 core/memory/recall_telemetry.py
 core/memory/retention_policy.py
-core/memory/semantic_fact_extractor.py
 core/memory/session_pin_cipher.py
 core/memory/session_pin_ledger.py
 core/memory/shared_ground.py
