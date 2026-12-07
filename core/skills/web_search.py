@@ -19,7 +19,9 @@ logger = logging.getLogger("Skills.WebSearch")
 
 
 class WebSearchInput(BaseModel):
-    query: Annotated[str, InquiryContent()] = Field(..., description="The search query to look up on the web.")
+    query: Annotated[str, InquiryContent(qualified_source_identity="public_web")] = Field(
+        ..., description="The search query to look up on the web.",
+    )
     deep: bool = Field(False, description="If True, open up to the requested number of result pages.")
     num_results: int = Field(5, ge=1, le=20, description="Number of search hits to return.")
     retain: bool | None = Field(

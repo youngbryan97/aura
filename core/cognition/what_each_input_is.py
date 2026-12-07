@@ -93,7 +93,7 @@ if TYPE_CHECKING:
     from core.learning.semantic_program_ir import SemanticProgramIR
 
 __all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "ArgumentComputations", "ArgumentExpression", "Held", "Inputs",
-           "ReferenceFrame", "ReferenceObservation",
+           "InquiryQualifierObservation", "InquiryQualifierRole", "ReferenceFrame", "ReferenceObservation",
            "found", "held_in", "what_each_input_is"]
 
 logger = logging.getLogger("Aura.Cognition.WhatEachInputIs")
@@ -137,6 +137,25 @@ class ReferenceObservation:
     inquiry_preposition: str = ""
 
 
+class InquiryQualifierRole(enum.StrEnum):
+    TOPIC = "topic"
+    LOOKUP_SOURCE = "lookup_source"
+
+
+@dataclass(frozen=True, slots=True)
+class InquiryQualifierObservation:
+    """An independently settled attachment in a particular inquiry."""
+
+    utterance_digest: str
+    qualifier_span: tuple[int, int]
+    role: InquiryQualifierRole
+    principal: str
+    session: str
+    observed_at: float
+    roots: frozenset[str]
+    outside: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class ReferenceFrame:
     """The caller's authenticated scope and the observed entities available in it."""
@@ -145,6 +164,22 @@ class ReferenceFrame:
     session: str
     admitted_at: float
     observations: tuple[ReferenceObservation, ...]
+    inquiry_qualifiers: tuple[InquiryQualifierObservation, ...] = ()
+
+    def resolve_inquiry_qualifier(
+        self, digest: str, span: tuple[int, int],
+    ) -> InquiryQualifierObservation | None:
+        """Apply the latest scoped observation only to its original words."""
+        if not self.principal or not self.session or not math.isfinite(self.admitted_at):
+            return None
+        admissible = [one for one in self.inquiry_qualifiers
+                      if one.utterance_digest == digest and one.qualifier_span == span
+                      and (one.principal, one.session) == (self.principal, self.session)
+                      and 0 < one.observed_at <= self.admitted_at and isinstance(one.role, InquiryQualifierRole)
+                      and one.roots and not one.outside and not one.roots & {MODEL_ROOT, UNKNOWN_ROOT}]
+        latest = max((one.observed_at for one in admissible), default=0.0)
+        current = [one for one in admissible if one.observed_at == latest]
+        return current[0] if len({one.role for one in current}) == 1 else None
 
     def _current(self, kind: ArgumentType, *, finds_out: bool) -> dict[tuple[str, str, str, str], ReferenceObservation]:
         if not self.principal or not self.session or not math.isfinite(self.admitted_at):
@@ -268,6 +303,7 @@ class Held:
     component_index: int | None = None
     component_spans: tuple[tuple[int, int], ...] = ()
     inquiry_source: ReferenceObservation | None = None
+    inquiry_qualifier: InquiryQualifierObservation | None = None
     clause_content: ClauseContent | PrepositionalOperand | None = None
     clause_at: int | None = None
     #: Full grammatical construction, when a checked relation supplies a narrower value.
@@ -982,7 +1018,16 @@ def _source_qualified_inquiry(
     return (subject_name, predicate.lemma_.casefold(), preposition), topic_observation, [subject_observation, topic_observation]
 
 
-def _inquiry_qualifier_conflict(said: str) -> bool:
+@dataclass(frozen=True, slots=True)
+class _InquiryQualifier:
+    full_topic: tuple[int, int]
+    narrowed_topic: tuple[int, int]
+    qualifier: tuple[int, int]
+    relation: tuple[str, str, str]
+    covers_request: bool
+
+
+def _inquiry_qualifiers(said: str) -> tuple[_InquiryQualifier, ...]:
     """Find an unresolved attachment at the right edge of a nominal inquiry.
 
     A terminal oblique can qualify either the inquiry or its content.
@@ -992,10 +1037,17 @@ def _inquiry_qualifier_conflict(said: str) -> bool:
     """
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
-    doc, _ = _read_as_asked(plain)
+    doc, ahead = _read_as_asked(plain)
     if doc is None:
-        return False
-    for at in requested_predicates(doc):
+        return ()
+    readings = []
+    sentences = tuple(doc.sents)
+    predicates = requested_predicates(doc)
+
+    def span(first: Any, last: Any) -> tuple[int, int]:
+        return _back(written, first.idx - ahead), _back(written, last.idx + len(last.text) - ahead)
+
+    for at in sorted(predicates):
         predicate = doc[at]
         for result in predicate.children:
             if result.dep_ not in ("dobj", "obj") or result.pos_ not in ("NOUN", "PROPN"):
@@ -1010,11 +1062,56 @@ def _inquiry_qualifier_conflict(said: str) -> bool:
                     if len(adjuncts) < 2:
                         continue
                     tail = max(adjuncts, key=lambda word: word.i)
-                    if (tail.right_edge.i == topic.right_edge.i
-                            and all(word.is_punct for word in doc[tail.right_edge.i + 1:predicate.sent.end])
-                            and any(word.dep_ == "pobj" for word in tail.children)):
-                        return True
-    return False
+                    objects = [word for word in tail.children if word.dep_ == "pobj"]
+                    if (tail.right_edge.i != topic.right_edge.i or len(objects) != 1
+                            or not all(word.is_punct for word in doc[tail.right_edge.i + 1:predicate.sent.end])):
+                        continue
+                    affected, = objects
+                    # Both alternatives must be contiguous spans in the
+                    # original request. Never splice unrelated modifiers.
+                    before = tail.left_edge.i - 1
+                    if not topic.left_edge.i <= topic.i <= before:
+                        continue
+                    names = [word for word in affected.subtree if word.dep_ != "det" or word.head != affected]
+                    label = " ".join(word.text.casefold() for word in names)
+                    readings.append(_InquiryQualifier(
+                        span(topic.left_edge, topic.right_edge), span(topic.left_edge, doc[before]),
+                        span(tail.left_edge, tail.right_edge),
+                        (label, predicate.lemma_.casefold(), tail.lemma_.casefold()),
+                        len(sentences) == len(predicates) == 1 and not any(
+                            child.dep_ == "conj" and child.pos_ in {"VERB", "AUX"} for child in predicate.children
+                        ),
+                    ))
+    return tuple(dict.fromkeys(readings))
+
+
+def _confirmed_inquiry_topic(
+    said: str, digest: str, qualifiers: tuple[_InquiryQualifier, ...], observations: Sequence[Held],
+    references: ReferenceFrame | None, contract: InquiryContent,
+) -> Held | None:
+    if len(qualifiers) != 1 or references is None:
+        return None
+    qualifier, = qualifiers
+    if not qualifier.covers_request:
+        return None
+    attestation = references.resolve_inquiry_qualifier(digest, qualifier.qualifier)
+    if attestation is None:
+        return None
+    candidates = [item for item in observations if item.at == qualifier.full_topic
+                  and item.utterance_digest == digest and not (item.outside or item.asks or item.reference)
+                  and item.computation is None and item.value == said[slice(*qualifier.full_topic)]]
+    if len({item.source for item in candidates}) != 1:
+        return None
+    topic = candidates[0]
+    if attestation.role is InquiryQualifierRole.TOPIC:
+        return replace(topic, inquiry_qualifier=attestation) if contract.source_identity is None else None
+    source = references.resolve_inquiry_source(*qualifier.relation)
+    identity = contract.qualified_source_identity or contract.source_identity
+    if source is None or source.identity != identity:
+        return None
+    value = said[slice(*qualifier.narrowed_topic)]
+    return replace(topic, at=qualifier.narrowed_topic, value=value,
+                   inquiry_qualifier=attestation, inquiry_source=source)
 
 
 def _addressed_inquiry(
@@ -1030,22 +1127,30 @@ def _addressed_inquiry(
     digest = hashlib.sha256(said.encode()).hexdigest()
     if contract.source_identity is not None:
         reading = _source_qualified_inquiry(said, observations, digest)
-        if reading is None:
-            return {}, {}, []
-        relation, topic, reserved = reading
-        source = references.resolve_inquiry_source(*relation) if relation and references else None
-        if source is None or topic is None or source.identity != contract.source_identity:
-            return {}, {name: "the request does not establish this inquiry's source or scope"}, reserved
-        topic = replace(topic, inquiry_source=source)
-        compatible, value = _could_be(topic, fields[name], _semantic_type(fields[name]))
-        if not compatible:
-            return {}, {name: "the source-qualified topic does not fit the query contract"}, reserved
-        return {name: (value, topic)}, {}, reserved
+        if reading is not None:
+            relation, topic, reserved = reading
+            source = references.resolve_inquiry_source(*relation) if relation and references else None
+            if source is None or topic is None or source.identity != contract.source_identity:
+                return {}, {name: "the request does not establish this inquiry's source or scope"}, reserved
+            topic = replace(topic, inquiry_source=source)
+            compatible, value = _could_be(topic, fields[name], _semantic_type(fields[name]))
+            if not compatible:
+                return {}, {name: "the source-qualified topic does not fit the query contract"}, reserved
+            return {name: (value, topic)}, {}, reserved
     direct = [item for item in observations if item.asks and item.part == _A_QUESTION
               and not item.outside and item.utterance_digest == digest and item.at is not None]
     if len(direct) != 1:
-        if _inquiry_qualifier_conflict(said):
+        qualifiers = _inquiry_qualifiers(said)
+        if qualifiers:
+            topic = _confirmed_inquiry_topic(said, digest, qualifiers, observations, references, contract)
+            if topic is not None:
+                compatible, value = _could_be(topic, fields[name], _semantic_type(fields[name]))
+                if compatible:
+                    return {name: (value, topic)}, {}, [topic]
+                return {}, {name: "the confirmed topic does not fit the query contract"}, [topic]
             return {}, {name: "the final qualifier could name a lookup source or further limit the topic"}, []
+        return {}, {}, []
+    if contract.source_identity is not None:
         return {}, {}, []
     question, = direct
     from core.language.search_request import read_search_request

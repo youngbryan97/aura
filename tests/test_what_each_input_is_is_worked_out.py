@@ -1858,6 +1858,64 @@ def test_unresolved_final_inquiry_qualifier_cannot_be_decided_by_slot_score(said
     assert "qualifier" in bound.open["query"]
 
 
+@pytest.mark.parametrize("as_source", [True, False])
+def test_confirmed_inquiry_qualifier_carries_exact_topic_and_source(as_source):
+    import hashlib
+
+    from core.skills.web_search import WebSearchInput
+
+    said = "Find information about the history of the bicycle on the internet"
+    at = said.index("on the internet")
+    qualifier = inputs.InquiryQualifierObservation(
+        hashlib.sha256(said.encode()).hexdigest(), (at, len(said)),
+        inputs.InquiryQualifierRole.LOOKUP_SOURCE if as_source else inputs.InquiryQualifierRole.TOPIC,
+        "owner", "field-work", 13.0, frozenset({"turn-user-selection"}),
+    )
+    frame = replace(_inquiry_frame(identity="public_web", value="Internet", inquiry_predicate="find",
+                                  inquiry_preposition="on"), inquiry_qualifiers=(qualifier,))
+    result = what_each_input_is(WebSearchInput, held_in(said), said=said, finds_out=True,
+                               references=frame, near=lambda *_: {})
+    topic = "the history of the bicycle" if as_source else "the history of the bicycle on the internet"
+    assert result.ready and result.given == {"query": topic}
+    reading = result.came_from["query"]
+    assert said[slice(*reading.at)] == topic and reading.inquiry_qualifier is qualifier
+    assert reading.inquiry_source is (frame.observations[0] if as_source else None)
+
+    for stale in (
+        replace(qualifier, session="other"), replace(qualifier, utterance_digest="wrong"),
+        replace(qualifier, observed_at=15.0), replace(qualifier, outside=True),
+        replace(qualifier, roots=frozenset({inputs.MODEL_ROOT})),
+    ):
+        result = what_each_input_is(WebSearchInput, held_in(said), said=said, finds_out=True,
+                                   references=replace(frame, inquiry_qualifiers=(stale,)), near=lambda *_: {})
+        assert not result.ready and not result.given
+
+    rival = replace(qualifier, role=(inputs.InquiryQualifierRole.TOPIC if as_source
+                                    else inputs.InquiryQualifierRole.LOOKUP_SOURCE))
+    result = what_each_input_is(WebSearchInput, held_in(said), said=said, finds_out=True,
+                               references=replace(frame, inquiry_qualifiers=(qualifier, rival)), near=lambda *_: {})
+    assert not result.ready and not result.given
+
+
+@pytest.mark.parametrize("tail", ["", ". Read it aloud."])
+def test_attachment_evidence_cannot_substitute_another_source_or_omit_a_request(tail):
+    import hashlib
+
+    from core.skills.web_search import WebSearchInput
+
+    said = "Find information about the records of the harbour in the Watershed Atlas" + tail
+    at = said.index("in the Watershed Atlas")
+    qualifier = inputs.InquiryQualifierObservation(
+        hashlib.sha256(said.encode()).hexdigest(), (at, at + len("in the Watershed Atlas")),
+        inputs.InquiryQualifierRole.LOOKUP_SOURCE, "owner", "field-work", 13.0, frozenset({"turn-user-selection"}),
+    )
+    frame = replace(_inquiry_frame(identity="public_web" if tail else "local_corpus", inquiry_predicate="find",
+                                  inquiry_preposition="in"), inquiry_qualifiers=(qualifier,))
+    result = what_each_input_is(WebSearchInput, held_in(said), said=said, finds_out=True,
+                               references=frame, near=lambda *_: {})
+    assert not result.ready and not result.given
+
+
 
 @pytest.mark.parametrize("said, quoted", [
     ("Send an email to alex@example.org saying 'Pickup at noon'", "Pickup at noon"),

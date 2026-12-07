@@ -59,13 +59,15 @@ class InquiryContent:
     """A question to submit to the capability's existing lookup source."""
 
     source_identity: str | None = None
+    qualified_source_identity: str | None = None
 
     def __post_init__(self) -> None:
-        if self.source_identity is not None and (
-            not isinstance(self.source_identity, str) or not self.source_identity.strip()
-            or self.source_identity != self.source_identity.strip()
-        ):
+        identities = (self.source_identity, self.qualified_source_identity)
+        if any(identity is not None and (type(identity) is not str or not identity or identity.strip() != identity)
+               for identity in identities):
             raise ValueError("an inquiry source identity must be a nonempty canonical name")
+        if all(identities):
+            raise ValueError("a query can declare one required or optional explicit source")
 
 
 @dataclass(frozen=True, slots=True)
