@@ -109,13 +109,51 @@ def _events(
             pending.extend((False, part, index if split_root else None)
                            for index, part in reversed(tuple(enumerate(procedure.parts))))
         else:
-            handler = backends.get(procedure.backend)
-            if not callable(handler):
-                raise ValueError(f"procedure backend unavailable: {procedure.backend}")
-            if iscoroutinefunction(handler) or iscoroutinefunction(getattr(handler, "__call__", None)):
-                raise ValueError(f"procedure backend needs a synchronous adapter: {procedure.backend}")
+            if issue := _backend_issue(procedure.backend, backends):
+                raise ValueError(issue)
             events.append(("leaf", procedure, occurrence))
     return events
+
+
+def _backend_issue(backend: Backend, handlers: Mapping[Backend, BackendExecutor]) -> str:
+    handler = handlers.get(backend)
+    if not callable(handler):
+        return f"procedure backend unavailable: {backend}"
+    if iscoroutinefunction(handler) or iscoroutinefunction(getattr(handler, "__call__", None)):
+        return f"procedure backend needs a synchronous adapter: {backend}"
+    return ""
+
+
+def _executable_procedure_ids(
+    procedures: Mapping[str, Procedure], backends: Mapping[Backend, BackendExecutor],
+) -> frozenset[str]:
+    """Check every structural leaf once across the registered composition DAG."""
+    ready = set()
+    parents: dict[str, set[str]] = {}
+    remaining: dict[str, set[str]] = {}
+    for identity, procedure in procedures.items():
+        if procedure.retired:
+            continue
+        if procedure.origin is None or procedure.origin.learner != "compose":
+            if not _backend_issue(procedure.backend, backends):
+                ready.add(identity)
+            continue
+        if not procedure.parts or procedure.program != procedure.parts:
+            continue
+        parts = remaining[identity] = set(procedure.parts)
+        for child in parts:
+            parents.setdefault(child, set()).add(identity)
+
+    pending = list(ready)
+    while pending:
+        child = pending.pop()
+        for parent in parents.get(child, ()):
+            missing = remaining[parent]
+            missing.remove(child)
+            if not missing:
+                ready.add(parent)
+                pending.append(parent)
+    return frozenset(ready)
 
 
 def _check_effects(procedure: Procedure, outputs: Mapping[str, Any]) -> None:

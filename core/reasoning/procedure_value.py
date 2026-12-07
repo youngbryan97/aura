@@ -62,6 +62,7 @@ def search_valued_procedure_plans(
     values: ActionValueModel,
     *,
     eligible: Collection[str] | None = None,
+    backends: Mapping[Backend, BackendExecutor] | None = None,
     max_steps: int,
     max_expansions: int,
     max_plans: int,
@@ -72,7 +73,7 @@ def search_valued_procedure_plans(
     Already satisfied goals require no execution and receive no learned action
     identity. Search and ranking neither open nor resolve outcome receipts.
     """
-    search = plan_procedure_candidates(registry, state, requirements, eligible=eligible,
+    search = plan_procedure_candidates(registry, state, requirements, eligible=eligible, backends=backends,
         max_steps=max_steps, max_expansions=max_expansions, max_plans=max_plans)
     return ValuedProcedureSearch(search, rank_procedure_plans(registry,
         tuple(plan for plan in search.plans if plan.procedure_ids), values, situation=situation))

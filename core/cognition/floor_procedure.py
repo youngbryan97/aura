@@ -81,9 +81,11 @@ def analyze_observed_floor_problem(
     procedure = register_floor_analysis(registry)
     initial = {FLOOR_REQUEST: request.model_dump(mode="python", by_alias=True)}
     goal = Precondition(FLOOR_RESULT, "mapping")
-    plan = plan_procedure(registry, initial, (goal,), eligible=(procedure.procedure_id,), max_steps=1, max_expansions=1)
+    backends = {Backend.FLOOR: partial(floor_analysis_backend, memory=memory)}
+    plan = plan_procedure(registry, initial, (goal,), eligible=(procedure.procedure_id,),
+                          backends=backends, max_steps=1, max_expansions=1)
     worked = execute_procedure_plan(
-        registry, plan, initial, backends={Backend.FLOOR: partial(floor_analysis_backend, memory=memory)}, closed_types=True,
+        registry, plan, initial, backends=backends, closed_types=True,
         state_sources={FLOOR_REQUEST: roots},
     )
     if worked.execution is None:

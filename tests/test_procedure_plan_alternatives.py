@@ -114,6 +114,40 @@ def test_an_unexplored_provider_stays_visible_at_a_depth_limit():
     assert preconditions.requirements_without_provider() == (Precondition("measurement", "integer"),)
 
 
+def test_procedure_search_knows_a_composition_exists_when_its_backend_is_unavailable():
+    from core.cognition.procedure import compose
+    from core.cognition.procedure_execution import BackendResult
+
+    registry = ProcedureRegistry()
+    read = registry.register("read", Backend.TOOL, Signature(effects=(Effect("sample", "integer", 2),)))
+    measure = registry.register("measure", Backend.RLC,
+        Signature((Precondition("sample", "integer"),), (Effect("reading", "integer", 7),)),
+        origin=Origin(learner="test_fixture"))
+    mixed = compose(registry, [read, measure])
+    target = Precondition("reading", "integer", 7)
+
+    def read_sample(*_args):
+        return BackendResult({"sample": 2})
+
+    async def unsupported_async_measure(*_args):
+        return BackendResult({"reading": 7})
+
+    restricted = _search(registry, {}, (target,), eligible=(mixed.procedure_id,),
+                         backends={Backend.TOOL: read_sample, Backend.RLC: unsupported_async_measure})
+    assert restricted.complete and not restricted.plans
+    [path] = restricted.frontier
+    [obstruction] = path.obstructions
+    assert obstruction.unavailable_providers == (mixed.procedure_id,)
+    assert not restricted.requirements_without_provider()
+
+    def measure_sample(*_args):
+        return BackendResult({"reading": 7})
+
+    ready = _search(registry, {}, (target,), eligible=(mixed.procedure_id,),
+                    backends={Backend.TOOL: read_sample, Backend.RLC: measure_sample})
+    assert [plan.procedure_ids for plan in ready.plans] == [(mixed.procedure_id,)]
+
+
 def test_satisfied_goal_needs_no_ranked_action_or_execution():
     registry, _, _ = _registry()
     result = search_valued_procedure_plans(registry, {"total": 5},

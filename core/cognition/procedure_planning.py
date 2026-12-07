@@ -27,6 +27,7 @@ from core.cognition.procedure_execution import (
     BackendExecutor,
     BackendResult,
     ProcedureExecution,
+    _executable_procedure_ids,
     execute_procedure,
 )
 from core.verify.invariants import invariant
@@ -106,6 +107,7 @@ class ProcedureObstruction:
     requirement: Precondition
     state: Literal["unobserved", "incompatible"]
     providers: tuple[str, ...] = ()
+    unavailable_providers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +123,8 @@ class ProcedureFrontier:
 
 def _without_provider(frontier: Sequence[ProcedureFrontier]) -> tuple[Precondition, ...]:
     return tuple(item for _, item in _canonical([
-        need.requirement for path in frontier for need in path.obstructions if not need.providers
+        need.requirement for path in frontier for need in path.obstructions
+        if not need.providers and not need.unavailable_providers
     ]))
 
 
@@ -179,6 +182,7 @@ def plan_procedure(
     requirements: Sequence[Precondition],
     *,
     eligible: Collection[str] | None = None,
+    backends: Mapping[Backend, BackendExecutor] | None = None,
     max_steps: int,
     max_expansions: int,
 ) -> ProcedurePlan:
@@ -190,7 +194,7 @@ def plan_procedure(
     No match is a statement about this finite search, not general inability.
     """
 
-    search = _search_procedure_plans(registry, state, requirements, eligible=eligible,
+    search = _search_procedure_plans(registry, state, requirements, eligible=eligible, backends=backends,
         max_steps=max_steps, max_expansions=max_expansions, max_plans=1, distinct_paths=False)
     return search.plans[0] if search.plans else ProcedurePlan(
         search.requirements, (), False, search.expanded, search.reason, frontier=search.frontier,
@@ -204,6 +208,7 @@ def plan_procedure_candidates(
     requirements: Sequence[Precondition],
     *,
     eligible: Collection[str] | None = None,
+    backends: Mapping[Backend, BackendExecutor] | None = None,
     max_steps: int,
     max_expansions: int,
     max_plans: int,
@@ -214,7 +219,7 @@ def plan_procedure_candidates(
     padding after an already satisfied goal. Hitting any supplied bound is
     reported separately from exhausting the dependency frontier.
     """
-    return _search_procedure_plans(registry, state, requirements, eligible=eligible,
+    return _search_procedure_plans(registry, state, requirements, eligible=eligible, backends=backends,
         max_steps=max_steps, max_expansions=max_expansions, max_plans=max_plans, distinct_paths=True)
 
 
@@ -224,6 +229,7 @@ def _search_procedure_plans(
     requirements: Sequence[Precondition],
     *,
     eligible: Collection[str] | None,
+    backends: Mapping[Backend, BackendExecutor] | None,
     max_steps: int,
     max_expansions: int,
     max_plans: int,
@@ -251,6 +257,10 @@ def _search_procedure_plans(
         (p for p in available if not p.retired),
         key=lambda p: (-p.value.net, p.procedure_id),
     )
+    executable = (
+        frozenset(p.procedure_id for p in candidates) if backends is None else
+        _executable_procedure_ids({p.procedure_id: p for p in registry.procedures()}, backends)
+    )
     by_effect: dict[str, list[tuple[str, Effect]]] = {}
     for procedure in candidates:
         for effect in procedure.signature.effects:
@@ -275,14 +285,18 @@ def _search_procedure_plans(
         bindings = tuple(registry.plan_binding(identity) for identity in path)
         if None in bindings:
             return
-        missing = tuple(
-            ProcedureObstruction(item, "incompatible" if item.key in state else "unobserved",
-                                 tuple(identity for identity, effect in by_effect.get(item.key, ())
-                                       if _effect_may_meet(effect, item)))
-            for _, item in needed if not item.satisfied_by(state)
-        )
+        missing = []
+        for _, item in needed:
+            if item.satisfied_by(state):
+                continue
+            providers = tuple(identity for identity, effect in by_effect.get(item.key, ()) if _effect_may_meet(effect, item))
+            missing.append(ProcedureObstruction(
+                item, "incompatible" if item.key in state else "unobserved",
+                tuple(identity for identity in providers if identity in executable),
+                tuple(identity for identity in providers if identity not in executable),
+            ))
         if missing:
-            blocked.append(ProcedureFrontier(path, bindings, missing, observations, reason))
+            blocked.append(ProcedureFrontier(path, bindings, tuple(missing), observations, reason))
 
     def result(complete: bool, reason: str) -> ProcedurePlanSearch:
         return ProcedurePlanSearch(requested, tuple(plans), expanded, complete, reason, tuple(blocked), truncated)
@@ -294,7 +308,7 @@ def _search_procedure_plans(
             keep_blocked(needed, suffix, obligations, "depth_limit")
             continue
         relevant = {identity for _, item in needed for identity, effect in by_effect.get(item.key, ())
-                    if _effect_may_meet(effect, item)}
+                    if identity in executable and _effect_may_meet(effect, item)}
         has_predecessor = False
         for procedure in candidates:
             if procedure.procedure_id not in relevant:
