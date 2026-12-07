@@ -680,15 +680,22 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
             role_label = _role_label(head, unit_at=token.i + 1 if measure is not None else None)
         literal = Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure, role_label=role_label)
         predicate = _requested_governor(token, predicates)
+        locator_owner = head.head
+        if (head.dep_ == "prep" and locator_owner.dep_ in {"dobj", "obj"}
+                and locator_owner.idx in stands_in and locator_owner.head.i == predicate):
+            # A parser can attach a complement to the direct literal instead
+            # of to the predicate. The literal has no internal qualifier. The
+            # consuming contract still has to name this preposition and anchor.
+            locator_owner = locator_owner.head
         if token.dep_ in ("dobj", "obj") and predicate == head.i:
             out.append(replace(literal, clause_content=ClauseContent.DIRECT_OPERAND,
                                clause_at=_back(written, head.idx - ahead)))
         elif (token.dep_ == "pobj" and head.dep_ == "prep" and head.pos_ == "ADP"
-              and head.lemma_.isalpha() and predicate == head.head.i
-              and sum(child.dep_ in ("dobj", "obj") for child in head.head.children) == 1
+              and head.lemma_.isalpha() and predicate == locator_owner.i
+              and sum(child.dep_ in ("dobj", "obj") for child in locator_owner.children) == 1
               and all(child.dep_ in ("det", "punct") for child in token.children)):
             operand = PrepositionalOperand(head.lemma_.casefold())
-            out.append(replace(literal, clause_content=operand, clause_at=_back(written, head.head.idx - ahead),
+            out.append(replace(literal, clause_content=operand, clause_at=_back(written, locator_owner.idx - ahead),
                                construction_span=(_back(written, head.idx - ahead), end)))
         else:
             out.append(literal)
@@ -1196,6 +1203,52 @@ def _direct_operand(said: str, written: Sequence[tuple[str, str, int, int]]) -> 
     observed = next((value for _, value, start, stop in written if (start, stop) == (begin, end)),
                     said[begin:end])
     return begin, end, observed
+
+
+def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
+    """Read a closed polar presence question about an exact written operand."""
+    from core.language.search_request import asks_to_check
+
+    written = _written_in(said)
+    if len(written) != 1:
+        return None
+    sort, value, start, end = written[0]
+    probe = Held(value, sort, "existential subject", "what was said", (start, end), clause_content=ClauseContent.DIRECT_OPERAND,
+                 utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+    if not _has_the_semantic_type(probe, kind):
+        return None
+
+    plain, begins = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    markers = [word for word in doc if word.idx - ahead in begins]
+    if len(markers) != 1:
+        return None
+    subject, = markers
+    copula = subject.head
+    if subject.dep_ not in {"nsubj", "attr"} or copula.lemma_ != "be" or "Pres" not in copula.morph.get("Tense"):
+        return None
+    there = [word for word in (*copula.children, *subject.children) if word.dep_ in {"expl", "advmod"}
+             and word.lemma_.casefold() == "there"]
+    if len(there) != 1:
+        return None
+    # A literal presence test is independent of how the predicate is
+    # qualified. Admit only the existential clause itself and, optionally,
+    # a request the existing verification reader reads as its wrapper.
+    terms = {subject.i, there[0].i, copula.i, *(word.i for word in subject.children if word.dep_ == "det")}
+    inner = {word.i for word in copula.subtree if not (word.is_space or word.is_punct or word.dep_ == "mark")}
+    if inner != terms:
+        return None
+    if copula.dep_ == "ROOT":
+        return probe if said.rstrip().endswith("?") else None
+    if copula.head.i not in requested_predicates(doc) or doc[0].sent.root.i != copula.head.i:
+        return None
+    checked = asks_to_check(said, explicit_only=True)
+    lo, hi = min(terms), max(terms)
+    clause_start = _back(written, doc[lo].idx - ahead)
+    clause_end = _back(written, doc[hi].idx + len(doc[hi].text) - ahead)
+    return probe if checked.only_explicit_claim and checked.claim == said[clause_start:clause_end] else None
 
 
 def _direct_identity_operand(
@@ -2164,6 +2217,15 @@ def bind_exact_operation_request(
         return None, ""
     selector, = selectors
     operations = operation_argument_contracts(form, selector)
+    effect_reader = getattr(form, "observed_argument_effect", None)
+    if callable(effect_reader) and (reading := effect_reader(said)) is not None:
+        forecast, observed_operands = reading
+        evidence = tuple(held_in(said)) + tuple(observed_operands)
+        verified = what_each_input_is(form, evidence, said=said, near=lambda *_: {},
+                                      order=lambda *_: None, operation_effects=forecast)
+        if verified.ready and verified.given.get(selector) in eligible:
+            return verified, ""
+        return None, "The requested effect could not be bound to a complete read"
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     plain = _operation_grammar(plain, operations)
@@ -2248,6 +2310,10 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             one for one in has
             if one.outside or one.utterance_digest in ("", request_digest)
         )
+        effect_reader = getattr(form, "observed_argument_effect", None)
+        if operation_effects is None and callable(effect_reader) and (reading := effect_reader(said)) is not None:
+            operation_effects, observed_operands = reading
+            has += tuple(observed_operands)
     try:
         return _bind_inputs(form, has, hers=hers, said=said, finds_out=finds_out, near=near, order=order,
                             references=references, operation_effects=operation_effects)

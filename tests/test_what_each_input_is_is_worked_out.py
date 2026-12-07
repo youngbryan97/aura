@@ -2069,11 +2069,13 @@ def test_unaddressed_text_cannot_supply_an_identity_field_even_with_unanimous_fi
         assert not bound.given and "identity" in bound.open["receiver"]
 
 
-@pytest.mark.parametrize(("said", "target"), [
-    ("Duplicate /tmp/working.pdf as /tmp/archive.pdf", "/tmp/working.pdf"),
-    ("Inspect https://example.org/manifest beside https://example.org/other", "https://example.org/manifest"),
+@pytest.mark.parametrize(("said", "target", "expected"), [
+    ("Duplicate /tmp/working.pdf as /tmp/archive.pdf", "/tmp/working.pdf",
+     {"path": "/tmp/working.pdf", "destination": "/tmp/archive.pdf"}),
+    ("Inspect https://example.org/manifest beside https://example.org/other", "https://example.org/manifest",
+     {"address": "https://example.org/manifest"}),
 ])
-def test_the_declared_literal_operand_binds_without_slot_scores(said, target):
+def test_the_declared_literal_operand_binds_without_slot_scores(said, target, expected):
     from core.runtime.argument_types import WebAddress
     from core.skills.file_operation import FileOpInput
 
@@ -2082,13 +2084,15 @@ def test_the_declared_literal_operand_binds_without_slot_scores(said, target):
 
     form, field = (WebForm, "address") if target.startswith("https:") else (FileOpInput, "path")
     bound = what_each_input_is(form, held_in(said), said=said, near=lambda *_: {})
-    assert bound.given == {field: target}
+    assert bound.given == expected
     assert said[slice(*bound.came_from[field].at)] == target
 
 
 @pytest.mark.parametrize(("said", "destination"), [
     ("Rename /tmp/notes.md to /tmp/notes-old.md", "/tmp/notes-old.md"),
     ("Transfer /tmp/notes.md to /tmp/archive.md", "/tmp/archive.md"),
+    ("Duplicate /tmp/notes.md as /tmp/archive.md", "/tmp/archive.md"),
+    ("Back up /tmp/notes.md into /tmp/archive.md", "/tmp/archive.md"),
     ("Copy /tmp/notes.md beside /tmp/archive.md", None),
     ("Copy /tmp/notes.md to /tmp/archive.md and /tmp/other.md", None),
     ("Don't copy /tmp/notes.md to /tmp/archive.md", None),

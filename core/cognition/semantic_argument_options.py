@@ -548,20 +548,24 @@ class OperationEffectEvidence:
     before: Mapping[str, Any]
     forecasts: Mapping[str, EffectForecast]
     argument_inputs: Mapping[str, str] = field(default_factory=dict)
+    required_arguments: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.source.strip() or not self.selector.strip() or not self.requested.keys:
             raise ValueError("operation effect evidence requires a source, selector and requested effect")
-        argument_inputs = dict(self.argument_inputs)
+        argument_inputs, required = dict(self.argument_inputs), frozenset(self.required_arguments)
         if (any(type(name) is not str or not name.strip() for name in (*argument_inputs, *argument_inputs.values()))
-                or len(set(argument_inputs.values())) != len(argument_inputs)):
+                or len(set(argument_inputs.values())) != len(argument_inputs) or required - argument_inputs.keys()):
             raise ValueError("effect inputs must refer to distinct, named arguments and observations")
         object.__setattr__(self, "before", MappingProxyType(deepcopy(dict(self.before))))
         object.__setattr__(self, "forecasts", MappingProxyType(dict(self.forecasts)))
         object.__setattr__(self, "argument_inputs", MappingProxyType(argument_inputs))
+        object.__setattr__(self, "required_arguments", required)
 
     def unique_option(self, possible: Iterable[str], *, bound_arguments: Mapping[str, Any] | None = None) -> str | None:
         """Bind only if one option is proved and every rival is refuted."""
+        if self.required_arguments and (bound_arguments is None or self.required_arguments - bound_arguments.keys()):
+            return None
         before = dict(self.before)
         if bound_arguments is not None:
             for argument, observation in self.argument_inputs.items():

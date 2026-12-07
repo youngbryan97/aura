@@ -15,6 +15,7 @@ from core.runtime.argument_types import (
 )
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
+from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 logger = logging.getLogger(__name__)
@@ -22,9 +23,7 @@ logger = logging.getLogger(__name__)
 
 #: The actions this skill performs. Declared once, so the schema, the
 #: governance check and the code that dispatches them cannot disagree.
-FILE_ACTIONS: tuple[str, ...] = (
-    "read", "list", "exists", "write", "append", "patch", "move", "copy", "delete",
-)
+FILE_ACTIONS = tuple(FILE_OPERATION_CONTRACTS)
 
 _DESTINATION_ACTIONS = frozenset({"move", "copy"})
 _RANGE_ACTIONS = frozenset({"read", "patch"})
@@ -97,12 +96,28 @@ class FileOpInput(OperationInput):
         None, description="Content for write, append, or patch actions.")
     destination: Annotated[
         str | None, ArgumentType.FILESYSTEM_PATH, PrepositionalOperand("to", anchor="path"),
+        PrepositionalOperand("into", anchor="path"), PrepositionalOperand("as", anchor="path"),
         OperationField("action", _DESTINATION_ACTIONS, _DESTINATION_ACTIONS),
     ] = Field(None, description="Destination path for move or copy actions.")
     start_line: Annotated[Optional[int], IntervalEndpoint("line", "lower"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
         None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
     end_line: Annotated[Optional[int], IntervalEndpoint("line", "upper"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
         None, description="Ending line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
+
+    @classmethod
+    def observed_argument_effect(cls, request: str):
+        """A closed question about path presence is a read of that property."""
+        from core.cognition.procedure import Precondition
+        from core.cognition.semantic_argument_options import RequestedEffects
+        from core.cognition.what_each_input_is import literal_existence_question
+        from core.skills.file_operation_effects import FileEffect, FileResult, file_operation_evidence
+
+        operand = literal_existence_question(request, ArgumentType.FILESYSTEM_PATH)
+        if operand is None:
+            return None
+        expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.PRESENCE.value),))
+        return file_operation_evidence(request, source=operand.source, requested=expected,
+                                       observed_arguments={"path": operand.value}), (operand,)
 
     @model_validator(mode="after")
     def _requirements_for_operation(self) -> "FileOpInput":
