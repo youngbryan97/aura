@@ -187,3 +187,37 @@ def test_a_reset_keeps_states_with_any_surviving_predecessor():
     worlds.exclude_products((({}, "all source states ruled out"),))
     assert worlds.project((), max_work=100).worlds.count() == 0
     assert worlds.transition_affine({"previous": (0, 7)}, max_work=100).worlds.count() == 0
+
+
+def test_budgeted_refutation_charges_symbolic_work_and_never_partially_applies():
+    from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
+
+    huge = 10**32
+    worlds = IntegerPossibilities({"x": range(huge), "y": range(2)})
+    first_half = (("x", range(huge // 2)),)
+    before = worlds.retained_worlds_key()
+    refused = worlds.exclude_product_within(first_half, "measured restriction", max_work=1)
+    assert refused.reason and refused.removed == 0 and refused.work == 0
+    assert worlds.retained_worlds_key() == before
+
+    cut = worlds.exclude_product_within(first_half, "measured restriction", max_work=30)
+    assert not cut.reason and cut.removed == huge
+    assert worlds.count() == huge
+    repeated = worlds.exclude_product_within(first_half, "measured restriction", max_work=30)
+    assert not repeated.reason and repeated.removed == 0
+    assert worlds.count() == huge
+
+    pieces = IntegerProgressions(tuple(range(index, index + 1) for index in range(0, 40, 2)))
+    outside = (("x", pieces),)
+    assert worlds.exclude_product_within(outside, "another reading", max_work=30).reason
+    assert worlds.count() == huge
+
+
+def test_budgeted_refutation_returns_the_capacity_limit_without_changing_the_space():
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    worlds = IntegerPossibilities({"x": range(100)}, max_terms=1)
+    before = worlds.retained_worlds_key()
+    cut = worlds.exclude_product_within((("x", range(0, 100, 2)),), "partial reading", max_work=30)
+    assert "representation budget" in cut.reason and cut.removed == 0 and cut.work > 0
+    assert worlds.retained_worlds_key() == before

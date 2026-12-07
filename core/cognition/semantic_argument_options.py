@@ -423,14 +423,13 @@ class EffectForecast:
                 # Bound symbolic intersection work across candidates as well
                 # as the Floor evaluations producing the individual classes.
                 for cell in without_effect:
-                    work = retained.term_count
-                    if evaluation.remaining < work:
-                        break
-                    evaluation.remaining -= work
-                    removed = retained.exclude_products(((dict(cell.domain), key),))
-                    if removed:
+                    cut = retained.exclude_product_within(cell.domain, key, max_work=evaluation.remaining)
+                    evaluation.remaining -= cut.work
+                    if cut.reason:
+                        continue
+                    if cut.removed:
                         excluded_by.add(key)
-                        possible_count -= removed
+                        possible_count -= cut.removed
                     if possible_count == 0:
                         joint = frozenset(excluded_by)
                         break

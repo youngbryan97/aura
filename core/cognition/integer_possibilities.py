@@ -151,6 +151,13 @@ class IntegerProjection:
     reason: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class IntegerExclusion:
+    removed: int
+    work: int
+    reason: str = ""
+
+
 class _ProjectionLimit(Exception):
     pass
 
@@ -472,36 +479,62 @@ class IntegerPossibilities:
         advanced._deferred = tuple(IntegerRefutation(image(cut.domain), cut.because) for cut in self._deferred)
         return advanced
 
+    def _one_refutation(self, axes: Mapping[str, Iterable[int]], reason: str) -> IntegerRefutation | None:
+        if axes.keys() - self.unknowns.keys():
+            raise KeyError("the refutation belongs to a different possibility space")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("a refutation needs its evidence")
+        overlap = _intersect(self._domain, {name: integer_choices(values) for name, values in axes.items()})
+        return IntegerRefutation(overlap, reason) if overlap is not None else None
+
+    def _subtract(self, refutation: IntegerRefutation) -> int | None:
+        axes = dict(refutation.domain)
+        revised = self._terms.copy()
+        removed = 0
+        for term, coefficient in self._terms.items():
+            intersection = _intersect(term, axes)
+            if intersection is None:
+                continue
+            removed += coefficient * _volume(intersection)
+            revised[intersection] = revised.get(intersection, 0) - coefficient
+            if not revised[intersection]:
+                del revised[intersection]
+        if len(revised) > self._max_terms:
+            return None
+        self._terms = revised
+        if refutation not in self._applied:
+            self._applied.append(refutation)
+        return removed
+
+    def exclude_product_within(self, cell: Domain, reason: str, *, max_work: int) -> IntegerExclusion:
+        """Apply one already normalized cut if the caller can pay for its representation."""
+        axes = dict(cell)
+        # Charge the envelope and every signed term before constructing an
+        # intersection. Progressions are charged by pieces, not cardinality.
+        work = self.representation_work + (1 + self.term_count) * sum(_axis_work(axis) for axis in axes.values())
+        if work > max_work:
+            return IntegerExclusion(0, 0, "the refutation exceeded the work budget")
+        refutation = self._one_refutation(axes, reason)
+        if refutation is None:
+            return IntegerExclusion(0, work)
+        removed = self._subtract(refutation)
+        if removed is None:
+            return IntegerExclusion(0, work, "the refutation exceeded the representation budget")
+        self._deferred = tuple(item for item in self._deferred if item != refutation)
+        return IntegerExclusion(removed, work)
+
     def exclude_products(self, exclusions: Iterable[tuple[Mapping[str, Iterable[int]], str]]) -> int:
         """Apply proved exclusions only, preserving unsupported and deferred worlds."""
-        pending = []
-        for axes, reason in exclusions:
-            if axes.keys() - self.unknowns.keys():
-                raise KeyError("the refutation belongs to a different possibility space")
-            if not isinstance(reason, str) or not reason.strip():
-                raise ValueError("a refutation needs its evidence")
-            overlap = _intersect(self._domain, {name: integer_choices(values) for name, values in axes.items()})
-            if overlap is not None:
-                pending.append(IntegerRefutation(overlap, reason))
-
-        if not pending:
-            return 0
-        before = self.count()
+        pending = [refutation for axes, reason in exclusions
+                   if (refutation := self._one_refutation(axes, reason)) is not None]
         deferred = dict.fromkeys(self._deferred)
+        total = 0
         for refutation in pending:
-            domains = dict(refutation.domain)
-            revised = self._terms.copy()
-            for term, coefficient in self._terms.items():
-                intersection = _intersect(term, domains)
-                if intersection is not None:
-                    revised[intersection] = revised.get(intersection, 0) - coefficient
-            revised = {term: value for term, value in revised.items() if value}
-            if len(revised) > self._max_terms:
+            removed = self._subtract(refutation)
+            if removed is None:
                 deferred[refutation] = None
                 continue
-            self._terms = revised
+            total += removed
             deferred.pop(refutation, None)
-            if refutation not in self._applied:
-                self._applied.append(refutation)
         self._deferred = tuple(deferred)
-        return before - self.count()
+        return total

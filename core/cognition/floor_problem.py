@@ -20,7 +20,7 @@ from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
 )
 from core.cognition.integer_possibilities import (
-    IntegerChoices, IntegerPossibilities, IntegerProgressions, _axis_work, choices_size, integer_choices,
+    IntegerChoices, IntegerPossibilities, IntegerProgressions, choices_size, integer_choices,
 )
 from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
 
@@ -318,14 +318,11 @@ def _source_worlds(
     for exclusion in problem.refutations:
         if exclusion.where.keys() - problem.state_space.keys():
             raise ValueError("a source refutation refers to an undeclared field")
-        axes = {name: _choices(values) for name, values in exclusion.where.items()}
-        cost = worlds.representation_work + (1 + worlds.term_count) * sum(_axis_work(axis) for axis in axes.values())
-        if work + cost > fuel:
-            return None, work, "source refutations exceeded the computation budget"
-        work += cost
-        worlds.exclude_products(((axes, exclusion.because),))
-        if worlds.deferred:
-            return None, work, "a source refutation exceeded the representation budget"
+        cell = tuple((name, _choices(values)) for name, values in exclusion.where.items())
+        cut = worlds.exclude_product_within(cell, exclusion.because, max_work=fuel - work)
+        work += cut.work
+        if cut.reason:
+            return None, work, cut.reason
     return worlds, work, ""
 
 
