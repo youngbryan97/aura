@@ -2190,9 +2190,8 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
     enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
-    named_operations = {
-        name: _one_of(said, fields[name], near, named_only=True, operation=True)[0] for name in operations
-    }
+    operation_mentions = {name: _operation_mentions(said, fields[name], contracts) for name, contracts in operations.items()}
+    named_operations = {name: mention.choice for name, mention in operation_mentions.items()}
     if operation_effects is not None:
         selector = operation_effects.selector
         digest = hashlib.sha256(said.encode()).hexdigest()
@@ -2395,23 +2394,23 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     required_arguments: set[str] = set()
     for name, contracts in operations.items():
         info = fields[name]
-        served = {
-            option.casefold().replace("_", " ") for option, contract in contracts.items()
-            if contract.accepts_supplied(requested)
-        }
+        served = {option for option, contract in contracts.items() if contract.accepts_supplied(requested)}
         declared_effect = operation_effects is not None and operation_effects.selector == name
+        mention = operation_mentions[name]
+        chosen = mention.choice if mention.choice in served else None
+        may_default = not mention.conflicted and mention.choice is None and not info.is_required()
         if declared_effect:
-            named = named_operations[name]
             eligible = (option for option, contract in contracts.items()
-                        if (named is None or named == option) and contract.accepts_supplied(requested))
+                        if (mention.choice is None or mention.choice == option) and contract.accepts_supplied(requested))
             unresolved_effect_inputs = operation_effects.argument_inputs.keys() & (requested - given.keys())
+            if mention.conflicted or not said.strip():
+                operation_gaps[name] = "the request does not settle how the named operations are being used"
+                continue
             chosen = None if unresolved_effect_inputs else operation_effects.unique_option(eligible, bound_arguments=given)
             may_default = False
             if chosen is None:
                 operation_gaps[name] = "the independently requested effects do not establish a unique compatible operation"
                 continue
-        else:
-            chosen, may_default = _one_of(said, info, near, served, operation=True)
         if chosen is not None:
             given[name] = chosen
             came_from[name] = Held(
@@ -2534,37 +2533,42 @@ def _operation_grammar(plain: str, operations: Iterable[Any]) -> str:
     return plain
 
 
-def _named_operation(
-    plain: str, info: Any, options: Mapping[str, Any], served: Collection[str] | None,
-) -> tuple[Any | None, bool]:
-    """Bind an operation named as a requested predicate or a declared object modifier."""
-    doc, _ = _read_as_asked(plain)
+@dataclass(frozen=True, slots=True)
+class _OperationMention:
+    choice: str | None = None
+    conflicted: bool = False
+
+
+def _operation_mentions(said: str, info: Any, options: Collection[str]) -> _OperationMention:
+    """Read an operation named as a requested predicate or a declared object modifier."""
+    names = {one.casefold().replace("_", " "): one for one in options}
+    plain = _in_plain_words(said, _written_in(said))[0]
+    doc, _ = _read_as_asked(_operation_grammar(plain, options))
     if doc is None:
-        return None, not plain.strip() and not info.is_required()
+        return _OperationMention(conflicted=bool(plain.strip()))
     predicates = requested_predicates(doc)
     roles = {rule.label for rule in _argument_metadata(info) if isinstance(rule, ArgumentRole)}
-    named = {index: doc[index].lemma_.casefold() for index in predicates if doc[index].lemma_.casefold() in options}
+    named = {index: doc[index].lemma_.casefold() for index in predicates if doc[index].lemma_.casefold() in names}
     named.update({
         modifier.i: modifier.text.casefold()
         for index in predicates
         for operand in doc[index].children
         if operand.dep_ in ("obj", "dobj") and operand.lemma_.casefold() in roles
         for modifier in operand.children
-        if modifier.dep_ in ("compound", "amod") and modifier.text.casefold() in options
+        if modifier.dep_ in ("compound", "amod") and modifier.text.casefold() in names
     })
-    mentions = {token.i for token in doc if token.text.casefold() in options or token.lemma_.casefold() in options}
+    mentions = {token.i for token in doc if token.text.casefold() in names or token.lemma_.casefold() in names}
     choices = set(named.values())
-    if mentions - named.keys() or len(choices) > 1:
-        return None, False
+    if not predicates or mentions - named.keys() or len(choices) > 1:
+        return _OperationMention(conflicted=True)
     if choices:
         selected, = choices
-        return (options[selected] if served is None or selected in served else None), False
-    return None, bool(predicates) and not info.is_required()
+        return _OperationMention(names[selected])
+    return _OperationMention()
 
 
 def _one_of(
-    said: str, info: Any, near: Near, served: Collection[str] | None = None, *, named_only: bool = False,
-    operation: bool = False,
+    said: str, info: Any, near: Near, served: Collection[str] | None = None,
 ) -> tuple[Any | None, bool]:
     """Which of a set what was asked says: the one that is an act asked of her, by its grammar, else the one her encoder
     finds clearly nearest what each act asked of her does. Where nothing is asked, a question put to her is read in its
@@ -2582,8 +2586,6 @@ def _one_of(
     written = {str(getattr(one, "value", one)).casefold().replace("_", " "): one for one in options}
     does = _what_each_does(info, options)
     plain = _in_plain_words(said, _written_in(said))[0]
-    if operation:
-        return _named_operation(_operation_grammar(plain, options), info, written, served)
     verbs, acts = the_verbs_asked_of_her(plain), the_acts_asked_of_her(plain)
     named = set(verbs or ()) & set(written)
     if acts is None:
@@ -2605,7 +2607,7 @@ def _one_of(
             return None, False
     if len(named) == 1:
         return written[named.pop()], False
-    if named or named_only:
+    if named:
         return None, False
     # What a form does where nothing says otherwise is what it is given, and an act being like another of the set does
     # not say otherwise. An act asked in other words than any of their names is left to be asked about: read by how near

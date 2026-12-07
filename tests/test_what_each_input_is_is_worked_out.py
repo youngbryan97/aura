@@ -290,11 +290,40 @@ def test_the_operation_default_cannot_ignore_a_supplied_inactive_argument():
 def test_an_operation_mentioned_as_content_cannot_name_the_requested_effect(words, expected):
     from core.skills.http_request import HttpRequestInput
 
-    def no_similarity(*_):
-        pytest.fail("an operation selector must be read from its grammatical role")
+    info = HttpRequestInput.model_fields["method"]
+    result = inputs._operation_mentions(words, info, operation_argument_contracts(HttpRequestInput, "method"))
+    assert (result.choice, not result.conflicted and result.choice is None) == expected
 
-    result = inputs._one_of(words, HttpRequestInput.model_fields["method"], no_similarity, operation=True)
-    assert result == expected
+
+@pytest.mark.parametrize(("words", "expected"), [
+    ("Fetch https://example.org/status", "GET"),
+    ("GET https://example.org/status", "GET"),
+    ("POST https://example.org/status", None),
+    ("Do not GET https://example.org/status", None),
+    ("Either HEAD or GET https://example.org/status", None),
+    ("Explain a POST request to https://example.org/status", None),
+])
+def test_a_proved_forecast_cannot_fill_an_unsettled_operation_mention(words, expected):
+    import hashlib
+
+    from core.cognition.procedure import Effect, Precondition, Signature
+    from core.cognition.semantic_argument_options import EffectForecast, OperationEffectEvidence, RequestedEffects
+    from core.skills.http_request import HttpRequestInput
+
+    def forecast(value):
+        return EffectForecast(Signature(effects=(Effect("result", "integer", value),)))
+
+    evidence = OperationEffectEvidence(
+        hashlib.sha256(words.encode()).hexdigest(), "observed result requirement", "method",
+        RequestedEffects(required=(Precondition("result", "integer", 2),)), {},
+        {option: forecast(2 if option == "GET" else 0)
+         for option in operation_argument_contracts(HttpRequestInput, "method")},
+    )
+    got = what_each_input_is(HttpRequestInput, held_in(words), said=words, near=lambda *_: {},
+                             operation_effects=evidence)
+
+    assert got.given.get("method") == expected
+    assert ("method" in got.open) == (expected is None)
 
 
 ROOT = Path(__file__).resolve().parents[1]
