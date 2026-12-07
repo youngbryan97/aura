@@ -10,15 +10,17 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from core.config import config
 from core.runtime.errors import record_degradation
+from core.runtime.shared_read import SharedRead
 
 logger = logging.getLogger("Knowledge.Graph")
+_HEALTH_TIMEOUT_S = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +38,7 @@ class PersistentKnowledgeGraph:
         if db_path is None:
             db_path = str(canonical_path)
         self.db_path = db_path
+        self._health_reads = SharedRead(capacity=1, retention_s=0.0)
         
         # Issue 13 Hardening: SafeDatabaseLock with timeout protection
         from infrastructure.resilience import SafeDatabaseLock
@@ -134,35 +137,38 @@ class PersistentKnowledgeGraph:
             return not runtime_live
 
     async def check_health(self) -> dict[str, Any]:
-        """Diagnostic health check for the persistence layer."""
+        """Observe SQLite without running an integrity scan on the event loop."""
+        try:
+            return await self._health_reads.read(
+                self.db_path, lambda: asyncio.to_thread(self._read_health), wait_s=_HEALTH_TIMEOUT_S,
+            )
+        except TimeoutError:
+            return {"status": "unknown", "db_path": self.db_path, "wal_mode": None, "integrity_ok": None,
+                    "node_count": None, "error": "the integrity probe exceeded its time budget"}
+
+    def _read_health(self) -> dict[str, Any]:
+        deadline = time.monotonic() + _HEALTH_TIMEOUT_S
         health = {
-            "status": "healthy",
+            "status": "unknown",
             "db_path": self.db_path,
-            "wal_mode": False,
-            "integrity_ok": False,
-            "node_count": 0
+            "wal_mode": None,
+            "integrity_ok": None,
+            "node_count": None,
         }
         try:
-            with self._get_conn() as conn:
-                # 1. Check Journal Mode
-                res = conn.execute("PRAGMA journal_mode;").fetchone()
-                health["wal_mode"] = (res[0].lower() == "wal") if res else False
-                
-                # 2. Check Integrity
-                res = conn.execute("PRAGMA integrity_check;").fetchone()
-                health["integrity_ok"] = (res[0].lower() == "ok") if res else False
-                
-                # 3. Quick Stats
-                health["node_count"] = self.count_nodes()
-                
-            if not health["wal_mode"] or not health["integrity_ok"]:
-                health["status"] = "degraded"
-                
+            source = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(source, uri=True, timeout=_HEALTH_TIMEOUT_S)) as conn:
+                conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 2048)
+                conn.execute("BEGIN")
+                health["wal_mode"] = conn.execute("PRAGMA journal_mode").fetchone()[0].casefold() == "wal"
+                health["integrity_ok"] = conn.execute("PRAGMA integrity_check(1)").fetchall() == [("ok",)]
+                if health["integrity_ok"]:
+                    health["node_count"] = conn.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0]
+                health["status"] = "healthy" if health["wal_mode"] and health["integrity_ok"] else "degraded"
         except (sqlite3.Error, OSError) as e:
             record_degradation('knowledge_graph', e)
-            health["status"] = "error"
+            health["status"] = "unknown" if time.monotonic() >= deadline else "error"
             health["error"] = str(e)
-            
         return health
 
     def _init_schema(self):

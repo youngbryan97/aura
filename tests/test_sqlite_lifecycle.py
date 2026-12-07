@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -54,6 +56,42 @@ def test_corrupt_knowledge_snapshot_never_appears_in_the_archive(tmp_path: Path)
     archive = EternalRecord(tmp_path / "archive")
     assert archive.create_snapshot(source) is None
     assert list(archive.records_dir.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_concurrent_graph_health_checks_share_one_off_loop_read(tmp_path, monkeypatch):
+    from core.memory.knowledge_graph import PersistentKnowledgeGraph
+
+    graph = PersistentKnowledgeGraph(str(tmp_path / "live-graph.db"))
+    loop = asyncio.get_running_loop()
+    caller = threading.get_ident()
+    started = asyncio.Event()
+    release = threading.Event()
+    checked = []
+    read_health = graph._read_health
+
+    def read():
+        checked.append(threading.get_ident())
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(4)
+        return read_health()
+
+    monkeypatch.setattr(graph, "_read_health", read)
+    first = asyncio.create_task(graph.check_health())
+    second = None
+    try:
+        await asyncio.wait_for(started.wait(), 4)
+        second = asyncio.create_task(graph.check_health())
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        release.set()
+    assert second is not None
+    result = await second
+    assert len(checked) == 1 and checked[0] != caller
+    assert result["status"] == "healthy" and result["node_count"] == 0
 
 
 def test_cached_connections_are_globally_closed_and_recreated(tmp_path: Path) -> None:
