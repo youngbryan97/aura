@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 import time
 from collections import deque
@@ -27,6 +28,7 @@ from core.search.page_text import observed_page_passages
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
+from core.utils.readable_text import source_text_digest
 
 logger = logging.getLogger("Aura.SearchPipeline")
 
@@ -1225,6 +1227,8 @@ class ResearchSearchPipeline:
                     )
                 continue
 
+            raw_digest = hashlib.sha256(page.text.encode("utf-8", errors="replace")).hexdigest()
+            material_digest = source_text_digest(page.text) if page.resolved_url else ""
             for chunk in self._chunk_page(page):
                 ranked.append(
                         {
@@ -1235,9 +1239,10 @@ class ResearchSearchPipeline:
                             "fetched": True,
                             "fetched_at": page.fetched_at,
                             "document_chars": len(page.text),
-                            "document_sha256": hashlib.sha256(
-                                page.text.encode("utf-8", errors="replace")
-                            ).hexdigest(),
+                            "document_sha256": raw_digest,
+                            "material_digest": material_digest,
+                            "resolved_url": page.resolved_url,
+                            "canonical_url": page.canonical_url,
                             "score": self._score_chunk(
                                 query_tokens,
                                 quoted_phrases,
@@ -1664,22 +1669,34 @@ class ResearchSearchPipeline:
         # A multi-source synthesis would give its first citation ownership
         # of every other page's words when the corpus later returned it.
         try:
-            from core.knowledge.local_corpus import get_local_corpus_store
+            from core.knowledge.local_corpus import PublishedPassage, get_local_corpus_store
 
             def write_passages() -> None:
                 corpus = get_local_corpus_store()
                 if not corpus.has_documents():
                     return
                 for row in readings:
-                    identity = json.dumps([row["url"], row["document_sha256"], row["text"]], ensure_ascii=False)
+                    resolved, digest = row.get("resolved_url"), row.get("material_digest")
+                    canonical = row.get("canonical_url") or ""
+                    publication = None
+                    if (isinstance(resolved, str) and resolved and isinstance(digest, str)
+                            and re.fullmatch(r"[0-9a-f]{64}", digest) and isinstance(canonical, str)):
+                        publication = PublishedPassage(
+                            row["text"], resolved, digest, row["fetched_at"], canonical, row["url"],
+                        )
+                        parts = [resolved, digest, row["text"], canonical, row["url"]]
+                    else:
+                        parts = [row["url"], row["document_sha256"], row["text"]]
+                    identity = json.dumps(parts, ensure_ascii=False)
                     corpus.add_retained_document(
                         (row["title"] or row["url"])[:300],
                         self._build_memory_note(artifact, [row]),
                         artifact_id=hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+                        publication=publication,
                     )
 
             await asyncio.to_thread(write_passages)
-        except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:
+        except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError, sqlite3.Error) as exc:
             record_degradation(
                 "research_pipeline", exc, severity="debug",
                 action="corpus writeback skipped",
@@ -1766,6 +1783,9 @@ class ResearchSearchPipeline:
                     "fetched": item.get("fetched") is True,
                     "fetched_at": item.get("fetched_at"),
                     "document_sha256": item.get("document_sha256"),
+                    "material_digest": item.get("material_digest"),
+                    "resolved_url": item.get("resolved_url"),
+                    "canonical_url": item.get("canonical_url"),
                     "score": float(item.get("score", 0.0) or 0.0),
                 }
                 for item in list(result.get("chunks") or [])[:5]

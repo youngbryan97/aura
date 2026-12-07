@@ -101,6 +101,28 @@ def checked_answer(question: str) -> AnswerEvidence | None:
     )
 
 
+def published_library_reading(doc_id: int, *, note_digest: str = "") -> SourceReading | None:
+    """Recover the original observation and check any caller's document witness."""
+    from core.epistemics.what_she_has_verified import SourceReading, source_text_digest
+    from core.knowledge.local_corpus import get_local_corpus_store
+
+    if type(doc_id) is not int or doc_id < 1:
+        return None
+    original = get_local_corpus_store().published_passage(doc_id)
+    if original is None:
+        return None
+    kept, note = original
+    if (type(kept.fetched_at) not in (int, float) or not 0 < kept.fetched_at <= time.time()
+            or (note_digest and note_digest != source_text_digest(note))):
+        return None
+    try:
+        day = time.strftime("%Y-%m-%d", time.localtime(kept.fetched_at))
+    except (OverflowError, OSError, ValueError):
+        return None
+    aliases = (kept.requested_url,) if kept.requested_url and kept.requested_url != kept.url else ()
+    return SourceReading(kept.text, kept.url, kept.material_digest, kept.canonical_url, day, aliases)
+
+
 def _asserted_proposition(question: str) -> str:
     """Admit a single, self-contained declarative clause for literal checking."""
     from core.language.english_grammar import parse

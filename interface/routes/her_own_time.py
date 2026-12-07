@@ -17,7 +17,8 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer as _checked_answer
+from core.epistemics.checked_answer import AnswerEvidence, Reading
+from core.epistemics.checked_answer import checked_answer as _checked_answer
 from core.runtime.errors import record_degradation
 from core.runtime.wall_clock import monotonic_time
 from interface.auth import _require_internal
@@ -183,7 +184,14 @@ async def _looks(
     inquiry: Any, seen: Any, *, checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> Any:
     """Take one reading step within the resources available for the question."""
-    from core.agency.her_inquiries import PAGES, InquiryResource, NotNowError, Page, investigate_one
+    from core.agency.her_inquiries import (
+        PAGES,
+        InquiryResource,
+        NotNowError,
+        Page,
+        investigate_one,
+        page_from_her_library,
+    )
     from core.cognition.asking_her_sources import LIBRARY, MEMORY, WEB, WITHIN_S, read_local_source
     from core.epistemics.checked_answer import checked_passage_answer
     from core.epistemics.what_she_has_verified import SourceReading
@@ -227,8 +235,15 @@ async def _looks(
         result = await read_local_source(question, source)
         if not result.completed:
             raise NotNowError(f"{source} could not be read now")
-        return tuple(Page(piece.address or f"{source}: {piece.where}", piece.where, piece.words, piece.material_digest)
-                     for piece in result.told)
+        pages = []
+        for piece in result.told:
+            page = None
+            if source == LIBRARY and piece.library_document_id is not None and piece.material_digest:
+                page = await page_from_her_library(piece.library_document_id, piece.where,
+                                                   note_digest=piece.material_digest)
+            pages.append(page or Page(piece.address or f"{source}: {piece.where}", piece.where,
+                                      piece.words, piece.material_digest))
+        return tuple(pages)
 
     resources = [InquiryResource(source, partial(local, source=source), WITHIN_S[source]) for source in (LIBRARY, MEMORY)]
     if not has_private_search_address(inquiry.about):

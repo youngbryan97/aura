@@ -9,13 +9,21 @@ lines rather than a list of sites or labels.
 
 from __future__ import annotations
 
+import hashlib
 import re
+from unicodedata import normalize
 from urllib.parse import urljoin, urlparse
 
-__all__ = ["SENTENCE_END", "prose_paragraphs", "prose_of", "published_canonical_url"]
+__all__ = ["SENTENCE_END", "prose_paragraphs", "prose_of", "published_canonical_url", "source_text_digest"]
 
 
 SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*(?:\s|$)")
+
+
+def source_text_digest(text: str) -> str:
+    """Identify identical retrieved material despite display whitespace or Unicode normalization."""
+    normalized = " ".join(normalize("NFC", text).split())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest() if normalized else ""
 
 
 def prose_paragraphs(text: str) -> list[str]:

@@ -387,7 +387,7 @@ def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_p
     assert (web.source, library.source) == (WEB, LIBRARY)
     assert web.address == resolved
     assert web.canonical_url == canonical
-    assert web.related_urls == (mirror,)
+    assert web.related_urls == (address, mirror)
     assert "Plants capture energy" in web.words and "search page only" not in web.words
     assert web.material_digest == source_text_digest(material)
     assert library.address.startswith("library:document/")

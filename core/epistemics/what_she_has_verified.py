@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 
 from core.reasoning.mechanisms import arithmetic_equality_terms, arithmetic_equality_values
 from core.runtime.lockdep import checked_lock
+from core.utils.readable_text import source_text_digest as source_text_digest
 
 logger = logging.getLogger("Aura.Epistemics.Verified")
 
@@ -91,12 +92,6 @@ def publisher(url: str) -> str:
 def counts(tier: str) -> bool:
     """Whether a source of this tier counts toward the two that verify a claim."""
     return tier in _COUNTED
-
-
-def source_text_digest(text: str) -> str:
-    """Identify identical retrieved material despite display whitespace or Unicode normalization."""
-    normalized = " ".join(normalize("NFC", text).split())
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest() if normalized else ""
 
 
 PassageScope = Literal["read_day", "timeless"]

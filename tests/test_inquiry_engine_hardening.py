@@ -143,6 +143,80 @@ def test_local_read_cannot_settle_a_question(monkeypatch, tmp_path):
     assert engine.get_active_question().local_reads == q.local_reads
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_kind", ["independent", "canonical_copy", "stale", "unproven"])
+async def test_inquiries_check_the_original_publications_after_library_reload(tmp_path, monkeypatch, second_kind):
+    from core.agency.her_inquiries import Inquiry, Question
+    from core.container import ServiceContainer
+    from core.epistemics import inquiry_engine as module
+    from core.epistemics.what_she_has_verified import source_text_digest
+    from core.knowledge import local_corpus
+    from core.search.research_pipeline import (
+        ResearchSearchPipeline,
+        SearchArtifactStore,
+        SearchHit,
+        SearchPage,
+    )
+    from interface.routes import her_own_time
+
+    claim = "Copper conducts electricity"
+    first = "https://nist.gov/measured-properties"
+    second = "https://britannica.com/science/conductivity"
+    requested = "https://example.org/redirect-to-measurements"
+    now = time.time()
+    corpus_path = tmp_path / "corpus.db"
+    writer = local_corpus.LocalCorpusStore(corpus_path)
+    writer.add_documents([("Tin", "Tin is a metal.", "wikipedia")])
+    monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda: writer)
+    monkeypatch.setattr(ServiceContainer, "get", lambda *_args, **kwargs: kwargs.get("default"))
+    monkeypatch.setattr(module, "checked_answer", lambda _: None)
+    monkeypatch.setattr(module, "told_about", lambda *args, **kwargs: [])
+    monkeypatch.setattr(her_own_time, "_checked_answer", lambda _: None)
+
+    async def no_web(_question):
+        return []
+
+    monkeypatch.setattr(her_own_time, "_pages", no_web)
+
+    search = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "research.jsonl"))
+    materials = (f"{claim}. Measurements cover several samples.",
+                 f"{claim}. This report describes conduction in common metals.")
+    pages = [
+        SearchPage(requested, "Copper measurements", materials[0], fetched_at=now, resolved_url=first),
+        SearchPage(second, "Copper conductivity", materials[1],
+                   fetched_at=now - 172800 if second_kind == "stale" else now,
+                   resolved_url="" if second_kind == "unproven" else second,
+                   canonical_url=first if second_kind == "canonical_copy" else ""),
+    ]
+    hits = [SearchHit(page.title, page.url) for page in pages]
+    chunks = search._rerank_chunks(claim, [claim], pages, hits)
+    artifact = search._result_to_artifact({"query": claim, "chunks": chunks}, freshness_seconds=3600)
+    await search._retain_artifact(artifact, {})
+    reopened = local_corpus.LocalCorpusStore(corpus_path)
+    monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda: reopened)
+
+    engine = _blank_engine(tmp_path)
+    question = engine.open_question(claim, "materials")
+    await engine._research_question(question)
+    assert (question.status == "settled") == (second_kind == "independent")
+
+    own = Inquiry(claim, [Question(claim, claim)])
+    for _ in range(3):
+        await her_own_time._looks(own, lambda _: None)
+    settled = question.answer_evidence
+    assert (settled is not None) == (second_kind == "independent")
+    assert own.questions[0].evidence == settled
+
+    if settled is not None:
+        assert {basis.address: basis.digest for basis in settled.readings} == {
+            first: source_text_digest(materials[0]),
+            second: source_text_digest(materials[1]),
+        }
+        assert all(basis.read_on == time.strftime("%Y-%m-%d", time.localtime(now)) for basis in settled.readings)
+        assert own.questions[0].material[0].url in {first, second}
+        assert any(page.related_urls == (requested,) for page in own.questions[0].material)
+
+
 def test_legacy_model_settlement_is_retained_without_checked_credit(tmp_path):
     engine = _blank_engine(tmp_path)
     engine._db_path.write_text(json.dumps({"settled": [{

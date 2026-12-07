@@ -6,6 +6,7 @@ ingest accounting, and the REFERENCE lane in intentional retrieval.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -259,6 +260,36 @@ class TestContinuousGrowth:
         assert again is False, "same artifact must not be re-inserted"
         hits = store.search("surface codes physical error threshold", limit=2)
         assert hits and hits[0].source == "web_retained"
+
+    def test_publication_receipt_keeps_freshness_and_material_bound_to_the_document(self, tmp_path, monkeypatch):
+        from dataclasses import replace
+
+        from core.epistemics.checked_answer import published_library_reading
+        from core.epistemics.what_she_has_verified import source_text_digest
+        from core.knowledge import local_corpus
+
+        store = _seeded_store(tmp_path)
+        monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda: store)
+        observed = time.time() - 172800
+        body = "These ink samples contain carbon particles."
+        digest = source_text_digest(body)
+        first = local_corpus.PublishedPassage(body, "https://example.edu/ink", digest, observed)
+        note_digest = source_text_digest(body)
+        assert store.add_retained_document("Technical ink", body, artifact_id="attested", publication=first)
+        hit, = store.search("carbon particles", limit=1)
+        doc = hit.doc_id
+
+        assert not store.add_retained_document(
+            "Technical ink", body, artifact_id="attested",
+            publication=replace(first, fetched_at=observed + 86400, url="https://another.edu/ink"),
+        )
+        assert store.published_passage(doc) == (first, body)
+        refreshed = replace(first, fetched_at=observed + 3600)
+        assert not store.add_retained_document("Technical ink", body, artifact_id="attested", publication=refreshed)
+        assert not store.add_retained_document("Technical ink", body, artifact_id="attested", publication=first)
+        assert store.published_passage(doc) == (refreshed, body)
+        assert published_library_reading(doc, note_digest=note_digest).material_digest == digest
+        assert published_library_reading(doc, note_digest=source_text_digest("A different document.")) is None
 
     def test_rebuild_swap_replaces_corpus_atomically(self, tmp_path):
         """Refresh mode: a new dump ingests beside the live corpus and

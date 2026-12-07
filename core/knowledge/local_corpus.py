@@ -23,6 +23,7 @@ The bulk ingester lives in tools/knowledge_substrate/ingest_wikipedia.py.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -30,7 +31,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +107,25 @@ class CorpusHit:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class PublishedPassage:
+    """Text observed at a publisher, with the identity of the full material."""
+
+    text: str
+    url: str
+    material_digest: str
+    fetched_at: float
+    canonical_url: str = ""
+    requested_url: str = ""
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.text, str) or not self.text.strip()
+                or not all(isinstance(value, str) for value in (self.url, self.canonical_url, self.requested_url))
+                or not isinstance(self.material_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", self.material_digest)
+                or type(self.fetched_at) not in (int, float) or not 0 < self.fetched_at < float("inf")):
+            raise ValueError("a publication passage requires observed text, origin and fetch evidence")
+
+
 class LocalCorpusStore:
     """FTS5-backed reference corpus. Thread-safe; writes serialized."""
 
@@ -119,6 +139,7 @@ class LocalCorpusStore:
     def _connect_rw(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=30.0)
+        conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn
@@ -150,6 +171,11 @@ class LocalCorpusStore:
                 source TEXT NOT NULL,
                 ingested_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS published_passages (
+                doc_id INTEGER PRIMARY KEY REFERENCES docs(id) ON DELETE CASCADE,
+                fetched_at REAL NOT NULL,
+                observation TEXT NOT NULL
+            );
             CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(
                 title, body, tokenize='porter unicode61'
             );
@@ -177,45 +203,89 @@ class LocalCorpusStore:
             conn = self._connect_rw()
             try:
                 self._create_schema(conn)
-                cur = conn.cursor()
-                written = 0
-                for title, body, source in docs:
-                    title = (title or "").strip()
-                    body = (body or "").strip()
-                    if not title or not body:
-                        continue
-                    cur.execute(
-                        "INSERT INTO docs(title, source, ingested_at) VALUES(?,?,?)",
-                        (title, source, now),
-                    )
-                    doc_id = cur.lastrowid
-                    cur.execute(
-                        "INSERT INTO docs_fts(rowid, title, body) VALUES(?,?,?)",
-                        (doc_id, title, body),
-                    )
-                    written += 1
+                written = sum(self._insert_document(conn, title, body, source, now) is not None
+                              for title, body, source in docs)
                 conn.commit()
                 return written
             finally:
                 conn.close()
 
+    @staticmethod
+    def _insert_document(
+        conn: sqlite3.Connection, title: str, body: str, source: str, when: float,
+    ) -> int | None:
+        title, body = (title or "").strip(), (body or "").strip()
+        if not title or not body:
+            return None
+        cursor = conn.execute("INSERT INTO docs(title, source, ingested_at) VALUES(?,?,?)", (title, source, when))
+        doc_id = cursor.lastrowid
+        conn.execute("INSERT INTO docs_fts(rowid, title, body) VALUES(?,?,?)", (doc_id, title, body))
+        return doc_id
+
     def add_retained_document(
         self, title: str, body: str, *, artifact_id: str,
-        source: str = RETAINED_SOURCE,
+        source: str = RETAINED_SOURCE, publication: PublishedPassage | None = None,
     ) -> bool:
-        """Insert one verified retained-knowledge document, deduped by
-        artifact ID — the corpus grows continuously from what Aura actually
-        researches and verifies, not only from dump snapshots.
+        """Keep a document and its optional original observation in one transaction."""
+        namespace = "publication" if publication is not None else "retained"
+        artifact_key = f"{namespace}:{artifact_id}"
+        observation = ""
+        if publication is not None:
+            fields = asdict(publication)
+            del fields["fetched_at"]
+            observation = json.dumps(fields, ensure_ascii=False)
+        with self._write_lock:
+            conn = self._connect_rw()
+            try:
+                self._create_schema(conn)
+                conn.commit()
+                conn.execute("BEGIN IMMEDIATE")
+                kept = conn.execute("SELECT value FROM meta WHERE key = ?", (artifact_key,)).fetchone()
+                if kept is not None:
+                    # The same material can be observed again. A replay of an
+                    # older observation must never refresh its applicability.
+                    if publication is not None:
+                        conn.execute(
+                            "UPDATE published_passages SET fetched_at = ? "
+                            "WHERE doc_id = ? AND observation = ? AND fetched_at < ?",
+                            (publication.fetched_at, kept[0], observation, publication.fetched_at),
+                        )
+                    conn.commit()
+                    return False
+                doc_id = self._insert_document(conn, title, body, source, time.time())
+                if doc_id is None:
+                    return False
+                if publication is not None:
+                    conn.execute("INSERT INTO published_passages VALUES(?,?,?)",
+                                 (doc_id, publication.fetched_at, observation))
+                # Legacy marker values are "1". The versioned publication keys
+                # are disjoint and own the linked row before any refresh.
+                conn.execute("INSERT INTO meta(key, value) VALUES(?,?)", (artifact_key, str(doc_id)))
+                conn.commit()
+                return True
+            finally:
+                conn.close()
 
-        Returns True if a new document was written.
-        """
-        artifact_key = f"retained:{artifact_id}"
-        if self.get_meta(artifact_key):
-            return False
-        written = self.add_documents([(title, body, source)])
-        if written:
-            self.set_meta(artifact_key, "1")
-        return bool(written)
+    def published_passage(self, doc_id: int) -> tuple[PublishedPassage, str] | None:
+        """Read a publication observation and its indexed note in one snapshot."""
+        if not self.db_path.exists():
+            return None
+        try:
+            conn = self._connect_ro()
+        except sqlite3.OperationalError:
+            return None
+        try:
+            row = conn.execute(
+                "SELECT observation, fetched_at, substr(f.body, 1, 20000) "
+                "FROM published_passages AS p JOIN docs_fts AS f ON f.rowid = p.doc_id WHERE p.doc_id = ?",
+                (doc_id,),
+            ).fetchone()
+            return (PublishedPassage(**json.loads(row[0]), fetched_at=row[1]), row[2]) if row else None
+        except (sqlite3.OperationalError, TypeError, ValueError) as exc:
+            logger.debug("The corpus document has no readable publication observation: %s", exc)
+            return None
+        finally:
+            conn.close()
 
     def set_meta(self, key: str, value: str) -> None:
         with self._write_lock:

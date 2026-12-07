@@ -168,17 +168,24 @@ class Inquiry:
         return [f"{q.question} {q.evidence.answer}" for q in self.questions if q.credit and q.evidence is not None]
 
 
-async def page_from_her_library(doc_id: int, title: str) -> Page | None:
-    """A document of her library (core/knowledge/local_corpus.py) as a page to read, as much of it as a page is read; None
-    where it cannot be read. What her search answers from her library has no address on the web: LIVE 27 November 2026
-    "What are the standard times for quiet hours in residential areas?" was answered by five documents of hers, and her
-    inquiry read none of them."""
+async def page_from_her_library(doc_id: int, title: str, *, note_digest: str = "") -> Page | None:
+    """Read the original publication when present, otherwise the local document."""
     import asyncio
 
+    from core.epistemics.checked_answer import published_library_reading
     from core.knowledge.local_corpus import get_local_corpus_store
 
-    text = await asyncio.to_thread(get_local_corpus_store().body, int(doc_id), max_chars=PAGE_ROOM)
-    return Page(f"her library, document {doc_id}", title, text) if text.strip() else None
+    def read() -> Page | None:
+        publication = published_library_reading(doc_id, note_digest=note_digest)
+        if publication is not None:
+            return Page(publication.url, title, publication.excerpt, publication.material_digest,
+                        publication.canonical_url, publication.read_at, publication.related_urls, publication.scope)
+        if note_digest:
+            return None  # The caller already holds the matching local excerpt.
+        text = get_local_corpus_store().body(doc_id, max_chars=PAGE_ROOM)
+        return Page(f"her library, document {doc_id}", title, text) if text.strip() else None
+
+    return await asyncio.to_thread(read)
 
 
 async def look_into_one(inquiry: Inquiry, *, resolve: Resolve, pages: Pages,
@@ -232,9 +239,20 @@ def _keep_material(question: Question, pages: Sequence[Page]) -> tuple[tuple[str
     for page in pages[:PAGES]:
         digest = page.material_digest or source_text_digest(page.text)
         if page.url and page.text.strip() and digest:
-            read[page.url] = digest
-            kept = [past for past in question.material if past.url != page.url]
-            question.material = [*kept, replace(page, text=page.text[:PAGE_ROOM], material_digest=digest)][-2 * PAGES:]
+            previous = next((past for past in question.material if past.url == page.url), None)
+            if previous is not None and previous.read_at > page.read_at and previous.material_digest != digest:
+                continue
+            current = replace(page, text=page.text[:PAGE_ROOM], material_digest=digest)
+            if previous is not None and previous.material_digest == digest:
+                newer = max((current, previous), key=lambda item: (item.scope == "timeless", item.read_at))
+                aliases = tuple(dict.fromkeys(
+                    address for item in (previous, current) for address in (item.canonical_url, *item.related_urls)
+                    if address and address not in (newer.url, newer.canonical_url)
+                ))
+                current = replace(newer, related_urls=aliases)
+            read[current.url] = current.material_digest
+            kept = [past for past in question.material if past.url != current.url]
+            question.material = [*kept, current][-2 * PAGES:]
     question.readings.update(read)
     return tuple(read), bool(set(read.values()) - seen_material)
 

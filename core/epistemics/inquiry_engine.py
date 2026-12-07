@@ -12,7 +12,14 @@ from threading import Lock
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from core.cognition.asking_her_sources import MODEL, WEB, read_local_sources, told_about
+from core.cognition.asking_her_sources import (
+    LIBRARY,
+    MODEL,
+    WEB,
+    SourceRead,
+    read_local_sources,
+    told_about,
+)
 from core.cognition.what_could_still_be import WhatCouldStillBe
 from core.config import config
 from core.epistemics.checked_answer import (
@@ -20,6 +27,7 @@ from core.epistemics.checked_answer import (
     Reading,
     checked_answer,
     checked_passage_answer,
+    published_library_reading,
 )
 from core.epistemics.what_she_has_verified import SourceReading, her_verified_facts
 from core.runtime.atomic_writer import atomic_write_text
@@ -63,8 +71,8 @@ def _record_inquiry_degradation(
     )
 
 
-def _check_held_publications(question: str) -> AnswerEvidence | None:
-    """Use already observed publications for this exact inquiry without new network IO."""
+def _held_publications(question: str) -> list[SourceReading]:
+    """Read observations already collected for the exact inquiry."""
     publications = []
     for piece in told_about(question, sources=(WEB,), exact=True):
         if piece.question != question or type(piece.at) not in (int, float) or not 0 < piece.at <= time.time():
@@ -76,7 +84,21 @@ def _check_held_publications(question: str) -> AnswerEvidence | None:
         publications.append(SourceReading(
             piece.words, piece.address, piece.material_digest, piece.canonical_url, day, piece.related_urls,
         ))
-    return checked_passage_answer(question, publications)
+    return publications
+
+
+def _local_publications(question: str, local: tuple[SourceRead, ...]) -> list[SourceReading]:
+    publications = []
+    for read in local:
+        if read.source != LIBRARY or not read.completed:
+            continue
+        for piece in read.told:
+            if (piece.source == LIBRARY and piece.question == question
+                    and piece.library_document_id is not None and piece.material_digest):
+                original = published_library_reading(piece.library_document_id, note_digest=piece.material_digest)
+                if original is not None:
+                    publications.append(original)
+    return publications
 
 
 def _clamp(value: Any, *, low: float, high: float, default: float) -> float:
@@ -539,9 +561,15 @@ class InquiryEngine:
         question = q.question
         try:
             answer = await off_the_loop(checked_answer, question)
+            reads = ()
             if answer is None or not answer.matches(question):
-                answer = await off_the_loop(_check_held_publications, question)
-            reads = () if answer is not None and answer.matches(question) else await read_local_sources(question)
+                held = await off_the_loop(_held_publications, question)
+                answer = await off_the_loop(checked_passage_answer, question, held)
+                if answer is None:
+                    reads = await read_local_sources(question)
+                    publications = await off_the_loop(_local_publications, question, reads)
+                    if publications:
+                        answer = await off_the_loop(checked_passage_answer, question, held + publications)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             _record_inquiry_degradation(
                 exc,

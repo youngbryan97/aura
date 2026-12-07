@@ -69,6 +69,7 @@ class Told:
     material_digest: str = ""
     canonical_url: str = ""
     related_urls: tuple[str, ...] = ()
+    library_document_id: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "related_urls", tuple(self.related_urls))
@@ -205,6 +206,7 @@ async def _her_library(question: str, about: str) -> list[Told]:
                 observations.append(Told(
                     question, LIBRARY, f"{hit.title} ({hit.source})", _short(hit.snippet or material),
                     time.time(), address=f"library:document/{hit.doc_id}", material_digest=source_text_digest(material),
+                    library_document_id=hit.doc_id,
                 ))
         if hits and not observations:
             raise LookupError("the corpus matched documents but none of their material could be read")
@@ -430,15 +432,17 @@ async def _the_web(question: str, about: str) -> list[Told]:
             index = seen[digest]
             original = told[index]
             roots = tuple(dict.fromkeys(
-                value for value in (*original.related_urls, address, canonical)
+                value for value in (*original.related_urls, page.url, address, canonical)
                 if value and value not in (original.address, original.canonical_url)
             ))
             told[index] = replace(original, related_urls=roots)
             continue
         seen[digest] = len(told)
         answers = await asyncio.to_thread(the_part_that_answers, question, page.text, about)
+        aliases = (page.url,) if page.url != address else ()
         told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(answers or page.text),
-                         page.fetched_at, address=address, material_digest=digest, canonical_url=canonical))
+                         page.fetched_at, address=address, material_digest=digest, canonical_url=canonical,
+                         related_urls=aliases))
     if not told:
         raise LookupError("no result page could be read from the browser search")
     return told
