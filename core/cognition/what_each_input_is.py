@@ -83,6 +83,7 @@ from core.runtime.argument_types import (
     LiteralAction,
     OperationField,
     PrepositionalOperand,
+    RelativeQuantity,
     SequenceComponent,
     operation_argument_contracts,
 )
@@ -3056,7 +3057,7 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     written = _written_in(said)
     if not any(sort == "quoted words" for sort, *_ in written):
         return None, "", ""
-    plain, _ = _in_plain_words(said, written)
+    plain, begins = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
     if doc is None or len(tuple(doc.sents)) != 1:
         return None, "", ""
@@ -3072,6 +3073,10 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
         return None, "", ""
     (content, action), = matches
     operation = " ".join(filter(None, (action.predicate, action.particle)))
+    if action.object_kind:
+        from core.cognition.literal_artifact_arguments import read_literal_artifact
+
+        return read_literal_artifact(form, said, doc, ahead, written, begins, root, content, action)
     observations = held_in(said)
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
     if action.requires_option and action.requires_option not in inputs.given:
@@ -3097,6 +3102,23 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
         if not tokens:
             return None, operation, "An option lacks a closed attachment to the requested content."
         covered.update(tokens)
+    constraints = [
+        (field, info, relation) for field, info in form.model_fields.items() for relation in _argument_metadata(info)
+        if isinstance(relation, RelativeQuantity)
+    ]
+    for word in root.children:
+        if word.dep_ != "advmod":
+            continue
+        relative = [(field, info, rule) for field, info, rule in constraints if rule.modifier == word.lemma_]
+        if len(relative) != 1:
+            continue
+        (field, info, rule), = relative
+        value, baseline = inputs.given.get(field), info.default
+        if type(value) not in {int, float} or type(baseline) not in {int, float}:
+            return None, operation, f"The modifier needs an explicit {field.replace('_', ' ')}."
+        if not (value < baseline if rule.direction == "below" else value > baseline):
+            return None, operation, f"The explicit {field.replace('_', ' ')} conflicts with the requested modifier."
+        covered.add(word.i)
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            and not any(left <= _back(written, word.idx - ahead) < right for left, right in spans)
            for word in doc if word.idx >= ahead):

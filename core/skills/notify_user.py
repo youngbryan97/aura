@@ -4,7 +4,9 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, Field
 
-from core.runtime.argument_types import ArgumentType, ClauseContent, LiteralAction
+from core.runtime.argument_types import (
+    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand, QuotedProperty,
+)
 from core.runtime.skill_contract import SkillStatus
 from core.senses import notifications
 from core.senses.notifications import DeliveryResult, DesktopNotifier
@@ -24,11 +26,16 @@ def _sound_installed(value: str) -> str:
 
 
 class NotifyUserInput(BaseModel):
-    title: str = Field(description="The bold title of the notification (default: Aura)", default="Aura")
+    title: Annotated[str, QuotedProperty("title", identifies=True)] = Field(
+        description="The bold title of the notification (default: Aura)", default="Aura",
+    )
     message: Annotated[
-        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, LiteralAction("notify", to_caller=True),
+        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
+        LiteralAction("notify", to_caller=True), LiteralAction("show", object_kind="notification"),
+        LiteralAction("give", to_caller=True, object_kind="notification"),
+        QuotedProperty("read"), QuotedProperty("say"),
     ] = Field(description="The body text of the notification")
-    sound: Annotated[str, AfterValidator(_sound_installed)] = Field(
+    sound: Annotated[str, AfterValidator(_sound_installed), ArgumentRole("sound"), PrepositionalOperand("with")] = Field(
         default="Glass", description="Name of an installed macOS notification sound",
     )
 

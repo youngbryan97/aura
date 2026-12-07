@@ -114,6 +114,7 @@ class LiteralAction:
     particle: str = ""
     to_caller: bool = False
     requires_option: str | None = None
+    object_kind: str | None = None
 
     def __post_init__(self) -> None:
         for name in (self.predicate, self.particle or self.predicate):
@@ -121,12 +122,40 @@ class LiteralAction:
                 raise ValueError("a literal action needs canonical grammatical lemmas")
         if self.requires_option is not None and not self.requires_option.isidentifier():
             raise ValueError("a literal delivery option must name an input field")
+        if self.object_kind is not None and (not self.object_kind.isalpha() or self.object_kind != self.object_kind.casefold()):
+            raise ValueError("a literal artifact needs a canonical object kind")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        return {**handler(schema), "auraLiteralAction": {
+        result = handler(schema)
+        forms = result.get("auraLiteralAction", [])
+        return {**result, "auraLiteralAction": [*forms, {
             "predicate": self.predicate, "particle": self.particle, "to_caller": self.to_caller,
-            "requiresOption": self.requires_option,
-        }}
+            "requiresOption": self.requires_option, "objectKind": self.object_kind,
+        }]}
+
+
+@dataclass(frozen=True, slots=True)
+class QuotedProperty:
+    """A role expressed by a predicate and a quoted value on an artifact."""
+
+    predicate: str
+    identifies: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.predicate.isalpha() or self.predicate != self.predicate.casefold():
+            raise ValueError("a quoted property needs a canonical predicate")
+
+
+@dataclass(frozen=True, slots=True)
+class RelativeQuantity:
+    """A modifier that constrains an explicit scalar relative to the capability default."""
+
+    modifier: str
+    direction: Literal["below", "above"]
+
+    def __post_init__(self) -> None:
+        if not self.modifier.isalpha() or self.modifier != self.modifier.casefold() or self.direction not in {"below", "above"}:
+            raise ValueError("a relative quantity needs a canonical modifier and an order relation")
 
 
 class ClauseContent(Enum):

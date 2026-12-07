@@ -602,3 +602,30 @@ async def test_counted_inquiry_separates_topic_and_counts_only_read_documents(mo
     assert payload["status"] == "bound_inquiry_partial"
     assert "1 of 7 requested entries found" in payload["response"]
     assert "A candidate title" not in payload["response"]
+
+
+def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.notify_user import NotifyUserInput
+    from core.skills.speak import SpeakInput
+
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Show a notification titled 'Survey' that reads 'The route is open'.",
+    ) == ({"title": "Survey", "message": "The route is open"}, "show", "")
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Give me a notification with the Basso sound saying 'The route is open'.",
+    ) == ({"sound": "Basso", "message": "The route is open"}, "give", "")
+    assert bind_exact_literal_action(NotifyUserInput, "Give Alice a notification saying 'Test'.")[0] is None
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Show a notification that says 'Test' next Thursday.",
+    )[0] is None
+
+    assert bind_exact_literal_action(
+        SpeakInput, "Announce 'The trail is open' with Alex’s voice.",
+    ) == ({"text": "The trail is open", "voice": "Alex"}, "announce", "")
+    assert bind_exact_literal_action(
+        SpeakInput, "Read out 'The tide is rising' slowly, at rate 100.",
+    ) == ({"text": "The tide is rising", "rate": 100}, "read out", "")
+    assert bind_exact_literal_action(
+        SpeakInput, "Read out 'The tide is rising' slowly, at rate 260.",
+    )[0] is None

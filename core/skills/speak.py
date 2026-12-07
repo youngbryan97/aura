@@ -7,7 +7,9 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand
+from core.runtime.argument_types import (
+    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand, RelativeQuantity,
+)
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.runtime_settings import get_runtime_setting
 from core.runtime.subprocess_gateway import get_subprocess_gateway
@@ -48,7 +50,9 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
 
 class SpeakInput(BaseModel):
     text: Annotated[
-        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, LiteralAction("say", requires_option="voice"),
+        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
+        LiteralAction("say", requires_option="voice"), LiteralAction("announce", requires_option="voice"),
+        LiteralAction("read", "out"),
     ] = Field(..., description="The text to convert to speech.")
     voice: Annotated[
         str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice"),
@@ -56,7 +60,9 @@ class SpeakInput(BaseModel):
     ] = Field(
         None, description="Optional voice name (e.g., 'Samantha').",
     )
-    rate: Annotated[int | None, ArgumentRole("rate"), PrepositionalOperand("at", anchor="text")] = Field(
+    rate: Annotated[
+        int | None, ArgumentRole("rate"), PrepositionalOperand("at", anchor="text"), RelativeQuantity("slowly", "below"),
+    ] = Field(
         185, ge=80, le=320, description="Speech rate/speed.",
     )
 
