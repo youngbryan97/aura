@@ -82,6 +82,11 @@ class _AutopoiesisStub:
     def get_component_health(self, component):
         return float(self.health.get(component, 0.0))
 
+    async def observe_recovery_health(self, repair):
+        from core.runtime.component_health import ComponentHealth
+
+        return ComponentHealth(repair.health_after).at_sample()
+
     async def request_repair(self, component, strategy):
         self.calls.append((component, getattr(strategy, "value", str(strategy))))
         before = self.get_component_health(component)

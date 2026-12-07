@@ -166,6 +166,8 @@ class RepairResult:
     error_message: str = ""
     duration_ms: float = 0.0
     effect: RecoveryEffect | None = None
+    finished_at_monotonic: float | None = None
+    before_observation: ComponentHealth | None = None
 
     @property
     def health_delta(self) -> float | None:
@@ -613,20 +615,50 @@ class AutopoiesisEngine:
     async def _observe_repair_health(
         self, probe: HealthProbe | None,
         component: str, strategy: RepairStrategy, *, after: float | None = None,
-    ) -> float | None:
+    ) -> ComponentHealth | None:
         if probe is None:
             return None
         reading = await self._observe_component(component, probe, after=after)
         if isinstance(reading, ComponentHealth):
-            if after is not None and reading.sampled_at is not None and reading.sampled_at <= after:
+            now = time.monotonic()
+            at = reading.sampled_at
+            if at is not None and (at > now or (after is not None and at <= after)):
                 return None
-            return reading.current().score
+            current = reading.current(now=now)
+            return current if current.score is not None else None
         _record_autopoiesis_degradation(
             reading,
             action="left the repair health observation unavailable",
             extra={"component": component, "strategy": strategy.value},
         )
         return None
+
+    async def observe_recovery_health(self, repair: RepairResult) -> ComponentHealth | None:
+        """Read an independent sample from the health owner bound to this repair."""
+        key = (repair.strategy, repair.component)
+        binding = self._repair_bindings.get(key)
+        finished = repair.finished_at_monotonic
+        before = repair.before_observation
+        if (binding is None or binding.latest is not repair or finished is None
+                or before is None or before.sampled_at is None):
+            return None
+        probe = self._repair_measures.get(key)
+        if probe is None:
+            probe = self._health_fns.get(repair.component)
+        if probe is None:
+            return None
+        sample = await self._observe_component(repair.component, probe, after=finished)
+        if self._repair_bindings.get(key) is not binding or binding.latest is not repair:
+            return None
+        if not isinstance(sample, ComponentHealth):
+            _record_autopoiesis_degradation(sample, action="could not read independent repair health")
+            return None
+        now = time.monotonic()
+        if (sample.sampled_at is None or not before.sampled_at <= finished < sample.sampled_at <= now
+                or sample.measurement_source != before.measurement_source):
+            return None
+        reading = sample.current(now=now)
+        return reading if reading.score is not None else None
 
     async def _observe_component(
         self, component: str, probe: HealthProbe, *, after: float | None = None,
@@ -1131,7 +1163,8 @@ class AutopoiesisEngine:
             )
             return result
 
-        health_before = await self._observe_repair_health(probe, component, strategy)
+        before_observation = await self._observe_repair_health(probe, component, strategy)
+        health_before = before_observation.score if before_observation is not None else None
 
         if not binding_is_current():
             return RepairResult(
@@ -1169,10 +1202,14 @@ class AutopoiesisEngine:
             logger.error("Repair handler failed: %s / %s -- %s", strategy.value, component, error_msg)
 
         handler_completed_at = time.monotonic()
-        health_after = (
+        after_observation = (
             await self._observe_repair_health(probe, component, strategy, after=handler_completed_at)
             if binding_is_current() else None
         )
+        health_after = after_observation.score if after_observation is not None else None
+        if (before_observation is not None and after_observation is not None
+                and before_observation.measurement_source != after_observation.measurement_source):
+            health_after = None
         binding_current = binding_is_current()
         if not binding_current:
             health_after = None
@@ -1202,6 +1239,8 @@ class AutopoiesisEngine:
             ),
             duration_ms=duration_ms,
             effect=effect,
+            finished_at_monotonic=handler_completed_at,
+            before_observation=before_observation,
         )
         self._repair_history.append(result)
         if not binding_current:

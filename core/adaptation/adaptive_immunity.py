@@ -44,6 +44,7 @@ from core.adaptation.immune_state_writer import (
 from core.adaptation.spatial_receptor_code import annotate_antigen_like
 from core.adaptation.what_load_is import memory_repair_is_admitted
 from core.cognitive.anomaly_detector import FeatureExtractor
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import LockRank, checked_lock
 from core.runtime.service_access import resolve_orchestrator
@@ -2549,9 +2550,9 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
             raw_success = bool(getattr(result, "success", False))
             health_before = self._coerce_optional_float(getattr(result, "health_before", None))
             health_after = self._coerce_optional_float(getattr(result, "health_after", None))
-            health_samples = await self._sample_component_health(artifact.component)
-            if health_after is None and health_samples:
-                health_after = health_samples[-1]
+            health_samples = await self._sample_recovery_health(autopoiesis, result) if raw_success else []
+            if health_samples:
+                health_after = health_samples[-1].score
             verified_success = self._verify_repair_success(
                 raw_success=raw_success,
                 health_before=health_before,
@@ -2589,7 +2590,10 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                 )
                 if health_before is not None and health_after is not None
                 else 0.0,
-                "health_samples": [round(float(sample), 4) for sample in health_samples],
+                "health_samples": [self._round_optional(sample.score) for sample in health_samples],
+                "health_sample_offsets_s": [
+                    round(sample.sampled_at - health_samples[0].sampled_at, 6) for sample in health_samples
+                ],
                 "coverage_ratio": round(coverage_ratio, 4),
                 "recurrence_risk": round(
                     max(
@@ -2629,15 +2633,25 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                 notes=artifact.notes,
             )
 
-    async def _sample_component_health(self, component: str) -> list[float]:
-        samples: list[float] = []
+    async def _sample_recovery_health(self, owner: Any, repair: Any) -> list[ComponentHealth]:
+        samples: list[ComponentHealth] = []
+        observe = getattr(owner, "observe_recovery_health", None)
+        if not callable(observe):
+            return samples
         checks = max(0, int(self.cfg.verification_checks))
         for idx in range(checks):
-            if idx > 0 and self.cfg.verification_interval_s > 0.0:
+            if idx and self.cfg.verification_interval_s > 0.0:
                 await asyncio.sleep(self.cfg.verification_interval_s)
-            reading = self._read_component_health(component)
-            if reading is not None:
-                samples.append(reading)
+            sample = await observe(repair)
+            if not isinstance(sample, ComponentHealth) or sample.score is None or sample.sampled_at is None:
+                samples.clear()
+                continue
+            if samples:
+                if sample.measurement_source != samples[0].measurement_source:
+                    return []
+                if sample.sampled_at <= samples[-1].sampled_at:
+                    continue
+            samples.append(sample)
         return samples
 
     def _verify_repair_success(
@@ -2646,37 +2660,23 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
         raw_success: bool,
         health_before: float | None,
         health_after: float | None,
-        health_samples: list[float],
+        health_samples: list[ComponentHealth],
     ) -> bool:
-        if not raw_success:
+        if not raw_success or health_before is None or health_after is None:
             return False
         threshold = float(self.cfg.min_verified_health_delta)
-        if health_before is None or health_after is None:
+        if health_after - health_before < threshold:
             return False
-        # A single transient uptick is not verification. Require the FINAL
-        # observation to clear the threshold, and when multiple samples
-        # exist, require the recovery to have held across the tail of the
-        # window (min of the last half must also clear it) — a spike that
-        # decays back is a failed repair, not a verified one.
-        if (health_after - health_before) < threshold:
-            return False
-        # Too few samples to distinguish a recovery from a blip. Unverified is
-        # the honest answer; the caller already reports actuated_unverified.
         if len(health_samples) < max(2, int(self.cfg.min_verification_samples)):
             return False
-        # The observation must also have SPANNED enough time. Samples taken
-        # microseconds apart are one measurement repeated.
-        observed_window_s = max(0, len(health_samples) - 1) * float(
-            self.cfg.verification_interval_s
-        )
-        if observed_window_s < float(self.cfg.min_verification_window_s):
+        times = [sample.sampled_at for sample in health_samples]
+        if any(at is None for at in times) or any(end <= start for start, end in zip(times, times[1:])):
             return False
-        # A spike that decays back is a failed repair, not a verified one:
-        # the tail of the window must hold the gain too.
+        if times[-1] - times[0] < float(self.cfg.min_verification_window_s):
+            return False
+        # The end of the measurement window must hold the improvement.
         tail = health_samples[len(health_samples) // 2 :]
-        if (min(tail) - health_before) < threshold:
-            return False
-        return True
+        return all(sample.score is not None and sample.score - health_before >= threshold for sample in tail)
 
     @staticmethod
     def _artifact_strategy_name(kind: EffectorKind) -> str:
