@@ -9274,10 +9274,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 else:
                     if self_report:
                         return await _finalize_fastpath(self_report, status="measured_longitudinal_self_report")
-            if reading is not None and not body.attachments:
+            if not body.attachments:
                 try:
                     work_record = await _chat_carrying_out.read_named_work_record(
-                        _semantic_user_message, session_id=_chat_session_id, effect=reading.effect,
+                        _semantic_user_message, session_id=_chat_session_id,
                     )
                 except _CHAT_RECOVERABLE_ERRORS as exc:
                     record_degradation("chat.named_work_record", exc)

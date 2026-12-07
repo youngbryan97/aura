@@ -351,14 +351,66 @@ def joint_action_questions(text: str) -> tuple[JointActionQuestion, ...]:
     return tuple(found)
 
 
-def the_questions_put_to_her(text: str) -> list[str] | None:
+def the_questions_put_to_her(text: str, *, separate_clauses: bool = False) -> list[str] | None:
     """The sentences of ``text`` that ask her something as a question: "is there a file at /tmp/lock?". A statement
-    ("she moved it") and a command ("don't move it") are not. [] when none does; None when it cannot be read."""
+    ("she moved it") and a command ("don't move it") are not. [] when none does; None when it cannot be read.
+    A caller checking answer coverage can ask for independently coordinated questions as separate clauses.
+    """
     words = str(text or "").strip()
     doc = _parse(words) if words else None
     if doc is None:
         return None if words else []
-    return [sentence.text.strip() for sentence in doc.sents if _a_question(sentence) and not _only_talk(sentence)]
+    return [part for sentence in doc.sents if _a_question(sentence) and not _only_talk(sentence)
+            for part in (_independent_questions(sentence) if separate_clauses else [sentence.text.strip()])]
+
+
+_QUESTION_WORD_TAGS = ("WDT", "WP", "WP$", "WRB")
+
+
+def question_operator(text: str) -> tuple[str, ...] | None:
+    """Read the grammatical operator that marks the answer requested by a direct question."""
+    document = _parse(text)
+    if document is None:
+        return None
+    sentences = tuple(document.sents)
+    if len(sentences) != 1 or not _a_question(sentences[0]):
+        return None
+    return tuple(token.lemma_ for token in sentences[0] if token.tag_ in _QUESTION_WORD_TAGS)
+
+
+def _interrogative(clause: Any, root: Any) -> bool:
+    first = next((token for token in clause if not token.is_punct), None)
+    if first is not None and first.tag_ in _QUESTION_WORD_TAGS:
+        return True
+    subject = _subject(root)
+    return subject is not None and any(
+        child.dep_ in ("aux", "auxpass") and child.i < subject.i for child in root.children
+    )
+
+
+def _independent_questions(sentence: Any) -> list[str]:
+    """Keep coordinated questions distinct when each carries its own interrogative grammar."""
+    roots = [sentence.root]
+    for root in roots:
+        for child in root.children:
+            if child.dep_ not in ("conj", "parataxis") or _subject(child) is None:
+                continue
+            clause = child.doc[child.left_edge.i:child.right_edge.i + 1]
+            if _interrogative(clause, child):
+                roots.append(child)
+    if len(roots) == 1:
+        return [sentence.text.strip()]
+
+    root_ids = {root.i for root in roots}
+    parts: dict[int, list[Any]] = {index: [] for index in root_ids}
+    for token in sentence:
+        if token.dep_ == "cc" and token.head.i in root_ids:
+            continue
+        owner = next((node.i for node in (token, *token.ancestors) if node.i in root_ids), None)
+        if owner is not None:
+            parts[owner].append(token)
+    return ["".join(token.text_with_ws for token in parts[root.i]).strip(" ,;?") + "?"
+            for root in sorted(roots, key=lambda token: parts[token.i][0].i)]
 
 
 def _points_back(sentence: Any) -> bool:
@@ -376,13 +428,7 @@ def _a_question(sentence: Any) -> bool:
     subject ("can you", "is it")."""
     if sentence.text.rstrip().endswith("?"):
         return True
-    words = [t for t in sentence if not t.is_punct]
-    if words and words[0].tag_ in ("WDT", "WP", "WP$", "WRB"):
-        return True
-    root = sentence.root
-    subject = _subject(root)
-    helpers = [c for c in root.children if c.dep_ in ("aux", "auxpass")]
-    return subject is not None and any(h.i < subject.i for h in helpers)
+    return _interrogative(sentence, sentence.root)
 
 
 def _only_talk(sentence: Any) -> bool:

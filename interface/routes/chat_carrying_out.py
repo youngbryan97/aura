@@ -185,7 +185,7 @@ async def owner_work_awareness(said: str, *, session_id: str):
     return current
 
 
-async def read_named_work_record(said: str, *, session_id: str, effect: str) -> str:
+async def read_named_work_record(said: str, *, session_id: str) -> str:
     """Answer a bounded question from the same saved project the turn has resolved."""
     from core.conversation.turn_evidence_custody import (
         record_turn_work_status,
@@ -193,11 +193,9 @@ async def read_named_work_record(said: str, *, session_id: str, effect: str) -> 
     )
     from core.understanding.work_awareness import asks_for_the_work_record
 
-    if effect not in {"talk", "status", "document_read"}:
-        return ""
     work = await owner_work_awareness(said, session_id=session_id)
     if work is None or len(work.named) != 1 or not await asyncio.to_thread(
-        asks_for_the_work_record, said, is_status=effect == "status",
+        asks_for_the_work_record, said, observed_name=work.named[0].name,
     ):
         return ""
     observation = work.named[0]

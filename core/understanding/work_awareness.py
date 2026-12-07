@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any
 
-from core.runtime.named_referents import named_referents
+from core.runtime.named_referents import name_by_role, named_referents
 from core.understanding.project_lifecycle import saved_project
 from core.understanding.requests_of_her import HERSELF, WORKING, Request, RequestsOfHer, line_of
 from core.understanding.workbench import SavedProgramChecks, Work, Workbench
@@ -136,28 +136,38 @@ class WorkAwareness:
 
 
 _RECORDED_WORK_QUESTIONS = (
-    "What was this project built to do, what is it for, and what is its recorded design?",
-    "How many saved checks pass for this project, which requirements were met, and what is its recorded progress?",
+    "What was this project built to do?",
+    "What does this project do?",
+    "What is the project's recorded progress?",
+    "How many of this project's saved checks pass?",
 )
 
 
-def asks_for_the_work_record(message: str, *, is_status: bool = False) -> bool:
+def asks_for_the_work_record(message: str, *, observed_name: str = "") -> bool:
     """Recognize questions the saved design and check record can answer on their own."""
-    from core.cognition.evidence_relevance import assess_evidence_alignments
+    from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_cohort
     from core.language.what_she_is_asked_to_do import (
+        question_operator,
         the_acts_asked_of_her,
         the_questions_put_to_her,
     )
 
     if the_acts_asked_of_her(message) != []:
         return False
-    questions = the_questions_put_to_her(message)
-    if is_status and questions and len(questions) == 1:
-        # The executive already read this as asking about the state of Work.
-        return True
-    return bool(questions) and all(
-        any(verdict.measured and verdict.relevant for verdict in assess_evidence_alignments(question, list(_RECORDED_WORK_QUESTIONS)))
-        for question in questions
+    questions = the_questions_put_to_her(message, separate_clauses=True)
+    if not questions:
+        return False
+    operators = [question_operator(question) for question in questions]
+    record_operators = [question_operator(question) for question in _RECORDED_WORK_QUESTIONS]
+    if any(operator is None or operator not in record_operators for operator in operators):
+        return False
+    scoped = [name_by_role(question, name=observed_name, role="project") for question in questions]
+    measurements = assess_evidence_cohort(scoped, _RECORDED_WORK_QUESTIONS)
+    return all(
+        any(asked == recorded and verdict.measured and verdict.relevant
+            and verdict.score is not None and verdict.score >= EVIDENCE_MATCHED_FLOOR
+            for recorded, verdict in zip(record_operators, row, strict=True))
+        for asked, row in zip(operators, measurements, strict=True)
     )
 
 

@@ -10,14 +10,26 @@ def name_key(value: str) -> str:
     return " ".join(normalize("NFKC", value).casefold().split())
 
 
+def _name_pattern(key: str) -> str:
+    return rf"(?<!\w){re.escape(key)}(?!\w)"
+
+
+def name_by_role(text: str, *, name: str, role: str) -> str:
+    """Describe an already resolved label by its role for a semantic read."""
+    key, words = name_key(name), name_key(text)
+    if not key:
+        return text
+    grounded, occurrences = re.subn(_name_pattern(key), lambda _: role, words)
+    return grounded if occurrences else text
+
+
 def named_referents[T](text: str, labels: Mapping[T, Iterable[str]]) -> tuple[T, ...]:
     """Return each record named by a maximal, complete label in the text."""
     words = name_key(text)
     mentions = []
     for identity, names in labels.items():
         for name in {name_key(name) for name in names if name} - {""}:
-            pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
-            mentions.extend((*match.span(), identity) for match in re.finditer(pattern, words))
+            mentions.extend((*match.span(), identity) for match in re.finditer(_name_pattern(name), words))
 
     winners = {}
     furthest_end = -1
