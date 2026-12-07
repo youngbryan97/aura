@@ -111,14 +111,18 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
                 metadata={"unasked": True, **({"remark_at": float(at)} if remark_id else {})},
                 **scope,
             )
+            return True
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation(
                 "chat.conversation_persistence",
                 exc,
                 severity="warning",
-                action="a remark of hers was kept in memory and not on disk",
+                action=(
+                    "kept a remark in the live exchange after the durable write failed"
+                    if target is not None else "could not keep a remark with its durable exchange"
+                ),
             )
-    return True
+    return target is not None
 
 
 def _last_said_at(entry: dict[str, Any]) -> float:

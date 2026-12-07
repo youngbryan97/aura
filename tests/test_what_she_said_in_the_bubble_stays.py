@@ -104,6 +104,29 @@ def test_after_a_restart_a_remark_is_kept_with_the_last_exchange_on_disk(monkeyp
     assert recorded[0]["origin"] == "ambient_remark" and recorded[0]["metadata"] == {"unasked": True}
 
 
+@pytest.mark.asyncio
+async def test_a_remark_is_only_reported_kept_if_it_reaches_an_exchange(monkeypatch):
+    from interface.routes import chat_memory_state
+
+    class FailingStore:
+        def record_turn(self, *args, **kwargs):
+            raise OSError("disk unavailable")
+
+    async def durable(**kwargs):
+        return [{"exchange_id": "old", "session_id": "127.0.0.1:0000abcd:0000ef00"}]
+
+    log = []
+    monkeypatch.setattr(chat_memory_state, "_conversation_log", log)
+    monkeypatch.setattr(chat_memory_state, "_load_durable_conversation_exchanges", durable)
+    monkeypatch.setattr(chat_memory_state.ServiceContainer, "get",
+                        lambda name, default=None: FailingStore() if name == "persistence" else default)
+
+    assert not await chat_memory_state._keep_what_she_said_unasked("First.", "ambient_remark", 1.0)
+    log.append({"id": "current", "session_id": "127.0.0.1:0000abcd:0000ef00", "status": "complete"})
+    assert await chat_memory_state._keep_what_she_said_unasked("Second.", "ambient_remark", 2.0)
+    assert log[-1]["said_after"][0]["words"] == "Second."
+
+
 def test_an_open_obligation_does_not_hold_what_she_does_at_the_desk():
     """LIVE 16 November 2026, 08:32: her pointing was deferred by "A quiet moment with nothing asked of you"."""
     from core.executive.executive_core import ActionType, ExecutiveCore, Intent
