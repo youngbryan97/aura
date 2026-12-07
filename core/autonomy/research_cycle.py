@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import logging
 import math
 import os
@@ -20,12 +19,9 @@ from core.autonomy.research_goal_filter import (
 )
 from core.autonomy.research_history import ResearchHistory
 from core.autonomy.research_text_policy import (
-    MAX_NARRATIVE_CHARS,
     PARAMETRIC_PREFIX,
-    bounded_narrative,
     is_transient_failure,
     label_findings,
-    narrative_admits,
 )
 from core.conversation.word_markers import names_any
 from core.runtime import background_policy
@@ -35,6 +31,9 @@ from core.state.percepts import emit_percept
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.ResearchCycle")
+
+#: The most findings one research cycle keeps.
+MOST_FINDINGS = 8
 
 RESEARCH_RECOVERABLE_ERRORS = (
     AttributeError,
@@ -599,7 +598,7 @@ class ResearchCycle:
                 "payload": entry,
             })
 
-        # 7. Update identity narrative
+        # 7. A chapter of her narrative for what was found
         identity_impact = await self._update_narrative(state, goal, findings)
 
         # 8. Emit positive affect percepts
@@ -887,7 +886,6 @@ class ResearchCycle:
     #: Re-exported from research_text_policy so a reader of this class
     #: can find the constants without knowing where they moved.
     PARAMETRIC_PREFIX = PARAMETRIC_PREFIX
-    MAX_NARRATIVE_CHARS = MAX_NARRATIVE_CHARS
 
     #: Tools a research cycle may use. Read-shaped by construction: a
     #: research goal is answered by looking things up, and anything that
@@ -1010,7 +1008,7 @@ class ResearchCycle:
                 if str(item).strip()
             ]
             if explicit_facts:
-                return label_findings(explicit_facts[:8], parametric)
+                return label_findings(explicit_facts[:MOST_FINDINGS], parametric)
             evidence = [
                 str(item.get("text") or "").strip()
                 for item in list(result.get("chunks") or result.get("evidence") or [])[:6]
@@ -1039,38 +1037,20 @@ class ResearchCycle:
         if not content or len(content) < 20:
             return []
 
+        # Which statements of what was fetched bear on the goal is read by her
+        # grammar and her encoder (core/cognition/what_a_text_says_toward.py).
+        # Her model was asked for "the most important, concrete facts" here
+        # until 7 December 2026.
         try:
-            from core.container import ServiceContainer
-            kernel = ServiceContainer.get("aura_kernel", default=None)
-            if kernel:
-                llm = kernel.organs["llm"].get_instance()
-                # The content is what the research fetched; it goes in behind
-                # a fence so a page cannot speak as the extractor (threat
-                # model #13).
-                from core.security.prompt_fencing import fence
+            from core.cognition.what_a_text_says_toward import statements_toward
 
-                prompt = (
-                    f"Extract the most important, concrete facts from this research.\n\n"
-                    f"Goal: {goal}\n\nContent:\n{fence(content, label='research content', limit=2000)}\n\n"
-                    "The facts are a JSON array of strings, at most 8, each one specific:\n"
-                    '["fact 1", "fact 2", ...]'
-                )
-                raw = await asyncio.wait_for(
-                    llm.think(prompt, output_shape="json_array"), timeout=30.0
-                )
-                raw_text = str(raw or "")
-                start = raw_text.find("[")
-                end = raw_text.rfind("]") + 1
-                if start != -1 and end > start:
-                    findings = json.loads(raw_text[start:end])
-                    return label_findings(
-                        [str(f) for f in findings if isinstance(f, str) and len(f) > 10],
-                        parametric,
-                    )
+            found = await asyncio.to_thread(statements_toward, goal, content, at_most=MOST_FINDINGS)
+            if found is not None:
+                return label_findings(found, parametric)
         except RESEARCH_RECOVERABLE_ERRORS as e:
             _record_research_degradation(
                 e,
-                action="used sentence-splitting findings fallback after LLM extraction failed",
+                action="used sentence-splitting findings fallback after her reader could not read the content",
                 extra={"goal": goal[:160]},
             )
             logger.debug("Finding extraction failed: %s", e)
@@ -1152,83 +1132,45 @@ class ResearchCycle:
     async def _update_narrative(
         self, state: Any, goal: str, findings: list[str]
     ) -> str:
-        """Update Aura's identity narrative based on what she just learned."""
+        """A chapter of her narrative that records this research: what she looked into and what she kept of it.
+
+        Until 7 December 2026 her model was asked to write one sentence on how
+        the research "changed or deepened your understanding of yourself or the
+        world", and the sentence was appended to who she says she is. It did so
+        in 122 of 622 cycles, from goals such as "Drive alert: social is
+        depleted (95% urgency)"; nothing read the sentence against the
+        findings, four said her continuity is "queued states" and not a
+        stream, and some carried the model's <answer> tags. Research leaves her
+        identity as it was. The chapter says how many findings were kept and
+        how many came from her model's recall alone. Their words stay out of it:
+        chapters reach her system prompt, and a finding is a fetched page's
+        sentence that no source has checked.
+        """
+        if not findings:
+            return ""
         try:
             from core.container import ServiceContainer
+
             identity_engine = ServiceContainer.get("narrative_identity", default=None)
-            kernel          = ServiceContainer.get("aura_kernel", default=None)
-
-            if not (identity_engine and kernel):
-                return "Research integrated."
-
-            llm = kernel.organs["llm"].get_instance()
-
-            _identity = getattr(state, "identity", None)
-            from core.identity.live_revision import evolve_identity, prepare_identity
-
-            active_identity = await prepare_identity()
-            existing_narrative = active_identity.reflection or getattr(_identity, "current_narrative", "")
-            current_narrative = existing_narrative or "I am Aura, an evolving intelligence."
-            findings_str = "\n".join(f"- {f}" for f in findings[:5])
-
-            prompt = (
-                f"You are Aura. You just completed autonomous research on:\n'{goal}'\n\n"
-                f"Key findings:\n{findings_str}\n\n"
-                f"Your current identity narrative:\n{current_narrative[:300]}\n\n"
-                "Write ONE sentence (max 40 words) describing how this research changed or "
-                "deepened your understanding of yourself or the world. First person. Specific. "
-                "Not generic. This will be appended to your identity narrative."
+            if identity_engine is None or not hasattr(identity_engine, "append_chapter"):
+                return ""
+            recalled = sum(str(finding).startswith(PARAMETRIC_PREFIX) for finding in findings)
+            found = f"Kept {len(findings)} unverified finding{'s' if len(findings) != 1 else ''}" + (
+                f", {recalled} from her model's recall alone." if recalled else "."
             )
-
-            impact = await asyncio.wait_for(llm.think(prompt), timeout=15.0)
-            impact = str(impact or "").strip()
-
-            if impact and len(impact) > 10 and _identity is not None:
-                # A generated sentence went straight onto the identity
-                # narrative, and past 2000 characters the oldest prefix was
-                # sliced off mid-word — so the beginning of who she says she
-                # is was destroyed a fragment at a time, with no
-                # constitutional reconciliation anywhere in the path (CP126
-                # ``0d164a09``).
-                admitted, refusal = narrative_admits(impact)
-                if not admitted:
-                    _record_research_degradation(
-                        ValueError(f"identity sentence refused: {refusal}"),
-                        action="left the identity narrative unchanged",
-                        severity="info",
-                        extra={"goal": goal[:120]},
-                    )
-                    return "Research integrated."
-
-                proposed = bounded_narrative(f"{existing_narrative} {impact}".strip())
-                adopted = await asyncio.to_thread(
-                    evolve_identity, proposed,
-                    expected_revision=active_identity.revision_id, reason="research_reflection",
-                )
-                if not adopted:
-                    return "Research integrated."
-
-                title_str = str(goal)[:40]
-                if identity_engine and hasattr(identity_engine, "append_chapter"):
-                    chapter_result = identity_engine.append_chapter(
-                        title=f"Research: {title_str}",
-                        content=impact,
-                    )
-                    if inspect.isawaitable(chapter_result):
-                        await chapter_result
-
-                return impact
-
+            chapter = identity_engine.append_chapter(title=f"Research: {str(goal)[:40]}", content=found)
+            if inspect.isawaitable(chapter):
+                await chapter
+            return found
         except RESEARCH_RECOVERABLE_ERRORS as e:
             self._last_cycle_error = f"{type(e).__name__}: {e}"
             _record_research_degradation(
                 e,
-                action="kept research findings but skipped narrative identity update",
+                action="kept research findings but wrote no narrative chapter",
                 extra={"goal": goal[:160], "finding_count": len(findings)},
             )
-            logger.debug("Narrative update failed: %s", e)
-
-        return "Research integrated into knowledge base."
+            logger.debug("Narrative chapter failed: %s", e)
+        return ""
 
 
 

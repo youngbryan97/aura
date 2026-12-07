@@ -235,24 +235,17 @@ def test_research_cycle_save_record_keeps_memory_copy_when_history_append_fails(
 
 
 @pytest.mark.asyncio
-async def test_research_cycle_extract_findings_falls_back_when_llm_json_is_malformed(
-    monkeypatch,
-):
-    recorded = []
-    monkeypatch.setattr(
-        research_module,
-        "_record_research_degradation",
-        lambda error, **kwargs: recorded.append((error, kwargs)),
-    )
+async def test_research_cycle_extract_findings_falls_back_when_her_reader_cannot_read(monkeypatch):
+    """Without her grammar or encoder the findings are the content's own sentences, and her model is not asked."""
 
-    class FakeLLM:
-        async def think(self, _prompt):
-            return "[not valid json]"
+    def no_model(name, default=None):
+        if name == "aura_kernel":
+            raise AssertionError("her model was asked for the findings")
+        return default
 
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: FakeLLM())})
+    monkeypatch.setattr("core.container.ServiceContainer.get", no_model)
     monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        lambda name, default=None: kernel if name == "aura_kernel" else default,
+        "core.cognition.what_a_text_says_toward.statements_toward", lambda goal, text, *, at_most: None
     )
 
     cycle = ResearchCycle.__new__(ResearchCycle)
@@ -264,9 +257,25 @@ async def test_research_cycle_extract_findings_falls_back_when_llm_json_is_malfo
     assert result == [
         "A replayable log gives external evaluators enough detail to reproduce decisions"
     ]
-    assert recorded[0][1]["action"] == (
-        "used sentence-splitting findings fallback after LLM extraction failed"
+
+
+@pytest.mark.asyncio
+async def test_research_cycle_findings_are_the_statements_her_reader_finds(monkeypatch):
+    seen = {}
+
+    def reader(goal, text, *, at_most):
+        seen.update(goal=goal, at_most=at_most)
+        return ["Logs that replay let evaluators reproduce a decision."]
+
+    monkeypatch.setattr("core.cognition.what_a_text_says_toward.statements_toward", reader)
+    cycle = ResearchCycle.__new__(ResearchCycle)
+    result = await cycle._extract_findings(
+        {"answer": "Menu. Logs that replay let evaluators reproduce a decision.", "evidence_boundary": "parametric_only"},
+        "Research replayable evaluation logs",
     )
+
+    assert seen == {"goal": "Research replayable evaluation logs", "at_most": research_module.MOST_FINDINGS}
+    assert result == [research_module.PARAMETRIC_PREFIX + "Logs that replay let evaluators reproduce a decision."]
 
 
 @pytest.mark.asyncio

@@ -9,8 +9,6 @@
   "core/audits/alignment_auditor.py:AlignmentAuditor.audit_response_tone": 1,
   "core/audits/alignment_auditor.py:AlignmentAuditor.check_alignment": 1,
   "core/audits/tool_auditor.py:ToolAuditor.audit_tool_selection": 1,
-  "core/autonomy/research_cycle.py:ResearchCycle._extract_findings": 1,
-  "core/autonomy/research_cycle.py:ResearchCycle._update_narrative": 1,
   "core/brain/abstract_thought_layer.py:AbstractThoughtLayer.ponder": 1,
   "core/brain/cognitive_engine_quick_reply.py:_AnswersTheDesktopDirectly._direct_user_facing_recovery": 1,
   "core/brain/cognitive_patch.py:CognitivePatchStrategy.apply": 1,
