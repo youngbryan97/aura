@@ -102,6 +102,47 @@ def test_rare_possible_worlds_do_not_erase_an_informative_measurement():
     assert receipt["measurements"][0]["expected_bits"] == 1.0
 
 
+def test_identical_instrument_programs_share_their_joint_support(monkeypatch):
+    from core.cognition import floor_problem
+
+    extent = 10**32
+    raw = {
+        "schema": "aura.floor_problem.v1", "fuel": 8_000,
+        "problem": {
+            "kind": "observation", "state_space": {
+                "padding": {"start": 0, "stop": extent}, "value": {"start": 0, "stop": 96},
+            },
+            "hypothesis": _given(0),
+            "probes": {
+                "costly": {"measure": _given(0), "cost_in_bits": 1.0},
+                "direct": {"measure": _given(0), "cost_in_bits": 0.25},
+                "unchanged": {"measure": _number(4), "cost_in_bits": 1.0},
+                "same_prediction": {"measure": _number(4), "cost_in_bits": 0.0},
+            },
+        },
+    }
+    classify, join = floor_problem.classify_floor_program, floor_problem.joint_floor_outcomes
+    observations, joins = [], []
+
+    def measured(*args, **kwargs):
+        observations.append(args[0])
+        return classify(*args, **kwargs)
+
+    def counted(*args, **kwargs):
+        joins.append(args[:2])
+        return join(*args, **kwargs)
+
+    monkeypatch.setattr(floor_problem, "classify_floor_program", measured)
+    monkeypatch.setattr(floor_problem, "joint_floor_outcomes", counted)
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved", receipt
+    assert receipt["best_measurement"] == "direct"
+    assert len(observations) == 2 and len(joins) == 1
+    assert receipt["joint_counts"]["direct"] == {str(value): {str(value): str(extent)} for value in range(96)}
+    assert receipt["joint_counts"]["direct"] == receipt["joint_counts"]["costly"]
+    assert receipt["joint_counts"]["unchanged"] == receipt["joint_counts"]["same_prediction"]
+
+
 async def test_reconcile_actual_readings_before_recommending_the_next_probe():
     raw = _request()
     problem = raw["problem"]

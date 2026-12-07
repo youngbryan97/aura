@@ -393,6 +393,7 @@ def _observations(
     work += len(hypothesis_counts)
 
     observations, counts_by_probe = [], {}
+    joint_by_program: dict[OpenFloorProgram, Counter[tuple[int, int]]] = {}
     written_hypotheses = {key: _population(count) for key, count in hypothesis_counts.items()}
     if None in written_hypotheses.values():
         return unresolved("hypothesis counts exceeded the receipt budget")
@@ -404,14 +405,22 @@ def _observations(
             continue
         if work >= request.fuel:
             return unresolved("the observation set exceeded the computation budget")
-        predicted = classify_floor_program(probe, worlds, fuel=request.fuel - work, max_cells=request.space)
-        work += predicted.steps
-        if not predicted.complete:
-            return unresolved("a measurement could not be predicted for all worlds")
-        joint, spent = joint_floor_outcomes(known, predicted, worlds, fuel=request.fuel - work)
-        work += spent
+        joint = joint_by_program.get(probe)
         if joint is None:
-            return unresolved("joint outcomes exceeded the computation budget")
+            if probe == hypothesis:
+                # The hypothesis and instrument are the same term on the
+                # same worlds, so their joint support is diagonal.
+                joint = Counter({(value, value): count for value, count in known.counts})
+            else:
+                predicted = classify_floor_program(probe, worlds, fuel=request.fuel - work, max_cells=request.space)
+                work += predicted.steps
+                if not predicted.complete:
+                    return unresolved("a measurement could not be predicted for all worlds")
+                joint, spent = joint_floor_outcomes(known, predicted, worlds, fuel=request.fuel - work)
+                work += spent
+                if joint is None:
+                    return unresolved("joint outcomes exceeded the computation budget")
+            joint_by_program[probe] = joint
         # Reserve work per populated cell for constructing the table,
         # counting outcomes, and summing information contributions.
         table_work = 3 * len(joint)
