@@ -175,6 +175,13 @@ class RepairResult:
         return self.health_after - self.health_before
 
 
+@dataclass(slots=True)
+class _RepairBinding:
+    """The retry evidence for one registration of an action and its observer."""
+
+    latest: RepairResult | None = None
+
+
 @dataclass
 class _CascadeCluster:
     """A group of errors that fired within a short time window.
@@ -285,6 +292,7 @@ class AutopoiesisEngine:
 
         # -- Repair tracking --
         self._repair_history: deque[RepairResult] = deque(maxlen=self._MAX_REPAIR_HISTORY)
+        self._repair_bindings: dict[tuple[RepairStrategy, str], _RepairBinding] = {}
         self._last_repair_time: dict[str, float] = {}
         # component -> timestamp of last repair
         self._repair_attempts: dict[str, int] = defaultdict(int)
@@ -341,6 +349,8 @@ class AutopoiesisEngine:
             name:      A unique, human-readable identifier (e.g. "memory_engine").
             health_fn: A cheap provider of a measured score or an unavailable observation.
         """
+        if self._health_fns.get(name) is not health_fn:
+            self._reset_repair_cooldown(name)
         self._health_fns[name] = health_fn
         self._component_observations[name] = ComponentHealth(None, "awaiting the first health observation")
         self._component_snapshots.pop(name, None)
@@ -368,12 +378,15 @@ class AutopoiesisEngine:
                        1.0 that the repair should raise: it is read before and
                        after the repair, and the component is not monitored.
         """
-        self._repair_handlers[strategy][component] = handler
         key = (strategy, component)
+        changed = self.repair_handler(strategy, component) is not handler or self._repair_measures.get(key) is not measure
+        self._repair_handlers[strategy][component] = handler
         if measure is None:
             self._repair_measures.pop(key, None)
         else:
             self._repair_measures[key] = measure
+        if changed:
+            self._reset_repair_cooldown(component, strategy)
         logger.debug(
             "Repair handler registered: %s / %s", strategy.value, component
         )
@@ -388,9 +401,7 @@ class AutopoiesisEngine:
         self._health_fns.pop(name)
         self._component_observations.pop(name, None)
         self._component_snapshots.pop(name, None)
-        self._last_repair_time.pop(name, None)
-        self._repair_attempts.pop(name, None)
-        self._human_escalation_count.pop(name, None)
+        self._reset_repair_cooldown(name)
         return True
 
     def repair_handler(self, strategy: RepairStrategy, component: str) -> Callable[[], Any] | None:
@@ -403,7 +414,20 @@ class AutopoiesisEngine:
             return False
         self._repair_handlers[strategy].pop(component)
         self._repair_measures.pop((strategy, component), None)
+        self._reset_repair_cooldown(component, strategy)
         return True
+
+    def _reset_repair_cooldown(self, component: str, strategy: RepairStrategy | None = None) -> None:
+        """Discard scheduling evidence for a repair binding that no longer exists."""
+        for changed in RepairStrategy if strategy is None else (strategy,):
+            key = (changed, component)
+            if self.repair_handler(changed, component) is None:
+                self._repair_bindings.pop(key, None)
+            else:
+                self._repair_bindings[key] = _RepairBinding()
+        self._last_repair_time.pop(component, None)
+        self._repair_attempts.pop(component, None)
+        self._human_escalation_count.pop(component, None)
 
     def unregister_component(self, name: str) -> None:
         """Remove a component from monitoring.
@@ -413,8 +437,6 @@ class AutopoiesisEngine:
         provider = self.component_health_provider(name)
         if provider is not None:
             self.remove_health_provider(name, expected=provider)
-        self._last_repair_time.pop(name, None)
-        self._repair_attempts.pop(name, 0)
         for strategy in RepairStrategy:
             handler = self.repair_handler(strategy, name)
             if handler is not None:
@@ -573,12 +595,11 @@ class AutopoiesisEngine:
         again inside the cooldown, that is the answer, and it is not run again. LIVE 21 November 2026, her immune system
         asked for reduce_load on global every few seconds while the host's memory was held by other programs, and it
         ran each time: "Repair INEFFECTIVE ... attempt #438" in 27 minutes."""
-        for result in reversed(self._repair_history):
-            if result.component == component and result.strategy == strategy:
-                if (result.governance_approved and not result.success
-                        and time.time() - result.timestamp < self._cooldown_of(component)):
-                    return result
-                return None
+        binding = self._repair_bindings.get((strategy, component))
+        result = binding.latest if binding is not None else None
+        if (result is not None and result.governance_approved and not result.success
+                and time.time() - result.timestamp < self._cooldown_of(component)):
+            return result
         return None
 
     def _cooldown_of(self, component: str) -> float:
@@ -1054,11 +1075,6 @@ class AutopoiesisEngine:
         probe = component_probe if repair_probe is None else repair_probe
         health_before = self.get_component_health(component) if repair_probe is None else None
 
-        def probe_is_current() -> bool:
-            return (
-                self._health_fns.get(component) is component_probe
-                and self._repair_measures.get(key) is repair_probe
-            )
         t0 = time.time()
 
         # -- Nothing to run --
@@ -1090,6 +1106,11 @@ class AutopoiesisEngine:
                 duration_ms=0.0,
             )
 
+        binding = self._repair_bindings[key]
+
+        def binding_is_current() -> bool:
+            return self._repair_bindings.get(key) is binding
+
         # -- Governance gate --
         approved = self._request_governance_approval(component, strategy)
         if not approved:
@@ -1104,6 +1125,7 @@ class AutopoiesisEngine:
                 duration_ms=0.0,
             )
             self._repair_history.append(result)
+            binding.latest = result
             logger.info(
                 "Repair DENIED by governance: %s / %s", strategy.value, component
             )
@@ -1111,7 +1133,7 @@ class AutopoiesisEngine:
 
         health_before = await self._observe_repair_health(probe, component, strategy)
 
-        if not probe_is_current() or self._repair_handlers[strategy].get(component) is not handler:
+        if not binding_is_current():
             return RepairResult(
                 component=component,
                 strategy=strategy,
@@ -1140,17 +1162,18 @@ class AutopoiesisEngine:
                 extra={"component": component, "strategy": strategy.value},
             )
             exception_type = type(exc).__name__
-            self._record_local_error(component, exception_type)
-            await asyncio.to_thread(self._feed_adaptive_immunity, component, exception_type)
+            if binding_is_current():
+                self._record_local_error(component, exception_type)
+                await asyncio.to_thread(self._feed_adaptive_immunity, component, exception_type)
             error_msg = f"{type(exc).__name__}: {exc}"
             logger.error("Repair handler failed: %s / %s -- %s", strategy.value, component, error_msg)
 
         handler_completed_at = time.monotonic()
         health_after = (
             await self._observe_repair_health(probe, component, strategy, after=handler_completed_at)
-            if probe_is_current() else None
+            if binding_is_current() else None
         )
-        binding_current = probe_is_current() and self._repair_handlers[strategy].get(component) is handler
+        binding_current = binding_is_current()
         if not binding_current:
             health_after = None
             if not error_msg:
@@ -1181,9 +1204,13 @@ class AutopoiesisEngine:
             effect=effect,
         )
         self._repair_history.append(result)
-        self._last_repair_time[component] = time.time()
+        if not binding_current:
+            logger.info("Repair binding changed: %s on %s", strategy.value, component)
+            return result
+        binding.latest = result
+        self._last_repair_time[component] = result.timestamp
 
-        if effect is not None and (effect.change is None or not binding_current):
+        if effect is not None and effect.change is None:
             logger.info("Repair outcome unavailable: %s on %s (%s)", strategy.value, component, result.error_message)
             return result
 

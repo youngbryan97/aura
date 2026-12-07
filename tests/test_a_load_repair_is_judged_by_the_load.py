@@ -92,3 +92,71 @@ async def test_action_owned_effect_is_independent_of_global_headroom(monkeypatch
     )
     if released is None:
         assert await engine.request_repair("global", RepairStrategy.REDUCE_LOAD) is result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement", ["action", "probe"])
+async def test_ineffective_repair_history_does_not_block_a_new_binding(replacement):
+    runs = []
+    engine = AutopoiesisEngine()
+    engine._request_governance_approval = lambda *_: True
+    strategy = RepairStrategy.REDUCE_LOAD
+
+    def ineffective():
+        runs.append("old")
+        return True
+
+    engine.register_component("part", lambda: 0.3)
+    engine.register_repair_handler(strategy, "part", ineffective)
+    first = await engine.request_repair("part", strategy)
+    assert not first.success
+
+    if replacement == "action":
+        from core.runtime.recovery_effect import RecoveryEffect
+
+        def repair():
+            runs.append("new")
+            return RecoveryEffect("owned allocation", "bytes", 2048, "released two allocations")
+
+        engine.register_repair_handler(strategy, "part", repair)
+    else:
+        readings = iter([0.3, 0.5])
+        engine.register_component("part", lambda: next(readings))
+
+    new = await engine.request_repair("part", strategy)
+    assert new is not first and new.success
+    assert runs == (["old", "new"] if replacement == "action" else ["old", "old"])
+    assert engine.get_repair_history() == [first, new]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reuse_handler", [False, True])
+async def test_in_flight_result_cannot_back_off_a_replacement_repair(reuse_handler):
+    engine = AutopoiesisEngine()
+    engine._request_governance_approval = lambda *_: True
+    strategy = RepairStrategy.CLEAR_CACHE
+    entered = asyncio.Event()
+    released = asyncio.Event()
+    readings = iter([0.2, 0.2, 0.7])
+    engine.register_component("part", lambda: next(readings))
+
+    async def previous():
+        entered.set()
+        await released.wait()
+        return True
+
+    engine.register_repair_handler(strategy, "part", previous)
+    attempt = asyncio.create_task(engine.request_repair("part", strategy))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert engine.remove_repair_handler(strategy, "part", expected=previous)
+        engine.register_repair_handler(strategy, "part", previous if reuse_handler else lambda: True)
+    finally:
+        released.set()
+    stale = await attempt
+    fresh = await engine.request_repair("part", strategy)
+
+    assert not stale.success and stale.health_after is None
+    assert fresh.success
+    assert engine.get_repair_history() == [stale, fresh]
+    assert engine._strategy_success[strategy] == [True]
