@@ -173,7 +173,7 @@ def test_the_control_her_whole_mind_chose_is_the_one_pressed(monkeypatch) -> Non
         layout[:] = [{"text": "Starting Position", "center_x": 0.63, "center_y": 0.55}]
         return True
 
-    async def her_whole_mind(target_app, act, texts, meant, meaning=None):
+    async def her_whole_mind(target_app, act, texts, meant, meaning=None, **_step):
         assert meant == "New Game" and meaning["of"][meant] == max(meaning["of"].values())
         return SimpleNamespace(chosen="Analyze", answers=[])
 
