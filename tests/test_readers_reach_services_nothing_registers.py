@@ -43,12 +43,11 @@ def _hear_a_preference(monkeypatch, registered: object | None) -> KnowledgeEnric
         "get",
         classmethod(lambda cls, name, default=None: registered if name == "belief_revision_engine" else default),
     )
+    from core.cognition import what_a_person_tells as telling
+
     enricher = KnowledgeEnricher(knowledge_graph=_Graph(), brain=object())
-
-    async def _extract(_excerpt: str) -> list[dict[str, str]]:
-        return [{"type": "preference", "content": "likes green tea"}]
-
-    enricher._extract = _extract  # type: ignore[method-assign]
+    monkeypatch.setattr(telling, "what_a_person_tells",
+                        lambda turn, *, by: [telling.Telling(turn, by, telling.LIKES)])
     messages = [
         {"role": "user", "content": "I really like green tea in the mornings."},
         {"role": "assistant", "content": "Green tea it is, then."},
@@ -60,7 +59,8 @@ def _hear_a_preference(monkeypatch, registered: object | None) -> KnowledgeEnric
 def test_a_preference_she_hears_reaches_her_belief_engine(monkeypatch) -> None:
     beliefs = _Beliefs()
     _hear_a_preference(monkeypatch, beliefs)
-    assert beliefs.claims == [("The user likes green tea", BeliefDomain.USER, "conversation", 0.75)]
+    assert beliefs.claims == [("the person said: I really like green tea in the mornings.", BeliefDomain.USER,
+                               "conversation", 0.5)]
 
 
 def test_before_boot_registers_the_engine_nothing_is_built(monkeypatch) -> None:
