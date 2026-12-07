@@ -3792,16 +3792,17 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             return f"use {skill_name} to {description[:80].lower()}"
         return f"use {skill_name} when its capability is needed"
 
-    def _catalog_item_for_skill(self, skill_name: str, meta: SkillMetadata) -> dict[str, Any]:
+    def _skill_readiness_record(self, skill_name: str, meta: SkillMetadata) -> dict[str, Any]:
         state = self.skill_states.get(skill_name, "READY")
         active = skill_name in self.active_skills
         preflight = dict(self._preflight_store().get(skill_name) or {})
         preflight_failed = bool(preflight) and not bool(preflight.get("ok"))
+        validation_state = getattr(meta, "validation_state", "valid")
         available = bool(
             meta.enabled
             and active
             and state != "ERROR"
-            and getattr(meta, "validation_state", "valid") == "valid"
+            and validation_state == "valid"
             and bool(getattr(meta, "dependency_ready", True))
             and not preflight_failed
         )
@@ -3826,6 +3827,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     if skill_name in self._explicitly_deactivated_skills
                     else "error_state"
                     if state == "ERROR"
+                    else "catalog_validation_failed"
+                    if validation_state != "valid"
                     else "dependency_unavailable"
                     if not bool(getattr(meta, "dependency_ready", True))
                     else str(preflight.get("error") or "execution_preflight_failed")
@@ -3836,8 +3839,6 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         )
 
         return {
-            "name": skill_name,
-            "description": meta.description,
             "state": state,
             "availability": "available" if available else "unavailable",
             "available": available,
@@ -3852,13 +3853,30 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 else "not_run"
             ),
             "preflight_stage": str(preflight.get("stage") or "not_run"),
+            "last_error": self.skill_last_errors.get(skill_name),
+            "degraded_reason": availability_reason,
+            "availability_reason": availability_reason,
+            "dependency_ready": bool(getattr(meta, "dependency_ready", True)),
+            "validation_state": validation_state,
+        }
+
+    def read_skill_availability(self, skill_name: str, registration: SkillMetadata) -> tuple[bool | None, str | None]:
+        """Read readiness for the exact registration a caller is describing."""
+        with self._catalog_guard():
+            if self._skills.get(skill_name) is not registration:
+                return None, "registration changed while reading it"
+            status = self._skill_readiness_record(skill_name, registration)
+        return status["available"], status["availability_reason"]
+
+    def _catalog_item_for_skill(self, skill_name: str, meta: SkillMetadata) -> dict[str, Any]:
+        return {
+            "name": skill_name,
+            "description": meta.description,
+            **self._skill_readiness_record(skill_name, meta),
             "risk_class": self._risk_class_for(skill_name, meta),
             "route_class": self._route_class_for(meta),
             "input_summary": self._input_summary_for(meta),
             "example_usage": self._example_usage_for(skill_name, meta),
-            "last_error": self.skill_last_errors.get(skill_name),
-            "degraded_reason": availability_reason,
-            "availability_reason": availability_reason,
             "execution_profile": meta.execution_profile,
             "timeout_seconds": meta.timeout_seconds,
             "memory_mb_estimate": meta.memory_mb_estimate,
@@ -3866,10 +3884,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             "effect_scope": self._effect_scope_for(skill_name, meta),
             "authority_class": getattr(meta, "authority_class", "unclassified"),
             "catalog_id": getattr(meta, "catalog_id", "") or skill_name,
-            "dependency_ready": bool(getattr(meta, "dependency_ready", True)),
             "source_kind": getattr(meta, "source_kind", "runtime"),
             "source_path": getattr(meta, "source_path", ""),
-            "validation_state": getattr(meta, "validation_state", "valid"),
         }
 
     @staticmethod

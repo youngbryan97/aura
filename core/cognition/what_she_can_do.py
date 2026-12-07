@@ -136,29 +136,35 @@ def _schema_of(model: Any) -> Any:
     return model.model_json_schema() if hasattr(model, "model_json_schema") else model
 
 
-def _usable(meta: Any) -> tuple[bool | None, tuple[str, ...]]:
+def _usable(name: str, meta: Any, read_availability: Any) -> tuple[bool | None, tuple[str, ...]]:
     """Whether a skill can be used now, as its own requirements say, and why not."""
     if not getattr(meta, "enabled", True):
         return False, ("it is turned off",)
+    availability, reason = read_availability(name, meta) if callable(read_availability) else (True, None)
+    if availability is None:
+        return None, (str(reason),) if reason else ()
     lacks = [str(one) for one in getattr(meta, "dependency_errors", None) or ()] if getattr(meta, "dependency_ready", True) is False else []
     met, missing = meta.requirements.check()
     lacks += [str(one) for one in missing if not met]
+    if availability is False and reason:
+        lacks.append(str(reason))
     if lacks:
         return False, tuple(dict.fromkeys(lacks))
-    return (True, ()) if met else (False, ("its requirements are not met",))
+    return (True, ()) if met and availability else (False, ("its requirements are not met",))
 
 
 def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
-    from core.cognition.invoking_herself import discoverable_skills, form_of
+    from core.cognition.invoking_herself import _engine, discoverable_skills, form_of
     from core.skills.catalog_policy import effect_scope_of
     from core.skills.what_each_gives import what_each_has_given
 
     found, gave = [], _read("what each skill has given", what_each_has_given, {}, [])
+    read_availability = getattr(_engine(), "read_skill_availability", None)
     for name, meta in discoverable_skills().items():
         unread: list[str] = []
         given = _read("what it takes", lambda meta=meta: _schema_of(form_of(meta)), None, unread)
         gives = _read("what it gives", lambda meta=meta: _in(_schema_of(getattr(meta, "output_model", None)) or meta.result_schema_def), None, unread)
-        usable, why_not = _read("whether it can be used", lambda meta=meta: _usable(meta), (None, ()), unread)
+        usable, why_not = _read("whether it can be used", lambda meta=meta, name=name: _usable(name, meta, read_availability), (None, ()), unread)
         requires = getattr(meta, "requirements", None)
         found.append(Can(
             key=f"{SKILL}:{name}", sort=SKILL, name=str(name), what_for=" ".join(str(getattr(meta, "description", "") or "").split()),

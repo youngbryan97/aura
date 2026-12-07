@@ -289,3 +289,30 @@ def test_every_skill_she_has_can_be_read(monkeypatch):
     assert not {one.name: one.unread for one in found if one.unread}
     assert all(one.what_for and one.usable is not None and (one.usable or one.why_not) for one in found)
     assert f"{SKILL}:notify_user" not in feeds({one.key: one for one in found}).get(f"{SKILL}:local_reference_search", ())
+
+
+def test_self_knowledge_uses_the_registered_skill_owners_availability(hers, monkeypatch):
+    from core.capability_engine import CapabilityEngine
+
+    engine = CapabilityEngine.__new__(CapabilityEngine)
+    engine.skills = {name: _skill(name) for name in ("tides", "weather", "pilot", "semaphore")}
+    engine.active_skills = {"tides", "pilot", "semaphore"}
+    engine._explicitly_deactivated_skills = {"weather"}
+    engine.skill_states = {"pilot": "ERROR"}
+    engine.skill_last_errors = {"pilot": "interface unavailable"}
+    engine._skill_preflight_results = {"semaphore": {"ok": False, "error": "preflight missing an input"}}
+    monkeypatch.setattr(invoking, "_engine", lambda: engine)
+
+    current = what_she_can_do()
+
+    assert current["skill:tides"].usable is True
+    unready = {"weather": "inactive_by_policy", "pilot": "interface unavailable",
+               "semaphore": "preflight missing an input"}
+    for name, reason in unready.items():
+        card = current["skill:" + name]
+        assert card.usable is False and reason in card.why_not
+        assert engine._catalog_item_for_skill(name, engine.skills[name])["availability_reason"] == reason
+
+    obsolete = engine.skills["tides"]
+    engine.skills["tides"] = _skill("tides")
+    assert engine.read_skill_availability("tides", obsolete) == (None, "registration changed while reading it")
