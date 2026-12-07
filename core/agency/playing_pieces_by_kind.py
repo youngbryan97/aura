@@ -476,7 +476,14 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
     unread, looks = 0, 0
     before_cells: list | None = None
     changing: dict[tuple[int, int], int] = {}
-    while monotonic_time() - began < within_s or looks < 2:
+
+    def time_up() -> bool:
+        # The time is up before a wait, not after it: a wait is always followed by the look it waits for. LIVE 7
+        # December 2026 her Bxf6 was taken and answered at once; looks of 0.2 s each and a wait of 2.9 s left the
+        # board unseen after its last wait, and the move was given up as unconfirmed with the answer in plain view.
+        return looks >= 2 and monotonic_time() - began >= within_s
+
+    while True:
         picture = await look()
         if picture is None:
             return None
@@ -487,6 +494,8 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
             lattice = squares_of_one_ground(picture)
             if lattice is not None:
                 seat.lattice = lattice
+            if time_up():
+                break
             await asyncio.sleep(0.3)
             continue
         said = seen.says()
@@ -510,6 +519,8 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
             first_change = now if first_change is None else first_change
             last_change = now
         last = said
+        if time_up():
+            break
         await asyncio.sleep(seat.settles.wait())
     most = sorted(changing.items(), key=lambda item: -item[1])[:8]
     logger.info("the board did not stand still in %.0f s: %d look(s), %d not read as a board, squares that kept "
@@ -746,6 +757,11 @@ class _Game:
         (which pieces have not moved, what may be taken in passing) carried from the move."""
         allowed = a_move_her_rules_allow(self.learned.family(), self.believed, move)
         self.learned.watched(self.believed, move, allowed=allowed)
+        # A move of hers she could not see shown, seen made after all, was taken: it is not held to be learned as one
+        # the game refused. LIVE 7 December 2026 her Bxf6 went unconfirmed, was followed made with its answer on the
+        # next look, and was still counted against her bishop's step when the board next answered a pick-up.
+        self.untaken = [(at, sent, rules) for at, sent, rules in self.untaken
+                        if not (sent == move and at.key() == self.believed.key())]
         rows, columns = self.learned.rows, self.learned.columns
         self.played.append(_square_named(move.start, self.first_is_hers, rows, columns)
                            + ("x" if move.taken_at is not None else "-")
