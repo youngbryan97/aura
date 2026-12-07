@@ -264,6 +264,41 @@ def _observed_constraint(assertion: Precondition, state: Mapping[str, Any]) -> b
     return not assertion.negated and (assertion.equals is None or _same_constant(value, assertion.equals))
 
 
+def _incompatible_shared_results(
+    computed: Mapping[str, OpenFloorProgram], request: RequestedEffects, before: Mapping[str, Any],
+) -> frozenset[str]:
+    """Deduce contradictions where several fields must carry the same exact result."""
+    equalities = (
+        (assertion.key, assertion.equals, required)
+        for assertions, required in ((request.required, True), (request.prohibited, False))
+        for assertion in assertions
+        if not assertion.negated and type(assertion.equals) is int
+        and _kind_accepts_value(assertion.kind, assertion.equals)
+    )
+    preservation = ((key, before[key], True) for key in sorted(request.preserved) if type(before.get(key)) is int)
+    groups: dict[OpenFloorProgram, tuple[dict[int, str], dict[int, str]]] = {}
+    for key, value, required in (*equalities, *preservation):
+        program = computed.get(key)
+        if program is None:
+            continue
+        try:
+            needs, excludes = groups.setdefault(program, ({}, {}))
+        except RecursionError:
+            # The bounded Floor evaluator can still handle deeper terms.
+            continue
+        if required:
+            if needs and value not in needs:
+                return frozenset((key, next(iter(needs.values()))))
+            if value in excludes:
+                return frozenset((key, excludes[value]))
+            needs[value] = key
+        else:
+            if value in needs:
+                return frozenset((key, needs[value]))
+            excludes[value] = key
+    return frozenset()
+
+
 @dataclass(frozen=True, slots=True)
 class EffectForecast:
     """A procedure signature and its predicted observations after execution."""
@@ -357,6 +392,9 @@ class EffectForecast:
         preserved = {key: before[key] for key in self.unchanged if key in before}
         after = self.signature.apply(preserved | dict.fromkeys(self.absent))
         computed = dict(self.integer_outputs)
+        shared_conflict = _incompatible_shared_results(computed, request, before)
+        if shared_conflict:
+            return EffectAssessment(frozenset(), frozenset(), jointly_incompatible=shared_conflict)
         comparisons_with_refutations: list[tuple[str, bool, FloorPartition]] = []
         analyzed_axes = dict(domains)
 

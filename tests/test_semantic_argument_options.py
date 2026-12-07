@@ -751,3 +751,32 @@ def test_effect_proof_crosses_different_context_axes_by_exact_projection(monkeyp
     assert len(calls) == 1
     assert evaluation.evaluate(program, rival).counts == ((5, 2 * extent),)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("second", ["require", "prohibit", "preserve"])
+def test_conflicting_uses_of_one_computation_are_refuted_without_expanding_worlds(monkeypatch, second):
+    import core.cognition.semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import TIMES, V
+
+    def no_partition(*args, **kwargs):
+        pytest.fail("incompatible requirements on one expression do not need a partition")
+
+    monkeypatch.setattr(options, "classify_floor_program", no_partition)
+    program = OpenFloorProgram.from_expression(TIMES(V("x"), V("y")), ("x", "y"))
+    same_program = OpenFloorProgram.from_expression(TIMES(V("x"), V("y")), ("x", "y"))
+    forecast = EffectForecast(
+        Signature(effects=(Effect("first", "integer"), Effect("second", "integer"))),
+        integer_outputs=(("first", program), ("second", same_program)),
+        input_domains={"x": range(10**32), "y": range(10**32)},
+    )
+    first = Precondition("first", "integer", 7)
+    if second == "require":
+        asked = RequestedEffects(required=(first, Precondition("second", "integer", 8)))
+    elif second == "prohibit":
+        asked = RequestedEffects(required=(first,), prohibited=(Precondition("second", "integer", 7),))
+    else:
+        asked = RequestedEffects(required=(first,), preserved=frozenset({"second"}))
+    assessment = forecast.assess(asked, {"second": 9})
+    assert assessment.refuted and assessment.jointly_incompatible == {"first", "second"}
+    assert not forecast.assess(asked, {"x": -1, "second": 9}).refuted
