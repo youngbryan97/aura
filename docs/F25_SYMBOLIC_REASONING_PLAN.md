@@ -47,6 +47,16 @@ and a quoted payload. A typed numeric adjunct preserved the literal artwork topi
 span. A final qualifier with an unresolved attachment left the lookup open. The remaining cases involve
 ten file operation or path bindings, two package identifiers, and four source-qualified queries.
 The replay used request text alone for operation and source fields.
+
+The CPU replay after requiring scoped package identities gave 35 exact, 17 incomplete, and zero wrong.
+Binding the exact literal in a declared direct-object role then placed 64 of 72 non-enumerated arguments,
+up from 60 in the preceding replay. Four path arguments became exact across two requests. Both requests
+still need an operation, so the request totals stayed at 35 exact, 17 incomplete, and zero wrong.
+Each of the ten incomplete file requests needs an operation, and the rename also needs a destination.
+The three package requests need current distribution evidence, including one in which the parser did not
+produce the full name. Four queries need the requested source and topic separated. Every explicitly open
+field stayed open. These are inspected cases, and the replay supplied no scoped inventories or effect forecasts.
+
 For a supplied injective coordinate-wise affine transition, the space carries its previous cuts forward
 and intersects the resulting possibilities with the next observation. Transitions that merge states need
 an image representation that accounts for overlapping predecessors.
@@ -56,6 +66,11 @@ For a finite additive objective, read the variable dependencies of each formal t
 The evaluation has three comparisons. Solve small instances by exhaustive enumeration to check values and witness choices. Grow independent instances so their full number of action sequences is enormous while their measured local work remains small. Grow coupled instances where the exact procedure must spend more or leave a residual. Record discovery, verification, evaluation, and reuse costs on the same runs. Record the maximum size of a retained table and the largest earlier-variable set needed by an elimination. Count eliminated states against the residual at each step to avoid crediting overlapping proofs twice. Hypothetical throughput and compounding factors belong in scenario analysis. Production evidence comes from measured end-to-end work across repeated tasks, including newly discovered bottlenecks.
 
 The solver found 75 local terms in a single Floor payoff. For both adjacent and interleaved offers and replies, it computed an exact value of 150 with 300 local payoff evaluations and 450 reduction rows across \(4^{75}\) possible sequences. Scheduling disjoint components independently and materializing each payoff table at its latest decision reduced peak table entries from 304 to 230. Charged work rose from 5,099 to 5,174. Each reduction needed at most one earlier choice. A separate comparison checked the value and every descendant policy decision against enumeration in 150 generated games. Observed choices are fixed before dependency analysis, which can make formerly coupled payoff terms reducible on a single remaining axis. The mechanism applies to fixed choice domains with additive integer payoffs. Inferring an equivalent decomposition from an opaque simulator or general game rules still requires additional proof machinery.
+
+In a payoff with eight independent decision ranges and one coupled pair, proving each independent wide factor
+before attempting coupled analysis cut work from 3,481 to 1,688 steps. The solver returned the same exact value
+over \(4 \cdot 10^{176}\) sequences and retained the response policy for both observed choices of the other player.
+A whole-payoff affine proof still takes precedence when it settles the problem with one witness.
 
 ## Discover and certify invariants
 
