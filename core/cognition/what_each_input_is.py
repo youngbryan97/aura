@@ -1039,6 +1039,39 @@ def _addressed_inquiry(
     return {name: (value, question)}, {}, [question]
 
 
+def _direct_identity_operand(said: str, observations: Sequence[Held], digest: str) -> tuple[Held, ...]:
+    """Find the entire direct nominal operand of a single requested act."""
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or not the_acts_asked_of_her(doc.text):
+        return ()
+    sentences = tuple(doc.sents)
+    requested = requested_predicates(doc)
+    if len(sentences) != 1 or requested != frozenset({sentences[0].root.i}):
+        return ()
+    predicate = sentences[0].root
+    arguments = [word for word in predicate.children if word.dep_ in ("dobj", "obj")]
+    if len(arguments) != 1 or arguments[0].pos_ not in ("NOUN", "PROPN"):
+        return ()
+    operand, = arguments
+    tokens = tuple(operand.subtree)
+    if (any(word.dep_ in ("cc", "conj") or word.pos_ in ("VERB", "AUX") for word in tokens)
+            or len(tokens) != operand.right_edge.i - operand.left_edge.i + 1):
+        return ()
+    first, last = operand.left_edge, operand.right_edge
+    begin = _back(written, first.idx - ahead)
+    end = _back(written, last.idx + len(last.text) - ahead)
+    observed = next((value for _, value, start, stop in written if (start, stop) == (begin, end)),
+                    said[begin:end])
+    return tuple(
+        item for item in observations
+        if item.at == (begin, end) and item.utterance_digest == digest and item.source
+        and isinstance(item.value, str) and item.value == observed
+        and not (item.outside or item.asks or item.reference or item.address_only or item.computation is not None)
+    )
+
+
 def _addressed_arguments(
     said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
     references: ReferenceFrame | None, *, finds_out: bool,
@@ -1046,6 +1079,7 @@ def _addressed_arguments(
     """Bind grammatical addresses declared by a schema before ranking unnamed roles."""
     by_label: dict[str, list[str]] = {}
     requires_identity: set[str] = set()
+    direct_roles: list[str] = []
     for name, info in fields.items():
         roles = [entry for entry in _argument_metadata(info) if isinstance(entry, ArgumentRole)]
         if len(roles) == 1:
@@ -1053,6 +1087,8 @@ def _addressed_arguments(
             by_label.setdefault(role.label, []).append(name)
             if role.requires_identity:
                 requires_identity.add(name)
+            if role.direct_operand and name not in hers:
+                direct_roles.append(name)
     if not by_label or not said:
         return {}, {}, []
     digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
@@ -1066,7 +1102,15 @@ def _addressed_arguments(
 
     bound: dict[str, tuple[Any, Held]] = {}
     unresolved: dict[str, str] = {}
+    direct = _direct_identity_operand(said, has, digest) if direct_roles else ()
+    if direct:
+        if len(direct_roles) == 1 and len({item.source for item in direct}) == 1:
+            mentions.setdefault(direct_roles[0], [direct[0]])
+        else:
+            unresolved.update(dict.fromkeys(direct_roles, "the direct operand does not have one observed role and source"))
     for name, observations in mentions.items():
+        if name in unresolved:
+            continue
         if any(_share(one, rival) for one in observations for other, candidates in mentions.items()
                if other != name for rival in candidates):
             unresolved[name] = "the same words address more than one argument"
@@ -1097,7 +1141,7 @@ def _addressed_arguments(
             unresolved[name] = "different values explicitly address this input"
         else:
             bound[name] = readings[0]
-    return bound, unresolved, [one for observations in mentions.values() for one in observations]
+    return bound, unresolved, [*direct, *(one for observations in mentions.values() for one in observations)]
 
 
 def _addressed_clause_content(
@@ -1910,6 +1954,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         for field_name in operations[name][option].inactive
     }
     types = {name: _semantic_type(fields[name]) for name in names}
+    direct_identity_fields = {
+        name for name in names
+        if any(isinstance(entry, ArgumentRole) and entry.direct_operand for entry in _argument_metadata(fields[name]))
+    }
     quantity_slots = {name for name in names if any(isinstance(entry, QuantityInput)
                       for entry in _argument_metadata(fields[name]))}
     for_what = {name: ". ".join(filter(None, (name.replace("_", " "), str(fields[name].description or "")))) for name in names}
@@ -1949,7 +1997,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     could[name] = value
                 else:
                     could[name] = unbound
-            else:
+            elif not said or name not in direct_identity_fields:
                 compatible, value = _could_be(one, fields[name], kind)
                 if compatible:
                     could[name] = value

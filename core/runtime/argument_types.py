@@ -41,11 +41,15 @@ class ArgumentRole:
     adjunct: bool = False
     #: A name mentioned as an attribute needs a scoped identity observation.
     requires_identity: bool = False
+    #: The complete direct object can also address this identity.
+    direct_operand: bool = False
 
     def __post_init__(self) -> None:
         label = " ".join(self.label.casefold().split())
         if not label:
             raise ValueError("an argument role needs a label")
+        if self.direct_operand and not self.requires_identity:
+            raise ValueError("a direct operand role needs an observed identity")
         object.__setattr__(self, "label", label)
 
 

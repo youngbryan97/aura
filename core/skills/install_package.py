@@ -19,7 +19,7 @@ from .active_coding import get_sandbox
 logger = logging.getLogger("Skills.InstallPackage")
 
 class InstallPackageParams(BaseModel):
-    package_name: Annotated[PythonDistribution, ArgumentRole("package", requires_identity=True)] = Field(
+    package_name: Annotated[PythonDistribution, ArgumentRole("package", requires_identity=True, direct_operand=True)] = Field(
         ..., description="The name of the Python package to install via pip.",
     )
 

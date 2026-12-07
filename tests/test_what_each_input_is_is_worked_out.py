@@ -1935,3 +1935,83 @@ def test_inquiry_source_name_cannot_choose_one_side_of_a_current_identity_confli
     consistent = replace(frame, observations=(source, equivalent_relation))
     assert consistent.resolve_inquiry_source("Field Notes", "search", "in") == source
     assert consistent.resolve_inquiry_source("Field Notes", "look", "in") == equivalent_relation
+
+
+@pytest.mark.parametrize("said, kind, spoken, catalogued", [
+    ("Install lxml", ArgumentType.PYTHON_DISTRIBUTION, "lxml", "lxml"),
+    ("Install 'MarkupSafe'", ArgumentType.PYTHON_DISTRIBUTION, "MarkupSafe", "markupsafe"),
+    ("Install typing-extensions", ArgumentType.PYTHON_DISTRIBUTION, "typing-extensions", "typing_extensions"),
+    ("Calibrate Orion", ArgumentType.ENTITY_NAME, "Orion", "Orion"),
+    ("Read /tmp/reservoir.log", ArgumentType.FILESYSTEM_PATH, "/tmp/reservoir.log", "/tmp/reservoir.log"),
+])
+def test_an_observed_identity_can_be_the_complete_direct_operand(said, kind, spoken, catalogued):
+    class Form(BaseModel):
+        target: Annotated[str, kind, ArgumentRole("target", requires_identity=True, direct_operand=True)]
+
+    observation = inputs.ReferenceObservation(
+        "inventory-1", kind, catalogued, "owner", "session", 2.0, frozenset({"typed-inventory"}),
+    )
+    frame = inputs.ReferenceFrame("owner", "session", 3.0, (observation,))
+    bound = what_each_input_is(Form, held_in(said), said=said, near=lambda *_: {}, references=frame)
+    assert bound.ready and bound.given == {"target": spoken}
+    assert bound.came_from["target"].antecedent is observation
+    assert said[slice(*bound.came_from["target"].at)].strip("'") == spoken
+
+
+def test_distribution_identifier_needs_current_custody_even_when_direct():
+    from core.skills.install_package import InstallPackageParams
+
+    observation = inputs.ReferenceObservation(
+        "distribution:index:lxml", ArgumentType.PYTHON_DISTRIBUTION, "lxml",
+        "owner", "session", 2.0, frozenset({"package-index"}), valid_until=4.0,
+    )
+    frame = inputs.ReferenceFrame("owner", "session", 3.0, (observation,))
+    said = "Install lxml"
+    held = held_in(said)
+    admissible = what_each_input_is(InstallPackageParams, held, said=said, near=lambda *_: {}, references=frame)
+    assert admissible.given == {"package_name": "lxml"}
+    for scope in (
+        None, replace(frame, session="other"), replace(frame, admitted_at=4.0),
+        replace(frame, observations=(replace(observation, outside=True),)),
+        replace(frame, observations=(observation, replace(observation, identity="rival"))),
+        replace(frame, observations=(replace(observation, roots=frozenset({MODEL_ROOT})),)),
+    ):
+        bound = what_each_input_is(InstallPackageParams, held, said=said, references=scope,
+                                  near=lambda _, names: dict.fromkeys(names, 100.0))
+        assert not bound.given and "observed identity" in bound.open["package_name"]
+
+
+@pytest.mark.parametrize("said", [
+    "Don't install idna.",
+    "I installed idna.",
+    "Did you install idna?",
+    "Install idna and lxml.",
+    "Install idna. Install lxml.",
+    "Install the package with idna.",
+])
+def test_a_partial_or_unrequested_operand_cannot_select_an_inventory_item(said):
+    from core.skills.install_package import InstallPackageParams
+
+    observation = inputs.ReferenceObservation(
+        "distribution:index:idna", ArgumentType.PYTHON_DISTRIBUTION, "idna",
+        "owner", "session", 2.0, frozenset({"package-index"}),
+    )
+    frame = inputs.ReferenceFrame("owner", "session", 3.0, (observation,))
+    bound = what_each_input_is(InstallPackageParams, held_in(said), said=said, references=frame,
+                              near=lambda _, names: dict.fromkeys(names, 100.0))
+    assert not bound.given and not bound.ready
+
+
+def test_two_distinct_source_records_cannot_admit_a_direct_operand():
+    from core.skills.install_package import InstallPackageParams
+
+    said = "Install lxml"
+    observation = inputs.ReferenceObservation(
+        "distribution:index:lxml", ArgumentType.PYTHON_DISTRIBUTION, "lxml",
+        "owner", "session", 2.0, frozenset({"package-index"}),
+    )
+    frame = inputs.ReferenceFrame("owner", "session", 3.0, (observation,))
+    readings = [*held_in(said, source="a"), *held_in(said, source="b")]
+    bound = what_each_input_is(InstallPackageParams, readings, said=said, references=frame, near=lambda *_: {})
+    assert not bound.given
+    assert "one observed role and source" in bound.open["package_name"]
