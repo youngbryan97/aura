@@ -629,3 +629,81 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         SpeakInput, "Read out 'The tide is rising' slowly, at rate 260.",
     )[0] is None
+
+
+@pytest.mark.asyncio
+async def test_visual_artifact_uses_a_proved_subject_and_the_saved_image_receipt(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.image_gen import ImageGenInput, ImageGenSkill
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_preflight
+
+    registration = _registration(ImageGenSkill, "read_write_artifacts")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
+    calls = []
+
+    async def dispatch(name, arguments, **_context):
+        calls.append((name, arguments))
+        return {"ok": True, "type": "image", "effect_verified": True, "url": "/data/generated_images/gen_fixture.png"}
+
+    async def log_exchange(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        response = await chat_bound_operation.run_bound_operation(
+            "Create an image of a lantern in watercolor style, without any text."
+        )
+    payload = json.loads(response.body)
+    assert payload["response"] == "![Generated image](/data/generated_images/gen_fixture.png)"
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"]
+    name, arguments = calls.pop()
+    assert name == registration.name
+    assert {"prompt": "a lantern", "style": "watercolor", "negative_prompt": "any text"}.items() <= arguments.items()
+    assert bind_exact_literal_action(ImageGenInput, "Generate an image of a lantern if the ferry arrives.")[0] is None
+    assert bind_exact_literal_action(ImageGenInput, "Generate an image of a lantern and email it.")[0] is None
+    assert bind_exact_literal_action(ImageGenInput, "Make a picture with seed 41 of a castle at dusk.")[0] == {
+        "prompt": "a castle at dusk", "seed": 41,
+    }
+
+
+@pytest.mark.asyncio
+async def test_literal_terminal_command_preserves_working_directory_and_authority(monkeypatch):
+    import shutil
+
+    from core.cognition import invoking_herself
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.sovereign_terminal import SovereignTerminalSkill
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_no_reply
+
+    registration = _registration(SovereignTerminalSkill, "privileged_mutation")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
+    monkeypatch.setattr(shutil, "which", lambda word: "/usr/bin/printf" if word == "printf" else None)
+    calls = []
+
+    async def dispatch(name, arguments, **context):
+        calls.append((name, arguments, context["extra_context"]["authorised_effect_scope"]))
+        return {"ok": False, "status": "approval_required", "approval": {"id": "terminal-approval"}}
+
+    async def no_reply(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        for said in (
+            "Execute `printf hello; printf goodbye`.",
+            "Execute `undefined_program hello`.",
+            "Execute `printf hello` if the ferry arrives.",
+        ):
+            held = await chat_bound_operation.run_bound_operation(said)
+            assert json.loads(held.body)["status"] == "operation_arguments_open"
+        assert not calls
+        result = await chat_bound_operation.run_bound_operation("Execute `printf hello` inside /tmp/aura/reviews.")
+    assert json.loads(result.body)["approval"] == {"id": "terminal-approval"}
+    name, arguments, scope = calls.pop()
+    assert name == registration.name and scope == "privileged_mutation"
+    assert arguments["command"] == "printf hello" and arguments["cwd"] == "/tmp/aura/reviews"

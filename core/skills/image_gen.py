@@ -27,7 +27,10 @@ from core.config import config
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
+    ArtifactSubject,
     ClauseContent,
+    LiteralAction,
+    PrepositionalOperand,
     SequenceComponent,
 )
 from core.runtime.errors import FallbackClassification, record_degradation
@@ -67,7 +70,12 @@ def _record_imagegen_degradation(
 
 
 class ImageGenInput(BaseModel):
-    prompt: str = Field(..., description="Description of the image to generate or edit.")
+    prompt: Annotated[
+        str, ArtifactSubject("of"),
+        LiteralAction("generate", object_kind="image"), LiteralAction("create", object_kind="image"),
+        LiteralAction("make", object_kind="image"), LiteralAction("draw", requires_option="width"),
+        LiteralAction("illustrate", requires_option="width"),
+    ] = Field(..., description="Description of the image to generate or edit.")
 
     @model_validator(mode="before")
     @classmethod
@@ -88,7 +96,9 @@ class ImageGenInput(BaseModel):
         None,
         description="What to avoid in the image.",
     )
-    style: Annotated[str | None, ArgumentRole("style", requires_address=True)] = Field(
+    style: Annotated[
+        str | None, ArgumentRole("style", requires_address=True), PrepositionalOperand("in"),
+    ] = Field(
         None,
         description="Visual style guidance (e.g., 'photorealistic', 'anime', 'oil painting').",
     )
@@ -109,7 +119,9 @@ class ImageGenInput(BaseModel):
         le=20.0,
         description="Adherence to prompt (higher = more literal; 0 for turbo models).",
     )
-    seed: Annotated[int | None, ArgumentRole("seed", adjunct=True)] = Field(
+    seed: Annotated[
+        int | None, ArgumentRole("seed", adjunct=True), PrepositionalOperand("with"),
+    ] = Field(
         None, description="Random seed for reproducibility.",
     )
     enhance: bool = Field(
@@ -433,6 +445,8 @@ class ImageGenSkill(BaseSkill):
                 )
                 return {"ok": False, "error": f"Invalid input: {exc}"}
 
+        if (context or {}).get("route") == "chat.bound_operation":
+            params = params.model_copy(update={"enhance": False})
         prompt = params.prompt.strip()
         if not prompt:
             return {"ok": False, "error": "No prompt provided."}
@@ -476,9 +490,9 @@ class ImageGenSkill(BaseSkill):
             }
 
         enhanced_prompt = self._enhance_prompt(params.prompt, params.style, params.enhance)
-        negative = params.negative_prompt or (
-            "blur, low quality, distortion, watermark, text, ugly, bad anatomy, deformed"
-        )
+        negative = params.negative_prompt
+        if negative is None and params.enhance:
+            negative = "blur, low quality, distortion, watermark, text, ugly, bad anatomy, deformed"
 
         logger.info("Generating image: '%s'...", params.prompt[:60])
 
@@ -556,9 +570,9 @@ class ImageGenSkill(BaseSkill):
             return {"ok": False, "error": f"Failed to load source image: {exc}"}
 
         enhanced_prompt = self._enhance_prompt(params.prompt, params.style, params.enhance)
-        negative = params.negative_prompt or (
-            "blur, low quality, distortion, watermark, text"
-        )
+        negative = params.negative_prompt
+        if negative is None and params.enhance:
+            negative = "blur, low quality, distortion, watermark, text"
 
         logger.info("Editing image: '%s'...", params.prompt[:60])
 
@@ -655,6 +669,7 @@ class ImageGenSkill(BaseSkill):
             "path": str(filepath),
             "mode": mode,
             "type": "image",
+            "effect_verified": True,
             "summary": f"Generated {mode} image from prompt: {prompt[:80]}",
             "message": f"Image created ({mode}): {relative_url}",
         }

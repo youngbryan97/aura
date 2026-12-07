@@ -4,8 +4,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from core.cognition.what_each_input_is import Held, _argument_metadata, _back, _could_be, held_in
-from core.runtime.argument_types import ArgumentRole, LiteralAction, PrepositionalOperand, QuotedProperty
+from core.cognition.what_each_input_is import Held, _argument_metadata, _back, _could_be, held_in, what_each_input_is
+from core.language.concepts import object_class_of
+from core.runtime.argument_types import (
+    ArgumentRole, ArtifactSubject, ClauseContent, LiteralAction, PrepositionalOperand, QuotedProperty,
+)
 
 
 def read_literal_artifact(
@@ -105,3 +108,100 @@ def read_literal_artifact(
 def _within_span(noun: Any, item: Held, written: Sequence[tuple[str, str, int, int]], ahead: int) -> list[int]:
     assert item.at is not None
     return [word.i for word in noun.subtree if item.at[0] <= _back(written, word.idx - ahead) < item.at[1]]
+
+
+def read_artifact_description(
+    form: Any, said: str, document: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
+    root: Any, content: str, action: LiteralAction, description: ArtifactSubject,
+) -> tuple[dict[str, Any] | None, str, str]:
+    """Own the content span separately from quantities, style and exclusions."""
+    operation = action.predicate
+    if any(word.dep_ == "advcl" and word.head == root for word in root.children):
+        return None, "", ""
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
+    unspecified = any(word.dep_ in {"dobj", "obj"} and "Ind" in word.morph.get("PronType")
+                      and not any(not child.is_punct for child in word.children) for word in root.children)
+    if not objects and unspecified and action.requires_option:
+        return None, operation, "What should the artifact depict?"
+    if len(objects) != 1:
+        return None, "", ""
+    artifact, = objects
+    if action.object_kind:
+        kinds = object_class_of(action.object_kind) or frozenset({action.object_kind})
+        if artifact.lemma_.casefold() not in kinds:
+            return None, "", ""
+
+    bound = what_each_input_is(form, held_in(said), said=said, near=lambda *_: {}, order=lambda *_: None)
+    if action.requires_option and action.requires_option not in bound.given:
+        return None, "", ""
+    if bound.open.keys() - {content} or not bound.assignment_complete:
+        return None, operation, "Some artifact settings could not both be established."
+
+    def bounds(token: Any) -> tuple[int, int]:
+        return (_back(written, token.idx - ahead), _back(written, token.idx + len(token.text) - ahead))
+
+    covered = {root.i}
+    option_terms: set[int] = set()
+    for name, held in bound.came_from.items():
+        if name == content or held.at is None:
+            return None, operation, "An artifact option has no source span."
+        metadata = _argument_metadata(form.model_fields[name])
+        if held.component_spans and held.result_group:
+            left, right = min(a for a, _ in held.component_spans), max(b for _, b in held.component_spans)
+            option_terms.update(word.i for word in document if left <= bounds(word)[0] < right)
+        elif held.clause_content is ClauseContent.EXCLUSION:
+            values = [word for word in document if held.at[0] <= bounds(word)[0] < held.at[1]]
+            if not values or values[0].i <= root.i:
+                return None, operation, "An exclusion could not be attached to the request."
+            # The underlying binder has already proved this separate adjunct.
+            candidate = document[values[0].i - 1]
+            if candidate.dep_ != "prep" or candidate.head != root:
+                return None, operation, "An exclusion could not be attached to the request."
+            option_terms.update((candidate.i, *(word.i for word in values)))
+        else:
+            labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
+            prepositions = {locator.preposition for locator in metadata if isinstance(locator, PrepositionalOperand)}
+            tokens = {word.i for word in document if held.at[0] <= bounds(word)[0] < held.at[1]}
+            nouns = [word for word in document if word.lemma_ in labels and word.dep_ == "pobj"
+                     and word.head.dep_ == "prep" and word.head.lemma_ in prepositions
+                     and tokens and tokens <= {part.i for part in word.subtree}]
+            if len(nouns) != 1:
+                return None, operation, "An artifact option could not be separated from what it should show."
+            noun, = nouns
+            option_terms.update((noun.i, noun.head.i, *tokens))
+            option_terms.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+
+    if action.object_kind:
+        locators = [
+            word for word in document if word.lemma_ == description.relation and word.dep_ == "prep"
+            and (word.head == artifact or word.head.i in option_terms)
+        ]
+        if len(locators) != 1:
+            return None, operation, "What should the artifact depict?"
+        locator, = locators
+        subjects = [word for word in locator.children if word.dep_ in {"pobj", "pcomp"}
+                    and word.pos_ in {"NOUN", "PROPN"}]
+        if len(subjects) != 1:
+            return None, operation, "What should the artifact depict?"
+        subject, = subjects
+        first = subject.left_edge.i
+        covered.update((artifact.i, locator.i))
+        covered.update(word.i for word in artifact.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    else:
+        first = artifact.left_edge.i
+
+    end = min((index for index in option_terms if index > first), default=root.sent.end)
+    scene = [word for word in document[first:end] if not word.is_punct and not word.is_space]
+    if not scene:
+        return None, operation, "What should the artifact depict?"
+    start, stop = bounds(scene[0])[0], bounds(scene[-1])[1]
+    value = said[start:stop]
+    if not value.strip() or any(word.i in option_terms for word in scene):
+        return None, operation, "The subject conflicts with an artifact setting."
+    covered.update((*(word.i for word in scene), *option_terms))
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"}
+                   or (word.dep_ == "dative" and "1" in word.morph.get("Person")))
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           for word in document if word.idx >= ahead):
+        return None, operation, "The artifact request has an unaccounted qualifier."
+    return bound.given | {content: value}, operation, ""

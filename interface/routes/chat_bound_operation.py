@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
@@ -134,6 +135,16 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
         if not complete:
             lines.extend(("", "The server responded. Its resulting state is unverified."))
         text = "\n".join(lines)
+    elif type(result.get("return_code")) is int and result["return_code"] == 0 and isinstance(result.get("stdout"), str):
+        output = result["stdout"]
+        fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", output)), default=0) + 1)
+        text = f"{fence}text\n{output.rstrip()}\n{fence}" if output.strip() else "The command exited successfully with no output."
+        complete = True
+    elif complete and result.get("type") == "image":
+        url = result.get("url")
+        if not isinstance(url, str) or not re.fullmatch(r"/data/generated_images/[A-Za-z0-9_-]+[.]png", url):
+            return await notice("The image was produced without an address Aura can display.", "operation_output_unavailable")
+        text = f"![Generated image]({url})"
     elif complete:
         text = str(result.get("message") or "The requested action completed and its effect was verified.")
     else:

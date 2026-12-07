@@ -5,9 +5,11 @@ import platform
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
+
+from core.runtime.argument_types import ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand
 
 from core.config import config
 from core.runtime.errors import record_degradation
@@ -35,10 +37,36 @@ def _resolve_allowed_root() -> Path:
 
 class TerminalInput(BaseModel):
     action: str = Field("execute", description="Action: 'execute', 'open_app', 'open_file', 'cd'")
-    command: str | None = Field(None, description="Shell command to run (for 'execute').")
+    command: Annotated[
+        str | None, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, LiteralAction("run"), LiteralAction("execute"),
+    ] = Field(None, description="Shell command to run (for 'execute').")
     target: str | None = Field(None, description="App name or file path (for 'open' actions).")
-    cwd: str | None = Field(None, description="Current working directory for execution or 'cd'.")
+    cwd: Annotated[
+        str | None, ArgumentType.FILESYSTEM_PATH, PrepositionalOperand("inside", anchor="command"),
+    ] = Field(None, description="Current working directory for execution or 'cd'.")
     timeout: int = Field(15, description="Timeout in seconds for execution.")
+
+    @classmethod
+    def literal_action_gap(cls, arguments: dict[str, Any]) -> str:
+        """Establish that the quoted operand names an installed program."""
+        import shutil
+
+        command = arguments.get("command")
+        if arguments.get("action") != "execute" or not isinstance(command, str) or "\n" in command or "\r" in command:
+            return "The terminal needs one literal command."
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            words = tuple(lexer)
+        except ValueError:
+            return "The shell command could not be read."
+        if any(word and all(character in lexer.punctuation_chars for character in word) for word in words):
+            return "This request needs a single executable invocation with its literal arguments."
+        if not words or not shutil.which(words[0]):
+            return "The quoted command does not identify a program available to this terminal."
+        return ""
+
 
 class SovereignTerminalSkill(BaseSkill):
     """The unified terminal and system operation capability for Aura.

@@ -147,6 +147,20 @@ class QuotedProperty:
 
 
 @dataclass(frozen=True, slots=True)
+class ArtifactSubject:
+    """The content described in the request for a produced artifact."""
+
+    relation: str
+
+    def __post_init__(self) -> None:
+        if not self.relation.isalpha() or self.relation != self.relation.casefold():
+            raise ValueError("an artifact description needs a canonical relation")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraArtifactSubject": self.relation}
+
+
+@dataclass(frozen=True, slots=True)
 class RelativeQuantity:
     """A modifier that constrains an explicit scalar relative to the capability default."""
 

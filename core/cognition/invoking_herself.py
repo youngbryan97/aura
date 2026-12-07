@@ -476,8 +476,10 @@ def bind_registered_literal_action(meta: Any, request: str) -> tuple[dict[str, A
         isinstance(value, Mapping) and "auraLiteralAction" in value for value in properties.values()
     ):
         return None, "", ""
-    if (not has_argument_literal(request, ArgumentType.QUOTED_TEXT) or markdown_fences(request)
-            or extract_supplied_material(request).has_material):
+    requires_quote = not any(isinstance(value, Mapping) and "auraArtifactSubject" in value
+                             for value in properties.values())
+    if ((requires_quote and not has_argument_literal(request, ArgumentType.QUOTED_TEXT))
+            or markdown_fences(request) or extract_supplied_material(request).has_material):
         return None, "", ""
     form = form_of(meta)
     if form is None:
@@ -486,6 +488,10 @@ def bind_registered_literal_action(meta: Any, request: str) -> tuple[dict[str, A
     if arguments is None:
         return None, operation, gap
     result, detail = _validated_skill_arguments(meta, given=arguments, inquiry="")
+    if result is not None and callable(check := getattr(form, "literal_action_gap", None)):
+        detail = check(result)
+        if detail:
+            return None, operation, detail
     return result, operation, detail
 
 def _bind_scoped_operation_arguments(meta: Any, target: Any, request: str, scopes: frozenset[str]) -> tuple[dict[str, Any] | None, str]:

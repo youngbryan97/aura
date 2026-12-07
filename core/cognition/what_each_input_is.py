@@ -76,6 +76,7 @@ from core.learning.semantic_argument_optimization import (
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
+    ArtifactSubject,
     ClauseContent,
     CommandOperand,
     InquiryContent,
@@ -3055,7 +3056,12 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     if not declarations:
         return None, "", ""
     written = _written_in(said)
-    if not any(sort == "quoted words" for sort, *_ in written):
+    description_fields = {
+        field: descriptor for field, info in form.model_fields.items() for descriptor in _argument_metadata(info)
+        if isinstance(descriptor, ArtifactSubject)
+    }
+    has_quote = any(sort == "quoted words" for sort, *_ in written)
+    if not has_quote and not description_fields:
         return None, "", ""
     plain, begins = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
@@ -3073,6 +3079,12 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
         return None, "", ""
     (content, action), = matches
     operation = " ".join(filter(None, (action.predicate, action.particle)))
+    if content in description_fields:
+        from core.cognition.literal_artifact_arguments import read_artifact_description
+
+        return read_artifact_description(form, said, doc, ahead, written, root, content, action, description_fields[content])
+    if not has_quote:
+        return None, "", ""
     if action.object_kind:
         from core.cognition.literal_artifact_arguments import read_literal_artifact
 
@@ -3133,6 +3145,14 @@ def _literal_option_tokens(
     if value.at is None or content.at is None or value.outside or value.reference or value.antecedent is not None:
         return set()
     metadata = _argument_metadata(info)
+    if isinstance(value.clause_content, PrepositionalOperand) and value.construction_span is not None:
+        if not any(isinstance(rule, PrepositionalOperand) and rule.preposition == value.clause_content.preposition
+                   for rule in metadata):
+            return set()
+        if value.utterance_digest != content.utterance_digest or value.clause_at != content.clause_at:
+            return set()
+        begin, end = value.construction_span
+        return {word.i for word in doc if begin <= _back(written, word.idx - ahead) < end}
     labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
     locators = {role.preposition for role in metadata if isinstance(role, PrepositionalOperand)}
     if value.role_label not in labels or not locators:
