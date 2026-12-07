@@ -23,6 +23,36 @@ def _install_event_bus(monkeypatch, bus):
     monkeypatch.setitem(sys.modules, "core.event_bus", module)
 
 
+def test_a_delayed_reader_only_sees_complete_pairs_through_its_exact_exchange(tmp_path):
+    store = ConversationPersistence(tmp_path / "delivered.db")
+    owner = {"principal_id": "owner", "principal_surface": "owner"}
+    store.record_exchange("First", "First reply", session_id="desk", cid="one", **owner)
+    store.record_turn("user", "Not finished", session_id="desk", cid="pending:user", **owner)
+    store.record_exchange("Other", "Other reply", session_id="other", cid="one", **owner)
+    store.record_exchange("Second", "Second reply", session_id="desk", cid="two", **owner)
+    store.record_exchange("Later", "Later reply", session_id="desk", cid="three", **owner)
+    arguments = dict(session_id="desk", exchange_id="two", revision=1,
+                     user="Second", reply="Second reply", limit=8, **owner)
+
+    window = store.get_delivered_exchange_window(**arguments)
+    assert [(row.exchange_id, row.user, row.reply) for row in window] == [
+        ("one", "First", "First reply"), ("two", "Second", "Second reply"),
+    ]
+    assert store.get_delivered_exchange_window(**{**arguments, "limit": 1}) == window[-1:]
+    for changed in ({"principal_id": "another"}, {"principal_surface": "paired_device"},
+                    {"session_id": "other"}, {"reply": "A withheld draft"}, {"user": "Something else"}):
+        assert store.get_delivered_exchange_window(**{**arguments, **changed}) == ()
+
+    store.replace_aura_turn(
+        session_id="desk", exchange_id="two", expected_revision=1,
+        expected_content_sha256=hashlib.sha256(b"Second reply").hexdigest(),
+        replacement_content="Revised reply", **owner,
+    )
+    assert store.get_delivered_exchange_window(**arguments) == ()
+    updated = store.get_delivered_exchange_window(**{**arguments, "revision": 2, "reply": "Revised reply"})
+    assert updated[-1].revision == 2 and updated[-1].reply == "Revised reply"
+
+
 def test_conversation_persistence_records_turn_and_publishes_threadsafe(monkeypatch, tmp_path):
     published: list[tuple[str, dict[str, object]]] = []
 

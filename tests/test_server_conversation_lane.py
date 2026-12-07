@@ -14254,6 +14254,38 @@ async def test_memory_outbox_applies_complete_conversation_experience_once(monke
 
 
 @pytest.mark.asyncio
+async def test_claimed_memory_work_stops_when_its_answer_was_replaced(monkeypatch, tmp_path):
+    import hashlib
+
+    from core.conversation.persistence import ConversationPersistence
+    from core.memory import chat_turn_logger
+    from core.runtime import conversation_support
+    from interface.routes import chat as chat_routes
+
+    store = ConversationPersistence(tmp_path / "replaced-outbox.db")
+    owner = {"principal_id": "bryan", "principal_surface": "owner"}
+    user, reply = "What did we agree to keep?", "I kept the first answer."
+    store.record_exchange(user, reply, session_id="desk", cid="asked", enqueue_memory_log=True, **owner)
+    work, = store.claim_memory_log_batch(limit=1)
+    store.replace_aura_turn(
+        session_id="desk", exchange_id="asked", expected_revision=1, replacement_content="I kept the edited answer.",
+        expected_content_sha256=hashlib.sha256(reply.encode()).hexdigest(), **owner,
+    )
+    original = chat_routes.ServiceContainer.get
+    monkeypatch.setattr(chat_routes.ServiceContainer, "get",
+                        lambda name, default=None: store if name == "persistence" else original(name, default=default))
+    logged = AsyncCallFixture(return_value=True)
+    experience = AsyncCallFixture()
+    monkeypatch.setattr(chat_turn_logger, "log_chat_turn_auto", logged)
+    monkeypatch.setattr(conversation_support, "record_conversation_experience", experience)
+    assert await chat_routes._run_chat_turn_memory_log_item(work) == (
+        "rejected", "transcript_revision_is_no_longer_current",
+    )
+    logged.assert_not_awaited()
+    experience.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_memory_outbox_retry_skips_durably_completed_effect_stages(
     monkeypatch,
     tmp_path,

@@ -973,7 +973,21 @@ async def _run_chat_turn_memory_log_item(
     principal_surface = str(payload.get("principal_surface") or "").strip().casefold()[:32]
     operation_id = str(payload.get("operation_id") or "")[:160]
     revision = int(payload.get("revision") or 1)
+    exchange_id = str(payload.get("exchange_id") or "")[:128]
     try:
+        # Claimed work may outlive a regeneration. Use the current durable
+        # pair before letting an authenticated revision produce new effects.
+        if user_id and principal_surface and payload.get("state") == "processing":
+            store = ServiceContainer.get("persistence", default=None)
+            read = getattr(store, "get_delivered_exchange_window", None)
+            if not callable(read):
+                return "retry", "delivered_exchange_reader_unavailable"
+            window = await asyncio.to_thread(
+                read, session_id=session_id, principal_id=user_id, principal_surface=principal_surface,
+                exchange_id=exchange_id, revision=revision, user=user_message, reply=aura_response, limit=1,
+            )
+            if not window:
+                return "rejected", "transcript_revision_is_no_longer_current"
         from core.conversation.response_reliability import (
             assess_conversation_learning_admission,
         )
@@ -1005,7 +1019,7 @@ async def _run_chat_turn_memory_log_item(
                         "principal_surface": principal_surface,
                         "memory_log_operation_id": operation_id,
                         "conversation_revision": revision,
-                        "conversation_exchange_id": str(payload.get("exchange_id") or "")[:128],
+                        "conversation_exchange_id": exchange_id,
                     },
                 ),
                 timeout=_CHAT_TURN_MEMORY_LOG_TIMEOUT_S,
@@ -1057,7 +1071,7 @@ async def _run_chat_turn_memory_log_item(
             _CHAT_TURN_MEMORY_LOG_TIMEOUT_S,
         )
         return "retry", f"TimeoutError:{exc}"
-    except _CHAT_RECOVERABLE_ERRORS as exc:
+    except (*_CHAT_RECOVERABLE_ERRORS, sqlite3.Error) as exc:
         record_degradation("chat", exc)
         logger.debug("Chat turn logging failed: %s", exc)
         return "retry", f"{type(exc).__name__}:{exc}"

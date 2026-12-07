@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -281,6 +282,14 @@ class ConversationRevisionConflictError(RuntimeError):
 
 # Compatibility for callers compiled against CP358's pre-lint public name.
 ConversationRevisionConflict = ConversationRevisionConflictError
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveredExchange:
+    exchange_id: str
+    revision: int
+    user: str
+    reply: str
 
 
 class ConversationPersistence:
@@ -1287,6 +1296,55 @@ class ConversationPersistence:
                 where.append("t.role = ?")
                 parameters.append(role)
             return self._read_turn_history(con, " AND ".join(where), tuple(parameters), limit, earliest=earliest)
+
+    def get_delivered_exchange_window(
+        self,
+        *,
+        session_id: str,
+        principal_id: str,
+        principal_surface: str,
+        exchange_id: str,
+        revision: int,
+        user: str,
+        reply: str,
+        limit: int,
+    ) -> tuple[DeliveredExchange, ...]:
+        """Read completed pairs through the exact exchange that owns a delayed observation."""
+        principal, surface = _principal_binding(principal_id, principal_surface)
+        if not all((principal, surface, session_id, exchange_id, user, reply)) or revision < 1:
+            return ()
+        with connecting(self._connect()) as con:
+            con.execute("BEGIN")
+            session = con.execute("SELECT metadata FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if session is None or _metadata_principal_binding(session["metadata"]) != (principal, surface):
+                return ()
+            anchor = con.execute(
+                "SELECT a.rowid AS position, a.content AS reply, u.content AS user, "
+                "COALESCE((SELECT MAX(revision) FROM turn_revisions WHERE turn_id = a.id), 1) AS revision "
+                "FROM turns a JOIN turns u ON u.session_id = a.session_id AND u.cid = ? AND u.role = 'user' "
+                "WHERE a.session_id = ? AND a.cid = ? AND a.role = 'aura' LIMIT 2",
+                (f"{exchange_id}:user", session_id, f"{exchange_id}:aura"),
+            ).fetchall()
+            if len(anchor) != 1 or (anchor[0]["revision"], anchor[0]["user"], anchor[0]["reply"]) != (
+                revision, user, reply,
+            ):
+                return ()
+            rows = con.execute(
+                "SELECT substr(a.cid, 1, length(a.cid) - 5) AS exchange_id, u.content AS user, a.content AS reply, "
+                "COALESCE((SELECT MAX(revision) FROM turn_revisions WHERE turn_id = a.id), 1) AS revision "
+                "FROM turns a JOIN turns u ON u.session_id = a.session_id AND u.role = 'user' "
+                "AND u.cid = substr(a.cid, 1, length(a.cid) - 5) || ':user' "
+                "WHERE a.session_id = ? AND a.rowid <= ? AND a.role = 'aura' "
+                "AND a.cid GLOB '*:aura' AND u.rowid < a.rowid AND a.content <> '' AND u.content <> '' "
+                "ORDER BY a.rowid DESC LIMIT ?",
+                (session_id, anchor[0]["position"], _safe_limit(limit, 8)),
+            ).fetchall()
+        if not rows or rows[0]["exchange_id"] != exchange_id:
+            return ()
+        keys = {row["exchange_id"] for row in rows}
+        if len(keys) != len(rows):
+            return ()
+        return tuple(DeliveredExchange(**dict(row)) for row in reversed(rows))
 
     def get_recent_history(
         self,
