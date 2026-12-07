@@ -196,6 +196,11 @@ class BlackHoleVault(_LetsMemoriesGo):
             self._mutation_lock = lock
         return lock
 
+    def _snapshot(self) -> list[dict[str, Any]]:
+        """Capture record references. Writers replace records and own their nested data."""
+        with self._mutation_guard():
+            return self.memories.copy()
+
     def _persist_encoded_vault(self, encoded_payload: str) -> None:
         with local_internal_governed_scope(
             "black_hole_vault.save_vault",
@@ -233,7 +238,7 @@ class BlackHoleVault(_LetsMemoriesGo):
                     if time.monotonic() >= deadline:
                         raise TimeoutError("black hole vault snapshot was not submitted in time")
                     write = submit_blocking_io(
-                        self._persist_vault_snapshot, deepcopy(self.memories), self.key,
+                        self._persist_vault_snapshot, self.memories.copy(), self.key,
                         label="black_hole_vault.save_vault",
                     )
                     self._pending_write = write
@@ -285,7 +290,7 @@ class BlackHoleVault(_LetsMemoriesGo):
             while unique in occupied:
                 suffix += 1
                 unique = f"{candidate}-{suffix}"
-            memory["id"] = unique
+            self.memories[ordinal] = {**memory, "id": unique}
             occupied.add(unique)
             changed = True
         if changed:
@@ -399,54 +404,59 @@ class BlackHoleVault(_LetsMemoriesGo):
         )[: max(0, keep_count)]
         
     def search_similar(self, query: str, limit: int = 5, **kwargs) -> List[Dict[str, Any]]:
-        """Standard interface matching VectorMemory"""
+        """Rank a snapshot, then admit and credit only results that still exist."""
         self._ensure_ready()
-        if not self.memories:
+        snapshot = self._snapshot()
+        if not snapshot:
             return []
-        try:
-            results = retrieve_memories(query, self.memories, top_k=limit, threshold=0.01)
-        except TypeError:
-            results = retrieve_memories(query, self.memories, limit, threshold=0.01)
-        formatted = []
+        results = retrieve_memories(query, snapshot, top_k=limit, threshold=0.01)
+        candidates = {}
+        for result in results:
+            decay = hawking_decay(result["created"], self.key)["fidelity"]
+            if decay >= 0.1:
+                candidates[self._memory_id(result)] = (result, decay)
+        if not candidates:
+            return []
 
-        for r in results:
-            decay = hawking_decay(r["created"], self.key)
-            if decay["fidelity"] < 0.1:
-                continue 
-                
-            # Boost access count for Gravitational Queue
-            original = next((m for m in self.memories if m["created"] == r["created"] and m["text"] == r["text"]), None)
-            if original:
-                # Sanitize access count retrieval for Pyre
-                raw_count = original.get("access_count", 0)
-                if isinstance(raw_count, (int, float)):
-                    count_val = int(raw_count)
-                else:
-                    count_val = 0
-                
-                original["access_count"] = count_val + 1
-                
-                # Evolution 8: High-Gravity Pulse
-                if count_val + 1 > 10:
-                    try:
-                        from core.container import ServiceContainer
-                        mycelium = ServiceContainer.get("mycelium", default=None)
-                        if mycelium:
-                            mycelium.pulse_hypha("memory", "vault", success=True)
-                    except (ImportError, AttributeError, RuntimeError) as _e:
-                        record_degradation('black_hole_vault', _e)
-                        logger.debug('Ignored Exception in black_hole_vault.py: %s', _e)
-            
-            formatted.append({
-                "content": r["text"],
-                "metadata": r.get("metadata", {}),
-                "score": r["score"] * decay["fidelity"]
-            })
-            
-        self._dirty = True
-        # Note: We don't save immediately on searches to avoid excessive I/O.
-        # It will be persisted on the next write or exit.
-        return formatted
+        accepted = {}
+        pulses = 0
+        with self._mutation_guard():
+            for index, record in enumerate(self.memories):
+                identity = self._memory_id(record)
+                match = candidates.get(identity)
+                if match is None:
+                    continue
+                result, decay = match
+                if (record["text"] != result["text"] or record["created"] != result["created"]
+                        or record.get("metadata") is not result.get("metadata")
+                        or record.get("vec") is not result.get("vec")):
+                    continue
+                previous = record.get("access_count", 0)
+                if isinstance(previous, float) and math.isfinite(previous):
+                    previous = int(previous)
+                count = previous + 1 if isinstance(previous, int) else 1
+                self.memories[index] = {**record, "access_count": count}
+                self._dirty = True
+                accepted[identity] = (record, result["score"] * decay)
+                pulses += count > 10
+
+        if pulses:
+            try:
+                from core.container import ServiceContainer
+
+                mycelium = ServiceContainer.get("mycelium", default=None)
+                if mycelium:
+                    for _ in range(pulses):
+                        mycelium.pulse_hypha("memory", "vault", success=True)
+            except (ImportError, AttributeError, RuntimeError) as exc:
+                record_degradation("black_hole_vault", exc)
+                logger.debug("BlackHoleVault access pulse failed: %s", exc)
+        presented = []
+        for identity in candidates:
+            if identity in accepted:
+                record, score = accepted[identity]
+                presented.append({"content": record["text"], "metadata": deepcopy(record.get("metadata", {})), "score": score})
+        return presented
 
     # --- Legacy Compatibility Aliases ---
     async def index(self, content: str, metadata: Optional[Dict[str, Any]] = None, **kwargs):
@@ -459,12 +469,13 @@ class BlackHoleVault(_LetsMemoriesGo):
         
     def get(self, ids: Optional[List[str]] = None, limit: Optional[int] = None, include: Optional[List[str]] = None, **kwargs) -> Any:
         """Bulk retrieval for ChromaDB compatibility and SemanticDefragmenter support."""
+        snapshot = self._snapshot()
         # If a single string is passed as the first positional arg (legacy behavior)
         if isinstance(ids, str) and not limit and not include:
             memory_id = ids
-            for m in self.memories:
+            for m in snapshot:
                 if self._memory_id(m) == str(memory_id) or str(m.get("created")) == str(memory_id):
-                    return m
+                    return deepcopy(m)
             return None
 
         # Bulk retrieval logic
@@ -473,11 +484,11 @@ class BlackHoleVault(_LetsMemoriesGo):
             id_set = set(str(i) for i in ids)
             found = [
                 m
-                for m in self.memories
+                for m in snapshot
                 if self._memory_id(m) in id_set or str(m.get("created")) in id_set
             ]
         else:
-            found = self.memories
+            found = snapshot
             
         if isinstance(found, list) and limit:
             sequence = list(found)
@@ -486,7 +497,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         ret: Dict[str, Any] = {
             "ids": [self._memory_id(m) for m in found] if isinstance(found, list) else [],
             "documents": [str(m.get("text", "")) for m in found] if isinstance(found, list) else [],
-            "metadatas": [m.get("metadata", {}) for m in found] if isinstance(found, list) else []
+            "metadatas": [deepcopy(m.get("metadata", {})) for m in found] if isinstance(found, list) else []
         }
         return ret
 

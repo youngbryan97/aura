@@ -179,6 +179,7 @@ class MemoryConsolidator:
             else bool(allow_unscoped)
         )
         self._run_lock = checked_lock("memory_management")
+        self._running = False
 
     async def consolidate(self) -> ConsolidationReport:
         """Run blocking storage and similarity work outside the event loop."""
@@ -199,17 +200,21 @@ class MemoryConsolidator:
             report.errors.append("no_vector_memory")
             report.duration_s = time.monotonic() - started
             return report
-        if not self._run_lock.acquire(blocking=False):
-            report.errors.append("consolidation_already_running")
-            report.duration_s = time.monotonic() - started
-            return report
+        with self._run_lock:
+            if self._running:
+                report.errors.append("consolidation_already_running")
+                report.duration_s = time.monotonic() - started
+                return report
+            self._running = True
 
         try:
-            lock = self._backend_lock()
-            with lock:
-                if not self._recover_pending_journal(report):
-                    return report
+            if self._backend_kind() == "black_hole_vault":
                 records = self._fetch_memories(report)
+            else:
+                with self._backend_lock():
+                    if not self._recover_pending_journal(report):
+                        return report
+                    records = self._fetch_memories(report)
             report.memories_scanned = len(records) + report.records_skipped
             if not report.scan_complete or len(records) < 2:
                 return report
@@ -236,7 +241,8 @@ class MemoryConsolidator:
             record_degradation("memory_management", exc)
             report.errors.append(f"consolidation_failed:{type(exc).__name__}:{exc}")
         finally:
-            self._run_lock.release()
+            with self._run_lock:
+                self._running = False
             report.duration_s = time.monotonic() - started
             logger.info("%s", report)
         return report
@@ -369,43 +375,28 @@ class MemoryConsolidator:
         ensure_ids = getattr(self.vector_memory, "_ensure_memory_ids", None)
         if callable(ensure_ids):
             ensure_ids(persist=True)
-        memories = getattr(self.vector_memory, "memories", None)
-        if not isinstance(memories, list):
-            raise TypeError("black_hole_memories_not_a_list")
-        expected = len(memories)
-        snapshot = deepcopy(memories)
-        raw: list[dict[str, Any]] = []
-        memory_id = getattr(self.vector_memory, "_memory_id", None)
-        for memory in snapshot:
-            metadata = dict(memory.get("metadata") or {})
-            metadata.setdefault("embedding_metric", "cosine")
-            metadata.setdefault("embedding_version", "black-hole-tfhash384-v1")
-            identifier = (
-                str(memory_id(memory))
-                if callable(memory_id)
-                else str(memory.get("id") or memory.get("created") or "")
-            )
-            raw.append(
-                {
-                    "id": identifier,
-                    "content": str(memory.get("text") or ""),
-                    "metadata": metadata,
-                    "embedding": self._black_hole_embedding(
-                        str(memory.get("text") or ""),
-                        memory.get("vec"),
-                    ),
-                }
-            )
-        report.pages_scanned = (
-            math.ceil(expected / self.batch_size) if expected else 0
-        )
-        observed_after = len(getattr(self.vector_memory, "memories", []))
-        complete = expected == observed_after == len(raw)
+        snapshot = getattr(self.vector_memory, "_snapshot", None)
+        if callable(snapshot):
+            memories = snapshot()
+        else:
+            with self._backend_lock():
+                memories = deepcopy(self.vector_memory.memories)
+        raw = [self._black_hole_row(memory) for memory in memories]
+        report.pages_scanned = math.ceil(len(raw) / self.batch_size)
+        complete = len({item["id"] for item in raw}) == len(raw)
         if not complete:
-            report.errors.append(
-                f"scan_changed_during_read:before={expected}:read={len(raw)}:after={observed_after}"
-            )
+            report.errors.append("black_hole_scan_has_duplicate_ids")
         return raw, complete
+
+    def _black_hole_row(self, memory: Mapping[str, Any]) -> dict[str, Any]:
+        metadata = dict(memory.get("metadata") or {})
+        metadata.setdefault("embedding_metric", "cosine")
+        metadata.setdefault("embedding_version", "black-hole-tfhash384-v1")
+        memory_id = getattr(self.vector_memory, "_memory_id", None)
+        identity = memory_id(memory) if callable(memory_id) else memory.get("id") or memory.get("created") or ""
+        content = str(memory.get("text") or "")
+        return {"id": str(identity), "content": content, "metadata": metadata,
+                "embedding": self._black_hole_embedding(content, memory.get("vec"))}
 
     @classmethod
     def _black_hole_embedding(
@@ -816,28 +807,15 @@ class MemoryConsolidator:
         if not isinstance(memories, list) or not callable(memory_id):
             raise RuntimeError("black_hole_transaction_contract_missing")
 
-        originals = deepcopy(memories)
         by_id = {str(memory_id(memory)): memory for memory in memories}
         expected = {item.id: item.revision for item in [winner, *losers]}
-        if not set(expected).issubset(by_id):
+        if len(by_id) != len(memories) or not expected.keys() <= by_id.keys():
             raise RuntimeError("black_hole_cluster_changed_before_merge")
 
-        current_raw, complete = self._fetch_black_hole(ConsolidationReport())
-        if not complete:
-            raise RuntimeError("black_hole_cluster_changed_before_merge")
-        current = {
-            item.id: item
-            for item in (
-                self._validated_record(raw, "black_hole_vault")
-                for raw in current_raw
-            )
-        }
-        if any(
-            current.get(record_id) is None
-            or current[record_id].revision != revision
-            for record_id, revision in expected.items()
-        ):
-            raise RuntimeError("black_hole_revision_changed_before_merge")
+        for record_id, revision in expected.items():
+            current = self._validated_record(self._black_hole_row(by_id[record_id]), "black_hole_vault")
+            if current.revision != revision:
+                raise RuntimeError("black_hole_revision_changed_before_merge")
 
         loser_ids = {item.id for item in losers}
         replacement = deepcopy(by_id[winner.id])
@@ -870,7 +848,7 @@ class MemoryConsolidator:
             ) != metadata.get("consolidation_receipt_id"):
                 raise RuntimeError("black_hole_merge_postcondition_failed")
         except _STORAGE_ERRORS as exc:
-            vault.memories = originals
+            vault.memories = memories
             vault._dirty = True
             try:
                 vault._save_vault()

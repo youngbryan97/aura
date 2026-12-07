@@ -24,7 +24,8 @@ class _LetsMemoriesGo:
     @property
     def total_mass_kb(self) -> float:
         """Returns the current mass of the vault in KB."""
-        total_bytes = len(json.dumps(self.memories).encode()) if self.memories else 0
+        snapshot = self._snapshot()
+        total_bytes = len(json.dumps(snapshot).encode()) if snapshot else 0
         return round(total_bytes / 1024, 2)
 
     def clear(self) -> Any:

@@ -410,6 +410,31 @@ async def test_black_hole_vault_uses_native_backend_not_chroma_alias():
 
 
 @pytest.mark.asyncio
+async def test_vault_merge_rechecks_only_the_records_it_will_change(monkeypatch):
+    memory = _BlackHoleMemory([
+        _black_hole_record("a", "alpha shared fact"),
+        _black_hole_record("b", "alpha shared fact"),
+        _black_hole_record("held", "a separate record", metadata={**_meta(), "legal_hold": True}),
+    ])
+    consolidator = MemoryConsolidator(memory, similarity_threshold=0.99)
+    read_row = consolidator._black_hole_row
+    observed = []
+
+    def record_read(record):
+        observed.append(record["id"])
+        return read_row(record)
+
+    monkeypatch.setattr(consolidator, "_black_hole_row", record_read)
+    report = await consolidator.consolidate()
+
+    assert report.transactions_committed == 1
+    assert report.skipped_reasons == {"governance_hold": 1}
+    assert observed.count("held") == 1
+    assert observed.count("a") == observed.count("b") == 2
+    assert [row["id"] for row in memory.memories] == [report.receipts[0]["winner_id"], "held"]
+
+
+@pytest.mark.asyncio
 async def test_black_hole_vault_merge_rolls_back_after_persistence_failure():
     records = [
         _black_hole_record("a", "alpha shared fact"),

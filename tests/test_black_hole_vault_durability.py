@@ -47,6 +47,56 @@ def test_vault_insert_prepares_records_and_serializes_outside_the_mutation_lock(
     assert vault.memories[-1]["metadata"]["evidence"]["identities"] == ["original"]
 
 
+def test_vault_read_credit_cannot_change_an_in_flight_snapshot(monkeypatch):
+    vault = _vault(monkeypatch)
+    vault.memories = [{"id": "a", "text": "an observation", "created": 1, "metadata": {"evidence": ["original"]}}]
+    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
+    monkeypatch.setattr(black_hole_vault, "retrieve_memories",
+                        lambda _query, memories, **kwargs: [{**memories[0], "score": 1.0}])
+    snapshot_taken = threading.Event()
+    complete = threading.Event()
+    saved = []
+
+    def persist(records, key):
+        snapshot_taken.set()
+        assert complete.wait(timeout=5)
+        saved.extend(records)
+
+    monkeypatch.setattr(vault, "_persist_vault_snapshot", persist)
+    with ThreadPoolExecutor(max_workers=1) as calls:
+        writing = calls.submit(vault._save_vault)
+        try:
+            assert snapshot_taken.wait(timeout=5)
+            vault.get("a")["metadata"]["evidence"].append("from get")
+            [hit] = vault.search("an observation")
+            hit["metadata"]["evidence"].append("from search")
+            assert vault.get("a")["access_count"] == 1
+        finally:
+            complete.set()
+        writing.result(timeout=5)
+
+    assert saved[0]["metadata"]["evidence"] == ["original"]
+    assert "access_count" not in saved[0]
+    assert saved[0] is not vault.memories[0]
+    assert vault._dirty is True
+
+
+def test_vault_does_not_return_a_ranked_record_deleted_during_recall(monkeypatch):
+    vault = _vault(monkeypatch)
+    vault.memories = [{"id": "a", "text": "an observation", "created": 1}]
+    monkeypatch.setattr(black_hole_vault, "hawking_decay", lambda *args: {"fidelity": 1.0})
+    monkeypatch.setattr(vault, "_save_vault", lambda: None)
+
+    def rank(_query, memories, **kwargs):
+        assert get_validator().held_names() == []
+        vault.delete(["a"])
+        return [{**memories[0], "score": 1.0}]
+
+    monkeypatch.setattr(black_hole_vault, "retrieve_memories", rank)
+    assert vault.search("an observation") == []
+    assert vault.count() == 0
+
+
 def test_vault_mutation_does_not_wait_with_its_lock_held(monkeypatch):
     vault = _vault(monkeypatch)
     first_started = threading.Event()
