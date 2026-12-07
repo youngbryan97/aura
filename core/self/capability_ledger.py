@@ -56,6 +56,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from sqlite3 import Error as SQLiteError
 from typing import Any, NamedTuple
 
 from core.self.denial_scope import complement_names_something_else, denied_bounds
@@ -152,6 +153,7 @@ class LiveCapability:
                 summary=f"I could not read the state of {self.name}.",
                 blocker=f"the probe itself failed with {type(exc).__name__}",
                 evidence={"probe_error": str(exc)},
+                known=False,
             )
 
 
@@ -512,32 +514,42 @@ def _probe_code_execution() -> Availability:
 
 
 def _probe_conversation_memory() -> Availability:
-    turns = 0
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if scope is None or not all((scope.session_id, scope.principal_id, scope.principal_surface)):
+        return Availability(
+            name="conversation_memory", present=True, usable_now=False, known=False,
+            summary="Conversation history is read within an authorized conversation.",
+            blocker="no conversation scope is bound",
+        )
     try:
         from core.conversation.persistence import get_persistence
 
-        sessions = get_persistence().get_recent_sessions(limit=3, with_turns_only=True)
-        turns = sum(int(session.get("turn_count") or 0) for session in sessions)
-    except _PROBE_ERRORS as exc:
+        observed = get_persistence().has_transcript_history(
+            scope.session_id, principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+            desktop_host=scope.desktop_host, before=scope.admitted_at,
+        )
+    except (*_PROBE_ERRORS, SQLiteError) as exc:
         return Availability(
             name="conversation_memory",
-            present=False,
+            present=True,
             usable_now=False,
-            summary="I could not read my conversation store.",
-            blocker=f"{type(exc).__name__}: {exc}",
-            evidence={"error": str(exc)},
+            known=False,
+            summary="I could not check the history for this conversation.",
+            blocker=f"the transcript measurement failed with {type(exc).__name__}",
         )
     return Availability(
         name="conversation_memory",
-        present=turns > 0,
-        usable_now=turns > 0,
+        present=True,
+        usable_now=observed,
         summary=(
-            f"I have {turns} stored turns of recent conversation I can read back."
-            if turns
-            else "I have no stored conversation yet."
+            "I can read back earlier messages in this conversation."
+            if observed
+            else "I found no earlier messages in this conversation."
         ),
-        blocker="" if turns else "nothing has been recorded yet",
-        evidence={"recent_turns": turns},
+        blocker="" if observed else "the authorized transcript has no earlier messages",
+        evidence={"transcript_has_history": observed},
     )
 
 

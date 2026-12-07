@@ -1378,27 +1378,57 @@ class ConversationPersistence:
         limit = _safe_limit(limit, 100)
         principal, surface = _principal_binding(principal_id, principal_surface)
         with connecting(self._connect()) as con:
-            where = "1"
-            if principal:
-
-                def authorized(metadata: str) -> bool:
-                    bound = _metadata_principal_binding(metadata)
-                    return bound == (principal, surface) if bound[0] else surface == "owner"
-
-                # Filter before LIMIT: other principals must not consume the
-                # caller's history window. Match the session reader's policy.
-                con.create_function("history_authorized", 1, authorized, deterministic=True)
-                where = "history_authorized(s.metadata)"
-            if desktop_host is not None:
-                from core.conversation.transcript_scope import desktop_transcript_host
-
-                con.create_function(
-                    "in_desktop_transcript", 1,
-                    lambda sid: desktop_transcript_host(sid) == desktop_host,
-                    deterministic=True,
-                )
-                where += " AND in_desktop_transcript(t.session_id)"
+            where = self._transcript_filter(con, principal, surface, desktop_host)
             return self._read_turn_history(con, where, (), limit)
+
+    @staticmethod
+    def _transcript_filter(
+        con: sqlite3.Connection, principal: str, surface: str, desktop_host: str | None,
+    ) -> str:
+        clauses = []
+        if principal:
+            def authorized(metadata: str) -> bool:
+                bound = _metadata_principal_binding(metadata)
+                return bound == (principal, surface) if bound[0] else surface == "owner"
+
+            con.create_function("history_authorized", 1, authorized, deterministic=True)
+            clauses.append("history_authorized(s.metadata)")
+        if desktop_host is not None:
+            from core.conversation.transcript_scope import desktop_transcript_host
+
+            con.create_function(
+                "in_desktop_transcript", 1,
+                lambda sid: desktop_transcript_host(sid) == desktop_host,
+                deterministic=True,
+            )
+            clauses.append("in_desktop_transcript(s.id)")
+        return " AND ".join(clauses) or "1"
+
+    def has_transcript_history(
+        self, session_id: str, *, principal_id: str, principal_surface: str,
+        before: float, desktop_host: str | None = None,
+    ) -> bool:
+        """Observe whether earlier authorized conversation exists without returning its text."""
+        from core.conversation.transcript_scope import desktop_transcript_host
+
+        sid = _safe_text(session_id, max_chars=64)
+        principal, surface = _principal_binding(principal_id, principal_surface)
+        if not sid or not principal or not surface:
+            raise ValueError("a transcript observation needs its conversation and principal")
+        if desktop_host is not None and (surface != "owner" or desktop_transcript_host(sid) != desktop_host):
+            raise ValueError("desktop continuity does not belong to this conversation")
+        with connecting(self._connect()) as con:
+            where = self._transcript_filter(con, principal, surface, desktop_host)
+            parameters: tuple[Any, ...] = ()
+            if desktop_host is None:
+                where += " AND s.id = ?"
+                parameters = (sid,)
+            return con.execute(
+                "SELECT 1 FROM sessions s WHERE " + where
+                + " AND EXISTS (SELECT 1 FROM turns t WHERE t.session_id = s.id "
+                "AND t.created_at < ? AND t.role IN ('user', 'aura') AND t.content <> '') LIMIT 1",
+                (*parameters, before),
+            ).fetchone() is not None
 
     @staticmethod
     def _read_turn_history(

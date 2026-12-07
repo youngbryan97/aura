@@ -957,6 +957,34 @@ def test_a_denial_beside_a_quotation_is_still_hers():
 
 # ── the browser she drives ───────────────────────────────────────────────────
 
+def test_conversation_readiness_counts_only_the_current_transcript(tmp_path, monkeypatch):
+    import time
+
+    from core.conversation import persistence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    stored = persistence.ConversationPersistence(tmp_path / "conversations.db")
+    monkeypatch.setattr(persistence, "get_persistence", lambda: stored)
+    owner = {"principal_id": "owner", "principal_surface": "owner"}
+    previous = "localhost:00000001:00000001"
+    current = "localhost:00000002:00000001"
+    stored.record_exchange("Old desktop question", "Old desktop answer", session_id=previous, cid="old", **owner)
+    stored.record_exchange("Other account", "Private response", session_id="other", cid="other",
+                           principal_id="another", principal_surface="paired_device")
+    now = time.time()
+    assert not cl._probe_conversation_memory().known
+    with bind_shared_past_scope(SharedPastScope(current, "owner", "owner", admitted_at=now)):
+        assert cl._probe_conversation_memory().usable_now is False
+    with bind_shared_past_scope(SharedPastScope(current, "owner", "owner", desktop_continuity=True, admitted_at=now)):
+        assert cl._probe_conversation_memory().usable_now is True
+    with bind_shared_past_scope(SharedPastScope("other", "wrong-account", "paired_device", admitted_at=now)):
+        assert cl._probe_conversation_memory().usable_now is False
+    with bind_shared_past_scope(SharedPastScope("other", "another", "paired_device", admitted_at=now)):
+        assert cl._probe_conversation_memory().usable_now is True
+    with bind_shared_past_scope(SharedPastScope(previous, "owner", "owner", admitted_at=0.0)):
+        assert cl._probe_conversation_memory().usable_now is False
+
+
 def test_the_browser_she_drives_is_in_her_readings(monkeypatch):
     """LIVE 2026-09-26: "My browser tools are registered but I have no evidence
     in hand that they're reachable this turn." Nothing in her readings named it."""
