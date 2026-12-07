@@ -335,15 +335,13 @@ def _bounded_self_context(lines: Iterable[str], *, room: int) -> str:
     return body[:last_line] + omitted + end if last_line > 0 else ""
 
 
-def _names_a_registered_skill(objective: str) -> bool:
-    """Read exact registered names when semantic relevance did not find this subject."""
-    from core.cognition.invoking_herself import discoverable_skills
+def _named_registered_skills(objective: str) -> tuple[str, ...]:
+    """Resolve exact capability identifiers, including compatibility registrations."""
+    from core.cognition.invoking_herself import _engine
     from core.runtime.named_referents import named_referents
 
-    # Natural-language skill names can also be ordinary words. Qualified
-    # operation names and identifiers use the registry's exact spellings.
-    skills = discoverable_skills()
-    return bool(named_referents(objective, {name: (name,) for name in skills if "_" in name}))
+    skills = getattr(_engine(), "skills", None) or {}
+    return named_referents(objective, {name: (name,) for name in skills if "_" in name})
 
 
 async def inject_operational_self_context(objective: str = "") -> str:
@@ -399,9 +397,9 @@ async def inject_operational_self_context(objective: str = "") -> str:
                                  "and acting with them on what is asked.",
         }
         bears = await read_in_worker("relevance", lambda: what_of_herself_bears(objective, purposes), None)
-        if bears is not None and "what_i_can_do_now" not in bears and "_" in objective:
-            if await read_in_worker("registered_name", lambda: _names_a_registered_skill(objective), False):
-                bears = bears | {"what_i_can_do_now"}
+        named = await read_in_worker("registered_name", lambda: _named_registered_skills(objective), ()) if "_" in objective else ()
+        if named and bears is not None:
+            bears = bears | {"what_i_can_do_now"}
 
         def wanted(part: str) -> bool:
             return bears is None or part in bears
@@ -418,7 +416,8 @@ async def inject_operational_self_context(objective: str = "") -> str:
             retention = await collect(_retention_evidence, "retention")
             lines += ["", "Memory and retrieval:", *(f"  • {item}" for item in (_RETENTION_FACT, *retention))]
         if wanted("capacities") or wanted("what_i_can_do_now"):
-            cards = await read_in_worker("catalogue", what_she_can_do, {})
+            read_catalogue = (lambda: what_she_can_do(named_skills=named)) if named else what_she_can_do
+            cards = await read_in_worker("catalogue", read_catalogue, {})
             matching = await collect(lambda: _current_capability_evidence(objective, cards), "capability_fit")
             if matching:
                 lines += ["", "Registered capabilities relevant to this request:", *(f"  • {item}" for item in matching)]

@@ -162,7 +162,9 @@ def _usable(name: str, meta: Any, read_availability: Any) -> tuple[bool | None, 
     return (True, ()) if met and availability else (False, ("its requirements are not met",))
 
 
-def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
+def _skills(
+    did: Mapping[str, Any], took: Mapping[str, Any], *, named_skills: Sequence[str] = (),
+) -> list[Can]:
     from core.cognition.invoking_herself import _engine, discoverable_skills, form_of
     from core.skills.action_scope import (
         declared_action_scopes,
@@ -174,7 +176,11 @@ def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
 
     found, gave = [], _read("what each skill has given", what_each_has_given, {}, [])
     read_availability = getattr(_engine(), "read_skill_availability", None)
-    for name, meta in discoverable_skills().items():
+    registrations = dict(discoverable_skills())
+    if named_skills:
+        aliases = discoverable_skills(explicit=named_skills)
+        registrations.update((name, aliases[name]) for name in named_skills if name in aliases)
+    for name, meta in registrations.items():
         unread: list[str] = []
         given = _read("what it takes", lambda meta=meta: (
             meta.schema_def if getattr(meta, "declares_its_arguments", False)
@@ -283,7 +289,7 @@ def _methods() -> list[Can]:
     return found
 
 
-def what_she_can_do(*, measure: bool = False) -> dict[str, Can]:
+def what_she_can_do(*, measure: bool = False, named_skills: Sequence[str] = ()) -> dict[str, Can]:
     """Everything she can do, by its key. A faculty is measured only with ``measure``, since that can take a while. Where
     one place cannot be read, what is in the others is given. Not on her event loop: what a skill needs is looked for."""
     from core.cognition.invoking_herself import times_taken, what_each_came_to
@@ -292,7 +298,8 @@ def what_she_can_do(*, measure: bool = False) -> dict[str, Can]:
     did = _read("what came of what she turned to", what_each_came_to, {}, unread)
     took = _read("how long what she turned to took", times_taken, {}, unread)
     found: dict[str, Can] = {}
-    for sort, read in ((SKILL, lambda: _skills(did, took)), (WAY, lambda: _ways(did, took)), (FACULTY, lambda: _faculties(measure)),
+    for sort, read in ((SKILL, lambda: _skills(did, took, named_skills=named_skills)), (WAY, lambda: _ways(did, took)),
+                       (FACULTY, lambda: _faculties(measure)),
                        (VIEW, _views), (METHOD, _methods)):
         found.update({one.key: one for one in _read(f"every {sort}", read, [], unread)})
     return found

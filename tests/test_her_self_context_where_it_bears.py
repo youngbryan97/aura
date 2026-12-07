@@ -272,3 +272,30 @@ def test_operational_evidence_keeps_its_boundary_and_whole_observations_under_pr
     assert block.startswith("[Operational Self Context]\nA verified observation.\n")
     assert block.endswith("[End operational self context]\n\n")
     assert "context budget" in block and "A longer observation" not in block
+
+
+def test_a_registered_alias_can_be_described_without_offering_it_as_a_duplicate(monkeypatch):
+    from core.capability_engine import CapabilityEngine, SkillMetadata
+    from core.cognition import invoking_herself
+    from core.cognition.what_she_can_do import what_she_can_do
+    from core.container import ServiceContainer
+
+    engine = CapabilityEngine()
+    engine.skills = {
+        "image_gen": SkillMetadata(name="image_gen", description="Create or edit images."),
+        "sovereign_imagination": SkillMetadata(
+            name="sovereign_imagination", description="Create an image through the smaller compatibility interface.",
+        ),
+    }
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: engine if name == "capability_engine" else default)
+    monkeypatch.setattr(her, "what_of_herself_bears", lambda *_: set())
+    monkeypatch.setattr("core.conversation.chat_preflight._reference_corpus_summary", lambda _: [])
+
+    assert "skill:sovereign_imagination" not in what_she_can_do()
+    assert "sovereign_imagination" not in invoking_herself.discoverable_skills()
+    named = her._named_registered_skills("How does sovereign_imagination work?")
+    assert named == ("sovereign_imagination",)
+    assert {"skill:image_gen", "skill:sovereign_imagination"} <= what_she_can_do(named_skills=named).keys()
+    rendered = asyncio.run(her.inject_operational_self_context("How does sovereign_imagination work?"))
+    assert "sovereign_imagination (skill)" in rendered
+    assert "smaller compatibility interface" in rendered
