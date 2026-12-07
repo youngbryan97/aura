@@ -704,12 +704,14 @@ class MissionState:
             )
             return {"success": False, "input_dispatched": False, "error": f"Permission model could not decide: {exc}"}
 
+        if action == "open_url":
+            return await self._open_mission_url(params.get("url", ""))
+
         try:
             host = ServiceContainer.get("host_automation", default=None)
             if host is None:
                 from core.capabilities.host_automation import get_host_automation
                 host = get_host_automation()
-
             if action == "launch_app":
                 receipt = await host.launch_app(params.get("name", ""))
                 return {"success": receipt.success, "result": receipt.result, "error": receipt.error, "receipt_id": receipt.receipt_id}
@@ -810,18 +812,6 @@ class MissionState:
                         "error": f"Browser controller failed: {exc}",
                     }
                 return {"success": False, "error": "Browser controller not available"}
-
-            elif action == "open_url":
-                try:
-                    browser = ServiceContainer.get("browser_controller", default=None)
-                    if browser:
-                        receipt = await browser.open_url(params.get("url", ""))
-                        return {"success": receipt.success, "receipt_id": receipt.receipt_id}
-                except (ImportError, AttributeError) as exc:
-                    logger.debug("Browser controller could not open the URL: %s", exc)
-                # Fallback: use system open
-                receipt = await host.run_command(f"open {params.get('url', '')}")
-                return {"success": receipt.success, "receipt_id": receipt.receipt_id}
 
             elif action == "search_images":
                 try:
@@ -1018,6 +1008,34 @@ class MissionState:
 
         except (RuntimeError, OSError, TypeError, ValueError) as e:
             return {"success": False, "error": str(e)}
+
+    @staticmethod
+    async def _open_mission_url(url: str) -> dict[str, Any]:
+        """Keep navigation and its outcome with the browser controller."""
+        from core.capabilities.browser_controller import BrowserNavigationRefused
+        from core.capabilities.host_automation import AutomationReceipt
+
+        browser = ServiceContainer.peek("browser_controller", default=None)
+        navigate = getattr(browser, "open_url", None)
+        if not callable(navigate):
+            return {"success": False, "input_dispatched": False, "retryable": False,
+                    "error": "The browser navigation controller is unavailable"}
+        try:
+            receipt = await navigate(url)
+            if not isinstance(receipt, AutomationReceipt) or receipt.action != "open_url":
+                raise TypeError("browser navigation returned no matching receipt")
+            return {
+                "success": receipt.success, "receipt_id": receipt.receipt_id, "error": receipt.error,
+                **{key: receipt.evidence[key] for key in (
+                    "input_dispatched", "retryable", "manual_reconciliation_required",
+                ) if key in receipt.evidence},
+            }
+        except BrowserNavigationRefused as exc:
+            return {"success": False, "input_dispatched": False, "retryable": False, "error": str(exc)}
+        except (AttributeError, ImportError, RuntimeError, OSError, TypeError, ValueError) as exc:
+            record_degradation("mission_state.browser_navigation", exc)
+            return {"success": False, "manual_reconciliation_required": True, "retryable": False,
+                    "error": "The browser controller did not confirm this navigation"}
 
     async def _summarize_sources(self, params: dict[str, Any]) -> dict[str, Any]:
         """Make a report of the source material bound by the mission graph."""

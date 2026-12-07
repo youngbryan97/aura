@@ -30,6 +30,49 @@ def install(state, node):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["unavailable", "denied", "failed_after_admission", "succeeded"])
+async def test_open_url_retains_the_browser_owned_outcome(state, monkeypatch, outcome):
+    from core.capabilities.host_automation import AutomationReceipt
+
+    url = "https://example.com/report"
+    node = TaskNode("navigation", "open_url", params={"url": url})
+    mission = install(state, node)
+    recovery = AsyncMock()
+    monkeypatch.setattr(state, "_try_recovery", recovery)
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: pytest.fail(
+        "browser navigation asked for host automation"
+    ) if name == "host_automation" else default)
+    if outcome == "failed_after_admission":
+        navigate = AsyncMock(side_effect=OSError("controller failed during navigation"))
+    else:
+        denied = outcome == "denied"
+        navigate = AsyncMock(return_value=AutomationReceipt(
+            action="open_url", target=url, adapter="test", success=not denied,
+            error="authorization denied" if denied else "",
+            evidence={"input_dispatched": False, "retryable": False} if denied else {},
+        ))
+    browser = None if outcome == "unavailable" else SimpleNamespace(open_url=navigate)
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: browser
+                        if name == "browser_controller" else default)
+
+    assert await state.advance_mission(mission.mission_id) is node
+
+    recovery.assert_not_awaited()
+    if outcome == "unavailable":
+        navigate.assert_not_awaited()
+    else:
+        navigate.assert_awaited_once_with(url)
+    if outcome in {"unavailable", "denied"}:
+        assert node.status is TaskStatus.FAILED
+    elif outcome == "failed_after_admission":
+        assert node.status is TaskStatus.AWAITING_RECONCILIATION
+        assert mission.status is MissionStatus.PAUSED
+    else:
+        assert node.status is TaskStatus.SUCCEEDED
+        assert node.receipt_id == navigate.return_value.receipt_id
+
+
+@pytest.mark.asyncio
 async def test_an_empty_plan_waits_instead_of_reporting_completed_work(state, monkeypatch):
     graph = TaskGraph("unplanned", "work that has no grounded next step")
     decomposer = SimpleNamespace(decompose=AsyncMock(return_value=graph))

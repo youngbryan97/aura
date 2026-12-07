@@ -470,6 +470,7 @@ class BrowserController:
                 adapter="applescript",
                 success=False,
                 error=f"unauthorized: {admission.reason}",
+                evidence={"input_dispatched": False, "retryable": False},
             )
 
         browser = self._preferred_browser

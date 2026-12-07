@@ -131,6 +131,7 @@ def test_an_unauthorized_open_url_never_reaches_applescript(controller, monkeypa
     assert ran == [], "AppleScript ran for an action the Will refused"
     assert receipt.success is False
     assert "unauthorized" in receipt.error
+    assert receipt.evidence == {"input_dispatched": False, "retryable": False}
 
 
 def test_an_unreachable_will_refuses_rather_than_grants(controller, monkeypatch):
