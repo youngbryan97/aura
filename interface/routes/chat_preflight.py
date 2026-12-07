@@ -2133,13 +2133,7 @@ def _is_private_cognitive_model_request(user_message: str) -> bool:
 
 
 def _looks_like_desktop_objective(user_message: str) -> bool:
-    """Identify desktop-control requests that should execute after Cognition. A turn that was to be read for what it asks
-    and was not is none: what acts on the person's screen comes of what they meant, and not of words alone
-    (core/runtime/what_this_turn_asks.py, not_read)."""
-    from core.runtime.what_this_turn_asks import was_not_read
-
-    if was_not_read(user_message):
-        return False
+    """Read desktop requests through the shared action ingress."""
     return _shared_looks_like_desktop_objective(user_message)
 
 

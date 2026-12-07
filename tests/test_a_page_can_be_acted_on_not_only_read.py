@@ -372,6 +372,7 @@ def test_an_objective_naming_a_program_here_stays_with_the_program(monkeypatch):
 
     monkeypatch.setattr(app_registry, "get_app_registry", lambda: _Registry())
     monkeypatch.setattr(page_interaction, "page_interaction_target", lambda text: "https://gmail.com")
+    monkeypatch.setattr("core.epistemics.where_a_request_is_done.installed_program_names", lambda: [])
     objective = "Open En Croissant and play a game of chess against Stockfish."
     assert asyncio.run(DesktopTaskSkill()._delegate_page_objective(DesktopTaskParams(objective=objective), {})) is None
     assert _a_program_here_named(objective) == "En Croissant"

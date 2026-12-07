@@ -11,6 +11,8 @@ import asyncio
 
 import pytest
 
+from core.conversation.page_interaction import page_interaction_target
+from core.runtime.desktop_objective_intent import asks_to_build_software, looks_like_desktop_objective
 from core.runtime import what_this_turn_asks as turn
 from interface.routes import chat_preflight
 
@@ -32,8 +34,9 @@ def a_fresh_turn():
 
 
 def test_an_unread_turn_is_no_desktop_objective_whatever_its_words():
-    assert chat_preflight._shared_looks_like_desktop_objective(SAID), "its words alone send it to the desktop"
+    assert looks_like_desktop_objective(SAID), "its words alone send it to the desktop"
     turn.not_read(SAID)
+    assert not looks_like_desktop_objective(SAID)
     assert not chat_preflight._looks_like_desktop_objective(SAID)
     assert not chat_preflight._looks_like_desktop_objective(SAID[:200]), "a part of it is it"
 
@@ -45,7 +48,7 @@ def test_only_the_unread_turn_is_held_back_and_a_new_turn_is_read_afresh():
     assert not turn.was_not_read(SAID)
 
 
-@pytest.mark.parametrize("how", ["timed out", "not ready"])
+@pytest.mark.parametrize("how", ["timed out", "not ready", "no client"])
 def test_a_turn_not_read_in_time_or_at_all_is_marked_unread(monkeypatch, how):
     from core.understanding import what_is_asked
     from interface.routes import chat_what_is_asked as chat
@@ -72,3 +75,22 @@ def test_a_turn_not_read_in_time_or_at_all_is_marked_unread(monkeypatch, how):
         return got, turn.was_not_read(SAID)
 
     assert asyncio.run(go()) == (None, True)
+
+
+@pytest.mark.parametrize(("said", "matches"), [
+    ("Build a small desktop app", asks_to_build_software),
+    ("Fill out the form at https://example.org/form", page_interaction_target),
+    (SAID, looks_like_desktop_objective),
+])
+def test_an_unread_request_keeps_its_route_closed_in_the_worker(said, matches):
+    assert matches(said)
+    with turn.in_request_reading():
+        turn.not_read(said)
+        job_reading = turn.carried(said)
+        assert turn.carried(f"Somebody else said {said}") is None
+    assert matches(said)
+    turn.take(job_reading)
+    assert turn.was_not_read(said) and turn.this_turn() is None
+    assert not matches(said)
+    turn.take(None)
+    assert matches(said)

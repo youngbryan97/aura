@@ -90,8 +90,9 @@ def hold(asked: Asked) -> None:
     frame = _READING.get()
     if frame is None:
         _THIS_TURN.set(asked)
+        _UNREAD.set("")
     elif not frame.closed:
-        frame.asked = asked
+        frame.asked, frame.unread = asked, ""
 
 
 def clear() -> None:
@@ -111,15 +112,20 @@ def not_read(said: Any) -> None:
     desktop: she began pressing keys on his screen."""
     frame = _READING.get()
     if frame is None:
+        _THIS_TURN.set(None)
         _UNREAD.set(_words(said))
     elif not frame.closed:
-        frame.unread = _words(said)
+        frame.asked, frame.unread = None, _words(said)
+
+
+def _unread_words() -> str:
+    frame = _READING.get()
+    return _UNREAD.get() if frame is None else "" if frame.closed else frame.unread
 
 
 def was_not_read(text: Any) -> bool:
     """Whether these words are, or hold, a turn that was to be read for what it asks and was not."""
-    frame = _READING.get()
-    unread = _UNREAD.get() if frame is None else "" if frame.closed else frame.unread
+    unread = _unread_words()
     key = _words(text)
     return bool(unread and key) and (key == unread or unread in key or (len(key.split()) >= 4 and key in unread))
 
@@ -148,8 +154,10 @@ def asked_by(text: Any) -> Asked | None:
 
 def carried(words: Any) -> dict[str, Any] | None:
     """Carry the reading only with the same visible request."""
-    asked = this_turn()
     visible = _words(words)
+    if visible and visible == _unread_words():
+        return {"said": visible, "unread": True}
+    asked = this_turn()
     if asked is None or not visible or visible != _words(asked.said):
         return None
     return {"said": asked.said[:4000], "effect": asked.effect, "decision": asked.decision, "request_id": asked.request_id}
@@ -159,6 +167,9 @@ def take(job: Any) -> None:
     """The reading a job carries, held while it is done; nothing held where it carries none."""
     clear()
     if isinstance(job, dict) and str(job.get("said") or "").strip():
+        if job.get("unread") is True:
+            not_read(job["said"])
+            return
         hold(Asked(said=str(job["said"]), effect=str(job.get("effect") or ""), decision=str(job.get("decision") or ""),
                    request_id=str(job.get("request_id") or ""), at=time.time()))
 
@@ -171,7 +182,9 @@ def is_done_and_not_said(text: Any) -> bool:
 
 
 def licensed(text: Any, *effects: str) -> bool | None:
-    """Whether these words were read as asking for one of these effects now; None where they were not read."""
+    """Check the held reading. A failed reading withholds licenses for this request."""
+    if was_not_read(text):
+        return False
     asked = asked_by(text)
     if asked is None:
         return None

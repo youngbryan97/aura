@@ -9,7 +9,7 @@ from core.runtime.skill_task_bridge import (
     looks_like_capability_inventory_dialogue_request,
     strip_negated_action_spans,
 )
-from core.runtime.what_this_turn_asks import asked_by
+from core.runtime.what_this_turn_asks import asked_by, licensed, was_not_read
 from core.utils.intent_normalization import normalize_memory_intent_text
 from core.utils.occluded_view_intent import asks_about_occluded_view
 from core.utils.own_source_intent import asks_for_own_source
@@ -445,7 +445,7 @@ def looks_like_desktop_objective(user_message: str) -> bool:
     """
 
     text = normalize_memory_intent_text(user_message).lower()
-    if not text:
+    if not text or was_not_read(user_message):
         return False
     # Where this turn was read for what it asks (core/understanding), that decides: it is what was meant, and the
     # vocabulary below is only what it was said with. LIVE 23 November 2026 "Could you build me Snake for my desktop?"
@@ -944,9 +944,9 @@ def asks_to_build_software(user_message: str) -> bool:
     text = normalize_memory_intent_text(user_message)
     if not text.strip():
         return False
-    read = asked_by(user_message)
-    if read is not None:
-        return read.acts and read.effect in {"program", "program_changed"}
+    permission = licensed(user_message, "program", "program_changed")
+    if permission is not None:
+        return permission
     if _DRIVES_THE_SCREEN_RE.search(text):
         return False
     return bool(_BUILDS_SOFTWARE_RE.search(text))

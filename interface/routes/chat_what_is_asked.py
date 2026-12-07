@@ -1,8 +1,7 @@
 """Reading what a turn asks for, once, before any door acts on it.
 
-The reading (core/understanding/what_is_asked.py) is taken at the start of the turn and held where every door sees it
-(core/runtime/what_this_turn_asks.py). Where it cannot be taken, because the model is still warming or the fit is not
-ready, nothing is held and the doors decide as they did before.
+The turn holds either a reading or its absence. Effect routes can distinguish a failed reading from a caller outside
+the chat reading path.
 """
 from __future__ import annotations
 
@@ -126,9 +125,11 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
 
         with share_transcript_observations():
             async with asyncio.timeout(READ_WITHIN_S):
-                client, reads = her_client(), get_what_is_asked()
+                client = her_client()
                 if client is None:
+                    not_read(said)
                     return None
+                reads = get_what_is_asked()
                 if not await asyncio.to_thread(reads.ready, client):
                     begin_reading_what_is_asked()
                     not_read(said)

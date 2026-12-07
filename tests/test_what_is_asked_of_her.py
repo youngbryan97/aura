@@ -840,7 +840,7 @@ def test_a_reply_to_a_turn_that_work_carries_out_is_not_held_to_being_the_work()
     hold(_read(said, "written"))
     assert _instruction_coverage_reasons(said, reply) != [], "what was asked for is in the reply, so the reply is to be it"
     hold(_read(said, "program"))
-    assert _instruction_coverage_reasons(said, reply) == [], "what was asked of it is asked of the thing made"
+    assert _instruction_coverage_reasons(said, reply), "the intent reading has no Work receipt yet"
     hold(dataclasses.replace(_read(said, "program"), request_id="a1"))
     assert _instruction_coverage_reasons(said, reply) == []
     clear()
@@ -884,8 +884,8 @@ async def test_identical_words_in_two_live_turns_do_not_share_admission():
             ready.set()
             await release.wait()
             assert held.asked_by(said) is None
-            assert held.licensed(said, "resume") is None
-            assert held.carried(said) is None and held.was_not_read(said)
+            assert held.licensed(said, "resume") is False
+            assert held.carried(said) == {"said": said, "unread": True} and held.was_not_read(said)
 
     with held.in_request_reading():
         task = asyncio.create_task(other_turn())

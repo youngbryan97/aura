@@ -27,7 +27,7 @@ import logging
 import re
 from typing import Any
 
-from core.runtime.what_this_turn_asks import asked_by
+from core.runtime.what_this_turn_asks import asked_by, licensed, was_not_read
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +164,8 @@ def _the_latest_place_named(earlier: list[str]) -> tuple[str, str]:
 def _asked_to_act(body: str) -> bool:
     """Whether the request asks her to do something, by her reading of the turn where there is one
     (core/runtime/what_this_turn_asks.py), and by its grammar where there is not."""
+    if was_not_read(body):
+        return False
     read = asked_by(body)
     if read is not None:
         return read.acts
@@ -201,8 +203,7 @@ def page_interaction_target(text: Any) -> str:
     # A turn read as asking for something no page is worked for (a program, a document read, a search of its own, talk)
     # has no page to work, whatever its words name. LIVE 23 November 2026 a request for jobs with a resume beside it
     # opened gmail.com, because the resume holds an address, and 378 s there was marked as done.
-    read = asked_by(text)
-    if read is not None and (not read.acts or read.effect not in {"on_machine", "sent", "known", "kept"}):
+    if licensed(text, "on_machine", "sent", "known", "kept") is False:
         return ""
     return _the_page_it_names(text) or the_conversations_place(text)
 
