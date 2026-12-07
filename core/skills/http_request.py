@@ -37,6 +37,7 @@ from core.runtime.argument_types import (
     OperationField,
     OperationInput,
     PrepositionalOperand,
+    UnresolvedEndpoint,
     WebAddress,
 )
 from core.runtime.errors import record_degradation
@@ -62,7 +63,9 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 
 
 class HttpRequestInput(OperationInput):
-    url: Annotated[WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on")] = Field(
+    url: Annotated[
+        WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on"), UnresolvedEndpoint("ping", "api"),
+    ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )
     method: Annotated[Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], ArgumentRole("request")] = Field(

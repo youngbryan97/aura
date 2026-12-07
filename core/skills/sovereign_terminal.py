@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import platform
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -61,8 +62,11 @@ class TerminalInput(BaseModel):
             words = tuple(lexer)
         except ValueError:
             return "The shell command could not be read."
-        if any(word and all(character in lexer.punctuation_chars for character in word) for word in words):
-            return "This request needs a single executable invocation with its literal arguments."
+        # The shell reads the canonical quoting as one argv, without
+        # interpreting its contents as an expansion or another command.
+        literal = r"[ \t]+".join(re.escape(shlex.quote(word)) for word in words)
+        if not re.fullmatch(literal, command.strip()):
+            return "This request needs a single executable invocation with literal arguments."
         if not words or not shutil.which(words[0]):
             return "The quoted command does not identify a program available to this terminal."
         return ""

@@ -107,6 +107,33 @@ class CommandOperand:
 
 
 @dataclass(frozen=True, slots=True)
+class UnresolvedEndpoint:
+    """A request to check a named type of endpoint requires a literal address."""
+
+    predicate: str
+    resource: str
+
+    def __post_init__(self) -> None:
+        if any(not value.isalpha() or value != value.casefold() for value in (self.predicate, self.resource)):
+            raise ValueError("an endpoint request needs a canonical predicate and resource")
+
+
+@dataclass(frozen=True, slots=True)
+class CommandOutcome:
+    """A requested result state a registered command can establish."""
+
+    predicate: str
+    particle: str
+    carrier: str
+    environment: tuple[str, str] | None = None
+
+    def __post_init__(self) -> None:
+        terms = (self.predicate, self.particle, self.carrier, *(self.environment or ()))
+        if any(not term.isalpha() or term != term.casefold() for term in terms):
+            raise ValueError("a command outcome needs canonical grammatical terms")
+
+
+@dataclass(frozen=True, slots=True)
 class LiteralAction:
     """An imperative with a quoted content operand in a declared capability."""
 

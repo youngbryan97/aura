@@ -9,7 +9,7 @@ from typing import Annotated, Any, Dict
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentRole, ArgumentType, CommandOperand, PythonDistribution
+from core.runtime.argument_types import ArgumentRole, ArgumentType, CommandOperand, CommandOutcome, PythonDistribution
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -20,7 +20,8 @@ logger = logging.getLogger("Skills.InstallPackage")
 
 class InstallPackageParams(BaseModel):
     package_name: Annotated[
-        PythonDistribution, ArgumentRole("package", requires_identity=True, direct_operand=True), CommandOperand(("pip", "install")),
+        PythonDistribution, ArgumentRole("package", requires_identity=True, direct_operand=True),
+        CommandOperand(("pip", "install")), CommandOutcome("set", "up", "get", environment=("for", "python")),
     ] = Field(
         ..., description="The name of the Python package to install via pip.",
     )

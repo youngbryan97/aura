@@ -79,6 +79,7 @@ from core.runtime.argument_types import (
     ArtifactSubject,
     ClauseContent,
     CommandOperand,
+    CommandOutcome,
     InquiryContent,
     IntervalEndpoint,
     LiteralAction,
@@ -86,6 +87,7 @@ from core.runtime.argument_types import (
     PrepositionalOperand,
     RelativeQuantity,
     SequenceComponent,
+    UnresolvedEndpoint,
     operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
@@ -371,6 +373,32 @@ def has_argument_literal(said: str, kind: ArgumentType) -> bool:
     """Check whether the utterance supplied a literal of the required kind."""
     return any(_has_the_semantic_type(Held(value, sort, sort, "what was said"), kind)
                for sort, value, _, _ in _written_in(said))
+
+def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
+    """Find a directed endpoint request whose type is known but whose address is absent."""
+    contracts = [
+        (name, entry) for name, info in form.model_fields.items() for entry in _argument_metadata(info)
+        if isinstance(entry, UnresolvedEndpoint)
+    ]
+    written = _written_in(said)
+    if not contracts or written:
+        return None
+    document, _ = _read_as_asked(said)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_.casefold()]:
+        return None
+    bindings = [
+        (name, contract) for name, contract in contracts if contract.predicate == root.lemma_
+        for noun in root.children if noun.dep_ in {"obj", "dobj"} and noun.lemma_.casefold() == contract.resource
+        and not any(word.pos_ in {"VERB", "AUX"} for word in noun.subtree)
+    ]
+    if len(bindings) != 1:
+        return None
+    name, contract = bindings[0]
+    return contract.predicate, name
+
 
 def _in_plain_words(said: str, written: Sequence[tuple[str, str, int, int]]) -> tuple[str, dict[int, int]]:
     """``said`` with each thing written there as words its grammar can be read round, and where each one's own word now
@@ -1952,12 +1980,15 @@ def bind_named_command(
     roles = [role for role in _argument_metadata(info) if isinstance(role, ArgumentRole) and role.requires_identity]
     if kind is None or len(roles) != 1:
         return None, "", ""
+    result = _named_command_outcome(said, info, roles[0])
     tokens = tuple(re.finditer(r"\S+", said))
     prefix = tokens[:len(command.introducer)]
     operation = command.introducer[-1]
     explicit = tuple(token[0] for token in prefix) == command.introducer
     described_operand = False
-    if explicit:
+    if result is not None:
+        at = None
+    elif explicit:
         at = prefix[-1].start()
     elif tokens and tokens[0][0].casefold() == operation:
         at = tokens[0].start()
@@ -1983,8 +2014,8 @@ def bind_named_command(
         described_operand = any(word.dep_ in {"obj", "dobj"} and word.lemma_.casefold() in nouns
                                 for word in root.children)
     digest = hashlib.sha256(said.encode()).hexdigest()
-    evidence = held_in(said)
-    operands = _command_operand(said, at, evidence, digest)
+    evidence = (result,) if result is not None else tuple(held_in(said))
+    operands = (result,) if result is not None else _command_operand(said, at, evidence, digest)
     if len(operands) != 1 or not _has_the_semantic_type(operands[0], kind):
         if explicit or described_operand:
             return None, operation, f"Which {roles[0].label} should Aura use? Give its exact name."
@@ -1999,6 +2030,64 @@ def bind_named_command(
     if not valid:
         return None, operation, "The verified input does not fit the command’s argument contract."
     return {name: value}, operation, ""
+
+def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | None:
+    """Find a named resource whose stated postcondition matches a command."""
+    outcomes = [option for option in _argument_metadata(info) if isinstance(option, CommandOutcome)]
+    if not outcomes:
+        return None
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
+        return None
+    resources = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ == role.label]
+    if len(resources) != 1:
+        return None
+    resource, = resources
+    matches = []
+    for outcome in outcomes:
+        if root.lemma_ == outcome.predicate:
+            predicates = [root]
+        elif root.lemma_ == outcome.carrier:
+            predicates = [word for word in resource.children if word.dep_ == "acl"
+                          and word.tag_ == "VBN" and word.lemma_ == outcome.predicate]
+        else:
+            continue
+        for predicate in predicates:
+            particles = [word for word in predicate.children if word.dep_ == "prt" and word.lemma_ == outcome.particle]
+            if len(particles) == 1:
+                matches.append((outcome, predicate, particles[0]))
+    if len(matches) != 1:
+        return None
+    (outcome, predicate, particle), = matches
+    covered = {root.i, resource.i, predicate.i, particle.i}
+    covered.update(word.i for word in resource.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
+    if outcome.environment:
+        relation, kind = outcome.environment
+        owners = [
+            word for prep in (*resource.children, *root.children) if prep.dep_ == "prep" and prep.lemma_ == relation
+            for word in prep.children if word.dep_ == "pobj" and word.lemma_.casefold() == kind
+        ]
+        if len(owners) == 1:
+            covered.update((owners[0].i, owners[0].head.i))
+    names = [item for item in held_in(said) if item.role_label == role.label and item.at is not None
+             and not (item.outside or item.asks or item.reference)]
+    distinct = {(item.at, item.value) for item in names}
+    if len(distinct) != 1:
+        return None
+    name = names[0]
+    left, right = name.at
+    covered.update(word.i for word in resource.subtree if left <= _back(written, word.idx - ahead) < right)
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           for word in document if word.idx >= ahead):
+        return None
+    return name
+
 
 def _addressed_arguments(
     said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],

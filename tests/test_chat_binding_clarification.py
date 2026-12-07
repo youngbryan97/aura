@@ -696,6 +696,7 @@ async def test_literal_terminal_command_preserves_working_directory_and_authorit
     with _owned_turn(), bind_turn(TurnOutcome()):
         for said in (
             "Execute `printf hello; printf goodbye`.",
+            'Execute `printf "$PWD"`.',
             "Execute `undefined_program hello`.",
             "Execute `printf hello` if the ferry arrives.",
         ):
@@ -746,3 +747,50 @@ async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(mon
     assert name == registration.name
     assert {"mode": "send", "to": "finn@example.org", "subject": "Morning survey",
             "body": "Meet at the harbor"}.items() <= arguments.items()
+
+
+def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monkeypatch):
+    from core.cognition.invoking_herself import bind_registered_command
+    from core.runtime.argument_types import ArgumentType
+    from core.skills.install_package import InstallPackageSkill
+
+    registration = _registration(InstallPackageSkill, "privileged_mutation")
+    monkeypatch.setattr(
+        InstallPackageSkill,
+        "resolve_command_operand",
+        staticmethod(lambda kind, name: name if kind is ArgumentType.PYTHON_DISTRIBUTION and name == "plotkit" else None),
+    )
+    for said in ("Get the plotkit package set up.", "Set up the plotkit package for Python."):
+        assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
+    for said in (
+        "Get the plotkit package set up and send it to me.",
+        "Get the plotkit package set up on the remote host.",
+        "Set up the plotkit package for Java.",
+    ):
+        assert bind_registered_command(registration, said)[0] is None
+
+
+@pytest.mark.asyncio
+async def test_endpoint_type_requests_an_address_without_selecting_a_network_action(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_no_reply
+
+    registration = _registration(HttpRequestSkill, "external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
+
+    async def do_not_dispatch(*_args, **_kwargs):
+        pytest.fail("a missing endpoint must leave the action open")
+
+    async def no_reply(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", do_not_dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        result = await chat_bound_operation.run_bound_operation("Ping the weather API for me.")
+        assert json.loads(result.body)["binding_capability"] == registration.name
+        assert json.loads(result.body)["status"] == "operation_arguments_open"
+        assert await chat_bound_operation.run_bound_operation("Ping Janice about the weather.") is None

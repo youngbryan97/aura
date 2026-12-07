@@ -23,9 +23,9 @@ class _OperationReading:
 
 def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
     from core.cognition.invoking_herself import (
-        bind_registered_command, bind_registered_literal_action, bind_scoped_operation_arguments,
+        bind_registered_command, bind_registered_literal_action, bind_scoped_operation_arguments, form_of,
     )
-    from core.cognition.what_each_input_is import has_argument_literal
+    from core.cognition.what_each_input_is import has_argument_literal, unresolved_endpoint_request
     from core.runtime.argument_types import ArgumentType
     from core.skills.action_scope import declared_action_name, declared_action_scopes, resolve_skill_target
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
@@ -34,10 +34,17 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
     readings = []
     has_web_address = has_argument_literal(said, ArgumentType.WEB_ADDRESS)
     for name, registration in catalog.items():
-        if name in NOT_OFFERED_TO_A_TURN:
+        if name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
             continue
         if name == HttpRequestSkill.name:
             if not has_web_address:
+                form = form_of(registration)
+                endpoint = unresolved_endpoint_request(form, said) if form is not None else None
+                if endpoint:
+                    operation, field = endpoint
+                    readings.append(_OperationReading(
+                        name, registration, operation, None, None, f"Which {field.upper()} should Aura check?",
+                    ))
                 continue
             arguments, gap = bind_scoped_operation_arguments(
                 registration, said, scopes=frozenset({"read_only", "external_io"}),
