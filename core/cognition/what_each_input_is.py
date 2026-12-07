@@ -1466,17 +1466,22 @@ def _addressed_intervals(
             if tuple(word.lemma_.casefold() for word in words) != tuple(label) or preceding.pos_ != "NOUN":
                 continue
             operator = parsed[token.i + 1]
+            from_bound = begin > 0 and parsed[begin - 1].lower_ == "from"
+            start = begin - int(from_bound)
             last = None
-            start = begin
             finish = operator
-            if operator.lower_ == "through" and operator.i + 1 < len(parsed):
-                finish = parsed[operator.i + 1]
+            if operator.lower_ in ("through", "to") and operator.i + 1 < len(parsed):
+                second = operator.i + 1
+                repeated = parsed[second:second + len(label)]
+                if tuple(part.lemma_.casefold() for part in repeated) == tuple(label):
+                    second += len(label)
+                if second >= len(parsed):
+                    continue
+                finish = parsed[second]
                 last = numerals.get(raw_span(finish))
                 if last is None:
                     continue
-            elif begin > 0 and parsed[begin - 1].lower_ == "from" and operator.lower_ == "onward":
-                start = begin - 1
-            else:
+            elif not from_bound or operator.lower_ != "onward":
                 continue
             if any(word.sent != token.sent for word in (parsed[start], finish)):
                 continue
@@ -1485,7 +1490,7 @@ def _addressed_intervals(
                 reserved.append(last)
             governor = _requested_governor(preceding, predicates)
             if governor is None or any(_requested_governor(word, predicates) != governor
-                                       for word in (token, operator, finish)):
+                                       for word in parsed[start:finish.i + 1]):
                 continue
             if last is not None and last.source != first.source:
                 continue
