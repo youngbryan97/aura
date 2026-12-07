@@ -116,19 +116,21 @@ def test_constant_class_counts_only_worlds_that_survived_correlated_refutations(
     assert empty.complete and empty.counts == () and empty.steps == 0
 
 
-@pytest.mark.parametrize("fuel, visits", [(1, 0), (5, 2)])
+@pytest.mark.parametrize("fuel, visits", [(1, 0), (7, 1)])
 def test_the_floor_meters_restrictions_before_visiting_signed_products(monkeypatch, fuel, visits):
     worlds = IntegerPossibilities({"x": {0, 1, 2, 3}, "y": range(10**30)})
     worlds.exclude_products((({"x": {3}}, "empirically excluded"),))
     probe = OpenFloorProgram.from_expression(V("x"), ("x",))
-    count_product = worlds.count_product
+    count_product = worlds.count_product_within
     inspected = []
 
-    def count(cell):
-        inspected.append(cell)
-        return count_product(cell)
+    def count(cell, *, max_work):
+        count, work = count_product(cell, max_work=max_work)
+        if count is not None:
+            inspected.append(cell)
+        return count, work
 
-    monkeypatch.setattr(worlds, "count_product", count)
+    monkeypatch.setattr(worlds, "count_product_within", count)
     partial = observe_floor_result(worlds, probe, 0, because="verified reading", fuel=fuel)
     assert not partial.complete and not partial.counts and len(partial.classes) == 1
     assert len(inspected) == visits
@@ -137,6 +139,25 @@ def test_the_floor_meters_restrictions_before_visiting_signed_products(monkeypat
 
     complete = observe_floor_result(worlds, probe, 0, because="verified reading", fuel=100)
     assert complete.complete and worlds.count() == 10**30
+
+
+def test_a_broad_explicit_intersection_is_refused_before_visiting_its_members(monkeypatch):
+    from core.cognition import integer_possibilities as possible
+
+    worlds = IntegerPossibilities({"x": frozenset(range(10_000)), "y": range(10**30)})
+    cell = (("x", frozenset(range(2_500, 5_000))),)
+    intersection_size = possible._intersection_size
+    visited = []
+
+    def inspect(left, right):
+        visited.append((left, right))
+        return intersection_size(left, right)
+
+    monkeypatch.setattr(possible, "_intersection_size", inspect)
+    assert worlds.count_product_within(cell, max_work=10) == (None, 3)
+    assert not visited
+    assert worlds.count_product_within(cell, max_work=3_000) == (2_500 * 10**30, 2_503)
+    assert len(visited) == 1
 
 
 def test_a_measured_transition_moves_previous_refutations_into_the_new_state():

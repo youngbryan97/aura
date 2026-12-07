@@ -497,10 +497,12 @@ def classify_floor_program(
         nonlocal restriction_terms
         if restricted is None:
             return None
-        work = restricted.term_count
+        population, work = restricted.count_product_within(cell, max_work=meter.limit - meter.used)
         meter.step(work)
-        restriction_terms += work
-        return restricted.count_product(cell)
+        if population is None:
+            raise OutOfFuel("the retained-world intersection exceeded the work budget")
+        restriction_terms += restricted.term_count
+        return population
 
     env = tuple(
         next(iter(values)) if values is not None and _choices_size(values) == 1 else UndeterminedInput(index)
@@ -631,7 +633,6 @@ def joint_floor_outcomes(
     if not left.complete or not right.complete:
         return None, 0
     meter = _Meter(fuel)
-    population_work = worlds.representation_work
     counts: Counter[tuple[int, int]] = Counter()
     try:
         for first in left.classes:
@@ -647,11 +648,11 @@ def joint_floor_outcomes(
                 common = _intersect(first.domain, dict(second.domain))
                 if common is None:
                     continue
-                # Partition cells can have large cardinality. Pay for the
-                # signed representation visited, including each intersection.
-                meter.step(population_work + worlds.term_count * (first_work + second_work))
                 extra = tuple(axis for axis in second.domain if axis[0] not in first_names)
-                count = worlds.count_product(common + extra)
+                count, work = worlds.count_product_within(common + extra, max_work=meter.limit - meter.used)
+                meter.step(work)
+                if count is None:
+                    return None, meter.used
                 if count:
                     counts[first.outcome, second.outcome] += count
     except OutOfFuel:

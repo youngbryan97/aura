@@ -79,6 +79,8 @@ def _intersection_work(left: IntegerChoices, right: IntegerChoices) -> int:
 
 
 def _intersect_axis(left: IntegerChoices, right: IntegerChoices) -> IntegerChoices:
+    if left is right:
+        return left
     if not left or not right:
         return range(0)
     if isinstance(left, IntegerProgressions) and isinstance(right, (range, IntegerProgressions)):
@@ -121,6 +123,29 @@ def _intersect_axis(left: IntegerChoices, right: IntegerChoices) -> IntegerChoic
     if first > upper:
         return range(0)
     return frozenset((first,)) if first + step > upper else range(first, upper + 1, step)
+
+
+def _intersection_size(left: IntegerChoices, right: IntegerChoices) -> int:
+    if left is right:
+        return choices_size(left)
+    if isinstance(left, frozenset) and (not isinstance(right, frozenset) or len(left) <= len(right)):
+        return sum(value in right for value in left)
+    if isinstance(right, frozenset):
+        return sum(value in left for value in right)
+    return choices_size(_intersect_axis(left, right))
+
+
+def _intersection_size_work(left: IntegerChoices, right: IntegerChoices) -> int:
+    if left is right:
+        return 1
+    if isinstance(left, frozenset) and isinstance(right, frozenset):
+        return 1 + min(len(left), len(right))
+    if isinstance(right, frozenset):
+        left, right = right, left
+    if isinstance(left, frozenset):
+        membership = len(right.pieces).bit_length() if isinstance(right, IntegerProgressions) else 1
+        return 1 + len(left) * membership
+    return _intersection_work(left, right)
 
 
 def _intersect(left: Domain, right: Mapping[str, IntegerChoices]) -> Domain | None:
@@ -235,14 +260,42 @@ class IntegerPossibilities:
 
     def count_product(self, domain: Domain) -> int:
         """Count retained worlds inside a normalized integer product."""
+        count, _ = self._count_product(domain, None)
+        assert count is not None
+        return count
+
+    def count_product_within(self, domain: Domain, *, max_work: int) -> tuple[int | None, int]:
+        """Bound the work of a count over a normalized integer product."""
+        return self._count_product(domain, max_work)
+
+    def _count_product(self, domain: Domain, budget: int | None) -> tuple[int | None, int]:
         axes = dict(domain)
         if axes.keys() - self.unknowns.keys():
             raise KeyError("the product belongs to a different possibility space")
-        return sum(
-            coefficient * math.prod(choices_size(values) for _, values in intersection)
-            for product, coefficient in self._terms.items()
-            if (intersection := _intersect(product, axes)) is not None
-        )
+        work = 0
+        if budget is not None:
+            minimum = self.term_count * (1 + len(self._domain))
+            if minimum > budget:
+                return None, 0
+            # The cost of a slice must not depend on the order of its
+            # coordinates, including if one of them has no intersection.
+            work = sum(
+                1 + sum(_intersection_size_work(values, axes[name]) if name in axes else 1
+                        for name, values in product)
+                for product in self._terms
+            )
+            if work > budget:
+                return None, minimum
+        count = 0
+        for product, coefficient in self._terms.items():
+            volume = 1
+            for name, values in product:
+                other = axes.get(name)
+                volume *= choices_size(values) if other is None else _intersection_size(values, other)
+                if not volume:
+                    break
+            count += coefficient * volume
+        return count, work
 
     def intersection_count(self, other: IntegerPossibilities, *, max_work: int) -> tuple[int | None, int]:
         """Count common retained worlds using signed products under a shared budget."""
