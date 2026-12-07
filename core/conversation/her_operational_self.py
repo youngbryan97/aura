@@ -186,6 +186,10 @@ def _capability_record(cards: Mapping[str, Can]) -> list[str]:
         "Registered capabilities: " + ", ".join(f"{count} ({kind})" for kind, count in sorted(registered.items())) + ".",
         f"{available} registered skills currently meet their reported requirements.",
     ]
+    operations = [item.operations for item in catalogue if item.operations]
+    if operations:
+        output.append(f"The catalogue describes {sum(map(len, operations))} individual operations "
+                      f"across {len(operations)} skill registrations.")
     if attempts:
         output.append(f"Owned invocation history includes {sum(check.good for check in checks)} measured successes "
                       f"in {attempts} assessed uses of listed capabilities.")
@@ -268,6 +272,7 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
     from core.cognition.what_fits import FITS, how_parts_fit
     from core.cognition.what_she_can_do import SKILL
     from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
+    from core.runtime.named_referents import named_referents
     from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
     request = " ".join(str(objective or "").split())
@@ -283,11 +288,13 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
         for key, card in cards.items() if card.what_for
     }
     operations = {}
+    explicit = {key: (card.name,) for key, card in cards.items()}
     for key, card in cards.items():
         for (field, value), purpose in card.operations.items():
             operation_key = f"{key} [{field}={value}]"
             purposes[operation_key] = f"{card.name} {purpose}"
             operations[operation_key] = (key, (field, value))
+            explicit[operation_key] = (f"{card.name}.{value}",)
     fits = how_parts_fit((*parts, request), purposes)
     by_part = [
         sorted((key for key, score in scores.items() if score >= FITS),
@@ -296,7 +303,8 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
     ]
     # Include different parts of a compound request before more alternatives
     # for the same part. The display limit never limits which records are considered.
-    selected = list(dict.fromkeys(key for row in zip_longest(*by_part) for key in row if key is not None))
+    named = named_referents(request, explicit)
+    selected = list(dict.fromkeys((*named, *(key for row in zip_longest(*by_part) for key in row if key is not None))))
     result = []
     for key in selected[:4]:
         owner, operation = operations.get(key, (key, None))
@@ -314,6 +322,17 @@ def _bounded_self_context(lines: Iterable[str], *, room: int) -> str:
     available = room - len(omitted) - len(end)
     last_line = body.rfind("\n", 0, available + 1) if available > 0 else -1
     return body[:last_line] + omitted + end if last_line > 0 else ""
+
+
+def _names_a_registered_skill(objective: str) -> bool:
+    """Read exact registered names when semantic relevance did not find this subject."""
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.runtime.named_referents import named_referents
+
+    # Natural-language skill names can also be ordinary words. Qualified
+    # operation names and identifiers use the registry's exact spellings.
+    skills = discoverable_skills()
+    return bool(named_referents(objective, {name: (name,) for name in skills if "_" in name}))
 
 
 async def inject_operational_self_context(objective: str = "") -> str:
@@ -369,6 +388,9 @@ async def inject_operational_self_context(objective: str = "") -> str:
                                  "and acting with them on what is asked.",
         }
         bears = await read_in_worker("relevance", lambda: what_of_herself_bears(objective, purposes), None)
+        if bears is not None and "what_i_can_do_now" not in bears and "_" in objective:
+            if await read_in_worker("registered_name", lambda: _names_a_registered_skill(objective), False):
+                bears = bears | {"what_i_can_do_now"}
 
         def wanted(part: str) -> bool:
             return bears is None or part in bears

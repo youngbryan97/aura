@@ -127,6 +127,9 @@ def test_the_same_operation_contract_reaches_conversation_and_invocation(hers, m
     monkeypatch.setattr(what_fits, "how_parts_fit", fit)
     description, = _current_capability_evidence("Can you interact using what you see?", cards)
     assert "action=pursue_on_screen" in description and record.operations[operation] in description
+    monkeypatch.setattr(what_fits, "how_parts_fit", lambda *_: {})
+    description, = _current_capability_evidence("How does computer_use.pursue_on_screen work?", cards)
+    assert "action=pursue_on_screen" in description and record.operations[operation] in description
 
     unbound = invoking.Concern("Play from what you see", "a screen goal")
     assert invoking.available_ways(unbound)[0] == []
@@ -182,6 +185,23 @@ async def test_invocation_can_explain_a_lost_precondition_without_echoing_inputs
         assert await way.invoke(concern) is None
         (record,) = failures.records
         assert record.cause == "unavailable" and record.detail == "the receiver disconnected"
+
+
+@pytest.mark.asyncio
+async def test_conversation_resolves_a_qualified_operation_without_semantic_relevance(hers, monkeypatch):
+    from core.cognition import what_fits
+    from core.conversation import chat_preflight, her_operational_self
+    from core.skills.computer_use import ComputerUseParams
+
+    hers.skills["computer_use"] = _skill("computer_use", takes=ComputerUseParams)
+    monkeypatch.setattr(her_operational_self, "what_of_herself_bears", lambda *_: set())
+    monkeypatch.setattr(what_fits, "how_parts_fit", lambda *_: {})
+    monkeypatch.setattr(chat_preflight, "_reference_corpus_summary", lambda *_: [])
+
+    supplied = await her_operational_self.inject_operational_self_context("How does computer_use.pursue_on_screen work?")
+    assert "action=pursue_on_screen" in supplied and "window pixels" in supplied
+    other = await her_operational_self.inject_operational_self_context("How does unrelated_machine do that?")
+    assert other == ""
 
 
 def test_one_thing_that_cannot_be_read_is_there_and_hides_nothing(hers, monkeypatch):
