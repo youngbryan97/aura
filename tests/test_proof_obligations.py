@@ -294,7 +294,7 @@ class TestRuntimeIntegration(unittest.TestCase):
         text = source.read_text()
         self.assertIn("metacognitive_monitor", text)
         self.assertIn("intrinsic_motivation", text)
-        self.assertIn("dynamic_value_graph", text)
+        self.assertIn("get_value_autopoiesis", text)
         self.assertIn("hidden_eval", text)
         self.assertIn("stdp_engine", text)
         self.assertIn("plasticity_governor", text)

@@ -1475,9 +1475,8 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         Called once per dream cycle (20+ min idle). Executes:
           1. MetaCognitive assessment → strategy adjustments
           2. Intrinsic motivation → feed to DynamicValueGraph
-          3. DVG evolution cycle
-          4. Hidden eval suite → drift detection
-          5. STDP MESU diagnostics logging
+          3. Hidden eval suite → drift detection
+          4. STDP MESU diagnostics logging
 
         Uses container-registered singletons (same instances that
         collect observations during regular ticks).
@@ -1506,17 +1505,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         except (TypeError, ValueError) as exc:
             logger.debug("Dream: IntrinsicMotivation skipped: %s", exc)
 
-        # 3. Dynamic value graph evolution
-        try:
-            from core.adaptation.dynamic_value_graph import get_dynamic_value_graph
-            dvg = get_dynamic_value_graph()
-            mutations = dvg.evolve()
-            if mutations:
-                logger.info("Dream: DVG evolved: %d mutation(s)", len(mutations))
-        except (ImportError, TypeError, ValueError) as exc:
-            logger.debug("Dream: DVG evolution skipped: %s", exc)
-
-        # 4. Hidden eval suite
+        # 3. Hidden eval suite
         try:
             from core.architect.hidden_eval import HiddenEvalRunner
             if not hasattr(self, '_research_eval'):
@@ -1535,7 +1524,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         except (ImportError, TypeError, ValueError) as exc:
             logger.debug("Dream: HiddenEval skipped: %s", exc)
 
-        # 5. STDP MESU diagnostics
+        # 4. STDP MESU diagnostics
         try:
             from core.consciousness.stdp_learning import get_stdp_engine
 
@@ -1557,7 +1546,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         except (TypeError, ValueError) as exc:
             logger.debug("Dream: MESU diagnostics skipped: %s", exc)
 
-        # 6. EWC consolidation (trigger during dream for weight protection)
+        # 5. EWC consolidation (trigger during dream for weight protection)
         try:
             gov = ServiceContainer.get("plasticity_governor", default=None)
             if gov is not None and hasattr(gov, 'consolidate'):
@@ -1565,6 +1554,15 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                 logger.info("Dream: EWC plasticity governor consolidated.")
         except (TypeError, ValueError) as exc:
             logger.debug("Dream: EWC consolidation skipped: %s", exc)
+
+    async def _evolve_dream_values(self) -> None:
+        """Pass dream evidence through the shared value evolution owner."""
+        from core.adaptation.value_autopoiesis import get_value_autopoiesis
+
+        owner = await asyncio.to_thread(get_value_autopoiesis)
+        shifts = await owner.evolve_cycle()
+        if shifts:
+            logger.info("Dream: confirmed %d active value change(s).", len(shifts))
 
     async def _replay_deferred_memory_writes(self) -> None:
         """Replay retained writes on the mind loop that owns async services.

@@ -925,6 +925,22 @@ def test_deferred_memory_replay_is_scheduled_after_returning_to_the_owner_loop()
 
 
 @pytest.mark.asyncio
+async def test_mind_tick_dream_uses_the_shared_value_evolution_owner(monkeypatch):
+    from core.adaptation import value_autopoiesis
+
+    calls = []
+
+    class Owner:
+        async def evolve_cycle(self):
+            calls.append(asyncio.get_running_loop())
+            return []
+
+    monkeypatch.setattr(value_autopoiesis, "get_value_autopoiesis", Owner)
+    await MindTick.__new__(MindTick)._evolve_dream_values()
+    assert calls == [asyncio.get_running_loop()]
+
+
+@pytest.mark.asyncio
 async def test_deferred_memory_replay_executes_on_the_callers_event_loop(monkeypatch):
     from core.memory import deferred_retention
 

@@ -20,10 +20,12 @@ Wired into the DreamerV2 sleep cycle as step 5.8.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import math
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -32,8 +34,9 @@ from core.memory.retention_policy import working_history_retention_policy
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.executors import submit_blocking_io
 from core.runtime.file_write_gateway import get_file_write_gateway
-from core.runtime.lockdep import checked_async_lock, checked_lock
+from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.ValueAutopoiesis")
@@ -162,7 +165,8 @@ class ValueAutopoiesis:
     def __init__(self) -> None:
         self._evidence: list[OutcomeEvidence] = []
         self._evidence_lock = checked_lock("core.adaptation.value_autopoiesis.evidence")
-        self._cycle_lock = checked_async_lock("core.adaptation.value_autopoiesis.cycle")
+        self._cycle_submission_lock = checked_lock("core.adaptation.value_autopoiesis.submit")
+        self._cycle_in_flight: Future[list[ValueShift]] | None = None
         self._shift_history: list[ValueShift] = []
         self._cycle_count: int = 0
         self._origin_values: dict[str, float] = {}  # Snapshot at first load
@@ -218,13 +222,29 @@ class ValueAutopoiesis:
             self._evidence = [item for item in self._evidence if id(item) not in admitted]
 
     async def evolve_cycle(self) -> list[ValueShift]:
-        async with self._cycle_lock:
-            try:
-                # The cycle saves its checkpoint and logs each shift with an fsync, so it runs off the loop.
-                return await asyncio.to_thread(self._evolve_once)
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                self._cycle_health = ComponentHealth(0.0, f"value evolution failed: {type(exc).__name__}").at_sample()
-                raise
+        """Wait for the worker-owned cycle, even when a previous waiter left."""
+        context = contextvars.copy_context()
+        with self._cycle_submission_lock:
+            flight = self._cycle_in_flight
+            if flight is None or flight.done():
+                flight = submit_blocking_io(context.run, self._run_cycle, label="value_autopoiesis.evolve")
+                self._cycle_in_flight = flight
+        waiting = asyncio.wrap_future(flight)
+        try:
+            return list(await asyncio.shield(waiting))
+        except asyncio.CancelledError:
+            # The worker can still finish its write. Keep its failure visible
+            # through the owner even when this waiter leaves.
+            waiting.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            raise
+
+    def _run_cycle(self) -> list[ValueShift]:
+        try:
+            return self._evolve_once()
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            self._cycle_health = ComponentHealth(0.0, f"value evolution failed: {type(exc).__name__}").at_sample()
+            record_degradation("value_autopoiesis.cycle", exc)
+            raise
 
     def observe_health(self) -> ComponentHealth:
         return self._cycle_health

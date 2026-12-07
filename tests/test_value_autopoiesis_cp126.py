@@ -2,6 +2,9 @@
 that could not be interpreted becoming an identity shift."""
 from __future__ import annotations
 
+import asyncio
+from threading import Event
+
 import pytest
 
 import core.adaptation.value_autopoiesis as va
@@ -117,6 +120,43 @@ def test_a_shift_within_the_band_passes_untouched():
 
     assert guarded[0].delta == pytest.approx(0.03)
     assert "DRIFT" not in guarded[0].reason
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_waiter_cannot_release_its_value_checkpoint_worker(monkeypatch, tmp_path):
+    from core.runtime.lockdep import assert_no_locks_held
+
+    monkeypatch.setattr(va, "_DATA_DIR", tmp_path)
+    monkeypatch.setattr(va, "_STATE_PATH", tmp_path / "autopoiesis.json")
+    engine = va.ValueAutopoiesis()
+    started, finish = Event(), Event()
+    calls = []
+
+    def write():
+        assert assert_no_locks_held("value_checkpoint_test") == []
+        calls.append("write")
+        started.set()
+        assert finish.wait(timeout=5)
+        return []
+
+    monkeypatch.setattr(engine, "_evolve_once", write)
+    first = asyncio.create_task(engine.evolve_cycle())
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        worker = engine._cycle_in_flight
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(engine.evolve_cycle())
+        await asyncio.sleep(0)
+        assert engine._cycle_in_flight is worker
+        assert not second.done()
+    finally:
+        finish.set()
+    assert await second == []
+    assert calls == ["write"]
+    assert await engine.evolve_cycle() == []
+    assert calls == ["write", "write"]
 
 
 @pytest.mark.asyncio

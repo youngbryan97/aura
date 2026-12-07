@@ -271,8 +271,7 @@ class _RunsTheTickLoopSteps:
     async def _run_loop_these_run_during(self) -> None:
         # These run during dream consolidation, not on
         # every tick — but they ran ON THE LOOP:
-        # metacognitive assessment, value-graph
-        # evolution, a hidden eval suite and STDP
+        # metacognitive assessment, a hidden eval suite and STDP
         # diagnostics, each of which can take seconds.
         # A dream is background work by definition, so
         # it goes off-thread and bounded rather than
@@ -304,6 +303,7 @@ class _RunsTheTickLoopSteps:
             self._mark_loop_progress("dream_research_timeout_yield")
         except (TypeError, ValueError, RuntimeError, ImportError) as _drm:
             logger.debug("MindTick: Dream research modules skipped: %s", _drm)
+        _schedule_mind_task(self._evolve_dream_values(), name="mind_tick.evolve_dream_values")
         _schedule_mind_task(
             self._replay_deferred_memory_writes(),
             name="mind_tick.replay_deferred_memory_writes",
