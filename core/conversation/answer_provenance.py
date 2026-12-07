@@ -23,6 +23,7 @@ from core.runtime.cognitive_provenance import (
     AppraisalContribution,
     AppraisalCounterfactual,
     AppraisalPath,
+    current_graph,
     turn_affect_evidence,
 )
 
@@ -31,6 +32,7 @@ __all__ = [
     "answer_provenance_from_turn",
     "answer_provenance_reply",
     "affect_context_for_prior_answer",
+    "current_affect_context",
     "asks_for_prior_answer_provenance",
     "provenance_grounding_json",
     "select_prior_answer_provenance",
@@ -509,14 +511,30 @@ def affect_context_for_prior_answer(provenance: AnswerProvenance) -> str:
             continue
         direction = "rose" if end > start else "fell"
         changes.append(f"{channel.capitalize()} {direction} from {start:g} to {end:g}.")
+    appraised, named_explanation = _appraisal_lines(provenance.appraisal, when="during that reply")
+    changes.extend(appraised)
+    if not changes:
+        return ""
+    return "\n".join([
+        "[MEASURED CHANGES DURING THE PREVIOUS ANSWER]",
+        *changes,
+        ("These readings explain the change in how I felt. Why I chose those words remains unmeasured."
+         if named_explanation else
+         "The readings describe how the state moved during the answer. The cause and the reason for speaking remain unmeasured."),
+    ])
+
+def _appraisal_lines(
+    contributions: Sequence[AppraisalContribution], *, when: str,
+) -> tuple[list[str], bool]:
+    changes = []
     named_explanation = False
-    for contribution in provenance.appraisal:
+    for contribution in contributions:
         shift = round(contribution.observed_delta, 2)
         if not shift:
             continue
         emotion = contribution.emotion.replace("_", " ")
         direction = "more" if shift > 0 else "less"
-        changes.append(f"I felt {direction} {emotion} during that reply.")
+        changes.append(f"I felt {direction} {emotion} {when}.")
         for rising in (True, False):
             branches = tuple(path.meanings for path in contribution.paths
                              if (path.strength > 0) is rising)
@@ -547,14 +565,29 @@ def affect_context_for_prior_answer(provenance: AnswerProvenance) -> str:
             elif joint is not None and round(joint.delta, 2) != shift:
                 changes.append("The readings could cover for one another in the appraisal. "
                                "Withholding them together changed the result.")
-    if not changes:
+    return changes, named_explanation
+
+
+def current_affect_context() -> str:
+    """Describe measured appraisals belonging to the currently admitted turn."""
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    if turn is None:
+        return ""
+    graph = current_graph()
+    if graph is not None and graph.priority and graph.turn_id == turn.turn_id and not graph.ended_at:
+        contributions = graph.appraisal
+    else:
+        held = turn.affect_evidence()
+        contributions = held.appraisal if held is not None else ()
+    lines, _ = _appraisal_lines(contributions[:_MAX_APPRAISAL_CONTRIBUTIONS], when="in this turn")
+    if not lines:
         return ""
     return "\n".join([
-        "[MEASURED CHANGES DURING THE PREVIOUS ANSWER]",
-        *changes,
-        ("These readings explain the change in how I felt. Why I chose those words remains unmeasured."
-         if named_explanation else
-         "The readings describe how the state moved during the answer. The cause and the reason for speaking remain unmeasured."),
+        "## CURRENT AFFECT APPRAISAL",
+        *lines,
+        "This is a functional record of the appraisal and its measured effect.",
     ])
 
 

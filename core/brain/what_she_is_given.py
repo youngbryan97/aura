@@ -416,6 +416,14 @@ def for_her_model(
     about_self = not withheld and _turns_to_her(said)
     of_herself = _OF_HERSELF if about_self else ()
     readings = _of_this_turn(said)
+    if about_self:
+        from core.brain.aura_persona import left_out
+        from core.conversation.answer_provenance import current_affect_context
+
+        if "state" not in left_out():
+            appraisal = current_affect_context()
+            if appraisal:
+                readings.append(appraisal)
     told = len(str(system_prompt or "")) + sum(
         len(str(message.get("content") or ""))
         for message in (messages if isinstance(messages, list) else [])

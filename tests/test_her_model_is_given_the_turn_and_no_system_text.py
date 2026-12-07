@@ -240,3 +240,40 @@ def test_her_own_chat_template_writes_no_system_block_for_such_a_turn():
         assert "<tool_response>\n## PRESENT MOMENT" in rendered
     # The default the worker must never fall back to.
     assert "<|im_start|>system" in render(messages=turn, add_generation_prompt=True)
+
+
+def test_expression_receives_only_this_turns_appraisal_as_evidence(monkeypatch):
+    from core.brain import what_she_is_given as admission
+    from core.runtime.cognitive_provenance import (
+        AppraisalContribution,
+        AppraisalPath,
+        record_appraisal_contributions,
+        recording_tick,
+    )
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    said = "What made you more curious just now?"
+    turn = [{"role": "user", "content": said}]
+    monkeypatch.setattr(admission, "_turns_to_her", lambda _: True)
+    monkeypatch.setattr(admission, "OF_THIS_TURN", [])
+    monkeypatch.setattr(admission, "readings_of_herself_withheld", lambda: False)
+
+    def dispatched():
+        messages, system = for_her_model(turn, "Be dry and brief.", {}, True, (), said)
+        assert system == "" and messages[-1] == turn[-1]
+        return "\n".join(message["content"] for message in messages
+                         if message["role"] == "runtime_evidence")
+
+    contribution = AppraisalContribution(
+        "curiosity", 0.2, ("novelty",),
+        paths=(AppraisalPath(0.3, ("novelty",), ("a surprising observation",)),),
+    )
+    with bind_turn(TurnOutcome(turn_id="appraisal-owner")), recording_tick(priority=True):
+        record_appraisal_contributions((contribution,))
+        evidence = dispatched()
+        assert "I felt more curiosity in this turn" in evidence
+        assert "a surprising observation" in evidence and "Be dry" not in evidence
+        with bind_turn(TurnOutcome(turn_id="other-turn")):
+            assert dispatched() == ""
+        monkeypatch.setattr(admission, "readings_of_herself_withheld", lambda: True)
+        assert dispatched() == ""
