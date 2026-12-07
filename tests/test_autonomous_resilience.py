@@ -10,6 +10,7 @@ from core.adaptation.autonomous_resilience import (
     StaticFaultAuditor,
     VerifierGuidedRepairPipeline,
 )
+from core.runtime.recovery_effect import RecoveryAction, RecoveryEffect, RepairStrategy
 
 
 class _AutopoiesisStub:
@@ -41,11 +42,19 @@ class _ServiceStub:
     def get_status(self):
         return {"overall_healthy": True}
 
-    def clear_cache(self):
-        self.cache_cleared = True
+    def recovery_actions(self):
+        return (
+            RecoveryAction(RepairStrategy.CLEAR_CACHE, self.clear_cache),
+            RecoveryAction(RepairStrategy.RESTART_COMPONENT, self.restart),
+        )
 
-    def restart(self):
+    async def clear_cache(self):
+        self.cache_cleared = True
+        return RecoveryEffect("cache", "entries", 1, "owner counted entries removed")
+
+    async def restart(self):
         self.restarted = True
+        return RecoveryEffect("process", "running generations", 1, "owner observed a new running process")
 
 
 class _ContainerStub:
@@ -378,30 +387,64 @@ def test_autopoiesis_does_not_watch_itself_as_one_of_its_own_parts():
     assert not any(component == "autopoiesis" for _strategy, component in autopoiesis.handlers)
 
 
-def test_load_asked_of_the_whole_of_her_is_shed_by_her_metabolism():
-    """Her immune system asks for reduce_load on "global", and nothing answered it: the gap was recorded at each of the
-    nineteen boots of 21 November 2026. Her metabolism sheds load under its own name; it now answers for the whole."""
-    autopoiesis = _AutopoiesisStub()
-    shed = []
-    metabolism = SimpleNamespace(reduce_load=lambda: shed.append(True) or True)
+@pytest.mark.asyncio
+async def test_load_asked_of_the_whole_of_her_is_shed_by_her_metabolism(monkeypatch):
+    from core.ops.metabolic_monitor import MetabolicMonitor
 
-    class _Container:
-        _aliases = {}
-        _services = {"metabolic_monitor": SimpleNamespace(dependencies=[])}
+    autopoiesis = _AutopoiesisStub()
+    metabolism = MetabolicMonitor.__new__(MetabolicMonitor)
+    shed = RecoveryEffect("owned cache", "bytes", 4096, "measured reclamation")
+    monkeypatch.setattr(metabolism, "_measure_reclamation", lambda: shed)
+    services = {"autopoiesis": autopoiesis, "metabolic_monitor": metabolism}
+
+    class Container:
+        _services = services
 
         @staticmethod
         def peek(name, default=None):
-            return {"autopoiesis": autopoiesis, "metabolic_monitor": metabolism}.get(name, default)
+            return services.get(name, default)
 
-    auditor = IntegrationAuditor(service_resolver=lambda name: autopoiesis if name == "autopoiesis" else None,
-                                 container_cls=_Container)
+    auditor = IntegrationAuditor(service_resolver=services.get, container_cls=Container)
     report = auditor.auto_wire_autopoiesis()
-    assert "global:reduce_load" in report["repair_handlers_added"]
-    assert autopoiesis.handlers[("reduce_load", "global")]() is True and shed == [True]
-    # Judged by what it lowers: what is left of the host's memory (tests/test_a_load_repair_is_judged_by_the_load.py).
-    assert 0.0 <= autopoiesis.measures["global"]() <= 1.0 and "global" not in autopoiesis._health_fns
-    # Wired once.
-    assert "global:reduce_load" not in auditor.auto_wire_autopoiesis()["repair_handlers_added"]
+    assert report["repair_handlers_added"] == ["global:reduce_load"]
+    assert await autopoiesis.handlers[("reduce_load", "global")]() is shed
+    assert "global" not in autopoiesis._health_fns
+    assert not auditor.auto_wire_autopoiesis()["repair_handlers_added"]
+
+
+@pytest.mark.asyncio
+async def test_a_declared_planner_repair_measures_the_actual_work_and_rejects_two_owners(monkeypatch):
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.planning.planner import PlanCache, Planner
+
+    engine = AutopoiesisEngine()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    planner = Planner.__new__(Planner)
+    planner.plan_cache = PlanCache()
+    planner.plan_cache.put("one", object())
+    planner.plan_cache.put("two", object())
+    services = {"autopoiesis": engine, "planner": planner}
+
+    class Container:
+        _services = services
+
+        @staticmethod
+        def peek(name, default=None):
+            return services.get(name, default)
+
+    auditor = IntegrationAuditor(service_resolver=services.get, container_cls=Container)
+    assert auditor.auto_wire_autopoiesis()["repair_handlers_added"] == ["planner:clear_cache"]
+    result = await engine.request_repair("planner", RepairStrategy.CLEAR_CACHE)
+    assert result.success and result.effect.change == 2 and result.effect.unit == "entries"
+    assert not planner.plan_cache.cache
+
+    services["other"] = SimpleNamespace(recovery_actions=lambda: (
+        RecoveryAction(RepairStrategy.CLEAR_CACHE, planner._recover_plan_cache, target="planner"),
+    ))
+    assert auditor.auto_wire_autopoiesis()["notes"] == ["planner:clear_cache has multiple declaring owners"]
+    assert engine.repair_handler(RepairStrategy.CLEAR_CACHE, "planner") is None
+    del services["other"]
+    assert auditor.auto_wire_autopoiesis()["repair_handlers_added"] == ["planner:clear_cache"]
 
 
 def test_her_metabolism_sheds_through_its_own_controls(monkeypatch):
@@ -504,3 +547,26 @@ def test_rewire_only_removes_its_own_handlers_and_binds_a_new_monitor():
     auditor.auto_wire_autopoiesis()
     assert new_monitor.component_health_provider("part") is None
     assert new_monitor.repair_handler(RepairStrategy.RESTART_COMPONENT, "part") is None
+
+
+def test_metabolism_health_uses_only_a_current_successful_sample():
+    import threading
+    import time
+
+    from core.ops.metabolic_monitor import MetabolicMonitor, MetabolismSnapshot
+
+    monitor = MetabolicMonitor.__new__(MetabolicMonitor)
+    monitor._lock = threading.Lock()
+    monitor._interval = 5.0
+    monitor._last_snapshot = None
+    assert monitor.observe_health().score is None
+
+    now = time.monotonic()
+    monitor._last_snapshot = MetabolismSnapshot(16, 500, 51, 48, 0.3, 0.84, sampled_monotonic=now)
+    fresh = monitor.observe_health()
+    assert fresh.score == 0.84 and fresh.sampled_at == now and fresh.valid_until == now + 10
+    monitor._last_snapshot.sampled_monotonic -= 20
+    assert monitor.observe_health().score is None
+    monitor._last_snapshot.fault = "sampling did not complete"
+    monitor._last_snapshot.sample_valid = False
+    assert monitor.observe_health().reason == "sampling did not complete"

@@ -72,13 +72,6 @@ def test_a_repair_that_helped_may_be_asked_for_again():
     assert runs == [1, 1]
 
 
-def test_her_load_is_measured_as_what_is_left_of_the_hosts_memory():
-    from core.adaptation.autonomous_resilience import host_memory_headroom
-
-    reading = host_memory_headroom()
-    assert 0.0 <= reading <= 1.0
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("released", [None, 0, 4096])
 async def test_action_owned_effect_is_independent_of_global_headroom(monkeypatch, released):

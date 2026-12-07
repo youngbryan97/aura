@@ -230,7 +230,7 @@ def test_no_repair_that_could_erase_her_is_wired_by_method_name():
         def reinitialize(self):
             raise AssertionError("an erasing method was wired as a repair")
 
-    assert IntegrationAuditor._repair_handlers_for(Store()) == {}
+    assert IntegrationAuditor._repair_handlers_for(Store()) == ()
 
     class Cache:
         def clear_cache(self):
@@ -239,7 +239,7 @@ def test_no_repair_that_could_erase_her_is_wired_by_method_name():
         def restart(self):
             return True
 
-    assert set(IntegrationAuditor._repair_handlers_for(Cache())) == {"CLEAR_CACHE", "RESTART_COMPONENT"}
+    assert IntegrationAuditor._repair_handlers_for(Cache()) == ()
 
 
 def test_a_failed_memory_commit_and_a_stall_receipt_land_in_one_queue(tmp_path):

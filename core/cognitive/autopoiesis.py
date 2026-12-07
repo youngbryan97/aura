@@ -42,12 +42,11 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import StrEnum
 from typing import Any
 
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, record_degradation
-from core.runtime.recovery_effect import RecoveryEffect
+from core.runtime.recovery_effect import RecoveryEffect, RepairStrategy
 from core.runtime.shared_read import SharedRead, SharedReadBusy
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -96,20 +95,6 @@ __all__ = [
 # ---------------------------------------------------------------------------
 # Enums
 # ---------------------------------------------------------------------------
-
-class RepairStrategy(StrEnum):
-    """The toolkit of self-repair actions, ordered from least to most invasive.
-
-    The engine always prefers the gentlest fix that has a reasonable chance of
-    working.  Escalation happens only after milder strategies have failed.
-    """
-    HEAL = "heal"                       # re-initialize internal state in-place
-    CLEAR_CACHE = "clear_cache"         # flush possibly-corrupted cached data
-    REDUCE_LOAD = "reduce_load"         # shed non-essential background work
-    RESTART_COMPONENT = "restart"       # full restart of one subsystem
-    RESTORE_CHECKPOINT = "checkpoint"   # roll back to last known-good state
-    ISOLATE = "isolate"                 # disconnect a failing subsystem entirely
-
 
 # Strategy escalation order -- the engine walks this list.
 _ESCALATION_ORDER: list[RepairStrategy] = [
@@ -1011,17 +996,14 @@ class AutopoiesisEngine:
         if now - last_repair < self._cooldown_of(component):
             return None
 
-        # Check immune memory for a known-good strategy.
-        for sig in self._immune_memory.values():
-            if (
-                sig.component == component
-                and sig.resolved
-                and sig.resolution_strategy is not None
-            ):
-                return sig.resolution_strategy
-
-        # Escalate based on how many consecutive failures we have seen.
         attempts = self._repair_attempts.get(component, 0)
+        if not attempts:
+            for sig in self._immune_memory.values():
+                if (sig.component == component and sig.resolved and sig.resolution_strategy is not None
+                        and self.repair_handler(sig.resolution_strategy, component) is not None):
+                    return sig.resolution_strategy
+
+        # Failed attempts need access to other strategies despite past successes.
         escalation_index = attempts // self._ESCALATION_THRESHOLD
 
         # The gentlest strategy left that this component has a handler for. A

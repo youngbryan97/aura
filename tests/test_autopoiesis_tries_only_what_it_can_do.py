@@ -66,3 +66,22 @@ def test_health_is_sampled_from_more_than_one_event_loop():
     for _loop in range(2):
         readings = asyncio.run(more_than_the_workers())
         assert all(isinstance(reading, ComponentHealth) for reading in readings), readings
+
+
+def test_a_historically_successful_repair_must_still_exist_and_can_be_replaced():
+    engine = AutopoiesisEngine()
+    component = "store"
+    engine._record_local_error(component, "OSError")
+    engine._mark_signatures_resolved(component, RepairStrategy.CLEAR_CACHE)
+
+    def clear():
+        return True
+
+    engine.register_repair_handler(RepairStrategy.RESTART_COMPONENT, component, lambda: True)
+    assert engine._choose_strategy(component) is RepairStrategy.RESTART_COMPONENT
+    engine.register_repair_handler(RepairStrategy.CLEAR_CACHE, component, clear)
+    assert engine._choose_strategy(component) is RepairStrategy.CLEAR_CACHE
+    engine._repair_attempts[component] = engine._ESCALATION_THRESHOLD * _ESCALATION_ORDER.index(
+        RepairStrategy.REDUCE_LOAD
+    )
+    assert engine._choose_strategy(component) is RepairStrategy.RESTART_COMPONENT

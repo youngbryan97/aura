@@ -1,6 +1,9 @@
 """Measurements owned by the action that tried to repair a condition."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from enum import StrEnum
+from inspect import iscoroutinefunction
 from math import isfinite
 
 
@@ -26,3 +29,29 @@ class RecoveryEffect:
     @property
     def improved(self) -> bool:
         return self.change is not None and self.change > 0
+
+
+class RepairStrategy(StrEnum):
+    """An operation an owner can authorize through the repair engine."""
+
+    HEAL = "heal"
+    CLEAR_CACHE = "clear_cache"
+    REDUCE_LOAD = "reduce_load"
+    RESTART_COMPONENT = "restart"
+    RESTORE_CHECKPOINT = "checkpoint"
+    ISOLATE = "isolate"
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryAction:
+    """A service's declared asynchronous repair and its measured result."""
+
+    strategy: RepairStrategy
+    perform: Callable[[], Awaitable[RecoveryEffect]]
+    target: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.strategy, RepairStrategy) or not iscoroutinefunction(self.perform):
+            raise TypeError("a recovery action needs a strategy and an asynchronous handler")
+        if self.target is not None and (not self.target or self.target.strip() != self.target):
+            raise ValueError("a recovery action target needs a canonical component name")

@@ -27,6 +27,7 @@ from typing import Any
 
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.recovery_effect import RecoveryAction, RecoveryEffect, RepairStrategy
 
 logger = logging.getLogger("Aura.AutonomousResilience")
 
@@ -102,21 +103,6 @@ def _readable(instance: Any, name: str) -> bool:
     except TypeError:
         return False
     return True
-
-
-def host_memory_headroom() -> float:
-    """What is left of the host's memory, from 0.0 to 1.0: the reading the resource governor's eviction tiers are read
-    from (core/resource/resource_governor.py), so a repair of load is judged by the load it was asked to lower."""
-    from core.runtime.resource_observation import get_resource_observer
-
-    memory = get_resource_observer().memory(include_process_tree=False)
-    if not memory.available:
-        raise RuntimeError(f"the host's memory could not be read: {memory.error or 'unavailable'}")
-    return _clamp01(1.0 - float(memory.percent) / 100.0)
-
-
-def _clamp01(value: float) -> float:
-    return float(max(0.0, min(1.0, value)))
 
 
 def _score_for_severity(severity: str) -> float:
@@ -389,7 +375,7 @@ class _WiredService:
     source: str
     instance: Any
     probe: Callable[[], Any] | None = None
-    repairs: dict[Any, Callable[[], Any]] = field(default_factory=dict)
+    repairs: dict[RepairStrategy, tuple[RecoveryAction, Callable[[], Any]]] = field(default_factory=dict)
 
 
 class IntegrationAuditor:
@@ -460,16 +446,6 @@ class IntegrationAuditor:
         repair_added: list[str] = []
         registry = getattr(self._container_cls, "_services", {}) or {}
 
-        try:
-            from core.cognitive.autopoiesis import RepairStrategy
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation('autonomous_resilience', exc)
-            return {
-                "health_probes_added": [],
-                "repair_handlers_added": [],
-                "notes": [f"repair strategy import failed: {exc}"],
-            }
-
         # A copy: resolving a service can register others, and iterating the
         # live dict raised "dictionary changed size during iteration".
         ready = {}
@@ -497,39 +473,32 @@ class IntegrationAuditor:
                         record_degradation('autonomous_resilience', exc)
                         logger.debug("Auto-wire health probe skipped for %s: %s", name, exc)
 
-            for strategy_name, handler in self._repair_handlers_for(instance).items():
-                strategy = getattr(RepairStrategy, strategy_name, None)
-                if strategy is None:
-                    continue
-                try:
-                    if self._wire_repair(autopoiesis, name, wire, strategy, handler):
-                        repair_added.append(f"{name}:{strategy.value}")
-                except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                    record_degradation('autonomous_resilience', exc)
-                    logger.debug("Auto-wire repair handler skipped for %s/%s: %s", name, strategy_name, exc)
+        declared: dict[tuple[str, RepairStrategy], list[tuple[str, RecoveryAction]]] = {}
+        for name, instance in ready.items():
+            for action in self._repair_handlers_for(instance):
+                declared.setdefault((action.target or name, action.strategy), []).append((name, action))
+        available = {(target, strategy): owners[0] for (target, strategy), owners in declared.items()
+                     if len(owners) == 1}
 
-        # Load is the whole of her, not one part: her immune system asks for it on "global", and the part that sheds it
-        # is her metabolism, under its own name. Nothing answered reduce_load/global, recorded as a gap at each of the
-        # nineteen boots of 21 November 2026.
-        metabolism = ready.get("metabolic_monitor")
-        shed = getattr(metabolism, "recover_memory_pressure", None)
-        measure = None
-        if not callable(shed):
-            shed = getattr(metabolism, "reduce_load", None)
-            measure = host_memory_headroom
-        if callable(shed):
-            wire = self._wires.setdefault(("metabolic_monitor", "global"), _WiredService("metabolic_monitor", metabolism))
-            try:
-                if self._wire_repair(autopoiesis, "global", wire, RepairStrategy.REDUCE_LOAD, shed,
-                                     measure=measure):
-                    repair_added.append("global:reduce_load")
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                record_degradation('autonomous_resilience', exc)
+        for key, wire in tuple(self._wires.items()):
+            _, target = key
+            for strategy, (action, handler) in tuple(wire.repairs.items()):
+                if available.get((target, strategy)) != (wire.source, action):
+                    autopoiesis.remove_repair_handler(strategy, target, expected=handler)
+                    wire.repairs.pop(strategy)
+            if not wire.repairs and wire.probe is None and key[0] != key[1]:
+                self._wires.pop(key)
+
+        for (target, strategy), (source, action) in available.items():
+            wire = self._wires.setdefault((source, target), _WiredService(source, ready[source]))
+            if self._wire_repair(autopoiesis, target, wire, action):
+                repair_added.append(f"{target}:{strategy.value}")
 
         return {
             "health_probes_added": sorted(health_added),
             "repair_handlers_added": sorted(repair_added),
-            "notes": [],
+            "notes": sorted(f"{target}:{strategy.value} has multiple declaring owners"
+                            for (target, strategy), owners in declared.items() if len(owners) > 1),
         }
 
     def _peek(self, name: str) -> Any:
@@ -545,7 +514,7 @@ class IntegrationAuditor:
         wire = self._wires.pop(key)
         if wire.probe is not None:
             self._wire_owner.remove_health_provider(name, expected=wire.probe)
-        for strategy, handler in wire.repairs.items():
+        for strategy, (_, handler) in wire.repairs.items():
             self._wire_owner.remove_repair_handler(strategy, name, expected=handler)
 
     def _wire_is_current(self, owner: Any, wire: _WiredService) -> bool:
@@ -561,22 +530,26 @@ class IntegrationAuditor:
 
         return read
 
-    def _wire_repair(self, owner: Any, name: str, wire: _WiredService, strategy: Any, handler: Callable[[], Any],
-                     *, measure: Callable[[], float] | None = None) -> bool:
-        if owner.repair_handler(strategy, name) is not None:
+    def _wire_repair(self, owner: Any, name: str, wire: _WiredService, action: RecoveryAction) -> bool:
+        if owner.repair_handler(action.strategy, name) is not None:
             return False
 
-        def start() -> Any:
-            if not self._wire_is_current(owner, wire):
+        async def perform() -> RecoveryEffect:
+            def current() -> bool:
+                return (self._wire_is_current(owner, wire)
+                        and owner.repair_handler(action.strategy, name) is perform)
+
+            if not current():
                 raise RuntimeError(f"{wire.source} registration changed before repair")
-            return handler()
+            effect = await action.perform()
+            if not isinstance(effect, RecoveryEffect):
+                raise TypeError("the declared repair returned no measured effect")
+            if not current():
+                return RecoveryEffect(effect.target, effect.unit, None, "repair ownership changed during execution")
+            return effect
 
-        async def run_async() -> Any:
-            return await start()
-
-        guarded = run_async if inspect.iscoroutinefunction(handler) else start
-        owner.register_repair_handler(strategy, name, guarded, measure=measure)
-        wire.repairs[strategy] = guarded
+        owner.register_repair_handler(action.strategy, name, perform)
+        wire.repairs[action.strategy] = (action, perform)
         return True
 
     @staticmethod
@@ -641,41 +614,18 @@ class IntegrationAuditor:
         return None
 
     @staticmethod
-    def _repair_handlers_for(instance: Any) -> dict[str, Callable[[], Any]]:
-        handlers: dict[str, Callable[[], Any]] = {}
-
-        def _wrap(method_name: str) -> Callable[[], Any]:
-            method = getattr(instance, method_name)
-
-            async def _runner() -> Any:
-                result = method()
-                if inspect.isawaitable(result):
-                    return await result
-                return result
-
-            return _runner
-
-        # Only names that say the repair keeps what the service holds. This is
-        # matched against every service in the container, by method name, so a
-        # generic name decides for services nobody looked at: `reset` on her
-        # memory or her self-model clears it, and `rollback`, `restore`,
-        # `disable` and `reinitialize` mean different things on different
-        # classes. Those were in this table while nothing registered the
-        # autopoiesis engine and the table never ran. A service whose repair
-        # does erase registers that handler itself, by name, where a reader can
-        # see what it does.
-        for strategy_name, candidates in {
-            "CLEAR_CACHE": ("clear_cache", "flush_cache"),
-            "REDUCE_LOAD": ("reduce_load", "shed_load", "hibernate"),
-            "RESTART_COMPONENT": ("restart", "reload", "reconnect"),
-            "RESTORE_CHECKPOINT": ("restore_checkpoint",),
-            "ISOLATE": ("isolate", "quarantine"),
-        }.items():
-            for candidate in candidates:
-                if hasattr(instance, candidate) and callable(getattr(instance, candidate)):
-                    handlers[strategy_name] = _wrap(candidate)
-                    break
-        return handlers
+    def _repair_handlers_for(instance: Any) -> tuple[RecoveryAction, ...]:
+        """Read explicit owner declarations without invoking any repair."""
+        if not _readable(instance, "recovery_actions"):
+            return ()
+        try:
+            actions = instance.recovery_actions()
+            if type(actions) is not tuple or any(not isinstance(action, RecoveryAction) for action in actions):
+                raise TypeError("recovery_actions must return a tuple of RecoveryAction")
+            return actions
+        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation("autonomous_resilience", exc, action="rejected invalid repair declarations")
+            return ()
 
 
 class RuntimeWatchdogAuditor:

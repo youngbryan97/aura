@@ -19,9 +19,10 @@ from typing import TYPE_CHECKING, Any
 
 from core.runtime import resource_psutil as psutil
 from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import checked_lock
-from core.runtime.recovery_effect import RecoveryEffect
+from core.runtime.recovery_effect import RecoveryAction, RecoveryEffect, RepairStrategy
 
 if TYPE_CHECKING:
     from core.resource.resource_governor import EvictionTier
@@ -446,6 +447,22 @@ class MetabolicMonitor:
                 severity="warning",
             )
             logger.debug("Registry sync failed in metabolism: %s", exc)
+
+    def observe_health(self) -> ComponentHealth:
+        with self._lock:
+            snapshot = self._last_snapshot
+        if snapshot is None:
+            return ComponentHealth(None, "metabolism has yet to sample resource pressure")
+        if not snapshot.sample_valid:
+            return ComponentHealth(None, snapshot.fault or "metabolic sampling failed")
+        observed = snapshot.sampled_monotonic
+        return ComponentHealth(
+            snapshot.health_score, sampled_at=observed, valid_until=observed + 2 * self._interval,
+            measurement_source="metabolic resource sample",
+        ).current()
+
+    def recovery_actions(self) -> tuple[RecoveryAction, ...]:
+        return (RecoveryAction(RepairStrategy.REDUCE_LOAD, self.recover_memory_pressure, target="global"),)
 
     def reduce_load(self) -> bool:
         """Return whether this call measurably reduced Aura's owned allocation."""

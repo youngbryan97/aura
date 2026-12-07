@@ -22,6 +22,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from core.config import config
+from core.runtime.recovery_effect import RecoveryAction, RecoveryEffect, RepairStrategy
 from core.runtime.errors import record_degradation
 from core.runtime.expectation_feedback import (
     ExpectationRepairSignal,
@@ -958,6 +959,15 @@ Each step's parameters sit directly under "params":
                 if self.planning_stats["total_plans"] > 0 else 0
             )
         }
+
+    def recovery_actions(self) -> tuple[RecoveryAction, ...]:
+        return (RecoveryAction(RepairStrategy.CLEAR_CACHE, self._recover_plan_cache),)
+
+    async def _recover_plan_cache(self) -> RecoveryEffect:
+        before = len(self.plan_cache.cache)
+        self.clear_cache()
+        return RecoveryEffect("planner cache", "entries", before - len(self.plan_cache.cache),
+                              "counted cache entries before and after clearing")
 
     def clear_cache(self) -> None:
         """Clear plan cache."""
