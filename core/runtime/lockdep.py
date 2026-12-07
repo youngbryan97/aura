@@ -637,7 +637,7 @@ class LockdepValidator:
                 starved = cpu_for < held_for * LOOP_HOLD_STARVED_FRACTION
                 splat = self._splat_locked(
                     kind="loop_blocking_hold",
-                    signature=f"hold:{name}@{entry.site}",
+                    signature=f"{'starved_hold' if starved else 'hold'}:{name}@{entry.site}",
                     message=(
                         f"blocking lock {name!r} taken at {entry.site}"
                         + (

@@ -69,6 +69,7 @@ a thing she has met once and knows nothing about.
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -836,14 +837,16 @@ class WhatSheWants(_WantReadouts):
         lowered = " ".join(str(text or "").lower().split())
         strongest = 0.0
         with self._lock:
-            things = [thing for thing in self._things.values() if len(name_of(thing.label)) > 2]
-        for thing in things:
+            things = [(thing.label, thing.liking, thing.good, thing.contacts) for thing in self._things.values()]
+            good_turns, turns = self._good_turns, self._turns
+        for label, liking, good, contacts in things:
             # A thing read from her library is called by its name without its sense: "Parameter" of
             # "Parameter (computer programming)".
-            if name_of(thing.label).lower() not in lowered or self.known(thing.key) is None:
+            name = name_of(label).lower()
+            if len(name) <= 2 or name not in lowered or _verdict(good, contacts, good_turns, turns) is None:
                 continue
-            if abs(thing.liking) > abs(strongest):
-                strongest = thing.liking
+            if abs(liking) > abs(strongest):
+                strongest = liking
         return strongest
 
     # ── what she wants ───────────────────────────────────────────────────
@@ -1287,6 +1290,12 @@ def get_what_she_wants() -> WhatSheWants:
             if _RECORD is None:
                 _RECORD = WhatSheWants()
     return _RECORD
+
+
+async def load_what_she_wants() -> WhatSheWants:
+    """Restore the durable record without holding the event-loop thread."""
+    record = _RECORD
+    return record if record is not None else await asyncio.to_thread(get_what_she_wants)
 
 
 def reset_for_test(path: str | Path | None = None, *, engine: Any = None) -> WhatSheWants:

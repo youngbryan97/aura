@@ -181,8 +181,10 @@ async def remark_in_a_with(
     source = str(getattr(observation, "source", "") or "")
     change = _how_much_changed(held, capture)
     shown = _what_is_in_front(capture) or source
+    interest, thing = await asyncio.to_thread(_interest, capture, change)
+    if not held.open:
+        return ""
     held.shown(shown, now, change=change)
-    interest, thing = _interest(capture, change)
     before = list(held.interests)
     held.interests.append(interest)
     if against_usual:

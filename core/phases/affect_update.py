@@ -415,6 +415,10 @@ class AffectUpdatePhase(Phase):
         if getattr(state.cognition, 'working_memory', None) is None:
             return state
 
+        from core.conation.what_she_wants import load_what_she_wants
+
+        await load_what_she_wants()
+
         # 1. Prepare safe copy of affect state
         # (Assuming state is an AuraState instance with .affect)
         affect = state.affect
