@@ -69,7 +69,10 @@ class WorkObservation:
         if evidence["recorded_purpose"]:
             lines.append(f"Recorded purpose — {evidence['recorded_purpose']}")
         if self.request.experiment:
-            lines.append("This project is a temporary experiment.")
+            if self.request.retained_at:
+                lines.append("This project began as an experiment and was kept.")
+            else:
+                lines.append("This project is a temporary experiment.")
         if evidence["recorded_objective"]:
             lines.append(f"Recorded objective — {evidence['recorded_objective']}")
         if self.saved_checks is not None and self.saved_checks.total:

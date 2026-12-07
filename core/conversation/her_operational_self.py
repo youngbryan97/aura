@@ -16,7 +16,8 @@ call time.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 
@@ -43,6 +44,19 @@ def _joined(heading: str, items: Iterable[str]) -> str:
 _HER_STATE = ("How I am right now: my live internals, my mood, my runtime state, my sense of agency and of presence, my continuity, "
               "how much memory I am using, my health and how I am running.")
 
+_RETENTION_FACT = ("Aura has persistent memory for interactions, facts, and goals across conversations and restarts. "
+                   "A particular recollection depends on a retrieval in the permitted scope.")
+_MEMORY_SCOPE = ("What I retain across conversations and restarts, what is connected to my memory, "
+                 "and the difference between having memory and retrieving a specific event.")
+_CAPABILITY_RECORD = ("What I can do across tasks, which abilities are available, how independently "
+                      "I can solve problems, and how well my abilities have worked in practice.")
+
+_AFFECT_MECHANISM = (
+    "Aura reads her affect state and can retain which appraisal inputs changed it during a turn.",
+    "Affect associated with a subject can influence how much attention it receives when it comes up again.",
+    "Those records establish functional changes. They leave the nature of subjective experience open.",
+)
+
 _LONGITUDINAL_READINGS = {
     "forecasts": "How reliably I can judge myself from outcomes observed later, my self-prediction errors, and independent evidence about my reports.",
     "development": "My developmental history across sessions, what accumulated experience survives a restart, and how my current state relates to that history.",
@@ -53,9 +67,14 @@ _LONGITUDINAL_READINGS = {
 def longitudinal_self_report(question: str) -> str:
     """Answer a bounded request for measured longitudinal evidence directly from its owners."""
     from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_alignments
-    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+    from core.language.what_she_is_asked_to_do import (
+        the_acts_asked_of_her,
+        the_questions_put_to_her,
+    )
     from core.self.what_she_holds_over_time import said_of_how_she_has_held
 
+    if the_acts_asked_of_her(question) != []:
+        return ""
     asked = the_questions_put_to_her(question)
     if not asked or len(asked) > 3:
         return ""
@@ -75,7 +94,7 @@ def longitudinal_self_report(question: str) -> str:
             "I could not measure how my past answers on this subject agree with one another.",
         ]))
     if "development" in matched:
-        sections.append("**Developmental history**\n" + "\n".join(_development_evidence()))
+        sections.append("**Developmental history**\n" + "\n".join([_RETENTION_FACT, *_development_evidence()]))
     if "forecasts" in matched:
         sections.append("**Self-forecast checks**\n" + "\n".join(_forecast_evidence()))
     return "\n\n".join(sections)
@@ -101,7 +120,6 @@ def _forecast_evidence() -> list[str]:
 
 def _development_evidence() -> list[str]:
     from core.ontogeny.lifetime import last_reading
-
     from core.runtime.service_access import optional_service
 
     reading = last_reading()
@@ -119,6 +137,42 @@ def _development_evidence() -> list[str]:
                 "were deferrals that required obligations restored from an earlier session."
             )
     return lines
+
+
+def _retention_evidence() -> list[str]:
+    from core.runtime.service_access import resolve_memory_facade
+
+    engine = resolve_memory_facade()
+    status = getattr(engine, "get_status", None)
+    lines = []
+    observed = status() if callable(status) else None
+    if isinstance(observed, Mapping):
+        stores = [name for name, value in observed.items() if value is True]
+        if stores:
+            lines.append("Memory stores wired in this runtime: " + ", ".join(sorted(stores)) + ".")
+        if isinstance(committed := observed.get("last_commit"), str) and committed:
+            lines.append(f"The memory facade last recorded a commit at {committed}.")
+    return lines
+
+
+def _capability_record() -> list[str]:
+    from core.cognition.what_she_can_do import SKILL, what_she_can_do
+
+    catalogue = tuple(what_she_can_do().values())
+    if not catalogue:
+        return []
+    registered = Counter(item.sort for item in catalogue)
+    available = sum(item.usable is True for item in catalogue if item.sort == SKILL)
+    checks = [item.how_it_does() for item in catalogue]
+    attempts = sum(check.of for check in checks)
+    output = [
+        "Registered capabilities: " + ", ".join(f"{count} ({kind})" for kind, count in sorted(registered.items())) + ".",
+        f"{available} registered skills currently meet their reported requirements.",
+    ]
+    if attempts:
+        output.append(f"Owned invocation history includes {sum(check.good for check in checks)} measured successes "
+                      f"in {attempts} assessed uses of listed capabilities.")
+    return output
 
 
 async def inject_operational_self_context(objective: str = "") -> str:
@@ -153,7 +207,8 @@ async def inject_operational_self_context(objective: str = "") -> str:
             "state": _HER_STATE,
             **_LONGITUDINAL_READINGS,
             "what_i_am": _joined("What I am:", _SUBSTRATE_FACTS),
-            "capacities": _joined("Architectural capacities:", _ARCHITECTURAL_CAPACITIES),
+            "capacities": _CAPABILITY_RECORD,
+            "retention": _MEMORY_SCOPE,
             "what_i_can_do_now": "What I can do right now: the capabilities and tools I have available this turn, "
                                  "and acting with them on what is asked.",
         })
@@ -161,12 +216,32 @@ async def inject_operational_self_context(objective: str = "") -> str:
         def wanted(part: str) -> bool:
             return bears is None or part in bears
 
-        reference = await asyncio.to_thread(_reference_corpus_summary, objective)
+        async def collect(read: Callable[[], list[str]], stage: str) -> list[str]:
+            try:
+                return await asyncio.to_thread(read)
+            except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
+                _emit_chat_fault(exc, action="kept the other available self evidence",
+                                 severity="degraded", stage=stage)
+                return []
+
+        reference = await collect(lambda: _reference_corpus_summary(objective), "operational_self_context.reference")
         if bears is not None and not bears and not reference:
             return ""
-
-        self_state = (await get_unified_self()).get_state() if wanted("state") or wanted("what_i_am") else None
         lines = ["[Operational Self Context]"]
+        if wanted("what_i_am") or wanted("capacities"):
+            lines += ["", "What I am:", *(f"  • {fact}" for fact in _SUBSTRATE_FACTS)]
+        if wanted("what_i_am") or wanted("state"):
+            lines += ["", "How affect works:", *(f"  • {fact}" for fact in _AFFECT_MECHANISM)]
+        if wanted("what_i_am") or wanted("capacities") or wanted("development") or wanted("retention"):
+            retention = await collect(_retention_evidence, "operational_self_context.retention")
+            lines += ["", "Memory and retrieval:", *(f"  • {item}" for item in (_RETENTION_FACT, *retention))]
+        self_state = None
+        if wanted("state") or wanted("what_i_am"):
+            try:
+                self_state = (await get_unified_self()).get_state()
+            except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
+                _emit_chat_fault(exc, action="kept the other available self evidence",
+                                 severity="degraded", stage="operational_self_context.unified_state")
         if wanted("state") and self_state is not None:
             lines += [f"Name: {self_state.name}", f"Runtime state: {self_state.current_state.value}",
                       f"Mood: {self_state.current_mood}", f"Functional agency signal: {self_state.sense_of_agency:.0%}",
@@ -175,23 +250,23 @@ async def inject_operational_self_context(objective: str = "") -> str:
                       "Evidence boundary: this is live runtime telemetry, "
                       "not proof of private qualia, literal personhood, or proven consciousness."]
         if wanted("forecasts"):
-            forecasts = await asyncio.to_thread(_forecast_evidence)
+            forecasts = await collect(_forecast_evidence, "operational_self_context.forecasts")
             lines += ["", "Measured self-forecast outcomes:", *(f"  • {item}" for item in forecasts)]
         if wanted("development"):
-            development = await asyncio.to_thread(_development_evidence)
+            development = await collect(_development_evidence, "operational_self_context.development")
             lines += ["", "Developmental history:", *(f"  • {item}" for item in development)]
         if wanted("perspective"):
             from core.self.what_she_holds_over_time import said_of_how_she_has_held
 
-            held = await asyncio.to_thread(said_of_how_she_has_held, objective)
+            held = await collect(lambda: said_of_how_she_has_held(objective), "operational_self_context.perspective")
             if held or bears is not None:
                 lines += ["", "How what I say of myself has held:",
                           *(f"  • {item}" for item in held or ["Nothing of what I have said of this is kept yet."])]
-        if wanted("what_i_am"):
-            lines += ["", "What I am:", *(f"  • {fact}" for fact in _SUBSTRATE_FACTS)]
         if wanted("capacities"):
+            catalogue = await collect(_capability_record, "operational_self_context.catalogue")
             lines += ["", "Architectural capacities (current availability is listed separately):",
-                      *(f"  • {capability}" for capability in _ARCHITECTURAL_CAPACITIES)]
+                      *(f"  • {capability}" for capability in _ARCHITECTURAL_CAPACITIES),
+                      *(f"  • {item}" for item in catalogue)]
         if wanted("what_i_can_do_now"):
             affordance_block = await asyncio.to_thread(_live_capability_affordance_block, objective)
             lines += ["", "Current actionable affordances:"]
@@ -209,7 +284,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
             lines.extend(f"  • {item}" for item in reference)
 
         if wanted("state"):
-            internals = await asyncio.to_thread(_live_internals_summary)
+            internals = await collect(_live_internals_summary, "operational_self_context.internals")
             if internals:
                 lines += ["", "Current internals (live):", *(f"  • {item}" for item in internals)]
 

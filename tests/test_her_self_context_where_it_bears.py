@@ -47,6 +47,7 @@ def _render(monkeypatch, bears):
     monkeypatch.setattr(preflight, "_reference_corpus_summary", lambda objective: [])
     monkeypatch.setattr(preflight, "_live_capability_affordance_block", lambda objective="": "- a_tool: does a thing")
     monkeypatch.setattr(her, "what_of_herself_bears", lambda objective, parts: bears)
+    monkeypatch.setattr(her, "_capability_record", lambda: [])
     return asyncio.run(her.inject_operational_self_context("a turn"))
 
 
@@ -145,6 +146,7 @@ def test_a_longitudinal_measurement_request_is_answered_with_recorded_values(mon
     import core.self.what_she_holds_over_time as perspective
 
     question = "What has your record shown about your perspective and your development?"
+    monkeypatch.setattr(grammar, "the_acts_asked_of_her", lambda _: [])
     monkeypatch.setattr(grammar, "the_questions_put_to_her", lambda text: text.split(" | "))
     monkeypatch.setattr(relevance, "assess_evidence_alignments", lambda text, _passages: [
         SimpleNamespace(measured=True, relevant=text == question, score=score)
@@ -176,9 +178,59 @@ def test_operational_reads_do_not_hold_the_event_loop(monkeypatch):
     monkeypatch.setattr(preflight, "_reference_corpus_summary", reading("corpus", []))
     monkeypatch.setattr(her, "_forecast_evidence", reading("forecasts", ["Forecast sample"]))
     monkeypatch.setattr(her, "_development_evidence", reading("development", ["Development sample"]))
+    monkeypatch.setattr(her, "_retention_evidence", reading("memory", ["Memory sample"]))
     monkeypatch.setattr(preflight, "_live_capability_affordance_block", reading("catalogue", "Current ability"))
     block = asyncio.run(her.inject_operational_self_context("A request about Aura's capability and development"))
 
-    assert {name for name, _ in seen} == {"corpus", "forecasts", "development", "catalogue"}
+    assert {name for name, _ in seen} == {"corpus", "forecasts", "development", "catalogue", "memory"}
     assert all(thread != owner for _, thread in seen)
     assert all(value in block for value in ("Forecast sample", "Development sample", "Current ability"))
+
+
+def test_memory_scope_describes_persistence_separately_from_a_specific_recollection(monkeypatch):
+    from core.runtime import service_access
+
+    status = {"episodic": True, "ledger": True, "vector": False, "last_commit": None}
+    monkeypatch.setattr(service_access, "resolve_memory_facade", lambda: SimpleNamespace(get_status=lambda: status))
+    rendered = _render(monkeypatch, {"retention"})
+    assert "persistent memory" in rendered and "across conversations and restarts" in rendered
+    assert "particular recollection depends on a retrieval in the permitted scope" in rendered
+    assert "Memory stores wired in this runtime: episodic, ledger." in rendered
+    assert "vector" not in rendered and "last recorded a commit" not in rendered
+
+
+def test_missing_state_and_memory_telemetry_preserve_architectural_facts(monkeypatch):
+    from core.consciousness import unified_self
+    from core.conversation import chat_preflight
+    from core.runtime import service_access
+
+    async def no_state():
+        raise RuntimeError("state is unavailable")
+
+    def no_status():
+        raise RuntimeError("memory status is unavailable")
+
+    monkeypatch.setattr(her, "what_of_herself_bears", lambda *_: {"what_i_am"})
+    monkeypatch.setattr(chat_preflight, "_reference_corpus_summary", lambda _: [])
+    monkeypatch.setattr(chat_preflight, "_emit_chat_fault", lambda *args, **kwargs: None)
+    monkeypatch.setattr(unified_self, "get_unified_self", no_state)
+    monkeypatch.setattr(service_access, "resolve_memory_facade", lambda: SimpleNamespace(get_status=no_status))
+    rendered = asyncio.run(her.inject_operational_self_context("What are you like as a system?"))
+    assert "orchestrated runtime" in rendered and "persistent memory" in rendered
+    assert "Memory stores wired" not in rendered and "Mood:" not in rendered
+
+
+def test_self_assessment_uses_the_owners_capability_and_outcome_records(monkeypatch):
+    from core.cognition import what_she_can_do as catalogue
+
+    records = (
+        catalogue.Can("skill:a", catalogue.SKILL, "a", "Read a record", usable=False),
+        catalogue.Can("skill:b", catalogue.SKILL, "b", "Check a calculation", usable=True),
+        catalogue.Can("way:c", catalogue.WAY, "c", "Prove a state bound", did={"test": catalogue.Done(2, 3)}),
+        catalogue.Can("faculty:d", catalogue.FACULTY, "d", "Keep track of what she observed"),
+    )
+    monkeypatch.setattr(catalogue, "what_she_can_do", lambda: {record.key: record for record in records})
+    report = "\n".join(her._capability_record())
+    assert "1 (faculty), 2 (skill), 1 (way of thinking)" in report
+    assert "1 registered skills currently meet" in report
+    assert "2 measured successes in 3 assessed uses" in report

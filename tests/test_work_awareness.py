@@ -413,3 +413,12 @@ def test_work_reply_carries_the_recorded_reason_and_marks_an_excerpt(catalogue):
     reply = observation.runtime_summary()
     assert f"Recorded purpose — {own.purpose}" in reply
     assert "This project is a temporary experiment." in reply
+
+
+def test_work_evidence_reports_that_an_experiment_was_kept(catalogue):
+    ledger, bench, own, _ = catalogue
+    own.retained_at = 1.0
+    observation, = observe_work(
+        "What is Little Virtual Computer for?", conversation=SESSION, ledger=ledger, bench=bench,
+    ).named
+    assert "This project began as an experiment and was kept." in observation.runtime_summary()
