@@ -799,16 +799,15 @@ class RootedFlowHandle:
 # Mycelial Network (Singleton)
 # ---------------------------------------------------------------------------
 
-#: How long a telemetry pulse may wait for the topology lock. Short on purpose:
-#: the pulse is worth far less than the latency of waiting for it.
-_PULSE_LOCK_TIMEOUT_S = 0.05
 _DEFERRED_PULSE_LOCK = checked_lock("mycelium.deferred_pulse")
+# Bound foreground work. Later topology owners continue processing the queue.
+_DEFERRED_PULSE_BATCH = 64
 
 
 def _drain_deferred_pulse_handoff_locked(network: "MycelialNetwork") -> None:
-    """Move wait-free pulse handoffs into the owned aggregate."""
+    """Move a bounded batch of pulse handoffs into the owned aggregate."""
     pending = network._deferred_pulses
-    while True:
+    for _ in range(_DEFERRED_PULSE_BATCH):
         try:
             key, successes, failures = network._deferred_pulse_handoff.get_nowait()
         except Empty:
@@ -835,7 +834,6 @@ def _defer_pulse(
         )
         return
     try:
-        _drain_deferred_pulse_handoff_locked(network)
         pending = network._deferred_pulses
         successes, failures = pending.get(key, (0, 0))
         if success:
@@ -924,7 +922,6 @@ def _merge_deferred_pulses(
         network._deferred_pulse_handoff.put((key, counts[0], counts[1]))
         return
     try:
-        _drain_deferred_pulse_handoff_locked(network)
         successes, failures = network._deferred_pulses.get(key, (0, 0))
         network._deferred_pulses[key] = (
             successes + counts[0],
@@ -1551,7 +1548,7 @@ class MycelialNetwork(_ReadsTheVault):
         97.192s". Ninety-seven seconds of a frozen runtime for a counter.
         """
         hypha_id = self._hypha_id(source, target)
-        if not MycelialNetwork._lock.acquire(timeout=_PULSE_LOCK_TIMEOUT_S):
+        if not MycelialNetwork._lock.acquire(blocking=False):
             _defer_pulse(self, source, target, success=success)
             return False
         try:
@@ -2414,6 +2411,7 @@ class MycelialNetwork(_ReadsTheVault):
             self._hypha_alert_times.clear()
             with _DEFERRED_PULSE_LOCK:
                 self._deferred_pulses.clear()
+                self._deferred_pulse_handoff = SimpleQueue()
             with _ABSORBED_FLOW_LOCK:
                 self._absorbed_flows = []
             self.pathways.clear()

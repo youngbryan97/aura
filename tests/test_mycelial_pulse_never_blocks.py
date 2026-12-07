@@ -134,3 +134,28 @@ def test_deferred_handoff_never_waits_for_its_own_aggregate_lock():
     hypha = mycelium.get_hypha(source, target)
     assert hypha is not None
     assert hypha.pulse_count == 2
+
+
+def test_foreground_pulse_drains_only_one_batch_and_retains_later_counts():
+    mycelium = MycelialNetwork()
+    source, target = "backlogged_source", "backlogged_target"
+    other_source = "other_backlogged_source"
+    mycelium.establish_connection(source, target)
+    mycelium.establish_connection(other_source, target)
+
+    batch = mycelium_module._DEFERRED_PULSE_BATCH
+    for _ in range(2 * batch):
+        mycelium._deferred_pulse_handoff.put((f"{source}->{target}", 1, 0))
+    mycelium._deferred_pulse_handoff.put((f"{other_source}->{target}", 2, 1))
+    mycelium._deferred_pulse_handoff.put((f"{source}->{target}", 0, 3))
+
+    for expected_count in (batch + 1, 2 * batch + 2, 2 * batch + 6):
+        assert mycelium.pulse_hypha(source, target)
+        hypha = mycelium.get_hypha(source, target)
+        assert hypha is not None
+        assert hypha.pulse_count == expected_count
+
+    assert mycelium.pulse_hypha(other_source, target)
+    hypha = mycelium.get_hypha(other_source, target)
+    assert hypha is not None
+    assert hypha.pulse_count == 4
