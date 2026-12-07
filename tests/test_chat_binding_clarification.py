@@ -268,9 +268,20 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"bound-inquiry-{source}"}, client=SimpleNamespace(host="test"))
     response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
     payload = json.loads(response.body)
-    assert payload["status"] == "bound_inquiry_observed", payload
+    complete = source == "public_web"
+    assert payload["status"] == ("bound_inquiry_observed" if complete else "bound_inquiry_partial"), payload
     assert expected in payload["response"] and "Unusable source" not in payload["response"]
     assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
+    if not complete:
+        assert "1 of 3 requested entries found" in payload["response"]
     execute.assert_awaited_once()
     assert execute.await_args.args[1]["query"] == query
     assert execute.await_args.kwargs["extra_context"]["required_inquiry_source"] == source
+
+
+def test_the_same_document_only_counts_once_and_stays_with_its_collection():
+    entry = {"title": "Glacier", "source": "Watershed Atlas", "provenance": "local_corpus", "doc_id": 12}
+    rows = [entry, {**entry, "title": "Alternate title"}, {**entry, "source": "Other Shelf", "doc_id": 13}]
+    entries = clarification._observed_entries({"results": rows}, "local_corpus", 3, "Watershed Atlas")
+    assert entries == ["**Glacier** · Watershed Atlas"]

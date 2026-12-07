@@ -344,7 +344,9 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
     return arguments, gap if isinstance(gap, str) else gap.question
 
 
-def observe_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:
+def observe_read_arguments(
+    meta: Any, request: str, *, include_inquiry_defaults: bool = True,
+) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:
     """Admit a declared read operation whose arguments are all owned by this request."""
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material
@@ -384,7 +386,7 @@ def observe_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | No
         form = form_of(meta)
         args, detail = bind_registered_inquiry_arguments(target, form, request) if form is not None else (None, "")
         if args is not None:
-            return _validate_bound_read(meta, args)
+            return _validate_bound_read(meta, args, include_defaults=include_inquiry_defaults)
         if detail:
             return None, detail
     if not operation_contract:
@@ -431,11 +433,13 @@ def _bind_scoped_operation_arguments(meta: Any, target: Any, request: str, scope
     return bound, ""
 
 
-def _validate_bound_read(meta: Any, arguments: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
+def _validate_bound_read(
+    meta: Any, arguments: Mapping[str, Any], *, include_defaults: bool = True,
+) -> tuple[dict[str, Any] | None, str]:
     bound, detail = _validated_skill_arguments(meta, given=arguments, inquiry="")
     if bound is None or not _stays_within(meta, bound, "read_only"):
         return None, detail or "The validated operation exceeds the read scope"
-    return bound, ""
+    return bound if include_defaults else {key: bound[key] for key in arguments if key in bound}, ""
 
 
 def _validated_skill_arguments(

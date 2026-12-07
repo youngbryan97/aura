@@ -231,13 +231,13 @@ def _bound_inquiries(said: str) -> list[tuple[str, Any, str, dict[str, Any] | No
     interpretations = []
     for annotation in ("auraInquirySource", "auraOptionalInquirySource"):
         for name, registration, _, identity in _source_registrations(annotation):
-            arguments, gap = observe_read_arguments(registration, said)
+            arguments, gap = observe_read_arguments(registration, said, include_inquiry_defaults=False)
             if arguments is not None or gap:
                 interpretations.append((name, registration, identity, arguments, gap))
     return interpretations
 
 
-def _observed_entries(result: Mapping[str, Any], identity: str, limit: int) -> list[str]:
+def _observed_entries(result: Mapping[str, Any], identity: str, limit: int, collection: str) -> list[str]:
     """Present each observed document with its own provenance."""
     from urllib.parse import urlsplit
 
@@ -245,6 +245,7 @@ def _observed_entries(result: Mapping[str, Any], identity: str, limit: int) -> l
     if not isinstance(rows, list):
         return []
     rendered: list[str] = []
+    seen: set[tuple[object, ...]] = set()
     for row in rows:
         if not isinstance(row, Mapping):
             continue
@@ -263,12 +264,16 @@ def _observed_entries(result: Mapping[str, Any], identity: str, limit: int) -> l
             except ValueError:
                 continue
             source = parsed.hostname.removeprefix("www.")
+            key = (parsed._replace(fragment="").geturl(),)
             title = f"[{title}]({url})" if title else ""
         else:
-            if row.get("provenance") != identity:
+            if row.get("provenance") != identity or (collection and row.get("source") != collection):
                 continue
             source = " ".join(str(row.get("source") or "").split())[:180]
-        if title and source:
+            doc_id = row.get("doc_id")
+            key = (identity, doc_id) if type(doc_id) is int else (identity, source, title)
+        if title and source and key not in seen:
+            seen.add(key)
             rendered.append("\n".join(part for part in (f"**{title}** · {source}", snippet) if part))
         if len(rendered) >= limit:
             break
@@ -324,11 +329,19 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
     if identity == "public_web" and result.get("offline_fallback") is True:
         return await notice("The web search did not return results from the requested source.", "inquiry_source_unverified")
 
-    limit = int(arguments.get("limit") or arguments.get("num_results") or 5)
-    entries = _observed_entries(result, identity, limit)
+    requested = arguments.get("limit", arguments.get("num_results"))
+    entries = _observed_entries(result, identity, requested or 5, arguments.get("collection", ""))
     heading = "From the web" if identity == "public_web" else "From Aura’s local library"
-    text = "\n\n".join([heading, *entries]) if entries else "The requested source returned no usable entries."
-    status = "bound_inquiry_observed"
+    complete = bool(entries) and (requested is None or len(entries) == requested)
+    if requested is not None and not complete:
+        heading = f"{heading} · {len(entries)} of {requested} requested entries found"
+    text = "\n\n".join([heading, *entries]) if entries or requested is not None else (
+        "The requested source returned no usable entries."
+    )
+    status = "bound_inquiry_observed" if complete else "bound_inquiry_partial"
+    turn.record_receipt("inquiry_result_observed", {
+        "capability": name, "source": identity, "requested_count": requested, "observed_count": len(entries),
+    }, once=True)
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     return JSONResponse({
@@ -336,6 +349,6 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
         "live_turn_contract": {
             "response_authority_kind": "verified_action_receipt_serialization",
             "response_authority_proven": True, "model_generation_used": False,
-            "semantic_completion_satisfied": True,
+            "semantic_completion_satisfied": complete,
         },
     })
