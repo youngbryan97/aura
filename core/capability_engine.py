@@ -1462,13 +1462,9 @@ def _note_what_the_attempt_cost(
         get_conversion_ledger().note(effort=cost, returned=1.0 if managed else 0.0)
 
         teaching = get_teaching_ledger()
-        asked_by_name = bool((ctx or {}).get("requested_by_name")) or (
-            skill_name in getattr(self, "_asked_by_name", set())
-        )
-        if asked_by_name and managed:
+        teaching.attempted(skill_name, managed=managed)
+        if (ctx or {}).get("requested_by_name") is True and managed:
             teaching.shown(skill_name)
-        else:
-            teaching.attempted(skill_name, managed=managed)
     except (AttributeError, ImportError, RuntimeError, TypeError, ValueError) as exc:
         self.logger.debug("the attempt was not recorded against its ledgers: %s", exc)
 
@@ -2460,38 +2456,21 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         the full skill catalog.
         """
         max_tools = max(1, min(int(max_tools or 8), 12))
-        ordered = self._rank_tool_candidates(
-            objective=objective,
-            required_skill=required_skill,
-            max_tools=max_tools,
+        asked_for = {str(name) for name in (requested or ())}
+        ordered = [] if asked_for else self._rank_tool_candidates(
+            objective=objective, required_skill=required_skill, max_tools=max_tools,
         )
-        allowed_max_cost = self._allowed_max_tool_cost()
-        asked_for = {str(name) for name in (requested or ())} | (
-            {str(required_skill)} if required_skill else set()
-        )
-        # An empty ranking is not an empty answer when the turn named what it
-        # needs. This returned [] before reaching the requested set, so a turn
-        # whose working set was decided correctly was offered nothing at all:
-        # "skill=improve_own_code,build_app,internal_sandbox,http_request,
-        # code_repl offered=NONE (no tool definition)".
+        if required_skill:
+            asked_for.add(str(required_skill))
         if not ordered and not asked_for:
             return []
+        allowed_max_cost = self._allowed_max_tool_cost()
         selected: list[dict[str, Any]] = []
-        # What the turn asked for comes first and is fetched by name. Ranking
-        # a set that was already decided is how build_app survived selection
-        # and vanished one call later.
-        # Which names the turn asked for, kept for the execution that follows:
-        # a request by name is the one route that reaches a capability the
-        # teaching ledger is holding back, and a success on that route is the
-        # example arriving. See `_note_what_the_attempt_cost`.
-        self._asked_by_name = {str(name) for name in asked_for}
-        for name in [*sorted(asked_for), *ordered]:
+        # Resolve a supplied working set directly. Looking at its definitions
+        # conveys no information about how a subsequent call was requested.
+        for name in dict.fromkeys((*sorted(asked_for), *ordered)):
             if len(selected) >= max_tools:
                 break
-            if any(
-                str((entry.get("function") or {}).get("name")) == name for entry in selected
-            ):
-                continue
             tool = self._tool_definition_for_skill(
                 name,
                 allowed_max_cost=allowed_max_cost,

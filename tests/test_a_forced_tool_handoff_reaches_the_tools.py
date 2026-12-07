@@ -13,11 +13,14 @@ from core.utils.injected_blocks import is_stamped_grounding
 
 
 @pytest.mark.asyncio
-async def test_handoff_carries_native_evidence_without_requiring_chat_custody(monkeypatch):
+@pytest.mark.parametrize("named", [False, True])
+async def test_handoff_carries_native_evidence_without_requiring_chat_custody(monkeypatch, named):
     from core.skills.local_reference import LocalReferenceInput
 
     tool = "local_reference_search"
     visible = "Look up the origin of tides in the local library."
+    if named:
+        visible = f"Use {tool} to look up the origin of tides."
     messages = [{"role": "user", "content": "Previous request"}, {"role": "user", "content": visible}]
     execute = AsyncMock(return_value={"ok": True, "summary": "Tides come mainly from the Moon's gravity."})
     engine = SimpleNamespace(
@@ -42,6 +45,7 @@ async def test_handoff_carries_native_evidence_without_requiring_chat_custody(mo
     name, arguments, context = execute.await_args.args
     assert name == tool and arguments == {"query": visible, "limit": 5}
     assert context["origin"] == "user"
+    assert context["requested_by_name"] is named
     assert handoff.messages[1:] == messages and len(messages) == 2
     assert is_stamped_grounding(handoff.messages[0])
     assert "Tides come mainly from the Moon's gravity." in handoff.messages[0]["content"]

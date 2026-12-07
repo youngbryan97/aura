@@ -1,6 +1,7 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
-from core.capability_engine import CapabilityEngine
+from core.capability_engine import CapabilityEngine, _note_what_the_attempt_cost
 
 
 def test_select_tool_definitions_is_bounded_and_relevant():
@@ -89,3 +90,25 @@ def test_select_tool_definitions_does_not_materialize_full_tool_catalog():
         "clock",
         "memory_ops",
     ]
+
+
+def test_catalogue_lookup_does_not_rank_or_teach_from_another_turn(monkeypatch):
+    engine = CapabilityEngine.__new__(CapabilityEngine)
+    engine.skills = {"one": SimpleNamespace(), "two": SimpleNamespace()}
+    engine._rank_tool_candidates = Mock(side_effect=AssertionError("the working set was already supplied"))
+    engine._allowed_max_tool_cost = lambda: 1
+    teaching = Mock()
+    monkeypatch.setattr("core.self.never_taught.get_teaching_ledger", lambda: teaching)
+    monkeypatch.setattr("core.self.converted.get_conversion_ledger", Mock())
+
+    # A parallel call to look up definitions must have no effect on another
+    # attempt's record of whether somebody requested that exact capability.
+    assert [entry["function"]["name"] for entry in engine.select_tool_definitions(requested=["one"])] == ["one"]
+    _note_what_the_attempt_cost(engine, "one", {}, {"ok": True})
+    teaching.attempted.assert_called_once_with("one", managed=True)
+    teaching.shown.assert_not_called()
+
+    assert [entry["function"]["name"] for entry in engine.select_tool_definitions(requested=["two"])] == ["two"]
+    _note_what_the_attempt_cost(engine, "one", {"requested_by_name": True}, {"ok": True})
+    teaching.shown.assert_called_once_with("one")
+    assert teaching.attempted.call_count == 2

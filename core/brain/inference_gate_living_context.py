@@ -195,6 +195,7 @@ class _BuildsTheLivingContext:
         from core.cognition.invoking_herself import bind_skill_arguments
         from core.container import ServiceContainer
         from core.conversation.turn_evidence_custody import record_turn_tools_offered
+        from core.runtime.named_referents import named_referents
 
         from .inference_gate import (
             _REQUESTED_ARTIFACT_EFFECT_CEILING,
@@ -231,6 +232,7 @@ class _BuildsTheLivingContext:
             "origin": origin or "user",
             "message": text,
             "a_person_is_waiting": True,
+            "requested_by_name": bool(named_referents(instruction, {one: (one,)})),
             "authorised_effect_scope": ceiling,
             "user_explicitly_authorized": ceiling in {
                 _SELF_SERVICE_EFFECT_CEILING, _REQUESTED_ARTIFACT_EFFECT_CEILING,
