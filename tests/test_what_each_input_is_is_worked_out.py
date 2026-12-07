@@ -1569,6 +1569,7 @@ def test_an_open_upper_endpoint_is_not_filled_from_another_number():
 @pytest.mark.parametrize("known_rival", [False, True])
 def test_a_written_range_and_a_checked_effect_jointly_bind_the_operation(known_rival):
     import hashlib
+    from dataclasses import replace
 
     from core.cognition.floor_classes import OpenFloorProgram
     from core.cognition.procedure import Effect, Precondition, Signature
@@ -1589,14 +1590,15 @@ def test_a_written_range_and_a_checked_effect_jointly_bind_the_operation(known_r
         requested=RequestedEffects(
             required=(Precondition("line_count", "integer", 8),), preserved=frozenset({"file"}),
         ),
-        before={"file": "original", "first": 5, "last": 12},
+        before={"file": "original"},
+        argument_inputs={"start_line": "first", "end_line": "last"},
         forecasts={
             "read": EffectForecast(
                 Signature(effects=(returned,)), unchanged=frozenset({"file"}),
                 integer_outputs=(("line_count", OpenFloorProgram.from_expression(
                     result, ("first", "last", "buffer"),
                 )),),
-                input_domains={"first": (5,), "last": (12,), "buffer": range(10**20)},
+                input_domains={"first": range(1, 15), "last": range(1, 15), "buffer": range(10**20)},
             ),
             **({"patch": EffectForecast(Signature(effects=(Effect("file", "string", "modified"),)))}
                if known_rival else {}),
@@ -1609,6 +1611,15 @@ def test_a_written_range_and_a_checked_effect_jointly_bind_the_operation(known_r
     if known_rival:
         assert bound.ready and bound.given["action"] == "read"
         assert bound.came_from["action"].source == facts.source
+        for prior in (
+            replace(facts, argument_inputs={}),
+            replace(facts, before={"file": "original", "last": 10}),
+        ):
+            unproved = what_each_input_is(FileOpInput, held_in(said), said=said, near=near, operation_effects=prior)
+            assert not unproved.ready and "action" not in unproved.given
+        undeclared = replace(facts, argument_inputs={"other_argument": "first"})
+        unproved = what_each_input_is(FileOpInput, held_in(said), said=said, near=near, operation_effects=undeclared)
+        assert not unproved.assignment_complete and not unproved.given
     else:
         assert not bound.ready and "action" in bound.open and "action" not in bound.given
 

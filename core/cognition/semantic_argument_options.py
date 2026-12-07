@@ -527,15 +527,30 @@ class OperationEffectEvidence:
     requested: RequestedEffects
     before: Mapping[str, Any]
     forecasts: Mapping[str, EffectForecast]
+    argument_inputs: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.source.strip() or not self.selector.strip() or not self.requested.keys:
             raise ValueError("operation effect evidence requires a source, selector and requested effect")
+        argument_inputs = dict(self.argument_inputs)
+        if (any(type(name) is not str or not name.strip() for name in (*argument_inputs, *argument_inputs.values()))
+                or len(set(argument_inputs.values())) != len(argument_inputs)):
+            raise ValueError("effect inputs must refer to distinct, named arguments and observations")
         object.__setattr__(self, "before", MappingProxyType(deepcopy(dict(self.before))))
         object.__setattr__(self, "forecasts", MappingProxyType(dict(self.forecasts)))
+        object.__setattr__(self, "argument_inputs", MappingProxyType(argument_inputs))
 
-    def unique_option(self, possible: Iterable[str]) -> str | None:
+    def unique_option(self, possible: Iterable[str], *, bound_arguments: Mapping[str, Any] | None = None) -> str | None:
         """Bind only if one option is proved and every rival is refuted."""
+        before = dict(self.before)
+        if bound_arguments is not None:
+            for argument, observation in self.argument_inputs.items():
+                if argument not in bound_arguments:
+                    continue
+                value = bound_arguments[argument]
+                if observation in before and not _same_constant(before[observation], value):
+                    return None
+                before[observation] = value
         evaluation = _EffectEvaluation()
         surviving: list[tuple[str, bool]] = []
         for option in possible:
@@ -543,7 +558,7 @@ class OperationEffectEvidence:
             if forecast is None:
                 surviving.append((option, False))
                 continue
-            observed = forecast._assess(self.requested, self.before, evaluation)
+            observed = forecast._assess(self.requested, before, evaluation)
             if not observed.refuted:
                 surviving.append((option, observed.satisfied))
         if len(surviving) == 1 and surviving[0][1]:

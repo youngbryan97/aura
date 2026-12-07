@@ -1991,7 +1991,6 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
     enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
     named_operations = {name: _one_of(said, fields[name], near, named_only=True)[0] for name in operations}
-    effect_choice = None
     if operation_effects is not None:
         selector = operation_effects.selector
         digest = hashlib.sha256(said.encode()).hexdigest()
@@ -2001,12 +2000,8 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         contracts = operations[selector]
         if operation_effects.forecasts.keys() - contracts.keys():
             return Inputs(open={selector: "an effect forecast names an undeclared operation"}, assignment_complete=False)
-        named = named_operations[selector]
-        eligible = tuple(option for option, contract in contracts.items()
-                         if (named is None or named == option) and contract.accepts_supplied(addressed))
-        effect_choice = operation_effects.unique_option(eligible)
-        if effect_choice is not None:
-            named_operations[selector] = effect_choice
+        if operation_effects.argument_inputs.keys() - named_fields.keys():
+            return Inputs(open={selector: "an effect forecast refers to an undeclared argument"}, assignment_complete=False)
     excluded_fields = {
         field_name for name, option in named_operations.items() if option is not None
         for field_name in operations[name][option].inactive
@@ -2204,9 +2199,13 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         }
         declared_effect = operation_effects is not None and operation_effects.selector == name
         if declared_effect:
-            chosen = effect_choice
+            named = named_operations[name]
+            eligible = (option for option, contract in contracts.items()
+                        if (named is None or named == option) and contract.accepts_supplied(requested))
+            unresolved_effect_inputs = operation_effects.argument_inputs.keys() & (requested - given.keys())
+            chosen = None if unresolved_effect_inputs else operation_effects.unique_option(eligible, bound_arguments=given)
             may_default = False
-            if chosen is None or not contracts[chosen].accepts_supplied(requested):
+            if chosen is None:
                 operation_gaps[name] = "the independently requested effects do not establish a unique compatible operation"
                 continue
         else:
