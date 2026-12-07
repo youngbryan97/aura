@@ -95,12 +95,21 @@ def _refuse_if_untrusted_context(operation: str, source: str) -> dict[str, Any] 
             "source": source,
         }
 
-    record_degradation(
-        "desktop_action_gateway",
-        PermissionError(f"desktop action refused under untrusted context: {why}"),
-        severity="degraded",
-        action="refused a desktop action taken during a turn that ingested untrusted content",
-    )
+    from core.runtime.turn_outcome import AlreadyFinalized, current_turn
+
+    turn = current_turn()
+    # The policy evaluated successfully. Keep its denial on the operation's
+    # outcome and the turn receipt without reporting a broken gateway.
+    logger.info("Desktop provenance policy denied %s from %s", operation, source)
+    if turn is not None:
+        try:
+            turn.record_receipt(
+                "desktop_action_refused",
+                {"operation": operation, "source": source, "reason": "untrusted_context"},
+                once=True,
+            )
+        except AlreadyFinalized:
+            pass  # Late action attempts still have the gateway's refusal result and log.
     return {
         "ok": False,
         "stdout": "",

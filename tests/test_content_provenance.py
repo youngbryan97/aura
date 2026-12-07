@@ -438,3 +438,27 @@ class TestSelfModificationRefusesUnderUntrustedContext:
 
         assert allowed is False
         assert "No target file" in reason
+
+
+def test_a_working_desktop_provenance_refusal_is_turn_evidence_without_runtime_degradation(monkeypatch):
+    from core.runtime import desktop_action_gateway as gateway
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.security.rule_of_two import install_known_handlers
+
+    install_known_handlers()
+    degradations = []
+    monkeypatch.setattr(gateway, "record_degradation", lambda *a, **k: degradations.append((a, k)))
+    turn = TurnOutcome("provenance-refusal")
+    with turn_scope(), bind_turn(turn):
+        record_ingest(ProvenanceClass.WEB, "fetched https://example.com/source")
+        for _ in range(4):
+            result = gateway._refuse_if_untrusted_context("run_applescript", "foreground")
+            assert result is not None and result["refused"] == "untrusted_context"
+            assert result["exit_code"] == 126
+        result = gateway._refuse_if_untrusted_context("run_applescript", "background")
+        assert result is not None and result["refused"] == "untrusted_context"
+
+    assert degradations == []
+    receipts = turn.receipts()
+    assert [receipt["kind"] for receipt in receipts] == ["desktop_action_refused"] * 2
+    assert [receipt["payload"]["source"] for receipt in receipts] == ["foreground", "background"]

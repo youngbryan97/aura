@@ -610,14 +610,15 @@ class TurnOutcome:
             self._refuse_if_finalized("record_error")
             (self._retryable_errors if retryable else self._terminal_errors).append(text)
 
-    def record_receipt(self, kind: str, payload: Mapping[str, Any] | None = None) -> None:
-        """Attach a causal receipt: evidence of what this turn did and why."""
+    def record_receipt(self, kind: str, payload: Mapping[str, Any] | None = None, *, once: bool = False) -> None:
+        """Attach causal evidence, optionally coalescing repeated identical observations."""
         redacted, _ = redact_structure(dict(payload or {}))
+        kind = str(kind or "receipt")
         with self._lock:
             self._refuse_if_finalized("record_receipt")
-            self._receipts.append(
-                {"kind": str(kind or "receipt"), "at": time.time(), "payload": redacted}
-            )
+            if once and any(row["kind"] == kind and row["payload"] == redacted for row in self._receipts):
+                return
+            self._receipts.append({"kind": kind, "at": time.time(), "payload": redacted})
             while len(self._receipts) > _MAX_RECEIPTS:
                 self._receipts.pop(0)
                 self._dropped_receipts += 1
