@@ -25,12 +25,13 @@ import math
 import time
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.DynamicValueGraph")
@@ -305,6 +306,8 @@ class DynamicValueGraph:
         self._nodes: Dict[str, ValueNode] = {}
         self._mutation_log: List[ValueMutation] = []
         self._cycle_count: int = 0
+        self._state_lock = checked_lock("adaptation.dynamic_value_graph.state")
+        self._cycle_running = False
         self._checkpoint_health = ComponentHealth(None, "the value graph checkpoint has not been read")
         self._checkpoint_available = self._load()
         if self._checkpoint_available and not self._nodes:
@@ -332,22 +335,24 @@ class DynamicValueGraph:
 
         If the value doesn't exist as a node, create it as CANDIDATE.
         """
-        node = self._nodes.get(evidence.value_name)
-        if node is None:
-            # Auto-create candidate node for new values
-            node = ValueNode(
-                name=evidence.value_name,
-                weight=0.5,
-                status=ValueNodeStatus.CANDIDATE,
-                origin_weight=0.5,
-            )
-            self._nodes[evidence.value_name] = node
+        with self._state_lock:
+            node = self._nodes.get(evidence.value_name)
+            created = node is None
+            if node is None:
+                node = ValueNode(
+                    name=evidence.value_name,
+                    weight=0.5,
+                    status=ValueNodeStatus.CANDIDATE,
+                    origin_weight=0.5,
+                )
+                self._nodes[evidence.value_name] = node
+            node.add_evidence(replace(evidence))
+        if created:
             logger.info(
                 "New value candidate created: '%s' (from evidence)",
                 evidence.value_name,
             )
 
-        node.add_evidence(evidence)
         logger.debug(
             "Evidence recorded for '%s': signal=%.2f conf=%.2f src=%s",
             evidence.value_name, evidence.signal,
@@ -367,11 +372,52 @@ class DynamicValueGraph:
         """
         if not self._checkpoint_available:
             raise RuntimeError("value evolution needs a readable checkpoint")
-        self._cycle_count += 1
-        rollbacks = self._check_rollbacks()
+        with self._state_lock:
+            if self._cycle_running:
+                raise RuntimeError("a value evolution cycle already owns the checkpoint")
+            nodes = {
+                name: replace(node, evidence_buffer=node.evidence_buffer.copy(), edges=node.edges.copy())
+                for name, node in self._nodes.items()
+            }
+            cycle = self._cycle_count + 1
+            mutation_count = len(self._mutation_log)
+            self._cycle_running = True
+        try:
+            mutations = self._evolve_values(nodes)
+            if not self._save(nodes=nodes, cycle=cycle, mutation_count=mutation_count + len(mutations)):
+                raise RuntimeError("value graph evolution could not be checkpointed")
+            with self._state_lock:
+                for name, current in self._nodes.items():
+                    changed = nodes.get(name)
+                    if changed is None:
+                        nodes[name] = current
+                        continue
+                    arrivals = current.total_evidence_count - changed.total_evidence_count
+                    if arrivals > 0:
+                        for evidence in current.evidence_buffer[-arrivals:]:
+                            changed.add_evidence(evidence)
+                    changed.total_evidence_count = current.total_evidence_count
+                    changed.edges = current.edges
+                self._nodes = nodes
+                self._cycle_count = cycle
+                self._mutation_log.extend(mutations)
+            if mutations:
+                logger.info("Value evolution cycle %d: %d mutation(s)", cycle, len(mutations))
+                self._publish_event("dynamic_value_graph.evolved", {
+                    "cycle": cycle,
+                    "mutations": [m.to_dict() for m in mutations],
+                })
+            return mutations
+        finally:
+            with self._state_lock:
+                self._cycle_running = False
+
+    def _evolve_values(self, nodes: Dict[str, ValueNode]) -> List[ValueMutation]:
+        """Compute a cycle on the checkpoint candidate."""
+        rollbacks = self._check_rollbacks(nodes)
         mutations: List[ValueMutation] = []
 
-        for node in list(self._nodes.values()):
+        for node in nodes.values():
             # Skip deprecated nodes
             if node.status == ValueNodeStatus.DEPRECATED:
                 continue
@@ -401,26 +447,10 @@ class DynamicValueGraph:
                 node.evidence_buffer.clear()
 
         # Apply edge propagation (value coupling)
-        edge_mutations = self._propagate_edges(mutations)
+        edge_mutations = self._propagate_edges(nodes, mutations)
         mutations.extend(edge_mutations)
 
         mutations.extend(rollbacks)
-        self._mutation_log.extend(mutations)
-
-        # Persist
-        if not self._save():
-            raise RuntimeError("value graph evolution could not be checkpointed")
-
-        if mutations:
-            logger.info(
-                "Value evolution cycle %d: %d mutation(s)",
-                self._cycle_count, len(mutations),
-            )
-            self._publish_event("dynamic_value_graph.evolved", {
-                "cycle": self._cycle_count,
-                "mutations": [m.to_dict() for m in mutations],
-            })
-
         return mutations
 
     def _process_candidate(
@@ -547,17 +577,17 @@ class DynamicValueGraph:
         )
 
     def _propagate_edges(
-        self, mutations: List[ValueMutation]
+        self, nodes: Dict[str, ValueNode], mutations: List[ValueMutation],
     ) -> List[ValueMutation]:
         """Propagate value changes through edges (coupling)."""
         edge_mutations: List[ValueMutation] = []
         for mutation in mutations:
-            node = self._nodes.get(mutation.node_name)
+            node = nodes.get(mutation.node_name)
             if node is None:
                 continue
 
             for neighbor_name, coupling in node.edges.items():
-                neighbor = self._nodes.get(neighbor_name)
+                neighbor = nodes.get(neighbor_name)
                 if neighbor is None or neighbor.status == ValueNodeStatus.DEPRECATED:
                     continue
 
@@ -585,12 +615,12 @@ class DynamicValueGraph:
 
         return edge_mutations
 
-    def _check_rollbacks(self) -> List[ValueMutation]:
+    def _check_rollbacks(self, nodes: Dict[str, ValueNode]) -> List[ValueMutation]:
         """Check for provisional values that should be rolled back."""
         rollbacks: List[ValueMutation] = []
         now = time.time()
 
-        for name, node in self._nodes.items():
+        for name, node in nodes.items():
             if node.status != ValueNodeStatus.PROVISIONAL:
                 continue
 
@@ -627,10 +657,11 @@ class DynamicValueGraph:
         Negative coupling: values inhibit each other
         """
         coupling = max(-1.0, min(1.0, coupling))
-        if from_value in self._nodes:
-            self._nodes[from_value].edges[to_value] = coupling
-        if to_value in self._nodes:
-            self._nodes[to_value].edges[from_value] = coupling * 0.5  # Asymmetric
+        with self._state_lock:
+            if from_value in self._nodes:
+                self._nodes[from_value].edges[to_value] = coupling
+            if to_value in self._nodes:
+                self._nodes[to_value].edges[from_value] = coupling * 0.5  # Asymmetric
 
     # ── Import from Heartstone ──────────────────────────────────────────
 
@@ -639,14 +670,15 @@ class DynamicValueGraph:
         try:
             from core.affect.heartstone_values import get_heartstone_values
             hv = get_heartstone_values()
-            for name, weight in hv.values.items():
-                if name not in self._nodes:
-                    self._nodes[name] = ValueNode(
-                        name=name,
-                        weight=float(weight),
-                        status=ValueNodeStatus.ADOPTED,
-                        origin_weight=float(weight),
-                    )
+            with self._state_lock:
+                for name, weight in hv.values.items():
+                    if name not in self._nodes:
+                        self._nodes[name] = ValueNode(
+                            name=name,
+                            weight=float(weight),
+                            status=ValueNodeStatus.ADOPTED,
+                            origin_weight=float(weight),
+                        )
             logger.info(
                 "Imported %d values from Heartstone",
                 len(hv.values),
@@ -656,14 +688,16 @@ class DynamicValueGraph:
 
     def export_to_heartstone(self, mutations: Sequence[ValueMutation]) -> tuple[ValueProjection, ...]:
         """Project only this cycle's changed values and read each action back."""
-        targets = {
-            mutation.node_name: round(self._nodes[mutation.node_name].weight, 4)
-            for mutation in mutations
-            if mutation.old_weight != mutation.new_weight and (
-                mutation.mutation_type == "rollback"
-                or self._nodes[mutation.node_name].status in (ValueNodeStatus.ADOPTED, ValueNodeStatus.PROVISIONAL)
-            )
-        }
+        with self._state_lock:
+            nodes = self._nodes
+            targets = {
+                mutation.node_name: round(nodes[mutation.node_name].weight, 4)
+                for mutation in mutations
+                if mutation.old_weight != mutation.new_weight and (
+                    mutation.mutation_type == "rollback"
+                    or nodes[mutation.node_name].status in (ValueNodeStatus.ADOPTED, ValueNodeStatus.PROVISIONAL)
+                )
+            }
         if not targets:
             return ()
         try:
@@ -680,17 +714,17 @@ class DynamicValueGraph:
 
     # ── Persistence ─────────────────────────────────────────────────────
 
-    def _save(self) -> bool:
+    def _save(self, *, nodes: Dict[str, ValueNode], cycle: int, mutation_count: int) -> bool:
         """Persist the value graph to disk."""
         if not self._checkpoint_available:
             return False
         try:
             _DATA_DIR.mkdir(parents=True, exist_ok=True)
             data = {
-                "cycle_count": self._cycle_count,
+                "cycle_count": cycle,
                 "timestamp": time.time(),
-                "nodes": {name: node.to_dict() for name, node in self._nodes.items()},
-                "mutation_count": len(self._mutation_log),
+                "nodes": {name: node.to_dict() for name, node in nodes.items()},
+                "mutation_count": mutation_count,
             }
             atomic_write_text(_GRAPH_PATH, json.dumps(data, indent=2, default=str), durable=False)
         except (OSError, TypeError, ValueError) as exc:
@@ -772,25 +806,26 @@ class DynamicValueGraph:
 
     def get_adopted_values(self) -> Dict[str, float]:
         """Return all adopted value weights."""
-        return {
-            name: node.weight
-            for name, node in self._nodes.items()
-            if node.status in (ValueNodeStatus.ADOPTED, ValueNodeStatus.PROVISIONAL)
-        }
+        with self._state_lock:
+            return {
+                name: node.weight
+                for name, node in self._nodes.items()
+                if node.status in (ValueNodeStatus.ADOPTED, ValueNodeStatus.PROVISIONAL)
+            }
 
     def get_status(self) -> Dict[str, Any]:
         """Return graph status for observability."""
-        by_status = defaultdict(int)
-        for node in self._nodes.values():
-            by_status[node.status.value] += 1
-
-        return {
-            "cycle_count": self._cycle_count,
-            "total_nodes": len(self._nodes),
-            "by_status": dict(by_status),
-            "nodes": {name: node.to_dict() for name, node in self._nodes.items()},
-            "recent_mutations": [m.to_dict() for m in self._mutation_log[-20:]],
-        }
+        with self._state_lock:
+            by_status = defaultdict(int)
+            for node in self._nodes.values():
+                by_status[node.status.value] += 1
+            return {
+                "cycle_count": self._cycle_count,
+                "total_nodes": len(self._nodes),
+                "by_status": dict(by_status),
+                "nodes": {name: node.to_dict() for name, node in self._nodes.items()},
+                "recent_mutations": [m.to_dict() for m in self._mutation_log[-20:]],
+            }
 
     def get_recent_mutations(self, n: int = 20) -> List[Dict[str, Any]]:
         """Return recent mutations for observability."""

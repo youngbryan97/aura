@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -20,6 +22,7 @@ from core.adaptation.dynamic_value_graph import (
     ValueNodeStatus,
     _finite,
 )
+from core.runtime.lockdep import checked_lock
 
 
 def _evidence(node: ValueNode, *, signal: float, count: int = 12, conf: float = 0.9):
@@ -88,9 +91,10 @@ def test_checkpoint_health_tracks_failed_and_recovered_writes(tmp_path, monkeypa
             raise PermissionError("write refused")
 
         blocked.setattr(module, "atomic_write_text", unavailable)
-        assert not graph._save()
+        with pytest.raises(RuntimeError, match="could not be checkpointed"):
+            graph.evolve()
         assert graph.observe_health().score == 0.0
-    assert graph._save()
+    graph.evolve()
     assert graph.observe_health().score == 1.0
 
 
@@ -181,9 +185,65 @@ def _graph_with_nodes(monkeypatch, *nodes):
     graph._mutation_log = []
     graph._cycle_count = 0
     graph._checkpoint_available = True
-    monkeypatch.setattr(graph, "_save", lambda: True)
+    graph._state_lock = checked_lock("test.dynamic_value_graph.state")
+    graph._cycle_running = False
+    monkeypatch.setattr(graph, "_save", lambda **_kwargs: True)
     monkeypatch.setattr(graph, "_publish_event", lambda *_args: None)
     return graph
+
+
+def test_a_failed_checkpoint_retains_the_generation_and_its_evidence(monkeypatch):
+    source = ValueNode("source", 0.5)
+    _evidence(source, signal=1.0, count=20)
+    graph = _graph_with_nodes(monkeypatch, source)
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(graph, "_save", lambda **_kwargs: False)
+        with pytest.raises(RuntimeError, match="could not be checkpointed"):
+            graph.evolve()
+    assert graph.get_status()["cycle_count"] == 0
+    assert graph.get_adopted_values() == {"source": 0.5}
+    assert len(graph._nodes["source"].evidence_buffer) == 20
+    assert graph.get_recent_mutations() == []
+
+    mutation, = graph.evolve()
+    assert mutation.new_weight == pytest.approx(0.6)
+    assert graph.get_status()["cycle_count"] == 1
+    assert not graph._nodes["source"].evidence_buffer
+
+
+def test_readers_and_new_evidence_are_independent_of_an_in_flight_checkpoint(monkeypatch):
+    source = ValueNode("source", 0.5)
+    _evidence(source, signal=1.0, count=20)
+    graph = _graph_with_nodes(monkeypatch, source)
+    started, finish = Event(), Event()
+
+    def pause_writer(**_kwargs):
+        started.set()
+        assert finish.wait(timeout=5)
+        return True
+
+    monkeypatch.setattr(graph, "_save", pause_writer)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        running = executor.submit(graph.evolve)
+        try:
+            assert started.wait(timeout=5)
+            assert graph.get_adopted_values() == {"source": 0.5}
+            assert graph.get_status()["cycle_count"] == 0
+            with pytest.raises(RuntimeError, match="already owns the checkpoint"):
+                graph.evolve()
+            observation = ValueEvidence(EvidenceType.OUTCOME_QUALITY, "source", -0.6, 0.9, "observed", "new")
+            graph.record_evidence(observation)
+            graph.record_evidence(ValueEvidence(EvidenceType.ENGAGEMENT, "other", 0.3, 0.7, "observed", "new value"))
+        finally:
+            finish.set()
+        mutation, = running.result(timeout=5)
+
+    assert mutation.new_weight == pytest.approx(0.6)
+    assert graph.get_status()["cycle_count"] == 1
+    assert graph._nodes["source"].evidence_buffer == [observation]
+    assert graph._nodes["source"].total_evidence_count == 21
+    assert graph._nodes["other"].total_evidence_count == 1
 
 
 def test_value_changes_consume_their_evidence_and_only_propagate_the_applied_delta(monkeypatch):
@@ -195,15 +255,15 @@ def test_value_changes_consume_their_evidence_and_only_propagate_the_applied_del
     change, propagation = graph.evolve()
     assert change.delta == pytest.approx(0.01)
     assert propagation.delta == pytest.approx(change.delta * 0.3)
-    assert neighbor.weight == pytest.approx(0.503)
-    assert source.total_evidence_count == 20
-    assert source.source_diversity == 0
+    assert graph._nodes["neighbor"].weight == pytest.approx(0.503)
+    assert graph._nodes["source"].total_evidence_count == 20
+    assert graph._nodes["source"].source_diversity == 0
 
     assert graph.evolve() == []
-    assert neighbor.weight == pytest.approx(0.503)
-    _evidence(source, signal=1.0, count=20)
+    assert graph._nodes["neighbor"].weight == pytest.approx(0.503)
+    _evidence(graph._nodes["source"], signal=1.0, count=20)
     assert graph.evolve()[0].delta == 0.0
-    assert neighbor.weight == pytest.approx(0.503)
+    assert graph._nodes["neighbor"].weight == pytest.approx(0.503)
 
 
 def test_rollback_consumes_the_observations_before_any_weight_adjustment(monkeypatch):
@@ -215,6 +275,6 @@ def test_rollback_consumes_the_observations_before_any_weight_adjustment(monkeyp
 
     rollback, = graph.evolve()
     assert rollback.mutation_type == "rollback"
-    assert source.weight == source.origin_weight
-    assert neighbor.weight == 0.5
+    assert graph._nodes["source"].weight == source.origin_weight
+    assert graph._nodes["neighbor"].weight == 0.5
     assert graph.evolve() == []
