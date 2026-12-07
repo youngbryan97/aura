@@ -23,8 +23,7 @@ from core.runtime.cognitive_provenance import (
     AppraisalContribution,
     AppraisalCounterfactual,
     AppraisalPath,
-    turn_affect_change,
-    turn_appraisal_contributions,
+    turn_affect_evidence,
 )
 
 __all__ = [
@@ -126,8 +125,8 @@ def _bounded_receipt(value: Any) -> dict[str, Any] | None:
         "tool": tool,
         "action": _text(value.get("action"), limit=160),
         "object_ref": _text(value.get("object_ref"), limit=320),
-        "ok": bool(value.get("ok")),
-        "effect_observed": bool(value.get("effect_observed")),
+        "ok": value.get("ok") is True,
+        "effect_observed": value.get("effect_observed") is True,
         "verification": _text(value.get("verification"), limit=240),
         "recorded_at": recorded_at,
         "session_id": _text(value.get("session_id"), limit=160),
@@ -148,7 +147,7 @@ def _bounded_sense(value: Any) -> dict[str, Any] | None:
         observed_at = 0.0
     return {
         "channel": channel,
-        "ok": bool(value.get("ok")),
+        "ok": value.get("ok") is True,
         "observation": _text(value.get("observation"), limit=480),
         "observed_at": observed_at,
         "session_id": _text(value.get("session_id"), limit=160),
@@ -255,12 +254,15 @@ class AnswerProvenance:
         answer_sha256 = _text(value.get("answer_sha256"), limit=64)
         if len(answer_sha256) != 64:
             return None
+        session_id = _text(value.get("session_id"), limit=160)
+        turn_id = _text(value.get("turn_id"), limit=160)
         raw_receipts = value.get("tool_receipts")
         receipt_values = raw_receipts if isinstance(raw_receipts, (list, tuple)) else ()
         receipts = tuple(
             receipt
             for raw in receipt_values[:_MAX_RECEIPTS]
             if (receipt := _bounded_receipt(raw)) is not None
+            and session_id and turn_id and (receipt["session_id"], receipt["turn_id"]) == (session_id, turn_id)
         )
         raw_senses = value.get("sensory_evidence")
         sense_values = raw_senses if isinstance(raw_senses, (list, tuple)) else ()
@@ -268,6 +270,7 @@ class AnswerProvenance:
             sense
             for raw in sense_values[:_MAX_SENSES]
             if (sense := _bounded_sense(raw)) is not None
+            and session_id and turn_id and (sense["session_id"], sense["turn_id"]) == (session_id, turn_id)
         )
         raw_grounding = value.get("grounding_digests")
         grounding_values = raw_grounding if isinstance(raw_grounding, (list, tuple)) else ()
@@ -297,14 +300,14 @@ class AnswerProvenance:
             captured_at = 0.0
         return cls(
             answer_sha256=answer_sha256,
-            session_id=_text(value.get("session_id"), limit=160),
-            turn_id=_text(value.get("turn_id"), limit=160),
+            session_id=session_id,
+            turn_id=turn_id,
             captured_at=captured_at,
             response_path=_text(value.get("response_path"), limit=120),
             tool_receipts=receipts,
             sensory_evidence=senses,
             grounding_digests=grounding,
-            model_native_inference=bool(value.get("model_native_inference", True)),
+            model_native_inference=value.get("model_native_inference", True) is True,
             causal_scope="available_inputs_not_hidden_state_attribution",
             affect_change=affect_change,
             appraisal=appraisal,
@@ -345,6 +348,7 @@ def answer_provenance_from_turn(
         if (text := str(raw or "").strip())
     )
     turn_id = _text(getattr(custody, "turn_id", ""), limit=160)
+    affect = turn_affect_evidence(turn_id)
     return AnswerProvenance(
         answer_sha256=_sha256(answer_text),
         session_id=_text(getattr(custody, "session_id", ""), limit=160),
@@ -355,8 +359,8 @@ def answer_provenance_from_turn(
         sensory_evidence=senses,
         grounding_digests=grounding_digests,
         model_native_inference=bool(model_native_inference),
-        affect_change=turn_affect_change(turn_id),
-        appraisal=turn_appraisal_contributions(turn_id)[:_MAX_APPRAISAL_CONTRIBUTIONS],
+        affect_change=dict(affect.changes) if affect is not None else {},
+        appraisal=affect.appraisal[:_MAX_APPRAISAL_CONTRIBUTIONS] if affect is not None else (),
         world_readings=_bounded_world_readings(turn_world_sources()),
     )
 
@@ -475,16 +479,20 @@ def answer_provenance_reply(provenance: AnswerProvenance) -> str:
     if provenance.world_readings:
         parts.append("It had source passages attached to the same turn.")
     if not successful_tools and not live_senses and not provenance.grounding_digests and not provenance.world_readings:
-        parts.append(
-            "That answer came from the cortex's learned parameters and inference over the conversation; "
-            "there was no tool lookup or sensor reading bound to that turn."
-        )
+        if provenance.model_native_inference:
+            parts.append(
+                "That answer came from the cortex's learned parameters and inference over the conversation; "
+                "there was no tool lookup or sensor reading bound to that turn."
+            )
+        else:
+            parts.append("The retained record identifies the turn that produced that reply.")
     elif not successful_tools:
         parts.append("There was no tool lookup bound to that turn.")
-    parts.append(
-        "I can establish which inputs reached the turn, but not attribute an individual token to a "
-        "particular hidden representation."
-    )
+    if provenance.model_native_inference:
+        parts.append(
+            "I can establish which inputs reached the turn, but not attribute an individual token to a "
+            "particular hidden representation."
+        )
     return " ".join(parts)
 
 

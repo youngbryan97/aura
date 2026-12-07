@@ -27,25 +27,38 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def test_self_report_uses_the_affect_reading_bound_to_the_delivered_answer():
-    from core.runtime.cognitive_provenance import begin_transformation, recording_tick
+def test_self_report_keeps_its_affect_reading_after_the_global_tick_buffer_turns_over():
+    from core.runtime.cognitive_provenance import (
+        AppraisalContribution,
+        begin_transformation,
+        recent_graphs,
+        record_appraisal_contributions,
+        recording_tick,
+    )
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
 
     answer = "Here is what I worked out."
     state = SimpleNamespace(affect=SimpleNamespace(curiosity=0.3, valence=-0.1))
+    appraisal = AppraisalContribution("interest", 0.4, ("novelty",))
     with bind_turn(TurnOutcome(turn_id="measured-answer")), bind_turn_evidence_custody(
         session_id="native", turn_id="measured-answer",
     ):
         with recording_tick(priority=True):
             observed = begin_transformation("AffectUpdatePhase", state)
             state.affect.curiosity = 0.7
+            record_appraisal_contributions((appraisal,))
             observed.complete(state)
         with recording_tick(priority=False):
             background = begin_transformation("AffectUpdatePhase", state)
             state.affect.curiosity = 0.01
             background.complete(state)
+        for _ in range(64):
+            with recording_tick(priority=False):
+                pass
+        assert all(graph.turn_id != "measured-answer" for graph in recent_graphs(64))
         provenance = answer_provenance_from_turn(answer)
     assert provenance.affect_change == {"curiosity": (0.3, 0.7)}
+    assert provenance.appraisal == (appraisal,)
     exchange = {"session_id": "native", "aura": answer, "answer_provenance": provenance.to_dict()}
     selected = select_prior_delivered_answer([exchange], session_id="native")
     assert selected == provenance
@@ -229,6 +242,31 @@ def test_model_native_provenance_cannot_invent_a_lookup() -> None:
     assert "learned parameters" in reply
     assert "no tool lookup" in reply
     assert "hidden representation" in reply
+
+
+def test_restored_runtime_reply_cannot_claim_another_turns_or_an_unverified_observation():
+    answer = "The result is 12."
+    provenance = AnswerProvenance(
+        answer_sha256=_digest(answer), session_id="session-a", turn_id="turn-a", captured_at=10.0,
+        response_path="native_arithmetic", model_native_inference=False,
+    ).to_dict()
+    wrong_turn_receipt = {
+        "receipt_id": "other", "tool": "web_search", "session_id": "session-a", "turn_id": "turn-b", "ok": True,
+    }
+    unverified_receipt = {
+        **wrong_turn_receipt, "receipt_id": "current", "turn_id": "turn-a", "ok": "false", "effect_observed": "false",
+    }
+    provenance["tool_receipts"] = [wrong_turn_receipt, unverified_receipt]
+    provenance["sensory_evidence"] = [
+        {"channel": "screen", "session_id": "session-b", "turn_id": "turn-a", "ok": True},
+    ]
+    delivered = {"aura": answer, "session_id": "session-a", "answer_provenance": provenance}
+    restored = select_prior_delivered_answer([delivered], session_id="session-a")
+    assert restored is not None and restored.model_native_inference is False
+    assert len(restored.tool_receipts) == 1 and restored.tool_receipts[0]["ok"] is False
+    assert restored.tool_receipts[0]["effect_observed"] is False
+    assert not restored.sensory_evidence
+    assert answer_provenance_reply(restored) == "The retained record identifies the turn that produced that reply."
 
 
 def test_provenance_rejects_metadata_bound_to_different_answer() -> None:

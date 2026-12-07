@@ -49,12 +49,15 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping, Sequence
 
 from core.runtime.errors import record_degradation
 from core.security.structural_redaction import redact_structure, redact_text
 from core.runtime.lockdep import checked_lock
 from core.runtime.turn_progress import TurnProgress
+
+if TYPE_CHECKING:
+    from core.runtime.cognitive_provenance import TurnAffectEvidence
 
 logger = logging.getLogger("Aura.TurnOutcome")
 
@@ -373,6 +376,7 @@ class TurnOutcome:
         "_candidates",
         "_effects",
         "_receipts",
+        "_affect_evidence",
         "_fallbacks",
         "_refusal",
         "_deferral",
@@ -396,6 +400,7 @@ class TurnOutcome:
         self._candidates: list[Candidate] = []
         self._effects: dict[str, EffectClaim] = {}
         self._receipts: list[dict[str, Any]] = []
+        self._affect_evidence: TurnAffectEvidence | None = None
         self._fallbacks: list[dict[str, Any]] = []
         self._refusal: dict[str, Any] | None = None
         self._deferral: dict[str, Any] | None = None
@@ -620,6 +625,19 @@ class TurnOutcome:
     def receipts(self) -> tuple[dict[str, Any], ...]:
         with self._lock:
             return tuple(self._receipts)
+
+    def keep_affect_evidence(self, evidence: TurnAffectEvidence) -> None:
+        """Retain the latest completed foreground observation until delivery."""
+        with self._lock:
+            if self._finalized or evidence.turn_id != self.turn_id:
+                return
+            current = self._affect_evidence
+            if current is None or current.observed_at < evidence.observed_at:
+                self._affect_evidence = evidence
+
+    def affect_evidence(self) -> TurnAffectEvidence | None:
+        with self._lock:
+            return self._affect_evidence
 
     # -------------------------------------------------------------------- serving
 

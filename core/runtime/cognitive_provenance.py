@@ -68,6 +68,7 @@ __all__ = [
     "recording_tick",
     "reset_provenance_for_test",
     "turn_affect_change",
+    "turn_affect_evidence",
     "turn_appraisal_contributions",
     "why_field_changed",
 ]
@@ -103,6 +104,15 @@ class AppraisalContribution:
     checks: tuple[str, ...]
     paths: tuple[AppraisalPath, ...] = ()
     counterfactuals: tuple[AppraisalCounterfactual, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TurnAffectEvidence:
+    turn_id: str
+    tick_id: str
+    observed_at: float
+    changes: tuple[tuple[str, tuple[float, float]], ...]
+    appraisal: tuple[AppraisalContribution, ...]
 
 
 def _affect_reading(state: Any) -> dict[str, float]:
@@ -246,14 +256,30 @@ def _completed_turn_graph(turn_id: str) -> CognitiveProvenanceGraph | None:
     return max(graphs, key=lambda graph: graph.ended_at, default=None)
 
 
+def _affect_evidence(graph: CognitiveProvenanceGraph) -> TurnAffectEvidence:
+    before, after = graph.affect_before, graph.affect_after
+    changes = tuple((name, (value, after[name])) for name, value in before.items()
+                    if name in after and value != after[name])
+    return TurnAffectEvidence(graph.turn_id, graph.tick_id, graph.ended_at, changes, graph.appraisal)
+
+
+def turn_affect_evidence(turn_id: str) -> TurnAffectEvidence | None:
+    """Read the same foreground observation for both changes and appraisals."""
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    if turn is not None and turn.turn_id == turn_id:
+        retained = turn.affect_evidence()
+        if retained is not None:
+            return retained
+    graph = _completed_turn_graph(turn_id)
+    return _affect_evidence(graph) if graph is not None else None
+
+
 def turn_affect_change(turn_id: str) -> dict[str, tuple[float, float]]:
     """Read affect over the completed foreground pipeline for this exact turn."""
-    graph = _completed_turn_graph(turn_id)
-    if graph is None:
-        return {}
-    before, after = graph.affect_before, graph.affect_after
-    return {name: (value, after[name]) for name, value in before.items()
-            if name in after and value != after[name]}
+    evidence = turn_affect_evidence(turn_id)
+    return dict(evidence.changes) if evidence is not None else {}
 
 
 def record_appraisal_contributions(contributions: tuple[AppraisalContribution, ...]) -> None:
@@ -263,8 +289,8 @@ def record_appraisal_contributions(contributions: tuple[AppraisalContribution, .
 
 
 def turn_appraisal_contributions(turn_id: str) -> tuple[AppraisalContribution, ...]:
-    graph = _completed_turn_graph(turn_id)
-    return graph.appraisal if graph is not None else ()
+    evidence = turn_affect_evidence(turn_id)
+    return evidence.appraisal if evidence is not None else ()
 
 
 def _turn_id() -> str:
@@ -305,10 +331,16 @@ def open_tick(
 
 def close_tick(graph: CognitiveProvenanceGraph | None = None) -> None:
     """Stamp the end of a tick's record. Safe to call more than once."""
+    from core.runtime.turn_outcome import current_turn
 
     target = graph if graph is not None else _CURRENT.get()
-    if target is not None:
-        target.ended_at = time.time()
+    if target is None or target.ended_at:
+        return
+    target.ended_at = time.time()
+    if target.priority and target.affect_after:
+        turn = current_turn()
+        if turn is not None and target.turn_id == turn.turn_id:
+            turn.keep_affect_evidence(_affect_evidence(target))
 
 
 @contextlib.contextmanager
@@ -327,7 +359,7 @@ def recording_tick(
     try:
         yield graph
     finally:
-        graph.ended_at = time.time()
+        close_tick(graph)
         _CURRENT.reset(token)
         with _RING_LOCK:
             _RING.append(graph)
