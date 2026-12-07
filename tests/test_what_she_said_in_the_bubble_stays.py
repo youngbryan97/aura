@@ -24,12 +24,47 @@ def test_the_panel_opens_on_the_conversation_so_far():
     restore = COMPANION_JS[COMPANION_JS.index("async function restoreConversation"):]
     restore = restore[:restore.index("\n  }\n")]
 
-    assert 'fetch("/api/ui/bootstrap"' in restore
+    assert "await readCompanionHistory()" in restore
     assert "entry.said_after" in restore and 'bubble(entry.user, "me")' in restore
     opened = COMPANION_JS[COMPANION_JS.index("await restoreConversation()"):]
-    assert opened.index("await restoreConversation()") < opened.index('fetch("/api/ambient/state"'), (
+    assert opened.index("await restoreConversation()") < opened.index('jsonFetch("/api/ambient/state"'), (
         "the conversation comes before the remark that opened the panel")
     assert "!shown.has(" in opened, "a remark already in the conversation is not shown twice"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed for the browser contract test")
+def test_the_companion_retries_a_partial_history_before_rendering():
+    start = COMPANION_JS.index("async function readCompanionHistory")
+    end = COMPANION_JS.index("\n  (async ()", start)
+    program = COMPANION_JS[start:end] + """
+    const assert = require('node:assert/strict');
+    const window = {setTimeout: resolve => resolve()};
+    const historyStatus = {};
+    const shown = new Set();
+    const rendered = [];
+    const bubble = (text, kind) => rendered.push([text, kind]);
+    const recent = {id: 'new', user: 'A new question', aura: 'A new answer'};
+    const earlier = {id: 'old', user: 'An earlier question', aura: 'An earlier answer'};
+    const calls = [];
+    async function jsonFetch(path) {
+        calls.push(path);
+        if (calls.length === 2) throw Error('temporarily unreachable');
+        const conversation = calls.length === 1
+            ? {recent: [recent], history_status: 'loading'}
+            : {recent: [earlier, recent], history_status: 'ready'};
+        return {response: {ok: true}, payload: {conversation}};
+    }
+    restoreConversation().then(() => {
+        assert.deepEqual(calls, Array(3).fill('/api/ui/bootstrap'));
+        assert.deepEqual(rendered, [[earlier.user, 'me'], [earlier.aura, 'her'], [recent.user, 'me'], [recent.aura, 'her']]);
+        assert.equal(historyStatus.hidden, true);
+    }).catch(error => {
+        process.exitCode = 1;
+        console.error(error);
+    });
+    """
+    result = subprocess.run(["node", "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is needed for the browser contract test")

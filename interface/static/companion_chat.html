@@ -105,6 +105,7 @@ html, body {
 #thinking .dot:nth-child(2) { animation-delay: 0.15s; }
 #thinking .dot:nth-child(3) { animation-delay: 0.3s; }
 #thinking-label { min-width: 0; overflow-wrap: anywhere; }
+#history-status { margin: 0; padding: 6px 10px; font-size: 12px; opacity: 0.72; }
 @keyframes pulse { 0%,100% { opacity: 0.25; } 50% { opacity: 0.9; } }
 
 #composer {
@@ -146,6 +147,7 @@ html, body {
     <span class="spacer"></span>
     <button id="expand" title="Open the full desktop">FULL</button>
   </div>
+  <p id="history-status" role="status" hidden></p>
   <div id="log" role="log" aria-live="polite"></div>
   <div id="thinking" role="status" aria-live="polite">
     <span class="dots" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span>

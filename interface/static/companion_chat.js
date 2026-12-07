@@ -15,6 +15,7 @@
   const send = document.getElementById("send");
   const thinking = document.getElementById("thinking");
   const thinkingLabel = document.getElementById("thinking-label");
+  const historyStatus = document.getElementById("history-status");
   const expand = document.getElementById("expand");
 
   // A request wait is bounded so a broken socket cannot pin the surface. The
@@ -24,6 +25,7 @@
   const DELIVERY_POLL_MS = 750;
   const PENDING_KEY = "aura-companion-pending-v1";
   let inFlight = false;
+  let restoring = true;
   let lastProgressSequence = 0;
 
   function idempotencyKey() {
@@ -300,7 +302,7 @@
 
   async function submit() {
     const text = input.value.trim();
-    if (!text || inFlight) return;
+    if (!text || inFlight || restoring) return;
     bubble(text, "me");
     input.value = "";
     autoGrow();
@@ -366,9 +368,31 @@
   // messages dont stick in the panel".
   const shown = new Set();
 
+  async function readCompanionHistory() {
+    let history = { recent: [], history_status: "unavailable" };
+    const deadline = performance.now() + 2400;
+    for (const delay of [0, 150, 450]) {
+      if (delay) await new Promise((resolve) => window.setTimeout(resolve, delay));
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) break;
+      try {
+        const { response, payload } = await jsonFetch("/api/ui/bootstrap", {}, remaining);
+        const snapshot = payload?.conversation;
+        if (response.ok && Array.isArray(snapshot?.recent)) {
+          history = snapshot;
+          if (history.history_status !== "loading") break;
+        }
+      } catch (_error) {
+        // Preserve the most recent snapshot if the next read fails.
+      }
+    }
+    return history;
+  }
+
   async function restoreConversation() {
-    const payload = await fetch("/api/ui/bootstrap", { cache: "no-store" }).then((r) => r.json());
-    const recent = Array.isArray(payload?.conversation?.recent) ? payload.conversation.recent : [];
+    const { recent, history_status: status } = await readCompanionHistory();
+    historyStatus.hidden = status !== "loading" && status !== "unavailable";
+    historyStatus.textContent = historyStatus.hidden ? "" : "Earlier messages are temporarily unavailable.";
     for (const entry of recent) {
       if (!entry || typeof entry !== "object") continue;
       if (typeof entry.user === "string" && entry.user.trim()) bubble(entry.user, "me");
@@ -384,23 +408,22 @@
   }
 
   (async () => {
+    send.disabled = true;
     try {
       await restoreConversation();
     } catch (error) {
       /* the conversation could not be read; the panel starts empty */
     }
     try {
-      const state = await fetch("/api/ambient/state", { cache: "no-store" }).then((r) =>
-        r.json()
-      );
+      const { payload: state } = await jsonFetch("/api/ambient/state", {}, 2400);
       if (state && state.has_utterance && state.utterance) {
         // Already in the conversation it was kept in: shown once, not twice.
         if (!shown.has(String(state.utterance).trim())) bubble(String(state.utterance), "her");
-        await fetch("/api/ambient/clear", {
+        await jsonFetch("/api/ambient/clear", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: "{}",
-        }).catch(() => {});
+        }, 2400);
       }
     } catch (error) {
       /* an empty transcript is a fine starting state */
@@ -417,6 +440,7 @@
     } catch (error) {
       bubble(`The earlier turn is not settled yet: ${error.message}`, "err");
     } finally {
+      restoring = false;
       busy(false);
       input.focus();
     }
