@@ -5,7 +5,6 @@ Enforces proof that every governed action creates a corresponding post-action re
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import logging
 import threading
@@ -21,6 +20,7 @@ from core.runtime.atomic_writer import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
+from core.runtime.hardening import read_bounded_line_tail
 
 logger = logging.getLogger("Aura.PostActionReceipt")
 _HOT_LIMIT_FLAG = declare(
@@ -117,7 +117,7 @@ class PostActionReceiptStore:
         if not self.persist_path.exists():
             return
         try:
-            lines = _tail_lines(
+            lines = read_bounded_line_tail(
                 self.persist_path,
                 max_lines=self.hot_limit,
                 max_bytes=_HOT_LOAD_MAX_BYTES,
@@ -218,38 +218,6 @@ def _validate_receipt(receipt: PostActionReceipt) -> None:
         raise ValueError("post-action receipt missing required fields: " + ", ".join(missing))
     if not receipt.output_hash.startswith("sha256:"):
         raise ValueError("post-action receipt output_hash must use sha256")
-
-
-def _tail_lines(path: Path, *, max_lines: int, max_bytes: int) -> list[str]:
-    """Read only the bounded ledger tail needed for the hot index."""
-
-    if max_lines <= 0 or max_bytes <= 0:
-        return []
-    with path.open("rb") as handle:
-        handle.seek(0, io.SEEK_END)
-        end = handle.tell()
-        position = end
-        chunks: list[bytes] = []
-        newline_count = 0
-        bytes_read = 0
-        while position > 0 and newline_count <= max_lines and bytes_read < max_bytes:
-            chunk_size = min(64 * 1024, position, max_bytes - bytes_read)
-            if chunk_size <= 0:
-                break
-            position -= chunk_size
-            handle.seek(position)
-            chunk = handle.read(chunk_size)
-            chunks.append(chunk)
-            newline_count += chunk.count(b"\n")
-            bytes_read += len(chunk)
-    data = b"".join(reversed(chunks))
-    if position > 0:
-        boundary = data.find(b"\n")
-        data = data[boundary + 1 :] if boundary >= 0 else b""
-    return [
-        line.decode("utf-8", errors="replace")
-        for line in data.splitlines()[-max_lines:]
-    ]
 
 
 def get_post_action_receipt_store() -> PostActionReceiptStore:

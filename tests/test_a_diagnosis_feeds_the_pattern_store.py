@@ -196,3 +196,29 @@ async def test_project_findings_keep_their_scope_when_source_lines_collide(tmp_p
     assert scan["patterns"] == 3
     assert scan["eligible"] == 1
     assert scan["blocked"] == {"outside_runtime_source": 2}
+
+
+@pytest.mark.asyncio
+async def test_repair_scan_recovers_recent_observations_after_restart_without_double_counting(tmp_path, monkeypatch):
+    from core.self_modification.error_intelligence import ErrorIntelligenceSystem
+
+    async def observe(engine):
+        try:
+            raise RuntimeError("fault raised on one code path")
+        except RuntimeError as exc:
+            await engine.on_error(exc, {})
+
+    before_restart = ErrorIntelligenceSystem(None, str(tmp_path))
+    await observe(before_restart)
+    current = ErrorIntelligenceSystem(None, str(tmp_path))
+    await observe(current)
+
+    async def diagnose(pattern):
+        assert pattern.occurrences == 2
+        assert len({event.timestamp for event in pattern.events}) == 2
+        return {"ok": True, "hypotheses": [{"root_cause": "fixture evidence"}]}
+
+    monkeypatch.setattr(current.diagnostics, "diagnose_pattern", diagnose)
+    findings = await current.find_bugs_to_fix()
+    assert len(findings) == 1
+    assert current.get_status()["last_repair_scan"]["observations"] == 2

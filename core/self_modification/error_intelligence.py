@@ -5,10 +5,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import time
 import traceback as tb
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from typing import Any, Literal
 from core.governance_context import governed_scope_sync
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.hardening import read_bounded_line_tail
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("SelfModification.ErrorIntelligence")
@@ -358,6 +360,39 @@ class StructuredErrorLogger:
     def get_recent_errors(self, limit: int = 50) -> list[ErrorEvent]:
         """Get most recent errors"""
         return self.recent_errors[-limit:]
+
+    def repair_evidence(self, limit: int) -> list[ErrorEvent]:
+        """Read the current and durable windows without counting the same write twice."""
+        if limit <= 0:
+            return []
+        try:
+            lines = read_bounded_line_tail(self.error_log_path, max_lines=limit, max_bytes=4 * 1024 * 1024)
+        except FileNotFoundError:
+            return self.get_recent_errors(limit)
+        except OSError as exc:
+            record_degradation("error_intelligence", exc, action="scanned only in-process error evidence")
+            return self.get_recent_errors(limit)
+        retained = []
+        for line in lines:
+            try:
+                event = ErrorEvent(**json.loads(line))
+                if (type(event.timestamp) in (int, float) and math.isfinite(event.timestamp)
+                        and isinstance(event.context, dict)):
+                    retained.append(event)
+            except (TypeError, ValueError):
+                logger.debug("One unreadable error record was omitted from the repair scan")
+
+        def key(event: ErrorEvent) -> tuple:
+            return (event.timestamp, event.fingerprint(), str(event.error_message), str(event.skill_name))
+
+        recorded = Counter(key(event) for event in retained)
+        for event in self.get_recent_errors(limit):
+            identity = key(event)
+            if recorded[identity]:
+                recorded[identity] -= 1
+            else:
+                retained.append(event)
+        return sorted(retained, key=lambda event: event.timestamp)[-limit:]
     
     def load_all_errors(self) -> list[ErrorEvent]:
         """Load all errors from disk (expensive operation)"""
@@ -755,7 +790,8 @@ class ErrorIntelligenceSystem:
 
         """
         # Analyze recent errors
-        patterns = self.analyzer.analyze_recent(window=200)
+        observations = await asyncio.to_thread(self.logger_system.repair_evidence, 200)
+        patterns = self.analyzer._cluster_errors(observations)
         
         fixable = []
         blocked: dict[str, int] = defaultdict(int)
@@ -782,6 +818,7 @@ class ErrorIntelligenceSystem:
         
         self._last_repair_scan = {
             "observed_at": time.time(),
+            "observations": len(observations),
             "patterns": len(patterns),
             "eligible": len(fixable),
             "diagnosed": len(bugs_with_diagnosis),

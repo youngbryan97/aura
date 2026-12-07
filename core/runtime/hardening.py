@@ -26,6 +26,7 @@ caller happened to pass in.
 """
 from __future__ import annotations
 
+import io
 import math
 import os
 import re
@@ -43,6 +44,7 @@ __all__ = [
     "confine_path",
     "fence",
     "finite",
+    "read_bounded_line_tail",
     "redact",
     "redact_text",
     "safe_error",
@@ -290,3 +292,35 @@ def confine_path(
     if must_exist and must_be_file and not resolved.is_file():
         raise ValueError("path is not a regular file")
     return resolved
+
+
+def read_bounded_line_tail(path: Path, *, max_lines: int, max_bytes: int) -> list[str]:
+    """Read the newest lines without loading an entire append-only log."""
+
+    if max_lines <= 0 or max_bytes <= 0:
+        return []
+    with path.open("rb") as handle:
+        handle.seek(0, io.SEEK_END)
+        end = handle.tell()
+        position = end
+        chunks: list[bytes] = []
+        newline_count = 0
+        bytes_read = 0
+        while position > 0 and newline_count <= max_lines and bytes_read < max_bytes:
+            chunk_size = min(64 * 1024, position, max_bytes - bytes_read)
+            if chunk_size <= 0:
+                break
+            position -= chunk_size
+            handle.seek(position)
+            chunk = handle.read(chunk_size)
+            chunks.append(chunk)
+            newline_count += chunk.count(b"\n")
+            bytes_read += len(chunk)
+    data = b"".join(reversed(chunks))
+    if position > 0:
+        boundary = data.find(b"\n")
+        data = data[boundary + 1 :] if boundary >= 0 else b""
+    return [
+        line.decode("utf-8", errors="replace")
+        for line in data.splitlines()[-max_lines:]
+    ]
