@@ -136,10 +136,16 @@ class FloorObservationProbe(_Request):
     cost_in_bits: float = Field(ge=0, allow_inf_nan=False)
 
 
+class FloorObservationReading(_Request):
+    probe: _Name
+    value: int
+
+
 class FloorObservationProblem(_FloorState):
     kind: Literal["observation"]
     hypothesis: FloorTerm
     probes: dict[_Name, FloorObservationProbe] = Field(min_length=1, max_length=32)
+    readings: list[FloorObservationReading] = Field(default_factory=list, max_length=32)
 
 
 class FloorProblemRequest(_Request):
@@ -332,12 +338,48 @@ def _observations(
     scope = tuple(sorted(problem.state_space))
     hypothesis = compiler.program(problem.hypothesis, scope)
     probes = {name: compiler.program(probe.measure, scope) for name, probe in sorted(problem.probes.items())}
+    if any(reading.probe not in probes or reading.value.bit_length() > _MAX_BITS for reading in problem.readings):
+        raise ValueError("every reading must name a declared probe and fit the Floor integer budget")
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": work}
 
+    admitted: list[dict[str, Any]] = []
+    measured: dict[str, int] = {}
+
     def unresolved(reason: str) -> dict[str, Any]:
-        return {"status": "unresolved", "reason": reason, "work": work}
+        return {"status": "unresolved", "reason": reason, "work": work, "readings": admitted}
+
+    def incompatible(reading: FloorObservationReading) -> dict[str, Any]:
+        return {"status": "refuted", "reason": "no retained world gives the supplied reading",
+                "conflicting_reading": reading.model_dump(), "readings": admitted, "work": work}
+
+    for reading in problem.readings:
+        name, value = reading.probe, reading.value
+        if name in measured:
+            if measured[name] != value:
+                return incompatible(reading)
+            continue
+        if work >= request.fuel:
+            return unresolved("measurement conditioning exhausted its work budget")
+        observed = classify_floor_program(probes[name].matches_integer(value), worlds,
+                                          fuel=request.fuel - work, max_cells=request.space)
+        work += observed.steps
+        if not observed.complete:
+            return unresolved("the supplied reading could not be checked across all retained worlds")
+        compatible = [cell for cell in observed.classes if cell.outcome == 1]
+        if not compatible:
+            return incompatible(reading)
+        if len(compatible) != len(observed.classes):
+            restriction = worlds._retain_disjoint_products(
+                (cell.domain for cell in compatible), max_work=request.fuel - work,
+            )
+            work += restriction.work
+            if restriction.worlds is None:
+                return unresolved(restriction.reason)
+            worlds = restriction.worlds
+        measured[name] = value
+        admitted.append({"probe": name, "value": value, "remaining": _population(sum(cell.size for cell in compatible))})
 
     if work >= request.fuel:
         return unresolved("the hypothesis partition exceeded the computation budget")
@@ -354,8 +396,15 @@ def _observations(
         return unresolved("hypothesis probabilities exceeded the information calculation's precision")
 
     observations, counts_by_probe = [], {}
-    receipt_space = 96_000
+    written_hypotheses = {str(key): _population(count) for key, count in hypothesis_counts.items()}
+    if None in written_hypotheses.values():
+        return unresolved("hypothesis counts exceeded the receipt budget")
+    receipt_space = 96_000 - len(json.dumps(written_hypotheses, separators=(",", ":")))
+    if receipt_space < 0:
+        return unresolved("hypothesis counts exceeded the receipt budget")
     for name, probe in probes.items():
+        if name in measured:
+            continue
         if work >= request.fuel:
             return unresolved("the observation set exceeded the computation budget")
         predicted = classify_floor_program(probe, worlds, fuel=request.fuel - work, max_cells=request.space)
@@ -391,6 +440,8 @@ def _observations(
     return {
         "status": "proved", "work": work, "population": _population(population),
         "distribution": "uniform over the retained integer worlds",
+        "hypothesis_counts": written_hypotheses,
+        "readings": admitted,
         "best_measurement": next((score.observation for score in scores if score.take), None),
         "measurements": [score.to_dict() for score in scores],
         "joint_counts": counts_by_probe,
@@ -718,19 +769,26 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _request_digest(request: FloorProblemRequest) -> str:
+    body = request.model_dump(mode="json", by_alias=True)
+    if isinstance(request.problem, FloorObservationProblem) and not request.problem.readings:
+        body["problem"].pop("readings", None)
+    return _digest(body)
+
+
 def floor_receipt_matches(receipt: dict[str, Any], request: FloorProblemRequest) -> bool:
     """Check that the worker's receipt belongs to this exact admitted problem."""
     body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
     return (receipt.get("schema") == "aura.floor_analysis.v1"
             and receipt.get("kind") == request.problem.kind
             and receipt.get("status") in ("proved", "refuted", "unresolved", "invalid")
-            and receipt.get("request_sha256") == _digest(request.model_dump(mode="json", by_alias=True))
+            and receipt.get("request_sha256") == _request_digest(request)
             and receipt.get("receipt_sha256") == _digest(body))
 
 
 def seal_floor_result(request: FloorProblemRequest, answer: dict[str, Any]) -> dict[str, Any]:
     receipt = {"schema": "aura.floor_analysis.v1", "kind": request.problem.kind,
-               "request_sha256": _digest(request.model_dump(mode="json", by_alias=True)), **answer}
+               "request_sha256": _request_digest(request), **answer}
     return {**receipt, "receipt_sha256": _digest(receipt)}
 
 

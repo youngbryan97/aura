@@ -260,6 +260,32 @@ class IntegerPossibilities:
         conditioned._deferred = self._deferred
         return conditioned
 
+    def _retain_disjoint_products(self, cells: Iterable[Domain], *, max_work: int) -> IntegerProjection:
+        """Intersect with disjoint cells from a verified partition of this state."""
+        terms: dict[Domain, int] = {}
+        work = 0
+        for cell in cells:
+            axes = dict(cell)
+            if axes.keys() - self.unknowns.keys():
+                raise ValueError("the restriction refers to undeclared state fields")
+            for product, coefficient in self._terms.items():
+                cost = 1 + sum(_intersection_work(values, axes[name]) for name, values in product if name in axes)
+                if work + cost > max_work:
+                    return IntegerProjection(None, work, "measurement restriction exhausted its work budget")
+                work += cost
+                intersection = _intersect(product, axes)
+                if intersection is not None:
+                    terms[intersection] = terms.get(intersection, 0) + coefficient
+                    if not terms[intersection]:
+                        del terms[intersection]
+            if len(terms) > self._max_terms:
+                return IntegerProjection(None, work, "measurement restriction exhausted its representation budget")
+        retained = IntegerPossibilities(self.unknowns, max_terms=self._max_terms)
+        retained._terms = terms
+        retained._applied = self._applied.copy()
+        retained._deferred = self._deferred
+        return IntegerProjection(retained, work)
+
     def project(self, keep: Iterable[str], *, max_work: int) -> IntegerProjection:
         """Count each surviving projected assignment once, irrespective of its predecessors."""
         retained = frozenset(keep)

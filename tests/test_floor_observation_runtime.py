@@ -80,3 +80,39 @@ def test_observation_counts_are_bound_to_a_canonical_named_scope_and_budget():
     limited = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert limited["status"] == "unresolved" and limited["work"] <= raw["fuel"]
     assert "best_measurement" not in limited
+
+
+async def test_reconcile_actual_readings_before_recommending_the_next_probe():
+    raw = _request()
+    problem = raw["problem"]
+    # The possible readings of this probe cannot be enumerated within the
+    # budget. A reading already taken only asks for equality to that value.
+    problem["probes"]["direct"] = {"measure": _given(1), "cost_in_bits": 0.1}
+    problem["readings"] = [
+        {"probe": "direct", "value": 500},
+        {"probe": "threshold", "value": 0},
+        {"probe": "direct", "value": 500},
+    ]
+    reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    assert "leave 2 possible states" in reply.text and "I would measure categorical" in reply.text
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["hypothesis_counts"] == {"1": "1", "2": "1"}
+    assert [reading["probe"] for reading in receipt["readings"]] == ["direct", "threshold"]
+    assert "direct" not in receipt["joint_counts"]
+
+
+async def test_a_later_reading_that_only_the_unconditioned_worlds_allow_is_refuted():
+    raw = _request()
+    raw["problem"]["readings"] = [
+        {"probe": "threshold", "value": 1},
+        {"probe": "categorical", "value": 2},
+    ]
+    reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_refuted"
+    assert "No state consistent with the preceding evidence gives 2 for categorical." in reply.text
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["conflicting_reading"] == {"probe": "categorical", "value": 2}
+    assert [reading["probe"] for reading in receipt["readings"]] == ["threshold"]
+    assert "best_measurement" not in receipt

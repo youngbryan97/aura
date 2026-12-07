@@ -78,6 +78,11 @@ async def work_out_floor_problem(
         best = receipt["best_measurement"]
         summary = (f"Under the supplied state model, I would measure {best}."
                    if best else "Under the supplied state model, none of the measurements repays its cost.")
+        if receipt["readings"] and receipt["population"] is not None:
+            summary = f"The supplied readings leave {receipt['population']} possible states. " + summary
+    elif receipt["kind"] == "observation" and status == "refuted":
+        reading = receipt["conflicting_reading"]
+        summary = f"No state consistent with the preceding evidence gives {reading['value']} for {reading['probe']}."
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:
