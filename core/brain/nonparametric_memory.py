@@ -56,6 +56,7 @@ from core.brain.nonparametric_identity import (
     identity_from_mapping,  # noqa: F401  (read at call time by nonparametric_memory_store)
 )
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
 
 from .nonparametric_memory_store import _KeepsItsStoreOnDiskAndInBounds
@@ -260,7 +261,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
         self._max_lambda = float(max_lambda)
         self._dist_scale = max(1e-6, float(dist_scale))
         self._lock = threading.RLock()
-        self._persist_lock = threading.Lock()
+        self._persist_lock = checked_lock("nonparametric_memory.persist")
         self._capacity = min(64, self._max)
         self._size = 0
         self._keys = np.empty((self._capacity, self._dim), dtype=np.float32)
