@@ -81,6 +81,15 @@ def _active_scope() -> SharedPastScope | None:
     return scope
 
 
+def admits_inquiry_relation(owner: Any, relation: tuple[str, str, str]) -> bool:
+    """Use the capability's grammar contract before resolving a source name."""
+    _, predicate, preposition = relation
+    if not preposition:
+        return predicate == getattr(owner, "inquiry_source_predicate", None)
+    return (preposition == getattr(owner, "inquiry_locator", None)
+            and predicate in getattr(owner, "inquiry_locator_predicates", ()))
+
+
 def bind_registered_inquiry_arguments(
     owner: Any, form: type, request: str, *, scope: SharedPastScope | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
@@ -99,7 +108,10 @@ def bind_registered_inquiry_arguments(
         return None, ""
     (field, contract), = contracts
     observations = held_in(request)
-    reading = _source_qualified_inquiry(request, observations, hashlib.sha256(request.encode()).hexdigest())
+    reading = _source_qualified_inquiry(
+        request, observations, hashlib.sha256(request.encode()).hexdigest(),
+        admits_relation=lambda relation: admits_inquiry_relation(owner, relation),
+    )
     if reading is None:
         return None, ""
     relation, topic, _ = reading
@@ -107,14 +119,6 @@ def bind_registered_inquiry_arguments(
         return None, ""
     mention, predicate, preposition = relation
 
-    # The resource contract decides which grammatical relation it owns.
-    if preposition:
-        accepted = (preposition == getattr(owner, "inquiry_locator", None)
-                    and predicate in getattr(owner, "inquiry_locator_predicates", ()))
-    else:
-        accepted = predicate == getattr(owner, "inquiry_source_predicate", None)
-    if not accepted:
-        return None, ""
     owned = _owned_source_description(mention)
     sources = tuple(source for source in provider() if isinstance(source, InquirySource))
     matched = {item for item in sources if _source_name_matches(mention, owned, item.label)}

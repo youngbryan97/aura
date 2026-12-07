@@ -60,6 +60,8 @@ async def test_lookup_registrations_with_the_same_open_input_surface_its_questio
     ("What does the Watershed Atlas say about glaciers?", {"query": "glaciers", "collection": "Watershed Atlas"}),
     ("Find 3 entries in your library on glaciers", {"query": "glaciers", "limit": 3, "collection": ""}),
     ("In the Watershed Atlas, look up glaciers", {"query": "glaciers", "collection": "Watershed Atlas"}),
+    ("Look up the history of glaciers in the Watershed Atlas.", None),
+    ("Look up organizations in Finland", None),
     ("In the Watershed Atlas, remove glaciers", None),
     ("What does the Other Atlas say about glaciers?", None),
     ("Find entries in your photo library on glaciers", None),
@@ -104,6 +106,7 @@ async def test_named_collection_reads_only_its_current_source_and_needs_turn_sco
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("source", "asked", "query"), [
     ("Reference Books", "In your reference books, look up the melting point of gold", "the melting point of gold"),
+    ("Reference Books", "Find the melting point of gold in your reference books.", "the melting point of gold"),
     ("Local Encyclopaedia", "What does your local encyclopaedia say about Ada Lovelace?", "Ada Lovelace"),
     ("Observatory Records", "In your observatory records, find Titan", "Titan"),
 ])
@@ -131,6 +134,7 @@ async def test_a_registered_import_can_be_addressed_by_its_owned_name(tmp_path, 
 @pytest.mark.parametrize("asked", [
     "Find 3 entries in your library on glaciers",
     "In your reference books, look up the melting point of gold",
+    "Find the melting point of gold in your reference books.",
     "What does your local encyclopaedia say about Ada Lovelace?",
 ])
 async def test_an_owned_source_request_never_spills_into_web_prefetch(tmp_path, monkeypatch, populated, asked):

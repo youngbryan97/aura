@@ -67,7 +67,7 @@ async def replay(root: Path) -> list[CaseResult]:
     from core.skills.web_search import EnhancedWebSearchSkill
     from core.skills.web_search_skill import WebSearchSkill
     from interface.routes.chat_file_binding import run_bound_file_operation
-    from interface.routes.chat_inquiry_clarification import build_binding_clarification
+    from interface.routes.chat_inquiry_clarification import build_binding_clarification, run_bound_inquiry
     from tools.measure_what_each_input_is import BLIND, ITS_SKILL, SHORT, WRONG, judged
 
     store = LocalCorpusStore(root / "library.sqlite3")
@@ -101,13 +101,14 @@ async def replay(root: Path) -> list[CaseResult]:
 
         async def execute(self, name: str, arguments: dict[str, Any], _context: dict[str, Any]) -> dict[str, Any]:
             collections: tuple[str, ...] = ()
+            result = {"ok": False, "input_dispatched": False, "status": "replay_observed_arguments"}
             if name == LocalReferenceSearchSkill.name:
                 result = await LocalReferenceSearchSkill().execute(arguments, {})
                 if not result.get("success"):
                     raise AssertionError("the isolated reference query failed")
                 collections = tuple(sorted({item["source"] for item in result["results"]}))
             self.executions.append((name, dict(arguments), collections))
-            return {"ok": False, "input_dispatched": False, "status": "replay_observed_arguments"}
+            return result
 
     engine = ReplayEngine()
     get_service = ServiceContainer.get
@@ -161,7 +162,7 @@ async def replay(root: Path) -> list[CaseResult]:
             if prompt is not None:
                 choice = next((item.message for item in prompt.choices if item.role in {"source", "display"}), "")
                 return TurnResult(binding, Observation(SHORT, prompt.question)), choice if revision == 0 else ""
-            changed = await run_bound_file_operation(said)
+            changed = await run_bound_file_operation(said) or await run_bound_inquiry(said)
             if changed is None:
                 outcome = await _BuildsTheLivingContext.dispatch_foreground_capability(
                     None, visible=said, timeout_s=20.0, origin="user",
@@ -196,8 +197,14 @@ async def replay(root: Path) -> list[CaseResult]:
 
     results = []
     async def observe_governed_call(name: str, arguments: dict[str, Any], *, objective: str, extra_context: dict[str, Any]) -> dict[str, Any]:
-        if not objective or extra_context.get("explicit_local_file_objective") is not True:
-            raise AssertionError("the owner change lost its governed route contract")
+        if not objective:
+            raise AssertionError("the invocation lost its observed objective")
+        if name == FileOperationSkill.name:
+            if extra_context.get("explicit_local_file_objective") is not True:
+                raise AssertionError("the owner change lost its governed route contract")
+        elif (extra_context.get("authorised_effect_scope") != "read_only"
+              or extra_context.get("evidence_only") is not True):
+            raise AssertionError("the inquiry lost its governed read contract")
         return await engine.execute(name, arguments, extra_context)
 
     with ExitStack() as patching:

@@ -209,7 +209,8 @@ class EnhancedWebSearchSkill(BaseSkill):
         error = "" if result.get("ok") else str(result.get("error") or result.get("message") or "web search failed")[:200]
         _tx.complete(outcome="failure" if error else "success", error=error)
         if error:
-            offline = await self._local_corpus_fallback_async(query, num_results)
+            offline = (None if _ctx.get("required_inquiry_source") == "public_web"
+                       else await self._local_corpus_fallback_async(query, num_results))
             if offline is not None:
                 result = {**offline, "web_error": error}
             elif failure is not None:

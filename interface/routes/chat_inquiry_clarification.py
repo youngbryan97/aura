@@ -1,10 +1,13 @@
-"""Clarify a lookup before choosing which words leave the conversation."""
+"""Resolve and execute inquiries owned by a registered source."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from typing import Any
+
+from fastapi.responses import JSONResponse
 
 from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
 from core.cognition.what_each_input_is import InquiryScopeGap
@@ -56,18 +59,20 @@ def _active_owner(said: str) -> bool:
             and 0 < len(said) <= 4096)
 
 
+def _source_registrations(annotation: str) -> Iterator[tuple[str, Any, str, str]]:
+    for name, registration in discoverable_skills().items():
+        if name not in NOT_OFFERED_TO_A_TURN and (query := _query_field(registration, annotation)):
+            yield name, registration, *query
+
+
 def build_inquiry_clarification(said: str) -> BindingClarification | None:
     """Offer both meanings only when each binds to one current read contract."""
     if not _active_owner(said):
         return None
 
-    registrations = [
-        (name, registration, query[0])
-        for name, registration in discoverable_skills().items()
-        if name not in NOT_OFFERED_TO_A_TURN and (query := _query_field(registration, "auraOptionalInquirySource"))
-    ]
+    registrations = list(_source_registrations("auraOptionalInquirySource"))
     gaps: set[InquiryScopeGap] = set()
-    for _, registration, _ in registrations:
+    for _, registration, _, _ in registrations:
         arguments, gap = observe_read_arguments(registration, said)
         if arguments is not None or (gap and not isinstance(gap, InquiryScopeGap)):
             return None
@@ -93,7 +98,7 @@ def build_inquiry_clarification(said: str) -> BindingClarification | None:
         if not message:
             return None
         possible = []
-        for name, registration, field in registrations:
+        for name, registration, field, _ in registrations:
             arguments, detail = observe_read_arguments(registration, message)
             if detail or (arguments is not None and arguments.get(field) != topic):
                 return None
@@ -110,6 +115,7 @@ def build_inquiry_clarification(said: str) -> BindingClarification | None:
 
 def _registered_source_clarification(said: str) -> BindingClarification | None:
     """Offer actual local holdings when the person's source name is unresolved."""
+    from core.cognition.inquiry_sources import admits_inquiry_relation
     from core.cognition.invoking_herself import form_of
     from core.cognition.what_each_input_is import (
         _source_qualified_inquiry,
@@ -119,13 +125,8 @@ def _registered_source_clarification(said: str) -> BindingClarification | None:
     from core.runtime.inquiry_source_contract import InquirySource
     from core.skills.action_scope import resolve_skill_target
 
-    registrations = [
-        (registration, *query)
-        for name, registration in discoverable_skills().items()
-        if name not in NOT_OFFERED_TO_A_TURN and (query := _query_field(registration, "auraInquirySource"))
-    ]
     pending = []
-    for registration, field, identity in registrations:
+    for _, registration, field, identity in _source_registrations("auraInquirySource"):
         arguments, gap = observe_read_arguments(registration, said)
         if arguments is not None:
             return None
@@ -135,7 +136,11 @@ def _registered_source_clarification(said: str) -> BindingClarification | None:
         return None
     registration, field, identity = pending[0]
     observations = held_in(said)
-    reading = _source_qualified_inquiry(said, observations, sha256(said.encode()).hexdigest())
+    target = resolve_skill_target(registration)
+    reading = _source_qualified_inquiry(
+        said, observations, sha256(said.encode()).hexdigest(),
+        admits_relation=lambda relation: admits_inquiry_relation(target, relation),
+    )
     if reading is None:
         return None
     relation, topic, spans = reading
@@ -144,7 +149,7 @@ def _registered_source_clarification(said: str) -> BindingClarification | None:
     start, stop = spans[0].at
 
     form = form_of(registration)
-    provider = getattr(resolve_skill_target(registration), "inquiry_sources", None)
+    provider = getattr(target, "inquiry_sources", None)
     if form is None or not callable(provider):
         return None
     partial = what_each_input_is(form, observations, said=said, finds_out=True,
@@ -219,3 +224,115 @@ async def serve_binding_clarification(clarification: BindingClarification, *, sa
         user_message=said,
         binding_choices=[asdict(choice) for choice in clarification.choices],
     )
+
+
+def _bound_inquiries(said: str) -> list[tuple[str, Any, str, dict[str, Any] | None, str | InquiryScopeGap]]:
+    """Hold competing source interpretations until there is exactly one owner."""
+    interpretations = []
+    for annotation in ("auraInquirySource", "auraOptionalInquirySource"):
+        for name, registration, _, identity in _source_registrations(annotation):
+            arguments, gap = observe_read_arguments(registration, said)
+            if arguments is not None or gap:
+                interpretations.append((name, registration, identity, arguments, gap))
+    return interpretations
+
+
+def _observed_entries(result: Mapping[str, Any], identity: str, limit: int) -> list[str]:
+    """Present each observed document with its own provenance."""
+    from urllib.parse import urlsplit
+
+    rows = result.get("results")
+    if not isinstance(rows, list):
+        return []
+    rendered: list[str] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        title = " ".join(str(row.get("title") or "").split())[:180]
+        snippet = " ".join(str(row.get("snippet") or "").split())[:380]
+        if identity == "public_web":
+            url = row.get("url")
+            if row.get("provenance") == "local_corpus" or not isinstance(url, str) or len(url) > 2048:
+                continue
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+                    continue
+            except ValueError:
+                continue
+            source = url
+        else:
+            if row.get("provenance") != identity:
+                continue
+            source = " ".join(str(row.get("source") or "").split())[:180]
+        if title and source:
+            rendered.append("\n".join(part for part in (title, source, snippet) if part))
+        if len(rendered) >= limit:
+            break
+    return rendered
+
+
+async def run_bound_inquiry(said: str) -> JSONResponse | None:
+    """Run a source-bound read before other interpreting or response paths."""
+    from core.conversation.runtime_notice import the_runtimes_notice
+    from core.runtime.turn_outcome import current_turn
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes import chat_no_reply, chat_preflight
+    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+
+    if not _active_owner(said):
+        return None
+    scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
+    if scope is None or custody is None or turn is None:
+        return None
+    bound = await asyncio.to_thread(_bound_inquiries, said)
+    if not bound:
+        return None
+
+    async def notice(why: str, status: str) -> JSONResponse:
+        return await chat_no_reply.no_reply_response(
+            why=the_runtimes_notice(why), status=status, user_message=said,
+        )
+
+    if len(bound) != 1:
+        return await notice("Which source should Aura search?", "inquiry_arguments_open")
+    name, registration, identity, arguments, gap = bound[0]
+    if arguments is None:
+        detail = gap if isinstance(gap, str) else gap.question
+        return await notice(detail, "inquiry_arguments_open")
+    if discoverable_skills().get(name) is not registration:
+        return await notice("The source registration changed. Send your request again to retry.", "inquiry_registration_changed")
+    if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:bound-inquiry"):
+        return await notice("This turn already has an inquiry attempt.", "inquiry_attempt_exists")
+
+    turn.record_receipt("inquiry_arguments_bound", {
+        "utterance_digest": sha256(said.encode()).hexdigest(), "source": identity,
+        "capability": name, "arguments": sorted(arguments),
+    }, once=True)
+    route = "chat.required_search_evidence" if identity == "public_web" else "chat.bound_inquiry"
+    result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
+        "route": route, "authorised_effect_scope": "read_only",
+        "evidence_only": True, "required_inquiry_source": identity,
+        "a_person_is_waiting": True,
+    })
+    if result.get("ok", result.get("success")) is not True:
+        return await notice(str(result.get("error") or result.get("message") or "The source could not be read."),
+                            str(result.get("status") or "inquiry_unverified"))
+    if identity == "public_web" and result.get("offline_fallback") is True:
+        return await notice("The web search did not return results from the requested source.", "inquiry_source_unverified")
+
+    limit = int(arguments.get("limit") or arguments.get("num_results") or 5)
+    entries = _observed_entries(result, identity, limit)
+    heading = "Web search results" if identity == "public_web" else "Reference results"
+    text = "\n\n".join([heading, *entries]) if entries else "The requested source returned no usable entries."
+    status = "bound_inquiry_observed"
+    record_response_path(status, model_generation=False)
+    await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
+    return JSONResponse({
+        "response": text, "status": status, "response_confidence": "observed",
+        "live_turn_contract": {
+            "response_authority_kind": "verified_action_receipt_serialization",
+            "response_authority_proven": True, "model_generation_used": False,
+            "semantic_completion_satisfied": True,
+        },
+    })

@@ -39,6 +39,24 @@ async def test_a_web_hit_does_not_consult_the_local_snapshot(monkeypatch) -> Non
 
 
 @pytest.mark.asyncio
+async def test_explicit_public_source_stays_open_on_a_failed_web_search(monkeypatch) -> None:
+    from core.skills.web_search import EnhancedWebSearchSkill
+
+    skill = EnhancedWebSearchSkill()
+
+    async def unavailable(query, **kwargs):
+        return {"ok": False, "error": "Search service unavailable"}
+
+    async def unexpected_snapshot(*args):
+        pytest.fail("An explicitly scoped web search tried to substitute a local source")
+
+    monkeypatch.setattr(skill.pipeline, "search", unavailable)
+    monkeypatch.setattr(skill, "_local_corpus_fallback_async", unexpected_snapshot)
+    result = await skill.execute({"query": "who wrote Solaris"}, {"required_inquiry_source": "public_web"})
+    assert result["ok"] is False and result["error"] == "Search service unavailable"
+
+
+@pytest.mark.asyncio
 async def test_web_miss_falls_back_to_snapshot_with_a_verified_source_label(monkeypatch) -> None:
     from core.capability_engine import CapabilityEngine
     from core.runtime.skill_contract import apply_action_expectation_payload

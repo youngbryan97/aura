@@ -923,7 +923,8 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
 
 
 def _source_qualified_inquiry(
-    said: str, observations: Sequence[Held], digest: str,
+    said: str, observations: Sequence[Held], digest: str, *,
+    admits_relation: Callable[[tuple[str, str, str]], bool] | None = None,
 ) -> tuple[tuple[str, str, str] | None, Held | None, list[Held]] | None:
     """Read the source and topic of a query as separate constituents."""
     written = _written_in(said)
@@ -947,8 +948,9 @@ def _source_qualified_inquiry(
                 candidates.extend((predicate, subjects[0], topic, "") for topic in topics)
             continue
 
-        # A detached adjunct can specify where to look. Its preposition and
-        # verb must be admitted by the referenced source.
+        # A clause-level adjunct can specify where to look. Its preposition
+        # and verb must be admitted by the referenced source. A locator in
+        # the topic's subtree is a different reading.
         topics = [word for word in children if word.dep_ in ("dobj", "obj") and word.i > predicate.i]
         topics.extend(word for particle in children if particle.tag_ == "RP" and particle.i > predicate.i
                       for word in particle.children if word.dep_ in ("pobj", "pcomp"))
@@ -962,7 +964,9 @@ def _source_qualified_inquiry(
             fronted = end < predicate.i and doc[end].text == ","
             for topic in topics:
                 boundary = topic.right_edge.i + 1
-                trailing = boundary == locator.left_edge.i - 1 and doc[boundary].text == ","
+                trailing = (admits_relation is not None and boundary == locator.left_edge.i) or (
+                    boundary == locator.left_edge.i - 1 and doc[boundary].text == ","
+                )
                 if fronted or trailing:
                     candidates.append((predicate, sources[0], topic, locator.lemma_.casefold()))
 
@@ -1007,10 +1011,17 @@ def _source_qualified_inquiry(
                    and not item.asks and not item.reference]
         return matches[0] if len({item.source for item in matches}) == 1 else None
 
+    def relation_of(predicate: Any, subject: Any, preposition: str) -> tuple[str, str, str]:
+        name = " ".join(word.text.casefold() for word in subject.subtree
+                        if word.dep_ != "det" or word.head.i != subject.i)
+        return name, predicate.lemma_.casefold(), preposition
+
     regions = {spans(token) for _, subject, topic, _ in candidates for token in (subject, topic)}
     reserved = [item for item in current if any(
         item.at[0] < end and start < item.at[1] for start, end in regions
     )]
+    if admits_relation is not None:
+        candidates = [item for item in candidates if admits_relation(relation_of(item[0], item[1], item[3]))]
     if len(candidates) != 1 or len(sentences) != 1:
         return None, None, reserved
     (predicate, subject, topic, preposition), = candidates
@@ -1028,9 +1039,7 @@ def _source_qualified_inquiry(
 
     # Strip the subject's article. Possessives and identifying modifiers
     # remain part of the source name supplied to the scoped reference frame.
-    subject_name = " ".join(word.text.casefold() for word in subject.subtree
-                            if word.dep_ != "det" or word.head.i != subject.i)
-    return (subject_name, predicate.lemma_.casefold(), preposition), topic_observation, [subject_observation, topic_observation]
+    return relation_of(predicate, subject, preposition), topic_observation, [subject_observation, topic_observation]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1167,7 +1176,13 @@ def _addressed_inquiry(
     (name, contract), = targets
     digest = hashlib.sha256(said.encode()).hexdigest()
     if contract.source_identity is not None or (contract.qualified_source_identity is not None and references is not None):
-        reading = _source_qualified_inquiry(said, observations, digest)
+        def current_source(relation: tuple[str, str, str]) -> bool:
+            source = references.resolve_inquiry_source(*relation) if references else None
+            return source is not None and source.identity == (contract.source_identity or contract.qualified_source_identity)
+
+        reading = _source_qualified_inquiry(
+            said, observations, digest, admits_relation=current_source if references else None,
+        )
         if reading is not None:
             relation, topic, reserved = reading
             source = references.resolve_inquiry_source(*relation) if relation and references else None

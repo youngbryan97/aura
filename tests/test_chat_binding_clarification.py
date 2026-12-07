@@ -228,3 +228,49 @@ async def test_a_confirmed_display_is_answered_from_governed_file_content(monkey
     assert {field: value for field, value in arguments.items() if value is not None} == {
         "action": "read", "path": "/tmp/binder/report.txt", "start_line": 5, "end_line": 6,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["local_corpus", "public_web"])
+async def test_a_bound_search_returns_actual_entries_before_model_reading(source, monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from core.ethics.conscience import Verdict
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    store.add_documents([("Observed Glacier", "Glaciers contain compacted ice.", "Watershed Atlas")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    _registry(monkeypatch, _registration(LocalReferenceSearchSkill), _registration(EnhancedWebSearchSkill))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(
+        side_effect=AssertionError("bound inquiry reached model reading")))
+
+    if source == "local_corpus":
+        said = "Find 3 entries in your library on glaciers"
+        expected, query = "Observed Glacier\nWatershed Atlas", "glaciers"
+        execute = AsyncMock(side_effect=lambda name, params, **kwargs:
+                            LocalReferenceSearchSkill._lookup(LocalReferenceSearchSkill.input_model(**params)))
+    else:
+        said = "On the internet, search `history of the bicycle`"
+        expected, query = "Observed Bicycle\nhttps://example.org/bicycle", "history of the bicycle"
+        execute = AsyncMock(return_value={"ok": True, "results": [
+            {"title": "Observed Bicycle", "url": "https://example.org/bicycle", "snippet": "A passage from the web."},
+            {"title": "Unusable source", "url": "javascript:alert(1)"},
+        ]})
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"bound-inquiry-{source}"}, client=SimpleNamespace(host="test"))
+    response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
+    payload = json.loads(response.body)
+    assert payload["status"] == "bound_inquiry_observed", payload
+    assert expected in payload["response"] and "Unusable source" not in payload["response"]
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    execute.assert_awaited_once()
+    assert execute.await_args.args[1]["query"] == query
+    assert execute.await_args.kwargs["extra_context"]["required_inquiry_source"] == source
