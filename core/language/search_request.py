@@ -473,7 +473,7 @@ def _local_place(text: str) -> str:
     return ""
 
 
-def read_search_request(text: str, previous_request: str = "") -> SearchRequest:
+def read_search_request(text: str, previous_request: str = "", *, grammar_only: bool = False) -> SearchRequest:
     """Whether ``text`` asks her to find something out, and what."""
     message = re.sub(r"https?://\S+", " ", str(text or "")).strip()
     if not message:
@@ -502,8 +502,7 @@ def read_search_request(text: str, previous_request: str = "") -> SearchRequest:
         # source word inside that query is part of what was asked about.
         place = "" if target_has_web_source else _local_place(source_context)
         return SearchRequest(True, query, place, "instruction")
-    learned = _finds_out_by_meaning(message)
-    if learned:
+    if not grammar_only and _finds_out_by_meaning(message):
         return SearchRequest(True, message, _local_place(message), "learned")
     return SearchRequest(False)
 

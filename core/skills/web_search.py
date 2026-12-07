@@ -49,6 +49,7 @@ class EnhancedWebSearchSkill(BaseSkill):
     )
     input_model = WebSearchInput
     inquiry_registration: ClassVar[str] = name
+    default_inquiry_source: ClassVar[str] = "public_web"
     inquiry_locator: ClassVar[str] = "on"
     inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"search"})
     # Page reads use the caller's count and share the search owner's work bounds.
@@ -62,7 +63,7 @@ class EnhancedWebSearchSkill(BaseSkill):
 
     @staticmethod
     def inquiry_sources() -> tuple[InquirySource, ...]:
-        return (InquirySource("public_web", "internet", "web_search:public_source"),)
+        return (InquirySource("public_web", "internet", "web_search:public_source", aliases=("web",)),)
 
     @staticmethod
     def _finalize_result(query: str, result: dict[str, Any]) -> dict[str, Any]:

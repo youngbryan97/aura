@@ -340,3 +340,24 @@ async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monk
     with _owned_turn(surface="paired"), bind_turn(TurnOutcome()):
         assert await chat_bound_operation.run_bound_operation("HEAD https://example.org/tide") is None
     assert not calls
+
+
+def test_default_inquiry_binds_owned_topic_without_assuming_one_for_other_requests(monkeypatch):
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, web)
+    with _owned_turn():
+        for said, query in (
+            ("Search online for the tides off Skagen", "the tides off Skagen"),
+            ("Who wrote the Goldberg Variations? Search the web", "Who wrote the Goldberg Variations"),
+            ("On the web, search `seismic attenuation`.", "seismic attenuation"),
+        ):
+            arguments, gap = bind_observed_read_arguments(web, said)
+            assert not gap and arguments and arguments["query"] == query, (said, arguments, gap)
+        for said in (
+            "Search that",
+            "Search for routes and send the results",
+            "Search files for the meeting notes",
+            "Could we search the web after we meet?",
+        ):
+            arguments, gap = bind_observed_read_arguments(web, said)
+            assert arguments is None, (said, arguments, gap)

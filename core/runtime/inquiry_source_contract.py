@@ -18,6 +18,7 @@ class InquirySource:
     root: str
     parameters: tuple[tuple[str, str], ...] = ()
     available: bool = True
+    aliases: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not all(isinstance(value, str) and value.strip() for value in (self.identity, self.label, self.root)):
@@ -25,5 +26,7 @@ class InquirySource:
         if any(not isinstance(name, str) or not name.isidentifier() or not isinstance(value, str) or not value
                for name, value in self.parameters):
             raise ValueError("inquiry source parameters must name typed input fields")
+        if any(type(alias) is not str or not alias.strip() for alias in self.aliases):
+            raise ValueError("an inquiry source alias needs a nonempty name")
         if len(dict(self.parameters)) != len(self.parameters):
             raise ValueError("inquiry source parameters must have distinct names")

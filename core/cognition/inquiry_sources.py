@@ -10,7 +10,13 @@ from typing import Any
 from core.cognition.what_each_input_is import (
     ReferenceFrame,
     ReferenceObservation,
+    _A_QUESTION,
+    _in_plain_words,
+    _read_as_asked,
     _source_qualified_inquiry,
+    _written_in,
+    requested_predicates,
+    the_verbs_asked_of_her,
     held_in,
     what_each_input_is,
 )
@@ -90,6 +96,69 @@ def admits_inquiry_relation(owner: Any, relation: tuple[str, str, str]) -> bool:
             and predicate in getattr(owner, "inquiry_locator_predicates", ()))
 
 
+def _instruction_topic(request: str, observations: list[Any]) -> str:
+    """Keep a single established search direction and its owned topic."""
+    from core.language.search_request import read_search_request
+
+    search = read_search_request(request, grammar_only=True)
+    if search.decided_by != "instruction" or not search.about_the_world or not search.query:
+        return ""
+    written = _written_in(request)
+    # A URL or a path is a separate access contract, even when it is
+    # mentioned alongside a search direction.
+    if any(sort not in {"number", "quoted words"} for sort, *_ in written):
+        return ""
+    plain, _ = _in_plain_words(request, written)
+    document, _ = _read_as_asked(plain)
+    if document is None or len(the_verbs_asked_of_her(plain) or ()) != 1:
+        return ""
+    sentences = tuple(document.sents)
+    predicates = requested_predicates(document)
+    if not (1 <= len(sentences) <= 2) or predicates != {sentence.root.i for sentence in sentences}:
+        return ""
+    if len(sentences) == 2:
+        questions = [item for item in observations if item.asks and item.part == _A_QUESTION and item.at is not None]
+        if len(questions) != 1:
+            return ""
+        question, = questions
+        begin, end = question.at
+        remainder = (request[:begin] + " " + request[end:]).strip(" .?!;")
+        alone = read_search_request(remainder, grammar_only=True)
+        return search.query if (question.value == search.query and alone.decided_by == "instruction"
+                                and alone.about_the_world and not alone.query) else ""
+    observed = {
+        item.at for item in observations if item.at is not None and item.value == search.query
+        and not (item.reference or item.asks or item.outside)
+    }
+    if len(observed) != 1:
+        return ""
+    (begin, end), = observed
+    prefix = read_search_request(request[:begin], grammar_only=True)
+    if (prefix.decided_by != "instruction" or not prefix.about_the_world or prefix.query
+            or request[end:].strip(" .?!;")):
+        return ""
+    return search.query
+
+
+def _default_inquiry(
+    owner: Any, field: str, contract: InquiryContent, request: str, observations: list[Any],
+) -> tuple[dict[str, Any] | None, str]:
+    identity = getattr(owner, "default_inquiry_source", None)
+    if not identity or contract.qualified_source_identity != identity:
+        return None, ""
+    topic = _instruction_topic(request, observations)
+    if not topic:
+        return None, ""
+    sources = {source for source in owner.inquiry_sources() if isinstance(source, InquirySource)
+               and source.identity == identity and not source.parameters}
+    if len(sources) != 1 or _active_scope() is None:
+        return None, ""
+    source, = sources
+    if not source.available:
+        return None, "The registered search source is currently unavailable"
+    return {field: topic}, ""
+
+
 def bind_registered_inquiry_arguments(
     owner: Any, form: type, request: str, *, scope: SharedPastScope | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
@@ -113,7 +182,7 @@ def bind_registered_inquiry_arguments(
         admits_relation=lambda relation: admits_inquiry_relation(owner, relation),
     )
     if reading is None:
-        return None, ""
+        return _default_inquiry(owner, field, contract, request, observations)
     relation, topic, _ = reading
     if relation is None or topic is None:
         return None, ""
@@ -121,7 +190,8 @@ def bind_registered_inquiry_arguments(
 
     owned = _owned_source_description(mention)
     sources = tuple(source for source in provider() if isinstance(source, InquirySource))
-    matched = {item for item in sources if _source_name_matches(mention, owned, item.label)}
+    matched = {item for item in sources
+               if any(_source_name_matches(mention, owned, label) for label in (item.label, *item.aliases))}
     if not matched:
         return None, "The named source could not be identified in Aura’s catalog. Which source should Aura use?" if owned else ""
     if len(matched) != 1:
