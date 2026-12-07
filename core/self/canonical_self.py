@@ -923,6 +923,32 @@ class CanonicalSelfEngine:
             # Restore CRSM state
             self._current.crsm_state = data.get("crsm_state", self._current.crsm_state)
 
+            # Restore what she last held about herself. Her idle policy can defer the
+            # first tick for a long time after a restart, and until it runs these are
+            # the only beliefs, goals, strengths and limits she has. The tick replaces
+            # them, and records a delta for whatever changed meanwhile.
+            self._current.beliefs = [
+                RankedBelief(
+                    content=str(b["content"]),
+                    confidence=float(b.get("confidence", 0.5)),
+                    domain=str(b.get("domain", "self")),
+                )
+                for b in data.get("beliefs", [])
+                if isinstance(b, dict) and b.get("content")
+            ]
+            self._current.goals = [
+                ActiveGoal(
+                    name=str(g["name"]),
+                    priority=float(g.get("priority", 0.5)),
+                    origin=str(g.get("origin", "system")),
+                )
+                for g in data.get("goals", [])
+                if isinstance(g, dict) and g.get("name")
+            ]
+            self._current.strengths = [str(s) for s in data.get("strengths", []) if s]
+            self._current.limitations = [str(s) for s in data.get("limitations", []) if s]
+            self._current.current_intention = str(data.get("current_intention") or "idle")
+
             # Restore deltas
             raw_deltas = data.get("deltas", [])
             for rd in raw_deltas:
@@ -940,7 +966,7 @@ class CanonicalSelfEngine:
                 self._current.version,
                 len(self._deltas),
             )
-        except (OSError, ConnectionError, TimeoutError) as e:
+        except (OSError, ConnectionError, TimeoutError, ValueError, TypeError, KeyError) as e:
             record_degradation('canonical_self', e)
             logger.debug("CanonicalSelf load failed (starting fresh): %s", e)
 

@@ -185,6 +185,63 @@ def test_who_she_is_comes_from_her_self_model_and_leaves_what_is_missing_empty()
     assert empty["beliefs"] == [] and empty["gathered_seconds_ago"] is None and empty["surprise"] is None
 
 
+class _OpenVault:
+    def has_artifact(self, name: str) -> bool:
+        return False
+
+    def seal(self, name: str, data: dict) -> None:
+        return None
+
+
+def _engine_kept_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from core.security import governance_vault
+    from core.self import canonical_self
+
+    monkeypatch.setattr(canonical_self, "_PERSIST_DIR", tmp_path)
+    monkeypatch.setattr(canonical_self, "_PERSIST_PATH", tmp_path / "canonical_self.json")
+    monkeypatch.setattr(governance_vault, "get_governance_vault", lambda: _OpenVault())
+    return canonical_self
+
+
+def test_after_a_restart_she_holds_the_self_she_last_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    canonical_self = _engine_kept_in(tmp_path, monkeypatch)
+    before = canonical_self.CanonicalSelfEngine()
+    me = before._current
+    me.beliefs = [
+        canonical_self.RankedBelief("I exist.", 1.0, "self"),
+        canonical_self.RankedBelief("The user is a collaborator.", 0.9, "user"),
+    ]
+    me.goals = [canonical_self.ActiveGoal("finish the game", 0.8, "user")]
+    me.strengths = ["stable identity", "accurate self-prediction"]
+    me.limitations = ["low energy"]
+    me.current_intention = "look back over the last game"
+    me.timestamp = time.time() - 1800
+    before._persist_sync()
+
+    after = canonical_self.CanonicalSelfEngine()._current
+    assert [(b.content, b.confidence, b.domain) for b in after.beliefs] == [
+        ("I exist.", 1.0, "self"),
+        ("The user is a collaborator.", 0.9, "user"),
+    ]
+    assert [(g.name, g.priority, g.origin) for g in after.goals] == [("finish the game", 0.8, "user")]
+    assert after.strengths == ["stable identity", "accurate self-prediction"]
+    assert after.limitations == ["low energy"]
+    assert after.current_intention == "look back over the last game"
+    read = show.who_she_is(after, None)
+    assert [b["belief"] for b in read["beliefs"]] == ["I exist."]
+    assert 1790 < read["seen_seconds_ago"] < 1900
+
+
+def test_a_damaged_saved_self_starts_her_fresh_rather_than_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canonical_self = _engine_kept_in(tmp_path, monkeypatch)
+    (tmp_path / "canonical_self.json").write_text('{"version": 7, "beliefs": [{"content": "I exist.", "confidence": "sure"}]}')
+    engine = canonical_self.CanonicalSelfEngine()
+    assert engine._current.version == 7
+    assert engine._current.beliefs == []
+
+
 def test_the_moment_from_the_inside_is_read_from_the_experiencer_status() -> None:
     read = show.inner_moment(
         {

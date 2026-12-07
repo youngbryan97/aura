@@ -165,8 +165,10 @@ def who_she_is(me: Any, consolidated: Any) -> dict[str, Any]:
         key=lambda v: -v["weight"],
     )
     last = _number(getattr(consolidated, "last_consolidated", None))
+    seen = _number(getattr(me, "timestamp", None)) if me is not None else None
     return {
         "name": _text(getattr(identity, "name", "")),
+        "seen_seconds_ago": round(max(0.0, time.time() - seen), 1) if seen else None,
         "beliefs": beliefs,
         "values": values,
         "strengths": [_text(s) for s in _items(getattr(me, "strengths", None)) if _text(s)],

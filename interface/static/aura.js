@@ -1490,7 +1490,7 @@ function drawWhoSheIs(w) {
     if (!w) return drawReading('identity-narrative', { waiting: 'Waiting for her self-model…' });
     const signed = value => (Number(value) > 0 ? `+${Number(value).toFixed(2)}` : Number(value).toFixed(2));
     drawReading('identity-narrative', {
-        lead: w.name ? `${w.name}, in her own record` : '',
+        lead: w.name ? `${w.name}, as she last saw herself${w.seen_seconds_ago != null ? ` (${plainAgo(w.seen_seconds_ago)})` : ''}` : '',
         blocks: [
             {
                 title: 'What she believes about herself',
