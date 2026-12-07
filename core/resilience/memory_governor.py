@@ -146,7 +146,7 @@ class MemoryGovernor:
         # answers "is it getting worse and is anything I do about it helping" —
         # the judgement a receipt-only system structurally cannot make.
         self._runaway = get_runaway_budget().detector(
-            "managed_rss_mb", RunawayPolicy.for_memory_mb()
+            "managed_rss_mb", RunawayPolicy.for_memory_mb(sample_valid_for_s=2 * self.check_interval)
         )
         # Beside each total the runaway check reads: (when, her own process, her workers and other children), in MB.
         self._trend_parts: deque[tuple[float, float, float]] = deque(maxlen=self._runaway.max_samples)
@@ -450,7 +450,11 @@ class MemoryGovernor:
         the memory sentinel's ring keeps half an hour.
         """
         now = time.time()
-        self._runaway.observe(core_mb + runtime_mb, now)
+        if self._runaway.observe(core_mb + runtime_mb, now):
+            self._trend_parts.clear()
+            self._called_runaway = False
+        elif self._trend_parts and self._trend_parts[-1][0] == now:
+            self._trend_parts.pop()
         self._trend_parts.append((now, core_mb, runtime_mb))
         verdict = self._runaway.assess(now)
         if verdict.is_runaway() and not self._called_runaway:

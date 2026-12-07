@@ -38,9 +38,10 @@ import time
 from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import pairwise
+from math import isfinite
 from typing import Any
 
 logger = logging.getLogger("Aura.Resilience.RunawayBudget")
@@ -134,9 +135,11 @@ class RunawayPolicy:
     # Real sustained growth has mostly positive intervals. Requiring that
     # structure rejects alternating/noisy tails whose fitted slope is positive.
     confirm_positive_fraction: float = 0.7
+    # The observation owner's declared validity, independent of the fitting window.
+    sample_valid_for_s: float | None = None
 
     @classmethod
-    def for_memory_mb(cls) -> RunawayPolicy:
+    def for_memory_mb(cls, *, sample_valid_for_s: float | None = None) -> RunawayPolicy:
         try:
             from core.runtime import resource_psutil as psutil
 
@@ -156,6 +159,7 @@ class RunawayPolicy:
             confirm_positive_fraction=_env_float(
                 "AURA_RUNAWAY_CONFIRM_POSITIVE_FRACTION", 0.7
             ),
+            sample_valid_for_s=sample_valid_for_s,
         )
 
 
@@ -179,6 +183,7 @@ class RunawayDetector:
         self._mitigations: deque[float] = deque(maxlen=max_samples)
         self._lock = threading.RLock()
         self._last_state = RunawayState.NOMINAL
+        self._cached: tuple[RunawayPolicy, bool, RunawayVerdict] | None = None
 
     @property
     def max_samples(self) -> int:
@@ -186,10 +191,26 @@ class RunawayDetector:
         return int(self._samples.maxlen or 0)
 
     # -- input ------------------------------------------------------------
-    def observe(self, value: float, now: float | None = None) -> None:
+    def observe(self, value: float, now: float | None = None) -> bool:
+        """Record a sample and report whether it started a new history window."""
         now = time.time() if now is None else now
+        point = float(value)
+        if not isfinite(now) or not isfinite(point):
+            raise ValueError("trend observations require a finite time and value")
         with self._lock:
-            self._samples.append((now, float(value)))
+            restarted = False
+            if self._samples:
+                age = now - self._samples[-1][0]
+                validity = self.policy.sample_valid_for_s
+                if age < 0 or (validity is not None and age >= validity):
+                    self._samples.clear()
+                    self._mitigations.clear()
+                    restarted = True
+                elif not age:
+                    self._samples.pop()
+            self._samples.append((now, point))
+            self._cached = None
+            return restarted
 
     def record_mitigation(self, now: float | None = None) -> None:
         """Note that something was done about it (a prune, an unload, a GC).
@@ -200,32 +221,53 @@ class RunawayDetector:
         now = time.time() if now is None else now
         with self._lock:
             self._mitigations.append(now)
+            self._cached = None
 
     def reset(self) -> None:
         with self._lock:
             self._samples.clear()
             self._mitigations.clear()
             self._last_state = RunawayState.NOMINAL
+            self._cached = None
 
     # -- judgement --------------------------------------------------------
     def assess(self, now: float | None = None) -> RunawayVerdict:
         now = time.time() if now is None else now
         with self._lock:
-            samples = list(self._samples)
-            mitigations = list(self._mitigations)
+            policy = replace(self.policy)
+            stale = bool(self._samples and policy.sample_valid_for_s is not None and
+                         not 0 <= now - self._samples[-1][0] < policy.sample_valid_for_s)
+            cached = self._cached
+            if cached is not None and cached[:2] == (policy, stale):
+                return cached[2]
+            if stale:
+                verdict = self._verdict(
+                    RunawayState.UNKNOWN, 0.0, len(self._samples), 0.0, 0.0, 0, None,
+                    "the latest trend observation is outside its validity window",
+                )
+            else:
+                verdict = self._assess(list(self._samples), list(self._mitigations), policy)
+            self._cached = (policy, stale, verdict)
+            changed = self._last_state is not verdict.state
+            self._last_state = verdict.state
+        if changed:
+            self._announce(verdict)
+        return verdict
 
-        if len(samples) < self.policy.min_samples:
+    def _assess(self, samples: list[tuple[float, float]], mitigations: list[float],
+                policy: RunawayPolicy) -> RunawayVerdict:
+        if len(samples) < policy.min_samples:
             return self._verdict(
                 RunawayState.UNKNOWN, 0.0, len(samples), 0.0, 0.0, 0, None,
-                f"insufficient history ({len(samples)}/{self.policy.min_samples})",
+                f"insufficient history ({len(samples)}/{policy.min_samples})",
             )
 
         t0, t1 = samples[0][0], samples[-1][0]
         window = t1 - t0
-        if window < self.policy.min_window_s:
+        if window < policy.min_window_s:
             return self._verdict(
                 RunawayState.UNKNOWN, 0.0, len(samples), window, 0.0, 0, None,
-                f"window too short ({window:.0f}s/{self.policy.min_window_s:.0f}s)",
+                f"window too short ({window:.0f}s/{policy.min_window_s:.0f}s)",
             )
 
         slope_per_hour = _linear_slope(samples) * 3600.0
@@ -245,9 +287,9 @@ class RunawayDetector:
         # window average. A prior recovery must not hide approaching limits.
         recent_slope = _recent_slope_per_hour(
             samples,
-            self.policy.confirm_fraction,
-            self.policy.confirm_min_samples,
-            self.policy.confirm_min_window_s,
+            policy.confirm_fraction,
+            policy.confirm_min_samples,
+            policy.confirm_min_window_s,
         )
         if recent_slope is None:
             return self._verdict(
@@ -257,16 +299,16 @@ class RunawayDetector:
             )
         recent_positive_fraction = _recent_positive_delta_fraction(
             samples,
-            self.policy.confirm_fraction,
-            self.policy.confirm_min_samples,
-            self.policy.confirm_min_window_s,
+            policy.confirm_fraction,
+            policy.confirm_min_samples,
+            policy.confirm_min_window_s,
         )
         still_growing = (
-            recent_slope >= self.policy.min_slope_per_hour
+            recent_slope >= policy.min_slope_per_hour
             and recent_positive_fraction is not None
-            and recent_positive_fraction >= self.policy.confirm_positive_fraction
+            and recent_positive_fraction >= policy.confirm_positive_fraction
         )
-        if not still_growing and slope_per_hour < self.policy.min_slope_per_hour:
+        if not still_growing and slope_per_hour < policy.min_slope_per_hour:
             return self._verdict(
                 RunawayState.NOMINAL, slope_per_hour, len(samples), window,
                 net_change, mitigations_in_window, None,
@@ -279,14 +321,14 @@ class RunawayDetector:
         projected = _projected_breach_s(
             samples[-1][1],
             recent_slope if still_growing else 0.0,
-            self.policy.ceiling,
+            policy.ceiling,
         )
 
         if still_growing:
             settled = ""
         elif (
             recent_positive_fraction is not None
-            and recent_slope >= self.policy.min_slope_per_hour
+            and recent_slope >= policy.min_slope_per_hour
         ):
             settled = (
                 f"; the recent tail reads {recent_slope:.1f}/h but only "
@@ -295,13 +337,13 @@ class RunawayDetector:
             )
         else:
             settled = (
-                f"; but the last {window * self.policy.confirm_fraction / 60:.0f}min "
+                f"; but the last {window * policy.confirm_fraction / 60:.0f}min "
                 f"reads {recent_slope:.1f}/h — the level shifted once and settled"
             )
 
         # 1. Mitigation has had its chances and growth continued.
         if (
-            intervals_without_relief >= self.policy.ineffective_after_mitigations
+            intervals_without_relief >= policy.ineffective_after_mitigations
             and net_change > 0
             and still_growing
         ):
@@ -318,7 +360,7 @@ class RunawayDetector:
         if (
             still_growing
             and projected is not None
-            and projected <= self.policy.projection_horizon_s
+            and projected <= policy.projection_horizon_s
         ):
             return self._verdict(
                 RunawayState.RUNAWAY, slope_per_hour, len(samples), window,
@@ -327,7 +369,7 @@ class RunawayDetector:
                 # whole-window 25245.4/h beside a projection made from a recent
                 # tail near 3,500/h, and read as a leak eight times its size.
                 f"growing {recent_slope:.1f}/h now ({slope_per_hour:.1f}/h across the "
-                f"window) — projected to breach ceiling {self.policy.ceiling:.0f} in "
+                f"window) — projected to breach ceiling {policy.ceiling:.0f} in "
                 f"{projected / 60:.0f}min",
             )
 
@@ -357,9 +399,6 @@ class RunawayDetector:
             projected_breach_s=projected,
             reason=reason,
         )
-        if state is not self._last_state:
-            self._announce(verdict)
-            self._last_state = state
         return verdict
 
     def _announce(self, verdict: RunawayVerdict) -> None:
@@ -531,6 +570,7 @@ class RunawayBudget:
         self._detectors: dict[str, RunawayDetector] = {}
         self._lock = threading.RLock()
         self._listeners: list[Callable[[str, RunawayVerdict], None]] = []
+        self._notified: set[str] = set()
 
     def detector(
         self, name: str, policy: RunawayPolicy | None = None
@@ -551,7 +591,15 @@ class RunawayBudget:
         for name, det in detectors.items():
             verdict = det.assess(now)
             verdicts[name] = verdict
-            if verdict.is_runaway():
+            with self._lock:
+                if self._detectors.get(name) is not det:
+                    continue
+                already_notified = name in self._notified
+                if verdict.is_runaway():
+                    self._notified.add(name)
+                else:
+                    self._notified.discard(name)
+            if verdict.is_runaway() and not already_notified:
                 self._notify(name, verdict)
         return verdicts
 
@@ -590,6 +638,7 @@ class RunawayBudget:
                 det.reset()
             self._detectors.clear()
             self._listeners.clear()
+            self._notified.clear()
 
 
 _budget: RunawayBudget | None = None

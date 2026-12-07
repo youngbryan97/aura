@@ -509,3 +509,40 @@ def test_production_memory_policy_keeps_the_observed_slow_leak() -> None:
 
     assert verdict.state is RunawayState.DRIFT
     assert verdict.slope_per_hour == pytest.approx(242.0, rel=0.05)
+
+
+def test_pressure_assessment_is_reused_until_its_evidence_changes_or_expires(monkeypatch):
+    budget = get_runaway_budget()
+    detector = budget.detector("rss", _policy(ceiling=9_500.0, sample_valid_for_s=120.0))
+    now = _feed(detector, 8100.0, 1000.0, minutes=30)
+    calls = []
+    assessed = detector._assess
+
+    def count(*args):
+        calls.append(1)
+        return assessed(*args)
+
+    monkeypatch.setattr(detector, "_assess", count)
+    notifications = []
+    budget.on_runaway(lambda name, verdict: notifications.append((name, verdict.state)))
+    assert all(budget.is_failing_closed(now=now + offset) for offset in range(90))
+    assert calls == [1] and notifications == [("rss", RunawayState.RUNAWAY)]
+
+    expired = budget.assess_all(now=now + 120)["rss"]
+    assert expired.state is RunawayState.UNKNOWN
+    assert "validity window" in expired.reason
+    assert not budget.is_failing_closed(now=now + 120)
+    detector.observe(9400.0, now=now + 120)
+    assert detector.assess(now=now + 120).samples == 1
+    assert calls == [1, 1]
+
+    now = _feed(detector, 9400.0, 600.0, minutes=30, t0=now + 120)
+    assert budget.is_failing_closed(now=now)
+    assert notifications == [("rss", RunawayState.RUNAWAY)] * 2
+
+
+def test_repeated_reads_of_the_same_sample_do_not_count_as_new_evidence():
+    detector = RunawayDetector("rss", _policy())
+    for value in range(50):
+        detector.observe(value, now=300.0)
+    assert detector.assess(now=300.0).samples == 1
