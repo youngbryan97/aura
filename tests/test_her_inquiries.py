@@ -432,35 +432,43 @@ def test_the_inquiries_kept_are_the_ones_last_worked_on(tmp_path, monkeypatch):
     assert set(hers.inquiries) == {"want:2", "want:3", "want:4"}
 
 
-def test_what_her_search_answered_from_her_library_is_read_from_her_library(monkeypatch, tmp_path):
-    """Search results can name a corpus document that has no web observation."""
+@pytest.mark.parametrize("replace_corpus", [False, True])
+def test_what_her_search_answered_from_her_library_is_read_from_her_library(monkeypatch, tmp_path, replace_corpus):
+    """A search result still names the same material when its page is opened."""
     import core.knowledge.local_corpus as corpus
+    from core.skills.local_reference import LocalReferenceSearchSkill
     from interface.routes import her_own_time as route
 
     title = "Noise regulation"
     store = corpus.LocalCorpusStore(tmp_path / "test-corpus.db")
     store.add_documents([(title, "Many towns set quiet hours from 10 pm to 7 am.", "wikipedia")])
-    hit, = store.search("quiet hours")
-    doc_id = hit.doc_id
+    replacement = corpus.LocalCorpusStore(tmp_path / "replacement.db")
+    replacement.add_documents([(title, "Many towns set quiet hours from 6 pm to 8 am.", "wikipedia")])
+    current = store
 
     async def searched(words):
-        return {"ok": True, "provenance": "local_corpus", "results": [
-            {"title": title, "snippet": "quiet hours", "source": "wikipedia",
-             "provenance": "local_corpus", "doc_id": doc_id},
-            {"title": "Elsewhere", "snippet": "", "source": "web", "url": "https://example.org/quiet"}]}
+        result = await LocalReferenceSearchSkill().execute({"query": words}, {})
+        result["results"].append({"title": "Elsewhere", "source": "web", "url": "https://example.org/quiet"})
+        return dict(result, ok=True)
 
     monkeypatch.setattr(route, "_search", searched)
-    monkeypatch.setattr(corpus, "get_local_corpus_store", lambda: store)
+    monkeypatch.setattr(corpus, "get_local_corpus_store", lambda: current)
 
     async def read_them():
-        pages = await route._pages("standard quiet hours")
-        return len(pages), await pages[-1]()
+        nonlocal current
+        pages = await route._pages("quiet hours")
+        assert len(pages) == 2
+        if replace_corpus:
+            current = replacement
+        return await pages[-1]()
 
-    count, page = asyncio.run(read_them())
-    assert count == 2
-    assert page.url == f"her library, document {doc_id}"
-    assert page.title == title and "10 pm to 7 am" in page.text
-    assert not page.read_at
+    page = asyncio.run(read_them())
+    if replace_corpus:
+        assert page is None
+    else:
+        assert page.url == "her library, document 1"
+        assert page.title == title and "10 pm to 7 am" in page.text
+        assert not page.read_at
 
 
 def test_her_search_on_her_own_time_goes_through_her_capability_engine(monkeypatch):

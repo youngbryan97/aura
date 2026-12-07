@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.state_ownership import state_root
+from core.utils.readable_text import source_text_digest
 
 logger = logging.getLogger("Aura.Knowledge.LocalCorpus")
 
@@ -79,6 +80,7 @@ CONVERSATION_SEARCH_DEADLINE_S = 0.25
 
 #: The source of what her own web searches kept (core/search/research_pipeline.py).
 RETAINED_SOURCE = "web_retained"
+DOCUMENT_READ_CHARS = 20_000
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,14 @@ class CorpusHit:
     #: When the document entered the corpus (epoch seconds): the dump's
     #: ingest for an encyclopedia page, the day she read it for one she kept.
     ingested_at: float = 0.0
+    document_digest: str = ""
+
+    def source_result(self) -> dict[str, Any]:
+        """Return a result whose document can be read back by its evidence."""
+        return {
+            "title": self.title, "snippet": self.snippet, "source": self.source, "provenance": "local_corpus",
+            "doc_id": self.doc_id, "document_digest": self.document_digest,
+        }
 
     def to_memory_dict(self) -> dict[str, Any]:
         """Shape consumed by the intentional-retrieval REFERENCE adapter."""
@@ -276,9 +286,9 @@ class LocalCorpusStore:
             return None
         try:
             row = conn.execute(
-                "SELECT observation, fetched_at, substr(f.body, 1, 20000) "
+                "SELECT observation, fetched_at, substr(f.body, 1, ?) "
                 "FROM published_passages AS p JOIN docs_fts AS f ON f.rowid = p.doc_id WHERE p.doc_id = ?",
-                (doc_id,),
+                (DOCUMENT_READ_CHARS, doc_id),
             ).fetchone()
             return (PublishedPassage(**json.loads(row[0]), fetched_at=row[1]), row[2]) if row else None
         except (sqlite3.OperationalError, TypeError, ValueError) as exc:
@@ -358,6 +368,7 @@ class LocalCorpusStore:
     def search(
         self, query: str, limit: int = 5, *, deadline_s: float = SEARCH_DEADLINE_S,
         source: str = "", not_source: str = "", require_complete: bool = False, as_written: bool = False,
+        witness_documents: bool = False,
     ) -> list[CorpusHit]:
         """BM25 search; AND semantics with an OR fallback pass. ``as_written`` finds only the documents that hold the
         query's words in its order, with no fallback.
@@ -393,7 +404,8 @@ class LocalCorpusStore:
         # enough that the callback is not itself the cost.
         conn.set_progress_handler(lambda: 1 if time.monotonic() > expires_at else 0, 2000)
         try:
-            rows = self._search_conn(conn, match, limit, source=source, not_source=not_source)
+            rows = self._search_conn(conn, match, limit, source=source, not_source=not_source,
+                                     witness_documents=witness_documents)
             if not rows and not as_written:
                 fallback = self._fts_query(query, any_term=True)
                 if fallback and fallback != match:
@@ -403,7 +415,8 @@ class LocalCorpusStore:
                             raise TimeoutError("corpus search ended before the fallback query")
                         return []
                     conn.execute(f"PRAGMA busy_timeout = {int(remaining * 1000)}")
-                    rows = self._search_conn(conn, fallback, limit, source=source, not_source=not_source)
+                    rows = self._search_conn(conn, fallback, limit, source=source, not_source=not_source,
+                                             witness_documents=witness_documents)
             return rows
         except sqlite3.DatabaseError as exc:
             if require_complete:
@@ -447,7 +460,7 @@ class LocalCorpusStore:
 
     def _search_conn(
         self, conn: sqlite3.Connection, match: str, limit: int,
-        *, source: str = "", not_source: str = "",
+        *, source: str = "", not_source: str = "", witness_documents: bool = False,
     ) -> list[CorpusHit]:
         cursor = conn.execute(
             """
@@ -456,7 +469,8 @@ class LocalCorpusStore:
                    d.source,
                    snippet(docs_fts, 1, '', '', ' … ', 40),
                    bm25(docs_fts),
-                   d.ingested_at
+                   d.ingested_at,
+                   CASE WHEN ? THEN substr(f.body, 1, ?) ELSE '' END
             FROM docs_fts AS f
             JOIN docs AS d ON d.id = f.rowid
             WHERE docs_fts MATCH ?
@@ -465,7 +479,7 @@ class LocalCorpusStore:
             ORDER BY bm25(docs_fts)
             LIMIT ?
             """,
-            (match, source, source, not_source, not_source, max(1, int(limit))),
+            (witness_documents, DOCUMENT_READ_CHARS, match, source, source, not_source, not_source, max(1, int(limit))),
         )
         return [
             CorpusHit(
@@ -475,6 +489,7 @@ class LocalCorpusStore:
                 snippet=str(row[3]),
                 rank=float(row[4]),
                 ingested_at=float(row[5] or 0.0),
+                document_digest=source_text_digest(row[6]) if row[6] else "",
             )
             for row in cursor.fetchall()
         ]
@@ -604,7 +619,7 @@ class LocalCorpusStore:
         return [CorpusHit(title=str(rows[i][1]), snippet="", source=str(rows[i][2]), rank=0.0, doc_id=i,
                           ingested_at=float(rows[i][3] or 0.0)) for i in ids if i in rows]
 
-    def body(self, doc_id: int, *, max_chars: int = 20000) -> str:
+    def body(self, doc_id: int, *, max_chars: int = DOCUMENT_READ_CHARS) -> str:
         """The text of one document, or "" when it cannot be read."""
         if not self.db_path.exists():
             return ""

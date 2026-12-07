@@ -168,22 +168,25 @@ class Inquiry:
         return [f"{q.question} {q.evidence.answer}" for q in self.questions if q.credit and q.evidence is not None]
 
 
-async def page_from_her_library(doc_id: int, title: str, *, note_digest: str = "") -> Page | None:
+async def page_from_her_library(doc_id: int, title: str, *, note_digest: str) -> Page | None:
     """Read the original publication when present, otherwise the local document."""
     import asyncio
 
     from core.epistemics.checked_answer import published_library_reading
     from core.knowledge.local_corpus import get_local_corpus_store
+    from core.utils.readable_text import source_text_digest
 
     def read() -> Page | None:
+        if not note_digest:
+            return None
         publication = published_library_reading(doc_id, note_digest=note_digest)
         if publication is not None:
             return Page(publication.url, title, publication.excerpt, publication.material_digest,
                         publication.canonical_url, publication.read_at, publication.related_urls, publication.scope)
-        if note_digest:
-            return None  # The caller already holds the matching local excerpt.
-        text = get_local_corpus_store().body(doc_id, max_chars=PAGE_ROOM)
-        return Page(f"her library, document {doc_id}", title, text) if text.strip() else None
+        text = get_local_corpus_store().body(doc_id)
+        if source_text_digest(text) != note_digest:
+            return None
+        return Page(f"her library, document {doc_id}", title, text[:PAGE_ROOM], note_digest)
 
     return await asyncio.to_thread(read)
 

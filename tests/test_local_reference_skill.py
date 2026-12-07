@@ -45,6 +45,8 @@ class TestLocalReferenceSkill:
         assert out["success"] is True
         assert out["results"][0]["title"].startswith("Hafele")
         assert out["results"][0]["provenance"] == "local_corpus"
+        assert out["results"][0]["doc_id"] > 0
+        assert len(out["results"][0]["document_digest"]) == 64
 
     def test_empty_corpus_is_reported_not_invented(self, tmp_path, monkeypatch):
         import core.knowledge.local_corpus as corpus_mod

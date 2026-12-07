@@ -159,8 +159,11 @@ async def _pages(words: str) -> list[Any]:
     held = next((result[name] for name in ("citations", "results", "sources") if isinstance(result.get(name), list) and result[name]), [])
     found = list(dict.fromkeys(str(c.get("url") or "") for c in held if isinstance(c, dict) and c.get("url")))
     # What her search answered from her library has no address on the web: it is read from her library.
-    kept = {int(c["doc_id"]): str(c.get("title") or "") for c in held if isinstance(c, dict) and not c.get("url")
-            and c.get("provenance") == "local_corpus" and isinstance(c.get("doc_id"), int)}
+    kept = {
+        (c["doc_id"], c["document_digest"]): str(c.get("title") or "") for c in held
+        if isinstance(c, dict) and not c.get("url") and c.get("provenance") == "local_corpus"
+        and type(c.get("doc_id")) is int and isinstance(c.get("document_digest"), str) and c["document_digest"]
+    }
 
     async def read(url: str) -> Page | None:
         try:
@@ -177,7 +180,7 @@ async def _pages(words: str) -> list[Any]:
         return Page(address, page.title, page.text, source_text_digest(page.text), page.canonical_url, read_on, redirects)
 
     return [*(lambda url=url: read(url) for url in found),
-            *(lambda doc_id=doc_id, title=title: page_from_her_library(doc_id, title) for doc_id, title in kept.items())]
+            *(partial(page_from_her_library, doc_id, title, note_digest=digest) for (doc_id, digest), title in kept.items())]
 
 
 async def _looks(

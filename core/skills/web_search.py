@@ -497,7 +497,7 @@ class EnhancedWebSearchSkill(BaseSkill):
             # says so in its own docstring; this path had never been switched.
             if not store.has_documents():
                 return None
-            hits = store.search(query, limit=max(1, min(int(num_results), 10)))
+            hits = store.search(query, limit=max(1, min(int(num_results), 10)), witness_documents=True)
             if not hits:
                 return None
             logger.info(
@@ -509,19 +509,7 @@ class EnhancedWebSearchSkill(BaseSkill):
                 "ok": True,
                 "provenance": "local_corpus",
                 "offline_fallback": True,
-                "results": [
-                    {
-                        "title": hit.title,
-                        "snippet": hit.snippet,
-                        "source": hit.source,
-                        "provenance": "local_corpus",
-                        # Which document of her library it is, so the whole of it can be read where the snippet is
-                        # not enough: LIVE 27 November 2026 her inquiries read only results with an address, and
-                        # every one answered from her library read nothing.
-                        "doc_id": hit.doc_id,
-                    }
-                    for hit in hits
-                ],
+                "results": [hit.source_result() for hit in hits],
                 "summary": (
                     "Web search was unavailable; answered from the local "
                     f"offline reference corpus ({len(hits)} matches, dated snapshot)."

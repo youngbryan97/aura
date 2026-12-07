@@ -89,7 +89,7 @@ class LocalReferenceSearchSkill(BaseSkill):
                 "provenance": "local_corpus",
             }
 
-        hits = store.search(params.query, limit=params.limit)
+        hits = store.search(params.query, limit=params.limit, witness_documents=True)
         if not hits:
             return {
                 "success": True,
@@ -99,15 +99,7 @@ class LocalReferenceSearchSkill(BaseSkill):
             }
         return {
             "success": True,
-            "results": [
-                {
-                    "title": hit.title,
-                    "snippet": hit.snippet,
-                    "source": hit.source,
-                    "provenance": "local_corpus",
-                }
-                for hit in hits
-            ],
+            "results": [hit.source_result() for hit in hits],
             "count": len(hits),
             "provenance": "local_corpus",
         }

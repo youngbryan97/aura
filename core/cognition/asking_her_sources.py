@@ -198,14 +198,14 @@ async def _her_library(question: str, about: str) -> list[Told]:
 
     def read() -> list[Told]:
         library = get_local_corpus_store()
-        hits = library.search(question, OF_EACH, require_complete=True)
+        hits = library.search(question, OF_EACH, require_complete=True, witness_documents=True)
         observations = []
         for hit in hits:
             material = library.body(hit.doc_id)
-            if material:
+            if material and hit.document_digest and source_text_digest(material) == hit.document_digest:
                 observations.append(Told(
                     question, LIBRARY, f"{hit.title} ({hit.source})", _short(hit.snippet or material),
-                    time.time(), address=f"library:document/{hit.doc_id}", material_digest=source_text_digest(material),
+                    time.time(), address=f"library:document/{hit.doc_id}", material_digest=hit.document_digest,
                     library_document_id=hit.doc_id,
                 ))
         if hits and not observations:
