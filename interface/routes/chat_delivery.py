@@ -147,7 +147,7 @@ def request_delivery_cancellation(record: DeliveryRecord) -> str:
 
 def _user_cancelled_response() -> JSONResponse:
     return JSONResponse({
-        "response": "Stopped this turn. Actions already completed were not undone.",
+        **no_reply_fields("Stopped this turn. Actions already completed were not undone."),
         "status": "cancelled_by_user",
         "response_confidence": "cancelled",
     })
@@ -403,14 +403,30 @@ def _contains_private_affordance_control_syntax(value: Any) -> bool:
     return any(marker in text for marker in ("⟦", "[[", "<<", "["))
 
 
+def _delivery_history_exchange(
+    capture: _chat_preflight.TerminalExchangeCapture, identity: DeliveryIdentity, *, principal: str, surface: str | None,
+) -> str:
+    """Expose only the primary exchange opened in this delivery’s scope."""
+    exchange_id = capture.primary_exchange_id
+    exchange = capture.exchanges.get(exchange_id)
+    if (principal and surface and exchange and exchange.get("principal") == principal
+            and exchange.get("session") == identity.session_id and exchange.get("surface") == surface):
+        return exchange_id
+    return ""
+
+
 def _chat_delivery_payload(
     payload: dict[str, Any],
     admission: DeliveryAdmission,
     *,
     state: DeliveryState,
     replayed: bool = False,
+    history_exchange_id: str = "",
 ) -> dict[str, Any]:
     result = dict(payload)
+    result.pop("history_exchange_id", None)
+    if history_exchange_id:
+        result["history_exchange_id"] = history_exchange_id
     result.update(
         {
             "turn_id": admission.record.turn_id,
@@ -1163,15 +1179,16 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
             except asyncio.CancelledError:
                 cancelled_payload = _chat_delivery_payload(
                     {
-                        "response": (
-                            "The transport ended before this chat execution produced "
-                            "an authoritative terminal response. Automatic replay is fenced."
+                        **no_reply_fields(
+                            "The connection ended before the turn could confirm its outcome. The turn was not retried."
                         ),
                         "status": "delivery_ambiguous",
-                        "response_confidence": "failed",
                     },
                     admission,
                     state=DeliveryState.AMBIGUOUS,
+                    history_exchange_id=_delivery_history_exchange(
+                        terminal_exchanges, admission.record.identity, principal=exact_principal, surface=access.get("surface"),
+                    ),
                 )
                 try:
                     await _finalize_chat_delivery(
@@ -1359,6 +1376,9 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 payload,
                 admission,
                 state=terminal_state,
+                history_exchange_id=_delivery_history_exchange(
+                    terminal_exchanges, admission.record.identity, principal=exact_principal, surface=access.get("surface"),
+                ),
             )
 
             if fence_lost.is_set():

@@ -9,14 +9,6 @@ const source = fs.readFileSync(path.join(staticRoot, 'aura.js'), 'utf8');
 
 function deliveryHarness() {
   const context = {
-    CHAT_DELIVERY_POLL_BASE_MS: 400,
-    CHAT_DELIVERY_POLL_MAX_MS: 5000,
-    CHAT_DELIVERY_TERMINAL_STATES: new Set([
-      'awaiting_approval',
-      'completed',
-      'failed',
-      'ambiguous',
-    ]),
     Promise,
     fetchChatDeliveryStatus: async () => {
       throw new Error('unexpected default status transport');
@@ -27,6 +19,12 @@ function deliveryHarness() {
     state: { chatHandoffPending: false },
     waitForChatDelivery: async () => {},
   };
+  const constantsStart = source.indexOf('const CHAT_DELIVERY_POLL_BASE_MS');
+  const constantsEnd = source.indexOf('const THOUGHT_QUEUE_MAX', constantsStart);
+  assert.ok(constantsStart >= 0 && constantsEnd > constantsStart);
+  vm.runInNewContext(source.slice(constantsStart, constantsEnd), context, {
+    filename: 'aura.js#chat-delivery-constants',
+  });
   const envelopeStart = source.indexOf('function chatDeliveryEnvelope(');
   const envelopeEnd = source.indexOf('async function readChatDeliveryResponse(', envelopeStart);
   const resolverStart = source.indexOf('async function resolveChatDelivery(', envelopeEnd);

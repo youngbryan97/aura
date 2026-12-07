@@ -790,11 +790,10 @@ class ChatDeliveryJournal:
         ambiguous_payload, ambiguous_hash = _canonical_response(
             {
                 # Said to a person, so said as one: what happened, and why it is not done again unasked.
-                "response": (
-                    "I was restarted while I was working on that, so I cannot be sure how far "
-                    "it got or what it had already done. I have not started it again on my own; "
-                    "ask me again if you want it done."
-                ),
+                "response": "",
+                "notice": ("The runtime restarted before it could confirm how far this turn got. "
+                           "The turn was not retried."),
+                "said_by": "runtime",
                 "status": "delivery_ambiguous",
                 "response_confidence": "failed",
                 "turn_id": record.turn_id,
@@ -840,10 +839,9 @@ class ChatDeliveryJournal:
     def _compact_locked(self, conn: sqlite3.Connection, now: float) -> dict[str, int]:
         ambiguous_payload, ambiguous_hash = _canonical_response(
             {
-                "response": (
-                    "The prior chat execution ended without an authoritative terminal "
-                    "receipt. Its idempotency key is fenced from automatic replay."
-                ),
+                "response": "",
+                "notice": "The previous turn ended before its outcome was confirmed. The turn was not retried.",
+                "said_by": "runtime",
                 "status": "delivery_ambiguous",
                 "response_confidence": "failed",
             }

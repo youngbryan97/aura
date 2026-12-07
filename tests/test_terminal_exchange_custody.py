@@ -12,7 +12,7 @@ import pytest
 from fastapi.responses import JSONResponse
 
 from core.runtime.chat_delivery_journal import ChatDeliveryJournal
-from interface.routes import chat, chat_delivery, chat_preflight
+from interface.routes import chat, chat_delivery, chat_no_reply, chat_preflight
 from tests.test_chat_delivery_journal import _patch_route_identity, _payload, _request
 
 
@@ -96,7 +96,13 @@ async def test_only_sealed_bytes_enter_history_even_after_an_early_return(custod
 
     @chat_delivery._paired_chat_response_boundary
     async def handler(*, body, request):
-        exchange_id = await chat_preflight._begin_logged_exchange(body.message, session_id=body.session_id)
+        principal = chat_preflight._CHAT_REQUEST_PRINCIPAL.set("owner:bryan")
+        surface = chat_preflight._CHAT_REQUEST_SURFACE.set("owner")
+        try:
+            exchange_id = await chat_preflight._begin_logged_exchange(body.message, session_id=body.session_id)
+        finally:
+            chat_preflight._CHAT_REQUEST_SURFACE.reset(surface)
+            chat_preflight._CHAT_REQUEST_PRINCIPAL.reset(principal)
         exchange_ids.append(exchange_id)
         if not early_return:
             result = await chat_preflight._complete_logged_exchange(exchange_id, body.message, "The discarded draft.")
@@ -109,21 +115,31 @@ async def test_only_sealed_bytes_enter_history_even_after_an_early_return(custod
     response = _payload(await handler(body=body, request=request))
     assert len(writes) == 1
     assert writes[0]["aura_response"] == response["response"]
-    assert writes[0]["exchange_id"] == exchange_ids[0]
+    assert writes[0]["exchange_id"] == response["history_exchange_id"] == exchange_ids[0]
+    assert response["history_exchange_id"] != response["turn_id"]
     entry = chat_preflight._conversation_log[0]
     assert entry["status"] == "complete"
     assert entry["aura"] == response["response"]
     assert entry["metadata"]["delivered_response_sha256"] == hashlib.sha256(response["response"].encode()).hexdigest()
-    await handler(body=body, request=request)
+    replay = _payload(await handler(body=body, request=request))
+    assert replay["history_exchange_id"] == response["history_exchange_id"]
     assert len(writes) == 1
     assert len(chat_preflight._conversation_log) == 1
     assert chat_preflight._TERMINAL_EXCHANGES.get() is None
 
 
 @pytest.mark.asyncio
-async def test_cancelled_turn_finishes_its_pending_history_without_learning_a_draft(custody):
+@pytest.mark.parametrize("stop", ["user", "transport"])
+async def test_an_interrupted_turn_keeps_a_runtime_notice_without_learning_it(custody, monkeypatch, stop):
     journal, writes = custody
     entered = asyncio.Event()
+    notices = []
+
+    async def persist_notice(exchange_id, session, user, notice):
+        notices.append((exchange_id, session, user, notice))
+        return "committed"
+
+    monkeypatch.setattr(chat_no_reply, "_persist_terminal_notice", persist_notice)
 
     @chat_delivery._paired_chat_response_boundary
     async def handler(*, body, request):
@@ -134,20 +150,32 @@ async def test_cancelled_turn_finishes_its_pending_history_without_learning_a_dr
         except asyncio.CancelledError:
             from core.runtime.what_stops_it import current
 
-            assert current().stopping.stopped
-            assert current().stopping.why == chat_delivery.USER_CANCEL_REASON
+            if stop == "user":
+                assert current().stopping.stopped
+                assert current().stopping.why == chat_delivery.USER_CANCEL_REASON
             raise
 
-    task = asyncio.create_task(handler(body=chat.ChatRequest(message="Think", session_id="session-1"), request=_request("cancel-history")))
+    body = chat.ChatRequest(message="Think", session_id="session-1")
+    request = _request("cancel-history")
+    task = asyncio.create_task(handler(body=body, request=request))
     await asyncio.wait_for(entered.wait(), 2)
     identity = next(iter(chat_delivery._executing_deliveries))
-    chat_delivery.request_delivery_cancellation(await journal.get(identity))
-    response = _payload(await task)
-    assert response["status"] == "cancelled_by_user"
-    assert len(writes) == 1
-    assert writes[0]["aura_response"] == response["response"]
-    assert writes[0]["enqueue_memory_log"] is False
-    assert chat_preflight._conversation_log[0]["status"] == "complete"
+    if stop == "user":
+        chat_delivery.request_delivery_cancellation(await journal.get(identity))
+        response = _payload(await task)
+        assert response["status"] == "cancelled_by_user"
+    else:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        response = _payload(await handler(body=body, request=request))
+        assert response["status"] == "delivery_ambiguous"
+        await chat_preflight.reconcile_terminal_history(journal)
+    assert response["response"] == "" and response["said_by"] == "runtime"
+    assert not writes
+    entry, = chat_preflight._conversation_log
+    assert entry["status"] == "complete" and entry["unanswered"]
+    assert notices == [(entry["id"], "session-1", "Think", response["notice"])]
 
 
 @pytest.mark.asyncio

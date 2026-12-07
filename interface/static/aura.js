@@ -3306,26 +3306,46 @@ function discardChatDraft(item) {
     item.streamDiv = null;
 }
 
+function chatUserBubble(item, messages = DOM.messages || $('messages')) {
+    return Array.from(messages?.children || []).find(node =>
+        node.dataset.chatRequestKey === item.idempotencyKey);
+}
+
 function renderChatDeliveryAnswer(item, data) {
     discardChatDraft(item);
-    if (!String(data.response || '').trim() && String(data.notice || '').trim()) {
-        appendMsg('system', String(data.notice), false, { system: true, diagnostic: true });
-        return;
-    }
     const messages = DOM.messages || $('messages');
     const identity = String(data.turn_id || item.turnId || item.idempotencyKey);
+    const candidate = String(data.history_exchange_id || '');
+    const exchangeId = /^[0-9a-f]{32}$/.test(candidate) ? candidate : '';
+    const notice = !String(data.response || '').trim() && String(data.notice || '').trim();
+    const role = notice ? 'system' : 'aura';
+    const historyId = exchangeId && (notice ? `${exchangeId}:notice` : exchangeId);
+    let user = chatUserBubble(item, messages);
+    if (exchangeId && user) {
+        const restoredUser = Array.from(messages.children).find(node =>
+            node !== user && node.dataset.historyRole === 'user' && node.dataset.historyTurnId === exchangeId);
+        if (restoredUser) {
+            user.remove();
+            user = restoredUser;
+        } else {
+            user.dataset.historyTurnId = exchangeId;
+            user.dataset.historyRole = 'user';
+        }
+    }
     const existing = Array.from(messages.children).find(node =>
-        node.dataset.deliveryTurnId === identity);
+        node.dataset.deliveryTurnId === identity
+        || (historyId && node.dataset.historyTurnId === historyId && node.dataset.historyRole === role));
     if (existing) {
-        markReplyConfidence(existing, data.response_confidence);
+        if (!notice) markReplyConfidence(existing, data.response_confidence);
         return;
     }
-    const metadata = { deliveryTurnId: identity };
+    const metadata = { deliveryTurnId: identity, historyTurnId: historyId };
+    if (notice) Object.assign(metadata, { system: true, diagnostic: true });
     if (data.thought) metadata.thought = data.thought;
     if (data.response_confidence) metadata.responseConfidence = data.response_confidence;
-    // A file the turn wrote out of her reply: shown beneath her words, never written into them.
+    // A file the turn wrote out of her reply is shown beneath her words.
     if (data.saved_file) metadata.savedFile = String(data.saved_file);
-    appendMsg('aura', data.response, false, metadata);
+    appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, user?.nextSibling || null);
 }
 
 function handleWsEvent(data) {
@@ -6032,33 +6052,6 @@ function drainQueuedChatMessages() {
     void runChatRequest(next, { messageAlreadyRendered: !!next.rendered });
 }
 
-function visibleUserMessageMatches(message) {
-    const container = DOM.messages || $('messages');
-    if (!container || typeof container.querySelectorAll !== 'function') return false;
-    const expected = String(message || '').trim();
-    if (!expected) return false;
-    const visible = Array.from(container.querySelectorAll('.msg.user')).slice(-12);
-    // Compare against the MESSAGE, not the bubble.
-    //
-    // LIVE DEFECT, 2026-08-10. The same user message appeared twice in the
-    // transcript, 27 seconds apart, from a single send — the server logged
-    // exactly one turn, so this was a duplicate render, and this guard is what
-    // should have stopped it.
-    //
-    // appendMsg renders the timestamp INSIDE the bubble:
-    //   <div class="msg-content">…</div><div class="msg-meta">09:09:10</div>
-    // so node.textContent is "…sure?09:09:10" while `expected` is "…sure?".
-    // The equality could never hold, and a guard that never fires reads
-    // exactly like a guard that was never needed.
-    return visible.some(node => {
-        const content = node.querySelector('.msg-content');
-        const rendered = String(
-            (content ? content.textContent : node.textContent) || ''
-        ).trim();
-        return rendered === expected;
-    });
-}
-
 function chatDeliveryEnvelope(httpStatus, payload, { source = 'post' } = {}) {
     const outer = payload && typeof payload === 'object' ? payload : {};
     const wrappedTerminal = (
@@ -6434,8 +6427,8 @@ async function runChatRequest(value, { messageAlreadyRendered = false } = {}) {
     if (regenBtn) regenBtn.style.display = 'inline-flex';
 
     state.userScrolledUp = false;
-    if (!messageAlreadyRendered && !visibleUserMessageMatches(msg)) {
-        appendMsg('user', msg);
+    if (!messageAlreadyRendered && !chatUserBubble(item)) {
+        appendMsg('user', msg, false, { chatRequestKey: item.idempotencyKey });
         item.rendered = true;
     }
     const typingInd = $('typing-ind');
@@ -6595,8 +6588,12 @@ async function runChatRequest(value, { messageAlreadyRendered = false } = {}) {
 
         if (!outcome.ok) {
             // A turn with no reply of hers carries the runtime's notice; it is drawn as the runtime's, never as hers.
-            const failureText = data.notice || data.response || 'Communication error. Check connection.';
-            appendMsg('system', failureText, false, { system: true, diagnostic: true });
+            if (data.notice && !data.response) {
+                renderChatDeliveryAnswer(item, data);
+            } else {
+                appendMsg('system', data.response || 'Communication error. Check connection.', false,
+                    { system: true, diagnostic: true });
+            }
             return;
         }
 
@@ -6818,7 +6815,9 @@ $('chat-form').onsubmit = async e => {
     });
     if (!item) return;
     flushTypingSignal({ submitted: true, messageCharsOverride: msg.length });
-    appendMsg('user', msg, false, { attachmentNames: attached.map(entry => entry.name) });
+    appendMsg('user', msg, false, {
+        chatRequestKey: item.idempotencyKey, attachmentNames: attached.map(entry => entry.name),
+    });
     pendingAttachments.length = 0;
     renderAttachmentChips();
     setChatPanelState('thinking');
@@ -6972,6 +6971,7 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
     if (metadata.transcriptEvent === true) div.dataset.transcriptEvent = 'true';
     if (remarkId) div.dataset.transcriptRemarkId = remarkId;
     if (metadata.deliveryTurnId) div.dataset.deliveryTurnId = String(metadata.deliveryTurnId);
+    if (metadata.chatRequestKey) div.dataset.chatRequestKey = String(metadata.chatRequestKey);
     if (metadata.historyTurnId) {
         div.dataset.historyTurnId = String(metadata.historyTurnId);
         div.dataset.historyRole = role;

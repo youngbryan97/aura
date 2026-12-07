@@ -106,10 +106,13 @@ async def finalize_terminal_exchanges(
 ) -> bool:
     """Persist the exact sealed answer, including early returns and cancellation."""
     reply = str(payload.get("response") or "")
-    if not reply.strip():
+    if (not reply.strip() or payload.get("delivery_state") == "ambiguous"
+            or payload.get("status") == "cancelled_by_user"):
         from .chat_no_reply import close_unanswered_exchanges
 
-        return await close_unanswered_exchanges(capture, payload) if payload.get("notice") else not capture.exchanges
+        # Older terminal records put the runtime text in their response field.
+        notice = str(payload.get("notice") or reply).strip()
+        return await close_unanswered_exchanges(capture, {"notice": notice}) if notice else not capture.exchanges
     committed = True
     token = _TERMINAL_EXCHANGES.set(None)
     try:

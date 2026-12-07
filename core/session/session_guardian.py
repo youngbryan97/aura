@@ -242,7 +242,7 @@ class SessionGuardian:
             return
         if record.state is DeliveryState.COMPLETED and str(payload.get("response") or "").strip():
             answered = True
-        elif record.state is DeliveryState.FAILED and no_reply:
+        elif record.state is DeliveryState.FAILED and no_reply and payload.get("status") != "cancelled_by_user":
             answered = False
         else:
             # Cancellation, approval and other control outcomes do not establish

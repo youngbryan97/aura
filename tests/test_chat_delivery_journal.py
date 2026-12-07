@@ -1286,7 +1286,8 @@ async def test_a_turn_left_running_by_a_process_that_is_gone_is_settled_without_
     monkeypatch.setattr(journal_module.time, "time", lambda: began + 30.0)
     settled = await journal.get(_identity())
     assert settled.state is DeliveryState.AMBIGUOUS and settled.terminal
-    assert "restarted" in str((settled.response or {}).get("response"))
+    assert settled.response["response"] == "" and settled.response["said_by"] == "runtime"
+    assert "restarted" in settled.response["notice"]
 
 
 @pytest.mark.asyncio
