@@ -4,10 +4,8 @@ The mind doesn't suggest how the mouth speaks. It dictates.
 
 This module reads Aura's full substrate state — neurochemicals, affect,
 homeostasis drives, unified field coherence, personality, social context —
-and compiles it into a concrete SpeechProfile: hard, quantitative constraints
-that the LLM MUST obey and the ResponseShaper enforces post-generation.
-
-The LLM is the voicebox. This is the brain telling it what to do.
+and compiles it into a concrete SpeechProfile for sampling and optional
+post-generation shaping.
 """
 from __future__ import annotations
 
@@ -29,11 +27,7 @@ logger = logging.getLogger("Voice.SpeechProfile")
 
 @dataclass
 class SpeechProfile:
-    """Hard linguistic constraints compiled from substrate state.
-
-    These are NOT suggestions. The ResponseShaper enforces them post-LLM.
-    The ContextAssembler injects them as non-negotiable rules pre-LLM.
-    """
+    """Sampler and shaping settings compiled from substrate state."""
 
     # ── Length & Structure ────────────────────────────────────────────────
     word_budget: int = 80                   # max words in response
@@ -83,7 +77,7 @@ class SpeechProfile:
     substrate_snapshot: Dict[str, float] = field(default_factory=dict)
 
     def to_constraint_block(self) -> str:
-        """Compile into a hard constraint block for LLM system prompt injection."""
+        """Render the compiled profile for diagnostic display."""
         lines = [
             "## VOICE CONSTRAINTS (SUBSTRATE-ENFORCED — NON-NEGOTIABLE)",
             f"- WORD BUDGET: ~{self.word_budget} words. Use the space you need to express your thought fully. This is enforced post-generation.",

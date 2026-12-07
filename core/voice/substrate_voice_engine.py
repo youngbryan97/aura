@@ -4,7 +4,7 @@
 
 This is the "I" — the unified executive that sits between Aura's substrate
 (the mind) and the LLM (the voicebox). It reads every substrate system,
-compiles a SpeechProfile, injects hard constraints into the prompt,
+compiles a SpeechProfile for sampling,
 applies post-LLM shaping, and manages follow-up behavior.
 
 The LLM is still the creative engine — it generates the semantic content,
@@ -14,7 +14,7 @@ produces the sounds, but you don't think about HOW to form each phoneme —
 you just think the thought and the mouth shapes it.
 
 Integration points:
-  - PRE-LLM:  Injects voice constraint block into system prompt
+  - PRE-LLM:  Provides sampler settings
   - POST-LLM: Shapes raw output via ResponseShaper
   - FOLLOW-UP: Decides and schedules organic follow-ups
   - GATING:    Can suppress response entirely (silence is valid)
@@ -118,7 +118,7 @@ class SubstrateVoiceEngine:
 
     Usage in the pipeline:
         1. engine.compile_profile(state, user_message)  → SpeechProfile
-        2. engine.get_constraint_block()                 → str (for system prompt)
+        2. engine.get_generation_params()                → sampler settings
         3. [LLM generates response]
         4. engine.shape_response(raw_response)           → str | List[str]
         5. engine.decide_followup(user_msg, response)    → FollowupDecision
@@ -272,19 +272,11 @@ class SubstrateVoiceEngine:
         return False
 
     # ══════════════════════════════════════════════════════════════════════
-    # 2. CONSTRAINT INJECTION — hard rules for the LLM prompt
+    # 2. PROFILE READOUTS
     # ══════════════════════════════════════════════════════════════════════
 
     def get_constraint_block(self) -> str:
-        """Get the hard constraint block to inject into the system prompt.
-
-        This replaces the old prose-hint approach. Instead of "You're carrying
-        friction — don't perform warmth", we say:
-        "WORD BUDGET: 25. NO EXCLAMATION. LOWERCASE. FRAGMENTS."
-
-        The LLM can still be creative within these bounds, but the bounds
-        are non-negotiable.
-        """
+        """Render the profile for diagnostics."""
         if not self._current_profile:
             return ""
         return self._current_profile.to_constraint_block()

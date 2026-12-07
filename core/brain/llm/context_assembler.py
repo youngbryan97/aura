@@ -66,13 +66,9 @@ _ADDRESSES_HER = re.compile(r"\b(you|your|yours|yourself|aura)\b", re.IGNORECASE
 _TRUST_BINDING_MAX_AGE_S = 900.0
 
 
-# Characters of system-prompt tail that trimming must NEVER surrender. The
-# few-shot voice anchor and the [STRUCTURAL CONSTRAINT] block are appended
-# last so they bind the model; if budget pressure deletes them the prompt
-# silently loses its identity and honesty constraints while still looking
-# well-formed. Sized to hold the constraint block plus the casual/voice
-# addendum with headroom.
-_STRUCTURAL_TAIL_RESERVE_CHARS = 1400
+# Reserve the tail for the latest context, which includes active commitments
+# and running tasks when those owners have records to report.
+_PROMPT_TAIL_RESERVE_CHARS = 1400
 
 # How much of an old assistant turn survives compaction, and how much head an
 # omission receipt carries. Both are "enough to recognise what this was", not
@@ -1090,7 +1086,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
         mods = getattr(state.cognition, 'modifiers', {}) or {}
         response_mods = getattr(state, "response_modifiers", {}) or {}
 
-        mood_hint, substrate_constraint_block = ContextAssembler._build_system_prompt_compile_substrate_voice(affect, black_box_steering)
+        mood_hint = ContextAssembler._build_system_prompt_mood_reading(affect, black_box_steering)
 
         homeo_hint = ""
         if not black_box_steering and mods.get('mood_prefix'):
@@ -1300,7 +1296,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
             base = (
                 f"{identity_block}\n"
                 f"{identity_rag_context}"
-                f"{substrate_constraint_block}\n"
                 f"{requirements}\n"
                 f"{state_section}"
                 f"{personality_block}"
@@ -1515,16 +1510,10 @@ class ContextAssembler(_BuildsThePromptBlocks):
         if len(base) > cap:
             trim_notice = "\n\n[... mid-prompt trimmed for latency ...]\n\n"
 
-            # BUDGET ORDER IS THE CONTRACT. The tail carries the identity
-            # anchor and the [STRUCTURAL CONSTRAINT] block, appended last
-            # precisely so they bind the model and cannot be overwritten or
-            # ignored. It is therefore reserved FIRST and is never surrendered
-            # to optional middle blocks: an oversized reserved_middle used to
-            # starve tail_budget to zero and delete the constraint outright,
-            # while a final base[:cap] clamp cut from the END and removed the
-            # same tail — both inverting the policy this block exists to serve.
+            # Hold the latest context at the tail before admitting optional
+            # middle blocks. A prefix-only clamp would discard that context.
             notice_len = len(trim_notice)
-            guaranteed_tail = min(len(base), _STRUCTURAL_TAIL_RESERVE_CHARS)
+            guaranteed_tail = min(len(base), _PROMPT_TAIL_RESERVE_CHARS)
 
             head_budget = max(0, min(cap // 3, max(0, cap - guaranteed_tail - notice_len)))
             tail_budget = max(guaranteed_tail, cap - head_budget - notice_len)

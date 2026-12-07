@@ -386,32 +386,12 @@ class _BuildsThePromptBlocks:
         return is_casual, objective
 
     @staticmethod
-    def _build_system_prompt_compile_substrate_voice(
-        affect: Any,
-        black_box_steering: Any,
-    ) -> tuple[Any, Any]:
-        # Compile substrate voice constraints
-        from .context_assembler import (
-            ContextAssembler,
-            logger,
-            record_degradation,
-        )
+    def _build_system_prompt_mood_reading(affect: Any, black_box_steering: bool) -> str:
+        """Render measured affect without imposing a speaking style."""
+        from .context_assembler import ContextAssembler
 
-        substrate_constraint_block = ""
-        try:
-            from core.voice.substrate_voice_engine import get_substrate_voice_engine
-            if not black_box_steering:
-                sve = get_substrate_voice_engine()
-                # Profile is compiled during response generation phase;
-                # here we just pull the constraint block if already compiled
-                if sve.get_current_profile():
-                    substrate_constraint_block = sve.get_constraint_block()
-        except (ImportError, AttributeError, RuntimeError) as _e:
-            record_degradation('context_assembler', _e)
-            logger.debug("SubstrateVoiceEngine constraint injection skipped: %s", _e)
-
-        # Minimal affect context — NOT prose hints, just raw state for the LLM's
-        # creative engine to work with. The hard constraints above do the real work.
+        if black_box_steering:
+            return ""
         affect_lines = []
         if affect.valence < -0.3:
             affect_lines.append(f"Mood: negative ({ContextAssembler._self_state_number(affect.valence, low=-1.0, high=1.0, signed=True)})")
@@ -422,8 +402,7 @@ class _BuildsThePromptBlocks:
         elif affect.arousal < 0.3:
             affect_lines.append(f"Energy: low ({ContextAssembler._self_state_number(affect.arousal, low=0.0, high=1.0)})")
 
-        mood_hint = "" if black_box_steering else (" | ".join(affect_lines) if affect_lines else "")
-        return mood_hint, substrate_constraint_block
+        return " | ".join(affect_lines)
 
     @staticmethod
     def _build_system_prompt_ledger_non_decaying(

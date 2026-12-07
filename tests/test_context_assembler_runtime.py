@@ -73,6 +73,27 @@ def test_the_prompt_path_does_not_call_the_stakes_organ():
     )
 
 
+def test_system_prompt_does_not_turn_the_voice_profile_into_instructions(monkeypatch):
+    from core.voice import substrate_voice_engine
+
+    class Voice:
+        def get_current_profile(self):
+            return object()
+
+        def get_constraint_block(self):
+            raise AssertionError("Prompt assembly consulted the voice directive renderer")
+
+    monkeypatch.setattr(substrate_voice_engine, "get_substrate_voice_engine", Voice)
+    state = AuraState.default()
+    state.cognition.current_objective = "What led you to feel differently during this discussion?"
+    state.affect.valence = 0.65
+
+    prompt = ContextAssembler.build_system_prompt(state)
+
+    assert "Mood: positive" in prompt
+    assert "VOICE CONSTRAINTS" not in prompt
+
+
 class ToolAffordanceRecorder:
     def __init__(self):
         self.calls = 0

@@ -205,16 +205,19 @@ def test_attention_gate_unusable_output_is_rejected(monkeypatch):
     assert messages[-1]["role"] == "user"
 
 
-def test_oversized_system_prompt_preserves_structural_constraint_tail(monkeypatch):
-    """Trimming must never delete the tail it exists to protect.
+def test_oversized_system_prompt_preserves_active_commitment_tail(monkeypatch):
+    from types import SimpleNamespace
 
-    The identity anchor and STRUCTURAL CONSTRAINT block are appended last so
-    they cannot be overwritten or ignored. The final safety clamp used to be
-    ``base[:cap]``, which cut from the END and removed exactly that tail.
-    """
+    from core.agency import commitment_engine
+
     state = AuraState.default()
-    # An unconditional block far larger than the cap, routed through the
-    # trim-preserved middle, drives the trimming path to its overflow clamp.
+    state.cognition.current_objective = "Review the remaining architecture work and describe the open issues."
+    commitment = "The restore experiment is awaiting its first observation."
+    monkeypatch.setattr(
+        commitment_engine,
+        "get_commitment_engine",
+        lambda: SimpleNamespace(get_context_block=lambda: commitment),
+    )
     monkeypatch.setattr(
         ContextAssembler,
         "_build_identity_rag_context",
@@ -223,16 +226,9 @@ def test_oversized_system_prompt_preserves_structural_constraint_tail(monkeypatc
 
     prompt = ContextAssembler.build_system_prompt(state)
 
-    assert "[... mid-prompt trimmed for latency ...]" in prompt, (
-        "fixture must actually trigger the trimming path"
-    )
-    assert "[STRUCTURAL CONSTRAINT" in prompt, (
-        "the structural constraint must survive prompt trimming"
-    )
-    assert prompt.rstrip().endswith(
-        "Evidence comes from causal coupling, persistence, receipts, lesions, "
-        "external tasks, and long-run autonomy."
-    )
+    assert "[... mid-prompt trimmed for latency ...]" in prompt
+    assert "Aura Luna is the local cognitive runtime." in prompt
+    assert commitment in prompt
 
 
 def test_json_instruction_does_not_request_internal_chain_of_thought():
