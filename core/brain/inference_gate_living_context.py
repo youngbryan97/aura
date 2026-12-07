@@ -191,7 +191,7 @@ class _BuildsTheLivingContext:
     ) -> dict[str, Any] | None:
         from core.brain.llm.mlx_client import _tool_arguments_schema_error
         from core.brain.llm_health_router_waiting import _await_while_it_is_working
-        from core.cognition.invoking_herself import bind_skill_arguments
+        from core.cognition.invoking_herself import bind_observed_read_arguments, bind_skill_arguments
         from core.container import ServiceContainer
         from core.conversation.turn_evidence_custody import record_turn_tools_offered
         from core.runtime.named_referents import named_referents
@@ -205,21 +205,48 @@ class _BuildsTheLivingContext:
 
         record_turn_tools_offered(sorted(tools))
         instruction = foreground_instruction(text)
-        one = the_one_asked_for(instruction, tools) if instruction.strip() else None
+        engine = ServiceContainer.get("capability_engine", default=None)
+        previous = capabilities_run_this_turn()
+        budget = _tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(text)))
+        deadline = time.monotonic() + budget
+
+        def bind() -> tuple[str | None, Any, dict[str, Any] | None, str]:
+            skills = getattr(engine, "skills", None) or {}
+            chosen = the_one_asked_for(instruction, tools) if instruction.strip() else None
+            if chosen is not None:
+                meta = skills.get(chosen)
+                if chosen in previous or meta is None:
+                    return chosen, meta, None, "The capability registration is unavailable"
+                args = bind_skill_arguments(meta, inquiry=text)
+                if args is not None:
+                    return chosen, meta, args, ""
+                args, detail = bind_observed_read_arguments(meta, text)
+                return chosen, meta, args, detail
+            observed = []
+            for name in tools:
+                if (meta := skills.get(name)) is None:
+                    continue
+                args, detail = bind_observed_read_arguments(meta, text)
+                if args is not None or detail:
+                    observed.append((name, meta, args, detail))
+            # A competing interpretation with unresolved arguments stays open.
+            # Another candidate completing first cannot resolve this ambiguity.
+            if len(observed) == 1:
+                return observed[0]
+            return None, None, None, "The runtime could not identify one action to perform."
+
+        one, meta, arguments, explanation = await asyncio.wait_for(asyncio.to_thread(bind), timeout=budget)
         if one is None:
             return {"unbound_capability": {
-                "reason": "unresolved_capability", "candidates": sorted(tools),
-                "detail": "The runtime could not identify one action to perform.",
+                "reason": "unresolved_capability", "candidates": sorted(tools), "detail": explanation,
             }}
         if one in capabilities_run_this_turn():
             return None
-
-        engine = ServiceContainer.get("capability_engine", default=None)
-        meta = (getattr(engine, "skills", None) or {}).get(one)
-        arguments = bind_skill_arguments(meta, inquiry=text) if meta is not None else None
+        if (getattr(engine, "skills", None) or {}).get(one) is not meta:
+            arguments, explanation = None, "The capability registration changed during binding"
         needs = _tool_arguments_schema_error(tools.get(one), arguments if arguments is not None else {})
         if arguments is None or needs:
-            detail = needs or "No bound inputs were established for this request"
+            detail = explanation or needs or "No bound inputs were established for this request"
             return {"unbound_capability": {
                 "tool": one, "reason": "unresolved_capability_inputs",
                 "detail": f"The runtime left {one} open. {detail}.",
@@ -237,9 +264,12 @@ class _BuildsTheLivingContext:
                 _SELF_SERVICE_EFFECT_CEILING, _REQUESTED_ARTIFACT_EFFECT_CEILING,
             },
         }
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("foreground capability budget ended during input binding")
         return await _await_while_it_is_working(
             _call_the_one(one, text, context, arguments=arguments),
-            budget_s=_tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(text))),
+            budget_s=remaining,
             user_facing=True,
             person_is_waiting=True,
         )

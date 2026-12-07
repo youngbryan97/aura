@@ -31,7 +31,13 @@ from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit
 from pydantic import Field, ValidationError, model_validator
 
 from core.engineering.units import QuantityInput
-from core.runtime.argument_types import ArgumentRole, OperationField, OperationInput, WebAddress
+from core.runtime.argument_types import (
+    ArgumentRole,
+    ClauseContent,
+    OperationField,
+    OperationInput,
+    WebAddress,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
 from core.skills.base_skill import BaseSkill
@@ -55,7 +61,9 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 
 
 class HttpRequestInput(OperationInput):
-    url: WebAddress = Field(..., description="Absolute http:// or https:// URL to request.")
+    url: Annotated[WebAddress, ClauseContent.DIRECT_OPERAND] = Field(
+        ..., description="Absolute http:// or https:// URL to request."
+    )
     method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] = Field(
         "GET", description="HTTP method. GET and HEAD only read; the rest change server state.",
         # What each method does, in the order they are listed.

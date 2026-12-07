@@ -269,6 +269,8 @@ class Held:
     inquiry_source: ReferenceObservation | None = None
     clause_content: ClauseContent | PrepositionalOperand | None = None
     clause_at: int | None = None
+    #: Full grammatical construction, when a checked relation supplies a narrower value.
+    construction_span: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -645,7 +647,8 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
               and sum(child.dep_ in ("dobj", "obj") for child in head.head.children) == 1
               and all(child.dep_ in ("det", "punct") for child in token.children)):
             operand = PrepositionalOperand(head.lemma_.casefold())
-            out.append(replace(literal, clause_content=operand, clause_at=_back(written, head.head.idx - ahead)))
+            out.append(replace(literal, clause_content=operand, clause_at=_back(written, head.head.idx - ahead),
+                               construction_span=(_back(written, head.idx - ahead), end)))
         else:
             out.append(literal)
         if sort == "quoted words" and _is_quotative_complement(token, predicates, begins, written):
@@ -1447,7 +1450,11 @@ def _addressed_intervals(
                 continue
             if last is not None and last.source != first.source:
                 continue
-            intervals.setdefault(unit, []).append((first, last))
+            construction = (raw_span(parsed[start])[0], raw_span(finish)[1])
+            intervals.setdefault(unit, []).append((
+                replace(first, construction_span=construction),
+                replace(last, construction_span=construction) if last is not None else None,
+            ))
 
     # A schema may name alternative units for the same field, and nested
     # unit labels can both read the same words. Neither grants two uses of
@@ -1891,6 +1898,72 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
                 and item.utterance_digest != digest and item.computation is None
                 and item.result_group is None and item.component_index is None]
     return [*(replace(candidate, utterance_digest=digest) for candidate in observed), *retained]
+
+
+def bind_exact_operation_request(
+    form: Any, said: str, *, eligible: Collection[str],
+) -> tuple[Inputs | None, str]:
+    """Bind a complete single-clause request using only structural observations.
+
+    The caller supplies the operations its execution contract admits. Every
+    content token must be covered by the requested operation or by a bound
+    observation. An unresolved adjunct or an unbound second operand therefore
+    cannot quietly turn into a broader default call.
+    """
+    selectors = {
+        rule.selector for info in form.model_fields.values()
+        for rule in info.metadata if isinstance(rule, OperationField)
+    }
+    if len(selectors) != 1:
+        return None, ""
+    selector, = selectors
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    parsed, ahead = _read_as_asked(plain)
+    if parsed is None:
+        return None, ""
+    sentences = tuple(parsed.sents)
+    if len(sentences) != 1:
+        return None, ""
+    root = sentences[0].root
+    requested = root.lemma_.casefold()
+    options = [option for option in operation_argument_contracts(form, selector)
+               if option.casefold() == requested and requested in eligible]
+    if (len(options) != 1
+            or requested_predicates(parsed) != frozenset({root.i})
+            or the_verbs_asked_of_her(plain) != [requested]):
+        return None, ""
+
+    inputs = what_each_input_is(
+        form, held_in(said), said=said, near=lambda _part, _fields: {},
+        order=lambda _one, _other, _first, _second: None,
+    )
+    if not inputs.ready:
+        return None, ("Open inputs include " + ", ".join(sorted(inputs.open))
+                      if inputs.open else "Input assignment did not complete")
+    if inputs.given.keys() != inputs.came_from.keys():
+        return None, "An input lacks a current literal observation"
+    if inputs.given.get(selector) != options[0]:
+        return None, "The given inputs do not support the requested operation"
+
+    spans = []
+    for name, source in inputs.came_from.items():
+        if name == selector:
+            continue
+        if (source.at is None or source.outside or source.asks or source.reference
+                or source.antecedent is not None):
+            return None, "An input lacks a current literal observation"
+        spans.append(source.construction_span or source.at)
+    for token in parsed:
+        if token.i == root.i or token.is_space or token.is_punct or token.idx < ahead:
+            continue
+        if token.head.i == root.i and token.dep_ in ("nsubj", "aux", "intj"):
+            continue
+        begin = _back(written, token.idx - ahead)
+        end = _back(written, token.idx + len(token.text) - ahead)
+        if not any(left <= begin and end <= right and begin < right for left, right in spans):
+            return None, "Part of the request is outside the bound input contract"
+    return inputs, ""
 
 
 def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] = (), said: str = "",

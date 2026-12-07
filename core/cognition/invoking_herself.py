@@ -298,6 +298,39 @@ def bind_skill_arguments(
     return _validated_skill_arguments(meta, given=given, inquiry=inquiry)[0]
 
 
+def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | None, str]:
+    """Admit a declared read operation whose arguments are all owned by this request."""
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.structured_input import extract_supplied_material
+    from core.skills.action_scope import declared_action_scopes, resolve_skill_target, within_scope
+
+    if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
+        return None, ""
+    # Do not reinterpret carried material as part of the command. Keep inline
+    # quoted arguments intact so the binder retains their original custody.
+    if markdown_fences(request) or extract_supplied_material(request).has_material:
+        return None, ""
+    target = resolve_skill_target(meta)
+    admitted = {
+        operation for operation, scope in declared_action_scopes(target).items()
+        if within_scope(scope, "read_only")
+    }
+    if not admitted:
+        return None, ""
+    form = form_of(meta)
+    if form is None:
+        return None, ""
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+
+    observed, detail = bind_exact_operation_request(form, request, eligible=admitted)
+    if observed is None:
+        return None, detail
+    bound, detail = _validated_skill_arguments(meta, given=observed.given, inquiry="")
+    if bound is None or not _stays_within(meta, bound, "read_only"):
+        return None, detail or "The validated operation exceeds the read scope"
+    return bound, ""
+
+
 def _validated_skill_arguments(
     meta: Any, *, given: Mapping[str, Any] | None, inquiry: str,
 ) -> tuple[dict[str, Any] | None, str]:

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 def _handed_off(ceiling: str) -> dict:
     """Capture the authority context passed to native dispatch."""
@@ -102,3 +104,93 @@ def test_the_permission_model_still_asks_when_nobody_authorised() -> None:
     model = Path("core/capabilities/permission_model.py").read_text(encoding="utf-8")
     assert 'context.get("user_explicitly_authorized", False)' in model
     assert "Requires user confirmation" in model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("skill_name", "request_text", "expected"), [
+    ("file_operation", "Read `/tmp/notes.txt` lines 2 through 4",
+     {"action": "read", "path": "/tmp/notes.txt", "start_line": 2, "end_line": 4}),
+    ("http_request", "GET https://example.com/report",
+     {"method": "GET", "url": "https://example.com/report"}),
+    ("file_operation", "Read /tmp/notes.txt unless the export is private", None),
+    ("file_operation", "Read /tmp/notes.txt and /tmp/other.txt", None),
+    ("file_operation", "Read /tmp/notes.txt, first paragraph only", None),
+    ("file_operation", "Don't read /tmp/notes.txt", None),
+    ("file_operation", "Delete /tmp/notes.txt", None),
+    ("http_request", "GET https://example.com/report with Authorization: Bearer secret", None),
+])
+async def test_foreground_dispatch_demands_complete_observed_read_inputs(
+    monkeypatch, skill_name, request_text, expected,
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.brain import inference_gate_living_context as living
+    from core.brain.inference_gate import InferenceGate
+    from core.capability_engine import SkillMetadata
+    from core.container import ServiceContainer
+    from core.skills.file_operation import FileOperationSkill
+    from core.skills.http_request import HttpRequestSkill
+
+    skill = {FileOperationSkill.name: FileOperationSkill, HttpRequestSkill.name: HttpRequestSkill}[skill_name]
+    meta = SkillMetadata(name=skill.name, description=skill.description, input_model=skill.input_model,
+                         skill_class=skill, effect_scope=getattr(skill, "effect_scope", "state_mutation"))
+    monkeypatch.setattr(ServiceContainer, "get", lambda *args, **kwargs: SimpleNamespace(skills={skill.name: meta}))
+    monkeypatch.setattr(living, "the_one_asked_for", lambda *_args: skill.name)
+    dispatch = AsyncMock(return_value={"tool_calls": []})
+    monkeypatch.setattr(living, "_call_the_one", dispatch)
+
+    result = await InferenceGate._tool_grounded_answer_part_1(
+        "read_only", object(), "user", [skill.name], request_text, 60.0,
+        {skill.name: {"parameters": skill.input_model.model_json_schema()}},
+    )
+    if expected is None:
+        dispatch.assert_not_awaited()
+        assert result["unbound_capability"]["reason"] == "unresolved_capability_inputs"
+        assert "Bearer secret" not in result["unbound_capability"]["detail"]
+    else:
+        dispatch.assert_awaited_once()
+        assert dispatch.await_args.args[:2] == (skill.name, request_text)
+        args = dispatch.await_args.kwargs["arguments"]
+        assert {name: value for name, value in args.items() if value is not None} == expected
+        assert dispatch.await_args.args[2]["authorised_effect_scope"] == "read_only"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_contract", [False, True])
+async def test_the_read_contract_can_resolve_a_working_set_but_leaves_equal_matches_open(
+    monkeypatch, same_contract,
+):
+    from unittest.mock import AsyncMock
+
+    from core.brain import inference_gate_living_context as living
+    from core.brain.inference_gate import InferenceGate
+    from core.capability_engine import CapabilityEngine, SkillMetadata
+    from core.container import ServiceContainer
+    from core.skills.file_operation import FileOperationSkill
+    from core.skills.http_request import HttpRequestSkill
+
+    engine = CapabilityEngine()
+    engine.reload_skills()
+    if same_contract:
+        competing = SkillMetadata(name="also_reads", description="Reads a different store.",
+                                   input_model=FileOperationSkill.input_model, skill_class=FileOperationSkill)
+    else:
+        competing = engine.skills[HttpRequestSkill.name]
+    engine.skills[competing.name] = competing
+    base = engine.skills[FileOperationSkill.name]
+    offered = {meta.name: {"parameters": meta.schema_def} for meta in (base, competing)}
+    monkeypatch.setattr(ServiceContainer, "get", lambda *args, **kwargs: engine)
+    dispatch = AsyncMock(return_value={"tool_calls": []})
+    monkeypatch.setattr(living, "_call_the_one", dispatch)
+
+    response = await InferenceGate._tool_grounded_answer_part_1(
+        "read_only", object(), "user", list(offered), "Read /tmp/notes.txt", 60.0, offered,
+    )
+    if same_contract:
+        dispatch.assert_not_awaited()
+        assert response["unbound_capability"]["reason"] == "unresolved_capability"
+    else:
+        dispatch.assert_awaited_once()
+        assert dispatch.await_args.args[0] == base.name
+        assert dispatch.await_args.kwargs["arguments"]["path"] == "/tmp/notes.txt"

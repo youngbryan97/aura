@@ -64,6 +64,13 @@ preposition as a destination. An independently grounded effect forecast can also
 restrict its inputs. A test narrowed a line-count proof using the requested interval and rejected a conflicting
 prior observation. The text-only replay supplied no forecasts, so the choice of those ten file operations remains open.
 
+Foreground dispatch can use a restricted structural binding when a single action names an admitted observation
+operation and every content token belongs to the operation or a bound argument. It uses the same declarations
+for file and HTTP inputs, preserves exact line ranges when supplied, and leaves competing or incomplete
+interpretations open. The execution gateway still checks scope and authority. This path was exercised with an
+isolated runtime catalogue at the chat dispatch boundary. The broader language binder still needs held-out
+measurement and a dispatch contract for actions with effects.
+
 For a supplied injective coordinate-wise affine transition, the space carries its previous cuts forward
 and intersects the resulting possibilities with the next observation. Transitions that merge states need
 an image representation that accounts for overlapping predecessors.
