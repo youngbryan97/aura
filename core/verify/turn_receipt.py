@@ -466,7 +466,7 @@ def record_floor_problem_outcome(*, kind: str, status: str, work: int | None = N
                                  reused: bool = False, receipt_sha256: str = "") -> None:
     """Count a bounded solver invocation once in the parent turn."""
     receipt = _CURRENT.get()
-    if receipt is None or kind not in ("minimax", "regime", "transition") or status not in (
+    if receipt is None or kind not in ("minimax", "regime", "transition", "observation") or status not in (
         "proved", "refuted", "unresolved", "invalid", "unavailable",
     ):
         return

@@ -37,6 +37,8 @@ from core.cognition.integer_possibilities import (
     IntegerChoices as IntegerChoices,
     IntegerPossibilities,
     IntegerProgressions,
+    _axis_work,
+    _intersect,
     _intersect_axis,
     choices_size as _choices_size,
     integer_choices as integer_choices,
@@ -557,6 +559,41 @@ def classify_floor_program(
 
     record_floor_class_work(meter.used, Counter(cell.status for cell in classes if cell.status != "computed"))
     return FloorPartition(tuple(classes), meter.used, restriction_terms)
+
+
+def joint_floor_outcomes(
+    left: FloorPartition, right: FloorPartition, worlds: IntegerPossibilities, *, fuel: int,
+) -> tuple[Counter[tuple[int, int]] | None, int]:
+    """Count joint outcomes of two complete classifications on the same worlds."""
+    if not left.complete or not right.complete:
+        return None, 0
+    meter = _Meter(fuel)
+    population_work = worlds.representation_work
+    counts: Counter[tuple[int, int]] = Counter()
+    try:
+        for first in left.classes:
+            if first.outcome is None:
+                return None, meter.used
+            first_names = {name for name, _ in first.domain}
+            first_work = sum(_axis_work(values) for _, values in first.domain)
+            for second in right.classes:
+                if second.outcome is None:
+                    return None, meter.used
+                second_work = sum(_axis_work(values) for _, values in second.domain)
+                meter.step(1 + first_work + second_work)
+                common = _intersect(first.domain, dict(second.domain))
+                if common is None:
+                    continue
+                # Partition cells can have large cardinality. Pay for the
+                # signed representation visited, including each intersection.
+                meter.step(population_work + worlds.term_count * (first_work + second_work))
+                extra = tuple(axis for axis in second.domain if axis[0] not in first_names)
+                count = worlds.count_product(common + extra)
+                if count:
+                    counts[first.outcome, second.outcome] += count
+    except OutOfFuel:
+        return None, meter.used
+    return counts, meter.used
 
 
 def observe_floor_result(

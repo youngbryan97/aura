@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 import json
 import sqlite3
 from dataclasses import replace
@@ -10,7 +11,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
-from core.cognition.floor_classes import OpenFloorProgram
+from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, joint_floor_outcomes
 from core.cognition.floor_domain_discovery import (
     discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
 )
@@ -120,16 +121,33 @@ class FloorTransitionStep(_Request):
     observations: dict[_Name, int] = Field(default_factory=dict, max_length=16)
 
 
-class FloorTransitionProblem(FloorTransitionStep):
-    kind: Literal["transition"]
+class _FloorState(_Request):
     state_space: dict[_Name, _Choices] = Field(min_length=1, max_length=16)
     refutations: list[FloorSourceExclusion] = Field(default_factory=list, max_length=128)
+
+
+class FloorTransitionProblem(FloorTransitionStep, _FloorState):
+    kind: Literal["transition"]
     following: list[FloorTransitionStep] = Field(default_factory=list, max_length=15)
+
+
+class FloorObservationProbe(_Request):
+    measure: FloorTerm
+    cost_in_bits: float = Field(ge=0, allow_inf_nan=False)
+
+
+class FloorObservationProblem(_FloorState):
+    kind: Literal["observation"]
+    hypothesis: FloorTerm
+    probes: dict[_Name, FloorObservationProbe] = Field(min_length=1, max_length=32)
 
 
 class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
-    problem: Annotated[FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem, Field(discriminator="kind")]
+    problem: Annotated[
+        FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem,
+        Field(discriminator="kind"),
+    ]
     fuel: int = Field(default=50_000, ge=1, le=200_000)
     space: int = Field(default=1024, ge=1, le=8192)
 
@@ -283,6 +301,102 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
     }
 
 
+def _source_worlds(
+    problem: _FloorState, *, fuel: int, space: int,
+) -> tuple[IntegerPossibilities | None, int, str]:
+    worlds = IntegerPossibilities({name: _choices(axis) for name, axis in problem.state_space.items()},
+                                  max_terms=space)
+    work = worlds.representation_work
+    if work > fuel:
+        return None, 0, "state admission exceeded the computation budget"
+    for exclusion in problem.refutations:
+        if exclusion.where.keys() - problem.state_space.keys():
+            raise ValueError("a source refutation refers to an undeclared field")
+        axes = {name: _choices(values) for name, values in exclusion.where.items()}
+        cost = worlds.representation_work + (1 + worlds.term_count) * sum(_axis_work(axis) for axis in axes.values())
+        if work + cost > fuel:
+            return None, work, "source refutations exceeded the computation budget"
+        work += cost
+        worlds.exclude_products(((axes, exclusion.because),))
+        if worlds.deferred:
+            return None, work, "a source refutation exceeded the representation budget"
+    return worlds, work, ""
+
+
+def _observations(
+    request: FloorProblemRequest, problem: FloorObservationProblem, compiler: _Compiler,
+) -> dict[str, Any]:
+    """Rank declared measurements by information about the hypothesis partition."""
+    from core.perception.expected_information_gain import Observation, choose
+
+    scope = tuple(sorted(problem.state_space))
+    hypothesis = compiler.program(problem.hypothesis, scope)
+    probes = {name: compiler.program(probe.measure, scope) for name, probe in sorted(problem.probes.items())}
+    worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
+    if worlds is None:
+        return {"status": "unresolved", "reason": reason, "work": work}
+
+    def unresolved(reason: str) -> dict[str, Any]:
+        return {"status": "unresolved", "reason": reason, "work": work}
+
+    if work >= request.fuel:
+        return unresolved("the hypothesis partition exceeded the computation budget")
+    known = classify_floor_program(hypothesis, worlds, fuel=request.fuel - work, max_cells=request.space)
+    work += known.steps
+    if not known.complete:
+        return unresolved("the hypothesis partition could not be proved for all worlds")
+    hypothesis_counts = dict(known.counts)
+    if not hypothesis_counts:
+        return unresolved("the supplied evidence leaves no possible worlds")
+    population = sum(hypothesis_counts.values())
+    prior = {str(key): count / population for key, count in hypothesis_counts.items()}
+    if not all(prior.values()):
+        return unresolved("hypothesis probabilities exceeded the information calculation's precision")
+
+    observations, counts_by_probe = [], {}
+    receipt_space = 96_000
+    for name, probe in probes.items():
+        if work >= request.fuel:
+            return unresolved("the observation set exceeded the computation budget")
+        predicted = classify_floor_program(probe, worlds, fuel=request.fuel - work, max_cells=request.space)
+        work += predicted.steps
+        if not predicted.complete:
+            return unresolved("a measurement could not be predicted for all worlds")
+        joint, spent = joint_floor_outcomes(known, predicted, worlds, fuel=request.fuel - work)
+        work += spent
+        if joint is None:
+            return unresolved("joint outcomes exceeded the computation budget")
+        accounted: Counter[int] = Counter()
+        counts: dict[str, dict[str, str]] = {}
+        positive: dict[str, dict[str, float]] = {}
+        for (key, reading), count in sorted(joint.items()):
+            likelihood = count / hypothesis_counts[key]
+            written = _population(count)
+            if written is None or not likelihood:
+                return unresolved("joint outcomes exceeded the information calculation's precision or receipt size")
+            accounted[key] += count
+            label, outcome = str(key), str(reading)
+            counts.setdefault(outcome, {})[label] = written
+            positive.setdefault(outcome, {})[label] = likelihood
+        if accounted != hypothesis_counts:
+            return unresolved("joint outcomes did not cover exactly the retained worlds")
+        receipt_space -= len(json.dumps(counts, separators=(",", ":")))
+        if receipt_space < 0:
+            return unresolved("joint outcomes exceeded the receipt budget")
+        model = {outcome: {key: row.get(key, 0.0) for key in prior} for outcome, row in positive.items()}
+        observations.append(Observation(name, model, cost=problem.probes[name].cost_in_bits))
+        counts_by_probe[name] = counts
+
+    scores = choose(prior, observations)
+    return {
+        "status": "proved", "work": work, "population": _population(population),
+        "distribution": "uniform over the retained integer worlds",
+        "best_measurement": next((score.observation for score in scores if score.take), None),
+        "measurements": [score.to_dict() for score in scores],
+        "joint_counts": counts_by_probe,
+    }
+
+
 def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> dict[str, Any]:
     known = problem.state_space.keys()
     steps = []
@@ -294,31 +408,18 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
                for value in (*step.observations.values(), *(value for pair in changes.values() for value in pair))):
             raise ValueError("transition values exceed the Floor integer budget")
         steps.append((changes, step.observations))
-    worlds = IntegerPossibilities({name: _choices(axis) for name, axis in problem.state_space.items()},
-                                  max_terms=request.space)
-    work = worlds.representation_work
+    worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
+    if worlds is None:
+        return {"status": "unresolved", "reason": reason, "work": work, "completed_steps": []}
 
     trace = []
 
     def unresolved(reason: str) -> dict[str, Any]:
         return {
-            "status": "unresolved", "reason": reason, "work": min(work, request.fuel),
+            "status": "unresolved", "reason": reason, "work": work,
             "completed_steps": trace,
         }
 
-    if work > request.fuel:
-        return unresolved("state admission exceeded the computation budget")
-    for exclusion in problem.refutations:
-        if exclusion.where.keys() - known:
-            raise ValueError("a source refutation refers to an undeclared field")
-        axes = {name: _choices(values) for name, values in exclusion.where.items()}
-        cost = worlds.representation_work + (1 + worlds.term_count) * sum(_axis_work(axis) for axis in axes.values())
-        if work + cost > request.fuel:
-            return unresolved("source refutations exceeded the computation budget")
-        work += cost
-        worlds.exclude_products(((axes, exclusion.because),))
-        if worlds.deferred:
-            return unresolved("a source refutation exceeded the representation budget")
     initial = worlds.count()
     retained = worlds
     for index, (changes, observed) in enumerate(steps):
@@ -641,6 +742,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
         answer = _minimax(request, problem, compiler)
     elif isinstance(problem, FloorTransitionProblem):
         answer = _advance(request, problem)
+    elif isinstance(problem, FloorObservationProblem):
+        answer = _observations(request, problem, compiler)
     else:
         answer = _regime(request, problem, compiler, memory)
     return seal_floor_result(request, answer)

@@ -74,6 +74,10 @@ async def work_out_floor_problem(
     elif receipt["kind"] == "transition" and status == "refuted":
         step = receipt["conflict_step"]
         summary = f"The observation at step {step} cannot follow from the preceding states and transition."
+    elif receipt["kind"] == "observation" and status == "proved":
+        best = receipt["best_measurement"]
+        summary = (f"Under the supplied state model, I would measure {best}."
+                   if best else "Under the supplied state model, none of the measurements repays its cost.")
     elif status == "proved":
         summary = "I proved a safety invariant and a legal policy over the state space in this receipt."
         if receipt["proof_source"] in {"reverified_prior_policy", "reverified_analogue"}:

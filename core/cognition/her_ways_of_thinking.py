@@ -195,7 +195,7 @@ def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
     return observation if isinstance(observation, ObservedFloorProblem) else None
 
 
-@a_way_she_can(FLOOR_WAY, "proves a safety policy or exact minimax value from an observed integer model",
+@a_way_she_can(FLOOR_WAY, "proves policies, values, and possible outcomes from an observed integer model",
               available=lambda concern: _floor_problem(concern) is not None, exact_input=True)
 async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
     from core.cognition.floor_problem import floor_receipt_matches
