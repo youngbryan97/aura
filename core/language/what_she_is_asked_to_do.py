@@ -29,7 +29,8 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "asks_only_to_be_in", "joint_action_questions", "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
+__all__ = ["JointActionQuestion", "asks_only_to_be_in", "joint_action_questions", "referential_action_predicate",
+           "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
 
@@ -258,14 +259,44 @@ def the_acts_asked_of_her(text: str) -> list[str] | None:
     doc = _parse(words) if words else None
     if doc is None:
         return None if words else []
+    quoted = quotation_spans(words)
     asked: list[str] = []
     for act in _acts_in(doc):
+        if any(start <= act.idx < stop for start, stop in quoted):
+            continue
         left_out = {t.i for c in act.children if c.dep_ == "conj" or c.dep_ in _HANGING for t in c.subtree}
         left_out |= {c.i for c in act.children if c.dep_ in ("nsubj", "nsubjpass", "aux", "auxpass", "cc", "punct", "mark", "intj")}
         said = "".join(t.text_with_ws for t in act.subtree if t.i not in left_out).strip(" ,;.!?")
         if said:
             asked.append(said[:1].upper() + said[1:])
     return asked
+
+
+def referential_action_predicate(text: str) -> str | None:
+    """Read a direct request whose only operand refers back to something already named."""
+    document = _parse(text) if text.strip() else None
+    if document is None:
+        return None
+    acts = tuple(_acts_in(document))
+    if len(acts) != 1:
+        return None
+    act, = acts
+    if any(start <= act.idx < stop for start, stop in quotation_spans(text)):
+        return None
+    if any(_told_not_to(root) and (_subject(root) is None or _the_addressee(_subject(root)))
+           for sentence in document.sents if (root := sentence.root).pos_ in {"VERB", "AUX"}):
+        return None
+    # Keeping another complement or modifier would change the act being
+    # replayed. This reading proves only a bare referential request.
+    operands = [word for word in act.children if word.dep_ not in {"nsubj", "aux", "punct", "intj"}]
+    if len(operands) != 1:
+        return None
+    operand, = operands
+    if (operand.dep_ not in {"dobj", "obj"} or operand.pos_ != "PRON"
+            or (_person(operand) != "3" and "Dem" not in operand.morph.get("PronType"))
+            or any(not child.is_punct for child in operand.children)):
+        return None
+    return act.lemma_.casefold()
 
 
 @dataclass(frozen=True, slots=True)

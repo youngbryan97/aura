@@ -119,12 +119,42 @@ def test_where_she_is_not_sure_she_asks_about_what_is_meant(tmp_path, monkeypatc
     assert between.says("Yes", "resume") and between.begun == [request]
 
 
-@pytest.mark.parametrize(("owner", "typed", "his"), [(True, None, True), (True, "  ", False), (False, None, False)])
-def test_it_is_the_owners_only_where_the_owner_typed_it(tmp_path, monkeypatch, owner, typed, his):
+@pytest.mark.parametrize("owner", [True, False])
+def test_it_is_the_owners_only_where_the_owner_typed_it(tmp_path, monkeypatch, owner):
     between = _Between(tmp_path, monkeypatch, owner=owner)
     between.turns = [Turn("user", "Post the notice to the garden board.")]
-    assert between.says("Do it.", "sent", typed=typed)
-    assert between.begun[0].his is his
+    assert between.says("Do it.", "sent")
+    assert between.begun[0].his is owner
+
+
+@pytest.mark.parametrize(("said", "typed"), [
+    ("I'm fine.", None),
+    ("Don't do it.", None),
+    ('"Do it."', None),
+    ("Do it.", ""),
+    ("Do it. Don't do it.", None),
+    ("Could you do it quietly?", None),
+    ("Send it.", None),
+])
+def test_classifier_cannot_take_up_an_earlier_action_without_current_approval(tmp_path, monkeypatch, said, typed):
+    between = _Between(tmp_path, monkeypatch)
+    between.turns = [Turn("user", "Post the notice to the garden board.")]
+    assert not between.says(said, "sent", typed=typed)
+    assert not between.ledger.of("c") and not between.begun
+
+
+def test_an_explicit_request_to_repeat_the_same_act_can_start_work(tmp_path, monkeypatch):
+    between = _Between(tmp_path, monkeypatch)
+    between.turns = [Turn("user", "Post the notice to the garden board.")]
+    assert between.says("Post it.", "sent")
+    assert [step.do for step in between.begun[0].steps] == ["Post the notice to the garden board"]
+
+
+def test_a_quoted_prior_directive_cannot_supply_work(tmp_path, monkeypatch):
+    between = _Between(tmp_path, monkeypatch)
+    between.turns = [Turn("user", '"Post the notice to the garden board."')]
+    assert not between.says("Do it.", "sent")
+    assert not between.ledger.of("c") and not between.begun
 
 
 def test_an_unbound_model_offer_cannot_supply_the_referent_of_yes(tmp_path, monkeypatch):

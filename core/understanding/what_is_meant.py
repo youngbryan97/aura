@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from core.understanding.examples import Turn
 
-__all__ = ["Meant", "names_something", "what_it_goes_on_from"]
+__all__ = ["Meant", "confirms_the_previous_act", "names_something", "what_it_goes_on_from"]
 
 #: The kinds of word that name something.
 _NAMES = frozenset({"NOUN", "PROPN", "NUM", "SYM"})
@@ -36,6 +36,19 @@ class Meant:
     acts: tuple[str, ...]
     #: The requested acts and any addresses the person named, latest first.
     theirs: tuple[str, ...]
+
+
+def confirms_the_previous_act(typed: str, meant: Meant) -> bool:
+    """Check whether the person's new act explicitly refers back to this action."""
+    from core.language.what_she_is_asked_to_do import referential_action_predicate, the_verbs_asked_of_her
+
+    predicate = referential_action_predicate(typed)
+    if predicate is None or not meant.acts:
+        return False
+    if predicate == "do":
+        # English pro-verb with a referential object stands for the whole act.
+        return True
+    return len(meant.acts) == 1 and the_verbs_asked_of_her(meant.acts[0]) == [predicate]
 
 
 def names_something(said: str) -> bool | None:

@@ -214,12 +214,12 @@ async def take_up_what_is_asked(
     """Take up what this turn was read as asking for; whether her turn is now about work of hers. ``typed`` is what was typed
     of it (``typed_by_them``)."""
     asked = this_turn()
-    if asked is None:
+    if asked is None or asked.said != said:
         return False
     try:
         return await _take_up(
             asked, said, session_id=session_id, attachments=[str(a) for a in attachments],
-            his=_his(typed), on_admitted=on_admitted,
+            his=_his(typed), typed=typed, on_admitted=on_admitted,
         )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("carrying_out", exc, severity="warning", action="what this turn asked for was not begun")
@@ -236,7 +236,7 @@ def _his(typed: str) -> bool:
 
 async def _take_up(
     asked: Asked, said: str, *, session_id: str, attachments: list[str], his: bool,
-    on_admitted: Callable[[str], None] | None = None,
+    typed: str = "", on_admitted: Callable[[str], None] | None = None,
 ) -> bool:
     from core.runtime.watched_goal import read_named_continuation
 
@@ -245,7 +245,7 @@ async def _take_up(
         return False
     from core.understanding import carrying_out
     from core.understanding.taking_up import settle
-    from core.understanding.what_is_meant import what_it_goes_on_from
+    from core.understanding.what_is_meant import confirms_the_previous_act, what_it_goes_on_from
 
     work = await owner_work_awareness(said, session_id=session_id) if (
         asked.effect == "status" or asked.decision != "talk"
@@ -281,6 +281,8 @@ async def _take_up(
     meant, by_the_turn = None, settled.request is None and asked.effect in carrying_out.BY_THE_TURN
     if by_the_turn:
         meant = await asyncio.to_thread(what_it_goes_on_from, said, await _the_turns_before(session_id, said))
+        if asked.acts and (meant is None or not await asyncio.to_thread(confirms_the_previous_act, typed, meant)):
+            return False
     if asked.decision == "ask_first" and asked.effect in carrying_out.carriers() and waiting is None and (meant is not None or not by_the_turn):
         # Not sure it was asked for: asked, and held open, so that a yes begins it.
         request = settled.request if settled.request is not None and settled.request.stands == ASKED else ledger.asked(
