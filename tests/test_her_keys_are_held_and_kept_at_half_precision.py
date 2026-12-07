@@ -137,3 +137,19 @@ def test_mid_save_update_keeps_the_previous_durable_generation(tmp_path, monkeyp
     assert len(NonParametricMemory(DIM, path)) == 3
     assert memory.persist()
     assert len(NonParametricMemory(DIM, path)) == 4
+
+
+def test_a_wide_legacy_key_prevents_rounding_in_other_load_blocks(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(NonParametricMemory, "_key_block_rows", lambda _self: 3)
+    monkeypatch.setattr(NonParametricMemory, "MAX_KEY_NORM", float("inf"))
+    path = tmp_path / "store"
+    keys = _keys(7)
+    memory = _filled(path, keys)
+    wide = np.zeros(DIM, dtype=np.float32)
+    wide[0] = 1e5
+    assert memory.add(wide, 7, "wide", weight=0.0, provenance=EntryProvenance(source_id="fixture"))
+    memory._keys[:7] = keys
+    assert memory.persist()
+    reopened = NonParametricMemory(DIM, path)
+    assert reopened._token_ids[-1] == 7
+    assert _by_token(reopened) == _by_token(memory)

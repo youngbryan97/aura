@@ -22,6 +22,10 @@ class _StoreChangedDuringPersistence(RuntimeError):
 class _KeepsItsStoreOnDiskAndInBounds:
     """Lifted whole out of NonParametricMemory; see nonparametric_memory.py."""
 
+    def _key_block_rows(self) -> int:
+        """Bound each transient float32 key block to 2 MiB or one row."""
+        return max(1, (2 * 1024**2) // (self._dim * 4))
+
     def _ensure_capacity(self, needed: int) -> None:
         from .nonparametric_memory import (
             np,
@@ -160,14 +164,28 @@ class _KeepsItsStoreOnDiskAndInBounds:
 
             capacity = min(max(64, count), self._max)
             new_keys = np.empty((capacity, self._dim), dtype=np.float32)
-            new_keys[:count] = at_half_precision(np.asarray(keys[keep], dtype=np.float32))
-            if not np.all(np.isfinite(new_keys[:count])):
-                raise ValueError("non-parametric memory persisted keys are non-finite")
             new_norms = np.empty(capacity, dtype=np.float32)
-            norms = np.einsum("ij,ij->i", new_keys[:count], new_keys[:count])
-            if not np.all(np.isfinite(norms)) or float(np.max(norms, initial=0.0)) > self.MAX_KEY_NORM:
-                raise ValueError("non-parametric memory persisted keys overflow their norms")
-            new_norms[:count] = norms
+            rows_per_block = self._key_block_rows()
+            largest = 0.0
+            for start in range(0, count, rows_per_block):
+                stop = min(start + rows_per_block, count)
+                block = new_keys[start:stop]
+                block[:] = keys[keep[start:stop]]
+                if not np.all(np.isfinite(block)):
+                    raise ValueError("non-parametric memory persisted keys are non-finite")
+                largest = max(largest, float(np.max(np.abs(block))))
+            # Preserve the saved matrix's previous precision rule even when
+            # a wide key appears in the final block.
+            can_compact = keys.dtype != np.float16 and largest <= float(np.finfo(np.float16).max)
+            for start in range(0, count, rows_per_block):
+                stop = min(start + rows_per_block, count)
+                block = new_keys[start:stop]
+                if can_compact:
+                    block[:] = at_half_precision(block)
+                norms = np.einsum("ij,ij->i", block, block)
+                if not np.all(np.isfinite(norms)) or float(np.max(norms, initial=0.0)) > self.MAX_KEY_NORM:
+                    raise ValueError("non-parametric memory persisted keys overflow their norms")
+                new_norms[start:stop] = norms
 
             new_token_ids = [int(token_ids[i]) for i in keep]
             if not all(self._token_id_in_vocabulary(t) for t in new_token_ids):
@@ -293,7 +311,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     "exact_observations": int(self._exact_observations),
                 }
             meta["provenance"] = [record.to_dict() for record in provenance]
-            rows_per_block = max(1, (2 * 1024**2) // (shape[1] * np.dtype(np.float32).itemsize))
+            rows_per_block = self._key_block_rows()
             starts = range(0, shape[0], rows_per_block)
 
             def check_generation() -> None:
