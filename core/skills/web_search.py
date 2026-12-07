@@ -7,7 +7,7 @@ from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import InquiryContent
+from core.runtime.argument_types import InquiryContent, InquiryResultCount
 from core.runtime.errors import record_degradation
 from core.runtime.inquiry_source_contract import InquirySource
 from core.search import ResearchSearchPipeline
@@ -24,7 +24,9 @@ class WebSearchInput(BaseModel):
         ..., description="The search query to look up on the web.",
     )
     deep: bool = Field(False, description="If True, open up to the requested number of result pages.")
-    num_results: int = Field(5, ge=1, le=20, description="Number of search hits to return.")
+    num_results: Annotated[int, InquiryResultCount("article", "on")] = Field(
+        5, ge=1, le=20, description="Number of search hits to return.",
+    )
     retain: bool | None = Field(
         None,
         description="Whether Aura should retain what she learned from this search.",
@@ -155,7 +157,7 @@ class EnhancedWebSearchSkill(BaseSkill):
 
         discovery_only = _ctx.get("source_candidates_only") is True
         source_reading = not discovery_only and query_requires_source_reading(query)
-        effective_deep = not discovery_only and (deep or source_reading)
+        effective_deep = not discovery_only and (deep or source_reading or _ctx.get("read_result_pages") is True)
 
         logger.info(
             "WebSearch: '%s' (deep=%s, effective_deep=%s, retain=%s, force_refresh=%s)",

@@ -634,6 +634,15 @@ class ResearchSearchPipeline:
             "chunks": synthesized["evidence"],
             "content": "\n\n".join(item["text"] for item in synthesized["evidence"][:3]),
         }
+        if ctx.get("read_result_pages") is True:
+            result["observed_documents"] = [
+                {
+                    "url": page.resolved_url or page.url, "title": page.title, "text": page.text[:600],
+                    "evidence_kind": "article_body", "fetched": True, "fetched_at": page.fetched_at,
+                    "document_sha256": hashlib.sha256(page.text.encode("utf-8", errors="replace")).hexdigest(),
+                }
+                for page in pages
+            ]
         result["result"] = result["answer"] or result["content"] or self._format_hits(hits[:num_results])
         result["message"] = self._format_message(cleaned_query, result)
         timing_ms["total"] = round(

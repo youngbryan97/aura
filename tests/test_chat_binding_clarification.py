@@ -551,3 +551,48 @@ async def test_literal_delivery_selects_its_capability_without_composing_content
         await chat_bound_operation.run_bound_operation("Say 'The meeting moved' with Alex’s voice at rate 95.")
     assert originated[0][0] == "notify_user" and originated[0][1]["message"] == "The meeting moved"
     assert originated[1] == ("speak", {"text": "The meeting moved", "voice": "Alex", "rate": 95})
+
+
+@pytest.mark.asyncio
+async def test_counted_inquiry_separates_topic_and_counts_only_read_documents(monkeypatch):
+    from hashlib import sha256
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_preflight
+
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, web)
+    calls = []
+
+    async def dispatch(name, arguments, *, extra_context, **_context):
+        assert name == web.name and extra_context["read_result_pages"] is True
+        calls.append(arguments)
+        return {
+            "ok": True,
+            "results": [
+                {"title": "A candidate title", "url": "https://example.org/candidate", "snippet": "unread"},
+            ] * 7,
+            "observed_documents": [
+                {
+                    "title": "Wind at the cliff edge", "url": "https://example.org/report",
+                    "text": "Wind direction influenced erosion in the survey.",
+                    "fetched": True, "fetched_at": 100.0, "evidence_kind": "article_body",
+                    "document_sha256": sha256(b"observed page").hexdigest(),
+                },
+            ],
+        }
+
+    async def log_exchange(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        assert bind_observed_read_arguments(web, "Look up 40 articles on dune erosion.")[0] is None
+        assert bind_observed_read_arguments(web, "Look up seven new articles on dune erosion.")[0] is None
+        response = await clarification.run_bound_inquiry("Look up seven articles on dune erosion.")
+    assert calls == [{"query": "dune erosion", "num_results": 7}]
+    payload = json.loads(response.body)
+    assert payload["status"] == "bound_inquiry_partial"
+    assert "1 of 7 requested entries found" in payload["response"]
+    assert "A candidate title" not in payload["response"]

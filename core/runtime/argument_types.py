@@ -80,6 +80,18 @@ class InquiryContent:
 
 
 @dataclass(frozen=True, slots=True)
+class InquiryResultCount:
+    """The resource unit counted by a bound inquiry result limit."""
+
+    unit: str
+    topic_relation: str
+
+    def __post_init__(self) -> None:
+        if any(not term.isalpha() or term != term.casefold() for term in (self.unit, self.topic_relation)):
+            raise ValueError("a result limit needs an exact unit and topic relation")
+
+
+@dataclass(frozen=True, slots=True)
 class CommandOperand:
     """A one-operand command grammar exposed by a capability contract."""
 

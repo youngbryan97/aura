@@ -237,11 +237,17 @@ def _bound_inquiries(said: str) -> list[tuple[str, Any, str, dict[str, Any] | No
     return interpretations
 
 
-def _observed_entries(result: Mapping[str, Any], identity: str, limit: int, collection: str) -> list[str]:
+def _observed_entries(
+    result: Mapping[str, Any], identity: str, limit: int, collection: str, *, require_read_pages: bool = False,
+) -> list[str]:
     """Present each observed document with its own provenance."""
     from urllib.parse import urlsplit
 
     rows = result.get("results")
+    if require_read_pages:
+        from core.search.page_text import observed_page_passages
+
+        rows = observed_page_passages(result.get("observed_documents"))
     if not isinstance(rows, list):
         return []
     rendered: list[str] = []
@@ -250,7 +256,7 @@ def _observed_entries(result: Mapping[str, Any], identity: str, limit: int, coll
         if not isinstance(row, Mapping):
             continue
         title = " ".join(str(row.get("title") or "").split())[:180]
-        snippet = " ".join(str(row.get("snippet") or "").split())
+        snippet = " ".join(str(row.get("snippet") or row.get("text") or "").split())
         if len(snippet) > 220:
             snippet = snippet[:220].rsplit(" ", 1)[0] + "…"
         if identity == "public_web":
@@ -340,10 +346,12 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
         **({"query_from_exchange": reference_exchange} if reference_exchange else {}),
     }, once=True)
     route = "chat.required_search_evidence" if identity == "public_web" else "chat.bound_inquiry"
+    requested = arguments.get("limit", arguments.get("num_results"))
+    require_pages = identity == "public_web" and requested is not None
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": route, "authorised_effect_scope": "read_only",
         "evidence_only": True, "required_inquiry_source": identity,
-        "a_person_is_waiting": True,
+        "a_person_is_waiting": True, "read_result_pages": require_pages,
     })
     if result.get("ok", result.get("success")) is not True:
         return await notice(str(result.get("error") or result.get("message") or "The source could not be read."),
@@ -351,8 +359,8 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
     if identity == "public_web" and result.get("offline_fallback") is True:
         return await notice("The web search did not return results from the requested source.", "inquiry_source_unverified")
 
-    requested = arguments.get("limit", arguments.get("num_results"))
-    entries = _observed_entries(result, identity, requested or 5, arguments.get("collection", ""))
+    entries = _observed_entries(result, identity, requested or 5, arguments.get("collection", ""),
+                                require_read_pages=require_pages)
     heading = "From the web" if identity == "public_web" else "From Aura’s local library"
     complete = bool(entries) and (requested is None or len(entries) == requested)
     if requested is not None and not complete:

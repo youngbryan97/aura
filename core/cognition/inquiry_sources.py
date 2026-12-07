@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.cognition.what_each_input_is import (
+    Held,
     ReferenceFrame,
     ReferenceObservation,
     _A_QUESTION,
+    _back,
+    _could_be,
     _in_plain_words,
     _read_as_asked,
     _source_qualified_inquiry,
@@ -23,7 +26,7 @@ from core.cognition.what_each_input_is import (
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.english_grammar import parse
-from core.runtime.argument_types import ArgumentType, InquiryContent
+from core.runtime.argument_types import ArgumentType, InquiryContent, InquiryResultCount
 from core.runtime.inquiry_source_contract import InquirySource
 from core.runtime.named_referents import name_key
 
@@ -155,8 +158,76 @@ def _instruction_topic(request: str, observations: list[Any]) -> str:
     return search.query
 
 
+
+def _counted_inquiry(
+    form: type, field: str, request: str, topic: str, observations: list[Held],
+) -> tuple[dict[str, Any] | None, str]:
+    """Split an explicit number of source documents from the subject."""
+    from core.conversation.request_coverage import _count_value
+    from dataclasses import replace
+
+    declared = [(name, rule) for name, info in form.model_fields.items() for rule in info.metadata
+                if isinstance(rule, InquiryResultCount)]
+    if not declared:
+        return {field: topic}, ""
+    written = _written_in(request)
+    plain, _ = _in_plain_words(request, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(tuple(document.sents)) != 1:
+        return {field: topic}, ""
+    root = next(document.sents).root
+    source = {item.at for item in observations if item.value == topic and item.at is not None and not item.asks}
+    if len(source) != 1:
+        return {field: topic}, ""
+    outer, = source
+    matches = []
+    for noun in root.children:
+        if noun.dep_ not in {"dobj", "obj"} or noun.pos_ != "NOUN":
+            continue
+        begin = _back(written, noun.left_edge.idx - ahead)
+        end = _back(written, noun.right_edge.idx + len(noun.right_edge.text) - ahead)
+        if (begin, end) != outer:
+            continue
+        counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
+        if len(counts) != 1:
+            continue
+        numeral, = counts
+        for name, rule in declared:
+            if noun.lemma_.casefold() != rule.unit:
+                continue
+            qualifiers = [word for word in noun.children if word.dep_ == "prep" and word.lemma_ == rule.topic_relation]
+            if len(qualifiers) != 1:
+                return None, "The counted source request needs one clearly attached topic."
+            qualifier, = qualifiers
+            subjects = [word for word in qualifier.children if word.dep_ in {"pobj", "pcomp"}]
+            if (len(subjects) != 1 or any(word not in (numeral, qualifier) and not word.is_punct for word in noun.children)
+                    or numeral.i + 1 != noun.i or noun.i + 1 != qualifier.i):
+                return None, "The counted result request has a qualifier the source cannot verify."
+            matches.append((name, numeral, subjects[0]))
+    if not matches:
+        return {field: topic}, ""
+    if len(matches) != 1:
+        return None, "The counted source request has more than one binding."
+    name, numeral, subject = matches[0]
+    count = _count_value(numeral.text)
+    start = _back(written, numeral.idx - ahead)
+    stop = _back(written, numeral.idx + len(numeral.text) - ahead)
+    begin = _back(written, subject.left_edge.idx - ahead)
+    end = _back(written, subject.right_edge.idx + len(subject.right_edge.text) - ahead)
+    found = [item for item in observations if item.at == (begin, end) and not (item.asks or item.outside or item.reference)]
+    anchor = next((item for item in observations if item.at == outer and item.value == topic), None)
+    if count is None or not found or anchor is None:
+        return None, "The count and the complete subject could not both be established."
+    if len({item.value for item in found}) != 1:
+        return None, "The counted source request has more than one subject."
+    candidate = replace(anchor, value=count, sort="number", at=(start, stop))
+    permitted, limit = _could_be(candidate, form.model_fields[name])
+    if not permitted:
+        return None, "The requested count is outside this source’s supported range."
+    return {field: found[0].value, name: limit}, ""
+
 def _default_inquiry(
-    owner: Any, field: str, contract: InquiryContent, request: str, observations: list[Any],
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str, observations: list[Held],
 ) -> tuple[dict[str, Any] | None, str]:
     identity = getattr(owner, "default_inquiry_source", None)
     if not identity or contract.qualified_source_identity != identity:
@@ -171,7 +242,7 @@ def _default_inquiry(
     source, = sources
     if not source.available:
         return None, "The registered search source is currently unavailable"
-    return {field: topic}, ""
+    return _counted_inquiry(form, field, request, topic, observations)
 
 
 def bind_registered_inquiry_arguments(
@@ -197,7 +268,7 @@ def bind_registered_inquiry_arguments(
         admits_relation=lambda relation: admits_inquiry_relation(owner, relation),
     )
     if reading is None:
-        return _default_inquiry(owner, field, contract, request, observations)
+        return _default_inquiry(owner, form, field, contract, request, observations)
     relation, topic, _ = reading
     if relation is None or topic is None:
         return None, ""
