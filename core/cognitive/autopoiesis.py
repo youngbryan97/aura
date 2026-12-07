@@ -44,7 +44,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.runtime.component_health import ComponentHealth
+from core.runtime.component_health import ComponentHealth, HealthProbe
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.recovery_effect import RecoveryEffect, RepairStrategy
 from core.runtime.shared_read import SharedRead, SharedReadBusy
@@ -201,22 +201,30 @@ def _health_observation(reading: Any) -> ComponentHealth:
     return ComponentHealth.from_score(reading)
 
 
-def _read_health(
-    health_fns: dict[str, Callable[[], float | ComponentHealth]],
-) -> dict[str, ComponentHealth | Exception]:
-    """Every registered component's health function, called once: its reading, or the exception it raised."""
-    readings: dict[str, ComponentHealth | Exception] = {}
-    for name, fn in list(health_fns.items()):
+def _read_sync_health(probe: HealthProbe) -> ComponentHealth | Exception:
+    if inspect.iscoroutinefunction(probe):
+        return ComponentHealth(None, "the health measurement requires asynchronous observation")
+    try:
+        return _health_observation(probe())
+    except (*_AUTOPOIESIS_RECOVERABLE_ERRORS, StopIteration) as exc:
+        return exc
+
+
+async def _sample_health(probe: HealthProbe) -> tuple[float, ComponentHealth | Exception]:
+    if inspect.iscoroutinefunction(probe):
+        started = time.monotonic()
         try:
-            readings[name] = _health_observation(fn())
-        except (*_AUTOPOIESIS_RECOVERABLE_ERRORS, StopIteration) as exc:
-            readings[name] = exc
-    return readings
+            observation = await probe()
+        except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
+            return started, exc
+        if not isinstance(observation, ComponentHealth):
+            return started, ComponentHealth(None, "the asynchronous health provider returned no typed observation")
+        return started, observation
 
+    def measure() -> tuple[float, ComponentHealth | Exception]:
+        return time.monotonic(), _read_sync_health(probe)
 
-def _sample_health(probe: Callable[[], float | ComponentHealth]) -> tuple[float, ComponentHealth | Exception]:
-    started = time.monotonic()
-    return started, _read_health({"component": probe})["component"]
+    return await asyncio.to_thread(measure)
 
 
 class AutopoiesisEngine:
@@ -256,7 +264,7 @@ class AutopoiesisEngine:
 
     def __init__(self, *, tick_interval: float | None = None) -> None:
         # -- Component registry --
-        self._health_fns: dict[str, Callable[[], float | ComponentHealth]] = {}
+        self._health_fns: dict[str, HealthProbe] = {}
         self._probe_reads = SharedRead(capacity=self._PROBE_WORKERS, retention_s=0)
         self._probe_cursor = 0
         self._component_observations: dict[str, ComponentHealth] = {}
@@ -325,7 +333,7 @@ class AutopoiesisEngine:
     def register_component(
         self,
         name: str,
-        health_fn: Callable[[], float | ComponentHealth],
+        health_fn: HealthProbe,
     ) -> None:
         """Register a subsystem so the engine can monitor its health.
 
@@ -370,7 +378,7 @@ class AutopoiesisEngine:
             "Repair handler registered: %s / %s", strategy.value, component
         )
 
-    def component_health_provider(self, name: str) -> Callable[[], float | ComponentHealth] | None:
+    def component_health_provider(self, name: str) -> HealthProbe | None:
         return self._health_fns.get(name)
 
     def remove_health_provider(self, name: str, *, expected: Callable[[], Any]) -> bool:
@@ -582,7 +590,7 @@ class AutopoiesisEngine:
         return min(self._REPAIR_COOLDOWN * 2 ** max(0, failures - 1), longest)
 
     async def _observe_repair_health(
-        self, probe: Callable[[], float | ComponentHealth] | None,
+        self, probe: HealthProbe | None,
         component: str, strategy: RepairStrategy, *, after: float | None = None,
     ) -> float | None:
         if probe is None:
@@ -600,11 +608,11 @@ class AutopoiesisEngine:
         return None
 
     async def _observe_component(
-        self, component: str, probe: Callable[[], float | ComponentHealth], *, after: float | None = None,
+        self, component: str, probe: HealthProbe, *, after: float | None = None,
         wait_s: float | None = None,
     ) -> ComponentHealth | Exception:
         async def sample() -> tuple[float, ComponentHealth | Exception]:
-            return await asyncio.to_thread(_sample_health, probe)
+            return await _sample_health(probe)
 
         try:
             # One worker per registered probe, even after a caller stops waiting.
@@ -623,7 +631,7 @@ class AutopoiesisEngine:
         return reading
 
     async def _read_registered_health(
-        self, providers: dict[str, Callable[[], float | ComponentHealth]],
+        self, providers: dict[str, HealthProbe],
     ) -> dict[str, ComponentHealth | Exception]:
         """Pull from the registry with one round deadline and at most four waiters."""
         if not providers:
@@ -681,6 +689,7 @@ class AutopoiesisEngine:
                 name: {
                     "reason": observation.reason,
                     "age_s": round(now - observation.sampled_at, 3) if observation.sampled_at is not None else None,
+                    **({"source": observation.measurement_source} if observation.measurement_source else {}),
                 }
                 for name, observation in observations.items()
             },
@@ -780,14 +789,14 @@ class AutopoiesisEngine:
         self,
         readings: dict[str, Any] | None = None,
         *,
-        providers: dict[str, Callable[[], float | ComponentHealth]] | None = None,
+        providers: dict[str, HealthProbe] | None = None,
     ) -> dict[str, ComponentSnapshot]:
         """Store a health snapshot of every registered component, from ``readings`` when given."""
         now = time.time()
         snapshots: dict[str, ComponentSnapshot] = {}
         if readings is None:
             providers = self._health_fns.copy()
-            readings = _read_health(providers)
+            readings = {name: _read_sync_health(probe) for name, probe in providers.items()}
 
         for name in readings:
             provider = self._health_fns.get(name)

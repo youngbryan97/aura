@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from asyncio import Task
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from math import isfinite
 from numbers import Real
 from time import monotonic
+
+type HealthProbe = Callable[[], float | ComponentHealth | Awaitable[ComponentHealth]]
 
 
 @dataclass(frozen=True, slots=True)

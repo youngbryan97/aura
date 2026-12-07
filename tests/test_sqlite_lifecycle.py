@@ -94,6 +94,34 @@ async def test_concurrent_graph_health_checks_share_one_off_loop_read(tmp_path, 
     assert result["status"] == "healthy" and result["node_count"] == 0
 
 
+@pytest.mark.asyncio
+async def test_registered_async_graph_observation_reaches_runtime_health(tmp_path):
+    from core.adaptation.autonomous_resilience import IntegrationAuditor
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.memory.knowledge_graph import PersistentKnowledgeGraph
+
+    engine = AutopoiesisEngine()
+    path = tmp_path / "graph.db"
+    graph = PersistentKnowledgeGraph(str(path))
+    services = {"autopoiesis": engine, "knowledge_graph": graph}
+
+    class Catalogue:
+        _services = services
+
+    audit = IntegrationAuditor(service_resolver=services.get, container_cls=Catalogue)
+    assert audit.auto_wire_autopoiesis()["health_probes_added"] == ["knowledge_graph"]
+    await engine.tick()
+    assert engine.get_component_health("knowledge_graph") == 1.0
+    observed = engine.get_status()["component_health_observations"]["knowledge_graph"]
+    assert observed["source"] == "knowledge_graph.sqlite"
+
+    graph.close()
+    path.unlink()
+    await engine.tick()
+    assert engine.get_component_health("knowledge_graph") is None
+    assert not path.exists()
+
+
 def test_cached_connections_are_globally_closed_and_recreated(tmp_path: Path) -> None:
     path = tmp_path / "memory.db"
     first = db_config.configure_connection(str(path))

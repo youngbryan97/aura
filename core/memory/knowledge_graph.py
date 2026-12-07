@@ -16,11 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from core.config import config
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.shared_read import SharedRead
 
 logger = logging.getLogger("Knowledge.Graph")
 _HEALTH_TIMEOUT_S = 5.0
+_HEALTH_VALID_FOR_S = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +148,19 @@ class PersistentKnowledgeGraph:
             return {"status": "unknown", "db_path": self.db_path, "wal_mode": None, "integrity_ok": None,
                     "node_count": None, "error": "the integrity probe exceeded its time budget"}
 
+    async def observe_health(self) -> ComponentHealth:
+        result = await self.check_health()
+        match result["status"]:
+            case "healthy":
+                score, reason = 1.0, "SQLite verified the knowledge graph in write-ahead mode"
+            case "degraded":
+                score, reason = 0.0, "the knowledge graph failed its journal or consistency check"
+            case _:
+                return ComponentHealth(None, result.get("error") or "the SQLite health observation is unavailable")
+        sampled_at = result["sampled_at"]
+        return ComponentHealth(score, reason, sampled_at=sampled_at, valid_until=sampled_at + _HEALTH_VALID_FOR_S,
+                               measurement_source="knowledge_graph.sqlite")
+
     def _read_health(self) -> dict[str, Any]:
         deadline = time.monotonic() + _HEALTH_TIMEOUT_S
         health = {
@@ -156,7 +171,7 @@ class PersistentKnowledgeGraph:
             "node_count": None,
         }
         try:
-            source = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            source = Path(self.db_path).expanduser().absolute().as_uri() + "?mode=ro"
             with closing(sqlite3.connect(source, uri=True, timeout=_HEALTH_TIMEOUT_S)) as conn:
                 conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 2048)
                 conn.execute("BEGIN")
@@ -165,6 +180,7 @@ class PersistentKnowledgeGraph:
                 if health["integrity_ok"]:
                     health["node_count"] = conn.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0]
                 health["status"] = "healthy" if health["wal_mode"] and health["integrity_ok"] else "degraded"
+                health["sampled_at"] = time.monotonic()
         except (sqlite3.Error, OSError) as e:
             record_degradation('knowledge_graph', e)
             health["status"] = "unknown" if time.monotonic() >= deadline else "error"

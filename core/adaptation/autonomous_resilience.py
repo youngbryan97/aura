@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core.runtime.component_health import ComponentHealth
+from core.runtime.component_health import ComponentHealth, HealthProbe
 from core.runtime.errors import record_degradation
 from core.runtime.recovery_effect import RecoveryAction, RecoveryEffect, RepairStrategy
 
@@ -85,14 +85,14 @@ def _report_uninstrumented(instance: Any, reason: str) -> ComponentHealth:
 _HEALTH_READINGS = ("observe_health", "health_score", "get_vitality", "is_healthy", "get_status")
 
 
-def _readable(instance: Any, name: str) -> bool:
-    """Whether a health probe, which runs synchronously, can read ``name``.
+def _readable(instance: Any, name: str, *, asynchronous: bool = False) -> bool:
+    """Whether a service exposes a zero-argument reading.
 
     A coroutine function's call returns a coroutine, not a reading; the probe dropped it unawaited. LIVE: her drive
     engine's async get_status, 620 "coroutine 'MotivationEngine.get_status' was never awaited" warnings in her log.
     """
     method = getattr(instance, name, None)
-    if not callable(method) or inspect.iscoroutinefunction(method):
+    if not callable(method) or (not asynchronous and inspect.iscoroutinefunction(method)):
         return False
     try:
         signature = inspect.signature(method)
@@ -520,7 +520,19 @@ class IntegrationAuditor:
     def _wire_is_current(self, owner: Any, wire: _WiredService) -> bool:
         return self._peek("autopoiesis") is owner and self._peek(wire.source) is wire.instance
 
-    def _guarded_probe(self, owner: Any, wire: _WiredService, probe: Callable[[], Any]) -> Callable[[], Any]:
+    def _guarded_probe(self, owner: Any, wire: _WiredService, probe: HealthProbe) -> HealthProbe:
+        if inspect.iscoroutinefunction(probe):
+            async def read_async() -> ComponentHealth:
+                if self._wire_is_current(owner, wire):
+                    observed = await probe()
+                    if self._wire_is_current(owner, wire):
+                        if isinstance(observed, ComponentHealth):
+                            return observed
+                        return _report_uninstrumented(wire.instance, "async health requires a typed observation")
+                return ComponentHealth(None, "service registration changed during observation")
+
+            return read_async
+
         def read() -> Any:
             if self._wire_is_current(owner, wire):
                 observed = probe()
@@ -553,8 +565,8 @@ class IntegrationAuditor:
         return True
 
     @staticmethod
-    def _health_probe_for(instance: Any) -> Callable[[], float | ComponentHealth] | None:
-        if _readable(instance, "observe_health"):
+    def _health_probe_for(instance: Any) -> HealthProbe | None:
+        if _readable(instance, "observe_health", asynchronous=True):
             return instance.observe_health
 
         def _number(value: object) -> float | ComponentHealth:
