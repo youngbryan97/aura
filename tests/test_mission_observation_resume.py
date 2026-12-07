@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -330,6 +331,77 @@ async def test_storage_failure_cannot_repeat_an_effect(state, monkeypatch, after
     await state.advance_mission(mission.mission_id)
     state._execute_node.assert_awaited_once()
     assert node.status == TaskStatus.SUCCEEDED
+
+
+@pytest.mark.asyncio
+async def test_cancelled_admission_keeps_ownership_until_pending_is_checkpointed(state, monkeypatch):
+    node = TaskNode("effect", "test")
+    mission = install(state, node)
+    state._execute_node = AsyncMock(return_value={"success": True, "receipt_id": "effect-1"})
+    persisting, release = Event(), Event()
+    original = state._persist_mission
+
+    def write(value):
+        if node.status is TaskStatus.RUNNING and not persisting.is_set():
+            persisting.set()
+            assert release.wait(timeout=5)
+        original(value)
+
+    monkeypatch.setattr(state, "_persist_mission", write)
+    task = asyncio.create_task(state.advance_mission(mission.mission_id))
+    try:
+        assert await asyncio.to_thread(persisting.wait, 5)
+        task.cancel()
+        assert await state.advance_mission(mission.mission_id) is None
+        state._execute_node.assert_not_awaited()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    state._execute_node.assert_not_awaited()
+    assert node.status is TaskStatus.PENDING
+    assert node.started_at == 0.0
+    state._load_active_missions()
+    restored = state.get_mission(mission.mission_id)
+    assert restored.graph.nodes[node.task_id].status is TaskStatus.PENDING
+    assert await state.advance_mission(mission.mission_id) is restored.graph.nodes[node.task_id]
+    state._execute_node.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_receipt_wait_resumes_verification_without_dispatch(state, monkeypatch):
+    node = TaskNode("effect", "test", verification="file_exists")
+    mission = install(state, node)
+    state._execute_node = AsyncMock(return_value={"success": True, "receipt_id": "effect-1"})
+    state._verify_node = AsyncMock(return_value=True)
+    persisting, release = Event(), Event()
+    original = state._persist_mission
+
+    def write(value):
+        if node.status is TaskStatus.AWAITING_VERIFICATION and not persisting.is_set():
+            persisting.set()
+            assert release.wait(timeout=5)
+        original(value)
+
+    monkeypatch.setattr(state, "_persist_mission", write)
+    task = asyncio.create_task(state.advance_mission(mission.mission_id))
+    try:
+        assert await asyncio.to_thread(persisting.wait, 5)
+        task.cancel()
+        assert await state.advance_mission(mission.mission_id) is None
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    state._verify_node.assert_not_awaited()
+    state._load_active_missions()
+    restored = state.get_mission(mission.mission_id).graph.nodes[node.task_id]
+    assert restored.status is TaskStatus.AWAITING_VERIFICATION
+    assert restored.receipt_id == "effect-1"
+    assert await state.advance_mission(mission.mission_id) is restored
+    state._execute_node.assert_awaited_once()
+    state._verify_node.assert_awaited_once_with(restored)
+    assert restored.status is TaskStatus.SUCCEEDED
 
 
 def test_real_database_error_is_not_hidden(state):

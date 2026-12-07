@@ -35,7 +35,9 @@ from core.planning.task_graph import TaskGraph, TaskNode, TaskStatus
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.sqlite_support import connecting
 from core.runtime.state_ownership import state_root
+from core.runtime.task_ownership import drain_owned_awaitable
 from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
 logger = logging.getLogger("Aura.MissionState")
@@ -281,8 +283,10 @@ class MissionState:
 
         if issues := graph.validate():
             self._hold_invalid_plan(mission, issues)
-        self._persist_mission(mission)
+        cancellation = await self._checkpoint_mission(mission)
         self._active_missions[mission.mission_id] = mission
+        if cancellation is not None:
+            raise cancellation
 
         # Log to LifeTrace
         self._log_to_life_trace("initiative_proposed", mission.mission_id, {
@@ -346,19 +350,21 @@ class MissionState:
             previous_error = mission.error_summary
             self._hold_invalid_plan(mission, issues)
             try:
-                self._persist_mission(mission)
+                cancellation = await self._checkpoint_mission(mission)
             except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError):
                 mission.status = MissionStatus.ACTIVE
                 mission.error_summary = previous_error
                 mission.narration_log.pop()
                 raise
+            if cancellation is not None:
+                raise cancellation
             return None
         blocked = graph.block_failed_dependents()
         node = self.next_mission_step(mission)
         if node is not None and node.status is TaskStatus.AWAITING_VERIFICATION:
-            self._persist_mission(mission)
+            await self._checkpoint_mission_or_cancel(mission)
             opportunity = await self._finish_executed_node(mission, node)
-            self._persist_mission(mission)
+            await self._checkpoint_mission_or_cancel(mission)
             if opportunity is not None:
                 await self._appraise_opportunity(opportunity)
             if graph.is_complete:
@@ -368,18 +374,33 @@ class MissionState:
             if graph.is_complete:
                 await self._complete_mission(mission)
             elif blocked:
-                self._persist_mission(mission)
+                await self._checkpoint_mission_or_cancel(mission)
             return None
 
         # Mark running
+        previous_start = node.started_at
+        previous_graph_update = graph.updated_at
         graph.mark_running(node.task_id)
         mission.narration_log.append(f"Starting: {node.description or node.action}")
         try:
-            self._persist_mission(mission)
+            cancellation = await self._checkpoint_mission(mission)
         except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError):
             # No effect has started; this node is safe to admit after storage recovers.
             node.status = TaskStatus.PENDING
+            node.started_at = previous_start
+            graph.updated_at = previous_graph_update
+            mission.narration_log.pop()
             raise
+        if cancellation is not None:
+            node.status = TaskStatus.PENDING
+            node.started_at = previous_start
+            graph.updated_at = previous_graph_update
+            mission.narration_log.pop()
+            try:
+                await self._checkpoint_mission(mission)
+            except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError) as exc:
+                record_degradation("mission_state.cancel_before_dispatch", exc)
+            raise cancellation
 
         try:
             result = await asyncio.wait_for(
@@ -388,13 +409,13 @@ class MissionState:
         except asyncio.CancelledError:
             self._hold_unresolved_effect(mission, node, "Execution was cancelled before its outcome was recorded")
             try:
-                self._persist_mission(mission)
+                await self._checkpoint_mission(mission)
             except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError) as exc:
                 record_degradation("mission_state.reconciliation", exc)
             raise
         except (TimeoutError, RuntimeError, OSError, TypeError, ValueError) as exc:
             self._hold_unresolved_effect(mission, node, f"Execution ended with {type(exc).__name__} before an outcome was recorded")
-            self._persist_mission(mission)
+            await self._checkpoint_mission_or_cancel(mission)
             return node
 
         opportunity = None
@@ -412,7 +433,7 @@ class MissionState:
             node.receipt_id = result.get("receipt_id", "")
             node.status = TaskStatus.AWAITING_VERIFICATION
             # Persist the effect receipt before awaiting an independent observer.
-            self._persist_mission(mission)
+            await self._checkpoint_mission_or_cancel(mission)
             opportunity = await self._finish_executed_node(mission, node)
         else:
             error = str(result.get("error") or "The action was not dispatched")
@@ -421,7 +442,7 @@ class MissionState:
                 mission.narration_log.append(f"✗ {node.description}: {error[:100]}")
 
         # Persist updated state
-        self._persist_mission(mission)
+        await self._checkpoint_mission_or_cancel(mission)
         if opportunity is not None:
             await self._appraise_opportunity(opportunity)
 
@@ -1141,13 +1162,15 @@ class MissionState:
 
         mission.completed_at = time.time()
         try:
-            self._persist_mission(mission)
+            cancellation = await self._checkpoint_mission(mission)
         except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError):
             mission.status = previous_status
             mission.error_summary = previous_error
             mission.completed_at = previous_completion
             mission.narration_log.pop()
             raise
+        if cancellation is not None:
+            raise cancellation
 
         # Log to LifeTrace
         event_type = "mission_complete" if mission.status == MissionStatus.COMPLETED else "mission_failed"
@@ -1205,6 +1228,20 @@ class MissionState:
     # Persistence
     # ------------------------------------------------------------------
 
+    async def _checkpoint_mission(self, mission: Mission) -> asyncio.CancelledError | None:
+        """Settle the write before the mission's owner can release its turn."""
+        settled = await drain_owned_awaitable(
+            asyncio.to_thread(self._persist_mission, mission),
+            name="mission_state.checkpoint", owner="mission_state",
+        )
+        settled.task.result()
+        return settled.cancellation
+
+    async def _checkpoint_mission_or_cancel(self, mission: Mission) -> None:
+        cancellation = await self._checkpoint_mission(mission)
+        if cancellation is not None:
+            raise cancellation
+
     def _persist_mission(self, mission: Mission) -> None:
         """Save mission state to SQLite."""
         if not self._conn:
@@ -1212,22 +1249,23 @@ class MissionState:
         try:
             graph_json = mission.graph.to_json() if mission.graph else ""
             narration_json = json.dumps(mission.narration_log[-50:])
-            self._conn.execute(
-                "INSERT OR REPLACE INTO missions "
-                "(mission_id, objective, status, source, priority, graph_json, "
-                "narration_json, error_summary, created_at, updated_at, completed_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    mission.mission_id, mission.objective, mission.status.value,
-                    mission.source, mission.priority, graph_json,
-                    narration_json, mission.error_summary,
-                    mission.created_at, time.time(), mission.completed_at,
-                ),
-            )
-            self._conn.commit()
+            # Each writer owns its transaction. A failure in another worker
+            # cannot roll back this write on the shared read connection.
+            with connecting(sqlite3.connect(str(self._db_path))) as write:
+                write.execute(
+                    "INSERT OR REPLACE INTO missions "
+                    "(mission_id, objective, status, source, priority, graph_json, "
+                    "narration_json, error_summary, created_at, updated_at, completed_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        mission.mission_id, mission.objective, mission.status.value,
+                        mission.source, mission.priority, graph_json,
+                        narration_json, mission.error_summary,
+                        mission.created_at, time.time(), mission.completed_at,
+                    ),
+                )
         except sqlite3.Error as e:
             self._storage_health = ComponentHealth(0.0, f"mission checkpoint write failed: {type(e).__name__}").at_sample()
-            self._conn.rollback()
             record_degradation("mission_state.persist", e)
             raise
         self._storage_health = ComponentHealth(1.0, "mission checkpoint write committed").at_sample()
@@ -1257,6 +1295,8 @@ class MissionState:
     def update_mission_status(self, mission_id: str, status: MissionStatus) -> None:
         mission = self._active_missions.get(mission_id)
         if mission:
+            if mission_id in self._advancing:
+                raise RuntimeError("the mission already has an active owner")
             mission.status = status
             mission.updated_at = time.time()
             self._persist_mission(mission)
