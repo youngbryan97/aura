@@ -7921,9 +7921,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     floor_input = None
     if not (is_benchmark or conversation_only_surface or body.attachments):
         from core.conversation.computable_math import complete_integer_arithmetic
-        from interface.routes.chat_floor_analysis import floor_problem_from_message
+        from interface.routes.chat_floor_analysis import read_floor_input
 
-        floor_input = floor_problem_from_message(_semantic_user_message)
+        floor_input = await read_floor_input(_semantic_user_message)
         if floor_input is None:
             calculation = complete_integer_arithmetic(_semantic_user_message)
     # A complete expression already establishes the whole requested effect.

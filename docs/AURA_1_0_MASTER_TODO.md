@@ -9887,7 +9887,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     a native path to the world model where the caller has no bound forecast.
   - Replayed the guide filters against the 90 saved guides. Stances moved from 38 correct and 27 incorrect to 35
     correct and 17 incorrect. The broader guide rewrite remains off the serving path pending a better comparison.
-  - The natural-language input binder remains an offline experiment. The 32 requests first held out from development
+  - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
+    structural read when the registered operation contract accounts for the whole request. Foreground chat carries
+    the original binding to the gateway and requires the same registration. The tests cover successful binding,
+    unbound modifiers, and a reload between discovery and dispatch. Live coverage and broader binding remain open.
+    The 32 requests first held out from development
     yielded 11 exact bindings, 18 incomplete and 3 wrong. A rerun after integration changes yielded 9 exact,
     20 incomplete and 3 wrong. A copy request still reversed its paths. The next comparison needs a fresh set and
     the previous dispatch path as a baseline.

@@ -4,13 +4,32 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
 
-from core.cognition.floor_source import FloorTurnInput, floor_problem_from_message as floor_problem_from_message
+from core.cognition.floor_source import (
+    FloorTurnInput,
+    floor_problem_from_message as floor_problem_from_message,
+    has_floor_problem_syntax,
+)
+from core.runtime.executors import run_interactive_cpu
+
+logger = logging.getLogger(__name__)
+
+
+async def read_floor_input(message: str) -> FloorTurnInput | None:
+    """Compile the request on the interactive CPU lane before handing it to the proof worker."""
+    if not has_floor_problem_syntax(message):
+        return None
+    try:
+        return await run_interactive_cpu(floor_problem_from_message, message, timeout_s=3.0)
+    except TimeoutError:
+        logger.warning("The Floor request reader exceeded its interactive budget.")
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +118,7 @@ async def read_explicit_floor_problem(message: str, admitted: FloorTurnInput | N
     from core.conversation.session_scope import record_solved_answer
     from core.conversation.turn_evidence_custody import record_turn_grounding
 
-    admitted = admitted if admitted is not None else floor_problem_from_message(message)
+    admitted = admitted if admitted is not None else await read_floor_input(message)
     if admitted is None:
         return None
     answer = await work_out_floor_problem(message, admitted, task="conversation", origin="operator-floor-request")

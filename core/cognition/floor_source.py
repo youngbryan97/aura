@@ -16,6 +16,14 @@ class FloorTurnInput:
     show_receipt: bool
 
 
+def has_floor_problem_syntax(message: str) -> bool:
+    """Check for a typed document or a formal binder before scheduling a read."""
+    from core.reasoning.quantified_integer_problem import quantified_integer_problem_start
+
+    text = message.strip()
+    return len(text) <= 96_000 and (text.startswith("{") or quantified_integer_problem_start(text) is not None)
+
+
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in pairs:

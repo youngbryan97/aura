@@ -366,6 +366,27 @@ async def test_whole_value_question_reaches_the_exact_chat_owner():
     assert not turn.model_generation
 
 
+async def test_floor_admission_leaves_the_event_loop_and_skips_nonformal_turns(monkeypatch):
+    import threading
+
+    from interface.routes import chat_floor_analysis
+
+    loop_thread = threading.get_ident()
+    calls = []
+
+    def read(message):
+        assert threading.get_ident() != loop_thread
+        calls.append(message)
+        return floor_problem_from_message(message)
+
+    monkeypatch.setattr(chat_floor_analysis, "floor_problem_from_message", read)
+    assert await chat_floor_analysis.read_floor_input("What did you work on today?") is None
+    question = "max x in [0, 4]: x"
+    packet = await chat_floor_analysis.read_floor_input(question)
+    assert packet == floor_problem_from_message(question)
+    assert calls == [question]
+
+
 def test_floor_answer_ownership_requires_every_part_of_the_request():
     for text in (
         'What is "max x in [0, 4]: x"?',
