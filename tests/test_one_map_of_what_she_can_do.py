@@ -127,7 +127,10 @@ def test_the_same_operation_contract_reaches_conversation_and_invocation(hers, m
     monkeypatch.setattr(what_fits, "how_parts_fit", fit)
     description, = _current_capability_evidence("Can you interact using what you see?", cards)
     assert "action=pursue_on_screen" in description and record.operations[operation] in description
-    monkeypatch.setattr(what_fits, "how_parts_fit", lambda *_: {})
+    def fail_fit(*_args):
+        pytest.fail("an exact capability name should not need the encoder")
+
+    monkeypatch.setattr(what_fits, "how_parts_fit", fail_fit)
     description, = _current_capability_evidence("How does computer_use.pursue_on_screen work?", cards)
     assert "action=pursue_on_screen" in description and record.operations[operation] in description
 
@@ -160,6 +163,8 @@ def test_reading_a_conditional_input_uses_the_validators_own_declaration(hers):
     read = _capability_details(record, ("action", "read"))
     assert "This operation also requires destination." in move
     assert "This operation also requires destination." not in read
+    assert "This operation has state_mutation effect scope." in move
+    assert "This operation has read_only effect scope." in read
     assert "core.skills.file_operation.FileOperationSkill" in read
     assert invoking.bind_skill_arguments(meta, given={"action": "move", "path": "/tmp/input"}) is None
     assert invoking.bind_skill_arguments(meta, given={"action": "read", "path": "/tmp/input"}) is not None

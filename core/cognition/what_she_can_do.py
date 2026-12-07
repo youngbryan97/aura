@@ -100,6 +100,7 @@ class Can:
     backend: str = ""
     exact_input: bool = False
     operations: Mapping[tuple[str, str], str] = field(default_factory=dict)
+    operation_scopes: Mapping[tuple[str, str], str] = field(default_factory=dict)
     operation_fields: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     source_owner: str = ""
 
@@ -163,7 +164,11 @@ def _usable(name: str, meta: Any, read_availability: Any) -> tuple[bool | None, 
 
 def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
     from core.cognition.invoking_herself import _engine, discoverable_skills, form_of
-    from core.skills.action_scope import describe_operations
+    from core.skills.action_scope import (
+        declared_action_scopes,
+        describe_operations,
+        resolve_skill_target,
+    )
     from core.skills.catalog_policy import effect_scope_of
     from core.skills.what_each_gives import what_each_has_given
 
@@ -180,10 +185,20 @@ def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
         requires = getattr(meta, "requirements", None)
         fields = (given.get("properties") or {}) if isinstance(given, Mapping) else {}
         owner = ".".join(str(value) for value in (getattr(meta, "module_path", None), getattr(meta, "class_name", None)) if value)
+        reaches = _read("what it reaches", lambda name=name, meta=meta: effect_scope_of(str(name), meta), None, unread)
+        operations = describe_operations(given) if isinstance(given, Mapping) else {}
+        scopes = (
+            _read("operation scopes", lambda meta=meta: declared_action_scopes(resolve_skill_target(meta)), None, unread)
+            if operations else {}
+        )
+        operation_scopes = {
+            key: scope for key in operations if (scope := scopes.get(key[1].casefold(), reaches))
+        } if scopes is not None else {}
         found.append(Can(
             key=f"{SKILL}:{name}", sort=SKILL, name=str(name), what_for=" ".join(str(getattr(meta, "description", "") or "").split()),
             takes=_in(given) if given else None, needs=tuple(str(one) for one in (given.get("required") or ()) if isinstance(given, Mapping)) if given else (),
-            operations=describe_operations(given) if isinstance(given, Mapping) else {},
+            operations=operations,
+            operation_scopes=operation_scopes,
             operation_fields={field: rule["auraOperationField"] for field, rule in fields.items()
                               if isinstance(rule, Mapping) and isinstance(rule.get("auraOperationField"), Mapping)},
             source_owner=owner,
@@ -192,7 +207,7 @@ def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
                                           *(f"command:{one}" for one in getattr(requires, "commands", None) or ()),
                                           *(f"service:{one}" for one in getattr(meta, "constructor_dependencies", None) or ())])),
             usable=usable, why_not=why_not,
-            reaches=_read("what it reaches", lambda name=name, meta=meta: effect_scope_of(str(name), meta), None, unread) or None,
+            reaches=reaches,
             authority=str(getattr(meta, "authority_class", "") or "") or None,
             did=_done(did.get(str(name))), took=tuple(took.get(str(name)) or ()),
             version=str(getattr(meta, "source_sha256", "") or getattr(meta, "contract_version", "") or ""), unread=tuple(unread)))
@@ -210,7 +225,7 @@ def _ways(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
     found = []
     for way in list(_WAYS.values()):
         unread: list[str] = []
-        schema = _read("what it takes", lambda: _schema_of(way.input_form), None, unread)
+        schema = _read("what it takes", lambda way=way: _schema_of(way.input_form), None, unread)
         found.append(Can(
             key=f"{WAY}:{way.name}", sort=WAY, name=way.name, what_for=way.what_for,
             takes=_in(schema), needs=tuple(schema.get("required", ())) if isinstance(schema, Mapping) else (),

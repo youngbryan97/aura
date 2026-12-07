@@ -253,10 +253,17 @@ def _capability_details(card: Can, operation: tuple[str, str] | None = None) -> 
         effects = [f"{key} ({kind})" for key, kind in (card.gives or {}).items() if key not in shared]
     if effects:
         details.append("Declares " + ", ".join(effects) + ".")
-    if card.reaches:
-        details.append(f"Effect scope is {card.reaches}.")
-    if card.authority:
-        details.append(f"Authority class is {card.authority}.")
+    if operation is not None and (scope := card.operation_scopes.get(operation)):
+        from core.skills.catalog_policy import authority_class_for
+
+        details.append(f"This operation has {scope} effect scope.")
+        if operation_authority := authority_class_for(scope):
+            details.append(f"Its authority class is {operation_authority}.")
+    else:
+        if card.reaches:
+            details.append(f"Effect scope is {card.reaches}.")
+        if card.authority:
+            details.append(f"Authority class is {card.authority}.")
     if card.rests_on:
         details.append("Depends on " + ", ".join(card.rests_on) + ".")
     if card.unread:
@@ -295,7 +302,12 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
             purposes[operation_key] = f"{card.name} {purpose}"
             operations[operation_key] = (key, (field, value))
             explicit[operation_key] = (f"{card.name}.{value}",)
-    fits = how_parts_fit((*parts, request), purposes)
+    named = named_referents(request, explicit)
+    unaddressed = tuple(part for part in parts if not named_referents(part, explicit))
+    # Exact identities are already grounded. Ask for a semantic read only
+    # for the remaining clauses, even if the encoder is cold.
+    queries = dict.fromkeys(unaddressed if named else (*unaddressed, request))
+    fits = how_parts_fit(tuple(queries), purposes) if queries else {}
     by_part = [
         sorted((key for key, score in scores.items() if score >= FITS),
                key=lambda key: (-scores[key], key))
@@ -303,7 +315,6 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
     ]
     # Include different parts of a compound request before more alternatives
     # for the same part. The display limit never limits which records are considered.
-    named = named_referents(request, explicit)
     selected = list(dict.fromkeys((*named, *(key for row in zip_longest(*by_part) for key in row if key is not None))))
     result = []
     for key in selected[:4]:
