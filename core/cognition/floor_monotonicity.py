@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from math import comb
 
 from core.cognition.floor_classes import OpenFloorProgram
 from core.cognition.floor_polynomial import Monomial, polynomial_floor_form
@@ -30,6 +31,18 @@ def _subtract(one: _Bounds, other: _Bounds) -> _Bounds:
 def _multiply(one: _Bounds, other: _Bounds) -> _Bounds:
     corner = tuple(a * b for a in one for b in other)
     return min(corner), max(corner)
+
+
+def _power_bounds(bounds: _Bounds, exponent: int, meter: _Meter) -> _Bounds:
+    lo, hi = bounds
+    # Charge the expanded power before allocating it, even when no bit
+    # limit was set by the caller.
+    bits_per_factor = max(abs(lo), abs(hi)).bit_length()
+    meter.step(1 + exponent * bits_per_factor)
+    if meter.integer_bits is not None and exponent * max(0, bits_per_factor - 1) >= meter.integer_bits:
+        raise FloorResourceLimit("a polynomial difference exceeds the integer budget")
+    ends = (meter.check_value(lo**exponent), meter.check_value(hi**exponent))
+    return (0 if exponent and exponent % 2 == 0 and lo <= 0 <= hi else min(ends), max(ends))
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +109,7 @@ class _DifferenceAlgebra:
 
 def monotone_extremizing_assignment(
     program: OpenFloorProgram, bounds: Mapping[str, IntegerChoices], objectives: Mapping[str, bool], *, meter: _Meter,
+    normalise: bool = False,
 ) -> tuple[int, dict[str, int]] | None:
     """Eliminate the last decision first when every adjacent difference has one sign.
 
@@ -130,9 +144,18 @@ def monotone_extremizing_assignment(
                         known = spans[name]
                         env.append(known[0] if known[0] == known[1] else _Difference(known, known, (0, 0)))
                 meter.algebra = algebra
-                difference = algebra.term(run(program.code, env, meter=meter)).delta
-                if difference[0] < 0 < difference[1]:
-                    return None
+                try:
+                    difference = algebra.term(run(program.code, env, meter=meter)).delta
+                except _UnprovedExtremumError:
+                    difference = None
+                finally:
+                    meter.algebra = None
+                if difference is None or difference[0] < 0 < difference[1]:
+                    if not normalise:
+                        return None
+                    difference = _normalised_difference(program, spans, current, meter)
+                    if difference is None or difference[0] < 0 < difference[1]:
+                        return None
                 if (difference[0] >= 0 and difference[1] > 0 and maximize) or (difference[0] < 0 and not maximize):
                     endpoint = hi
             result[current] = endpoint
@@ -156,6 +179,38 @@ def _probe_polynomial(
         return None
     finally:
         meter.step(probe.used)
+
+
+def _normalised_difference(
+    program: OpenFloorProgram, bounds: Mapping[str, _Bounds], axis: str, meter: _Meter,
+) -> _Bounds | None:
+    """Prove the sign of a discrete difference after exact polynomial cancellation."""
+    ordered = tuple(bounds[name] for name in reversed(program.scope))
+    varying = tuple(name for name in reversed(program.scope) if bounds[name][0] != bounds[name][1])
+    source = _probe_polynomial(program, tuple(lo if lo == hi else None for lo, hi in ordered), meter)
+    if source is None:
+        return None
+    coordinate = varying.index(axis)
+    domains = tuple((bounds[name][0], bounds[name][1] - (name == axis)) for name in varying)
+    difference: dict[Monomial, int] = {}
+    for powers, coefficient in source.items():
+        exponent = powers[coordinate]
+        # (x+1)^n - x^n. Collect equal powers before taking bounds.
+        meter.step((1 + len(varying)) * (1 + exponent))
+        for power in range(exponent):
+            monomial = (*powers[:coordinate], power, *powers[coordinate + 1:])
+            amount = meter.check_value(coefficient * comb(exponent, power))
+            difference[monomial] = meter.check_value(difference.get(monomial, 0) + amount)
+    total = (0, 0)
+    for powers, coefficient in difference.items():
+        if not coefficient:
+            continue
+        term = (coefficient, coefficient)
+        for domain, exponent in zip(domains, powers, strict=True):
+            if exponent:
+                term = tuple(map(meter.check_value, _multiply(term, _power_bounds(domain, exponent, meter))))
+        total = tuple(map(meter.check_value, _add(total, term)))
+    return total
 
 
 def _quadratic_points(

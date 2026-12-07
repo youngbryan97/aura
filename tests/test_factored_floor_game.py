@@ -228,6 +228,22 @@ def test_independent_large_axes_do_not_repeat_the_analysis_of_a_coupled_game():
     assert result.next_action((0,) * len(axes) + (1,)) == (reply, 0)
 
 
+def test_normalised_discrete_difference_proves_coupled_monotonicity():
+    x, y = V("x"), V("y")
+    together = PLUS(x, y)
+    reward = MINUS(TIMES(together, together), PLUS(TIMES(x, x), TIMES(y, y)))
+    payoff = OpenFloorProgram.from_expression(PLUS(reward, TIMES(N(2), x)), ("x", "y"))
+    xs, ys = range(1, 10**25, 3), range(4, 10**18, 2)
+    result = solve_factored_floor_game(
+        (FloorDecision("x", "max", xs), FloorDecision("y", "min", ys)),
+        payoff, max_table_entries=2, fuel=10_000,
+    )
+
+    assert result.unresolved is None and result.value == 2 * xs[-1] * (ys[0] + 1)
+    assert result.next_action(()) == ("x", xs[-1])
+    assert result.next_action((xs[0],)) == ("y", ys[0])
+
+
 
 def test_a_lower_value_at_an_observed_position_replaces_the_root_value():
     names = ("offer", "reply")

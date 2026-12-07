@@ -287,6 +287,10 @@ def solve_factored_floor_game(
                 extreme = monotone_extremizing_assignment(payoff, domain_by_name, objectives, meter=meter)
                 if extreme is None and len(decisions) > 1:
                     extreme = separable_quadratic_assignment(payoff, domain_by_name, objectives, meter=meter)
+                if extreme is None and len(positions) > 1:
+                    extreme = monotone_extremizing_assignment(
+                        payoff, domain_by_name, objectives, meter=meter, normalise=True,
+                    )
                 if extreme is not None:
                     return whole_result(*extreme, witnessed=1)
                 if len(decisions) == 1 and isinstance(domains[0], (range, IntegerProgressions)):
