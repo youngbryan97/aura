@@ -206,24 +206,33 @@ def test_a_directly_requested_capability_stays_open_when_its_inputs_do_not_bind(
     assert not called and not client.calls
 
 
-def test_a_semantically_selected_capability_stays_open_when_its_inputs_do_not_bind(gate, monkeypatch):
+def test_semantic_similarity_cannot_dispatch_even_a_capability_that_needs_no_inputs(gate, monkeypatch):
+    from types import SimpleNamespace
+
     from core.conversation.runtime_notice import is_the_runtimes_notice
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
 
+    name = "repair_a_program"
     called: list[str] = []
-    _one_capability(monkeypatch, "file_operation", _FILE_OPERATION, called)
-    monkeypatch.setattr(
-        "core.brain.inference_gate_living_context.her_reading_chose", lambda *args: "file_operation",
-    )
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    _one_capability(monkeypatch, name, {"name": name, "parameters": schema}, called)
+    meta = SimpleNamespace(declares_its_arguments=True, schema_def=schema)
+    monkeypatch.setattr("core.container.ServiceContainer.get",
+                        lambda *args, **kwargs: SimpleNamespace(skills={name: meta}))
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *args: None)
+
+    def no_model(*args):
+        pytest.fail("dispatch consulted the embedding selector")
+
+    monkeypatch.setattr("core.brain.requests_by_meaning.meant_capability", no_model)
     client = _Client({"content": "", "tool_calls": []})
 
     with bind_turn(TurnOutcome(origin="user")) as turn:
-        result = _answer(gate, client, "Write today's plan into notes.txt.")
+        result = _answer(gate, client, "Could you get this going again?")
     assert is_the_runtimes_notice(result)
-    assert "missing required argument(s)" in result
     assert not called and not client.calls
     (receipt,) = [row["payload"] for row in turn.receipts() if row["kind"] == "capability_not_dispatched"]
-    assert receipt["reason"] == "unresolved_capability_inputs" and receipt["tool"] == "file_operation"
+    assert receipt["reason"] == "unresolved_capability" and receipt["candidates"] == [name]
 
 
 def test_a_capability_that_needs_none_is_still_called_on_the_request(gate, monkeypatch):
@@ -238,6 +247,22 @@ def test_a_capability_that_needs_none_is_still_called_on_the_request(gate, monke
     client = _Client({"content": "unused", "tool_calls": []})
     assert _answer(gate, client, "The game at /tmp/pong.html is broken. Fix it.") is None
     assert called == ["repair_a_program"]
+
+
+def test_quoted_actions_cannot_select_a_foreground_capability(gate, monkeypatch):
+    name = "repair_a_program"
+    called: list[str] = []
+    _one_capability(monkeypatch, name, {}, called)
+
+    def inspect_instruction(instruction, tools):
+        assert instruction.strip() == "Could you explain this example?"
+        assert list(tools) == [name]
+        return None
+
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", inspect_instruction)
+    client = _Client({"content": "Explanation", "tool_calls": []})
+    assert _answer(gate, client, 'Could you explain this example? “Repair a program.”')
+    assert not called and not client.calls
     assert client.calls == []
 
 

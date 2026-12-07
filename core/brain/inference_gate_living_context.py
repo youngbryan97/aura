@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from core.brain.her_reading_of_a_request import her_reading, her_reading_chose
+from core.brain.her_reading_of_a_request import foreground_instruction
 from core.brain.living_mind_context import PRIORITY_COLOUR, TRUST_LEARNED
 from core.conversation.surface_disposition import capabilities_run_this_turn
 from core.intent.capability_selection import the_one_asked_for
@@ -204,7 +204,8 @@ class _BuildsTheLivingContext:
         )
 
         record_turn_tools_offered(sorted(tools))
-        one = the_one_asked_for(text, tools) or her_reading_chose(text, tools)
+        instruction = foreground_instruction(text)
+        one = the_one_asked_for(instruction, tools) if instruction.strip() else None
         if one is None:
             return {"unbound_capability": {
                 "reason": "unresolved_capability", "candidates": sorted(tools),
@@ -317,18 +318,9 @@ class _BuildsTheLivingContext:
             # veto on code_repl.
             ceiling, allowed_scopes = requested_effect_ceiling(text)
 
-            # Whether it asks for something to be worked out is read here once, off her loop, where her encoder may
-            # run. derive_capability_set asks again on the loop, which never computes, so a phrasing it had not seen
-            # kept the words' reading and was given code runners (LIVE 4 December 2026, the Everest question).
-            from core.intent.asks_for_a_computation import asks_for_a_computation
-
-            await asyncio.to_thread(asks_for_a_computation, text)
-            nominated = derive_capability_set(text)
-            if required_skill and required_skill not in nominated:
-                nominated.append(required_skill)
-            required, ceiling, allowed_scopes = await her_reading(text, nominated, ceiling, allowed_scopes)
-            if required_skill:
-                required = [name for name in required if name == required_skill]
+            # A requested working set is a search boundary. Execution still
+            # needs an independent selection and the selected capability's inputs.
+            required = [required_skill] if required_skill else derive_capability_set(foreground_instruction(text))
             if not required:
                 # Said, so a request that should have reached a capability and
                 # was answered in words can be traced: LIVE 2026-10-05 a repair

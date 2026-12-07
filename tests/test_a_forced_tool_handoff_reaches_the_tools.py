@@ -71,18 +71,17 @@ async def test_handoff_timeout_does_not_compose_an_answer_to_an_unconfirmed_acti
 
 @pytest.mark.asyncio
 async def test_a_different_capability_does_not_satisfy_the_contract(monkeypatch):
-    build = Mock()
+    build = Mock(return_value=None)
     monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", build)
-    monkeypatch.setattr(
-        "core.brain.inference_gate_living_context.her_reading",
-        AsyncMock(return_value=(["system_proprioception"], "sandboxed_compute", {"read_only"})),
-    )
+    infer = Mock(return_value=["system_proprioception"])
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", infer)
 
     handoff = await prepare_capability_handoff(
         "Look up the origin of tides.", None, required_skill="web_search", origin="user", budget_s=5,
     )
     assert is_the_runtimes_notice(handoff.notice)
-    build.assert_not_called()
+    infer.assert_not_called()
+    assert build.call_args.args == (["web_search"],)
 
 
 @pytest.mark.asyncio

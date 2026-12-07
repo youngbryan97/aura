@@ -14,12 +14,12 @@ from typing import Any
 
 logger = logging.getLogger("Aura.InferenceGate")
 
-__all__ = ["her_reading", "her_reading_chose"]
+__all__ = ["foreground_instruction", "her_reading", "her_reading_chose"]
 
 _CHOSE: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar("aura_her_reading_chose", default=("", ""))
 
 
-def _foreground_instruction(text: str) -> str:
+def foreground_instruction(text: str) -> str:
     """Read the instruction with quoted and fenced material removed."""
     from core.conversation.request_coverage import markdown_fences
     from core.language.typography import quotation_spans
@@ -44,7 +44,7 @@ async def her_reading(text: str, required: list[str], ceiling: str, scopes: Any)
     from core.skills.catalog_policy import effect_scope_of
 
     _CHOSE.set(("", ""))
-    instruction = _foreground_instruction(text)
+    instruction = foreground_instruction(text)
     if not await asyncio.to_thread(the_acts_asked_of_her, instruction):
         return required, ceiling, scopes
 
