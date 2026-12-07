@@ -27,12 +27,21 @@ def what_of_herself_bears(objective: str, parts: dict[str, str]) -> set[str] | N
     if not request or not parts:
         return None
     from core.cognition.evidence_relevance import assess_evidence_alignments
+    from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
 
     names = list(parts)
-    verdicts = assess_evidence_alignments(request, [parts[name] for name in names])
-    if not verdicts or not all(verdict.measured for verdict in verdicts):
-        return None
-    return {name for name, verdict in zip(names, verdicts, strict=True) if verdict.relevant}
+    passages = [parts[name] for name in names]
+    clauses = the_sentences_that_ask_her(request) or ()
+    relevant = set()
+    # The complete request can supply a referent that a clause lacks.
+    # Each distinct request also gets its own reading, so a long question
+    # about something else cannot average away a request about memory.
+    for question in dict.fromkeys((request, *clauses)):
+        verdicts = assess_evidence_alignments(question, passages)
+        if not verdicts or not all(verdict.measured for verdict in verdicts):
+            return None
+        relevant.update(name for name, verdict in zip(names, verdicts, strict=True) if verdict.relevant)
+    return relevant
 
 
 def _joined(heading: str, items: Iterable[str]) -> str:

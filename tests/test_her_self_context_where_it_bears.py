@@ -32,6 +32,20 @@ def test_the_parts_the_turn_bears_on_are_named(monkeypatch):
     assert her.what_of_herself_bears("Tell me about yourself", {"state": "a", "what_i_am": "b", "what_i_can_do_now": "c"}) == {"what_i_am"}
 
 
+def test_a_compound_request_keeps_the_evidence_for_each_question(monkeypatch):
+    from core.cognition import evidence_relevance
+    from core.language import what_she_is_asked_to_do
+
+    questions = ["How do you decide which faculty to use?", "What do you carry from our previous conversations?"]
+    joined = " ".join(questions)
+    monkeypatch.setattr(what_she_is_asked_to_do, "the_sentences_that_ask_her", lambda said: questions)
+    monkeypatch.setattr(
+        evidence_relevance, "assess_evidence_alignments",
+        lambda question, _: [_verdict(question == unit) for unit in questions],
+    )
+    assert her.what_of_herself_bears(joined, {"capacities": "a", "retention": "b"}) == {"capacities", "retention"}
+
+
 def _render(monkeypatch, bears):
     import core.consciousness.unified_self as unified
     import core.conversation.chat_preflight as preflight
