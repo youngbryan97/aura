@@ -964,7 +964,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                                  emotional_valence: float = 0.0,
                                  importance: float = 0.5,
                                  metadata: dict[str, Any] | None = None):
-        """Unified commit for an interaction across all relevant systems."""
+        """Commit an interaction through its canonical memory owner."""
         metadata = self._merge_unity_metadata(metadata)
         scope = current_shared_past_scope()
         if scope is not None:
@@ -973,6 +973,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
 
         action_text = str(action or "")
         action_l = action_text.strip().lower()
+        if action_l == "conversation_reply":
+            metadata["conversation_turn"] = True
         if action_l.startswith("execute_tool("):
             tool_name = action_text.split("execute_tool(", 1)[1].split(")", 1)[0].strip()
             if tool_name:
@@ -1053,8 +1055,6 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             if runtime_live:
                 logger.warning("MemoryFacade interaction commit blocked: constitutional gate unavailable")
                 return None
-
-        self._last_commit_time = datetime.now()
 
         async def _commit_interaction_effects() -> Any | None:
             if _writes_go_through_the_gateway():
@@ -1163,8 +1163,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             from core.governance_context import governed_scope
 
             async with governed_scope(governance_decision):
-                return await _commit_interaction_effects()
-        return await _commit_interaction_effects()
+                committed = await _commit_interaction_effects()
+        else:
+            committed = await _commit_interaction_effects()
+        if committed:
+            self._last_commit_time = datetime.now()
+        return committed
 
     def _recent_gateway_interactions(self, limit: int) -> list[Any]:
         """Read recent episodes from the same records that own the writes."""

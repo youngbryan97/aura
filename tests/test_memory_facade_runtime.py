@@ -470,6 +470,8 @@ async def test_memory_facade_commit_interaction_defaults_to_gateway(monkeypatch)
     assert len(gateway.requests) == 1
     assert gateway.requests[0].cause == "memory_facade.commit_interaction"
     assert "canonical runtime memory" in gateway.requests[0].content
+    assert gateway.requests[0].metadata["conversation_turn"] is True
+    assert facade.get_status()["last_commit"] is not None
     assert vector_calls == []
 
 
@@ -1045,3 +1047,45 @@ async def test_facade_does_not_deliver_episode_text_from_its_stale_vector_copy(m
 
     assert [item["id"] for item in await facade.search("answer")] == ["current"]
     assert facade.search_sync("answer") == []
+
+
+
+@pytest.mark.asyncio
+async def test_a_failed_gateway_write_does_not_advance_facade_commit_evidence(monkeypatch):
+    facade = MemoryFacade()
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def refuse(_request):
+        started.set()
+        await resume.wait()
+        raise PermissionError("unavailable")
+
+    monkeypatch.setattr(
+        "core.memory.memory_write_gateway.get_memory_write_gateway",
+        lambda: SimpleNamespace(write=refuse),
+    )
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            approve_memory_write=AsyncCallFixture(return_value=(True, "ok")),
+        ),
+    )
+    attempt = asyncio.create_task(facade.commit_interaction(
+        context="A test interaction", action="conversation_reply", outcome="An answer", success=True,
+    ))
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+    assert facade.get_status()["last_commit"] is None
+    resume.set()
+    with pytest.raises(RuntimeError, match="memory write blocked"):
+        await attempt
+    assert facade.get_status()["last_commit"] is None
+
+
+def test_old_conversation_reply_needs_its_transcript_even_without_a_marker():
+    from core.conversation.transcript_scope import recall_matches_transcript
+
+    assert not recall_matches_transcript({"action": "conversation_reply"}, "other-transcript")
+    old = {"action": "conversation_reply", "session_id": "original"}
+    assert recall_matches_transcript(old, "original")
+    assert not recall_matches_transcript(old, "other-transcript")
+    assert recall_matches_transcript({"action": "observe"}, "other-transcript")

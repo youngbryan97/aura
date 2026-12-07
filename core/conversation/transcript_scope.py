@@ -49,5 +49,6 @@ def recall_matches_transcript(
     conversation = (
         origin or metadata.get("conversation_lane") or metadata.get("exchange_id")
         or metadata.get("conversation_turn") or metadata.get("memory_type") == "conversation"
+        or metadata.get("action") == "conversation_reply"
     )
     return not conversation or same_transcript(origin, session_id, desktop_host=desktop_host)
