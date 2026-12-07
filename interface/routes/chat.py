@@ -7017,6 +7017,14 @@ async def api_chat(
     # failure the user waited forty seconds for is latency they experienced.
     turn_started = time.perf_counter()
     visible_user_message = str(body.message or "")
+    # The request keeps its own record of what it read, from its first step to
+    # its delivery, and nothing it read outlives it. LIVE 6 December 2026 the
+    # record was shared by everything started after boot, so one background web
+    # search refused every later desktop action of hers.
+    from core.security.content_provenance import turn_scope
+
+    provenance = turn_scope()
+    provenance.__enter__()
     try:
         # Recovery and computed answers can return before the normal generation
         # branch. The admitted turn owns its transcript before choosing a route.
@@ -7089,6 +7097,7 @@ async def api_chat(
         _CHAT_REQUEST_SURFACE.reset(surface_token)
         _CHAT_REQUEST_PRINCIPAL.reset(principal_token)
         _CHAT_REPLY_QUALITY_SNAPSHOTS.reset(quality_snapshot_token)
+        provenance.__exit__(None, None, None)
 
 
 def _requested_output_contract_result(

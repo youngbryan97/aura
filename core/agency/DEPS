@@ -59,6 +59,7 @@ include_rules = [
     "+core.resilience",
     "+core.runtime",
     # Check source address scope before offering an external inquiry.
+    "+core.security.content_provenance",
     "+core.security.search_query_privacy",
     "+core.self",
     "+core.self_modification",

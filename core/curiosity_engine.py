@@ -219,6 +219,13 @@ class CuriosityEngine:
         return None
 
     async def _explore(self, topic: CuriosityTopic):
+        """Explore one topic as an undertaking of its own, with its own record of what it read."""
+        from core.security.content_provenance import turn_scope
+
+        with turn_scope():
+            return await self._explore_in_turn(topic)
+
+    async def _explore_in_turn(self, topic: CuriosityTopic):
         # The worker already gates background exploration before calling into
         # `_explore()`. Re-checking full-machine policy here makes direct
         # calls depend on ambient RAM/failure pressure, which breaks

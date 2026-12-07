@@ -735,7 +735,17 @@ def _written_now(name: str) -> tuple[int, int] | None:
 async def _practise(board: tuple[str, tuple[int, int]]) -> Any:
     """A practice game where one is due, or else a round of rehearsal. Whether one is due is read in a thread: it reads
     her record of the board back whole when it was written since. LIVE 5 December 2026 at 14:35 UTC that read held her
-    event loop 5.4 s, from the metabolic coordinator's pacing tick."""
+    event loop 5.4 s, from the metabolic coordinator's pacing tick.
+
+    Each practice is an undertaking of its own, so it opens its own record of what it read: a page read by her
+    curiosity elsewhere does not refuse the moves of her game."""
+    from core.security.content_provenance import turn_scope
+
+    with turn_scope():
+        return await _practise_in_turn(board)
+
+
+async def _practise_in_turn(board: tuple[str, tuple[int, int]]) -> Any:
     game = await asyncio.to_thread(_a_practice_game_due, board)
     if game is not None:
         return await _a_practice_game(*game)
