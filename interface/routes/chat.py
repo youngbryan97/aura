@@ -11252,20 +11252,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 reply_source=reply_source,
             )
             _full_mind_unproven = False
-        _seam_early_response, final_live_turn_contract = _fail_closed_on_an_unproven_full_mind_contract(
-            _final_reply=_final_reply,
-            _full_mind_unproven=_full_mind_unproven,
-            _live_turn_contract=_live_turn_contract,
-            _live_turn_trace=_live_turn_trace,
-            final_live_turn_contract=final_live_turn_contract,
-            is_benchmark=is_benchmark,
-            lane_status=lane_status,
-            semantic_message=_semantic_user_message,
-            session_id=_chat_session_id,
-        )
-        if _seam_early_response is not _SEAM_FELL_THROUGH:
-            return _seam_early_response
-
         from core.conversation.runtime_notice import is_the_runtimes_notice
 
         if is_the_runtimes_notice(_final_reply):
@@ -11281,6 +11267,20 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 ),
                 status_code=503 if is_benchmark else 200,
             )
+
+        _seam_early_response, final_live_turn_contract = _fail_closed_on_an_unproven_full_mind_contract(
+            _final_reply=_final_reply,
+            _full_mind_unproven=_full_mind_unproven,
+            _live_turn_contract=_live_turn_contract,
+            _live_turn_trace=_live_turn_trace,
+            final_live_turn_contract=final_live_turn_contract,
+            is_benchmark=is_benchmark,
+            lane_status=lane_status,
+            semantic_message=_semantic_user_message,
+            session_id=_chat_session_id,
+        )
+        if _seam_early_response is not _SEAM_FELL_THROUGH:
+            return _seam_early_response
 
         _resume_trace, response_data = _api_chat_turn_response_data(_desktop_exec_state, _final_reply, _final_status, _live_turn_trace, final_live_turn_contract, lane_status, response_confidence)
         _retain_resume_after_delivery(_resume_trace)

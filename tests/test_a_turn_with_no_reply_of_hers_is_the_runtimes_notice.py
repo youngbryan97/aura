@@ -390,3 +390,40 @@ async def test_memory_abort_is_read_from_this_turn_and_bypasses_a_second_generat
     assert result["said_by"] == "runtime" and not result["response"]
     assert result["reason"] == "memory_pressure_during_generation"
     assert "available memory was too low" in result["notice"]
+
+
+def test_the_current_turn_can_explain_why_an_unbound_action_did_not_run(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat, chat_no_reply
+
+    monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
+    monkeypatch.setattr(chat, "_what_the_tools_found", lambda: "")
+    monkeypatch.setattr(chat, "_is_simple_affect_check_request", lambda _message: False)
+    monkeypatch.setattr(chat._chat_conversation_repair, "_self_health_answer_or_empty", lambda _message: "")
+
+    message = "Read the file."
+    detail = "The runtime left file_operation open. Open inputs include path."
+    with bind_turn(TurnOutcome()) as turn:
+        turn.record_receipt("capability_not_dispatched", {
+            "tool": "file_operation", "reason": "unresolved_capability_inputs", "detail": detail,
+        })
+        assert chat_no_reply.what_the_runtime_held(message) == detail
+    assert chat_no_reply.what_the_runtime_held(message) == ""
+
+
+@pytest.mark.parametrize(("candidate", "detail"), [
+    ("", "The whole-turn path ended before a reply formed."),
+    ("An unproven draft.", "Her draft for this message was held back"),
+])
+def test_the_whole_turn_guard_reports_whether_any_draft_formed(candidate, detail, monkeypatch):
+    from interface.routes import chat_no_reply, chat_refusals
+
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_args, **_kwargs: "")
+    response, proof = chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
+        _final_reply=candidate, _full_mind_unproven=True, _live_turn_contract=lambda **fields: fields,
+        _live_turn_trace={}, final_live_turn_contract={}, is_benchmark=False, lane_status={},
+        semantic_message="Hello.", session_id="session",
+    )
+    payload = json.loads(response.body)
+    assert payload["response"] == "" and payload["notice"].startswith(detail)
+    assert proof["withheld_candidate"]["candidate_chars"] == len(candidate)

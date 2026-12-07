@@ -470,7 +470,8 @@ def _fail_closed_on_an_unproven_full_mind_contract(
                 "candidate_chars": len(written),
             }
             return _chat_no_reply.no_reply_payload(
-                why="Her draft for this message was held back: it could not be shown to come from her whole turn.",
+                why=("Her draft for this message was held back: it could not be shown to come from her whole turn."
+                     if written else "The whole-turn path ended before a reply formed."),
                 held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
                 status="desktop_full_mind_contract_not_proven",
                 reason="desktop_full_mind_contract_not_proven",

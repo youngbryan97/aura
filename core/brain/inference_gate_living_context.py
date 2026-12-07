@@ -463,7 +463,9 @@ class _BuildsTheLivingContext:
                 logger.info("Tool handoff: no one action among %s, and the turn read the world for its answer; "
                             "nothing dispatched.", ",".join(unbound.get("candidates") or ()))
                 return ForegroundDispatch()
-            return ForegroundDispatch(notice=the_runtimes_notice(str(unbound["detail"])))
+            return ForegroundDispatch(notice=the_runtimes_notice(
+                why=str(unbound["detail"]).rstrip(".") + ".",
+            ))
 
         called = tuple(call for call in (result.get("tool_calls") or ()) if isinstance(call, dict))
         from core.conversation.surface_disposition import record_tool_receipt

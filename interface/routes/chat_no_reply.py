@@ -139,6 +139,7 @@ def what_the_runtime_held(message: str, *, session_id: Any = None) -> str:
     turn's tools returned. Each is a reading; none is written as her reply.
     """
     from core.conversation.turn_evidence_custody import turn_work_status_summary
+    from core.runtime.turn_outcome import current_turn
 
     from . import chat as _chat
 
@@ -147,7 +148,16 @@ def what_the_runtime_held(message: str, *, session_id: Any = None) -> str:
         held = _chat._build_grounded_self_condition_reply(message, session_id=session_id)
     if not held:
         held = _chat._chat_conversation_repair._self_health_answer_or_empty(message)
-    return held or _chat._what_the_tools_found()
+    held = held or _chat._what_the_tools_found()
+    if not held and (turn := current_turn()) is not None:
+        for receipt in reversed(turn.receipts()):
+            if receipt["kind"] != "capability_not_dispatched":
+                continue
+            payload = receipt["payload"]
+            detail = payload.get("detail")
+            if payload.get("reason") == "unresolved_capability_inputs" and isinstance(detail, str):
+                return detail
+    return held
 
 
 async def what_a_turn_with_no_reply_returns(

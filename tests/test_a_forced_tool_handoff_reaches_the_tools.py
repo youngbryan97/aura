@@ -151,3 +151,31 @@ async def test_router_handoff_keeps_the_model_in_the_reply_path(monkeypatch, rou
         assert "tools" not in passed
     else:
         assert text == notice and not composer.called
+
+
+@pytest.mark.asyncio
+async def test_an_unbound_tool_request_owns_its_actual_status(monkeypatch):
+    from core.brain.inference_gate import InferenceGate
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    monkeypatch.setattr(
+        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
+        lambda *_args, **_kwargs: {"file_operation": {"scope": "read_only"}},
+    )
+    monkeypatch.setattr("core.brain.inference_gate._tools_within_reach", lambda tools, _scopes: (tools, []))
+    refusal = {
+        "tool": "file_operation",
+        "reason": "unresolved_capability_inputs",
+        "detail": "The runtime left file_operation open. Open inputs include path.",
+    }
+    monkeypatch.setattr(
+        InferenceGate, "_tool_grounded_answer_part_1", AsyncMock(return_value={"unbound_capability": refusal}),
+    )
+    with bind_turn(TurnOutcome()) as turn:
+        dispatched = await InferenceGate.dispatch_foreground_capability(
+            None, visible="Read the file.", timeout_s=15, required_skill="file_operation",
+        )
+        assert dispatched.calls == ()
+        assert dispatched.notice == refusal["detail"]
+        assert is_the_runtimes_notice(dispatched.notice)
+        assert turn.receipts()[-1]["payload"] == refusal
