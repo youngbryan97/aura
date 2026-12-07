@@ -1291,33 +1291,6 @@ _ARCHITECTURAL_CAPACITIES: tuple[str, ...] = (
     "I decide when these serve the moment — I am not limited to words.",
 )
 
-def _live_capability_affordance_block(objective: str = "") -> str:
-    """Render the canonical current capability catalog for self-model grounding."""
-    try:
-        from core.container import ServiceContainer
-
-        engine = ServiceContainer.get("capability_engine", default=None)
-        builder = getattr(engine, "build_tool_affordance_block", None)
-        if callable(builder):
-            return str(
-                builder(
-                    objective=str(objective or ""),
-                    max_available=12,
-                    max_unavailable=4,
-                    compact=True,
-                )
-                or ""
-            ).strip()
-    except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
-        _emit_chat_fault(
-            exc,
-            action="continued identity contract without live capability catalog",
-            severity="warning",
-            stage="operational_self_context.capabilities",
-        )
-    return ""
-
-
 def _live_internals_summary() -> list[str]:
     """Cheap live internals so the voice reports true current state."""
     lines: list[str] = []

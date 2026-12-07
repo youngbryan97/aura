@@ -16,9 +16,17 @@ call time.
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from itertools import zip_longest
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.cognition.what_she_can_do import Can
+
+logger = logging.getLogger("Aura.ChatPreflight")
 
 
 def what_of_herself_bears(objective: str, parts: dict[str, str]) -> set[str] | None:
@@ -164,10 +172,9 @@ def _retention_evidence() -> list[str]:
     return lines
 
 
-def _capability_record() -> list[str]:
-    from core.cognition.what_she_can_do import SKILL, feeds, what_she_can_do
+def _capability_record(cards: Mapping[str, Can]) -> list[str]:
+    from core.cognition.what_she_can_do import SKILL, feeds
 
-    cards = what_she_can_do()
     catalogue = tuple(cards.values())
     if not catalogue:
         return []
@@ -187,10 +194,79 @@ def _capability_record() -> list[str]:
         output.append(f"The declarations contain {sum(map(len, connections.values()))} typed connections "
                       "between the output of one ability and a required input of another. "
                       "The planner still checks the actual input and type before use.")
-        for source, destinations in tuple(connections.items())[:3]:
-            targets = ", ".join(cards[target].name for target in destinations[:3])
-            output.append(f"Declared connection from {cards[source].name} to {targets}.")
     return output
+
+
+def _capability_details(card: Can) -> str:
+    from core.cognition.what_she_can_do import METHOD, SKILL
+    from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+
+    details = [f"{card.name} ({card.sort}) — {card.what_for.rstrip('.')}."]
+    if card.usable is False:
+        details.append("Unavailable" + (": " + ". ".join(card.why_not) if card.why_not else "."))
+    elif card.usable is None:
+        details.append("Readiness depends on the particular task or has not been measured.")
+    elif card.sort == SKILL:
+        details.append("Its registered requirements are ready. Invocation still requires grounded inputs and authority.")
+    elif card.sort == METHOD:
+        details.append("Registered for planning when its preconditions are observed.")
+    if card.takes and card.needs:
+        details.append("Requires " + ", ".join(f"{key} ({card.takes.get(key, 'any')})" for key in card.needs) + ".")
+    if card.signature is not None:
+        checks = [
+            f"observed absence of {item.key}" if item.negated else f"observed equality for {item.key}"
+            for item in card.signature.preconditions if item.negated or item.equals is not None
+        ]
+        if checks:
+            details.append("Checks " + ", ".join(checks) + ".")
+        effects = [
+            f"absence of {item.key}" if item.absent else f"{item.key} ({item.kind})"
+            for item in card.signature.effects
+        ]
+    else:
+        shared = THE_SHARED_RESULT["properties"] if card.sort == SKILL else {}
+        effects = [f"{key} ({kind})" for key, kind in (card.gives or {}).items() if key not in shared]
+    if effects:
+        details.append("Declares " + ", ".join(effects) + ".")
+    if card.reaches:
+        details.append(f"Effect scope is {card.reaches}.")
+    if card.authority:
+        details.append(f"Authority class is {card.authority}.")
+    done = card.how_it_does()
+    if done.of:
+        details.append(f"{done.good} recorded successes in {done.of} assessed uses.")
+    return " ".join(details)
+
+
+def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> list[str]:
+    """Find operational records about the request using the same purpose space as invocation."""
+    from core.cognition.what_fits import FITS, how_parts_fit
+    from core.cognition.what_she_can_do import SKILL
+    from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
+    from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+
+    request = " ".join(str(objective or "").split())
+    if not request or not cards:
+        return []
+    parts = the_sentences_that_ask_her(request) or (request,)
+    # Match on the declared operation and contract. Outcomes and current
+    # availability are evidence about a match and cannot make an unrelated record fit.
+    shared = THE_SHARED_RESULT["properties"]
+    purposes = {
+        key: " ".join((card.name, card.what_for, *card.needs,
+                       *(name for name in (card.gives or ()) if card.sort != SKILL or name not in shared)))
+        for key, card in cards.items() if card.what_for
+    }
+    fits = how_parts_fit((*parts, request), purposes)
+    by_part = [
+        sorted((key for key, score in scores.items() if score >= FITS),
+               key=lambda key: (-scores[key], key))
+        for scores in fits.values()
+    ]
+    # Include different parts of a compound request before more alternatives
+    # for the same part. The display limit never limits which records are considered.
+    selected = list(dict.fromkeys(key for row in zip_longest(*by_part) for key in row if key is not None))
+    return [_capability_details(cards[key]) for key in selected[:4]]
 
 
 async def inject_operational_self_context(objective: str = "") -> str:
@@ -205,23 +281,39 @@ async def inject_operational_self_context(objective: str = "") -> str:
 
     Returns formatted operational-self context block if available, empty string otherwise.
     """
+    from core.cognition.what_she_can_do import what_she_can_do
     from core.conversation.chat_preflight import (
         _ARCHITECTURAL_CAPACITIES,
         _CHAT_PREFLIGHT_RECOVERABLE_ERRORS,
         _SUBSTRATE_FACTS,
         MAX_OPERATIONAL_SELF_CONTEXT_CHARS,
         _emit_chat_fault,
-        _live_capability_affordance_block,
         _live_internals_summary,
         _reference_corpus_summary,
         _safe_truncated_text,
     )
 
+    timings: dict[str, float] = {}
+
+    async def read_in_worker[T](stage: str, read: Callable[[], T], default: T) -> T:
+        start = time.monotonic()
+        try:
+            return await asyncio.to_thread(read)
+        except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
+            _emit_chat_fault(exc, action="kept the other available self evidence",
+                             severity="degraded", stage=f"operational_self_context.{stage}")
+            return default
+        finally:
+            timings[stage] = round((time.monotonic() - start) * 1000, 1)
+
+    async def collect(read: Callable[[], list[str]], stage: str) -> list[str]:
+        return await read_in_worker(stage, read, [])
+
     try:
         from core.consciousness.unified_self import get_unified_self
 
         # Read by her encoder, off the loop: nothing else of the turn goes on while the loop is held.
-        bears = await asyncio.to_thread(what_of_herself_bears, objective, {
+        purposes = {
             "state": _HER_STATE,
             **_LONGITUDINAL_READINGS,
             "what_i_am": _joined("What I am:", _SUBSTRATE_FACTS),
@@ -229,20 +321,13 @@ async def inject_operational_self_context(objective: str = "") -> str:
             "retention": _MEMORY_SCOPE,
             "what_i_can_do_now": "What I can do right now: the capabilities and tools I have available this turn, "
                                  "and acting with them on what is asked.",
-        })
+        }
+        bears = await read_in_worker("relevance", lambda: what_of_herself_bears(objective, purposes), None)
 
         def wanted(part: str) -> bool:
             return bears is None or part in bears
 
-        async def collect(read: Callable[[], list[str]], stage: str) -> list[str]:
-            try:
-                return await asyncio.to_thread(read)
-            except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
-                _emit_chat_fault(exc, action="kept the other available self evidence",
-                                 severity="degraded", stage=stage)
-                return []
-
-        reference = await collect(lambda: _reference_corpus_summary(objective), "operational_self_context.reference")
+        reference = await collect(lambda: _reference_corpus_summary(objective), "reference")
         if bears is not None and not bears and not reference:
             return ""
         lines = ["[Operational Self Context]"]
@@ -251,15 +336,27 @@ async def inject_operational_self_context(objective: str = "") -> str:
         if wanted("what_i_am") or wanted("state"):
             lines += ["", "How affect works:", *(f"  • {fact}" for fact in _AFFECT_MECHANISM)]
         if wanted("what_i_am") or wanted("capacities") or wanted("development") or wanted("retention"):
-            retention = await collect(_retention_evidence, "operational_self_context.retention")
+            retention = await collect(_retention_evidence, "retention")
             lines += ["", "Memory and retrieval:", *(f"  • {item}" for item in (_RETENTION_FACT, *retention))]
+        if wanted("capacities") or wanted("what_i_can_do_now"):
+            cards = await read_in_worker("catalogue", what_she_can_do, {})
+            matching = await collect(lambda: _current_capability_evidence(objective, cards), "capability_fit")
+            if matching:
+                lines += ["", "Registered capabilities relevant to this request:", *(f"  • {item}" for item in matching)]
+            elif wanted("what_i_can_do_now"):
+                lines += ["", "No request-specific capability match was measured in the available records."]
+        else:
+            cards = {}
         self_state = None
         if wanted("state") or wanted("what_i_am"):
+            start = time.monotonic()
             try:
                 self_state = (await get_unified_self()).get_state()
             except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
                 _emit_chat_fault(exc, action="kept the other available self evidence",
                                  severity="degraded", stage="operational_self_context.unified_state")
+            finally:
+                timings["unified_state"] = round((time.monotonic() - start) * 1000, 1)
         if wanted("state") and self_state is not None:
             lines += [f"Name: {self_state.name}", f"Runtime state: {self_state.current_state.value}",
                       f"Mood: {self_state.current_mood}", f"Functional agency signal: {self_state.sense_of_agency:.0%}",
@@ -268,30 +365,23 @@ async def inject_operational_self_context(objective: str = "") -> str:
                       "Evidence boundary: this is live runtime telemetry, "
                       "not proof of private qualia, literal personhood, or proven consciousness."]
         if wanted("forecasts"):
-            forecasts = await collect(_forecast_evidence, "operational_self_context.forecasts")
+            forecasts = await collect(_forecast_evidence, "forecasts")
             lines += ["", "Measured self-forecast outcomes:", *(f"  • {item}" for item in forecasts)]
         if wanted("development"):
-            development = await collect(_development_evidence, "operational_self_context.development")
+            development = await collect(_development_evidence, "development")
             lines += ["", "Developmental history:", *(f"  • {item}" for item in development)]
         if wanted("perspective"):
             from core.self.what_she_holds_over_time import said_of_how_she_has_held
 
-            held = await collect(lambda: said_of_how_she_has_held(objective), "operational_self_context.perspective")
+            held = await collect(lambda: said_of_how_she_has_held(objective), "perspective")
             if held or bears is not None:
                 lines += ["", "How what I say of myself has held:",
                           *(f"  • {item}" for item in held or ["Nothing of what I have said of this is kept yet."])]
         if wanted("capacities"):
-            catalogue = await collect(_capability_record, "operational_self_context.catalogue")
+            catalogue = await collect(lambda: _capability_record(cards), "capability_summary")
             lines += ["", "Architectural capacities (current availability is listed separately):",
                       *(f"  • {capability}" for capability in _ARCHITECTURAL_CAPACITIES),
                       *(f"  • {item}" for item in catalogue)]
-        if wanted("what_i_can_do_now"):
-            affordance_block = await asyncio.to_thread(_live_capability_affordance_block, objective)
-            lines += ["", "Current actionable affordances:"]
-            if affordance_block:
-                lines.extend(f"  {line}" for line in affordance_block.splitlines())
-            else:
-                lines.append("  The live capability catalog is unavailable for this turn.")
 
         if reference:
             lines.append("")
@@ -299,7 +389,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
             lines.extend(f"  • {item}" for item in reference)
 
         if wanted("state"):
-            internals = await collect(_live_internals_summary, "operational_self_context.internals")
+            internals = await collect(_live_internals_summary, "internals")
             if internals:
                 lines += ["", "Current internals (live):", *(f"  • {item}" for item in internals)]
 
@@ -322,6 +412,10 @@ async def inject_operational_self_context(objective: str = "") -> str:
             stage="operational_self_context.inject",
         )
         return ""
+
+    finally:
+        if timings:
+            logger.info("Operational self evidence reads (ms): %s", timings)
 
 
 __all__: list[Any] = ["inject_operational_self_context", "what_of_herself_bears"]

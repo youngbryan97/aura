@@ -758,40 +758,30 @@ class TestIdentityContract(unittest.TestCase):
         observer.process.assert_called_once_with(os.getpid())
         self.assertIn("Uptime: 42 seconds since this process started.", block)
 
-    def test_contract_includes_ranked_live_capability_catalog_when_available(self):
+    def test_contract_includes_relevant_typed_capability_evidence(self):
         import asyncio
 
-        from core.container import ServiceContainer
-        from core.conversation.chat_preflight import inject_operational_self_context
+        from core.cognition import what_fits, what_she_can_do
+        from core.conversation import her_operational_self
 
-        calls = []
-
-        class CapabilityEngine:
-            def build_tool_affordance_block(self, **kwargs):
-                calls.append(kwargs)
-                return (
-                    "## LIVE TOOL OPTIONS\n"
-                    "Most relevant right now:\n"
-                    "- reality_reach: inspect and actuate a connected environment"
-                )
-
-        ServiceContainer.register_instance(
-            "capability_engine",
-            CapabilityEngine(),
-            required=False,
+        concern = "Use the connected lab sensor if that would clarify this."
+        sensor = what_she_can_do.Can(
+            "skill:reality_reach", what_she_can_do.SKILL, "reality_reach",
+            "Read the present condition of the lab",
+            takes={"device": "sensor address"}, needs=("device",),
+            gives={"observation": "measurement"}, usable=True, authority="read_only",
         )
-        try:
-            block = asyncio.run(
-                inject_operational_self_context(
-                    "Use the connected lab sensor if that would clarify this."
-                )
-            )
-            self.assertIn("Current actionable affordances:", block)
-            self.assertIn("reality_reach", block)
-            self.assertEqual(
-                calls[0]["objective"],
-                "Use the connected lab sensor if that would clarify this.",
-            )
-            self.assertTrue(calls[0]["compact"])
-        finally:
-            ServiceContainer.clear()
+        with (
+            mock.patch.object(her_operational_self, "what_of_herself_bears", return_value={"what_i_can_do_now"}),
+            mock.patch.object(what_she_can_do, "what_she_can_do", return_value={sensor.key: sensor}),
+            mock.patch.object(what_fits, "how_parts_fit", return_value={concern: {sensor.key: what_fits.FITS}}) as fit,
+        ):
+            block = asyncio.run(her_operational_self.inject_operational_self_context(concern))
+
+        self.assertIn("Registered capabilities relevant to this request:", block)
+        self.assertIn("reality_reach", block)
+        self.assertIn("device (sensor address)", block)
+        self.assertIn("observation (measurement)", block)
+        self.assertIn("Authority class is read_only", block)
+        self.assertNotIn("Use tools when", block)
+        self.assertIn(concern, fit.call_args.args[0])
