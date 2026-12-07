@@ -1824,6 +1824,7 @@ end tell
         board_input = result.get("board_input")
         observed_board = isinstance(board_input, dict) and board_input.get("observed_board") is True
         board_outcome = str(board_input.get("outcome") or "") if observed_board else ""
+        board_blocker = str(board_input.get("last_blocker") or "") if observed_board else ""
         if not result.get("completed"):
             reason = (
                 str(result.get("cannot_see") or "")
@@ -1857,7 +1858,7 @@ end tell
                     intent=goal,
                     cause="failed",
                     detail=f"Located board from window pixels. Coordinate clicks attempted {board_input['attempts']}, "
-                           f"posted {board_input['posted']}. {reason}",
+                           f"posted {board_input['posted']}. {board_blocker or reason}",
                     still_possible=("Window-coordinate input does not require accessible square elements.",),
                 )
         # What she did, in words, so the turn can report it rather than
@@ -1909,6 +1910,8 @@ end tell
         if observed_board and not result.get("completed"):
             said += (f" The board was located in the window image. Of {board_input['attempts']} coordinate click "
                      f"attempts, {board_input['posted']} posted.")
+            if board_blocker:
+                said += " " + board_blocker
         pace = result.get("pacing") or {}
         if pace.get("chose"):
             said += f" I chose to {pace['chose']} to keep my commentary with my hands."

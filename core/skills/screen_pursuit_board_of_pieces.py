@@ -471,9 +471,11 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # Her press waits while someone uses the machine, so it never lands in their work (screen_back, above).
         input_record["attempts"] += 1
         if still_hers is not None and not still_hers() and not (screen_back is not None and await screen_back()):
+            input_record["last_blocker"] = "The person was using the desktop."
             return False
         current = await asyncio.to_thread(window_server.window_of, target_app)
         if current is None or (current.pid, current.number) != owner:
+            input_record["last_blocker"] = "The observed window could no longer be identified."
             logger.info("the game's window in %r is %s, not the one she sat down at", target_app,
                         "not to be found" if current is None else "another")
             return False
@@ -486,14 +488,17 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             if await asked_use.finished(window_server.seconds_since_someone_touched_it, until=game_ends_at):
                 refusal = await get_host_automation()._ensure_input_target(target_app, "click_at")
         if refusal is not None:
+            input_record["last_blocker"] = "The observed window could not receive focused input."
             logger.info("could not restore the game window's input focus in %r: %s", target_app, refusal.error)
             return False
         focused = await asyncio.to_thread(window_server.window_of, target_app)
         if focused is None or (focused.pid, focused.number) != owner or focused.bounds[2:] != current.bounds[2:]:
+            input_record["last_blocker"] = "The window identity or extent changed while bringing it forward."
             logger.info("the game's window in %r changed as it was brought forward", target_app)
             return False
         pressed = await click_normalized(x, y, expect_app=target_app, bounds=list(focused.bounds))
         input_record["posted"] += int(pressed)
+        input_record["last_blocker"] = "" if pressed else "The coordinate press was not posted."
         if pressed:
             (their_use or asked_use).acted()
         if not pressed:
