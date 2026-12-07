@@ -827,11 +827,12 @@ class ServiceContainer(_SealsItsKeys):
     @classmethod
     def _infer_dependency_names(cls, desc: ServiceDescriptor) -> list[str]:
         """Infer dependencies from explicit metadata or required factory parameters."""
-        if desc.dependencies:
-            return list(desc.dependencies)
+        return list(desc.dependencies) or cls._factory_dependency_names(desc.factory)
 
+    @staticmethod
+    def _factory_dependency_names(factory: Callable[..., Any]) -> list[str]:
         try:
-            signature = inspect.signature(desc.factory)
+            signature = inspect.signature(factory)
         except (TypeError, ValueError):
             return []
 
@@ -1436,6 +1437,45 @@ class ServiceContainer(_SealsItsKeys):
             if not cls._shutdown_reports:
                 return None
             return dict(cls._shutdown_reports[-1])
+
+    @classmethod
+    def describe_registrations(cls, name: str | None = None, *, include_docs: bool = False) -> list[dict[str, Any]]:
+        """Read service wiring and implementation ownership without initializing or probing a service."""
+        resolved = cls._resolve_name(name) if name is not None else None
+        with cls._lock:
+            descriptors = sorted(cls._services.items()) if resolved is None else (
+                [(resolved, cls._services[resolved])] if resolved in cls._services else []
+            )
+            snapshot = [
+                (desc.factory, desc.instance, {
+                    "name": key,
+                    "status": "online" if desc.initialized else "offline",
+                    "required": desc.required,
+                    "lifetime": desc.lifetime.value,
+                    "owner": desc.owner,
+                    "registered_by": desc.registered_by,
+                    "required_for": desc.required_for,
+                    "failure_policy": desc.failure_policy,
+                    "dependencies": list(desc.dependencies),
+                })
+                for key, desc in descriptors
+            ]
+        result = []
+        for factory, instance, row in snapshot:
+            target = type(instance) if instance is not None else factory
+            module = inspect.getmodule(target)
+            row["implementation_kind"] = "instance_class" if instance is not None else "registered_factory"
+            row["implementation"] = getattr(target, "__qualname__", type(target).__qualname__)
+            if module is not None:
+                row["module"] = module.__name__
+                row["file"] = getattr(module, "__file__", None)
+            row["dependencies"] = row["dependencies"] or cls._factory_dependency_names(factory)
+            if include_docs:
+                doc = inspect.getdoc(target)
+                if doc:
+                    row["description"] = doc.splitlines()[0]
+            result.append(row)
+        return result
 
     @classmethod
     def get_health_report(cls) -> dict[str, Any]:

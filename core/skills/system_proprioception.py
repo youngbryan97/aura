@@ -1,12 +1,13 @@
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
-from core.runtime.errors import record_degradation
-import inspect
+import asyncio
 import logging
 from typing import Any, Dict, Optional
-from core.skills.base_skill import BaseSkill
-from core.container import ServiceContainer
 
 from pydantic import BaseModel, Field
+
+from core.container import ServiceContainer
+from core.runtime.errors import record_degradation
+from core.skills.base_skill import BaseSkill
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 
 class ProprioceptionInput(BaseModel):
@@ -48,81 +49,38 @@ class SystemProprioceptionSkill(BaseSkill):
                 record_degradation('system_proprioception', e)
                 return {"ok": False, "error": f"Invalid input: {e}"}
 
-        target_service = params.service_name
-        include_docs = params.include_docstrings
-
         try:
-            report = ServiceContainer.get_health_report()
-            services = report.get("services", {})
-            
-            system_map = []
-            
-            # Get the actual container instance to peek at descriptors
-            container = ServiceContainer()
-            
-            for name, status in services.items():
-                if target_service and name != target_service:
-                    continue
-                
-                service_info = {
-                    "name": name,
-                    "status": status.get("status"),
-                    "required": status.get("required"),
-                }
-                
-                # Try to get more metadata from the descriptor
-                descriptor = container._services.get(name)
-                if descriptor:
-                    service_info["lifetime"] = descriptor.lifetime.value
-                    
-                    # Try to find the module and docstring
-                    try:
-                        instance = descriptor.instance
-                        target_obj = instance if instance else descriptor.factory
-                        
-                        module = inspect.getmodule(target_obj)
-                        if module:
-                            service_info["module"] = module.__name__
-                            service_info["file"] = getattr(module, "__file__", "unknown")
-                        
-                        if include_docs:
-                            doc = inspect.getdoc(target_obj)
-                            if doc:
-                                service_info["description"] = doc.split('\n')[0] # First line only for brevity
-                                
-                    except (RuntimeError, AttributeError, TypeError) as e:
-                        record_degradation(
-                            "system_proprioception",
-                            e,
-                            severity="warning",
-                            action="reported service without optional metadata after introspection failed",
-                            extra={"service": name},
-                        )
-                        self.logger.debug("Metadata extraction failed for %s: %s", name, e)
-
-                system_map.append(service_info)
-
-            result: Dict[str, Any] = {
-                "ok": True,
-                "summary": f"System Map contains {len(system_map)} services.",
-                "system_map": system_map,
-                "message": "I've conducted a self-diagnostic. All core systems are mapped and functional."
-            }
-
-            if params.include_source_body:
-                source_body_report = self._source_body_report()
-                if source_body_report:
-                    result["source_body"] = source_body_report
-                    narrative = source_body_report.get("current_narrative")
-                    if narrative:
-                        result["summary"] += f" Source body: {narrative}"
-
-            return result
-
-        except (OSError, ConnectionError, TimeoutError) as e:
+            return await asyncio.to_thread(self._describe, params)
+        except (OSError, RuntimeError, TypeError, ValueError) as e:
             record_degradation('system_proprioception', e)
             self.logger.error("Proprioception failed: %s", e)
             return {"ok": False, "error": str(e)}
+
+    def _describe(self, params: ProprioceptionInput) -> Dict[str, Any]:
+        target = params.service_name or None
+        system_map = ServiceContainer.describe_registrations(target, include_docs=params.include_docstrings)
+        initialized = sum(service["status"] == "online" for service in system_map)
+        summary = (
+            f"Read {len(system_map)} service registrations. {initialized} are initialized. "
+            "Functional health was not measured by this read."
+        )
+        result: Dict[str, Any] = {
+            "ok": target is None or bool(system_map),
+            "summary": summary,
+            "message": summary,
+            "system_map": system_map,
+            "status_basis": "container_initialization",
+        }
+        if target is not None and not system_map:
+            result.update(error="The requested service is absent from the registry.", requested_service=target)
+        if params.include_source_body:
+            source_body = self._source_body_report()
+            result["source_body_status"] = "observed" if source_body is not None else "unavailable"
+            if source_body is not None:
+                result["source_body"] = source_body
+                if narrative := source_body.get("current_narrative"):
+                    result["summary"] += f" Source body: {narrative}"
+        return result
 
     def _source_body_report(self) -> Optional[Dict[str, Any]]:
         """Grounded account of changes to Aura's own source, from the

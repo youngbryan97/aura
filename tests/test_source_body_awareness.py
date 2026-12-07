@@ -704,3 +704,37 @@ def test_skill_input_defaults_include_source_body():
     from core.skills.system_proprioception import ProprioceptionInput
 
     assert ProprioceptionInput().include_source_body is True
+
+
+@pytest.mark.asyncio
+async def test_self_diagnostic_reads_wiring_without_starting_or_certifying_services(service_container):
+    from core.skills.system_proprioception import SystemProprioceptionSkill
+
+    def reconcile(store):
+        """Reconcile the delivery ledger."""
+        pytest.fail("Reading the registry must not create the service.")
+
+    class Storage:
+        def get_status(self):
+            pytest.fail("Reading the registry must not claim a functional health probe.")
+
+    service_container.register("reconciler", reconcile, owner="delivery")
+    service_container.register_instance("store", Storage())
+    service_container.register_alias("journal_check", "reconciler")
+    skill = SystemProprioceptionSkill()
+    report = await skill.execute({"service_name": "journal_check", "include_source_body": False}, {})
+    assert report["ok"] and report["status_basis"] == "container_initialization"
+    row, = report["system_map"]
+    assert row["name"] == "reconciler" and row["status"] == "offline"
+    assert row["implementation"].endswith(".reconcile") and row["implementation_kind"] == "registered_factory"
+    assert row["owner"] == "delivery" and row["dependencies"] == ["store"]
+    assert row["description"] == "Reconcile the delivery ledger."
+    assert report["message"] == report["summary"]
+    assert "0 are initialized" in report["summary"]
+    report = await skill.execute({"service_name": "store", "include_docstrings": False}, {})
+    row, = report["system_map"]
+    assert row["implementation"].endswith(".Storage") and row["implementation_kind"] == "instance_class"
+    assert row["status"] == "online" and "description" not in row
+    assert "1 are initialized" in report["summary"]
+    missing = await skill.execute({"service_name": "gone", "include_source_body": False}, {})
+    assert missing["ok"] is False and missing["system_map"] == []
