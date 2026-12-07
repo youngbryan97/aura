@@ -67,8 +67,9 @@ def _from_the_tree(reading: dict[str, Any], *, out_of_view: bool = False) -> lis
             continue
         before = list(zip(one.get("before") or (), one.get("before_boxes") or (), strict=False))
         headings: list[tuple[str, ...]] = []
-        if one.get("kind") == PRESS and one.get("name"):
-            pressed = [(str(one["name"]), one.get("box"), tuple(one.get("at") or ()), one.get("role"))]
+        drawn = "" if out_of_view or one.get("kind") != PRESS or one.get("name") else _drawn_on(one.get("box"), reading)
+        if one.get("kind") == PRESS and (one.get("name") or drawn):
+            pressed = [(str(one.get("name") or drawn), one.get("box"), tuple(one.get("at") or ()), one.get("role"))]
         elif one.get("kind") == CHOOSE and one.get("options"):
             pressed = [(str(option), box, tuple(place), "")
                        for option, box, place in zip(one["options"], one.get("option_boxes") or (),
@@ -95,8 +96,33 @@ def _from_the_tree(reading: dict[str, Any], *, out_of_view: bool = False) -> lis
                                   "within": [float(v) for v in where]})
             x, y = _middle(box)
             found.append({"text": " ".join(name.split()), "x": x, "y": y, "control": control, "native_button": True,
-                          "within": [float(v) for v in box], "at": list(place), "role": role, "name": name})
+                          "within": [float(v) for v in box], "at": list(place), "role": role,
+                          # What the tree calls it, by which it is known again when pressed: none, for one called by
+                          # what is drawn on it.
+                          "name": "" if drawn else name})
     return found
+
+
+def _drawn_on(box: Any, reading: dict[str, Any]) -> str:
+    """What is written on a button its application gives no name: the words her eyes read inside it, top to bottom and
+    left to right, a sign as much as a word. A button is called by what is written on it. LIVE 6 December 2026 En
+    Croissant's new-tab button had no name in its tree and a "+" drawn on it, and with no name it was no way on: the
+    guide to it said to press the "+" button."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return ""
+    inside = []
+    for region in reading.get("layout") or []:
+        if not isinstance(region, Mapping):
+            continue
+        text = " ".join(str(region.get("text") or "").split())
+        try:
+            x = float(region.get("center_x", region.get("x", -1.0)))
+            y = float(region.get("center_y", region.get("y", -1.0)))
+        except (TypeError, ValueError):
+            continue
+        if text and box[0] <= x <= box[2] and box[1] <= y <= box[3]:
+            inside.append((y, x, text))
+    return " ".join(text for _y, _x, text in sorted(inside))
 
 
 def _said_by_the_tree(region: dict[str, Any], tree: list[dict[str, Any]]) -> bool:
@@ -205,10 +231,16 @@ def _acts_still_to_do(goal: str, app: str) -> list[str]:
     """Each act she was asked, apart, less those done by her being in ``app``: "open it and play a game against X" is
     two, and the first is done once she is in. One that names where she is and asks more there ("start a fresh game of
     chess in En Croissant") is not done by being in it."""
-    from core.language.what_she_is_asked_to_do import asks_only_to_be_in, the_parts_that_ask_her
+    from core.language.what_she_is_asked_to_do import the_parts_that_ask_her
 
-    return [act for act in (the_parts_that_ask_her(goal) or [goal])
-            if not (_names(act, app) and asks_only_to_be_in(act, app) is not False)] or [goal]
+    return [act for act in (the_parts_that_ask_her(goal) or [goal]) if not _done_by_being_in(act, app)] or [goal]
+
+
+def _done_by_being_in(act: str, app: str) -> bool:
+    """Whether an act asked is done by her being in ``app``: it names it, and asks nothing more there."""
+    from core.language.what_she_is_asked_to_do import asks_only_to_be_in
+
+    return bool(_names(act, app)) and asks_only_to_be_in(act, app) is not False
 
 
 def _the_words_differ(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
@@ -393,7 +425,7 @@ def _press_where_the_tree_has_it(window_number: int, target_app: str, bounds: li
         # Shown on the desktop as her hand where the control is, as a press with the pointer is: the tree's press
         # does not move the pointer, and was shown nowhere.
         how, middle = _how_it_is_acted_on(element) or "press", middle_of(element)
-        shown(how, "started", at=middle, name=str(region.get("name") or ""), using=target_app)
+        shown(how, "started", at=middle, name=str(region.get("name") or region.get("text") or ""), using=target_app)
         done = _pressed_or_chosen(element, press)
         shown(how, "completed" if done else "failed", at=middle, using=target_app)
         return done
@@ -684,15 +716,19 @@ def what_each_says_it_does(asked: str, controls: list[list[dict[str, Any]]]) -> 
 
 
 async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: str,
-                          meaning: Mapping[str, Any] | None = None) -> Any:
-    """Which control leads on to ``act``, as her whole mind reads it: what the words mean, and her memory of where each
-    control led when it was pressed for this in this application before, or for something like it."""
+                          meaning: Mapping[str, Any] | None = None, *, step: str = "", step_names: str = "") -> Any:
+    """Which control leads on to ``act``, as her whole mind reads it: what the words mean, her memory of where each
+    control led when it was pressed for this in this application before, or for something like it, and the control the
+    step she read of how it is done names (``step_names``)."""
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
+    situation = {"application": target_app, "meant": meant, "meaning": meaning or {}}
+    if step_names:
+        situation.update(step=step, step_names=step_names)
     # Given up after as many presses as one pursuit gives a way on, across pursuits as within one.
     return await ask_her_mind(Asked(kind=WAY_ON, options=tuple(dict.fromkeys(texts)), key=f"{target_app}|{act}",
-                                    situation={"application": target_app, "meant": meant, "meaning": meaning or {}},
-                                    given_up_after=PRESSES_OF_A_WAY_ON, within_s=DECIDE_WITHIN_S))
+                                    situation=situation, given_up_after=PRESSES_OF_A_WAY_ON,
+                                    within_s=DECIDE_WITHIN_S))
 
 
 def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
@@ -704,6 +740,10 @@ def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
     if led_on:
         for heard, text in pressed:
             came_of_it(heard, text, True)
+        # And what she read of how it is done, where she followed it there: kept, to be asked first the next time.
+        from .screen_pursuit_finding_out_how import kept_as_worked
+
+        kept_as_worked(keep)
     elif led_on is False and pressed:
         heard, text = pressed[-1]
         came_of_it(heard, text, False)
@@ -741,6 +781,31 @@ async def _a_way_on_further_down(target_app: str, act: str, scores: list[float],
     return True
 
 
+def _answered(keep: dict[str, Any], taken: list[str], label: str) -> bool:
+    """Whether a control has answered already in this pursuit: pressed as often as a way on is given, or pressed and
+    changed the screen without what was asked coming of it."""
+    return taken.count(label) >= PRESSES_OF_A_WAY_ON or label in keep.get("ways_on_answered", [])
+
+
+async def _found_out_and_tried(target_app: str, goal: str, doing: str, step: tuple[int, str, int | None] | None,
+                               keep: dict[str, Any], reading: dict[str, Any], read_screen: Any, from_a_window: bool,
+                               transitions: dict[str, tuple[str, ...]] | None) -> bool:
+    """Where nothing she can see leads on: how the step she is at is done, where she holds steps, else how what she is
+    doing is done, found out; and where that gave her steps, tried on this screen at once. Whether a press changed it.
+    Once a look, so a step read and tried is not asked about again on the same screen."""
+    from . import screen_pursuit_finding_out_how as how
+
+    if keep.get("found_out_on") is reading:
+        return False
+    keep["found_out_on"] = reading
+    learned = (await how.find_out_how_a_step_is_done(keep, doing, target_app, step[0]) if step is not None
+               else await how.find_out_how(keep, doing, target_app))
+    if not learned:
+        return False
+    return await _a_way_on_pressed(target_app, goal, keep, reading, read_screen, from_a_window,
+                                   transitions=transitions)
+
+
 async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], reading: dict[str, Any],
                             read_screen: Any, from_a_window: bool, *,
                             transitions: dict[str, tuple[str, ...]] | None = None) -> bool:
@@ -762,6 +827,14 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         return False
     texts = [" ".join(r["text"] for r in control) for control in controls]
     acts = _acts_still_to_do(goal, target_app)
+    # Where she read how what she is doing is done, the step she is at is what she does now, and a control it names
+    # word for word is what it says to press (core/skills/screen_pursuit_finding_out_how.py).
+    from . import screen_pursuit_finding_out_how as how
+
+    doing = how.what_she_is_doing(keep, acts)
+    step = how.the_step_now(keep, doing, [[r["text"] for r in control] for control in controls])
+    if step is not None:
+        acts = [step[1], *acts]
     transitions = transitions or {}
     spent = {text for done in [*taken, *keep.get("ways_on_answered", [])] for text in str(done).split(" / ")}
     eligible = {label: after for label, after in transitions.items() if label not in spent}
@@ -807,6 +880,19 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
                             scores[chosen])
             chosen = boxed[among]
             among_these = list(boxed)
+    named = step[2] if step is not None else None
+    if named is not None:
+        # The step she is at names a control. Where the words choose none, or one that has answered already, it is the
+        # one to press; where they choose another, both are put to her whole mind, which weighs each by what its views
+        # have come to before. With no record yet a view is heard at the most it could be worth (counts_for), so at
+        # first the step is followed wherever the words do not speak against what it names.
+        if named not in among_these:
+            among_these.append(named)
+        if chosen is None or _answered(keep, taken, " / ".join(r["text"] for r in controls[chosen])):
+            chosen = named
+        elif chosen != named:
+            logger.info("the step she read, %r, names %r in %r, and the words say %r: her whole mind weighs them",
+                        step[1][:80], texts[named][:60], target_app, texts[chosen][:60])
     # The control that means most nearly what was asked, pressed as often as a way on is given, without what was asked
     # coming of it, has been answered: it is not the way. Which other control does the next step is the question put
     # where nothing stands out. LIVE 25 November 2026 at a finished game "BLACK Stockfish" was pressed twice, the board
@@ -816,8 +902,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     # heading "BLACK Stockfish" was pressed a second time, each press followed by twenty seconds at a board that took no
     # move, before "New Game" was put to her.
     label = " / ".join(r["text"] for r in controls[chosen]) if chosen is not None else ""
-    exhausted = chosen is not None and (taken.count(label) >= PRESSES_OF_A_WAY_ON
-                                        or label in keep.get("ways_on_answered", []))
+    exhausted = chosen is not None and _answered(keep, taken, label)
     if exhausted:
         logger.info("the way on in %r, %r, has answered without what was asked coming of it; which other control does "
                     "the next step is put to her", target_app, texts[chosen][:80])
@@ -830,6 +915,10 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
                 came_of_it(heard, text, False)
                 del heard_ways[at]
                 break
+        if step is not None and named == chosen:
+            # What the step she read names was pressed and what she is doing did not come of it: she cannot do the step
+            # this way, and asks how it is done.
+            how.the_step_took(keep, doing, step[0], False)
     held_against: set[str] = set()
     heard = None
     if chosen is not None and not exhausted:
@@ -839,11 +928,13 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         meaning = {"middle": float(np.median(scores)), "of": {}}
         for i in among_these:
             meaning["of"][texts[i]] = max(scores[i], meaning["of"].get(texts[i], float("-inf")))
-        heard = await _which_leads_on(target_app, acts[act], texts, texts[chosen], meaning)
+        heard = await _which_leads_on(target_app, acts[act], texts, texts[chosen], meaning,
+                                      step=step[1] if named is not None else "",
+                                      step_names=texts[named] if named is not None else "")
         other = texts.index(heard.chosen) if heard.chosen in texts and heard.chosen != texts[chosen] else None
         if other is not None:
             other_label = " / ".join(r["text"] for r in controls[other])
-            if not (taken.count(other_label) >= PRESSES_OF_A_WAY_ON or other_label in keep.get("ways_on_answered", [])):
+            if not _answered(keep, taken, other_label):
                 # Her whole mind chose another control here: what the words mean, weighed with what pressing each has
                 # come to for this and for what is like it. That one is pressed.
                 logger.info("her whole mind chose %r over %r in %r for %r", texts[other][:80], texts[chosen][:80],
@@ -868,6 +959,13 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
 
             if await took_the_way_back(target_app, keep, reading, read_screen, from_a_window):
                 return True
+        # Nothing she can see shows her the way: she finds out how it is done, the step she is at where she read
+        # steps, else what she is doing, and tries what she reads at once, before pressing anything only because of
+        # what it came with before. Bryan, 6 December 2026: a person stuck looks up how it is done, tries it, and asks
+        # again more closely where that did not work.
+        if await _found_out_and_tried(target_app, goal, doing, step, keep, reading, read_screen, from_a_window,
+                                      transitions):
+            return True
         # What she has seen the controls here lead to, before anything else: a control that has brought one meaning
         # what was asked, or one that came when it went away (core/skills/screen_pursuit_what_a_control_led_to.py).
         # Bryan, 30 November 2026: at a game under way, pressing "Resign" would have let her start a new one.
@@ -912,6 +1010,8 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             keep["last_control_transition"] = region["text"]
             if heard is not None:
                 keep.setdefault("ways_on_heard", []).append((heard, texts[chosen]))
+            if step is not None and named == chosen:
+                how.the_step_took(keep, doing, step[0], True)
             _tell(f"I pressed \"{region['text']}\": it's the nearest thing here to what you asked.")
             return True
     return False

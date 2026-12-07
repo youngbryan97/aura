@@ -1,0 +1,162 @@
+"""The steps a text tells its reader to take, in the order it gives them: a guide's instructions, or a person's own ("press
+the plus, then pick the engine and set the depth to 24").
+
+A step is a verb that puts an act to the one reading, read off the parse of the text by Universal Dependencies
+(universal_dependencies.py), which marks each verb's mood and each pronoun's person:
+
+- A verb in the imperative ("open a new tab", "please open Notes, then write it down"), not denied ("don't press
+  Resign") and not said as the condition or purpose of another ("to start a game", "if you want to save it").
+- An act put to "you" with a modal of what may or should be done ("you can click the board", "can you play a game").
+  "You will see the settings" says what comes of a step; it is no step.
+- A verb listed after a step, with no subject of its own ("can you play a game and tell me how it went").
+
+A step is its verb and what it acts on, in the text's own words: without who is to do it or how it was put ("you can",
+"please"), when ("then", "first"), the other steps, or a clause of when, why or what comes of it hanging from it.
+What it acts on keeps the words that say which one ("the card that says Play Chess").
+
+The parse reads what a step is, so nothing here knows a word of any control, application or step. One closed class of
+English is named: the modals that say what may or must be done, which the parse does not tell apart from those that
+say what will be. A text that cannot be parsed gives no steps.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from core.language.universal_dependencies import parse
+
+__all__ = ["steps_in"]
+
+#: The modals of what may or must be done. "You will see it" and "you would see it" say what comes of something, and
+#: "you might miss it" what could; none is what to do.
+_WHAT_MAY_BE_DONE = frozenset({"can", "could", "should", "must", "may", "ought", "need", "shall"})
+#: How a verb stands as a clause of its own, and can be a step: the sentence's own verb, one of a list of them, or one
+#: set beside another. A verb that completes another ("tell her to press it", "the card that says Play") is part of that
+#: one's act.
+_ITS_OWN = frozenset({"root", "conj", "parataxis"})
+#: What hangs from a step and is no part of it: a clause of when, why or on what condition it is done, what is said
+#: beside it, and who it is said to.
+_BESIDE_IT = frozenset({"advcl", "parataxis", "discourse", "vocative", "list"})
+#: What is said before a step's verb and is no part of the act: who is to do it and how it is put to them ("can you",
+#: "please"), and when ("then", "first").
+_SAID_BEFORE_IT = frozenset({"nsubj", "aux", "advmod", "cc", "mark", "punct", "discourse", "expl"})
+
+
+def _relation(word: Any) -> str:
+    return str(word.deprel or "").split(":")[0]
+
+
+def _feats(word: Any) -> dict[str, str]:
+    return dict(pair.split("=", 1) for pair in str(word.feats or "").split("|") if "=" in pair)
+
+
+class _Sentence:
+    """One parsed sentence, with each word's dependents to hand."""
+
+    def __init__(self, sentence: Any) -> None:
+        self.words = list(sentence.words)
+        self.kids: dict[int, list[Any]] = {}
+        for word in self.words:
+            self.kids.setdefault(int(word.head), []).append(word)
+
+    def of(self, word: Any) -> list[Any]:
+        return self.kids.get(int(word.id), [])
+
+    def subtree(self, word: Any) -> list[Any]:
+        found, left = [], [word]
+        while left:
+            at = left.pop()
+            found.append(at)
+            left.extend(self.of(at))
+        return sorted(found, key=lambda w: int(w.id))
+
+    def subject(self, verb: Any) -> Any | None:
+        return next((k for k in self.of(verb) if _relation(k) in ("nsubj", "csubj")), None)
+
+    def denied(self, verb: Any) -> bool:
+        return any(_feats(k).get("Polarity") == "Neg" for k in self.of(verb))
+
+    def subordinate(self, verb: Any) -> bool:
+        """Said as the condition, time or purpose of another act: it has a "to", "if" or "when" of its own."""
+        return any(_relation(k) == "mark" for k in self.of(verb))
+
+    def imperative(self, verb: Any) -> bool:
+        return _feats(verb).get("Mood") == "Imp" or any(
+            _relation(k) == "aux" and _feats(k).get("Mood") == "Imp" for k in self.of(verb))
+
+    def put_to_the_reader(self, verb: Any) -> bool:
+        if (verb.upos != "VERB" or _relation(verb) not in _ITS_OWN or self.denied(verb)
+                or self.subordinate(verb)):
+            return False
+        subject = self.subject(verb)
+        if subject is None:
+            return self.imperative(verb)
+        # Put to "you": a modal of what may or must be done, not one of what will come of it.
+        return _feats(subject).get("Person") == "2" and any(
+            _relation(k) == "aux" and k.xpos == "MD" and str(k.lemma or "").lower() in _WHAT_MAY_BE_DONE
+            for k in self.of(verb))
+
+    def steps(self) -> list[Any]:
+        steps = {int(w.id) for w in self.words if self.put_to_the_reader(w)}
+        # One of a list of acts, with no subject of its own, goes with the step it is listed after.
+        for word in self.words:
+            if (word.upos == "VERB" and _relation(word) == "conj" and int(word.head) in steps
+                    and self.subject(word) is None and not self.denied(word) and not self.subordinate(word)):
+                steps.add(int(word.id))
+        return [w for w in self.words if int(w.id) in steps]
+
+
+def _start(word: Any) -> int:
+    return int(word.start_char if word.start_char is not None else word.parent.start_char)
+
+
+def _end(word: Any) -> int:
+    return int(word.end_char if word.end_char is not None else word.parent.end_char)
+
+
+def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str) -> str:
+    """The step in the text's own words and spacing ("Wi-Fi", not "Wi - Fi")."""
+    # Words written onto the verb with no space between are one word with it ("Right-click").
+    one_word: set[int] = set()
+    at = int(verb.id) - 1
+    while at >= 1 and _end(sentence.words[at - 1]) == _start(sentence.words[at]):
+        one_word.add(at)
+        at -= 1
+    skip: set[int] = set()
+    for kid in sentence.of(verb):
+        # A clause of when or why has a verb of its own; "as not junk" in "choose Mark as not junk" is a name.
+        beside = _relation(kid) in _BESIDE_IT and (_relation(kid) != "advcl" or kid.upos in ("VERB", "AUX"))
+        if beside or (int(kid.id) < int(verb.id) and _relation(kid) in _SAID_BEFORE_IT and int(kid.id) not in one_word):
+            skip |= {int(w.id) for w in sentence.subtree(kid)}
+    # Another step, wherever it hangs in this one's words, is its own.
+    for word in sentence.subtree(verb):
+        if word is not verb and int(word.id) in steps:
+            skip |= {int(w.id) for w in sentence.subtree(word)}
+    kept = [w for w in sentence.subtree(verb) if int(w.id) not in skip]
+    while kept and kept[0].upos == "PUNCT":
+        kept.pop(0)
+    while kept and kept[-1].upos == "PUNCT":
+        kept.pop()
+    said = ""
+    for before, word in zip([None, *kept[:-1]], kept, strict=True):
+        if before is not None:
+            if (_start(word), _end(word)) == (_start(before), _end(before)):
+                continue  # two words written as one ("it's"), written once
+            # Where words between two kept ones were left out, a space stands for them.
+            said += text[_end(before):_start(word)] if int(word.id) == int(before.id) + 1 else " "
+        said += text[_start(word):_end(word)]
+    return " ".join(said.split())
+
+
+def steps_in(text: str) -> list[str]:
+    """The steps ``text`` tells its reader to take, in order, each in its own words; [] where it gives none. Each line
+    is read on its own, as the writer laid it out."""
+    found: list[str] = []
+    for line in str(text or "").splitlines():
+        if not line.strip():
+            continue
+        for parsed in parse(line):
+            sentence = _Sentence(parsed)
+            steps = sentence.steps()
+            at = {int(w.id) for w in steps}
+            found.extend(step for step in (_step_text(sentence, verb, at, line) for verb in steps) if step)
+    return found

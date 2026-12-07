@@ -1070,6 +1070,11 @@ async def pursue_on_screen(
             "whole": None,
             "watched": {},
         }
+        # How what she was asked is done in the application she is in, asked of her sources from the start, beside her
+        # work, so the answer is there by the time she needs it (core/skills/screen_pursuit_finding_out_how.py).
+        from .screen_pursuit_finding_out_how import ask_beside
+
+        ask_beside(pending, goal, target_app)
         # One surface for questions about what a world would do. The rules facet
         # is per-run on purpose: a rule that held on one thing is a guess about
         # the next one, and she should find out rather than assume.

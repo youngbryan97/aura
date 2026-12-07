@@ -1,0 +1,362 @@
+"""Where nothing she can see shows the way on, she finds out how it is done, reads it as steps, and tries them.
+
+LIVE 6 December 2026 she was asked to play Stockfish in En Croissant at a finished game. Nothing on the screen said "new
+game"; she pressed the players' heading, then "Analyze game", and played no move. A guide to En Croissant says to open
+a new tab with its "+" button and choose "Play Chess", and the "+" button had no name in its tree. The web and the
+encoder are stand-ins here, so the test is of the reading and the trying, not of a search or a model.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+import core.skills.screen_pursuit_a_way_on as way_on
+import core.skills.screen_pursuit_finding_out_how as how
+from core.language.steps_a_text_gives import steps_in
+
+
+@pytest.fixture
+def the_parse():
+    """Steps are read off the parse by Universal Dependencies, whose models are on her disk and not on every host."""
+    from core.language.universal_dependencies import parse
+
+    if not parse("Open it."):
+        pytest.skip("no parse by Universal Dependencies here")
+
+
+def test_a_guides_steps_are_read_in_order_and_a_list_is_read_by_its_items(the_parse):
+    said = ("To start a game, open a new tab with the + button, choose the Play Chess card, and pick an opponent. "
+            "Once you have picked one, you will see its settings on the right.")
+    assert steps_in(said) == ["open a new tab with the + button", "choose the Play Chess card", "pick an opponent"]
+    assert steps_in("1. Open the Settings app.\n2. Tap Wi-Fi.\n3. Turn on Wi-Fi and choose your network.") == [
+        "Open the Settings app", "Tap Wi-Fi", "Turn on Wi-Fi", "choose your network"]
+
+
+def test_a_step_named_with_capitals_is_still_a_step(the_parse):
+    assert steps_in("Select Junk Email in the folder pane. Right-click the message and choose Mark as not junk.") == [
+        "Select Junk Email in the folder pane", "Right-click the message", "choose Mark as not junk"]
+    assert steps_in("Set Depth to 24.") == ["Set Depth to 24"]
+
+
+def test_what_a_text_says_happens_or_is_tells_her_to_do_nothing(the_parse):
+    assert steps_in("The engine searches to a fixed depth. Stockfish must be installed first.") == []
+    assert steps_in("You will see the settings on the right side of the screen.") == []
+    assert steps_in("Don't press Resign.") == []
+    assert steps_in("If you want to keep it, press Save.") == ["press Save"]
+    # What it is for, and who was to do it, are no part of the step.
+    assert steps_in("You can click the board to move a piece.") == ["click the board"]
+
+
+def test_steps_a_person_runs_together_are_read_apart(the_parse):
+    # A news-trained parse read the first as the notes doing the writing, and the second's first step as a name.
+    assert steps_in("please open Notes, then write down three things I need from the shop") == [
+        "open Notes", "write down three things I need from the shop"]
+    assert steps_in("open the settings, go to Sound and turn the volume down") == [
+        "open the settings", "go to Sound", "turn the volume down"]
+    assert steps_in("can you start a game against the computer and tell me how it went") == [
+        "start a game against the computer", "tell me how it went"]
+    assert steps_in("Make sure it's switched on and press Start.") == ["Make sure it's switched on", "press Start"]
+
+
+def test_a_step_names_a_control_by_its_words_as_written():
+    controls = [["Aura vs. Stockfish"], ["Stockfish", "WHITE"], ["Resign"], ["Analyze game"], ["+"]]
+    assert how.named_in("open a new tab with the + button", controls) == 4
+    assert how.named_in("press Resign to end the game", controls) == 2
+    assert how.named_in("start a new game", controls) is None
+    # The longest run it names decides; two named as fully as each other are not told apart.
+    assert how.named_in("choose the Play Chess card", [["Play"], ["Play Chess", "Play"]]) == 1
+    assert how.named_in("press Play", [["Play"], ["Play", "Analyze"]]) is None
+
+
+def _holding(steps, *, done=(), cannot=()):
+    return {"finding_out_how": {"read": {"play a game": {"steps": list(steps), "done": list(done),
+                                                         "cannot": list(cannot), "where": "", "question": "",
+                                                         "depth": 0}},
+                                "asked": [], "asking": {}}}
+
+
+def test_the_step_she_is_at_is_the_first_not_done_that_names_what_she_can_see():
+    steps = ["open a new tab with the + button", "choose the Play Chess card", "pick an opponent",
+             "press Start Game"]
+    keep = _holding(steps)
+    # At a finished game only the first step's control is in view.
+    assert how.the_step_now(keep, "play a game", [["Resign"], ["+"]]) == (0, steps[0], 1)
+    # Already at the start page, the first steps are behind her.
+    assert how.the_step_now(keep, "play a game", [["Play Chess"], ["Puzzles"]]) == (1, steps[1], 0)
+    # Where no step names anything in view, the first not done is what she is trying to do now.
+    keep = _holding(steps, done=[0, 1])
+    assert how.the_step_now(keep, "play a game", [["Human"], ["Engine"]]) == (2, steps[2], None)
+    assert how.the_step_now(_holding(steps, done=[3]), "play a game", [["Human"]]) is None
+    assert how.the_step_now({}, "play a game", [["Human"]]) is None
+
+
+def test_the_question_is_put_from_what_she_is_doing_where_she_is():
+    assert how.the_question("Play a game of chess against Stockfish.", "en-croissant") == (
+        "How do I play a game of chess against Stockfish in en croissant?")
+    assert how.the_question("Play a game in En Croissant", "en-croissant") == "How do I play a game in En Croissant?"
+
+
+@pytest.fixture
+def her_running_mind(monkeypatch):
+    """Her sources are asked only inside her running mind, where her workspace is."""
+    from core.container import ServiceContainer
+
+    held = ServiceContainer.get
+
+    def get(name, default=None):
+        return object() if name == "global_workspace" else held(name, default=default)
+
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(get))
+
+
+def test_how_it_is_done_is_asked_of_her_sources_once_and_read_apart_from_what_acts(monkeypatch, her_running_mind):
+    from core.cognition.asking_her_sources import WEB, Told
+    from core.security.content_provenance import (
+        ProvenanceClass,
+        current_provenance,
+        record_ingest,
+        turn_scope,
+    )
+
+    asked = []
+
+    async def her_sources(question, *, sources=(), **_kwargs):
+        asked.append(question)
+        record_ingest(ProvenanceClass.WEB, "a guide")
+        return [Told(question, WEB, "Guide <https://example.org/guide>",
+                     "To play a game, open a new tab with the + button. Then choose the Play Chess card.", 1.0)]
+
+    monkeypatch.setattr("core.cognition.asking_her_sources.asked", her_sources)
+    keep: dict = {}
+
+    async def finding_out():
+        with turn_scope() as acting:
+            learned = await how.find_out_how(keep, "play a game", "en-croissant")
+            again = await how.find_out_how(keep, "play a game", "en-croissant")
+            return learned and again, acting.untrusted, current_provenance().untrusted
+
+    learned, untrusted, still = asyncio.run(finding_out())
+    assert learned and not untrusted and not still
+    assert how.found_out_how(keep, "play a game")["steps"] == [
+        "open a new tab with the + button", "choose the Play Chess card"]
+    assert asked == ["How do I play a game in en croissant?"]
+
+
+def test_asked_from_the_start_of_a_task_it_is_waited_on_where_she_is_stuck(monkeypatch, her_running_mind):
+    from core.cognition.asking_her_sources import WEB, Told
+
+    asked = []
+
+    async def her_sources(question, *, sources=(), **_kwargs):
+        asked.append(question)
+        await asyncio.sleep(0.05)
+        return [Told(question, WEB, "Guide", "Open a new tab with the + button.", 1.0)]
+
+    monkeypatch.setattr("core.cognition.asking_her_sources.asked", her_sources)
+    keep: dict = {}
+
+    async def a_task():
+        assert how.ask_beside(keep, "Play a game of chess against Stockfish", "en-croissant")
+        assert not how.found_out_how(keep, "Play a game of chess against Stockfish")
+        return await how.find_out_how(keep, "Play a game of chess against Stockfish", "en-croissant")
+
+    assert asyncio.run(a_task())
+    assert asked == ["How do I play a game of chess against Stockfish in en croissant?"]
+
+
+def test_a_page_is_kept_by_the_part_of_it_that_answers(monkeypatch):
+    from core.cognition.asking_her_sources import the_part_that_answers
+
+    page = ("Zoom\nLearn more\nGrow more efficiently across teams.\n"
+            "To schedule a meeting, click the Schedule icon. Then fill in the form.")
+
+    def meaning(texts):
+        return [[1.0, 0.0] if "schedule" in text.lower() else [0.0, 1.0] for text in texts]
+
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", meaning)
+    assert the_part_that_answers("How do I schedule a meeting in Zoom?", page) == (
+        "To schedule a meeting, click the Schedule icon.\nThen fill in the form.")
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", lambda texts: [])
+    assert the_part_that_answers("How do I schedule a meeting in Zoom?", page) == ""
+
+
+def test_what_worked_is_kept_and_asked_first_the_next_time(monkeypatch):
+    keep = _holding(["open a new tab with the + button", "choose the Play Chess card"], done=[0])
+    keep["finding_out_how"]["app"] = "en-croissant"
+    how.kept_as_worked(keep)
+
+    async def no_sources(question):
+        raise AssertionError("her sources are not asked for what she found out before")
+
+    monkeypatch.setattr(how, "_what_her_sources_say", no_sources)
+    again: dict = {}
+    assert asyncio.run(how.find_out_how(again, "play a game", "en-croissant"))
+    assert how.found_out_how(again, "play a game")["steps"][0] == "open a new tab with the + button"
+
+
+def test_a_step_she_cannot_do_is_asked_about_and_its_own_steps_stand_where_it_stood(monkeypatch):
+    answers = {"open a new tab": ["press the + button", "wait for the start page"]}
+
+    async def web(question):
+        for step, steps in answers.items():
+            if step in question:
+                return steps, "https://example.org"
+        return [], ""
+
+    monkeypatch.setattr(how, "_what_her_sources_say", web)
+    keep = _holding(["open a new tab", "choose the Play Chess card"], cannot=[1])
+    keep["finding_out_how"]["read"]["play a game"]["cannot"] = []
+    assert asyncio.run(how.find_out_how_a_step_is_done(keep, "play a game", "en-croissant", 0))
+    held = how.found_out_how(keep, "play a game")
+    assert held["steps"] == ["press the + button", "wait for the start page", "choose the Play Chess card"]
+    # A step nothing answers is passed over.
+    assert not asyncio.run(how.find_out_how_a_step_is_done(keep, "play a game", "en-croissant", 2))
+    assert held["cannot"] == [2]
+
+
+def test_a_button_with_no_name_is_called_by_what_is_drawn_on_it():
+    reading = {
+        "layout": [{"text": "Aura vs. Stockfish X", "center_x": 0.15, "center_y": 0.077},
+                   {"text": "+", "center_x": 0.26, "center_y": 0.077}],
+        "offered": [{"kind": "press", "name": "Aura vs. Stockfish", "box": (0.05, 0.05, 0.24, 0.10), "at": [0, 1],
+                     "role": "AXButton", "shown": True},
+                    {"kind": "press", "name": "", "box": (0.24, 0.05, 0.28, 0.10), "at": [0, 2], "role": "AXButton",
+                     "shown": True}],
+    }
+    found = way_on._from_the_tree(reading)
+    drawn = [one for one in found if one["text"] == "+"]
+    assert drawn and drawn[0]["native_button"] and drawn[0]["at"] == [0, 2]
+    # Known again when pressed by what its tree calls it, which is nothing.
+    assert drawn[0]["name"] == ""
+    assert "+" in [" ".join(r["text"] for r in c) for c in way_on._controls(way_on._regions(reading))]
+
+
+FINISHED = [("Aura vs. Stockfish", 0.15, 0.08), ("Stockfish WHITE", 0.16, 0.15), ("Resign", 0.55, 0.65),
+            ("Analyze game", 0.75, 0.65), ("+", 0.26, 0.08)]
+START = [("New Tab", 0.15, 0.08), ("Play Chess", 0.31, 0.26), ("Puzzles", 0.31, 0.80), ("+", 0.26, 0.08)]
+SETUP = [("New Game", 0.15, 0.08), ("Human", 0.6, 0.3), ("Engine", 0.8, 0.3), ("Start Game", 0.7, 0.9)]
+
+
+def _screen(labels):
+    return {"ok": True, "window_number": 7, "bounds": [0, 0, 1000, 700],
+            "layout": [{"text": text, "x": x, "y": y, "native_button": True} for text, x, y in labels]}
+
+
+@pytest.fixture
+def at_a_finished_game(monkeypatch):
+    current = {"screen": _screen(FINISHED)}
+    pressed: list[str] = []
+    asked: list[str] = []
+
+    async def touch(region, *_args, **_kwargs):
+        pressed.append(region["text"])
+        if region["text"] == "+":
+            current["screen"] = _screen(START)
+        elif region["text"] == "Play Chess":
+            current["screen"] = _screen(SETUP)
+        return True
+
+    async def read(*_args, **_kwargs):
+        return current["screen"]
+
+    async def web(question):
+        asked.append(question)
+        return ["open a new tab with the + button", "choose the Play Chess card"], "https://example.org/guide"
+
+    async def mind(target_app, act, texts, meant, meaning=None, **_kw):
+        return SimpleNamespace(chosen=meant, answers=[])
+
+    monkeypatch.setattr(way_on, "_a_reading", read)
+    monkeypatch.setattr(way_on, "_touch_control", touch)
+    monkeypatch.setattr(way_on, "_which_leads_on", mind)
+    monkeypatch.setattr(way_on, "SHOWS_IN_S", 0.0)
+    monkeypatch.setattr(way_on, "what_each_says_it_does", lambda act, controls: [0.0] * len(controls))
+    monkeypatch.setattr(way_on, "_stands_out", lambda scores: None)
+    monkeypatch.setattr("core.language.what_she_is_asked_to_do.the_parts_that_ask_her", lambda said: [said])
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences",
+                        lambda texts: [[1.0, float(i)] for i, _ in enumerate(texts)])
+    monkeypatch.setattr(how, "_what_her_sources_say", web)
+    monkeypatch.setattr("core.skills.screen_pursuit._tell", lambda *a, **k: None)
+    return current, pressed, asked
+
+
+def test_stuck_at_a_finished_game_she_finds_out_how_and_presses_what_the_steps_name(at_a_finished_game):
+    current, pressed, asked = at_a_finished_game
+    keep: dict = {}
+    goal = "Play a game of chess against Stockfish"
+    assert asyncio.run(way_on._a_way_on_pressed("en-croissant", goal, keep, current["screen"], None, False))
+    assert pressed == ["+"]
+    assert asked == ["How do I play a game of chess against Stockfish in en croissant?"]
+    assert asyncio.run(way_on._a_way_on_pressed("en-croissant", goal, keep, current["screen"], None, False))
+    assert pressed == ["+", "Play Chess"]
+    assert how.found_out_how(keep, goal)["done"] == [0, 1]
+    assert len(asked) == 1
+
+
+def test_told_how_in_what_she_was_asked_she_follows_those_steps(at_a_finished_game, the_parse, monkeypatch,
+                                                                  her_running_mind):
+    current, pressed, asked = at_a_finished_game
+
+    async def nothing_found(question):
+        asked.append(question)
+        return [], ""
+
+    monkeypatch.setattr(how, "_what_her_sources_say", nothing_found)
+    keep: dict = {}
+    goal = "Open a new tab with the + button, then choose Play Chess and pick an opponent"
+
+    async def told():
+        assert how.ask_beside(keep, goal, "en-croissant")
+        await how.find_out_how(keep, how.what_she_is_doing(keep, [goal]), "en-croissant")
+        first = await way_on._a_way_on_pressed("en-croissant", goal, keep, current["screen"], None, False)
+        return first and await way_on._a_way_on_pressed("en-croissant", goal, keep, current["screen"], None, False)
+
+    assert asyncio.run(told())
+    assert how.what_she_is_doing(keep, [goal]) == goal
+    held = how.found_out_how(keep, goal)
+    assert held["where"] == how.TOLD and held["done"] == [0, 1]
+    assert pressed == ["+", "Play Chess"]
+    # Her sources were asked how the first step is done, beside her trying it.
+    assert asked == ["How do I open a new tab with the + button in en croissant?"]
+
+
+def test_where_the_words_and_the_step_differ_her_whole_mind_hears_both(at_a_finished_game, monkeypatch):
+    current, pressed, _asked = at_a_finished_game
+    heard = []
+
+    async def mind(target_app, act, texts, meant, meaning=None, **kw):
+        heard.append((meant, kw.get("step_names")))
+        return SimpleNamespace(chosen=kw.get("step_names") or meant, answers=[])
+
+    monkeypatch.setattr(way_on, "_which_leads_on", mind)
+    # The words stand out for "Analyze game"; the step she read names "+".
+    monkeypatch.setattr(way_on, "what_each_says_it_does",
+                        lambda act, controls: [0.9 if "Analyze" in c[0]["text"] else 0.1 for c in controls])
+    monkeypatch.setattr(way_on, "_stands_out", lambda scores: max(range(len(scores)), key=scores.__getitem__))
+    goal = "Play a game of chess against Stockfish"
+    keep = _holding(["open a new tab with the + button", "choose the Play Chess card"])
+    keep["finding_out_how"]["read"][goal] = keep["finding_out_how"]["read"].pop("play a game")
+    assert asyncio.run(way_on._a_way_on_pressed("en-croissant", goal, keep, current["screen"], None, False))
+    assert heard == [("Analyze game", "+")]
+    assert pressed == ["+"]
+
+
+def test_what_the_steps_she_read_came_to_decides_how_much_they_count():
+    from core.cognition.a_decision_asked_of_her_mind import Answer, Asked, _kept_by, _weighed
+
+    asked = Asked(kind=way_on.WAY_ON, options=("Analyze game", "+", "Resign"))
+    words = Answer("her sense of what the words mean", {"Analyze game": 1.0, "+": 0.2, "Resign": -0.5})
+    steps = Answer(how.STEPS_READ, {"+": 1.0})
+    record_of_words, record_of_steps = _kept_by(way_on.WAY_ON, words), _kept_by(way_on.WAY_ON, steps)
+
+    def kept(steps_right, steps_said):
+        return {way_on.WAY_ON: {"faculties": {record_of_words: (30, 40), record_of_steps: (steps_right, steps_said)}}}
+
+    # With no record of what the steps came to they are heard at the most they could be worth.
+    assert _weighed(asked, [words, steps], kept(0, 0))[0] == "+"
+    # Steps that have seldom led on count for little against words that often have.
+    assert _weighed(asked, [words, steps], kept(2, 20))[0] == "Analyze game"
+    # And steps that have led on count for more.
+    assert _weighed(asked, [words, steps], kept(19, 20))[0] == "+"

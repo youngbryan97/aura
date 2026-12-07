@@ -287,6 +287,41 @@ async def _her_memories(question: str, about: str) -> list[Told]:
             for one in found or () if isinstance(one, dict) and str(one.get("content") or "").strip()]
 
 
+#: The most of a page read for the part of it that answers a question, in characters.
+A_PAGE_READ = 60_000
+
+
+def the_part_that_answers(question: str, text: str) -> str:
+    """What a page says that answers ``question``: the sentence of it nearest the question in meaning, and the sentences
+    after it, as a person reading a page for one thing finds the place and reads on from there. "" where her sense of
+    what the words mean cannot be had now, and the page is read from its top as before.
+
+    Until 6 December 2026 every page was kept by its first words, which on most pages are its menu and its title: asked
+    how a meeting is scheduled in a video-calling program, the page that says to click its Schedule icon was kept as
+    "Zoom, learn more, grow more efficiently across teams"."""
+    import numpy as np
+
+    from core.language.english_grammar import parse
+    from core.language.learned_matcher import embed_sentences
+
+    sentences: list[str] = []
+    for line in str(text or "")[:A_PAGE_READ].splitlines():
+        line = " ".join(line.split())
+        if not line:
+            continue
+        doc = parse(line)
+        sentences.extend(" ".join(s.text.split()) for s in (doc.sents if doc is not None else [line]) if s.text.strip())
+    if not sentences or not str(question or "").strip():
+        return ""
+    vectors = embed_sentences([question, *sentences])
+    if len(vectors) != len(sentences) + 1:
+        return ""
+    matrix = np.asarray(vectors, dtype=np.float64)
+    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+    nearest = int(np.argmax(matrix[1:] @ matrix[0]))
+    return "\n".join(sentences[nearest:])
+
+
 async def _the_web(question: str, about: str) -> list[Told]:
     from core.epistemics.what_she_has_verified import source_text_digest
     from core.search.engines_in_her_browser import search_in_her_browser
@@ -312,7 +347,8 @@ async def _the_web(question: str, about: str) -> list[Told]:
             told[index] = replace(original, related_urls=roots)
             continue
         seen[digest] = len(told)
-        told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(page.text),
+        answers = await asyncio.to_thread(the_part_that_answers, question, page.text)
+        told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(answers or page.text),
                          page.fetched_at, address=address, material_digest=digest, canonical_url=canonical))
     if not told:
         raise LookupError("no result page could be read from the browser search")

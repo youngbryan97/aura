@@ -12,6 +12,9 @@ torch>=2.3           # CPU build; GPU: follow PyTorch install guide
 torchvision>=0.18
 transformers>=4.41
 sentence-transformers>=3.0   # dense semantic retrieval (hybrid RAG, EmbeddingEngine)
+# The steps read from what she is told, by a parse learned from Universal Dependencies
+# (core/language/universal_dependencies.py, which says how its models are put on a host).
+stanza>=1.15
 diffusers>=0.27
 huggingface_hub>=0.23
 accelerate>=0.30
