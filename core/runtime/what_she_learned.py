@@ -22,7 +22,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
@@ -473,7 +473,14 @@ def _is_mark(value: Any) -> bool:
     return isinstance(value, dict) and len(value) == 1 and isinstance(value.get(_BESIDE), str)
 
 
-def _put_back(held: dict[str, Any], read: Callable[[str], bytes]) -> dict[str, Any]:
+def _report_missing_parts(parts: Iterable[tuple[str | None, Exception]]) -> None:
+    for part, exc in parts:
+        record_degradation("what_she_learned", exc, severity="info",
+                           action=f"read the record without {part or 'a part it keeps beside it'}")
+
+
+def _put_back(held: dict[str, Any], read: Callable[[str], bytes], *,
+              missing: list[tuple[str | None, Exception]] | None = None) -> dict[str, Any]:
     """``held`` with every part its record keeps beside it back where it stood, each read by ``read`` from the name of
     its file. A part that cannot be read, or does not hold what its name says, is left out and said; nothing else is,
     and a value of the caller's own that looks like a mark is left alone, because only the parts the record lists are
@@ -495,8 +502,10 @@ def _put_back(held: dict[str, Any], read: Callable[[str], bytes]) -> dict[str, A
         except (OSError, ValueError, TypeError) as exc:
             if part is not None and _is_mark(held.get(part)):
                 held.pop(part)
-            record_degradation("what_she_learned", exc, severity="info",
-                               action=f"read the record without {part or 'a part it keeps beside it'}")
+            if missing is None:
+                _report_missing_parts(((part, exc),))
+            else:
+                missing.append((part, exc))
     return held
 
 
@@ -730,12 +739,13 @@ _RECALL_CACHE_LOCK = checked_lock("what_she_learned.recall_cache")
 _MOST_RECALLED = 256
 
 
-def _record_contents(held: dict[str, Any], key: str, directory: Path) -> tuple[dict[str, Any], frozenset[str]]:
+def _record_contents(held: dict[str, Any], key: str, directory: Path, *,
+                     missing: list[tuple[str | None, Exception]] | None = None) -> tuple[dict[str, Any], frozenset[str]]:
     """A record as read from ``directory`` with its bookkeeping taken off and its parts kept beside it back in their
     places, and the evidence it rests on."""
     held.pop("_kept_for", None)
     ancestry = held.pop(_EVIDENCE_ANCESTRY, None)
-    held = _put_back(held, lambda name: (directory / f"{key}.{name}").read_bytes())
+    held = _put_back(held, lambda name: (directory / f"{key}.{name}").read_bytes(), missing=missing)
     return held, retained_roots(held, ancestry, record=key)
 
 
@@ -761,6 +771,7 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
         note_evidence(roots)
         return json.loads(encoded)
     for _ in range(3):
+        missing: list[tuple[str | None, Exception]] = []
         try:
             with path.open("rb") as record:
                 revision = _file_revision(os.fstat(record.fileno()))
@@ -772,7 +783,7 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
             # The header can be replaced and its sidecars retired while
             # another process is reading them. Only publish or cache a
             # snapshot from the same on-disk generation throughout.
-            held, roots = _record_contents(held, key, path.parent)
+            held, roots = _record_contents(held, key, path.parent, missing=missing)
             if _file_revision(path.stat()) != revision:
                 continue
         except (OSError, ValueError, TypeError):
@@ -782,6 +793,9 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
         return {}
     note_evidence(roots)
     checked = validate_indexed_state(held, indexed_tables=indexed_tables)
+    if missing:
+        _report_missing_parts(missing)
+        return checked
     try:
         encoded = json.dumps(checked)
     except (TypeError, ValueError):

@@ -71,14 +71,28 @@ def test_recall_reopens_a_revision_when_its_sidecars_were_retired(kept_in, monke
     contents = what_she_learned._record_contents
     observed = []
 
-    def concurrently_replace(header, key, directory):
+    def concurrently_replace(header, key, directory, **options):
         observed.append(header["revision"])
         if header["revision"] == 1:
             assert what_she_learned.remember("shared", new)
             assert not previous_part.exists()
-        return contents(header, key, directory)
+        return contents(header, key, directory, **options)
 
+    degraded = []
     monkeypatch.setattr(what_she_learned, "_record_contents", concurrently_replace)
+    monkeypatch.setattr(what_she_learned, "record_degradation", lambda *args, **kwargs: degraded.append(args))
     assert what_she_learned.recall("shared") == new
     assert what_she_learned.recall("shared") == new
-    assert observed == [1, 2]
+    assert observed == [1, 2] and not degraded
+
+
+def test_a_repaired_sidecar_is_recalled_without_rewriting_the_header(kept_in, monkeypatch):
+    monkeypatch.setattr(what_she_learned, "_MOST_KEPT", 200)
+    record = {"note": "x" * 400, "revision": 1}
+    assert what_she_learned.remember("shared", record)
+    [part] = kept_in.glob("shared.part-*")
+    original = part.read_bytes()
+    part.unlink()
+    assert what_she_learned.recall("shared") == {"revision": 1}
+    part.write_bytes(original)
+    assert what_she_learned.recall("shared") == record
