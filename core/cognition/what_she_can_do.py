@@ -19,7 +19,10 @@ import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.cognition.procedure import Signature
 
 logger = logging.getLogger("Aura.Cognition.WhatSheCanDo")
 
@@ -91,6 +94,8 @@ class Can:
     version: str = ""
     #: What of it could not be read.
     unread: tuple[str, ...] = ()
+    #: The planner's declaration, including constants and explicit absence.
+    signature: Signature | None = None
 
     def how_it_does(self, task: str | None = None) -> Done:
         """How it did at ``task``, or at all of them."""
@@ -222,7 +227,7 @@ def _methods() -> list[Can]:
             takes={each.key: each.kind for each in one.signature.preconditions},
             needs=tuple(each.key for each in one.signature.preconditions if not each.negated),
             gives={each.key: each.kind for each in one.signature.effects},
-            rests_on=tuple(f"{METHOD}:{part}" for part in one.parts), usable=not one.retired,
+            rests_on=tuple(f"{METHOD}:{part}" for part in one.parts), usable=not one.retired, signature=one.signature,
             why_not=(one.retired_because or "it was retired",) if one.retired else (),
             did={"everything": Done(int(one.value.successes), int(one.value.uses))} if one.value.uses else {}))
     return found
@@ -252,24 +257,41 @@ def _says_what_it_is(kind: str) -> bool:
 
 
 def feeds(can: Mapping[str, Can]) -> dict[str, tuple[str, ...]]:
-    """What each thing gives that another cannot do without, by the name and type of it: for each, the others it feeds.
-
-    The type has to say what it is. Two things can both be words, and both be called a message, with neither any use to
-    the other. Among her 102 skills on 30 November 2026 that was the only link there was: from a search of her library to
-    a notification. Methods she learned are the exception, among themselves: what one changes, and what another needs, are
-    said in the same terms. What every skill gives back, such as whether it did what it was asked, feeds nothing."""
+    """List declared dependencies, checked against the planner's procedure predicates."""
+    from core.cognition.procedure import Effect, _effect_may_meet
     from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
     shared, giving = set(THE_SHARED_RESULT["properties"]), {}
-    for one in can.values():
+    method_effects = {}
+    candidates = [one for one in can.values() if one.usable is not False]
+    for one in candidates:
+        absent = set()
+        if one.signature is not None:
+            for effect in one.signature.effects:
+                method_effects.setdefault(effect.key, []).append((one.key, effect))
+                if effect.absent:
+                    absent.add(effect.key)
         for name, kind in (one.gives or {}).items():
-            if not (one.sort == SKILL and name in shared):
+            if name not in absent and not (one.sort == SKILL and name in shared):
                 giving.setdefault((name, kind), set()).add(one.key)
     fed: dict[str, set[str]] = {}
-    for one in can.values():
+    for one in candidates:
+        if one.signature is not None:
+            for precondition in one.signature.preconditions:
+                for giver, effect in method_effects.get(precondition.key, ()):
+                    if giver != one.key and _effect_may_meet(effect, precondition):
+                        fed.setdefault(giver, set()).add(one.key)
+                if _says_what_it_is(precondition.kind) and not precondition.negated:
+                    for giver in giving.get((precondition.key, precondition.kind), ()):
+                        if can[giver].signature is None and _effect_may_meet(
+                            Effect(precondition.key, precondition.kind), precondition,
+                        ):
+                            fed.setdefault(giver, set()).add(one.key)
+            continue
         for name in one.needs:
             kind = (one.takes or {}).get(name, "any")
+            if not _says_what_it_is(kind):
+                continue
             for giver in giving.get((name, kind), set()) - {one.key}:
-                if _says_what_it_is(kind) or one.sort == can[giver].sort == METHOD:
-                    fed.setdefault(giver, set()).add(one.key)
+                fed.setdefault(giver, set()).add(one.key)
     return {giver: tuple(sorted(keys)) for giver, keys in sorted(fed.items())}

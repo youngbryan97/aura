@@ -224,6 +224,26 @@ def test_a_method_feeds_another_by_the_terms_both_are_learned_in(hers):
     assert feeds(what_she_can_do()) == {f"{METHOD}:{gives.procedure_id}": (f"{METHOD}:{needs.procedure_id}",)}
 
 
+def test_method_connections_follow_the_planners_value_and_absence_semantics(hers):
+    from core.cognition.procedure import Backend, Effect, Precondition, Signature
+
+    def register(name, *, needs=(), gives=()):
+        method = hers.methods.register(name, Backend.PLANNER, Signature(preconditions=needs, effects=gives))
+        return f"{METHOD}:{method.procedure_id}"
+
+    wrong = register("writes a different value", gives=(Effect("count", "integer", value=2),))
+    exact = register("writes the value", gives=(Effect("count", "integer", value=3),))
+    observed = register("reads a value", gives=(Effect("count", "integer"),))
+    cleared = register("clears the value", gives=(Effect("count", "integer", absent=True),))
+    needs_three = register("needs three", needs=(Precondition("count", "number", equals=3),))
+    needs_absence = register("awaits an empty slot", needs=(Precondition("count", "integer", negated=True),))
+    graph = feeds(what_she_can_do())
+
+    assert wrong not in graph
+    assert graph[exact] == graph[observed] == (needs_three,)
+    assert graph[cleared] == (needs_absence,)
+
+
 def test_the_same_name_for_another_type_feeds_nothing_and_neither_does_one_that_says_nothing(hers):
     class Words(BaseModel):
         table: str
