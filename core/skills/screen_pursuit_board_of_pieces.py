@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from core.runtime.what_she_learned_still_holds import replays
@@ -298,6 +299,69 @@ async def _object_names_from_appearance(seat: Any, picture: Any, known: set[str]
     return named
 
 
+async def _her_start_against_her_record(target_app: str, keep: dict[str, Any], kept: Mapping[str, Any], learned: Any,
+                                        retained: Any, seat: Any, picture: Any, words: str) -> Any:
+    """The two sides she sees, read against how her record says the game begins: read again on a fresh grid where
+    they do not match it, kinds met again under new looks named as they were, and refused where they are not a game
+    at its start. A start that is one is kept as how the game begins. The seat, or None."""
+    from core.agency.playing_pieces_by_kind import a_start_known_again
+
+    if retained is None and learned is not None and kept.get("looks") is not None and (
+        seat is None or _fewer_than_it_begins_with(seat.start, learned) or
+        _more_than_it_begins_with(seat.start, learned) or _other_kinds_than_it_begins_with(seat.start, learned)
+    ):
+        from core.perception.pieces_by_their_look import Looks
+
+        remembered = Looks.from_memory(kept_looks) if (kept_looks := kept.get("remembered_looks")) else kept["looks"]
+        fresh = await asyncio.to_thread(a_start_known_again, picture, remembered, learned)
+        if fresh is not None:
+            logger.info("%r opening matches the retained kinds on a refreshed grid at %s", target_app, fresh.lattice)
+            seat = fresh
+    if seat is None:
+        return None
+    keep["board_input"] = {"observed_board": True, "coordinate_source": "window_pixels",
+                           "input": "window_coordinate_click", "attempts": 0, "posted": 0, "outcome": ""}
+    if retained is None and learned is not None and kept.get("looks") is not None:
+        for new, was in _kinds_met_again_under_new_looks(seat.start, learned).items():
+            seat.looks.is_the_kind(int(new), int(was))
+            seat.start = {square: (side, was if kind == new else kind) for square, (side, kind) in seat.start.items()}
+            logger.warning("in %r a look read as a new kind %s stands where kind %s began, and is read as %s",
+                           target_app, new, was, was)
+        for drawn, kind in _kinds_drawn_another_way(seat.start, learned, seat.looks).items():
+            seat.looks.also_drawn_as(int(drawn), int(kind))
+            seat.start = {square: (side, kind if named == drawn else named) for square, (side, named) in seat.start.items()}
+            logger.warning("in %r a look read as kind %s stands on some of the squares kind %s began on, and is another "
+                           "drawing of it", target_app, drawn, kind)
+    if retained is None and _fewer_than_it_begins_with(seat.start, learned):
+        # A game begins with every piece it will have and loses them as it goes: a board of two sides with fewer is a
+        # game under way or over. LIVE 25 November 2026 a finished game's board, its sides still apart, was taken for
+        # one at its start; read as one, it taught her a look of a glow round a piece, and became her record's start.
+        logger.info("two sides in %r with fewer pieces than its game begins with: a game under way or over",
+                    target_app)
+        return None
+    if retained is None and _more_than_it_begins_with(seat.start, learned):
+        logger.info("two sides in %r with more pieces than its game begins with: something read as a piece is none",
+                    target_app)
+        return None
+    if retained is None and kept.get("looks") is not None and _other_kinds_than_it_begins_with(seat.start, learned):
+        # Not taken for the board's start, where it would be kept as the start of what she knows of the game. Where her
+        # record keeps no looks, the names it holds were never read from this board, and there is nothing to hold a
+        # reading to.
+        logger.warning("two sides in %r read under other names than the game she knows begins with: not played as it",
+                       target_app)
+        keep["board_would_not_take"] = True
+        keep["board_refused_with_words"] = words
+        keep["board_kinds_unresolved"] = True
+        # What stopped her is her own reading, and the account of the run says so (screen_pursuit_steps).
+        keep["her_reading_refused"] = ("she saw a board of two sides at their start, but read its pieces under other "
+                                       "names than the game she knows begins with, and did not play it as that game")
+        return None
+    keep.pop("her_reading_refused", None)
+    if retained is None and learned is not None and _kept_as_how_it_begins(seat.start, learned):
+        learned.start = dict(seat.start)
+    return seat
+
+
 async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[str, Any],
                                    seen: dict[str, Any] | None = None, *, resume: bool = False,
                                    finishes_at: float = 0.0) -> dict[str, Any] | None:
@@ -309,7 +373,6 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from core.agency.playing_pieces_by_kind import (
         BoardSession,
         a_board_of_two_sides_at_its_start,
-        a_start_known_again,
         play_pieces_by_kind,
     )
     from core.capabilities import window_server
@@ -392,58 +455,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     seat = (retained.seat if retained is not None else
             await asyncio.to_thread(a_board_of_two_sides_at_its_start, picture, kept.get("looks")))
     learned = keep.get("pieces_learned") or kept.get("rules")
-    if retained is None and learned is not None and kept.get("looks") is not None and (
-        seat is None or _fewer_than_it_begins_with(seat.start, learned) or
-        _more_than_it_begins_with(seat.start, learned) or _other_kinds_than_it_begins_with(seat.start, learned)
-    ):
-        from core.perception.pieces_by_their_look import Looks
-
-        remembered = Looks.from_memory(kept_looks) if (kept_looks := kept.get("remembered_looks")) else kept["looks"]
-        fresh = await asyncio.to_thread(a_start_known_again, picture, remembered, learned)
-        if fresh is not None:
-            logger.info("%r opening matches the retained kinds on a refreshed grid at %s", target_app, fresh.lattice)
-            seat = fresh
+    seat = await _her_start_against_her_record(target_app, keep, kept, learned, retained, seat, picture, words)
     if seat is None:
         return None
-    input_record = {"observed_board": True, "coordinate_source": "window_pixels",
-                    "input": "window_coordinate_click", "attempts": 0, "posted": 0, "outcome": ""}
-    keep["board_input"] = input_record
-    if retained is None and learned is not None and kept.get("looks") is not None:
-        for new, was in _kinds_met_again_under_new_looks(seat.start, learned).items():
-            seat.looks.is_the_kind(int(new), int(was))
-            seat.start = {square: (side, was if kind == new else kind) for square, (side, kind) in seat.start.items()}
-            logger.warning("in %r a look read as a new kind %s stands where kind %s began, and is read as %s",
-                           target_app, new, was, was)
-        for drawn, kind in _kinds_drawn_another_way(seat.start, learned, seat.looks).items():
-            seat.looks.also_drawn_as(int(drawn), int(kind))
-            seat.start = {square: (side, kind if named == drawn else named) for square, (side, named) in seat.start.items()}
-            logger.warning("in %r a look read as kind %s stands on some of the squares kind %s began on, and is another "
-                           "drawing of it", target_app, drawn, kind)
-    if retained is None and _fewer_than_it_begins_with(seat.start, learned):
-        # A game begins with every piece it will have and loses them as it goes: a board of two sides with fewer is a
-        # game under way or over. LIVE 25 November 2026 a finished game's board, its sides still apart, was taken for
-        # one at its start; read as one, it taught her a look of a glow round a piece, and became her record's start.
-        logger.info("two sides in %r with fewer pieces than its game begins with: a game under way or over",
-                    target_app)
-        return None
-    if retained is None and _more_than_it_begins_with(seat.start, learned):
-        logger.info("two sides in %r with more pieces than its game begins with: something read as a piece is none",
-                    target_app)
-        return None
-    if retained is None and kept.get("looks") is not None and _other_kinds_than_it_begins_with(seat.start, learned):
-        # Not taken for the board's start, where it would be kept as the start of what she knows of the game. Where her
-        # record keeps no looks, the names it holds were never read from this board, and there is nothing to hold a
-        # reading to.
-        logger.warning("two sides in %r read under other names than the game she knows begins with: not played as it",
-                       target_app)
-        keep["board_would_not_take"] = True
-        keep["board_refused_with_words"] = words
-        keep["board_kinds_unresolved"] = True
-        # What stopped her is her own reading, and the account of the run says so (screen_pursuit_steps).
-        keep["her_reading_refused"] = ("she saw a board of two sides at their start, but read its pieces under other "
-                                       "names than the game she knows begins with, and did not play it as that game")
-        return None
-    keep.pop("her_reading_refused", None)
+    input_record = keep["board_input"]
     named = getattr(learned, "names", {})
     if retained is None and not named.keys() >= {kind for _, kind in seat.start.values()}:
         try:
@@ -456,8 +471,6 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # rounds: practice between games (core/agency/practising_between_games.py) keeps its rounds with the record.
     in_hand, recorded = keep.get("pieces_rehearsal"), kept.get("rehearsal")
     rehearsal = max((r for r in (in_hand, recorded) if r is not None), key=lambda r: r.rounds, default=None)
-    if retained is None and learned is not None and _kept_as_how_it_begins(seat.start, learned):
-        learned.start = dict(seat.start)
     playing = retained or checkpoints.WindowGame(owner, seat, BoardSession())
 
     async def save(held: WindowGame | None) -> None:
