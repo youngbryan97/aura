@@ -165,12 +165,18 @@ def action_field_and_default(target: Any) -> tuple[str, str]:
         return "", ""
     model = getattr(target, "input_model", None)
     fields = getattr(model, "model_fields", None) or {}
+    matches = []
     for name, field in fields.items():
         choices = _literal_choices(getattr(field, "annotation", None))
         if choices and choices <= declared:
-            default = getattr(field, "default", None)
-            return str(name), str(default).strip().lower() if isinstance(default, str) else ""
-    return "", ""
+            matches.append((name, field, choices))
+    exact = [(name, field) for name, field, choices in matches if choices == declared]
+    candidates = exact or [(name, field) for name, field, _choices in matches]
+    if len(candidates) != 1:
+        return "", ""
+    name, field = candidates[0]
+    default = getattr(field, "default", None)
+    return str(name), default.strip().lower() if isinstance(default, str) else ""
 
 
 def describe_operations(schema: Mapping[str, Any]) -> dict[tuple[str, str], str]:
@@ -201,20 +207,22 @@ def describe_operations(schema: Mapping[str, Any]) -> dict[tuple[str, str], str]
 def declared_action_name(target: Any, args: Any) -> str:
     """Which of the skill's actions this call performs.
 
-    Empty only when the call names no action the skill declares and the skill
-    has no default, which is the case that must keep the skill's own scope.
+    An unidentified selector retains the skill's own scope.
     """
     field, default = action_field_and_default(target)
     arguments = args if isinstance(args, dict) else {}
-    if field:
-        value = arguments.get(field)
-        if isinstance(value, str) and value.strip():
-            return value.strip().lower()
     declared = set(declared_action_scopes(target))
-    for value in arguments.values():
-        if isinstance(value, str) and value.strip().lower() in declared:
-            return value.strip().lower()
-    return default
+    if not field:
+        return ""
+    alias = target.input_model.model_fields[field].validation_alias
+    if alias is not None and not isinstance(alias, str):
+        return ""
+    values = [
+        arguments[key] for key in dict.fromkeys((field, alias))
+        if key is not None and key in arguments
+    ] or [default]
+    operations = {value.strip().lower() if isinstance(value, str) else "" for value in values}
+    return next(iter(operations)) if len(operations) == 1 and operations <= declared else ""
 
 
 #: Containment, least to most dangerous. A call is admissible when its scope

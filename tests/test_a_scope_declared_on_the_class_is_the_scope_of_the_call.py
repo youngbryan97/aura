@@ -58,3 +58,35 @@ def test_a_declaration_that_is_not_a_scope_is_not_believed(monkeypatch):
     monkeypatch.setattr("core.skills.action_scope.skill_class_named", lambda name: Boasting)
     monkeypatch.setattr("core.executive.execution_policy._skill_meta_for", lambda name: None)
     assert resolve_execution_effect_scope("a_skill_nobody_listed", {}) == "unknown"
+
+
+def test_only_the_unambiguous_schema_selector_can_narrow_a_calls_scope(monkeypatch):
+    from typing import Literal
+
+    from pydantic import BaseModel, Field
+
+    from core.skills.action_scope import declared_action_name
+
+    class Inputs(BaseModel):
+        label: Literal["read"] = "read"
+        operation: Literal["read", "replace"] = Field("read", validation_alias="mode")
+
+    class Store:
+        ACTION_EFFECT_SCOPES = {"read": "read_only", "replace": "state_mutation"}
+        input_model = Inputs
+        effect_scope = "state_mutation"
+
+    monkeypatch.setattr("core.executive.execution_policy._skill_meta_for", lambda _name: Store)
+    monkeypatch.setattr("core.skills.action_scope.skill_class_named", lambda _name: Store)
+    assert resolve_execution_effect_scope("archive_index", {"mode": "replace", "label": "read"}) == "state_mutation"
+    assert resolve_execution_effect_scope("archive_index", {"mode": "read"}) == "read_only"
+    assert resolve_execution_effect_scope("archive_index", {"mode": "read", "operation": "replace"}) == "state_mutation"
+    assert declared_action_name(Store, {"operation": "invalid", "label": "read"}) == ""
+
+    class Ambiguous(Inputs):
+        other_operation: Literal["read", "replace"] = "replace"
+
+    class AmbiguousStore(Store):
+        input_model = Ambiguous
+
+    assert declared_action_name(AmbiguousStore, {"label": "read", "other_operation": "replace"}) == ""
