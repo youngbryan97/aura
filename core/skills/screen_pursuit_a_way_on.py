@@ -744,9 +744,14 @@ def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
         from .screen_pursuit_finding_out_how import kept_as_worked
 
         kept_as_worked(keep)
-    elif led_on is False and pressed:
-        heard, text = pressed[-1]
-        came_of_it(heard, text, False)
+    elif led_on is False:
+        if pressed:
+            heard, text = pressed[-1]
+            came_of_it(heard, text, False)
+        # And steps she followed here that did not get her there: where they came from is passed over next time.
+        from .screen_pursuit_finding_out_how import kept_as_not_working
+
+        kept_as_not_working(keep)
 
 
 async def _a_way_on_further_down(target_app: str, act: str, scores: list[float], reading: dict[str, Any],

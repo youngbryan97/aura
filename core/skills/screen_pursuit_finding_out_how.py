@@ -21,7 +21,9 @@ they can see a way to do; where a step does not work, they ask how that step is 
   that may not be what she was asked. Where the step she is at names nothing she can see, her reading of the controls
   looks for the way on: for that step where she was told it, for what she was asked where she read it.
 - A step whose control was pressed and changed the screen is done. What worked is kept, for this application and what
-  she was doing, and asked first the next time.
+  she was doing, and asked first the next time. Where she followed steps and what she was doing did not come of them,
+  the place they came from is passed over the next time she asks, and steps kept from a time they worked are no longer
+  asked first: a person who followed a page and got nowhere reads another.
 
 What a page says never acts: it is read in a record of its own of what was read (content_provenance.turn_scope), apart
 from the undertaking that acts, and all it gives back is which of the controls she can see, in the application she
@@ -41,12 +43,15 @@ from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.FindingOutHow")
 
-__all__ = ["FOUND_OUT", "STEPS_READ", "TOLD", "ask_beside", "find_out_how", "find_out_how_a_step_is_done",
-           "found_out_how", "kept_as_worked", "named_in", "the_question", "the_step_now", "the_step_took",
-           "told_how", "what_she_is_doing"]
+__all__ = ["BEFORE", "FOUND_OUT", "STEPS_READ", "TOLD", "ask_beside", "find_out_how", "find_out_how_a_step_is_done",
+           "found_out_how", "kept_as_not_working", "kept_as_worked", "named_in", "the_question", "the_step_now",
+           "the_step_took", "told_how", "what_she_is_doing"]
 
-#: Where what she found out of how things are done is kept: per application, per thing done, the steps that worked.
+#: Where what she found out of how things are done is kept: per application, per thing done, the steps that worked
+#: and the places whose steps did not.
 FOUND_OUT = "how-things-are-done-there"
+#: Where the steps she follows came from when she kept them from a time they worked.
+BEFORE = "what she found out before"
 #: The kind of answer her whole mind hears from what she read of how it is done
 #: (core/cognition/a_decision_asked_of_her_mind.py).
 STEPS_READ = "what she read of how it is done"
@@ -154,10 +159,11 @@ def _in_her_running_mind() -> bool:
     return ServiceContainer.get("global_workspace", default=None) is not None
 
 
-async def _what_her_sources_say(question: str) -> tuple[list[str], str]:
+async def _what_her_sources_say(question: str, passed_over: Sequence[str] = ()) -> tuple[list[str], str]:
     """The steps what her sources say of ``question`` gives, and where it was said: the first answer, the web's first,
-    that gives any. Asked only inside her running mind, as her other questions are, and in a record of what was read of
-    its own: a page's words never stand in the record of the undertaking that acts."""
+    that gives any, from a place not ``passed_over``. Asked only inside her running mind, as her other questions are,
+    and in a record of what was read of its own: a page's words never stand in the record of the undertaking that
+    acts."""
     from core.cognition.asking_her_sources import SOURCES, asked
     from core.language.steps_a_text_gives import steps_in
     from core.security.content_provenance import turn_scope
@@ -167,32 +173,36 @@ async def _what_her_sources_say(question: str) -> tuple[list[str], str]:
     with turn_scope():
         told = await asked(question, sources=SOURCES)
     for one in told:
+        where = f"{getattr(one, 'source', '')}: {getattr(one, 'where', '')}"
+        if where in passed_over:
+            continue
         steps = await asyncio.to_thread(steps_in, str(getattr(one, "words", "") or ""))
         if steps:
-            return steps, f"{getattr(one, 'source', '')}: {getattr(one, 'where', '')}"
+            return steps, where
     return [], ""
 
 
-def _kept_for(app: str, doing: str) -> dict[str, Any] | None:
+def _kept_for(app: str, doing: str) -> Mapping[str, Any]:
     from core.runtime.what_she_learned import recall
 
     held = ((recall(FOUND_OUT) or {}).get(app) or {}).get(_plain(doing))
-    return held if isinstance(held, Mapping) and held.get("steps") else None
+    return held if isinstance(held, Mapping) else {}
 
 
 async def _found_out(keep: dict[str, Any], doing: str, app: str, question: str, depth: int) -> bool:
     following = _following(keep)
     kept = await asyncio.to_thread(_kept_for, app, doing)
-    if kept is not None:
-        steps, where = list(kept["steps"]), "what she found out before"
+    if kept.get("steps"):
+        steps, where, came_from = list(kept["steps"]), BEFORE, str(kept.get("where") or "")
     else:
         logger.info("she asks: %s", question)
-        steps, where = await _what_her_sources_say(question)
+        steps, where = await _what_her_sources_say(question, list(kept.get("passed_over") or []))
+        came_from = where
     logger.info("how to %r in %r, as %s says: %s", doing[:60], app, where or "nothing", steps)
     if not steps:
         return False
-    following["read"][doing] = {"steps": steps, "done": [], "cannot": [], "where": where, "question": question,
-                                "depth": depth}
+    following["read"][doing] = {"steps": steps, "done": [], "cannot": [], "where": where, "from": came_from,
+                                "question": question, "depth": depth}
     return True
 
 
@@ -332,21 +342,61 @@ def kept_as_worked(keep: dict[str, Any]) -> None:
     worked = {doing: held for doing, held in (following.get("read") or {}).items() if held["done"]}
     if not app or not worked:
         return
+    following["worked"] = True
 
     def kept(record: dict[str, Any]) -> dict[str, Any]:
         record = dict(record or {})
         there = dict(record.pop(app, None) or {})
         for doing, held in worked.items():
-            there.pop(doing, None)
-            there[doing] = {"steps": list(held["steps"]), "where": held["where"], "at": time.time()}
-        while len(there) > DONE_KEPT:
-            there.pop(next(iter(there)))
-        record[app] = there
-        while len(record) > APPLICATIONS_KEPT:
-            record.pop(next(iter(record)))
+            was = dict(there.pop(doing, None) or {})
+            came_from = str(held.get("from") or held["where"])
+            passed_over = [where for where in was.get("passed_over") or [] if where != came_from]
+            there[doing] = {"steps": list(held["steps"]), "where": came_from, "at": time.time(),
+                            **({"passed_over": passed_over} if passed_over else {})}
+        _within_bounds(record, app, there)
         return record
 
     change(FOUND_OUT, kept)
+
+
+def kept_as_not_working(keep: dict[str, Any]) -> None:
+    """Steps she followed in this pursuit (one of them done) where what she was doing did not come of it: the place
+    they came from is passed over the next time she asks how it is done, and steps kept from a time they worked are
+    asked first no longer. Steps the person who asked told her are theirs to change, and stay as they were; so does
+    all she followed where something she was doing came of it in this pursuit."""
+    from core.runtime.what_she_learned import change
+
+    following = keep.get("finding_out_how") or {}
+    app = str(following.get("app") or "")
+    if not app or following.get("worked"):
+        return
+    failed = {doing: str(held.get("from") or "") for doing, held in (following.get("read") or {}).items()
+              if held["done"] and held["where"] != TOLD}
+    if not failed:
+        return
+
+    def kept(record: dict[str, Any]) -> dict[str, Any]:
+        record = dict(record or {})
+        there = dict(record.pop(app, None) or {})
+        for doing, came_from in failed.items():
+            was = dict(there.pop(doing, None) or {})
+            passed_over = list(dict.fromkeys([*(was.get("passed_over") or []), *([came_from] if came_from else [])]))
+            if passed_over:
+                there[doing] = {"passed_over": passed_over, "at": time.time()}
+            logger.info("how to %r in %r, as %s said, did not work: passed over the next time she asks",
+                        doing[:60], app, came_from or "nowhere she can name")
+        _within_bounds(record, app, there)
+        return record
+
+    change(FOUND_OUT, kept)
+
+
+def _within_bounds(record: dict[str, Any], app: str, there: dict[str, Any]) -> None:
+    while len(there) > DONE_KEPT:
+        there.pop(next(iter(there)))
+    record[app] = there
+    while len(record) > APPLICATIONS_KEPT:
+        record.pop(next(iter(record)))
 
 
 def _register_what_she_read() -> None:

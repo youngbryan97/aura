@@ -654,8 +654,11 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             keep.pop(name, None)
         _SUSPENDED_GAMES.pop(app_key, None)
         came["her_record_put_back"] = True
-    if came.get("moves") or came.get("theirs"):
-        # What the goal asked has begun: the settings set for it are told what they came to.
+    if came.get("theirs") or (came.get("moves") and came.get("ended") != "not answered"):
+        # What the goal asked has begun: the settings set for it are told what they came to. A move of hers nobody
+        # answered was made on a board no game was begun on (an analysis board takes one). LIVE 7 December 2026 her d4
+        # on En Croissant's analysis board went unanswered, and the steps she had followed there, a getting-started
+        # page's for installing it, were kept as how a game against the other player is begun.
         from .screen_pursuit_a_setting import what_was_asked_began
 
         what_was_asked_began(keep)

@@ -239,7 +239,7 @@ def test_what_worked_is_kept_and_asked_first_the_next_time(monkeypatch):
     keep["finding_out_how"]["app"] = "en-croissant"
     how.kept_as_worked(keep)
 
-    async def no_sources(question):
+    async def no_sources(question, passed_over=()):
         raise AssertionError("her sources are not asked for what she found out before")
 
     monkeypatch.setattr(how, "_what_her_sources_say", no_sources)
@@ -248,10 +248,74 @@ def test_what_worked_is_kept_and_asked_first_the_next_time(monkeypatch):
     assert how.found_out_how(again, "play a game")["steps"][0] == "open a new tab with the + button"
 
 
+GETTING_STARTED = "Getting Started | En Croissant <https://encroissant.org/docs/getting-started>"
+
+
+def _pages(monkeypatch, pages):
+    async def asked(question, sources=()):
+        return [SimpleNamespace(source="the web", where=where, words=words) for where, words in pages]
+
+    monkeypatch.setattr("core.cognition.asking_her_sources.asked", asked)
+    monkeypatch.setattr(how, "_in_her_running_mind", lambda: True)
+    monkeypatch.setattr("core.language.steps_a_text_gives.steps_in",
+                        lambda words: [step.strip() for step in words.split(".") if step.strip()])
+
+
+def test_steps_that_did_not_get_her_there_are_passed_over_the_next_time(monkeypatch):
+    """LIVE 7 December 2026, asked how to play the other player in En Croissant, she followed a getting-started page's
+    steps for installing it, pressed "Open" on the analysis board for its "Open the .dmg", and nobody answered her move.
+    The next time she asks, that page is passed over, and the next that gives steps is read."""
+    _pages(monkeypatch, [(GETTING_STARTED, "Download the .dmg file. Open the .dmg."),
+                         ("Playing | En Croissant <https://example.org/play>", "Open a new tab with the + button.")])
+    keep = _holding(["Download the .dmg file", "Open the .dmg"], done=[1])
+    keep["finding_out_how"]["app"] = "en-croissant"
+    keep["finding_out_how"]["read"]["play a game"].update(where=f"the web: {GETTING_STARTED}",
+                                                          **{"from": f"the web: {GETTING_STARTED}"})
+    how.kept_as_not_working(keep)
+    again: dict = {}
+    assert asyncio.run(how.find_out_how(again, "play a game", "en-croissant"))
+    assert how.found_out_how(again, "play a game")["steps"] == ["Open a new tab with the + button"]
+
+
+def test_kept_steps_that_did_not_work_are_asked_first_no_longer(monkeypatch):
+    _pages(monkeypatch, [(GETTING_STARTED, "Download the .dmg file. Open the .dmg."),
+                         ("Playing | En Croissant <https://example.org/play>", "Open a new tab with the + button.")])
+    keep = _holding(["Download the .dmg file", "Open the .dmg"], done=[1])
+    keep["finding_out_how"]["app"] = "en-croissant"
+    keep["finding_out_how"]["read"]["play a game"]["where"] = f"the web: {GETTING_STARTED}"
+    how.kept_as_worked(keep)
+    # The next pursuit asks what she kept first, follows it, and what she was doing does not come of it.
+    later: dict = {}
+    assert asyncio.run(how.find_out_how(later, "play a game", "en-croissant"))
+    held = how.found_out_how(later, "play a game")
+    assert (held["where"], held["from"]) == (how.BEFORE, f"the web: {GETTING_STARTED}")
+    held["done"] = [1]
+    how.kept_as_not_working(later)
+    again: dict = {}
+    assert asyncio.run(how.find_out_how(again, "play a game", "en-croissant"))
+    assert how.found_out_how(again, "play a game")["steps"] == ["Open a new tab with the + button"]
+
+
+def test_steps_she_was_told_and_steps_that_worked_in_the_pursuit_stay(monkeypatch):
+    from core.runtime.what_she_learned import recall
+
+    told = _holding(["open a new tab", "choose Play Chess"], done=[0])
+    told["finding_out_how"]["app"] = "en-croissant"
+    told["finding_out_how"]["read"]["play a game"]["where"] = how.TOLD
+    how.kept_as_not_working(told)
+    assert "en-croissant" not in (recall(how.FOUND_OUT) or {})
+    worked = _holding(["open a new tab", "choose Play Chess"], done=[0])
+    worked["finding_out_how"]["app"] = "en-croissant"
+    worked["finding_out_how"]["read"]["play a game"]["where"] = "the web: https://example.org/play"
+    how.kept_as_worked(worked)
+    how.kept_as_not_working(worked)
+    assert recall(how.FOUND_OUT)["en-croissant"]["play a game"]["steps"] == ["open a new tab", "choose Play Chess"]
+
+
 def test_a_step_she_cannot_do_is_asked_about_and_its_own_steps_stand_where_it_stood(monkeypatch):
     answers = {"open a new tab": ["press the + button", "wait for the start page"]}
 
-    async def web(question):
+    async def web(question, passed_over=()):
         for step, steps in answers.items():
             if step in question:
                 return steps, "https://example.org"
@@ -313,7 +377,7 @@ def at_a_finished_game(monkeypatch):
     async def read(*_args, **_kwargs):
         return current["screen"]
 
-    async def web(question):
+    async def web(question, passed_over=()):
         asked.append(question)
         return ["open a new tab with the + button", "choose the Play Chess card"], "https://example.org/guide"
 
@@ -351,7 +415,7 @@ def test_told_how_in_what_she_was_asked_she_follows_those_steps(at_a_finished_ga
                                                                   her_running_mind):
     current, pressed, asked = at_a_finished_game
 
-    async def nothing_found(question):
+    async def nothing_found(question, passed_over=()):
         asked.append(question)
         return [], ""
 
