@@ -968,14 +968,16 @@ class PlayingAsItHappens:
 
         import numpy as np
 
-        from core.perception.what_a_legend_shows import stance_of, what_a_legend_shows
+        from core.perception.what_a_legend_shows import says_what_to_do, what_a_legend_shows
         from core.perception.what_the_pixels_show import recognize_text
 
         said = self.words[-1] if self.words else ""
         read_before: set[str] = self.keep.setdefault("legends_read", set())
         # A screen of rules, or one with words enough to tell things apart: a score's "+ 12 ft." is neither.
         enough = reads_as_rules(said) or len(re.findall(r"[A-Za-z]{3,}", said)) >= LEGEND_WORDS
-        if not said or said[:120] in read_before or not stance_of(said) or not enough:
+        # Whether the screen says to do anything about a thing is read off her event loop: her reader of entailment reads
+        # it, and may load.
+        if not said or said[:120] in read_before or not enough or not await asyncio.to_thread(says_what_to_do, said):
             return
         read_before.add(said[:120])
         seen = await self.look()
@@ -983,7 +985,7 @@ class PlayingAsItHappens:
             return
         picture = np.asarray(seen[0])
         regions = await asyncio.to_thread(recognize_text, np.ascontiguousarray(picture[..., ::-1]))
-        shown = what_a_legend_shows(picture, regions)
+        shown = await asyncio.to_thread(what_a_legend_shows, picture, regions)
         # A legend sets several things each beside what to do about it. One line with such a word in it, on a screen
         # that is not one of rules, is a title or a banner: LIVE 2026-10-11 "GET READY" over a game and a game's own
         # name with SMASH in it were each read as a thing shown to be got or shot.

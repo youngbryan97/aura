@@ -51,7 +51,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.WhatHerRecordRefutes")
 
-__all__ = ["READER", "RecordLine", "Refuted", "entailment_logit_margins", "lines_of_the_turn", "sentences_her_record_refutes",
+__all__ = ["READER", "RecordLine", "Refuted", "entailment_logit_margins", "held", "lines_of_the_turn", "sentences_her_record_refutes",
            "sentences_these_calls_refute", "what_her_record_refutes"]
 
 #: The inference model, by its Hugging Face name.
@@ -247,6 +247,12 @@ def _reader() -> Callable[[str, str], str] | None:
     if read is None:
         _give_back("no_reader")
     return read
+
+
+def held() -> bool:
+    """Whether the inference model is loaded now: asking this never loads it."""
+    with _LOCK:
+        return "read" in _LOADED
 
 
 def reading_of(premise: str, hypothesis: str) -> str | None:

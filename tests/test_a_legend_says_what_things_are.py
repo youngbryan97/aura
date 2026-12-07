@@ -16,6 +16,28 @@ pytestmark = pytest.mark.unit
 
 PANEL, SWEET, ENEMY = (120, 90, 200), (250, 80, 150), (150, 150, 160)
 
+#: What her reader of entailment reads each caption to say, standing in for it here: a test does not load a model.
+READS = {"Gives you invincibility": (), "CANDY: Gives you invincibility": ("meet",), "Restores your health": ("meet",),
+         "+500 pts": ("meet",), "Destroy the robot dogs to free the puppies!": ("shoot",),
+         "Watch out for the falling rocks": ("avoid",), "Don't touch the jellyfish": ("avoid",),
+         "Destroy the robots!": ("shoot",), "Gem: Collect these for points": ("meet",),
+         "Click and hold your mouse button to glide": ()}
+
+
+@pytest.fixture(autouse=True)
+def _her_reader_of_entailment(monkeypatch, request):
+    from core.perception import what_a_legend_shows as legend
+
+    monkeypatch.setattr(legend, "_READ", {})
+    if request.node.get_closest_marker("model") is not None:
+        return
+
+    def reading_of(premise, hypothesis):
+        stance = next(name for name, said in legend.SAYS.items() if said == hypothesis)
+        return "entailment" if stance in READS.get(premise, ()) else "neutral"
+
+    monkeypatch.setattr("core.epistemics.what_her_record_refutes.reading_of", reading_of)
+
 
 def _screen():
     picture = np.full((400, 600, 3), PANEL, np.uint8)
@@ -35,9 +57,12 @@ def _screen():
 
 
 @pytest.mark.parametrize(("words", "stance"), [
-    ("Gives you invincibility", "meet"), ("Restores your health", "meet"), ("+500 pts", "meet"),
+    # Alone, a caption under its thing's name says nothing of "this thing"; read with the name it does (the screen below).
+    ("Gives you invincibility", ""), ("Restores your health", "meet"), ("+500 pts", "meet"),
     ("Destroy the robot dogs to free the puppies!", "shoot"), ("Watch out for the falling rocks", "avoid"),
     ("Don't touch the jellyfish", "avoid"), ("PLAY", ""), ("HOW TO PLAY", ""),
+    # A control's caption says nothing of a thing (LIVE 2026-10-09 a glide meter was taken for a thing to get).
+    ("Click and hold your mouse button to glide", ""),
 ])
 def test_a_caption_says_what_to_do_about_its_thing(words, stance):
     assert stance_of(words) == stance
@@ -100,3 +125,16 @@ def test_a_paragraph_of_rules_wrapped_over_lines_is_not_read_as_captions():
     assert _captions(wrapped) == []
     legend = [line("Gem", 0.30), line("Collect these for points", 0.35)]
     assert [c[0] for c in _captions(legend)] == ["Gem: Collect these for points"]
+
+
+@pytest.mark.model
+def test_her_reader_of_entailment_says_what_a_caption_says_and_nothing_of_a_control():
+    from core.epistemics import what_her_record_refutes as refutes
+
+    pytest.importorskip("transformers")
+    if refutes._reader() is None:
+        pytest.skip("her reader of entailment is not available here")
+    from core.perception.what_a_legend_shows import stance_of
+
+    assert stance_of("Mushroom: makes you grow") == "meet"
+    assert stance_of("Tap the screen to flap your wings") == ""

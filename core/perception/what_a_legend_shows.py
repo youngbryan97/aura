@@ -11,7 +11,7 @@ over what each was for, and she read the words aloud and met every one of them
 in play as a stranger, learning what each did by touching it.
 
 So each caption is read for what it says to do about its thing (get it, keep
-clear of it, shoot it), and the picture beside it is found: the shapes just
+clear of it, shoot it), by her reader of entailment, and the picture beside it is found: the shapes just
 above the caption, or just before it on its line, that stand apart from the
 panel they are drawn on. Each is kept as a colour mix measured the way things in
 play are measured (core/perception/what_moves_in_the_picture.py), so a thing in
@@ -31,16 +31,19 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["Shown", "most_like", "stance_of", "what_a_legend_shows"]
+__all__ = ["SAYS", "Shown", "most_like", "says_what_to_do", "stance_of", "what_a_legend_shows"]
 
-#: What a caption says to do about its thing, by its words; the earliest that says anything decides.
-_SAYS = (
-    ("avoid", re.compile(r"\b(?:avoid|watch out|look out|beware|don'?t (?:touch|hit|get hit|let)|dodge|danger\w*|"
-                         r"hurts?|harm\w*|deadly|poison\w*|careful|lose (?:a )?(?:life|lives|health|time))\b", re.I)),
-    ("shoot", re.compile(r"\b(?:destroy|shoot|defeat|zap|blast|attack|smash|knock out|kill|fight|punch|stop)\b", re.I)),
-    ("meet", re.compile(r"(?:\b(?:collect|get|grab|catch|pick up|restores?|gives?|extra|bonus|points?|pts|health|"
-                        r"lives?|power|invincib\w*|speed|shield|heals?|free|save|rescue)\b|\+\s?\d+)", re.I)),
-)
+#: What a caption may say of its thing, as her reader of entailment (core/epistemics/what_her_record_refutes.py) is asked
+#: whether it follows. Patterns of words said it until 7 December 2026 ("collect", "danger", "zap", "bonus").
+SAYS = {"meet": "Getting this thing is good for the player.",
+        "avoid": "Touching this thing is bad for the player.",
+        "shoot": "The player should destroy this thing."}
+#: Right of 22 lines written apart (14 captions, 8 that say nothing of a thing), 7 December 2026, and of 22 more written
+#: then and measured once: the patterns 11 (one stance wrong) and 10; this reader, by its own verdict that one stance
+#: follows, 14 and 12, no stance wrong in either. Her encoder against examples of captions, with this reader where it
+#: speaks, read 18 and 17, but gave three wrong stances on the set measured once; that was seen before this was chosen.
+MEASURED = {"the patterns": ((11, 1, 22), (10, 0, 22)), "her reader of entailment": ((14, 0, 22), (12, 0, 22)),
+            "with her encoder": ((18, 1, 22), (17, 3, 22))}
 
 #: How far from the panel's own colour, on its most different channel, a pixel must be to be part of a thing drawn on it.
 APART_FROM_THE_PANEL = 48
@@ -72,48 +75,70 @@ class Shown:
     where: tuple[float, float, float, float]
 
 
-#: A caption that tells how to work a control ("click and hold your mouse button to glide") says what a control does,
-#: not what a drawn thing is: LIVE 2026-10-09 a game's glide meter was taken for a thing to get.
-_HOW_A_CONTROL_WORKS = re.compile(r"\b(?:click|press|hold|tap|use)\b[^.!?]{0,30}\b(?:mouse|key|keys|button|space ?bar|arrows?)\b",
-                                  re.I)
-
-
 #: Words that make a short line part of a sentence, not the name of a thing drawn beside a caption.
 _A_SENTENCE = re.compile(r"\b(?:you|your|i|we|they|it|have|has|is|are|was|be|can|will|to|the|a|an)\b", re.I)
 
 
 def stance_of(words: str) -> str:
-    """What a caption says to do about its thing: "meet", "avoid", "shoot", or "" where it says nothing."""
-    if _HOW_A_CONTROL_WORKS.search(words or ""):
-        return ""
-    found = [(match.start(), stance) for stance, pattern in _SAYS for match in [pattern.search(words or "")] if match]
-    return min(found)[1] if found else ""
+    """What a caption says to do about its thing: the one of ``SAYS`` her reader of entailment reads it to say; "" where
+    it reads none, or more than one, or where the reader is not to hand. A caption that tells how to work a control
+    ("click and hold your mouse button to glide") says none of them. Not on the event loop: the reader may load."""
+    follows = _what_follows(" ".join(str(words or "").split()))
+    return follows[0] if len(follows) == 1 else ""
+
+
+def says_what_to_do(words: str) -> bool:
+    """Whether words say to do anything about a thing at all: a screen of rules may say several. Not on the event loop."""
+    return bool(_what_follows(" ".join(str(words or "").split())))
+
+
+#: Captions read before, by their words: a legend is read again each time its screen is up. Only complete readings are
+#: kept, so one made while her reader was not to hand is made again once it is.
+_READ: dict[str, tuple[str, ...]] = {}
+_READ_MOST = 512
+
+
+def _what_follows(said: str) -> tuple[str, ...]:
+    from core.epistemics.what_her_record_refutes import reading_of
+
+    if not said:
+        return ()
+    if said in _READ:
+        return _READ[said]
+    readings = {stance: reading_of(said, hypothesis) for stance, hypothesis in SAYS.items()}
+    follows = tuple(stance for stance, reading in readings.items() if reading == "entailment")
+    if all(reading is not None for reading in readings.values()):
+        if len(_READ) >= _READ_MOST:
+            _READ.clear()
+        _READ[said] = follows
+    return follows
 
 
 def _captions(regions: Sequence[dict[str, Any]]) -> list[tuple[str, str, tuple[float, float, float, float]]]:
-    """Each line that says what to do about something, with the short label lines just above it joined to it."""
+    """Each line that says what to do about something, read with the short label lines just above it joined to it: a
+    caption under its thing's name says what the named thing does ("CANDY" over "Gives you invincibility")."""
     lines = [r for r in regions if str(r.get("text") or "").strip()]
     out = []
     for line in lines:
         text = " ".join(str(line["text"]).split()).lstrip("•·-*– ").strip()
-        stance = stance_of(text)
         # A caption says something in words; a read-out ("+ 12 ft.") is a number with its unit. A line begun in small
         # letters goes on from the line before: a paragraph wrapped, not a caption (LIVE 2026-10-10 "You have two" /
         # "minutes to collect" was read as a thing called "You have two" that is to be collected).
-        if not stance or len(re.findall(r"[A-Za-z]{3,}", text)) < 2 or text[:1].islower():
+        if len(re.findall(r"[A-Za-z]{3,}", text)) < 2 or text[:1].islower():
             continue
         x, y, w, h = (float(line.get(k, 0.0)) for k in ("x", "y", "width", "height"))
         left, top, right, bottom = x, y, x + w, y + h
         for label in lines:
             lx, ly, lw, lh = (float(label.get(k, 0.0)) for k in ("x", "y", "width", "height"))
-            if (label is line or stance_of(str(label["text"])) or len(str(label["text"]).split()) > 3
-                    or _A_SENTENCE.search(str(label["text"]))):
+            if (label is line or len(str(label["text"]).split()) > 3 or _A_SENTENCE.search(str(label["text"]))):
                 continue
             just_above = -0.5 * h <= top - (ly + lh) <= 1.5 * h and lx < right and lx + lw > left
-            if just_above:
+            if just_above and not stance_of(str(label["text"])):
                 text = f"{' '.join(str(label['text']).split())}: {text}"
                 top, left, right = ly, min(left, lx), max(right, lx + lw)
-        out.append((text, stance, (left, top, right, bottom)))
+        stance = stance_of(text)
+        if stance:
+            out.append((text, stance, (left, top, right, bottom)))
     return out
 
 
@@ -147,7 +172,8 @@ def _things_in(picture: np.ndarray, window: tuple[float, float, float, float], t
 
 def what_a_legend_shows(picture: Any, regions: Sequence[dict[str, Any]]) -> list[Shown]:
     """The things a screen draws beside words that say what to do about them. ``picture`` is RGB, as play sees it;
-    ``regions`` the screen's writing, each with ``text`` and ``x``, ``y``, ``width``, ``height`` as shares of it."""
+    ``regions`` the screen's writing, each with ``text`` and ``x``, ``y``, ``width``, ``height`` as shares of it. Not on
+    the event loop: her reader of entailment reads each caption, and may load."""
     from core.perception.what_moves_in_the_picture import _look_of
 
     picture = np.asarray(picture)

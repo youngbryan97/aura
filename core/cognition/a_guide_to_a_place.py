@@ -576,6 +576,7 @@ class Guide:
     def _goals_and_things_from(self, sentences: list[str]) -> None:
         from core.agency.the_controls_a_game_names import without_a_legend
         from core.cognition.what_a_sentence_asks import things_there
+        from core.epistemics.what_her_record_refutes import held
         from core.perception.what_a_legend_shows import stance_of
 
         said: list[tuple[str, str]] = []
@@ -585,7 +586,9 @@ class Guide:
             sentence = without_a_legend(_A_HEADING.sub("", sentence))
             # Each thing by what its own clause says to do about it ("steer the cart and collect the coins": the coins
             # are to get), else by what a caption beside it says ("Candy: gives you invincibility").
-            said.extend((thing, _STANCE_OF_A_VERB.get(verb.lower(), "") or stance_of(sentence))
+            # A caption ("Candy: gives you invincibility") is read by her reader of entailment, where she already holds
+            # it: what she hears here is not held up while it loads (core/perception/what_a_legend_shows.py).
+            said.extend((thing, _STANCE_OF_A_VERB.get(verb.lower(), "") or (stance_of(sentence) if held() else ""))
                         for verb, thing in _things_spoken_of(sentence))
         said = [(thing, stance) for thing, stance in said if stance]
         # Only what names something in the place one can act on: not a time, an amount, a manner or a page ("same time",
