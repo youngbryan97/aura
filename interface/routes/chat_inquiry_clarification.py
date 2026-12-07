@@ -60,9 +60,13 @@ def _active_owner(said: str) -> bool:
 
 
 def _source_registrations(annotation: str) -> Iterator[tuple[str, Any, str, str]]:
+    from core.skills.action_scope import resolve_skill_target
+
     for name, registration in discoverable_skills().items():
         if name not in NOT_OFFERED_TO_A_TURN and (query := _query_field(registration, annotation)):
-            yield name, registration, *query
+            owner = getattr(resolve_skill_target(registration), "inquiry_registration", name)
+            if owner == name:
+                yield name, registration, *query
 
 
 def build_inquiry_clarification(said: str) -> BindingClarification | None:
@@ -290,10 +294,12 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
     from core.conversation.runtime_notice import the_runtimes_notice
+    from core.runtime.pending_arguments import PendingArguments
     from core.runtime.turn_outcome import current_turn
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+    from interface.routes.chat_pending_arguments import serve_pending_arguments
 
     if not _active_owner(said):
         return None
@@ -327,7 +333,14 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
                         bound = [(name, registration, identity, {query_name: arguments[query_name]}, gap)]
                         reference_exchange = str(prior["exchange_id"])
         if not bound:
-            return await notice("What would you like Aura to search for?", "inquiry_arguments_open")
+            question = "What would you like Aura to search for?"
+            sources = tuple(_source_registrations("auraOptionalInquirySource"))
+            if len(sources) == 1:
+                name, _, query_name, _ = sources[0]
+                return await serve_pending_arguments(name, PendingArguments(
+                    "search", {}, frozenset({query_name}), question,
+                ), said=said, status="inquiry_arguments_open")
+            return await notice(question, "inquiry_arguments_open")
 
     if len(bound) != 1:
         return await notice("Which source should Aura search?", "inquiry_arguments_open")

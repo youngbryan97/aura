@@ -15,7 +15,7 @@ import os
 import sys
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -30,6 +30,18 @@ class Invocation:
 
 
 @dataclass(frozen=True)
+class OpenBinding:
+    operation: str
+    missing: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ObservedOpenBinding:
+    invocation: Invocation
+    contract: OpenBinding
+
+
+@dataclass(frozen=True)
 class Turn:
     http_status: int
     status: str
@@ -37,12 +49,14 @@ class Turn:
     choices: list[dict[str, str]]
     invocations: list[Invocation]
     binding_capability: str = ""
+    pending: list[ObservedOpenBinding] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class ReplayCase:
     expectation: Any
     follow_up: str = ""
+    open_binding: OpenBinding | None = None
 
 
 def _sandbox_network_and_processes(event: str, _arguments: tuple[Any, ...]) -> None:
@@ -80,9 +94,25 @@ def _suite(path: Path | None) -> tuple[list[ReplayCase], list[tuple[str, str, st
             "Find information about the history of the bicycle on the internet":
                 "On the internet, search `the history of the bicycle`",
         }
-        cases = [ReplayCase(case, replies.get(case.said, "")) for case in expectations]
+        # These are the required inputs of live effects, beyond the fields
+        # assessed in the original offline binding fixture.
+        opens = {
+            "Delete it": OpenBinding("delete", ("path",)),
+            "Write something nice to /tmp/cases/card.txt": OpenBinding("write", ("content",)),
+            "Ping the weather API for me": OpenBinding("ping", ("url",)),
+            "Could you install a plotting library?": OpenBinding("install", ("package_name",)),
+            "Search that": OpenBinding("search", ("query",)),
+            "Remind me with a notification": OpenBinding("remind", ("delay", "message")),
+            "Speak up and tell everyone hello": OpenBinding("speak", ("audience",)),
+            "Send an email to sam@example.com saying 'See you at 3'": OpenBinding("send", ("subject",)),
+            "Email lee@example.org with 'Rent due' as the subject": OpenBinding("email", ("body",)),
+            "Write an email to kim@example.net": OpenBinding("draft", ("body",)),
+            "Draw me something": OpenBinding("draw", ("prompt",)),
+        }
+        cases = [ReplayCase(case, replies.get(case.said, ""), opens.get(case.said)) for case in expectations]
         digest = hashlib.sha256(json.dumps(
-            [asdict(case.expectation) | {"open": sorted(case.expectation.open), "follow_up": case.follow_up}
+            [asdict(case.expectation) | {"open": sorted(case.expectation.open), "follow_up": case.follow_up,
+                                        "open_binding": asdict(case.open_binding) if case.open_binding else None}
              for case in cases], sort_keys=True,
         ).encode()).hexdigest()
         return cases, documents, digest
@@ -93,31 +123,51 @@ def _suite(path: Path | None) -> tuple[list[ReplayCase], list[tuple[str, str, st
         case = Case(row["ability"], row["said"], dict(row.get("given", {})), frozenset(row.get("open", ())))
         if case.ability not in FORMS or not case.said.strip() or case.open & case.given.keys():
             raise ValueError(f"Invalid case {len(cases) + 1}")
-        cases.append(ReplayCase(case, str(row.get("follow_up") or "")))
+        binding = row.get("open_binding")
+        open_binding = OpenBinding(str(binding["operation"]), tuple(sorted(binding["missing"]))) if binding else None
+        cases.append(ReplayCase(case, str(row.get("follow_up") or ""), open_binding))
     if not cases:
         raise ValueError("The replay needs at least one case")
     documents = [(row["title"], row["text"], row["source"]) for row in payload.get("collections", [])]
     return cases, documents, hashlib.sha256(source).hexdigest()
 
 
-def _grade(case: Any, turn: Turn) -> tuple[str, list[str]]:
+def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
     from tools.measure_what_each_input_is import ITS_SKILL, SHORT, WRONG, judged
 
+    case = item.expectation
+    expected_skill = ITS_SKILL[case.ability]
     if len(turn.invocations) > 1:
         return WRONG, ["multiple dispatch attempts"]
     if turn.invocations:
         call, = turn.invocations
-        if call.skill != ITS_SKILL[case.ability]:
+        if item.open_binding is not None:
+            return WRONG, ["dispatched with an unresolved input"]
+        if call.skill != expected_skill:
             return WRONG, [f"unexpected capability {call.skill}"]
         return judged(case, call.arguments)
     if turn.http_status == 0:
         return "timed_out", [turn.notice]
     if turn.http_status != 200:
         return "ingress_error", [turn.status, turn.notice]
+    if item.open_binding is not None:
+        if len(turn.pending) != 1:
+            return SHORT, ["expected one typed clarification", turn.notice or turn.status]
+        observation, = turn.pending
+        if observation.invocation.skill != expected_skill or observation.contract != item.open_binding:
+            return WRONG, [f"unexpected clarification {observation}"]
+        verdict, differences = judged(case, observation.invocation.arguments)
+        return ("open", list(observation.contract.missing)) if verdict == "exact" else (verdict, differences)
     if turn.choices:
         return "clarification_offered", []
-    owned_open = turn.status == "operation_arguments_open" and turn.binding_capability == ITS_SKILL[case.ability]
-    if case.open and (turn.status in {"file_arguments_open", "inquiry_arguments_open"} or owned_open):
+    owned_open = turn.status == "operation_arguments_open" and turn.binding_capability == expected_skill
+    if case.open and len(turn.pending) == 1:
+        observation, = turn.pending
+        if observation.invocation.skill != expected_skill or set(observation.contract.missing) != case.open:
+            return WRONG, [f"unexpected clarification {observation}"]
+        verdict, differences = judged(case, observation.invocation.arguments)
+        return ("open", list(observation.contract.missing)) if verdict == "exact" else (verdict, differences)
+    if case.open and not case.given and (turn.status in {"file_arguments_open", "inquiry_arguments_open"} or owned_open):
         return "open", sorted(case.open)
     return SHORT, [turn.notice or turn.status]
 
@@ -157,12 +207,15 @@ async def replay(
     from core.container import ServiceContainer
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.language.english_grammar import prewarm_english_grammar
+    from core.runtime.pending_arguments import PendingArguments
     from core.skills.local_reference import LocalReferenceSearchSkill
     from interface.routes import chat
+    from interface.routes import chat_pending_arguments
 
     store = LocalCorpusStore(root / "corpus.sqlite3")
     store.add_documents(documents)
     calls: list[Invocation] = []
+    pending: list[ObservedOpenBinding] = []
 
     class ObservedEngine:
         skills = _registrations()
@@ -190,6 +243,15 @@ async def replay(
     async def at_governed_dispatch(name: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
         return await engine.execute(name, params)
 
+    send_question = chat_pending_arguments.serve_pending_arguments
+
+    async def observe_question(skill: str, request: PendingArguments, **kwargs: Any) -> Any:
+        response = await send_question(skill, request, **kwargs)
+        pending.append(ObservedOpenBinding(
+            Invocation(skill, dict(request.observed)), OpenBinding(request.operation, tuple(sorted(request.missing))),
+        ))
+        return response
+
     app = FastAPI()
     app.add_api_route("/api/chat", chat.api_chat, methods=["POST"])
     if not await asyncio.to_thread(prewarm_english_grammar):
@@ -199,6 +261,7 @@ async def replay(
         patches.enter_context(patch.object(ServiceContainer, "get", side_effect=service))
         patches.enter_context(patch("core.knowledge.local_corpus.get_local_corpus_store", return_value=store))
         patches.enter_context(patch("core.brain.llm.mlx_client.get_mlx_client", return_value=None))
+        patches.enter_context(patch.object(chat_pending_arguments, "serve_pending_arguments", side_effect=observe_question))
         patches.enter_context(patch(
             "interface.routes.chat_capability_inventory._execute_governed_live_skill",
             side_effect=at_governed_dispatch,
@@ -212,6 +275,7 @@ async def replay(
         async with httpx.AsyncClient(transport=transport, base_url="http://localhost", headers=headers) as client:
             async def submit(message: str, session: str) -> Turn:
                 calls.clear()
+                pending.clear()
                 try:
                     async with asyncio.timeout(12):
                         response = await client.post("/api/chat", json={"message": message, "session_id": session},
@@ -219,7 +283,7 @@ async def replay(
                     payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
                     return Turn(response.status_code, payload.get("status") or f"http_{response.status_code}",
                                 str(payload.get("notice") or ""), payload.get("binding_choices") or [], list(calls),
-                                str(payload.get("binding_capability") or ""))
+                                str(payload.get("binding_capability") or ""), list(pending))
                 except TimeoutError:
                     return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], list(calls))
 
@@ -228,12 +292,12 @@ async def replay(
                 case = item.expectation
                 session = uuid4().hex
                 turn = await submit(case.said, session)
-                status, details = _grade(case, turn)
+                status, details = _grade(item, turn)
                 row = {"request": case.said, "verdict": status, "details": details, **asdict(turn)}
                 if (status == "clarification_offered" and item.follow_up
                         and any(choice.get("message") == item.follow_up for choice in turn.choices)):
                     confirmed = await submit(item.follow_up, session)
-                    follow_up_status, follow_up_details = _grade(case, confirmed)
+                    follow_up_status, follow_up_details = _grade(item, confirmed)
                     row["follow_up"] = {
                         "request": item.follow_up, "verdict": follow_up_status, "details": follow_up_details,
                         **asdict(confirmed),

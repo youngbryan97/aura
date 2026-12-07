@@ -5261,6 +5261,15 @@ body.accent-amber .msg.aura { border-left-color: #fbbf24; }
     font-family: 'Courier New', monospace;
     font-size: 12px;
 }
+.terminal-file-view h3 {
+    overflow-wrap: anywhere;
+}
+.terminal-file-view pre {
+    max-height: 45vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
 .terminal-status-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;

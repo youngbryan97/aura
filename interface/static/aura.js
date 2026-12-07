@@ -3375,6 +3375,18 @@ function renderChatDeliveryAnswer(item, data) {
     // A file the turn wrote out of her reply is shown beneath her words.
     if (data.saved_file) metadata.savedFile = String(data.saved_file);
     appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, user?.nextSibling || null);
+    if (data.terminal_view) showTerminalFile(data.terminal_view);
+}
+
+function showTerminalFile(view) {
+    if (typeof view?.path !== 'string' || typeof view?.text !== 'string') return;
+    const parts = ['terminal-modal', 'term-file-view', 'term-file-path', 'term-file-text'].map(id => $(id));
+    if (parts.some(part => !part)) return;
+    const [dialog, panel, path, body] = parts;
+    path.textContent = view.path;
+    body.textContent = view.text + (view.truncated ? '\n[Output limit reached.]' : '');
+    panel.hidden = false;
+    dialog.style.display = 'flex';
 }
 
 function handleWsEvent(data) {

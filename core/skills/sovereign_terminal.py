@@ -6,11 +6,11 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand
+from core.runtime.argument_types import ArgumentType, ClauseContent, LiteralAction, LocatedAction, PrepositionalOperand
 
 from core.config import config
 from core.runtime.errors import record_degradation
@@ -37,11 +37,17 @@ def _resolve_allowed_root() -> Path:
 
 
 class TerminalInput(BaseModel):
-    action: str = Field("execute", description="Action: 'execute', 'open_app', 'open_file', 'cd'")
+    action: Literal["execute", "open_app", "open_file", "view_file", "cd"] = Field(
+        "execute", description="Run a command, open an app or file, view a text file in the terminal pane, or change directory.",
+    )
     command: Annotated[
-        str | None, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, LiteralAction("run"), LiteralAction("execute"),
+        str | None, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
+        LiteralAction("run", fixed_input=("action", "execute")),
+        LiteralAction("execute", fixed_input=("action", "execute")),
     ] = Field(None, description="Shell command to run (for 'execute').")
-    target: str | None = Field(None, description="App name or file path (for 'open' actions).")
+    target: Annotated[
+        str | None, LocatedAction("open", "in", "terminal", "view_file", ArgumentType.FILESYSTEM_PATH),
+    ] = Field(None, description="App name or file path (for 'open' actions).")
     cwd: Annotated[
         str | None, ArgumentType.FILESYSTEM_PATH, PrepositionalOperand("inside", anchor="command"),
     ] = Field(None, description="Current working directory for execution or 'cd'.")
@@ -85,6 +91,13 @@ class SovereignTerminalSkill(BaseSkill):
     name = "sovereign_terminal"
     description = "Execute shell commands, launch system apps, and open files via CLI."
     input_model = TerminalInput
+    ACTION_EFFECT_SCOPES = {
+        "execute": "privileged_mutation",
+        "open_app": "privileged_mutation",
+        "open_file": "privileged_mutation",
+        "view_file": "read_only",
+        "cd": "privileged_mutation",
+    }
     
     def __init__(self):
         super().__init__()
@@ -106,6 +119,8 @@ class SovereignTerminalSkill(BaseSkill):
         try:
             if action == "execute":
                 return await self._run_command(params.command, cwd, params.timeout)
+            elif action == "view_file":
+                return await self._view_file(params.target, context or {})
             elif action in ["open_app", "open_file"]:
                 return await self._open_target(params.target, action)
             elif action == "cd":
@@ -118,6 +133,23 @@ class SovereignTerminalSkill(BaseSkill):
             record_degradation('sovereign_terminal', e)
             logger.error("Terminal skill failed: %s", e)
             return {"ok": False, "error": str(e)}
+
+    async def _view_file(self, target: str | None, context: dict[str, Any]) -> dict[str, Any]:
+        """Show bounded file text without handing the file to a shell."""
+        from core.skills.file_operation import FileOperationSkill
+
+        if not target:
+            return {"ok": False, "error": "The terminal view needs a file path."}
+        result = await FileOperationSkill().execute({"action": "read", "path": target}, context)
+        if result.get("ok") is not True or not isinstance(result.get("content"), str):
+            return result
+        return {
+            "ok": True,
+            "effect_verified": True,
+            "terminal_view": {
+                "path": target, "text": result["content"], "truncated": result.get("truncated") is True,
+            },
+        }
 
     async def _run_command(self, cmd: str, cwd: str, timeout_s: int) -> dict[str, Any]:
         if not cmd:

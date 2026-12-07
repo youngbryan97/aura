@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, Field
 
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand, RelativeQuantity,
+    ArgumentRole, ArgumentType, ClauseContent, DeliveryAudience, LiteralAction, PrepositionalOperand, RelativeQuantity,
 )
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.runtime_settings import get_runtime_setting
@@ -52,7 +52,7 @@ class SpeakInput(BaseModel):
     text: Annotated[
         str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
         LiteralAction("say", requires_option="voice"), LiteralAction("announce", requires_option="voice"),
-        LiteralAction("read", "out"),
+        LiteralAction("read", "out"), DeliveryAudience("speak", "tell"),
     ] = Field(..., description="The text to convert to speech.")
     voice: Annotated[
         str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice"),

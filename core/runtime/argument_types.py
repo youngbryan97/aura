@@ -174,6 +174,52 @@ class LiteralAction:
 
 
 @dataclass(frozen=True, slots=True)
+class LocatedAction:
+    """An effect with an explicit medium or destination and a literal operand."""
+
+    predicate: str
+    preposition: str
+    nominal: str
+    operation: str
+    operand_type: ArgumentType | None = None
+    locator_is_value: bool = False
+    caller: bool = False
+    missing: tuple[str, ...] = ()
+    question: str = ""
+
+    def __post_init__(self) -> None:
+        if any(not term.isalpha() or term != term.casefold()
+               for term in (self.predicate, self.preposition, self.nominal)):
+            raise ValueError("a located action needs canonical grammatical terms")
+        if not self.operation.isidentifier() or any(not field.isidentifier() for field in self.missing):
+            raise ValueError("a located action needs an operation and typed requirements")
+        if bool(self.missing) != bool(self.question):
+            raise ValueError("an incomplete located action needs a clarification")
+        if self.caller and not self.missing:
+            raise ValueError("caller-relative requests need a complete audience and delivery contract")
+        if self.caller == (self.operand_type is not None):
+            raise ValueError("declare either a literal operand type or the caller")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraLocatedAction": self.operation}
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryAudience:
+    """Require scope when an audible action addresses an unspecified group."""
+
+    delivery: str
+    address: str
+
+    def __post_init__(self) -> None:
+        if any(not term.isalpha() or term != term.casefold() for term in (self.delivery, self.address)):
+            raise ValueError("an audience contract needs canonical grammatical terms")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraDeliveryAudience": {"delivery": self.delivery, "address": self.address}}
+
+
+@dataclass(frozen=True, slots=True)
 class QuotedProperty:
     """A role expressed by a predicate and a quoted value on an artifact."""
 

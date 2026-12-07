@@ -10,6 +10,8 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.runtime.pending_arguments import PendingArguments
+
 
 @dataclass(frozen=True, slots=True)
 class _OperationReading:
@@ -19,11 +21,13 @@ class _OperationReading:
     effect_scope: str | None
     arguments: dict[str, Any] | None
     gap: str
+    pending: PendingArguments | None = None
 
 
 def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
     from core.cognition.invoking_herself import (
-        bind_registered_command, bind_registered_literal_action, bind_scoped_operation_arguments, form_of,
+        bind_registered_command, bind_registered_literal_action, bind_registered_located_action,
+        bind_scoped_operation_arguments, form_of,
     )
     from core.cognition.what_each_input_is import has_argument_literal, unresolved_endpoint_request
     from core.runtime.argument_types import ArgumentType
@@ -36,15 +40,16 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
     for name, registration in catalog.items():
         if name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
             continue
+        pending: list[PendingArguments] = []
         if name == HttpRequestSkill.name:
             if not has_web_address:
                 form = form_of(registration)
                 endpoint = unresolved_endpoint_request(form, said) if form is not None else None
                 if endpoint:
                     operation, field = endpoint
-                    readings.append(_OperationReading(
-                        name, registration, operation, None, None, f"Which {field.upper()} should Aura check?",
-                    ))
+                    question = f"Which {field.upper()} should Aura check?"
+                    pending_endpoint = PendingArguments(operation, {}, frozenset({field}), question)
+                    readings.append(_OperationReading(name, registration, operation, None, None, question, pending_endpoint))
                 continue
             arguments, gap = bind_scoped_operation_arguments(
                 registration, said, scopes=frozenset({"read_only", "external_io"}),
@@ -55,13 +60,22 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
             operation = declared_action_name(target, arguments) if arguments else ""
             scope = declared_action_scopes(target).get(operation)
         else:
-            arguments, operation, gap = bind_registered_command(registration, said)
+            arguments, operation, gap = bind_registered_command(registration, said, on_pending=pending.append)
             if not operation:
-                arguments, operation, gap = bind_registered_literal_action(registration, said)
+                arguments, operation, gap = bind_registered_literal_action(registration, said, on_pending=pending.append)
+            if not operation:
+                arguments, operation, open_request = bind_registered_located_action(registration, said)
+                if open_request is not None:
+                    pending.append(open_request)
+                    gap = open_request.question
             if not operation:
                 continue
             scope = effect_scope_of(name, registration)
-        readings.append(_OperationReading(name, registration, operation, scope, arguments, gap))
+            if arguments is not None:
+                scope = declared_action_scopes(resolve_skill_target(registration)).get(operation, scope)
+        readings.append(_OperationReading(
+            name, registration, operation, scope, arguments, gap, pending[0] if len(pending) == 1 else None,
+        ))
     return readings
 
 
@@ -98,6 +112,10 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
     name, registration, operation, effect_scope, arguments, gap = (
         reading.name, reading.registration, reading.operation, reading.effect_scope, reading.arguments, reading.gap,
     )
+    if reading.pending is not None:
+        from interface.routes.chat_pending_arguments import serve_pending_arguments
+
+        return await serve_pending_arguments(name, reading.pending, said=said)
     if arguments is None or effect_scope is None:
         return await notice(gap or "The operation’s execution contract could not be established.",
                             "operation_arguments_open", binding_capability=name)
@@ -126,6 +144,7 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
         return await notice(reason, status, **control)
 
     complete = result.get("effect_verified") is True
+    terminal_view = None
     if name == HttpRequestSkill.name:
         status_code = result.get("status")
         if type(status_code) is not int or not 100 <= status_code <= 599:
@@ -142,6 +161,16 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
         if not complete:
             lines.extend(("", "The server responded. Its resulting state is unverified."))
         text = "\n".join(lines)
+    elif complete and operation == "view_file":
+        candidate = result.get("terminal_view")
+        if (not isinstance(candidate, dict) or candidate.get("path") != arguments.get("target")
+                or not isinstance(candidate.get("text"), str)):
+            return await notice("The terminal did not return the requested file.", "operation_output_unavailable")
+        terminal_view = {
+            "path": candidate["path"], "text": candidate["text"],
+            "truncated": candidate.get("truncated") is True,
+        }
+        text = "The file is open in the terminal view."
     elif type(result.get("return_code")) is int and result["return_code"] == 0 and isinstance(result.get("stdout"), str):
         output = result["stdout"]
         fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", output)), default=0) + 1)
@@ -161,6 +190,7 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     return JSONResponse({
         "response": text, "status": status, "response_confidence": "observed",
+        **({"terminal_view": terminal_view} if terminal_view is not None else {}),
         "live_turn_contract": {
             "response_authority_kind": "verified_action_receipt_serialization",
             "response_authority_proven": True,

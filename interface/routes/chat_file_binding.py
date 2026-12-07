@@ -15,12 +15,14 @@ async def run_bound_file_operation(said: str) -> JSONResponse | None:
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.runtime.argument_types import ArgumentType
+    from core.runtime.pending_arguments import PendingArguments
     from core.runtime.turn_outcome import current_turn
     from core.skills.action_scope import declared_action_scopes, resolve_skill_target
     from core.skills.file_operation import FileOperationSkill
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_no_reply, chat_preflight
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+    from interface.routes.chat_pending_arguments import serve_pending_arguments
 
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
     if (scope is None or custody is None or turn is None or not scope.principal_id or scope.principal_surface != "owner"
@@ -35,9 +37,12 @@ async def run_bound_file_operation(said: str) -> JSONResponse | None:
         return await chat_no_reply.no_reply_response(why=the_runtimes_notice(why=why), status=status,
                                                      user_message=said, **fields)
 
+    pending: list[PendingArguments] = []
     args, gap = await asyncio.to_thread(bind_scoped_operation_arguments, registration, said,
-                                       scopes=frozenset({"read_only", "state_mutation"}))
+                                       scopes=frozenset({"read_only", "state_mutation"}), on_pending=pending.append)
     if args is None:
+        if len(pending) == 1:
+            return await serve_pending_arguments(name, pending[0], said=said, status="file_arguments_open")
         if not gap:
             return None
         if has_argument_literal(said, ArgumentType.FILESYSTEM_PATH):
@@ -45,11 +50,11 @@ async def run_bound_file_operation(said: str) -> JSONResponse | None:
                 addressed_text_request, said, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to",
             )
             if content_request is not None and content_request[1] is None:
-                turn.record_receipt("file_arguments_open", {
-                    "utterance_digest": sha256(said.encode()).hexdigest(),
-                    "operation": "write", "arguments": ["path"], "missing": ["content"],
-                }, once=True)
-                return await notice("What exact text should Aura write to the file?", "file_arguments_open")
+                target, _ = content_request
+                return await serve_pending_arguments(name, PendingArguments(
+                    "write", {"action": "write", "path": target.value}, frozenset({"content"}),
+                    "What exact text should Aura write to the file?",
+                ), said=said, status="file_arguments_open")
             return await notice(gap, "file_arguments_open")
         observations = await asyncio.to_thread(held_in, said)
         # A pronoun with no current referent is a genuine input gap. A

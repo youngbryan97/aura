@@ -38,6 +38,7 @@ from pydantic import BaseModel, ValidationError
 
 if TYPE_CHECKING:
     from core.cognition.what_each_input_is import InquiryScopeGap
+    from core.runtime.pending_arguments import PendingArguments
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
 
@@ -420,7 +421,9 @@ def observe_read_arguments(
     return _bind_scoped_operation_arguments(meta, target, request, scopes)
 
 
-def bind_scoped_operation_arguments(meta: Any, request: str, *, scopes: frozenset[str]) -> tuple[dict[str, Any] | None, str]:
+def bind_scoped_operation_arguments(
+    meta: Any, request: str, *, scopes: frozenset[str], on_pending: Callable[[PendingArguments], None] | None = None,
+) -> tuple[dict[str, Any] | None, str]:
     """Prove one invocation within the caller's admitted effect family."""
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material
@@ -429,11 +432,13 @@ def bind_scoped_operation_arguments(meta: Any, request: str, *, scopes: frozense
     if (not request or len(request) > 4096 or not getattr(meta, "enabled", True)
             or markdown_fences(request) or extract_supplied_material(request).has_material):
         return None, ""
-    return _bind_scoped_operation_arguments(meta, resolve_skill_target(meta), request, scopes)
+    return _bind_scoped_operation_arguments(meta, resolve_skill_target(meta), request, scopes, on_pending=on_pending)
 
 
 
-def bind_registered_command(meta: Any, request: str) -> tuple[dict[str, Any] | None, str, str]:
+def bind_registered_command(
+    meta: Any, request: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
+) -> tuple[dict[str, Any] | None, str, str]:
     """Resolve declared commands against the capabilities' current inventories."""
     from core.cognition.what_each_input_is import bind_named_command
     from core.conversation.request_coverage import markdown_fences
@@ -454,14 +459,49 @@ def bind_registered_command(meta: Any, request: str) -> tuple[dict[str, Any] | N
     form = form_of(meta)
     if not callable(resolve) or form is None:
         return None, "", ""
-    supplied, operation, gap = bind_named_command(form, request, resolve)
+    supplied, operation, gap = bind_named_command(form, request, resolve, on_pending=on_pending)
     if supplied is None:
         return None, operation, gap
     validated, detail = _validated_skill_arguments(meta, given=supplied, inquiry="")
     return validated, operation, detail
 
 
-def bind_registered_literal_action(meta: Any, request: str) -> tuple[dict[str, Any] | None, str, str]:
+
+def bind_registered_located_action(
+    meta: Any, request: str,
+) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
+    """Read explicitly scoped operands from one registered capability."""
+    from core.cognition.located_arguments import read_audience_gap, read_located_action
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.structured_input import extract_supplied_material
+
+    schema = getattr(meta, "schema_def", None)
+    properties = schema.get("properties") if isinstance(schema, Mapping) else None
+    if not isinstance(properties, Mapping) or not any(
+        isinstance(field, Mapping) and ("auraLocatedAction" in field or "auraDeliveryAudience" in field) for field in properties.values()
+    ):
+        return None, "", None
+    if markdown_fences(request) or extract_supplied_material(request).has_material:
+        return None, "", None
+    form = form_of(meta)
+    if form is None:
+        return None, "", None
+    args, operation, pending = read_located_action(form, request)
+    if args is None:
+        if pending is None:
+            pending = read_audience_gap(form, request)
+        return None, operation or (pending.operation if pending is not None else ""), pending
+    from core.skills.action_scope import action_field_and_default, resolve_skill_target
+
+    selector, _ = action_field_and_default(resolve_skill_target(meta))
+    if not selector or selector in args:
+        return None, "", None
+    validated, _ = _validated_skill_arguments(meta, given=args | {selector: operation}, inquiry="")
+    return (validated, operation, None) if validated is not None else (None, "", None)
+
+def bind_registered_literal_action(
+    meta: Any, request: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
+) -> tuple[dict[str, Any] | None, str, str]:
     """Read a capability's literal delivery contract without running it."""
     from core.cognition.what_each_input_is import bind_exact_literal_action, has_argument_literal
     from core.conversation.request_coverage import markdown_fences
@@ -484,7 +524,7 @@ def bind_registered_literal_action(meta: Any, request: str) -> tuple[dict[str, A
     form = form_of(meta)
     if form is None:
         return None, "", ""
-    arguments, operation, gap = bind_exact_literal_action(form, request)
+    arguments, operation, gap = bind_exact_literal_action(form, request, on_pending=on_pending)
     if arguments is None:
         return None, operation, gap
     result, detail = _validated_skill_arguments(meta, given=arguments, inquiry="")
@@ -494,7 +534,10 @@ def bind_registered_literal_action(meta: Any, request: str) -> tuple[dict[str, A
             return None, operation, detail
     return result, operation, detail
 
-def _bind_scoped_operation_arguments(meta: Any, target: Any, request: str, scopes: frozenset[str]) -> tuple[dict[str, Any] | None, str]:
+def _bind_scoped_operation_arguments(
+    meta: Any, target: Any, request: str, scopes: frozenset[str], *,
+    on_pending: Callable[[PendingArguments], None] | None = None,
+) -> tuple[dict[str, Any] | None, str]:
     from core.cognition.what_each_input_is import bind_exact_operation_request
     from core.skills.action_scope import declared_action_name, declared_action_scopes
 
@@ -505,7 +548,7 @@ def _bind_scoped_operation_arguments(meta: Any, target: Any, request: str, scope
     form = form_of(meta)
     if form is None:
         return None, ""
-    observed, detail = bind_exact_operation_request(form, request, eligible=admitted)
+    observed, detail = bind_exact_operation_request(form, request, eligible=admitted, on_pending=on_pending)
     if observed is None:
         return None, detail
     execution_args = getattr(form, "bound_execution_arguments", None)

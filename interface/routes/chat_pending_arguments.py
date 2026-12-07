@@ -1,0 +1,29 @@
+"""Deliver an input clarification while preserving the scoped binding evidence."""
+from __future__ import annotations
+
+from hashlib import sha256
+
+from fastapi.responses import JSONResponse
+
+from core.runtime.pending_arguments import PendingArguments
+
+
+async def serve_pending_arguments(
+    skill: str, request: PendingArguments, *, said: str, status: str = "operation_arguments_open",
+) -> JSONResponse:
+    from core.conversation.runtime_notice import the_runtimes_notice
+    from core.runtime.turn_outcome import current_turn
+    from interface.routes import chat_no_reply
+
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("arguments_pending", {
+            "utterance_digest": sha256(said.encode()).hexdigest(),
+            "capability": skill,
+            "operation": request.operation,
+            "observed": sorted(request.observed),
+            "missing": sorted(request.missing),
+        }, once=True)
+    return await chat_no_reply.no_reply_response(
+        why=the_runtimes_notice(why=request.question),
+        status=status, user_message=said, binding_capability=skill,
+    )

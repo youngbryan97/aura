@@ -5,7 +5,7 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, BaseModel, Field
 
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand, QuotedProperty,
+    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty,
 )
 from core.runtime.skill_contract import SkillStatus
 from core.senses import notifications
@@ -34,6 +34,8 @@ class NotifyUserInput(BaseModel):
         LiteralAction("notify", to_caller=True), LiteralAction("show", object_kind="notification"),
         LiteralAction("give", to_caller=True, object_kind="notification"),
         QuotedProperty("read"), QuotedProperty("say"),
+        LocatedAction("remind", "with", "notification", "remind", caller=True, missing=("delay", "message"),
+                      question="When should Aura remind you, and what should the notification say?"),
     ] = Field(description="The body text of the notification")
     sound: Annotated[str, AfterValidator(_sound_installed), ArgumentRole("sound"), PrepositionalOperand("with")] = Field(
         default="Glass", description="Name of an installed macOS notification sound",

@@ -92,6 +92,7 @@ from core.runtime.argument_types import (
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 from core.runtime.named_referents import name_key
+from core.runtime.pending_arguments import PendingArguments
 
 if TYPE_CHECKING:
     from core.cognition.semantic_argument_options import ComputedArgument, OperationEffectEvidence
@@ -2046,6 +2047,7 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
 
 def bind_named_command(
     form: Any, said: str, resolve: Callable[[ArgumentType, str], str | None],
+    *, on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Bind an exact declared command with its current scoped resource identity."""
     declarations = [
@@ -2097,7 +2099,10 @@ def bind_named_command(
     operands = (result,) if result is not None else _command_operand(said, at, evidence, digest)
     if len(operands) != 1 or not _has_the_semantic_type(operands[0], kind):
         if explicit or described_operand:
-            return None, operation, f"Which {roles[0].label} should Aura use? Give its exact name."
+            question = f"Which {roles[0].label} should Aura use? Give its exact name."
+            if on_pending is not None:
+                on_pending(PendingArguments(operation, {}, frozenset({name}), question))
+            return None, operation, question
         return None, "", ""
     operand, = operands
     if not explicit and any(item.reference and item.at == operand.at for item in evidence):
@@ -3138,6 +3143,7 @@ def _covered_quantity_clause(
 
 def bind_exact_operation_request(
     form: Any, said: str, *, eligible: Collection[str], admit_declared_default: bool = False,
+    on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[Inputs | None, str]:
     """Bind a complete single-clause request using only structural observations.
 
@@ -3169,7 +3175,7 @@ def bind_exact_operation_request(
         operator_at, operator_end, operand_at = projection
         said = original[operator_at:operator_end] + " " + original[operand_at:]
     written = _written_in(said)
-    plain, _ = _in_plain_words(said, written)
+    plain, begins = _in_plain_words(said, written)
     plain = _operation_grammar(plain, operations)
     parsed, ahead = _read_as_asked(plain)
     if parsed is None:
@@ -3194,13 +3200,22 @@ def bind_exact_operation_request(
             or the_verbs_asked_of_her(plain) != [requested]):
         return None, ""
 
+    observations = held_in(said)
     inputs = what_each_input_is(
-        form, held_in(said), said=said, near=lambda _part, _fields: {},
+        form, observations, said=said, near=lambda _part, _fields: {},
         order=lambda _one, _other, _first, _second: None,
     )
     if not inputs.ready:
-        return None, ("Open inputs include " + ", ".join(sorted(inputs.open))
-                      if inputs.open else "Input assignment did not complete")
+        missing = frozenset(inputs.open)
+        detail = ("Open inputs include " + ", ".join(sorted(missing))
+                  if missing else "Input assignment did not complete")
+        if on_pending is not None and inputs.assignment_complete and missing and inputs.given.get(selector) == options[0]:
+            pending = _operation_with_unresolved_operand(
+                form, options[0], inputs, root, ahead, begins, written, observations,
+            )
+            if pending is not None:
+                on_pending(pending)
+        return None, detail
     if inputs.given.keys() != inputs.came_from.keys():
         return None, "An input lacks a current literal observation"
     if inputs.given.get(selector, form.model_fields[selector].default if using_default else None) != options[0]:
@@ -3245,7 +3260,57 @@ def bind_exact_operation_request(
 
 
 
-def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | None, str, str]:
+def _operation_with_unresolved_operand(
+    form: Any, operation: str, inputs: Inputs, root: Any, ahead: int, begins: dict[int, int],
+    written: Sequence[tuple[str, str, int, int]], observations: Sequence[Held],
+) -> PendingArguments | None:
+    """Retain literal options when the direct object still needs a referent."""
+    fields = form.model_fields
+    direct = [name for name in inputs.open if ClauseContent.DIRECT_OPERAND in _argument_metadata(fields[name])]
+    if len(direct) != 1:
+        return None
+    field, = direct
+    references = {item.at for item in observations if item.reference}
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "PRON"
+               and (_back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead)) in references]
+    if len(objects) != 1 or any(word.dep_ == "neg" for word in root.children):
+        return None
+    object_, = objects
+    covered = {root.i, object_.i, *(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})}
+    arguments = dict(inputs.given)
+    for prep in root.children:
+        if prep.dep_ != "prep":
+            continue
+        options = [name for name in inputs.open if any(
+            isinstance(rule, PrepositionalOperand) and rule.anchor == field and rule.preposition == prep.lemma_
+            for rule in _argument_metadata(fields[name])
+        )]
+        operands = [(word, begins[word.idx - ahead]) for word in prep.children
+                    if word.dep_ == "pobj" and word.idx - ahead in begins]
+        if len(options) != 1 or len(operands) != 1:
+            continue
+        name, = options
+        (word, index), = operands
+        members = {token.i for token in prep.subtree if not token.is_punct}
+        if members != {prep.i, word.i} or name in arguments:
+            continue
+        _, value, start, end = written[index]
+        info = fields[name]
+        candidates = [typed for item in observations if item.at == (start, end) and item.value == value
+                      for valid, typed in [_could_be(item, info, _semantic_type(info))] if valid]
+        if candidates and all(candidate == candidates[0] for candidate in candidates):
+            arguments[name] = candidates[0]
+            covered.update(members)
+    missing = frozenset(inputs.open) - arguments.keys()
+    if missing != {field} or any(word.i not in covered and not (word.is_space or word.is_punct)
+                                 for word in root.sent if word.idx >= ahead):
+        return None
+    return PendingArguments(operation, arguments, missing, f"What should Aura use for {field.replace('_', ' ')}?")
+
+
+def bind_exact_literal_action(
+    form: Any, said: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
+) -> tuple[dict[str, Any] | None, str, str]:
     """Resolve literal content and attached options by their declared grammatical address."""
     declarations = [
         (name, action) for name, field in form.model_fields.items() for action in _argument_metadata(field)
@@ -3280,7 +3345,9 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     if content in description_fields:
         from core.cognition.literal_artifact_arguments import read_artifact_description
 
-        return read_artifact_description(form, said, doc, ahead, written, root, content, action, description_fields[content])
+        return read_artifact_description(
+            form, said, doc, ahead, written, root, content, action, description_fields[content], on_pending=on_pending,
+        )
     if not has_quote:
         return None, "", ""
     if action.object_kind:
@@ -3291,9 +3358,13 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
     if action.requires_option and action.requires_option not in inputs.given:
         return None, "", ""
-    missing = [name.replace("_", " ") for name in action.required_inputs if name not in inputs.given]
-    if missing:
-        return None, operation, f"The request still needs {', '.join(missing)}."
+    missing = frozenset(action.required_inputs) - inputs.given.keys()
+    other_gaps = inputs.open.keys() - missing
+    if missing and not other_gaps and inputs.assignment_complete:
+        question = f"The request still needs {', '.join(name.replace('_', ' ') for name in sorted(missing))}."
+        if on_pending is not None:
+            on_pending(PendingArguments(operation, inputs.given, frozenset(missing), question))
+        return None, operation, question
     if not inputs.ready or content not in inputs.given:
         return None, operation, "What exact words should Aura use?"
     source = inputs.came_from.get(content)
@@ -3312,6 +3383,8 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     spans = [source.at]
     for field, part in inputs.came_from.items():
         if field == content:
+            continue
+        if action.fixed_input == (field, inputs.given[field]) and part.at is None:
             continue
         tokens = _literal_option_tokens(doc, ahead, written, root, source, part, form.model_fields[field])
         if not tokens:
@@ -3349,7 +3422,7 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     arguments = dict(inputs.given)
     if action.fixed_input is not None:
         name, value = action.fixed_input
-        if name not in form.model_fields or name in arguments:
+        if name not in form.model_fields or (name in arguments and arguments[name] != value):
             return None, operation, "The request has a conflicting action selector."
         arguments[name] = value
     return arguments, operation, ""

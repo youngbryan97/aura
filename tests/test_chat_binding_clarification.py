@@ -733,7 +733,8 @@ async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(mon
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
     monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
     with _owned_turn(), bind_turn(TurnOutcome()):
-        assert await chat_bound_operation.run_bound_operation("Write an email to finn@example.org.") is None
+        draft = await chat_bound_operation.run_bound_operation("Write an email to finn@example.org.")
+        assert json.loads(draft.body)["status"] == "operation_arguments_open"
         missing = await chat_bound_operation.run_bound_operation(
             "Email finn@example.org with 'Morning survey' as the subject."
         )

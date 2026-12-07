@@ -1,7 +1,7 @@
 """Bind user-stated properties of a named artifact to a capability's fields."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from core.cognition.what_each_input_is import Held, _argument_metadata, _back, _could_be, held_in, what_each_input_is
@@ -9,6 +9,7 @@ from core.language.concepts import object_class_of
 from core.runtime.argument_types import (
     ArgumentRole, ArtifactSubject, ClauseContent, LiteralAction, PrepositionalOperand, QuotedProperty,
 )
+from core.runtime.pending_arguments import PendingArguments
 
 
 def read_literal_artifact(
@@ -112,7 +113,8 @@ def _within_span(noun: Any, item: Held, written: Sequence[tuple[str, str, int, i
 
 def read_artifact_description(
     form: Any, said: str, document: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
-    root: Any, content: str, action: LiteralAction, description: ArtifactSubject,
+    root: Any, content: str, action: LiteralAction, description: ArtifactSubject, *,
+    on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Own the content span separately from quantities, style and exclusions."""
     operation = action.predicate
@@ -122,7 +124,10 @@ def read_artifact_description(
     unspecified = any(word.dep_ in {"dobj", "obj"} and "Ind" in word.morph.get("PronType")
                       and not any(not child.is_punct for child in word.children) for word in root.children)
     if not objects and unspecified and action.requires_option:
-        return None, operation, "What should the artifact depict?"
+        question = "What should the artifact depict?"
+        if on_pending is not None:
+            on_pending(PendingArguments(operation, {}, frozenset({content}), question))
+        return None, operation, question
     if len(objects) != 1:
         return None, "", ""
     artifact, = objects
