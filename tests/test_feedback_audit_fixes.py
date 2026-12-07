@@ -1478,10 +1478,15 @@ def test_unitary_response_formats_page_title_search_reply():
 
 def test_unitary_response_uses_cached_grounded_search_result():
     from core.phases.response_generation_unitary import UnitaryResponsePhase
+    from core.runtime.capability_turn import begin_capability_turn
 
+    turn = {}
+    begin_capability_turn(turn)
     state = SimpleNamespace(
         response_modifiers={
+            **turn,
             "last_skill_run": "web_search",
+            "last_skill_turn_marker": turn["evidence_turn_marker"],
             "last_skill_ok": True,
             "last_skill_result_payload": {
                 "ok": True,
@@ -1760,40 +1765,6 @@ def test_identity_challenge_detection_and_reply_pushes_back(monkeypatch):
     assert "answer in my own voice" in reply.lower()
     assert "won't invent a story" in reply.lower()
     assert "memory, model lane, tools, recurrence" in reply.lower()
-
-
-def test_architecture_self_reflex_answers_directly_from_runtime():
-    from interface.routes.chat import _build_architecture_self_reflex
-
-    reply = _build_architecture_self_reflex(
-        {
-            "mood": "curious",
-            "dominant_action": "reflect",
-            "attention_focus": "the active runtime",
-            "interests": ["cognitive_architecture", "mycelial_networks"],
-        }
-    )
-
-    assert "self-revision loop" in reply
-    assert "telemetry" in reply
-    assert "the active runtime" in reply
-
-
-def test_architecture_self_reflex_can_name_runtime_weaknesses():
-    from interface.routes.chat import _build_architecture_self_reflex
-
-    reply = _build_architecture_self_reflex(
-        {
-            "mood": "curious",
-            "dominant_action": "engage",
-            "attention_focus": "the active runtime",
-            "interests": ["cognitive_architecture", "mycelial_networks"],
-        },
-        "What do you honestly think this architecture is weakest at?",
-    )
-
-    assert "weakest" in reply or "feels weakest" in reply
-    assert "generic" in reply or "bypass" in reply or "authority spine" in reply
 
 
 def test_identity_reflex_answers_as_aura():

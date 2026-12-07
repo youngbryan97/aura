@@ -170,7 +170,6 @@ from interface.routes.chat_turn_evidence import (  # noqa: E402,F401
     _worker_receipt_transaction_id,
 )
 from interface.routes.chat_self_reply import (  # noqa: E402,F401
-    _build_architecture_self_reflex,
     _build_self_condition_evidence,
     _build_self_diagnostic_reply,
     _build_subjective_self_reflex,
@@ -9703,19 +9702,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat", exc)
             logger.debug("Demo-support fast paths skipped: %s", exc)
-
-        if allow_chat_fastpaths and _chat_preflight._is_architecture_self_assessment_request(
-            _semantic_user_message
-        ):
-            return await _finalize_fastpath(
-                _chat_desktop_repair._apply_aura_voice_shaping(
-                    _build_architecture_self_reflex(
-                        _chat_desktop_repair._build_aura_expression_frame(_semantic_user_message),
-                        _semantic_user_message,
-                    )
-                ),
-                status="architecture_self_reflex",
-            )
 
         effective_user_message, referential_anchor = await _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_state_serialization_owner, _semantic_user_message, action_episode_evidence, allow_chat_fastpaths, conversation_only_surface, desktop_memory_state_evidence)
 

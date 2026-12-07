@@ -56,7 +56,6 @@ from interface.routes.chat_common import (  # noqa: E402  # noqa: E402  # noqa: 
     logger,  # noqa: F401
 )
 from interface.routes.chat_self_reply import (  # noqa: E402,F401
-    _build_architecture_self_reflex,
     _build_self_condition_evidence,
     _build_self_diagnostic_reply,
     _build_subjective_self_reflex,

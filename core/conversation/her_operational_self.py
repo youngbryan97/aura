@@ -179,13 +179,15 @@ def _capability_record(cards: Mapping[str, Can]) -> list[str]:
     if not catalogue:
         return []
     registered = Counter(item.sort for item in catalogue)
-    available = sum(item.usable is True for item in catalogue if item.sort == SKILL)
+    skill_readiness = Counter(item.usable for item in catalogue if item.sort == SKILL)
     checks = [item.how_it_does() for item in catalogue]
     attempts = sum(check.of for check in checks)
     output = [
         "Registered capabilities: " + ", ".join(f"{count} ({kind})" for kind, count in sorted(registered.items())) + ".",
-        f"{available} registered skills currently meet their reported requirements.",
     ]
+    if skill_readiness:
+        output.append(f"Current skill readiness records show {skill_readiness[True]} ready, "
+                      f"{skill_readiness[False]} unavailable, and {skill_readiness[None]} unresolved.")
     operations = [item.operations for item in catalogue if item.operations]
     if operations:
         output.append(f"The catalogue describes {sum(map(len, operations))} individual operations "
@@ -277,7 +279,7 @@ def _capability_details(card: Can, operation: tuple[str, str] | None = None) -> 
 def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> list[str]:
     """Find operational records about the request using the same purpose space as invocation."""
     from core.cognition.what_fits import FITS, how_parts_fit
-    from core.cognition.what_she_can_do import SKILL
+    from core.cognition.what_she_can_do import SKILL, connections
     from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
     from core.runtime.named_referents import named_referents
     from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -317,9 +319,21 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
     # for the same part. The display limit never limits which records are considered.
     selected = list(dict.fromkeys((*named, *(key for row in zip_longest(*by_part) for key in row if key is not None))))
     result = []
+    owners = set()
     for key in selected[:4]:
         owner, operation = operations.get(key, (key, None))
         result.append(_capability_details(cards[owner], operation))
+        # An operation-specific card can have a narrower input contract
+        # than its registration as a whole.
+        if operation is None:
+            owners.add(owner)
+    if owners:
+        grounded = [link for link in connections(cards) if link.producer in owners or link.consumer in owners]
+        for link in grounded[:4]:
+            producer, consumer = cards[link.producer], cards[link.consumer]
+            need = f"absence of {link.field}" if link.absent else f"{link.field} ({link.kind})"
+            result.append(f"{producer.name} declares a result that could supply {need} for {consumer.name}. "
+                          "The planner still checks the actual value and authority on invocation.")
     return result
 
 
@@ -415,16 +429,22 @@ async def inject_operational_self_context(objective: str = "") -> str:
         if wanted("what_i_am") or wanted("capacities") or wanted("development") or wanted("retention"):
             retention = await collect(_retention_evidence, "retention")
             lines += ["", "Memory and retrieval:", *(f"  • {item}" for item in (_RETENTION_FACT, *retention))]
-        if wanted("capacities") or wanted("what_i_can_do_now"):
+        describes_architecture = wanted("what_i_am") or wanted("capacities")
+        if describes_architecture or wanted("what_i_can_do_now"):
             read_catalogue = (lambda: what_she_can_do(named_skills=named)) if named else what_she_can_do
             cards = await read_in_worker("catalogue", read_catalogue, {})
+        else:
+            cards = {}
+        if describes_architecture:
+            summary = await collect(lambda: _capability_record(cards), "capability_summary")
+            lines += ["", "Current capability record:",
+                      *(f"  • {item}" for item in summary or ["No capability records were available in this reading."])]
+        if wanted("capacities") or wanted("what_i_can_do_now"):
             matching = await collect(lambda: _current_capability_evidence(objective, cards), "capability_fit")
             if matching:
                 lines += ["", "Registered capabilities relevant to this request:", *(f"  • {item}" for item in matching)]
             elif wanted("what_i_can_do_now"):
                 lines += ["", "No request-specific capability match was measured in the available records."]
-        else:
-            cards = {}
         self_state = None
         if wanted("state") or wanted("what_i_am"):
             start = time.monotonic()
@@ -456,10 +476,8 @@ async def inject_operational_self_context(objective: str = "") -> str:
                 lines += ["", "How what I say of myself has held:",
                           *(f"  • {item}" for item in held or ["Nothing of what I have said of this is kept yet."])]
         if wanted("capacities"):
-            catalogue = await collect(lambda: _capability_record(cards), "capability_summary")
             lines += ["", "Architectural capacities (current availability is listed separately):",
-                      *(f"  • {capability}" for capability in _ARCHITECTURAL_CAPACITIES),
-                      *(f"  • {item}" for item in catalogue)]
+                      *(f"  • {capability}" for capability in _ARCHITECTURAL_CAPACITIES)]
 
         if reference:
             lines.append("")

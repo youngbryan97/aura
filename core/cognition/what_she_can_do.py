@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.Cognition.WhatSheCanDo")
 
-__all__ = ["FACULTY", "METHOD", "SKILL", "VIEW", "WAY", "Can", "Done", "Measured", "feeds", "what_she_can_do"]
+__all__ = ["FACULTY", "METHOD", "SKILL", "VIEW", "WAY", "Can", "Done", "Measured", "CapabilityConnection",
+           "connections", "feeds", "what_she_can_do"]
 
 SKILL, WAY, FACULTY, VIEW, METHOD = "skill", "way of thinking", "faculty", "view on decisions", "learned method"
 
@@ -313,8 +314,19 @@ def _says_what_it_is(kind: str) -> bool:
     return any(one.removeprefix("array of ") not in _PLAIN for one in kind.split(" or "))
 
 
-def feeds(can: Mapping[str, Can]) -> dict[str, tuple[str, ...]]:
-    """List declared dependencies, checked against the planner's procedure predicates."""
+@dataclass(frozen=True, slots=True, order=True)
+class CapabilityConnection:
+    """One declared result that could meet a particular input or precondition."""
+
+    producer: str
+    consumer: str
+    field: str
+    kind: str
+    absent: bool = False
+
+
+def connections(can: Mapping[str, Can]) -> tuple[CapabilityConnection, ...]:
+    """Expose the grounds for candidate links through the planner's compatibility rules."""
     from core.cognition.procedure import Effect, _effect_may_meet
     from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -331,24 +343,33 @@ def feeds(can: Mapping[str, Can]) -> dict[str, tuple[str, ...]]:
         for name, kind in (one.gives or {}).items():
             if name not in absent and not (one.sort == SKILL and name in shared):
                 giving.setdefault((name, kind), set()).add(one.key)
-    fed: dict[str, set[str]] = {}
+    links = set()
     for one in candidates:
         if one.signature is not None:
             for precondition in one.signature.preconditions:
                 for giver, effect in method_effects.get(precondition.key, ()):
                     if giver != one.key and _effect_may_meet(effect, precondition):
-                        fed.setdefault(giver, set()).add(one.key)
+                        links.add(CapabilityConnection(giver, one.key, precondition.key, precondition.kind,
+                                                       precondition.negated))
                 if _says_what_it_is(precondition.kind) and not precondition.negated:
                     for giver in giving.get((precondition.key, precondition.kind), ()):
                         if can[giver].signature is None and _effect_may_meet(
                             Effect(precondition.key, precondition.kind), precondition,
                         ):
-                            fed.setdefault(giver, set()).add(one.key)
+                            links.add(CapabilityConnection(giver, one.key, precondition.key, precondition.kind))
             continue
         for name in one.needs:
             kind = (one.takes or {}).get(name, "any")
             if not _says_what_it_is(kind):
                 continue
             for giver in giving.get((name, kind), set()) - {one.key}:
-                fed.setdefault(giver, set()).add(one.key)
+                links.add(CapabilityConnection(giver, one.key, name, kind))
+    return tuple(sorted(links))
+
+
+def feeds(can: Mapping[str, Can]) -> dict[str, tuple[str, ...]]:
+    """List the consumer identities from the declared connections."""
+    fed: dict[str, set[str]] = {}
+    for link in connections(can):
+        fed.setdefault(link.producer, set()).add(link.consumer)
     return {giver: tuple(sorted(keys)) for giver, keys in sorted(fed.items())}

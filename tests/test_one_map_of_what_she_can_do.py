@@ -323,12 +323,19 @@ def test_a_method_she_learned_is_in_it_with_when_it_holds(hers):
 
 
 def test_what_gives_what_another_cannot_do_without_feeds_it(hers):
+    from core.conversation.her_operational_self import _current_capability_evidence
+
     hers.skills.update({"tides": _skill("tides", takes=Tides, gives=TideTable), "boat": _skill("boat", takes=Boat)})
     found = what_she_can_do()
     assert found[f"{SKILL}:boat"].takes["crew"] == "integer"
     assert feeds(found) == {f"{SKILL}:tides": (f"{SKILL}:boat",)}
+    card, connection = _current_capability_evidence("What does boat need?", found)
+    assert "table (array of Tide)" in card
+    assert connection.startswith("tides declares a result that could supply table (array of Tide) for boat.")
     del hers.skills["tides"]
-    assert feeds(what_she_can_do()) == {}
+    remaining = what_she_can_do()
+    assert feeds(remaining) == {}
+    assert _current_capability_evidence("What does boat need?", remaining) == [card]
 
 
 def test_two_things_that_are_only_words_by_the_same_name_feed_nothing(hers):

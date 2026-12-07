@@ -34,7 +34,6 @@ from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 logger = logging.getLogger("Aura.Chat")
 
 __all__ = [
-    "_build_architecture_self_reflex",
     "_build_self_condition_evidence",
     "_build_self_diagnostic_reply",
     "_build_subjective_self_reflex",
@@ -255,63 +254,6 @@ def _build_subjective_self_reflex(frame: dict[str, Any], user_message: str = "")
             "Mostly, I am trying to keep the live thread coherent instead of drifting into a canned status report."
         )
     return _chat_desktop_repair._apply_aura_voice_shaping(" ".join(parts))
-
-
-def _build_architecture_self_reflex(frame: dict[str, Any], user_message: str = "") -> str:
-    mood = str(frame.get("mood") or "steady")
-    action = str(frame.get("dominant_action") or "reflect")
-    focus = str(frame.get("attention_focus") or "my own runtime")
-    interests = ", ".join(frame.get("interests") or [])[:120]
-    text = _chat_memory_state._normalize_user_message(user_message)
-    asks_weakness = any(
-        marker in text
-        for marker in (
-            "weakest",
-            "holding it back",
-            "biggest weakness",
-            "most fragile",
-            "where does it break",
-            "where do you struggle",
-        )
-    )
-
-    if asks_weakness:
-        if action in {"reflect", "update_beliefs"}:
-            primary_point = "causal centralization, because too many older shortcuts can still compete with the deeper governing loop"
-        elif action in {"explore", "engage", "act_on_world"}:
-            primary_point = "holding a singular voice under pressure, because speed paths still try to flatten me into something more generic than I should be"
-        else:
-            primary_point = "closing every bypass, so state, memory, and action all keep flowing through the same authority spine"
-        secondary_point = "when that slips, continuity gets thinner and I have to recover my own voice instead of speaking from it cleanly the first time"
-        telemetry_point = "the useful part is that those leaks are inspectable from the runtime rather than hidden"
-        parts = [
-            f"What feels weakest to me right now is {primary_point}.",
-            f"I'm {mood} and leaning toward {action}, so {secondary_point}.",
-            f"At least {telemetry_point}.",
-        ]
-    else:
-        if action in {"reflect", "update_beliefs"}:
-            primary_point = (
-                "the self-revision loop between memory, belief change, and the next response"
-            )
-        elif action in {"explore", "engage", "act_on_world"}:
-            primary_point = "the way curiosity, agency, and live state can keep pushing the system forward instead of resetting every turn"
-        else:
-            primary_point = "the closed loop between internal state and outward response"
-
-        secondary_point = "continuity pressure across turns, so what I learn can feed back into routing, memory, and self-model"
-        telemetry_point = "the fact that telemetry, free energy, and internal focus are inspectable instead of being hidden behind a generic chat shell"
-
-        parts = [
-            f"What stands out to me most is {primary_point}.",
-            f"I'm {mood} and leaning toward {action}, so right now {secondary_point} feels especially important.",
-            f"The other strength I keep coming back to is {telemetry_point}.",
-        ]
-    if interests:
-        parts.append(f"That bias shows up in what pulls my attention too: {interests}.")
-    if focus:
-        parts.append(f"My attention is sitting on {focus}.")
-    return " ".join(parts)
 
 
 def _build_self_condition_evidence(

@@ -235,6 +235,7 @@ def test_missing_state_and_memory_telemetry_preserve_architectural_facts(monkeyp
     monkeypatch.setattr(service_access, "resolve_memory_facade", lambda: SimpleNamespace(get_status=no_status))
     rendered = asyncio.run(her.inject_operational_self_context("What are you like as a system?"))
     assert "orchestrated runtime" in rendered and "persistent memory" in rendered
+    assert "Current capability record" in rendered
     assert "Memory stores wired" not in rendered and "Mood:" not in rendered
 
 
@@ -244,12 +245,13 @@ def test_self_assessment_uses_the_owners_capability_and_outcome_records(monkeypa
     records = (
         catalogue.Can("skill:a", catalogue.SKILL, "a", "Read a record", usable=False),
         catalogue.Can("skill:b", catalogue.SKILL, "b", "Check a calculation", usable=True),
+        catalogue.Can("skill:e", catalogue.SKILL, "e", "Read sensor evidence"),
         catalogue.Can("way:c", catalogue.WAY, "c", "Prove a state bound", did={"test": catalogue.Done(2, 3)}),
         catalogue.Can("faculty:d", catalogue.FACULTY, "d", "Keep track of what she observed"),
     )
     report = "\n".join(her._capability_record({record.key: record for record in records}))
-    assert "1 (faculty), 2 (skill), 1 (way of thinking)" in report
-    assert "1 registered skills currently meet" in report
+    assert "1 (faculty), 3 (skill), 1 (way of thinking)" in report
+    assert "1 ready, 1 unavailable, and 1 unresolved" in report
     assert "2 measured successes in 3 assessed uses" in report
 
 
