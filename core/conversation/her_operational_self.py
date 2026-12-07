@@ -205,6 +205,14 @@ def _capability_details(card: Can, operation: tuple[str, str] | None = None) -> 
     if operation is not None:
         field, value = operation
         details.insert(0, f"{card.name} with {field}={value} — {card.operations[operation]}")
+        required = [name for name, condition in card.operation_fields.items()
+                    if condition.get("selector") == field and value in condition.get("required", ())]
+        inactive = [name for name, condition in card.operation_fields.items()
+                    if condition.get("selector") == field and value not in condition.get("active", ())]
+        if required:
+            details.append("This operation also requires " + ", ".join(required) + ".")
+        if inactive:
+            details.append("Inputs for other operations include " + ", ".join(inactive) + ".")
     if card.usable is False:
         details.append("Unavailable" + (": " + ". ".join(card.why_not) if card.why_not else "."))
     elif card.usable is None:
@@ -217,6 +225,8 @@ def _capability_details(card: Can, operation: tuple[str, str] | None = None) -> 
         details.append("Registered for planning when its preconditions are observed.")
     if card.backend:
         details.append(f"Runs through the {card.backend} backend.")
+    if card.source_owner:
+        details.append(f"Implemented by {card.source_owner}.")
     if card.exact_input:
         details.append("The invocation gate requires an admitted exact problem.")
     if card.only_for:

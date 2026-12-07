@@ -277,13 +277,30 @@ def form_of(meta: Any, *, load_class: bool = True) -> type[BaseModel] | None:
 
 
 def _bound_skill(name: str, meta: Any, concern: Concern) -> dict[str, Any] | None:
-    return bind_skill_arguments(meta, given=concern.skill_arguments.get(name), inquiry=concern.inquiry)
+    return _inspect_skill_call(name, meta, concern)[0]
+
+
+def _inspect_skill_call(name: str, meta: Any, concern: Concern) -> tuple[dict[str, Any] | None, str, str]:
+    """Use the same admission evidence when offering a call and explaining a refusal."""
+    read_availability = getattr(_engine(), "read_skill_availability", None)
+    if callable(read_availability):
+        usable, reason = read_availability(name, meta)
+        if usable is not True:
+            return None, "unavailable", reason or "readiness could not be established for this registration"
+    params, detail = _validated_skill_arguments(meta, given=concern.skill_arguments.get(name), inquiry=concern.inquiry)
+    return params, "failed" if params is None else "", detail
 
 
 def bind_skill_arguments(
     meta: Any, *, given: Mapping[str, Any] | None = None, inquiry: str = "",
 ) -> dict[str, Any] | None:
     """Resolve only declared arguments with a caller-owned source."""
+    return _validated_skill_arguments(meta, given=given, inquiry=inquiry)[0]
+
+
+def _validated_skill_arguments(
+    meta: Any, *, given: Mapping[str, Any] | None, inquiry: str,
+) -> tuple[dict[str, Any] | None, str]:
     form = form_of(meta)
     if form is None:
         schema = getattr(meta, "schema_def", {})
@@ -293,7 +310,7 @@ def bind_skill_arguments(
             and not schema.get("properties") and not schema.get("required")
             and not set(schema) - {"type", "title", "description", "properties", "required", "additionalProperties"}
         )
-        return {} if no_inputs and not given else None
+        return ({}, "") if no_inputs and not given else (None, "this registration has no usable input contract")
     if given is not None:
         values = dict(given)
     elif not form.model_fields:
@@ -301,14 +318,18 @@ def bind_skill_arguments(
     else:
         values = _project_inquiry(form, meta, inquiry)
         if values is None:
-            return None
+            return None, "the request has no supplied values for this input contract"
     try:
         bound = form.model_validate(values, strict=True, extra="forbid", by_alias=True, by_name=True).model_dump()
-    except ValidationError:
-        return None
+    except ValidationError as exc:
+        # Record schema paths and validator codes only. Input values and custom
+        # validator messages can contain private material from the request.
+        entries = exc.errors(include_url=False, include_input=False, include_context=False)
+        errors = ", ".join(f"{'.'.join(map(str, error['loc'])) or 'arguments'} ({error['type']})" for error in entries[:6])
+        return None, f"the input contract rejected {errors}"
     if given is None and values and not _stays_within(meta, bound, "read_only"):
-        return None
-    return bound
+        return None, "which action may use these observations is outside the read-only scope"
+    return bound, ""
 
 
 def _project_inquiry(form: type[BaseModel], meta: Any, inquiry: str) -> dict[str, str] | None:
@@ -329,9 +350,12 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
         meta = engine.skills.get(name) if engine is not None else None
         if meta is None or not getattr(meta, "enabled", True):
             return None
-        params = await asyncio.to_thread(_bound_skill, name, meta, concern)
+        params, cause, detail = await asyncio.to_thread(_inspect_skill_call, name, meta, concern)
         if params is None:
-            logger.info("%s was not used for %s: declared inputs were unbound", name, concern.kind)
+            from core.conversation.failure_context import record_capability_failure
+
+            record_capability_failure(name, intent=concern.to_do or concern.kind, cause=cause, detail=detail)
+            logger.info("%s was not used for %s: %s", name, concern.kind, cause)
             return None
         if not _stays_within(meta, params, OF_HER_OWN) and not await asyncio.to_thread(_surely_for, name, concern):
             logger.info("%s was not used for %s: scope requires a stronger capability match", name, concern.kind)

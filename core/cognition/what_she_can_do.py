@@ -100,6 +100,8 @@ class Can:
     backend: str = ""
     exact_input: bool = False
     operations: Mapping[tuple[str, str], str] = field(default_factory=dict)
+    operation_fields: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    source_owner: str = ""
 
     def how_it_does(self, task: str | None = None) -> Done:
         """How it did at ``task``, or at all of them."""
@@ -176,10 +178,15 @@ def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
         gives = _read("what it gives", lambda meta=meta: _in(_schema_of(getattr(meta, "output_model", None)) or meta.result_schema_def), None, unread)
         usable, why_not = _read("whether it can be used", lambda meta=meta, name=name: _usable(name, meta, read_availability), (None, ()), unread)
         requires = getattr(meta, "requirements", None)
+        fields = (given.get("properties") or {}) if isinstance(given, Mapping) else {}
+        owner = ".".join(str(value) for value in (getattr(meta, "module_path", None), getattr(meta, "class_name", None)) if value)
         found.append(Can(
             key=f"{SKILL}:{name}", sort=SKILL, name=str(name), what_for=" ".join(str(getattr(meta, "description", "") or "").split()),
             takes=_in(given) if given else None, needs=tuple(str(one) for one in (given.get("required") or ()) if isinstance(given, Mapping)) if given else (),
             operations=describe_operations(given) if isinstance(given, Mapping) else {},
+            operation_fields={field: rule["auraOperationField"] for field, rule in fields.items()
+                              if isinstance(rule, Mapping) and isinstance(rule.get("auraOperationField"), Mapping)},
+            source_owner=owner,
             gives=gives or None, gave=dict(gave.get(str(name)) or {}),
             rests_on=tuple(dict.fromkeys([*(f"package:{one}" for one in getattr(requires, "packages", None) or ()),
                                           *(f"command:{one}" for one in getattr(requires, "commands", None) or ()),
@@ -253,9 +260,10 @@ def _methods() -> list[Can]:
             takes={each.key: each.kind for each in one.signature.preconditions},
             needs=tuple(each.key for each in one.signature.preconditions if not each.negated),
             gives={each.key: each.kind for each in one.signature.effects},
-            rests_on=tuple(f"{METHOD}:{part}" for part in one.parts), usable=not one.retired, signature=one.signature,
+            rests_on=tuple(f"{METHOD}:{part}" for part in one.parts), usable=False if one.retired else None, signature=one.signature,
             backend=one.backend.value,
-            why_not=(one.retired_because or "it was retired",) if one.retired else (),
+            why_not=(one.retired_because or "it was retired",) if one.retired else
+            ("the calling procedure planner must supply the backend and observe the inputs",),
             did={"everything": Done(int(one.value.successes), int(one.value.uses))} if one.value.uses else {}))
     return found
 

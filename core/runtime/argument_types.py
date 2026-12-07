@@ -13,8 +13,9 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Annotated, Literal, Self, get_args, get_origin
 
-from pydantic import BaseModel
-from pydantic_core import PydanticCustomError
+from pydantic import BaseModel, GetJsonSchemaHandler
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema, PydanticCustomError
 
 
 class ArgumentType(Enum):
@@ -136,6 +137,16 @@ class OperationField:
             raise ValueError("a conditional field must be active wherever it is required")
         object.__setattr__(self, "active", active)
         object.__setattr__(self, "required", required)
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {
+            **handler(schema),
+            "auraOperationField": {
+                "selector": self.selector,
+                "active": sorted(self.active),
+                "required": sorted(self.required),
+            },
+        }
 
 
 @dataclass(frozen=True, slots=True)

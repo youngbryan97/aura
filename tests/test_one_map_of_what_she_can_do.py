@@ -138,6 +138,50 @@ def test_the_same_operation_contract_reaches_conversation_and_invocation(hers, m
     ways, purposes = invoking.available_ways(grounded)
     assert [way.name for way in ways] == [meta.name]
     assert purposes[meta.name] == record.operations[operation]
+    for ready, reason in ((False, "device control is unavailable"), (None, "registration changed")):
+        hers.engine.read_skill_availability = lambda *_args: (ready, reason)
+        record = what_she_can_do()[f"{SKILL}:{meta.name}"]
+        assert record.usable is ready and reason in record.why_not
+        ways, purposes = invoking.available_ways(grounded)
+        assert not ways and purposes[meta.name] == record.operations[operation]
+
+
+def test_reading_a_conditional_input_uses_the_validators_own_declaration(hers):
+    from core.conversation.her_operational_self import _capability_details
+    from core.skills.file_operation import FileOpInput
+
+    meta = _skill("file_operation", takes=FileOpInput, module_path="core.skills.file_operation", class_name="FileOperationSkill")
+    hers.skills[meta.name] = meta
+    record = what_she_can_do()[f"{SKILL}:{meta.name}"]
+    move = _capability_details(record, ("action", "move"))
+    read = _capability_details(record, ("action", "read"))
+    assert "This operation also requires destination." in move
+    assert "This operation also requires destination." not in read
+    assert "core.skills.file_operation.FileOperationSkill" in read
+    assert invoking.bind_skill_arguments(meta, given={"action": "move", "path": "/tmp/input"}) is None
+    assert invoking.bind_skill_arguments(meta, given={"action": "read", "path": "/tmp/input"}) is not None
+
+
+@pytest.mark.asyncio
+async def test_invocation_can_explain_a_lost_precondition_without_echoing_inputs(hers):
+    from core.conversation.failure_context import bind_failure_ledger
+
+    meta = _skill("tides", takes=Tides)
+    hers.skills[meta.name] = meta
+    inputs = {"harbour": "private harbour"}
+    concern = invoking.Concern("Read a tide table", "an observation", skill_arguments={meta.name: inputs})
+    (way,), _ = invoking.available_ways(concern)
+    with bind_failure_ledger() as failures:
+        inputs["harbour"] = ["private harbour"]
+        assert await way.invoke(concern) is None
+        (record,) = failures.records
+        assert record.capability == meta.name and "harbour (string_type)" in record.detail
+        assert "private harbour" not in record.as_facts()
+    with bind_failure_ledger() as failures:
+        hers.engine.read_skill_availability = lambda *_: (False, "the receiver disconnected")
+        assert await way.invoke(concern) is None
+        (record,) = failures.records
+        assert record.cause == "unavailable" and record.detail == "the receiver disconnected"
 
 
 def test_one_thing_that_cannot_be_read_is_there_and_hides_nothing(hers, monkeypatch):
@@ -246,7 +290,8 @@ def test_a_method_she_learned_is_in_it_with_when_it_holds(hers):
     made = hers.methods.register("reads a tide", Backend.PLANNER, signature, value=ProceduralValue(uses=4, successes=3))
     one = what_she_can_do()[f"{METHOD}:{made.procedure_id}"]
     assert one.needs == ("harbour",) and "storm" in one.takes and one.gives == {"table": "array of number"}
-    assert one.usable is True and one.how_it_does() == Done(3, 4)
+    assert one.usable is None and one.how_it_does() == Done(3, 4)
+    assert "supply the backend" in one.why_not[0]
 
 
 # ── what feeds what ──────────────────────────────────────────────────────────
