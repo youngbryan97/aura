@@ -21,13 +21,15 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any
 
 from core.language.english_grammar import parse as _parse
+from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["asks_only_to_be_in", "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
+__all__ = ["JointActionQuestion", "asks_only_to_be_in", "joint_action_questions", "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
 
@@ -264,6 +266,58 @@ def the_acts_asked_of_her(text: str) -> list[str] | None:
         if said:
             asked.append(said[:1].upper() + said[1:])
     return asked
+
+
+@dataclass(frozen=True, slots=True)
+class JointActionQuestion:
+    """The exact action and participants in a direct question."""
+    action_span: tuple[int, int]
+    addressee_span: tuple[int, int]
+    speaker_span: tuple[int, int]
+
+
+def joint_action_questions(text: str) -> tuple[JointActionQuestion, ...]:
+    """Find direct questions that bind both participants to the same prospective act."""
+    document = _parse(text)
+    if document is None:
+        return ()
+    quoted = quotation_spans(text)
+    found = []
+    for sentence in document.sents:
+        root = sentence.root
+        addressee = _subject(root)
+        if (not _a_question(sentence) or not _the_addressee(addressee)
+                or _told_not_to(root)):
+            continue
+        # An inverted auxiliary puts the prospective act directly to the addressee.
+        # An open why/how/when question asks about it without proposing an act.
+        inverted = next((child for child in root.children if child.dep_ == "aux" and child.i < addressee.i), None)
+        if inverted is None or any(token.tag_ in {"WDT", "WP", "WP$", "WRB"}
+                                   for token in document[sentence.start:inverted.i]):
+            continue
+        acts = [child for child in root.children
+                if child.dep_ == "xcomp" and child.tag_ == "VB" and _subject(child) is None]
+        if not acts and any(child.dep_ == "aux" and child.tag_ == "MD" for child in root.children):
+            acts = [root]
+        for act in acts:
+            if _told_not_to(act):
+                continue
+            speakers = [token for link in act.children if link.dep_ == "prep" and link.lemma_ == "with"
+                        for token in link.children if token.dep_ == "pobj" and _person(token) == "1"
+                        and token.morph.get("Number") == ["Sing"]]
+            if len(speakers) != 1:
+                continue
+            speaker = speakers[0]
+            start = sentence.start_char
+            end = sentence.end_char
+            if any(left < end and start < right for left, right in quoted):
+                continue
+            found.append(JointActionQuestion(
+                (act.idx, act.idx + len(act.text)),
+                (addressee.idx, addressee.idx + len(addressee.text)),
+                (speaker.idx, speaker.idx + len(speaker.text)),
+            ))
+    return tuple(found)
 
 
 def the_questions_put_to_her(text: str) -> list[str] | None:

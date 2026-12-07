@@ -186,4 +186,4 @@ def begin_what_talk_needs(said: str, asked: Asked | None) -> None:
 
     begin(OF_HERSELF, said, lambda: inject_operational_self_context(said))
     begin(REMEMBERED, what_is_remembered_of(said), lambda: _fetch_deep_memory_context(said))
-    begin_hearing(said, her_client())
+    begin_hearing(said)

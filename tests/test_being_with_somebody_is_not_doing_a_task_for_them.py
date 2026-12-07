@@ -306,20 +306,22 @@ def test_somebody_whose_company_has_paid_is_reason_enough(record):
 
 def _taking(record) -> tuple[TakingItUp, Together]:
     withs = Together()
-    return TakingItUp(_reader(), record=record, together=withs), withs
+    return TakingItUp(record=record, together=withs), withs
 
 
-def test_an_invitation_she_wants_begins_a_with_and_a_request_does_not(record):
+def test_a_joint_action_question_has_a_preference_but_leaves_start_to_the_activity_owner(record):
     _lived(record, {INES: 0.5})
     taking, withs = _taking(record)
     asked = taking.read("Watch this video for ten minutes and comment on it.", who=INES, at=10.0)
     assert asked["proposal"]["kind"] == "do" and asked["answer"] is None
+    said = "Do you want to watch this video with me?"
+    invited = taking.read(said, who=INES, at=20.0)
+    assert invited["proposal"] == {"kind": "join", "source": "utterance_grammar"}
+    assert invited["answer"]["joins"] is True
+    [(start, end)] = invited["joint_action_spans"]
+    assert said[start:end] == "watch"
     assert withs.current(INES) is None
-    invited = taking.read("Do you want to watch this video with me?", who=INES, at=20.0)
-    assert invited["proposal"]["kind"] == "join" and invited["answer"]["joins"] is True
-    held = withs.current(INES)
-    assert held is not None and held.proposed_by == THEM
-    assert record.thing(INES).under_way  # the doing is lived turn by turn from here
+    assert not record.thing(INES).under_way
 
 
 def test_an_invitation_she_does_not_want_begins_nothing(record):
@@ -367,8 +369,9 @@ def test_a_request_or_a_question_sends_no_such_reading(record):
 def test_their_turns_and_hers_are_the_withs_talk_and_leaving_ends_it(record):
     _lived(record, {INES: 0.5})
     taking, withs = _taking(record)
+    held = withs.begin(INES, FILM, at=19.0)
+    record.started(INES, f"with:{FILM}", label="ines")
     taking.read("Do you want to watch this video with me?", who=INES, at=20.0)
-    held = withs.current(INES)
     taking.she_said("I would. Put it on.", who=INES, at=24.0)
     taking.read("The wrens left the boot this morning.", who=INES, at=60.0)
     taking.she_said("All four at once?", who=INES, at=62.0)
@@ -437,6 +440,7 @@ def test_a_turn_with_no_name_on_it_is_from_whoever_she_is_with(record):
 def test_a_turn_hands_over_the_same_words_twice_and_they_are_read_once(record):
     _lived(record, {INES: 0.5})
     taking, withs = _taking(record)
+    withs.begin(INES, FILM, at=19.0)
     said = "Do you want to watch this video with me?"
     first = taking.read(said, who=INES, at=20.0)
     again = taking.read(said, who=INES, at=21.0)
@@ -516,41 +520,26 @@ def test_a_job_with_nothing_to_score_and_a_pass_that_fails_are_both_answered():
     assert failed["status"] == "error" and "no room" in failed["message"]
 
 
-class _TurnsClient:
-    """The client a turn holds: answers a scoring job the way the worker does."""
-
-    def __init__(self, kind_of: dict[str, str]) -> None:
-        self.asked: list[dict] = []
-        self._scorer = _a_model_that_expects(kind_of)
-
-    async def expect_next(self, said, candidates):
-        self.asked.append({"said": said, "candidates": list(candidates)})
-        return list(self._scorer(said, candidates))
-
-
-def test_inside_a_turn_the_scores_are_asked_of_the_turns_own_worker(record, monkeypatch):
+def test_inside_a_turn_the_answer_uses_the_bound_principal(record, monkeypatch):
     import asyncio
 
     from core.brain import what_she_is_given
+    from core.runtime.principal_context import relational_principal_scope
     from core.together import taking_it_up
 
     _lived(record, {INES: 0.5})
-    record.started(INES, "conversation", label="ines")
-    reader = _reader()
-    reader._scorer = lambda said, seconds: (_ for _ in ()).throw(AssertionError("the parent must not score"))
-    taking = TakingItUp(reader, record=record, together=Together())
+    record.started("person:someone else", "a second conversation")
+    taking = TakingItUp(record=record, together=Together())
     monkeypatch.setattr(taking_it_up, "_TAKING", taking)
-    client = _TurnsClient(SAID)
     said = "Do you want to watch this video with me?"
     try:
-        read = asyncio.run(taking_it_up.heard_in_a_turn(said, client))
+        with relational_principal_scope("ines"):
+            read = asyncio.run(taking_it_up.heard_in_a_turn(said))
     finally:
         if taking.of_this_turn in what_she_is_given.OF_THIS_TURN:
             what_she_is_given.OF_THIS_TURN.remove(taking.of_this_turn)
     assert read["proposal"]["kind"] == "join" and read["who"] == INES
-    assert client.asked == [{"said": said, "candidates": reader.seconds()}]
     assert taking.of_this_turn(said).startswith(HEADER)
-
 
 def test_the_real_client_asks_its_worker_with_one_job_that_writes_nothing():
     import asyncio
@@ -578,17 +567,18 @@ def test_the_real_client_asks_its_worker_with_one_job_that_writes_nothing():
     assert asyncio.run(client.expect_next("want to watch this?", ["I'd love to.", "Done."])) == []
 
 
-def test_a_worker_that_gives_no_scores_leaves_the_turn_as_it_was(record):
-    import asyncio
-
-    class Silent:
-        async def expect_next(self, said, candidates):
-            return []
-
+@pytest.mark.parametrize("said", [
+    'She wrote "Do you want to watch this video with me?"',
+    'Why do you want to watch this video with me?',
+    'Do you not want to watch it with me?',
+    'Could you tell me if Jordan wants to watch it with me?',
+    'I wish you had watched it with me.',
+])
+def test_mentions_reports_and_negation_do_not_offer_participation(said, record):
     taking, withs = _taking(record)
-    assert asyncio.run(taking.heard("Do you want to watch this video with me?", who=INES, client=Silent())) == {}
-    assert withs.current(INES) is None and taking.of_this_turn("Do you want to watch this video with me?") == ""
-
+    read = taking.read(said, who=INES)
+    assert read["proposal"]["kind"] != "join"
+    assert read["answer"] is None and withs.current(INES) is None
 
 def test_what_was_said_is_read_before_her_model_is_handed_the_turn():
     """Live, 13 October: read in the tool step after, her reply said yes to her record's "not now"."""
@@ -598,7 +588,7 @@ def test_what_was_said_is_read_before_her_model_is_handed_the_turn():
                          "initial_visible_user_prompt)")
     assert reading < gate.index("messages, system_prompt = for_her_model(", reading)
     serving = Path("core/brain/inference_gate_turn_serving.py").read_text()
-    assert 'await heard_in_a_turn(str(said), getattr(self, "_mlx_client", None))' in serving
+    assert 'await heard_in_a_turn(str(said))' in serving
     worker = Path("core/brain/llm/mlx_worker.py").read_text()
     assert 'if action == "generate" and (job.get("expect_next") or job.get("surprise_of")):' in worker
     assert '"expect_next": [str(c) for c in (kwargs.get("expect_next") or ())]' in Path("core/brain/llm/mlx_client.py").read_text()
@@ -622,7 +612,7 @@ def test_the_reading_started_from_a_turn_reaches_the_with_and_her_model(record, 
     try:
         asyncio.run(a_turn())
         assert taking.of_this_turn in what_she_is_given.OF_THIS_TURN
-        assert withs.current(INES) is not None
+        assert withs.current(INES) is None
         assert taking.of_this_turn(said).startswith(HEADER)
     finally:
         if taking.of_this_turn in what_she_is_given.OF_THIS_TURN:
@@ -630,65 +620,6 @@ def test_the_reading_started_from_a_turn_reaches_the_with_and_her_model(record, 
 
 
 # ── kept, and used to spare her large model ─────────────────────────
-
-
-def test_what_the_answers_usually_score_is_learned_once_and_kept(tmp_path, monkeypatch, record):
-    from core.runtime.atomic_writer import flush_writes_behind
-    from core.together import taking_it_up
-
-    monkeypatch.setattr(taking_it_up, "_file", lambda: tmp_path / "what_it_asks_of_her.json")
-    assert taking_it_up._stored() == {}
-    taking = TakingItUp(_reader(heard_before=12), record=record, together=Together())
-    taking._keeps = True
-    taking._seeded = True
-    taking.read("Do you want to watch this video with me?", who=INES, at=1.0)
-    flush_writes_behind()
-    kept = taking_it_up._stored()
-    assert kept["heard"] == 13 and len(kept["usual"]) == sum(len(SECONDS[kind]) for kind in KINDS)
-    again = WhatItAsksOfHer(_a_model_that_expects(SAID), kept)
-    assert again.heard("Watch this video for ten minutes and comment on it.").kind == "do"
-
-
-def test_a_telling_or_a_greeting_is_not_looked_up_in_what_she_can_do(record, monkeypatch):
-    import asyncio
-
-    from core.together import taking_it_up
-
-    taking, _withs = _taking(record)
-    monkeypatch.setattr(taking_it_up, "_TAKING", taking)
-    for said, asked in (
-        ("The wrens left the boot this morning.", False),
-        ("Do you want to watch this video with me?", True),
-        ("Good morning.", False),
-        ("Watch this video for ten minutes and comment on it.", True),
-        ("Why does a river wind?", True),
-    ):
-        taking.read(said, who=INES, at=1.0)
-        assert asyncio.run(taking_it_up.asked_to_do_something(said)) is asked, said
-    # What was never read may be a request.
-    assert asyncio.run(taking_it_up.asked_to_do_something("something nobody read")) is True
-
-
-def test_a_reading_still_under_way_is_waited_for(record, monkeypatch):
-    import asyncio
-
-    from core.together import taking_it_up
-
-    taking, _withs = _taking(record)
-    monkeypatch.setattr(taking_it_up, "_TAKING", taking)
-    said = "The wrens left the boot this morning."
-
-    async def a_turn():
-        taking_it_up.hear_in_the_background(said, person="ines", sent_from="desk")
-        return await taking_it_up.asked_to_do_something(said)
-
-    try:
-        assert asyncio.run(a_turn()) is False
-    finally:
-        from core.brain import what_she_is_given
-
-        if taking.of_this_turn in what_she_is_given.OF_THIS_TURN:
-            what_she_is_given.OF_THIS_TURN.remove(taking.of_this_turn)
 
 
 def test_the_scorer_does_not_load_a_model_where_mlx_is_kept_off_the_gpu(monkeypatch):
@@ -706,31 +637,6 @@ def test_the_scorer_does_not_load_a_model_where_mlx_is_kept_off_the_gpu(monkeypa
     # And with nothing scored, nothing is read and nothing is waited on twice.
     reader = WhatItAsksOfHer(ear.score)
     assert reader.heard("Do you want to watch this with me?").kind == ""
-
-
-def test_a_reader_with_no_history_is_set_against_what_follows_nothing_in_particular(record, monkeypatch):
-    """Her cortex starts with nothing to set its scores against, and four passes give it a reference."""
-    import asyncio
-
-    from core.together import taking_it_up
-    from core.together.what_was_proposed import CONTENT_FREE
-
-    _lived(record, {INES: 0.5})
-    record.started(INES, "conversation", label="ines")
-    fresh = WhatItAsksOfHer(lambda said, seconds: (_ for _ in ()).throw(AssertionError("the parent must not score")))
-    taking = TakingItUp(fresh, record=record, together=Together())
-    monkeypatch.setattr(taking_it_up, "_TAKING", taking)
-    client = _TurnsClient(SAID)
-    said = "Do you want to watch this video with me?"
-    try:
-        read = asyncio.run(taking_it_up.heard_in_a_turn(said, client))
-    finally:
-        from core.brain import what_she_is_given
-
-        if taking.of_this_turn in what_she_is_given.OF_THIS_TURN:
-            what_she_is_given.OF_THIS_TURN.remove(taking.of_this_turn)
-    assert [asked["said"] for asked in client.asked] == [*CONTENT_FREE, said]
-    assert read["proposal"]["kind"] == "join" and read["proposal"]["heard_before"] == len(CONTENT_FREE)
 
 
 # ── what she can sense and reach, and what is on the screen ─────────
@@ -763,7 +669,7 @@ def _senses_and_screen(monkeypatch, taking_it_up, screen="Safari — Herons at d
     monkeypatch.setattr(taking_it_up, "_the_screen_now", the_screen_now)
 
 
-def test_an_invitation_carries_what_she_can_sense_and_what_is_on_the_screen(record, monkeypatch):
+def test_a_joint_question_reads_readiness_and_an_ongoing_activity_has_shared_sight(record, monkeypatch):
     """Live, 13 October: invited to watch a video in his browser, she denied having screen or web."""
     import asyncio
 
@@ -771,12 +677,12 @@ def test_an_invitation_carries_what_she_can_sense_and_what_is_on_the_screen(reco
 
     _lived(record, {INES: 0.5})
     record.started(INES, "conversation", label="ines")
-    taking = TakingItUp(_reader(), record=record, together=Together())
+    taking = TakingItUp(record=record, together=Together())
     monkeypatch.setattr(taking_it_up, "_TAKING", taking)
     _senses_and_screen(monkeypatch, taking_it_up)
     said = "Do you want to watch this video with me?"
     try:
-        asyncio.run(taking_it_up.heard_in_a_turn(said, _TurnsClient(SAID)))
+        asyncio.run(taking_it_up.heard_in_a_turn(said))
     finally:
         from core.brain import what_she_is_given
 
@@ -786,9 +692,12 @@ def test_an_invitation_carries_what_she_can_sense_and_what_is_on_the_screen(reco
     assert given.startswith(HEADER)
     assert f"{taking_it_up.SENSES_HEADER}\n- I can capture and read this screen.\n- I can reach the web." in given
     assert "unknown" not in given  # what could not be measured is not said
-    assert f"{taking_it_up.SCREEN_HEADER}\nSafari — Herons at dawn — YouTube" in given
-    # And the with she joined has the screen as its shared field.
-    held = taking._withs().current(INES)
+    assert taking_it_up.SCREEN_HEADER not in given
+    held = taking._withs().begin(INES, FILM)
+    followup = "Can you compare what we saw with me?"
+    taking.read(followup, who=INES)
+    asyncio.run(taking.take_what_it_needs())
+    assert taking_it_up.SCREEN_HEADER in taking.of_this_turn(followup)
     assert held.in_view(time.time()).what == "Safari — Herons at dawn — YouTube"
 
 
@@ -994,3 +903,29 @@ def test_a_still_screen_after_one_that_moved_is_not_a_free_moment_to_speak():
     held.shown("the same page", 40.0, change=0.0)
     assert 0.0 < held.eventful() < 0.5
     assert not worth_saying_now(held, 41.0, interest=0.031).speak
+
+
+
+@pytest.mark.asyncio
+async def test_identical_text_in_another_turn_cannot_reuse_the_previous_participants_evidence(record):
+    from core.conversation.session_scope import conversation_session_var, conversation_turn_var
+
+    _lived(record, {INES: 0.5})
+    taking, _ = _taking(record)
+    said = "Would you like to compare the results with me?"
+    session = conversation_session_var.set("visit")
+    first = conversation_turn_var.set("first")
+    try:
+        await taking.heard(said, who=INES)
+        assert taking.of_this_turn(said).startswith(HEADER)
+        second = conversation_turn_var.set("second")
+        try:
+            assert taking.of_this_turn(said) == ""
+            await taking.heard(said, who="")
+            assert taking.of_this_turn(said) == ""
+        finally:
+            conversation_turn_var.reset(second)
+        assert taking.of_this_turn(said) == ""
+    finally:
+        conversation_turn_var.reset(first)
+        conversation_session_var.reset(session)

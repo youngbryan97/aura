@@ -650,7 +650,7 @@ class _ServesTheTurn:
             return
         from core.together.taking_it_up import heard_in_a_turn
 
-        await heard_in_a_turn(str(said), getattr(self, "_mlx_client", None))
+        await heard_in_a_turn(str(said))
 
     @staticmethod
     def _generate_with_metadata_sink_part_28(
