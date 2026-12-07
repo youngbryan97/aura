@@ -1002,6 +1002,14 @@ def _source_qualified_inquiry(
                                               for token in sentence):
                             continue
                         restored_act.add(predicate.i)
+                    elif fronted and not requested and topic.dep_ in {"dobj", "obj"}:
+                        covered = {predicate.i}
+                        covered.update(token.i for component in (locator, topic) for token in component.subtree)
+                        suffix = doc[predicate.i:sentence.end].text
+                        if (the_verbs_asked_of_her(suffix) == [predicate.lemma_.casefold()]
+                                and not any(token.i not in covered and not (token.is_punct or token.is_space)
+                                            for token in sentence)):
+                            restored_act.add(predicate.i)
                     candidates.append((predicate, sources[0], topic, locator.lemma_.casefold()))
 
         # A result noun can name the collection and topic together. The
@@ -1442,6 +1450,7 @@ def literal_ordered_replacement(
     payload = observed(literals[1], ClauseContent.QUOTATION)
     return (target, payload, input_values) if _has_the_semantic_type(target, kind) else None
 
+
 def literal_owned_referent(
     said: str, kind: ArgumentType, *, nominal_class: str,
 ) -> tuple[str, Held] | None:
@@ -1516,11 +1525,8 @@ def literal_ordered_selection(
     root = next(doc.sents).root
     if requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
         return None
-    recipients = [word for word in root.children if word.dep_ in {"dative", "iobj"} and word.pos_ == "PRON"
-                  and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number")]
-    if not (root.lemma_ == "read" or (root.lemma_ == "show" and len(recipients) == 1)):
+    if root.lemma_ not in {"read", "show"}:
         return None
-
     locations = [word for word in doc if (index := starts.get(word.idx - ahead)) is not None
                  and written[index][0] != "number" and word.dep_ == "pobj"
                  and word.head.dep_ == "prep" and word.head.lemma_ == "of"]
@@ -1529,6 +1535,15 @@ def literal_ordered_selection(
         return None
     place, = locations
     axis, = axes
+    recipients = [
+        word for word in doc if word.pos_ == "PRON" and "1" in word.morph.get("Person")
+        and "Sing" in word.morph.get("Number") and "Acc" in word.morph.get("Case")
+        and root.i < word.i < axis.i
+        and ((word.head == root and word.dep_ in {"dative", "iobj"})
+             or (word.head == axis and axis.dep_ == "ccomp" and word.dep_ == "nsubj" and word.i + 1 == axis.i))
+    ]
+    if root.lemma_ == "show" and len(recipients) != 1:
+        return None
     sort, value, begin, end = written[starts[place.idx - ahead]]
     digest = hashlib.sha256(said.encode()).hexdigest()
     source = Held(value, sort, "resource whose interval was requested", "what was said", (begin, end),

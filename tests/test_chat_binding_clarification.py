@@ -354,6 +354,7 @@ def test_default_inquiry_binds_owned_topic_without_assuming_one_for_other_reques
             ("Search online for the tides off Skagen", "the tides off Skagen"),
             ("Who wrote the Goldberg Variations? Search the web", "Who wrote the Goldberg Variations"),
             ("On the web, search `seismic attenuation`.", "seismic attenuation"),
+            ("On the web, find `how salt marshes trap sediment`.", "how salt marshes trap sediment"),
         ):
             arguments, gap = bind_observed_read_arguments(web, said)
             assert not gap and arguments and arguments["query"] == query, (said, arguments, gap)
@@ -362,6 +363,8 @@ def test_default_inquiry_binds_owned_topic_without_assuming_one_for_other_reques
             "Search for routes and send the results",
             "Search files for the meeting notes",
             "Could we search the web after we meet?",
+            "On the web, do not find `hydrology`.",
+            "On the web, find `hydrology` and share the answer.",
         ):
             arguments, gap = bind_observed_read_arguments(web, said)
             assert arguments is None, (said, arguments, gap)

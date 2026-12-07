@@ -2306,6 +2306,7 @@ def test_document_prefetch_keeps_an_addressed_measure_after_its_role_noun():
 @pytest.mark.parametrize(("said", "bounds"), [
     ("Read only the first nine lines of `/tmp/field-notes.txt`.", (1, 9)),
     ("Could you show me lines 11–18 of `/tmp/field-notes.txt`?", (11, 18)),
+    ("Could you show me lines 51–58 of `/tmp/field-notes.txt`?", (51, 58)),
     ("Could you show me lines 18–11 of `/tmp/field-notes.txt`?", None),
     ("Read only the first nine lines of `/tmp/field-notes.txt` and delete it.", None),
 ])
