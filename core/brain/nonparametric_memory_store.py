@@ -6,12 +6,17 @@ patches a name on it has to reach the code that reads it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import time
 from pathlib import Path
 from typing import Any
+
+
+class _StoreChangedDuringPersistence(RuntimeError):
+    """The snapshot no longer owns the selected key rows."""
 
 
 class _KeepsItsStoreOnDiskAndInBounds:
@@ -254,19 +259,9 @@ class _KeepsItsStoreOnDiskAndInBounds:
 
 
     def persist(self) -> bool:
-        """Publish keys and metadata as ONE generation, or neither.
-
-        The two files were replaced independently, so a crash in between
-        left a keys file from one generation beside metadata from another —
-        vectors paired with the wrong tokens, with nothing to detect it. The
-        metadata now carries the generation id and the keys' digest, both
-        files are fsynced, the directory is fsynced, and the keys land first
-        so a torn publish leaves the OLD metadata pointing at a digest that
-        no longer matches, which the loader refuses.
-        """
+        """Serialize saves and write a checked generation in bounded blocks."""
         from .nonparametric_memory import (
             _fsync_directory,
-            _streamed_keys_digest,
             held_at_half_precision,
             np,
             record_degradation,
@@ -275,11 +270,13 @@ class _KeepsItsStoreOnDiskAndInBounds:
 
         temporary_keys: Path | None = None
         temporary_meta: Path | None = None
+        self._persist_lock.acquire()
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
-                keys = self._keys[: self._size].copy()
+                shape = (self._size, self._dim)
                 generation = int(self._content_generation)
+                provenance = tuple(self._provenance)
                 meta = {
                     "schema_version": 3,
                     "generation": generation,
@@ -290,19 +287,27 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     "tokens": list(self._tokens),
                     "weights": list(self._weights),
                     "ts": list(self._ts),
-                    "provenance": [record.to_dict() for record in self._provenance],
                     "query_mu": [float(v) for v in self._query_mu],
                     "query_mu_n": int(self._query_mu_n),
                     "exact_tolerance": self._exact_tolerance,
                     "exact_observations": int(self._exact_observations),
                 }
-            # Snapshot once under the lock. Digest and storage conversion
-            # operate on bounded blocks while readers and learners continue.
-            rows_per_block = 512
-            starts = range(0, len(keys), rows_per_block)
-            compact = all(held_at_half_precision(keys[i:i + rows_per_block]) for i in starts)
+            meta["provenance"] = [record.to_dict() for record in provenance]
+            rows_per_block = max(1, (2 * 1024**2) // (shape[1] * np.dtype(np.float32).itemsize))
+            starts = range(0, shape[0], rows_per_block)
+
+            def check_generation() -> None:
+                if generation != self._content_generation:
+                    raise _StoreChangedDuringPersistence("memory changed during the save")
+
+            def read_block(start: int) -> Any:
+                with self._lock:
+                    check_generation()
+                    return self._keys[start:min(start + rows_per_block, shape[0])].copy()
+
+            compact = all(held_at_half_precision(read_block(i)) for i in starts)
             dtype = np.dtype(np.float16 if compact else np.float32)
-            meta["keys_sha256"] = _streamed_keys_digest(keys, rows_per_block=rows_per_block)
+            digest = hashlib.sha256()
             keys_path = self._path.with_suffix(".keys.npy")
             meta_path = self._path.with_suffix(".meta.json")
             with tempfile.NamedTemporaryFile(
@@ -310,31 +315,40 @@ class _KeepsItsStoreOnDiskAndInBounds:
             ) as handle:
                 temporary_keys = Path(handle.name)
                 np.lib.format.write_array_header_2_0(handle, {
-                    "descr": np.lib.format.dtype_to_descr(dtype), "fortran_order": False, "shape": keys.shape,
+                    "descr": np.lib.format.dtype_to_descr(dtype), "fortran_order": False, "shape": shape,
                 })
                 for i in starts:
-                    block = np.ascontiguousarray(keys[i:i + rows_per_block], dtype=dtype)
-                    handle.write(memoryview(block).cast("B"))
+                    block = read_block(i)
+                    digest.update(memoryview(block).cast("B"))
+                    handle.write(memoryview(np.asarray(block, dtype=dtype)).cast("B"))
                 handle.flush()
                 os.fsync(handle.fileno())
+            meta["keys_sha256"] = digest.hexdigest()
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=self._path.parent,
                 suffix=".json", delete=False
             ) as handle:
+                temporary_meta = Path(handle.name)
                 json.dump(meta, handle, separators=(",", ":"))
                 handle.flush()
                 os.fsync(handle.fileno())
-                temporary_meta = Path(handle.name)
+            with self._lock:
+                check_generation()
             os.replace(temporary_keys, keys_path)
             temporary_keys = None
             os.replace(temporary_meta, meta_path)
             temporary_meta = None
             _fsync_directory(self._path.parent)
             return True
+        except _StoreChangedDuringPersistence as exc:
+            record_degradation("nonparametric_memory_persist", exc, severity="info",
+                               action="kept the previous generation for the next save")
+            return False
         except self._ERRORS as exc:
             record_degradation("nonparametric_memory_persist", exc)
             return False
         finally:
+            self._persist_lock.release()
             # A failed write left its temporary file behind every time.
             for leftover in (temporary_keys, temporary_meta):
                 if leftover is None:

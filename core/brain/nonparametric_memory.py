@@ -260,6 +260,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
         self._max_lambda = float(max_lambda)
         self._dist_scale = max(1e-6, float(dist_scale))
         self._lock = threading.RLock()
+        self._persist_lock = threading.Lock()
         self._capacity = min(64, self._max)
         self._size = 0
         self._keys = np.empty((self._capacity, self._dim), dtype=np.float32)

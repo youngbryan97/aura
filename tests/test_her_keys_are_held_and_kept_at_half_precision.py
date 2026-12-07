@@ -93,3 +93,47 @@ def test_a_file_kept_at_full_precision_before_reads_unchanged_but_held_at_half(t
     again = NonParametricMemory(DIM, tmp_path / "store", max_entries=256)
     assert len(again) == 30
     assert _by_token(again) == {i: key.tobytes() for i, key in enumerate(at_half_precision(keys))}
+
+
+def test_persistence_copies_bounded_key_blocks(tmp_path, monkeypatch) -> None:
+    from core.brain import nonparametric_memory as store
+
+    dim = 16_384
+    memory = NonParametricMemory(dim, tmp_path / "store")
+    key = np.zeros(dim, dtype=np.float32)
+    key[0] = 0.5
+    provenance = EntryProvenance(source_id="fixture", principal="her")
+    for token in range(70):
+        assert memory.add(key, token, str(token), provenance=provenance)
+    checked = []
+    half_precision = store.held_at_half_precision
+
+    def measure(block):
+        checked.append(block.nbytes)
+        assert not np.shares_memory(memory._keys, block)
+        return half_precision(block)
+
+    monkeypatch.setattr(store, "held_at_half_precision", measure)
+    assert memory.persist()
+    assert len(checked) > 1 and sum(checked) == 70 * key.nbytes and max(checked) <= 2 * 1024**2
+    assert len(NonParametricMemory(dim, tmp_path / "store")) == 70
+
+
+def test_mid_save_update_keeps_the_previous_durable_generation(tmp_path, monkeypatch) -> None:
+    from core.brain import nonparametric_memory as store
+
+    path = tmp_path / "store"
+    memory = _filled(path, _keys(3))
+    assert memory.persist()
+    half_precision = store.held_at_half_precision
+
+    def update(block):
+        assert memory.add(_keys(1, seed=211)[0], 9, "new", provenance=EntryProvenance(source_id="update"))
+        return half_precision(block)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "held_at_half_precision", update)
+        assert not memory.persist()
+    assert len(NonParametricMemory(DIM, path)) == 3
+    assert memory.persist()
+    assert len(NonParametricMemory(DIM, path)) == 4
