@@ -406,3 +406,25 @@ def test_permission_model_modality_detection_uses_word_boundaries() -> None:
     assert model._detect_modality("response", "shared reference mechanism") == "app_control"
     assert model._detect_modality("response", "camera capture request") == "camera"
     assert model._detect_modality("response", "upload this file") == "network_write"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read_only", [False, True])
+async def test_runner_uses_the_shared_desktop_provenance_gate(monkeypatch, read_only):
+    from core.capabilities import host_automation
+    from core.runtime import desktop_action_gateway
+
+    checks = []
+
+    def refuse(operation, source):
+        checks.append((operation, source))
+        return {"refused": "untrusted_context", "stderr": "Desktop provenance was refused."}
+
+    def unavailable():
+        raise AssertionError("a refused script must not reach a process launcher")
+
+    monkeypatch.setattr(desktop_action_gateway, "_refuse_if_untrusted_context", refuse)
+    monkeypatch.setattr(host_automation, "get_subprocess_gateway", unavailable)
+    receipt = await AppleScriptRunner.run('return "state"', read_only=read_only, source="unit.desktop_guard")
+    assert checks == [("run_applescript", "unit.desktop_guard")]
+    assert not receipt.success and receipt.evidence["refused"] == "untrusted_context"

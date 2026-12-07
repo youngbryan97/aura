@@ -301,6 +301,17 @@ class AppleScriptRunner:
                 script_hash=hashlib.sha256(script.encode()).hexdigest()[:16],
             )
 
+        from core.runtime.desktop_action_gateway import _refuse_if_untrusted_context
+
+        refusal = await asyncio.to_thread(_refuse_if_untrusted_context, "run_applescript", source)
+        if refusal is not None:
+            return AutomationReceipt(
+                action="execute_applescript", target=source, adapter="applescript", success=False,
+                error=refusal["stderr"], duration_ms=(time.time() - start) * 1000,
+                script_hash=hashlib.sha256(script.encode()).hexdigest()[:16],
+                evidence={"refused": refusal["refused"]},
+            )
+
         # Values sent to the script are data in its run handler.
         command = ["osascript", "-e", script]
         if arguments:
