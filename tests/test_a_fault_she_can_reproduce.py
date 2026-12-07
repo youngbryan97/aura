@@ -115,6 +115,28 @@ def test_a_function_and_its_plain_arguments_are_kept(planted):
     assert kept.call_source("share") == "share(total=10, parts=0, rounding=3)"
 
 
+def test_a_fault_check_timeout_keeps_no_unsettled_witness_or_scratch_logs(tmp_path, monkeypatch):
+    from core.runtime import subprocess_gateway
+
+    scratch = []
+
+    class Gateway:
+        def run(self, argv, *, env, timeout, **_options):
+            log_dir = Path(env["AURA_LOG_DIR"])
+            receipt = Path(env["AURA_FAULT_WITNESS"])
+            assert log_dir.parent == receipt.parent
+            log_dir.mkdir()
+            (log_dir / "run.log").write_text("a timed out test")
+            scratch.append(log_dir.parent)
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(subprocess_gateway, "get_subprocess_gateway", Gateway)
+    failed, output, witness = faults._run_the_test("tests/test_example.py", tmp_path)
+    assert not failed and not witness
+    assert "could not be run: TimeoutExpired" in output
+    assert len(scratch) == 1 and not scratch[0].exists()
+
+
 @pytest.mark.parametrize("replacement", ["cause.sqlite_errorcode = 20", "cause = ValueError('different cause')"])
 def test_same_outer_exception_at_the_same_function_needs_the_same_cause(planted, tmp_path, replacement):
     kept = the_call_that_failed(_raised(planted.save_record))

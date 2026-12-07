@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import re
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -642,7 +643,7 @@ def _run_the_test(test: str, workspace: Path) -> tuple[bool, str, dict[str, Any]
     witness_program = Path(__file__).resolve().parents[2] / "tools" / "aura_repair_fault_witness.py"
     with tempfile.TemporaryDirectory(prefix="aura-fault-witness-") as scratch:
         receipt = Path(scratch) / "exception.json"
-        env = a_checks_environment(log_prefix="her-fault-logs-", AURA_FAULT_WITNESS=str(receipt))
+        env = a_checks_environment(log_dir=str(Path(scratch) / "logs"), AURA_FAULT_WITNESS=str(receipt))
         argv = [
             "nice", "-n", "10", sys.executable, str(witness_program),
             "-q", "-p", "no:cacheprovider", "--tb=short", test,
@@ -656,7 +657,7 @@ def _run_the_test(test: str, workspace: Path) -> tuple[bool, str, dict[str, Any]
                     argv, cwd=workspace, env=env, timeout=_RUN_SECONDS, capture_output=True,
                     source="faults_she_can_reproduce.run", accelerator_capability="none",
                 )
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             record_degradation("faults_she_can_reproduce", exc, severity="warning",
                                action=f"could not run {test}; the fault is not counted as reproduced")
             return False, f"the test could not be run: {type(exc).__name__}: {exc}", {}
