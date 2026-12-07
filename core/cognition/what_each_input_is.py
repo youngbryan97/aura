@@ -883,19 +883,24 @@ def _source_qualified_inquiry(
                 candidates.extend((predicate, subjects[0], topic, "") for topic in topics)
             continue
 
-        # A fronted, separated adjunct can specify where to look. Its
-        # preposition and verb must be admitted by the referenced source.
+        # A detached adjunct can specify where to look. Its preposition and
+        # verb must be admitted by the referenced source.
+        topics = [word for word in children if word.dep_ in ("dobj", "obj") and word.i > predicate.i]
+        topics.extend(word for particle in children if particle.tag_ == "RP" and particle.i > predicate.i
+                      for word in particle.children if word.dep_ in ("pobj", "pcomp"))
         for locator in children:
-            end = locator.right_edge.i + 1
-            if (locator.dep_ != "prep" or locator.pos_ != "ADP" or locator.i >= predicate.i
-                    or end >= predicate.i or doc[end].text != ","):
+            if locator.dep_ != "prep" or locator.pos_ != "ADP":
                 continue
             sources = [word for word in locator.children if word.dep_ == "pobj" and word.pos_ in ("NOUN", "PROPN")]
-            topics = [word for word in children if word.dep_ in ("dobj", "obj") and word.i > predicate.i]
-            topics.extend(word for particle in children if particle.tag_ == "RP" and particle.i > predicate.i
-                          for word in particle.children if word.dep_ in ("pobj", "pcomp"))
-            if len(sources) == 1:
-                candidates.extend((predicate, sources[0], topic, locator.lemma_.casefold()) for topic in topics)
+            if len(sources) != 1:
+                continue
+            end = locator.right_edge.i + 1
+            fronted = end < predicate.i and doc[end].text == ","
+            for topic in topics:
+                boundary = topic.right_edge.i + 1
+                trailing = boundary == locator.left_edge.i - 1 and doc[boundary].text == ","
+                if fronted or trailing:
+                    candidates.append((predicate, sources[0], topic, locator.lemma_.casefold()))
 
         # A result noun can name the collection and topic together. The
         # locator must be a separate sibling before the complete topic.
@@ -937,8 +942,9 @@ def _source_qualified_inquiry(
     if len(candidates) != 1 or len(sentences) != 1:
         return None, None, reserved
     (predicate, subject, topic, preposition), = candidates
-    trailing = predicate.doc[topic.right_edge.i + 1:predicate.sent.end]
-    if (predicate.i not in requested or any(not word.is_space and not word.is_punct for word in trailing)
+    right_edge = max(subject.right_edge.i, topic.right_edge.i)
+    trailing = predicate.doc[right_edge + 1:predicate.sent.end]
+    if (requested != frozenset({predicate.i}) or any(not word.is_space and not word.is_punct for word in trailing)
             or any(child.dep_ == "conj" and child.pos_ in ("VERB", "AUX") for child in predicate.children)):
         return None, None, reserved
 
@@ -1998,9 +2004,9 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         for field_name in operations[name][option].inactive
     }
     types = {name: _semantic_type(fields[name]) for name in names}
-    direct_identity_fields = {
+    identity_fields = {
         name for name in names
-        if any(isinstance(entry, ArgumentRole) and entry.direct_operand for entry in _argument_metadata(fields[name]))
+        if any(isinstance(entry, ArgumentRole) and entry.requires_identity for entry in _argument_metadata(fields[name]))
     }
     quantity_slots = {name for name in names if any(isinstance(entry, QuantityInput)
                       for entry in _argument_metadata(fields[name]))}
@@ -2041,7 +2047,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     could[name] = value
                 else:
                     could[name] = unbound
-            elif not said or name not in direct_identity_fields:
+            elif name not in identity_fields:
                 compatible, value = _could_be(one, fields[name], kind)
                 if compatible:
                     could[name] = value
@@ -2217,7 +2223,8 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     and near(one.part, {name: for_what[name]}).get(name, -np.inf) > FITS:
                 why[name] = "only something from outside says it, and that never says what is done"
 
-    still_open = {name: why.get(name, "nothing she was told or has found is it")
+    still_open = {name: why.get(name, "the argument needs a current scoped identity" if name in identity_fields
+                               else "nothing she was told or has found is it")
                   for name, info in fields.items() if info.is_required() and name not in given and name not in hers}
     for name in fields:
         if name in required_arguments and name not in given and name not in hers:

@@ -971,7 +971,15 @@ def test_words_for_her_own_are_placed_on_less_only_where_they_are_the_only_ones_
 def test_semantic_field_types_constrain_candidates_before_scoring(ability, field, valid, wrong_shape):
     from types import SimpleNamespace
 
-    form = form_of(SimpleNamespace(ability=ability))
+    if ability == "package":
+        from core.runtime.argument_types import PythonDistribution
+
+        class DistributionForm(BaseModel):
+            package_name: PythonDistribution
+
+        form = DistributionForm
+    else:
+        form = form_of(SimpleNamespace(ability=ability))
     offered_for_scoring = []
 
     def near(part, fields):
@@ -1718,6 +1726,7 @@ def test_combined_exclusion_reserves_its_source_span_from_positive_fields():
 @pytest.mark.parametrize("said, predicate, topic", [
     ("In the Watershed Atlas, find geothermal springs", "find", "geothermal springs"),
     ("In the Watershed Atlas, look up the depth of the aquifer", "look", "the depth of the aquifer"),
+    ("Look up the depth of the aquifer, in the Watershed Atlas", "look", "the depth of the aquifer"),
 ])
 def test_a_separate_locator_can_attach_a_query_to_an_observed_corpus(said, predicate, topic):
     from core.skills.local_reference import LocalReferenceInput
@@ -1730,6 +1739,18 @@ def test_a_separate_locator_can_attach_a_query_to_an_observed_corpus(said, predi
     assert bound.ready and bound.given == {"query": topic}
     assert said[slice(*bound.came_from["query"].at)] == topic
     assert bound.came_from["query"].inquiry_source is context.observations[0]
+
+
+def test_a_detached_lookup_source_cannot_be_taken_from_another_scope():
+    from core.skills.local_reference import LocalReferenceInput
+
+    said = "Look up the depth of the aquifer, in the Watershed Atlas"
+    bound = what_each_input_is(
+        LocalReferenceInput, held_in(said), said=said, finds_out=True,
+        references=_inquiry_frame(inquiry_predicate="look", inquiry_preposition="in", session="unrelated"),
+        near=lambda _, names: dict.fromkeys(names, 100.0),
+    )
+    assert not bound.given and "source or scope" in bound.open["query"]
 
 
 def test_a_locator_requires_the_observed_relation_in_addition_to_the_source_name():
@@ -1869,6 +1890,21 @@ def test_valid_identifier_characters_do_not_make_a_package_attribute_a_name():
     bound = what_each_input_is(InstallPackageParams, held_in(said), said=said, near=lambda *_: {"package_name": 100.0})
     assert not bound.ready and not bound.given
     assert "identity" in bound.open["package_name"]
+
+
+def test_unaddressed_text_cannot_supply_an_identity_field_even_with_unanimous_fit():
+    class Form(BaseModel):
+        receiver: Annotated[str, ArgumentType.ENTITY_NAME, ArgumentRole("receiver", requires_identity=True)]
+
+    said = "Reach Delta Beacon."
+    frame = inputs.ReferenceFrame("owner", "session", 3.0, (inputs.ReferenceObservation(
+        "registry:delta", ArgumentType.ENTITY_NAME, "Delta Beacon", "owner", "session",
+        2.0, frozenset({"inventory"}),
+    ),))
+    for words in (said, ""):
+        bound = what_each_input_is(Form, held_in(said), said=words, references=frame,
+                                  near=lambda _, names: dict.fromkeys(names, 100.0))
+        assert not bound.given and "identity" in bound.open["receiver"]
 
 
 
