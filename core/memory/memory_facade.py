@@ -1347,7 +1347,11 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                         )
                         or []
                     ):
-                        _append(item)
+                        # Episodes are retrieved through their owner below.
+                        # A vector is only a candidate and may outlive a revision.
+                        metadata = self._safe_metadata(item.get("metadata")) if isinstance(item, dict) else {}
+                        if metadata.get("type") != "episode" or not metadata.get("episode_id"):
+                            _append(item)
             except (RuntimeError, AttributeError, TypeError) as e:
                 record_degradation('memory_facade', e)
                 logger.debug("Vector search failed: %s", e)
@@ -1393,8 +1397,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                         "exchange_id": getattr(episode, "source_exchange_id", ""),
                         "source_ref": getattr(episode, "source_ref", ""),
                     })
-                    if str(getattr(episode, "action", "")).startswith("conversation"):
-                        metadata["conversation_lane"] = True
+                    if getattr(episode, "is_dialogue", False) or getattr(episode, "action", "") == "conversation_reply":
+                        metadata["conversation_turn"] = True
                     _append({
                         "id": getattr(episode, "episode_id", ""),
                         "content": getattr(episode, "full_description", ""),
@@ -1494,7 +1498,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 filter_value=filter_value,
                 limit=limit,
             ):
-                _append(item)
+                metadata = self._safe_metadata(item.get("metadata")) if isinstance(item, dict) else {}
+                if metadata.get("type") != "episode" or not metadata.get("episode_id"):
+                    _append(item)
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade.search_sync", exc)
             logger.debug("Synchronous vector recall failed: %s", exc)

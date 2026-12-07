@@ -301,3 +301,38 @@ def test_recall_similar_keeps_keyword_fallback_for_exact_recall_queries(tmp_path
     memory.recall_similar('What did I tell you? Give me the exact words.', limit=2)
 
     assert called["keyword"] == 1
+
+
+def test_episode_projection_preserves_scope_and_speakers_after_unlocking(tmp_path):
+    import threading
+
+    indexed = []
+
+    class Vector:
+        def add_memory(self, text, *, metadata):
+            completed = threading.Event()
+
+            def read():
+                with memory._lock:
+                    assert memory._fetch_by_ids([metadata["episode_id"]])
+                completed.set()
+
+            other = threading.Thread(target=read)
+            other.start()
+            assert completed.wait(2), "the authoritative episode lock is held during indexing"
+            other.join()
+            indexed.append((text, metadata))
+            return True
+
+    memory = EpisodicMemory(db_path=str(tmp_path / "scoped.db"), vector_memory=Vector())
+    memory._approve_memory_write = lambda *args, **kwargs: (True, None)
+    identity = memory.record_episode(
+        "What is the project for?", "conversation_reply", "Its recorded purpose is a tide chart.", True,
+        metadata={"session_id": "scope-1", "principal_id": "owner-1", "principal_surface": "owner",
+                  "conversation_turn": True, "conversation_revision": 2},
+    )
+    [(text, metadata)] = indexed
+    assert "User: What is the project for?" in text and "Aura: Its recorded purpose" in text
+    assert metadata["episode_id"] == identity
+    assert metadata["session_id"] == "scope-1" and metadata["principal_id"] == "owner-1"
+    assert metadata["principal_surface"] == "owner" and metadata["conversation_revision"] == 2

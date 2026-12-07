@@ -101,6 +101,11 @@ class Episode(BaseModel):
     # ISSUE 30 fix: Removed @property def id to avoid Pydantic v2 alias conflict
 
     @property
+    def is_dialogue(self) -> bool:
+        return bool(self.source_metadata.get("conversation_turn") or self.source_exchange_id
+                    or str(self.action or "").strip().lower().startswith("conversation"))
+
+    @property
     def full_description(self) -> str:
         if self.description:
             return self.description
@@ -114,7 +119,7 @@ class Episode(BaseModel):
         #
         # Naming the speakers costs eight characters and removes the
         # ambiguity at the source, so nothing downstream has to guess.
-        if self.source_metadata.get("conversation_turn") or str(self.action or "").strip().lower().startswith("conversation"):
+        if self.is_dialogue:
             said = str(self.context or "").strip()
             replied = str(self.outcome or "").strip()
             parts = []
@@ -177,8 +182,7 @@ class Episode(BaseModel):
                 f"fidelity {self.current_fidelity():.0%}]"
             )
 
-        speech = self.source_metadata.get("conversation_turn") or self.action == "conversation_reply"
-        account = (self.full_description if speech else
+        account = (self.full_description if self.is_dialogue else
                    f"Context: {self.context} | Action: {self.action} | Outcome: {self.outcome}")
         return (
             f"[Episodic Memory — {time_desc}] {account} "
@@ -1052,24 +1056,6 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             if not authoritative:
                 return True, False
 
-            # Index in vector memory for semantic retrieval
-            if self._vector_memory:
-                try:
-                    text = f"{context} | {action} | {outcome}"
-                    self._vector_memory.add_memory(
-                        text,
-                        metadata={
-                            "type": "episode",
-                            "episode_id": episode_id,
-                            "success": success,
-                            "importance": importance,
-                            "qualia_norm": qualia_snapshot.get("q_norm", 0.0),
-                        },
-                    )
-                except (OSError, ConnectionError, TimeoutError) as e:
-                    record_degradation('episodic_memory', e)
-                    logger.warning("Failed to index episode in vector memory: %s", e)
-
             # Bind the engram's associative cues for pattern completion.
             try:
                 cues = self._hippocampus.extract_cues(
@@ -1082,7 +1068,33 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                 logger.debug("Hippocampal cue binding skipped for %s: %s", episode_id, e)
 
             self._maybe_prune()
-            return True, True
+
+        if self._vector_memory:
+            try:
+                for episode in self._fetch_by_ids([episode_id]):
+                    self._index_episode(episode)
+            except (sqlite3.Error, OSError, RuntimeError, TypeError, ValueError) as exc:
+                record_degradation("episodic_memory", exc,
+                                   action="kept the committed episode when its projection could not be read")
+        return True, True
+
+    def _index_episode(self, episode: Episode) -> None:
+        """Index committed content outside the episode storage lock."""
+        projection = {key: value for key, value in episode.source_metadata.items()
+                      if type(value) in (str, bool, int, float)}
+        projection.update(
+            type="episode", episode_id=episode.episode_id, source=episode.source, source_ref=episode.source_ref,
+            conversation_revision=episode.source_revision, conversation_turn=episode.is_dialogue,
+            success=episode.success, importance=episode.importance, valence=episode.emotional_valence,
+            qualia_norm=episode.qualia_snapshot.get("q_norm", 0.0),
+        )
+        try:
+            if self._vector_memory.add_memory(episode.full_description, metadata=projection) is False:
+                raise RuntimeError("the semantic index refused the episode")
+        except (OSError, ConnectionError, TimeoutError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation("episodic_memory", exc,
+                               action="kept the committed episode when its semantic index failed")
+            logger.warning("Failed to index episode in vector memory: %s", exc)
 
     # ---- Compatibility Shims ------------------------------------------------
     

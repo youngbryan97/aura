@@ -1029,3 +1029,19 @@ async def test_recent_interactions_read_canonical_receipts_inside_the_admitted_t
         [episode] = (await facade.get_hot_memory(limit=1))["recent_episodes"]
         assert episode.context == "Unrelated conversation."
     assert not (await facade.get_hot_memory(limit=10))["recent_episodes"]
+
+
+@pytest.mark.asyncio
+async def test_facade_does_not_deliver_episode_text_from_its_stale_vector_copy(monkeypatch):
+    facade = MemoryFacade()
+    stale = {"id": "old-vector", "content": "Superseded answer",
+             "metadata": {"type": "episode", "episode_id": "previous"}}
+    facade._vector = SimpleNamespace(search_similar=lambda *args, **kwargs: [stale])
+    facade._episodic = SimpleNamespace(recall_similar_async=AsyncCallFixture([
+        SimpleNamespace(episode_id="current", full_description="Current authoritative answer"),
+    ]))
+    monkeypatch.setattr(facade, "_search_gateway_records", AsyncCallFixture([]))
+    monkeypatch.setattr(facade, "_search_gateway_records_sync", lambda *args, **kwargs: [])
+
+    assert [item["id"] for item in await facade.search("answer")] == ["current"]
+    assert facade.search_sync("answer") == []
