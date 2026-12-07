@@ -120,6 +120,7 @@ def what_is_left_once_the_world_was_read(required: list[str], text: str) -> list
 def _foreground_capabilities(text: str) -> tuple[list[str], bool]:
     """Resolve complete native read contracts before widening to semantic discovery."""
     from core.cognition.invoking_herself import bind_observed_read_arguments, discoverable_skills
+    from core.intent.asks_for_a_computation import asks_for_a_computation
     from core.phases.response_contract import derive_capability_set
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 
@@ -134,7 +135,9 @@ def _foreground_capabilities(text: str) -> tuple[list[str], bool]:
     # bound more readily. Keep the same working set for dispatch to resolve.
     if plausible:
         return plausible, True
-    return derive_capability_set(foreground_instruction(text)), False
+    instruction = foreground_instruction(text)
+    asks_for_a_computation(instruction)
+    return derive_capability_set(instruction), False
 
 
 class _BuildsTheLivingContext:

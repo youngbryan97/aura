@@ -93,6 +93,9 @@ def asks_for_a_computation(message: object) -> bool | None:
     the world, None when the surface cannot tell (no encoder yet, or the request sits where its declared examples
     overlap)."""
     text = str(message or "").strip()
+    verdict = _DECIDED.get(text)
+    if verdict is not None:
+        return verdict
     surface = _surface()
     if not text or surface is None:
         return None
@@ -100,7 +103,7 @@ def asks_for_a_computation(message: object) -> bool | None:
         # On an event loop's thread it never computes: it answers from what it decided before, or leaves the request to
         # the matcher's warmer, as core/intent/asks_for_code_work.py does.
         if _on_an_event_loop():
-            return _DECIDED[text] if text in _DECIDED else surface.decide_without_waiting(text)
+            return surface.decide_without_waiting(text)
         verdict = surface.decide(text)
         if verdict is not None:
             _DECIDED[text] = verdict
