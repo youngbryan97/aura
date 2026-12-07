@@ -118,6 +118,7 @@ class FileOpInput(OperationInput):
         from core.cognition.procedure import Precondition
         from core.cognition.semantic_argument_options import RequestedEffects
         from core.cognition.what_each_input_is import (
+            literal_container_membership,
             literal_content_readback,
             literal_end_placement,
             literal_existence_question,
@@ -134,6 +135,13 @@ class FileOpInput(OperationInput):
                 expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", result.value),))
                 return file_operation_evidence(request, source=operand.source, requested=expected,
                                                observed_arguments={"path": operand.value}), (operand,)
+        container = literal_container_membership(
+            request, ArgumentType.FILESYSTEM_PATH, enumeration="list", location="inside",
+        )
+        if container is not None:
+            expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.ENTRIES.value),))
+            return file_operation_evidence(request, source=container.source, requested=expected,
+                                           observed_arguments={"path": container.value}), (container,)
         selection = literal_ordered_selection(request, ArgumentType.FILESYSTEM_PATH, unit="line")
         if selection is not None:
             operand, start, end = selection

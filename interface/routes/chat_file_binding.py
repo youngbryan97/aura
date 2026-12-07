@@ -10,9 +10,11 @@ from fastapi.responses import JSONResponse
 
 async def run_bound_file_operation(said: str) -> JSONResponse | None:
     from core.cognition.invoking_herself import bind_scoped_operation_arguments, discoverable_skills
+    from core.cognition.what_each_input_is import has_argument_literal, held_in
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.argument_types import ArgumentType
     from core.runtime.turn_outcome import current_turn
     from core.skills.action_scope import declared_action_scopes, resolve_skill_target
     from core.skills.file_operation import FileOperationSkill
@@ -36,7 +38,16 @@ async def run_bound_file_operation(said: str) -> JSONResponse | None:
     args, gap = await asyncio.to_thread(bind_scoped_operation_arguments, registration, said,
                                        scopes=frozenset({"read_only", "state_mutation"}))
     if args is None:
-        if gap:
+        if not gap:
+            return None
+        if has_argument_literal(said, ArgumentType.FILESYSTEM_PATH):
+            return await notice(gap, "file_arguments_open")
+        observations = await asyncio.to_thread(held_in, said)
+        # A pronoun with no current referent is a genuine input gap. A
+        # competing literal belongs to its own typed contract instead.
+        if any(item.reference for item in observations) and not any(
+            item.sort in {"quoted words", "email address", "web address"} for item in observations
+        ):
             return await notice(gap, "file_arguments_open")
         return None
     if discoverable_skills().get(name) is not registration:

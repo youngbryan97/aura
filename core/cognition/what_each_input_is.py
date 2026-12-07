@@ -363,6 +363,12 @@ def _written_in(said: str) -> list[tuple[str, str, int, int]]:
     return sorted(out, key=lambda one: one[2])
 
 
+
+def has_argument_literal(said: str, kind: ArgumentType) -> bool:
+    """Check whether the utterance supplied a literal of the required kind."""
+    return any(_has_the_semantic_type(Held(value, sort, sort, "what was said"), kind)
+               for sort, value, _, _ in _written_in(said))
+
 def _in_plain_words(said: str, written: Sequence[tuple[str, str, int, int]]) -> tuple[str, dict[int, int]]:
     """``said`` with each thing written there as words its grammar can be read round, and where each one's own word now
     begins. A number is left as it is."""
@@ -1334,6 +1340,45 @@ def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
     return probe if checked.only_explicit_claim and checked.claim == said[clause_start:clause_end] else None
 
 
+
+
+def literal_container_membership(
+    said: str, kind: ArgumentType, *, enumeration: str, location: str,
+) -> Held | None:
+    """Read the complete membership of a literal container without item filters."""
+    written = _written_in(said)
+    if len(written) != 1:
+        return None
+    sort, value, start, end = written[0]
+    operand = Held(value, sort, "the container whose members were requested", "what was said", (start, end),
+                   utterance_digest=hashlib.sha256(said.encode()).hexdigest(),
+                   clause_content=ClauseContent.DIRECT_OPERAND)
+    if not _has_the_semantic_type(operand, kind):
+        return None
+    plain, offsets = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    root = next(doc.sents).root
+    if (root.lemma_ != enumeration or requested_predicates(doc) != {root.i}
+            or the_verbs_asked_of_her(plain) != [enumeration]):
+        return None
+    quantifiers = [word for word in root.children if word.dep_ in {"obj", "dobj"}
+                   and "Ind" in word.morph.get("PronType") and word.lower_ == "everything"]
+    places = [word for word in doc if word.idx - ahead in offsets and word.dep_ == "pobj"
+              and word.head.dep_ == "prep" and word.head.lemma_ == location]
+    if len(quantifiers) != 1 or len(places) != 1:
+        return None
+    members, place = quantifiers[0], places[0]
+    if place.head.head not in (root, members):
+        return None
+    covered = {root.i, members.i, place.head.i, place.i}
+    covered.update(word.i for word in place.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if any(word.i not in covered and not (word.is_punct or word.is_space or (
+            word.head == root and word.dep_ in {"nsubj", "aux", "intj"}))
+           for word in doc if word.idx >= ahead):
+        return None
+    return operand
 
 def literal_owned_referent(
     said: str, kind: ArgumentType, *, nominal_class: str,

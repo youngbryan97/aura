@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 async def run_bound_operation(said: str) -> JSONResponse | None:
     from core.cognition.invoking_herself import bind_scoped_operation_arguments, discoverable_skills
-    from core.cognition.what_each_input_is import _has_the_semantic_type, held_in
+    from core.cognition.what_each_input_is import has_argument_literal
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -40,9 +40,7 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
         bind_scoped_operation_arguments, registration, said, scopes=frozenset({"read_only", "external_io"}),
     )
     if arguments is None:
-        if gap and await asyncio.to_thread(
-            lambda: any(_has_the_semantic_type(part, ArgumentType.WEB_ADDRESS) for part in held_in(said))
-        ):
+        if gap and has_argument_literal(said, ArgumentType.WEB_ADDRESS):
             return await notice(gap, "operation_arguments_open")
         return None
     if discoverable_skills().get(name) is not registration:

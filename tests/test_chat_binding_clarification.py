@@ -388,3 +388,17 @@ def test_file_operation_reads_same_turn_referent_without_borrowing_other_targets
         "Doesn't `/tmp/aura/review.md` exist?",
     ):
         assert bind(denied) is None, denied
+
+
+def test_complete_membership_uses_the_container_as_the_file_operand():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.file_operation import FileOpInput
+
+    def bind(said):
+        return bind_exact_operation_request(FileOpInput, said, eligible={"list"})[0]
+
+    proof = bind("Please list everything inside `/tmp/aura/reviews`.")
+    assert proof is not None and proof.given == {"action": "list", "path": "/tmp/aura/reviews"}
+    assert bind("List everything new inside `/tmp/aura/reviews`.") is None
+    assert bind("List something inside `/tmp/aura/reviews`.") is None
+    assert bind("Don't list everything inside `/tmp/aura/reviews`.") is None
