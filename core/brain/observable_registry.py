@@ -1008,7 +1008,6 @@ def _matches_lifetime(prompt: str) -> bool:
             r"\bhow\s+long\s+have\s+you\b"
             r"|\bhow\s+long\s+(?:were|are)\s+you\b"
             r"|\b(?:total|cumulative|overall)\s+(?:uptime|time\s+awake)\b"
-            r"|\bacross\s+(?:all\s+)?(?:your\s+)?(?:restarts|sessions|runs)\b"
             r"|\bhow\s+many\s+(?:sessions|restarts|times\s+have\s+you\s+restarted)\b"
             r"|\bhow\s+(?:old|long)\s+are\s+you\b"
             r"|\bhow\s+many\s+turns\b"

@@ -142,3 +142,10 @@ def test_a_channel_with_no_record_refutes_nothing(monkeypatch):
     kept, wrong = lifetime.strike_uptime_contradiction("I've been up since 0600.")
     assert wrong is None
     assert kept == "I've been up since 0600."
+
+
+
+def test_a_record_without_an_owned_request_cannot_replace_the_reply():
+    assert compose_measured(
+        "What stays in memory, and how is it found?", WRITTEN, MEASURED, about_uptime,
+    ) == WRITTEN

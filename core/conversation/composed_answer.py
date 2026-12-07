@@ -110,10 +110,10 @@ def compose_measured(
     # One request, or none that could be separated: the reading is the answer.
     if not uncovered:
         return reading
-    # The channel covered nothing it could name, so this is the old case: it
-    # matched the message as a whole and the message is about one thing.
     if not covered:
-        return reading
+        # A whole-message match can come from background context. Without an
+        # owned request, this reading has no authority over the reply.
+        return str(reply or "")
 
     written = str(reply or "").strip()
     if refute is not None and written:

@@ -95,8 +95,26 @@ def test_this_session_is_a_different_question():
 
 
 def test_nothing_is_served_when_nothing_is_recorded(monkeypatch, tmp_path: Path):
-    from interface.routes.chat import _serve_lifetime
     import core.self.lifetime as module
+    from interface.routes.chat import _serve_lifetime
 
     monkeypatch.setattr(module, "_continuity_path", lambda: tmp_path / "absent.json")
     assert _serve_lifetime("how long have you been alive?", "her own words") == "her own words"
+
+
+
+def test_across_sessions_does_not_authorize_a_lifetime_rewrite(monkeypatch):
+    from core.self import lifetime
+    from interface.routes.chat import _serve_lifetime
+
+    question = (
+        "How do you decide which part of yourself can solve an unfamiliar problem? "
+        "Explain what runs when an exact calculation is needed and what you carry across sessions."
+    )
+    monkeypatch.setattr(lifetime, "describe_lifetime", lambda: "Recorded uptime from 55 runtime runs.")
+    answer = "I keep goals, experiences and procedures across restarts."
+
+    assert _serve_lifetime(question, answer) == answer
+    assert _serve_lifetime("How long have you been awake across all your restarts?", answer).startswith(
+        "Recorded uptime",
+    )
