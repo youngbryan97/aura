@@ -120,6 +120,8 @@ class GatewayRecordIndex:
         self.root = Path(root)
         self._entries: dict[str, GatewayRecordEntry] = {}
         self._built = False
+        self._refresh_pending = False
+        self._unreadable_in_pass: dict[str, float] = {}
         self._last_refresh = 0.0
         self._last_write_hint_scan = 0.0
         self._refresh_running = threading.Lock()  # held only by the refresher
@@ -151,7 +153,7 @@ class GatewayRecordIndex:
                     mtime = self._stat_mtime(record)
                     if mtime > 0.0:
                         files.append((mtime, record))
-        except OSError:
+        except FileNotFoundError:
             return []
         files.sort(reverse=True)
         return files
@@ -189,19 +191,27 @@ class GatewayRecordIndex:
                 previous = self._entries
             files = self._list_record_files()[: self.MAX_ENTRIES]
             fresh: dict[str, GatewayRecordEntry] = {}
+            unreadable: dict[str, float] = {}
+            pending = False
             parsed = 0
             for mtime, path in files:
                 key = str(path)
                 cached = previous.get(key)
-                if cached is not None and cached.mtime == mtime:
+                if not whole and cached is not None and cached.mtime == mtime:
                     fresh[key] = cached
                     continue
+                if not whole and self._unreadable_in_pass.get(key) == mtime:
+                    unreadable[key] = mtime
+                    continue
                 if not whole and parsed >= self.MAX_PARSE_PER_PASS:
-                    continue  # keep cached view for the rest; next pass resumes
+                    pending = True
+                    continue
                 entry = _parse_record(path, mtime)
                 parsed += 1
                 if entry is not None:
                     fresh[key] = entry
+                else:
+                    unreadable[key] = mtime
                 if not whole and parsed % self.PARSE_YIELD_EVERY == 0:
                     time.sleep(self.PARSE_YIELD_S)  # hand the GIL to the loop
             with self._swap_lock:
@@ -217,7 +227,10 @@ class GatewayRecordIndex:
                     fresh = {entry.path: entry for entry in kept}
                 self._entries = fresh
                 self._built = True
+                self._refresh_pending = pending
+                self._unreadable_in_pass = unreadable if pending else {}
                 self._last_refresh = time.monotonic()
+                self._last_write_hint_scan = self._last_refresh
         except (OSError, RuntimeError, ValueError, TypeError, MemoryError) as exc:
             # The refresher must never die loudly; the next search re-kicks it.
             logger.warning("Gateway record index refresh failed: %s", exc)
@@ -281,14 +294,28 @@ class GatewayRecordIndex:
         """Start a background refresh if one is not already running."""
         if _HELD.is_set():
             return
+        if (self._built and not self._refresh_pending and not self._stale()
+                and time.monotonic() - self._last_write_hint_scan < self.WRITE_HINT_MIN_INTERVAL_S):
+            return
         if not self._refresh_running.acquire(blocking=False):
             return
         thread = threading.Thread(
-            target=self._do_refresh,
+            target=self._refresh_if_due,
             name="gateway-record-index-refresh",
             daemon=True,
         )
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            self._refresh_running.release()
+            logger.warning("Gateway record index could not start a refresh: %s", exc)
+
+    def _refresh_if_due(self) -> None:
+        if _HELD.is_set() or (self._built and not self._refresh_pending
+                               and not self._stale() and not self._write_hint_due()):
+            self._refresh_running.release()
+            return
+        self._do_refresh()
 
     def _stale(self) -> bool:
         if _HELD.is_set():
@@ -296,14 +323,13 @@ class GatewayRecordIndex:
         return (time.monotonic() - self._last_refresh) > self.REFRESH_INTERVAL_S
 
     def _write_hint_due(self) -> bool:
-        """Cheap freshness hint: a handful of directory stats, nothing more.
+        """Check for changed directories on the refresh worker.
 
         The previous implementation globbed every *.json in any
         recently-touched subdirectory ON THE CALLER THREAD — inside
         Will.decide on the live event loop, that scan ran 5.8s under load
         (stall dump 2026-07-03 00:51) and killed a user's chat turn.
-        Callers may only pay O(#subdirs) stat calls; all real filesystem
-        work belongs to the background refresher.
+        Even directory stats can stall. Callers only schedule this work.
         """
         if not self._built:
             return False
@@ -316,6 +342,9 @@ class GatewayRecordIndex:
             for child in self.root.iterdir():
                 if self._is_family(child) and self._stat_mtime(child) >= wall_last_refresh - 1.0:
                     return True
+        except FileNotFoundError:
+            # A removed store also invalidates the previous snapshot.
+            return True
         except OSError as exc:
             logger.debug("Gateway record write-hint stat skipped: %s", exc)
         return False
@@ -347,9 +376,9 @@ class GatewayRecordIndex:
 
     def recent(self, *, cause: str) -> list[GatewayRecordEntry]:
         """Read the current projection of a single canonical producer."""
-        if not self._built or self._stale() or self._write_hint_due():
-            self._kick_refresh()
-        return sorted((entry.detached() for entry in self._entries.values() if entry.cause == cause),
+        snapshot = self._entries
+        self._kick_refresh()
+        return sorted((entry.detached() for entry in snapshot.values() if entry.cause == cause),
                       key=lambda entry: (entry.written_at, entry.memory_id), reverse=True)
 
     def stamped(self, key: str) -> list[GatewayRecordEntry]:
@@ -359,11 +388,9 @@ class GatewayRecordIndex:
         (MemoryFacade.search_by_feeling, search_by_context). Like `search` it
         never blocks on a refresh: a cold index can serve completed live writes.
         """
-        if not self.root.exists():
-            return []
-        if not self._built or self._stale() or self._write_hint_due():
-            self._kick_refresh()
-        return [entry.detached() for entry in self._entries.values() if entry.metadata.get(key)]
+        snapshot = self._entries
+        self._kick_refresh()
+        return [entry.detached() for entry in snapshot.values() if entry.metadata.get(key)]
 
     def search(
         self, query: str, limit: int = 5, *,
@@ -375,15 +402,14 @@ class GatewayRecordIndex:
         A cold reader schedules a refresh for older records.
         """
         query_text = str(query or "").strip()
-        if not query_text or not self.root.exists():
+        if not query_text:
             return []
         terms = self.extract_terms(query_text)
-        if not self._built or self._stale() or self._write_hint_due():
-            self._kick_refresh()
-        candidates = list(self._entries.values())
+        snapshot = self._entries
+        self._kick_refresh()
 
         scored: list[tuple[float, float, GatewayRecordEntry]] = []
-        for entry in candidates:
+        for entry in snapshot.values():
             if admits is not None and not admits(entry.content, MappingProxyType(entry.metadata)):
                 continue
             score = self._score(entry, terms)

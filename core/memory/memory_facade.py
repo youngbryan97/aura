@@ -577,9 +577,6 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             root = Path(get_memory_write_gateway().root)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
             root = state_root() / "memory"
-        if not root.exists():
-            return []
-
         from core.memory.gateway_record_index import get_gateway_record_index
 
         results: list[dict[str, Any]] = []

@@ -7,6 +7,7 @@ immediate pickup of fresh writes, and scoring parity with the legacy scan
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -86,6 +87,43 @@ def test_warm_search_uses_index_without_reparsing(tmp_path, monkeypatch):
     assert results[0][1].content.startswith("reactor maintenance")
 
 
+def test_recall_keeps_serving_the_snapshot_during_a_slow_disk_probe(tmp_path, monkeypatch):
+    _write_record(tmp_path, "note", "the reactor maintenance finished", pin=True)
+    index = GatewayRecordIndex(tmp_path)
+    index.resync()
+    index._last_write_hint_scan = 0.0
+    caller = threading.get_ident()
+    entered, release = threading.Event(), threading.Event()
+    original_iterdir = Path.iterdir
+    original_stat = Path.stat
+
+    def iterdir(path):
+        if path == tmp_path:
+            assert threading.get_ident() != caller, "recall listed the store on the caller thread"
+            entered.set()
+            assert release.wait(5)
+        return original_iterdir(path)
+
+    def stat(path, **kwargs):
+        if path == tmp_path:
+            assert threading.get_ident() != caller, "recall statted the store on the caller thread"
+        return original_stat(path, **kwargs)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "iterdir", iterdir)
+            patch.setattr(Path, "stat", stat)
+            assert index.search("reactor maintenance")[0][1].memory_id == "note"
+            assert entered.wait(5)
+            assert index.recent(cause="")[0].memory_id == "note"
+            assert index.stamped("session_memory_pin")[0].memory_id == "note"
+            release.set()
+            assert index._refresh_running.acquire(timeout=5)
+            index._refresh_running.release()
+    finally:
+        release.set()
+
+
 def test_fresh_write_is_visible_before_next_full_refresh(tmp_path):
     _write_record(tmp_path, "old", "ancient logbook entry about tides")
     index = GatewayRecordIndex(tmp_path)
@@ -106,6 +144,22 @@ def test_fresh_write_is_visible_before_next_full_refresh(tmp_path):
 
     assert results, "a just-written record must become recallable within seconds"
     assert "lighthouse" in results[0][1].content
+
+
+def test_bounded_refresh_progresses_past_unreadable_records(tmp_path, monkeypatch):
+    _write_record(tmp_path, "a", "a readable record")
+    for name in ("b", "c", "d"):
+        (tmp_path / "episodic" / f"{name}.json").write_text("{", encoding="utf-8")
+    index = GatewayRecordIndex(tmp_path)
+    monkeypatch.setattr(index, "MAX_PARSE_PER_PASS", 1)
+
+    for _ in range(4):
+        index._kick_refresh()
+        assert index._refresh_running.acquire(timeout=5)
+        index._refresh_running.release()
+
+    assert not index._refresh_pending
+    assert index.search("readable")[0][1].memory_id == "a"
 
 
 def test_pinned_records_outrank_equal_matches(tmp_path):
