@@ -71,6 +71,7 @@ DEFAULT_CPU_PCT = CPU_HIGH
 DEFAULT_RAM_PCT = RAM_HIGH
 MIN_TOKEN_MULTIPLIER = 0.25
 MAX_TOKEN_MULTIPLIER = 1.5
+CONSERVATION_CONTEXT_DEPTH = 0.5
 
 
 @dataclass
@@ -175,13 +176,21 @@ class ComputeOrchestrator:
             hedonic, token_mult = self._read_hedonic_allocation()
             sampled_at = time.monotonic()
             thermal_ok = None if self._thermal_level is None else self._thermal_level < THERMAL_CRITICAL_LEVEL
-            readable = self._last_resource_sample_error is None and thermal_ok is not None
+            readable = self._host_observed and self._last_resource_sample_error is None and thermal_ok is not None
+            critical = cpu > CPU_CRITICAL or ram > RAM_CRITICAL or thermal_ok is False
+            if critical or not readable:
+                token_mult = min(token_mult, 1.0)
+                context_depth = CONSERVATION_CONTEXT_DEPTH
+            else:
+                if cpu > CPU_HIGH or ram > RAM_HIGH:
+                    token_mult = min(token_mult, 1.0)
+                context_depth = self._compute_depth(cpu, ram, hedonic, token_mult)
             state = ResourceState(
                 cpu_pct=cpu, ram_pct=ram, temp_c=temp,
                 hedonic_score=hedonic,
-                token_multiplier=min(token_mult, 1.0 if cpu > CPU_HIGH else token_mult),
+                token_multiplier=token_mult,
                 background_tasks_allowed=self._compute_bg_tasks(cpu, ram, hedonic) if readable and thermal_ok else 0,
-                context_depth_factor=self._compute_depth(cpu, ram, hedonic, token_mult),
+                context_depth_factor=context_depth,
                 thermal_ok=thermal_ok, thermal_level=self._thermal_level,
                 observation_source=self._observation_source,
             )
@@ -196,6 +205,7 @@ class ComputeOrchestrator:
                 self._health = ComponentHealth(
                     1.0, "hardware readings reached the compute allocation",
                     sampled_at=sampled_at, valid_until=sampled_at + 2 * UPDATE_INTERVAL,
+                    measurement_source="host:compute_orchestrator",
                 )
                 self._anxiety_ema = 0.85 * self._anxiety_ema + 0.15 * state.resource_anxiety
                 if self._anxiety_ema > 0.5:
@@ -210,14 +220,14 @@ class ComputeOrchestrator:
 
     def get_token_multiplier(self) -> float:
         """Current token budget multiplier — applied to max_tokens."""
-        if self._state:
-            return self._state.token_multiplier
+        if (state := self._state) is not None:
+            return state.token_multiplier if self.observe_health().score == 1.0 else min(state.token_multiplier, 1.0)
         return 1.0
 
     def get_context_depth(self) -> float:
         """Current context depth factor — applied to memory retrieval."""
-        if self._state:
-            return self._state.context_depth_factor
+        if (state := self._state) is not None:
+            return state.context_depth_factor if self.observe_health().score == 1.0 else CONSERVATION_CONTEXT_DEPTH
         return 1.0
 
     def can_run_background_task(self) -> bool:
@@ -228,7 +238,10 @@ class ComputeOrchestrator:
 
     def get_context_block(self) -> str:
         if self._state:
-            return self._state.to_context_block()
+            observation = self.observe_health()
+            if observation.score == 1.0:
+                return self._state.to_context_block()
+            return f"Compute allocation is conserving resources. Current hardware evidence is unavailable: {observation.reason}."
         return ""
 
     def is_alive(self) -> bool:
@@ -249,8 +262,12 @@ class ComputeOrchestrator:
     def get_status(self) -> dict[str, Any]:
         """Machine-readable liveness and allocation report for health probes."""
         state = self._state
+        health = self.observe_health()
         return {
-            "alive": self.is_alive(),
+            "alive": health.score == 1.0,
+            "health_score": health.score,
+            "health_reason": health.reason,
+            "allocation_current": health.score == 1.0,
             "last_update": self._last_update,
             "throttle_count": self._throttle_count,
             "anxiety_ema": round(self._anxiety_ema, 4),

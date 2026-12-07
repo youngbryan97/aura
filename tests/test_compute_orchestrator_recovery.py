@@ -158,6 +158,7 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch)
     monkeypatch.setattr(co, "UPDATE_INTERVAL", 0.15)
     monkeypatch.setattr(background_policy, "background_activity_allowed", lambda *_args, **_kwargs: True)
     orchestrator = co.ComputeOrchestrator()
+    monkeypatch.setattr(orchestrator, "_read_hedonic_allocation", lambda: (1.0, 1.5))
     monkeypatch.setattr(service_access, "optional_service", lambda _name, default=None: orchestrator)
     practice = SelfPlayFlywheel()
 
@@ -173,6 +174,8 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch)
         assert practice._still_allowed()
         allocated = orchestrator.current_state
         assert allocated.thermal_level == 0 and allocated.temp_c is None
+        assert orchestrator.get_token_multiplier() == 1.5
+        assert orchestrator.get_status()["allocation_current"] is True
 
         level = 3
         for _ in range(80):
@@ -181,9 +184,14 @@ async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch)
             await asyncio.sleep(0.01)
         assert orchestrator.current_state.thermal_ok is False
         assert not practice._still_allowed()
+        assert orchestrator.get_token_multiplier() == 1.0
+        assert orchestrator.get_context_depth() == co.CONSERVATION_CONTEXT_DEPTH
     finally:
         await orchestrator.stop()
     assert orchestrator.observe_health().score is None
+    assert orchestrator.get_status()["allocation_current"] is False
+    assert orchestrator.get_status()["health_score"] is None
+    assert "Current hardware evidence is unavailable" in orchestrator.get_context_block()
 
 
 @pytest.mark.asyncio
@@ -193,6 +201,7 @@ async def test_unavailable_sensors_cannot_activate_a_resource_mood(monkeypatch):
     simulated = SimulatedResourceObserver(scenario_id="allocation", memory_percent=99)
     monkeypatch.setattr(co, "get_resource_observer", lambda: simulated)
     orchestrator = co.ComputeOrchestrator()
+    monkeypatch.setattr(orchestrator, "_read_hedonic_allocation", lambda: (1.0, 1.5))
     orchestrator._anxiety_ema = 0.8
     damages = []
     monkeypatch.setattr(orchestrator, "_push_anxiety_to_affect", damages.append)
@@ -200,6 +209,8 @@ async def test_unavailable_sensors_cannot_activate_a_resource_mood(monkeypatch):
     state = await orchestrator.update()
 
     assert state.is_critical
+    assert state.token_multiplier == 1.0
+    assert state.context_depth_factor == co.CONSERVATION_CONTEXT_DEPTH
     assert orchestrator.observe_health().score is None
     assert not orchestrator.can_run_background_task()
     assert damages == []
