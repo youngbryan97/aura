@@ -141,6 +141,11 @@ class _IntegerBounds:
 class _IntegerInterval:
     low: int
     high: int
+    zero_excluded: bool = False
+
+    @property
+    def may_be_zero(self) -> bool:
+        return self.low <= 0 <= self.high and not self.zero_excluded
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +164,7 @@ class _IntervalFloor:
         interval = self.interval(value)
         if interval.low == interval.high == 0:
             return False
-        if interval.high < 0 or interval.low > 0:
+        if not interval.may_be_zero:
             return True
         raise _UnknownAbstraction
 
@@ -168,30 +173,33 @@ class _IntervalFloor:
             return ARITHMETIC[head](left, right)
 
         a, b = self.interval(left), self.interval(right)
-        if head in {"over", "left over"} and b.low <= 0 <= b.high:
+        if head in {"over", "left over"} and b.may_be_zero:
             raise _UnknownAbstraction
         if head == "left over":
             # The remainder has the sign of the divisor and smaller magnitude.
-            low, high = (0, b.high - 1) if b.low > 0 else (b.low + 1, 0)
+            low, high = min(0, b.low + 1), max(0, b.high - 1)
         elif head == "same as":
             if a.high < b.low or b.high < a.low:
                 return 0
             if a.low == a.high == b.low == b.high:
                 return 1
+            if (a.low == a.high == 0 and not b.may_be_zero) or (b.low == b.high == 0 and not a.may_be_zero):
+                return 0
             low, high = 0, 1
         elif head in {"plus", "minus", "times", "over", "below"}:
-            # Each remaining operation is monotone in either operand with the
-            # other fixed. The divisor has a fixed sign for floor division.
+            # These operations attain their extrema at the corners. For a
+            # divisor whose domain crosses zero, check each sign separately.
+            rhs = (b.low, -1, 1, b.high) if head == "over" and b.low < 0 < b.high else (b.low, b.high)
             compute = ARITHMETIC[head]
-            self.meter.step(4)
-            corners = (compute(a.low, b.low), compute(a.low, b.high),
-                       compute(a.high, b.low), compute(a.high, b.high))
+            self.meter.step(2 * len(rhs))
+            corners = tuple(compute(left_end, right_end) for left_end in (a.low, a.high) for right_end in rhs)
             low, high = min(corners), max(corners)
         else:
             raise _UnknownAbstraction
         self.meter.check_value(low)
         self.meter.check_value(high)
-        return low if low == high else _IntegerInterval(low, high)
+        nonzero = head == "times" and not (a.may_be_zero or b.may_be_zero)
+        return low if low == high else _IntegerInterval(low, high, zero_excluded=nonzero)
 
 
 @dataclass(frozen=True, slots=True)
@@ -468,13 +476,18 @@ def bound_integer_floor_program(
         cell = tuple((name, domains[name]) for name in program.scope)
         if any(not group for _, group in cell):
             return None
+        cell = tuple((name, group[::-1] if isinstance(group, range) and group.step < 0 else group)
+                     for name, group in cell)
         axes, values = _affine_inputs(cell, meter)
         bounds = axes.bounds or {}
-        env = tuple(
-            _IntegerInterval(bounds[index].low, bounds[index].high)
-            if index in bounds else meter.check_value(values[index])
-            for index in range(len(cell))
-        )
+        env = []
+        for index, (_, group) in enumerate(reversed(cell)):
+            axis = bounds.get(index)
+            if axis is None:
+                env.append(meter.check_value(values[index]))
+                continue
+            meter.step(len(group.pieces).bit_length() if isinstance(group, IntegerProgressions) else 1)
+            env.append(_IntegerInterval(axis.low, axis.high, zero_excluded=0 not in group))
         algebra = _IntervalFloor(meter)
         meter.algebra = algebra
         result = algebra.interval(run(program.code, env, meter=meter))

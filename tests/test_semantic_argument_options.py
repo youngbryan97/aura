@@ -471,6 +471,7 @@ def test_effect_obligation_checks_the_class_without_listing_distinct_outputs():
 
 def test_effect_observation_proves_a_varying_integer_without_enumerating_values():
     from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerProgressions
     from core.cognition.the_floor_she_stands_on import OVER, PLUS, TIMES, V
 
     x, y = V("x"), V("y")
@@ -491,6 +492,11 @@ def test_effect_observation_proves_a_varying_integer_without_enumerating_values(
     assert partial.assess(required, {}).unobserved == {"out"}
     assert partial.assess(prohibited, {}).unobserved == {"out"}
     assert partial.assess(required, {"y": 1}).satisfied
+
+    nonzero = IntegerProgressions((range(-10**30, 0), range(1, 10**30)))
+    split = EffectForecast(signature, integer_outputs=(("out", program),), input_domains=axes | {"y": nonzero})
+    assert split.assess(required, {}).satisfied
+    assert split.assess(prohibited, {}).refuted
 
 
 def test_effect_proof_uses_only_inputs_demanded_by_the_observed_branch():

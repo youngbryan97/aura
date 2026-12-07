@@ -228,7 +228,7 @@ def test_an_intermediate_outside_the_integer_budget_cannot_be_cancelled_away():
     assert classify_floor_program(comparison, inputs, max_cells=1, integer_bits=9).counts == ((1, 10),)
 
 
-@pytest.mark.parametrize("divisors", [range(3, 7), range(-7, -3)])
+@pytest.mark.parametrize("divisors", [range(3, 7), range(-7, -3), range(9, -10, -2)])
 def test_integer_quotient_and_remainder_bounds_are_sound_for_both_signs(divisors):
     from core.cognition.the_floor_she_stands_on import LEFTOVER, OVER, _Meter
 
@@ -240,6 +240,21 @@ def test_integer_quotient_and_remainder_bounds_are_sound_for_both_signs(divisors
         low, high = bounds
         assert all(low <= run(term.code, (y, x)) <= high for x, y in itertools.product(*axes.values()))
         assert bound_integer_floor_program(term, axes | {"y": range(-1, 2)}, meter=_Meter(100)) is None
+
+
+def test_disconnected_domains_prove_a_nonzero_product_through_a_branch():
+    from core.cognition.integer_possibilities import IntegerProgressions
+    from core.cognition.the_floor_she_stands_on import OVER, _Meter
+
+    extent = 10**30
+    x, y = V("x"), V("y")
+    product = TIMES(x, y)
+    term = OpenFloorProgram.from_expression(IF(SAME(product, N(0)), N(-1), OVER(x, product)), ("x", "y"))
+    remaining = IntegerProgressions((range(-extent, 0), range(1, extent)))
+    meter = _Meter(200, integer_bits=256)
+    assert bound_integer_floor_program(term, {"x": remaining, "y": remaining}, meter=meter) == (-extent, extent)
+    assert meter.used < 100
+    assert bound_integer_floor_program(term, {"x": range(-extent, extent), "y": remaining}, meter=_Meter(200)) is None
 
 
 def test_range_classes_compute_a_shared_result_without_walking_either_side():
