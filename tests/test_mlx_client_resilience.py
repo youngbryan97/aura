@@ -1697,8 +1697,10 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
         client._current_gen_future = future
         client._current_request_id = req_id
         abort_calls = []
+        event_loop_thread = threading.get_ident()
 
         def abort(reason, *, expected_request_id):
+            assert threading.get_ident() != event_loop_thread
             abort_calls.append((reason, expected_request_id))
             return True
 

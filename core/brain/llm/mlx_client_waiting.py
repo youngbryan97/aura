@@ -12,6 +12,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from core.brain.llm.prefill_ceiling import note_cpu_lane_could_not_start
+from core.runtime.task_ownership import drain_owned_awaitable
 from core.runtime.wall_clock import monotonic_time
 
 if TYPE_CHECKING:
@@ -424,7 +425,7 @@ class _WaitsForTheResult:
                 logger.debug("MLX live memory pressure probe unavailable: %s", exc)
         return memory_snapshot
 
-    def _wait_for_generation_result_part_3(
+    async def _wait_for_generation_result_part_3(
         self,
         foreground_request: bool,
         future: SharedFuture,
@@ -458,10 +459,23 @@ class _WaitsForTheResult:
             foreground_request=foreground_request,
         )
         try:
-            self.force_abort_active_generation(
-                "memory_pressure_during_generation", expected_request_id=req_id
+            # The process join and IPC reconciliation may block. Keep the
+            # current request's ownership until that blocking work settles,
+            # even if waiting for this reply was cancelled in the meantime.
+            abort = await drain_owned_awaitable(
+                asyncio.to_thread(
+                    self.force_abort_active_generation,
+                    "memory_pressure_during_generation",
+                    expected_request_id=req_id,
+                ),
+                name="MLXMemoryPressureAbort",
+                owner=req_id,
+                allow_during_shutdown=True,
             )
+            abort.task.result()
             _cancel_shared_future(future)
+            if abort.cancellation is not None:
+                raise abort.cancellation
         except (
             OSError,
             AttributeError,
@@ -847,7 +861,9 @@ class _WaitsForTheResult:
                         observed=(f"{os.path.basename(self.model_path)}:{memory_snapshot.reason}"),
                     )
                     if not live_override.active:
-                        self._wait_for_generation_result_part_3(foreground_request, future, memory_snapshot, req_id)
+                        await self._wait_for_generation_result_part_3(
+                            foreground_request, future, memory_snapshot, req_id
+                        )
                         return None
 
                 if self._process is not None and not self._process.is_alive():

@@ -200,3 +200,42 @@ def test_progress_owner_distinguishes_long_prefill_from_dead_worker(monkeypatch,
             assert not future.cancelled()
 
     asyncio.run(run())
+
+
+def test_memory_pressure_abort_settles_before_cancelled_waiter_releases_ownership(monkeypatch):
+    async def run():
+        client = MLXLocalClient(model_path="/models/test-small")
+        client._record_degraded_event = lambda *args, **kwargs: None
+        request = "owned-pressure-abort"
+        future = asyncio.get_running_loop().create_future()
+        client._pending_generations[request] = future
+        entered = threading.Event()
+        release = threading.Event()
+        event_loop_thread = threading.get_ident()
+
+        def abort(reason, *, expected_request_id):
+            assert reason == "memory_pressure_during_generation"
+            assert expected_request_id == request
+            assert threading.get_ident() != event_loop_thread
+            entered.set()
+            assert release.wait(timeout=3.0)
+            return True
+
+        monkeypatch.setattr(client, "force_abort_active_generation", abort)
+        pressure = SimpleNamespace(reason="measured allocation limit")
+        task = asyncio.create_task(
+            client._wait_for_generation_result_part_3(True, future, pressure, request)
+        )
+        try:
+            assert await asyncio.to_thread(entered.wait, 2.0)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert future.cancelled()
+        assert request not in client._pending_generations
+
+    asyncio.run(run())

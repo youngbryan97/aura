@@ -8633,7 +8633,6 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             # running — the abort's own damage, not the wedge's.
             self._release_request_lock_if_aborted(reason)
             self._clear_detached_worker_requests()
-            gc.collect()
         finally:
             if acquired:
                 try:
@@ -9933,15 +9932,16 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         # pressure they are insufficient because the model process itself can
         # push macOS into swap or jetsam before a token is produced.
         try:
-            memory_snapshot = get_memory_pressure_snapshot()
+            memory_snapshot = await asyncio.to_thread(get_memory_pressure_snapshot)
+            if memory_snapshot.should_gc:
+                await asyncio.to_thread(gc.collect)
+                memory_snapshot = await asyncio.to_thread(get_memory_pressure_snapshot, force_refresh=True)
             kwargs = _apply_memory_pressure_generation_controls(
                 kwargs,
                 memory_snapshot,
                 default_max_tokens=self.max_tokens,
             )
             kwargs.pop("tool_budget_definitions", None)
-            if memory_snapshot.should_gc:
-                gc.collect()
             # Consume the override only when the refusal it would bypass is
             # actually about to fire; a guard that never triggers must not
             # spend the emergency budget.
@@ -10943,7 +10943,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                         # that produced the empty answer may have died. A
                         # fresh request would be refused in any of those
                         # states, and this one carries the same cost.
-                        refusal = self._inline_retry_refusal()
+                        refusal = await asyncio.to_thread(self._inline_retry_refusal)
                         if refusal:
                             logger.info(
                                 "[MLX] Skipping inline retry for %s: %s.",
