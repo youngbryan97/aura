@@ -31,6 +31,23 @@ def _authority(tmp_path, *, now=None, legacy_paths=()):
     )
 
 
+def test_a_write_checks_consent_at_its_commit_boundary(tmp_path, monkeypatch):
+    authority = _authority(tmp_path)
+    allows = authority.allows
+    seen = []
+
+    def observe(*args, **kwargs):
+        if args[2] == "persist":
+            seen.append(authority._lock._is_owned())
+        return allows(*args, **kwargs)
+
+    monkeypatch.setattr(authority, "allows", observe)
+    authority.revoke_consent("alice", receipt_id="stop")
+    record, receipt = authority.record("alice", kind="shared_ground", content="A conversation reference")
+    assert seen == [True]
+    assert not record.durable and not receipt.durable
+
+
 def test_health_is_shared_and_derived_from_authenticated_readback(tmp_path):
     from core.adaptation.autonomous_resilience import IntegrationAuditor
     from core.cognitive.autopoiesis import AutopoiesisEngine

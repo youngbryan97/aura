@@ -465,13 +465,9 @@ class RelationalMemoryAuthority:
         if not bounded_content:
             raise ValueError("relational memory content must be non-empty")
         now = float(self._now())
-        if expires_at is not None and float(expires_at) <= now:
-            raise ValueError("relational memory expiry must be in the future")
         digest = str(evidence_digest or "").strip()[:128] or hashlib.sha256(
             f"{agent_id}\n{kind}\n{bounded_content}".encode("utf-8", errors="replace")
         ).hexdigest()
-        durable = self.persistence_available and self.allows(agent_id, kind, "persist", now=now)
-        grant_id = self._matching_grant_id(agent_id, kind, "persist", now) if durable else ""
         record = RelationalMemoryRecord(
             record_id=f"relmem-{uuid.uuid4().hex}",
             agent_id=agent_id,
@@ -484,11 +480,19 @@ class RelationalMemoryAuthority:
             created_at=now,
             updated_at=now,
             expires_at=float(expires_at) if expires_at is not None else None,
-            durable=durable,
-            consent_grant_id=grant_id,
+            durable=False,
+            consent_grant_id="",
             metadata=self._bounded_metadata(metadata),
         )
         with self._lock:
+            now = float(self._now())
+            if record.expires_at is not None and record.expires_at <= now:
+                raise ValueError("relational memory expiry must be in the future")
+            durable = self.persistence_available and self.allows(agent_id, kind, "persist", now=now)
+            grant_id = self._matching_grant_id(agent_id, kind, "persist", now) if durable else ""
+            record.durable = durable
+            record.consent_grant_id = grant_id
+            record.created_at = record.updated_at = now
             persistence_failed = False
             failure_reason = ""
             records_before = copy.deepcopy(self._records) if durable else {}
