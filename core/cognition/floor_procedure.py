@@ -26,18 +26,22 @@ _SIGNATURE = Signature(
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class ObservedFloorProblem:
-    """A checked input contract and its originating observation."""
+    """An immutable snapshot of a checked input and its originating observation."""
 
-    request: FloorProblemRequest
+    request_json: str
     roots: frozenset[str]
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.request, FloorProblemRequest):
+    def __init__(self, request: FloorProblemRequest, roots: frozenset[str]) -> None:
+        if not isinstance(request, FloorProblemRequest):
             raise TypeError("Floor problem needs a validated typed request")
-        if not self.roots or MODEL_ROOT in self.roots or UNKNOWN_ROOT in self.roots:
+        provenance = frozenset(roots)
+        if (not provenance or provenance & {MODEL_ROOT, UNKNOWN_ROOT}
+                or any(not isinstance(root, str) or not root.strip() for root in provenance)):
             raise ValueError("Floor observation needs known non-model provenance")
+        object.__setattr__(self, "request_json", request.model_dump_json(by_alias=True))
+        object.__setattr__(self, "roots", provenance)
 
 
 def register_floor_analysis(registry: ProcedureRegistry) -> Procedure:

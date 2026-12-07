@@ -291,6 +291,27 @@ async def test_explicit_chat_runs_the_planned_solver_and_publishes_its_receipt()
     assert await read_explicit_floor_problem("Here is its schema: " + json.dumps(problem)) is None
 
 
+async def test_floor_uses_the_observed_problem_after_the_callers_model_changes():
+    from core.cognition.floor_problem import floor_receipt_matches
+    from core.cognition.floor_procedure import FLOOR_PROBLEM, ObservedFloorProblem
+    from core.cognition.her_ways_of_thinking import integer_decision_proof
+    from core.cognition.invoking_herself import Concern
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+
+    admitted = FloorProblemRequest.model_validate(read_quantified_integer_problem("max x in [0, 4]: x"))
+    expected = admitted.model_copy(deep=True)
+    observation = ObservedFloorProblem(admitted, frozenset({"observed problem"}))
+    admitted.problem.decisions[0].choices.stop = 10
+    assert solve_floor_problem(admitted)["value"] == 9
+
+    receipt = await integer_decision_proof(Concern(
+        "max x in [0, 4]: x", "integer decision proof",
+        problems={FLOOR_PROBLEM: {"observation": observation}},
+    ))
+    assert receipt is not None and receipt["value"] == 4
+    assert floor_receipt_matches(receipt, expected) and not floor_receipt_matches(receipt, admitted)
+
+
 async def test_native_chat_answers_a_complete_quantified_math_exercise():
     from interface.routes.chat_preflight import _read_native_chat_answer
     from core.verify.turn_receipt import recording_turn
