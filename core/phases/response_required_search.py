@@ -165,8 +165,13 @@ class _RunsTheRequiredSearch:
         ).strip()
         named_url = _first_named_url(visible_objective)
         if named_url and cap is not None and not runtime_context.get("her_own_turn"):  # a remark of hers fetches nothing
+            from core.cognition.invoking_herself import document_read_arguments
+
+            arguments = await asyncio.to_thread(document_read_arguments, visible_objective, named_url)
+            if arguments is None:
+                return False
             fetched = await self._fetch_named_url_evidence(
-                state, cap, named_url, origin=origin, runtime_context=runtime_context
+                state, cap, named_url, origin=origin, runtime_context=runtime_context, arguments=arguments,
             )
             if fetched:
                 return True
@@ -349,6 +354,7 @@ class _RunsTheRequiredSearch:
         *,
         origin: str,
         runtime_context: dict,
+        arguments: dict[str, Any],
     ) -> bool:
         """Read the document the person named and stamp it as this turn's evidence.
 
@@ -382,7 +388,7 @@ class _RunsTheRequiredSearch:
         }
         try:
             result = await asyncio.wait_for(
-                cap.execute("http_request", {"url": url, "method": "GET"}, context),
+                cap.execute("http_request", arguments, context),
                 timeout=35.0,
             )
         except (

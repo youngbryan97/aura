@@ -25,6 +25,23 @@ def test_no_address_means_nothing_to_read():
     assert asyncio.run(_collect_named_url_evidence("what is 2 + 2?")) is None
 
 
+@pytest.mark.parametrize("message", [
+    "Do a HEAD request on https://example.invalid/page",
+    "PUT https://example.invalid/page with a 10 second timeout",
+    "Should I use GET or HEAD on https://example.invalid/page?",
+])
+def test_document_prefetch_cannot_replace_a_named_operation(monkeypatch, message):
+    import interface.routes.chat as chat
+
+    async def unexpected_read(*args, **kwargs):
+        pytest.fail("Document prefetch tried to supply a different operation")
+
+    monkeypatch.setattr(chat._chat_capability_inventory, "_execute_governed_live_skill", unexpected_read)
+    evidence = asyncio.run(_collect_named_url_evidence(message))
+    assert evidence["ok"] is False
+    assert "requested operation" in evidence["error"]
+
+
 def test_the_address_is_read_and_carried(monkeypatch):
     seen = {}
 

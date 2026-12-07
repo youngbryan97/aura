@@ -609,11 +609,16 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
         url = ""
     if not url:
         return None
+    from core.cognition.invoking_herself import document_read_arguments
+
+    arguments = await asyncio.to_thread(document_read_arguments, user_message, url)
+    if arguments is None:
+        return {"ok": False, "url": url, "error": "A document read would change or leave open the requested operation."}
     try:
         result = await asyncio.wait_for(
             _chat_capability_inventory._execute_governed_live_skill(
                 "http_request",
-                {"url": url, "method": "GET"},
+                arguments,
                 objective=user_message,
                 extra_context={
                     "route": "chat.named_url_evidence",

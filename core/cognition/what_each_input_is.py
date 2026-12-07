@@ -935,6 +935,7 @@ def _source_qualified_inquiry(
     sentences = tuple(doc.sents)
     requested = requested_predicates(doc)
     candidates = []
+    restored_act: set[int] = set()
     for sentence in sentences:
         predicate = sentence.root
         children = tuple(predicate.children)
@@ -954,6 +955,18 @@ def _source_qualified_inquiry(
         topics = [word for word in children if word.dep_ in ("dobj", "obj") and word.i > predicate.i]
         topics.extend(word for particle in children if particle.tag_ == "RP" and particle.i > predicate.i
                       for word in particle.children if word.dep_ in ("pobj", "pcomp"))
+        # In a subjectless imperative a postverbal nominal immediately after
+        # its particle can be tagged as a subject. The particle and the
+        # entire remaining nominal must form the complement.
+        if (not topics and not requested and predicate.tag_ == "VB"
+                and not any(word.dep_ in ("aux", "auxpass", "neg") for word in children)):
+            particles = [word for word in children if word.dep_ == "prt" and word.i == predicate.i + 1]
+            subjects = [word for word in children if word.dep_ == "nsubj"]
+            if (len(particles) == len(subjects) == 1
+                    and subjects[0].pos_ in ("NOUN", "PROPN")
+                    and subjects[0].left_edge.i == particles[0].i + 1
+                    and not any(word.pos_ in ("VERB", "AUX") for word in subjects[0].subtree)):
+                topics.append(subjects[0])
         for locator in children:
             if locator.dep_ != "prep" or locator.pos_ != "ADP":
                 continue
@@ -968,6 +981,13 @@ def _source_qualified_inquiry(
                     boundary == locator.left_edge.i - 1 and doc[boundary].text == ","
                 )
                 if fronted or trailing:
+                    if topic.dep_ == "nsubj":
+                        covered = {predicate.i, predicate.i + 1}
+                        covered.update(token.i for component in (locator, topic) for token in component.subtree)
+                        if not fronted or any(token.i not in covered and not (token.is_punct or token.is_space)
+                                              for token in sentence):
+                            continue
+                        restored_act.add(predicate.i)
                     candidates.append((predicate, sources[0], topic, locator.lemma_.casefold()))
 
         # A result noun can name the collection and topic together. The
@@ -1027,7 +1047,7 @@ def _source_qualified_inquiry(
     (predicate, subject, topic, preposition), = candidates
     right_edge = max(subject.right_edge.i, topic.right_edge.i)
     trailing = predicate.doc[right_edge + 1:predicate.sent.end]
-    if (requested != frozenset({predicate.i}) or any(not word.is_space and not word.is_punct for word in trailing)
+    if ((requested or restored_act) != {predicate.i} or any(not word.is_space and not word.is_punct for word in trailing)
             or any(child.dep_ == "conj" and child.pos_ in ("VERB", "AUX") for child in predicate.children)):
         return None, None, reserved
 
@@ -3130,6 +3150,7 @@ def _operation_grammar(plain: str, operations: Iterable[Any]) -> str:
 class _OperationMention:
     choice: str | None = None
     conflicted: bool = False
+    has_name: bool = False
 
 
 def _operation_mentions(said: str, info: Any, options: Collection[str]) -> _OperationMention:
@@ -3138,7 +3159,7 @@ def _operation_mentions(said: str, info: Any, options: Collection[str]) -> _Oper
     plain = _in_plain_words(said, _written_in(said))[0]
     doc, _ = _read_as_asked(_operation_grammar(plain, options))
     if doc is None:
-        return _OperationMention(conflicted=bool(plain.strip()))
+        return _OperationMention(conflicted=bool(plain.strip()), has_name=bool(plain.strip()))
     predicates = requested_predicates(doc)
     roles = {rule.label for rule in _argument_metadata(info) if isinstance(rule, ArgumentRole)}
     named = {index: doc[index].lemma_.casefold() for index in predicates if doc[index].lemma_.casefold() in names}
@@ -3153,10 +3174,10 @@ def _operation_mentions(said: str, info: Any, options: Collection[str]) -> _Oper
     mentions = {token.i for token in doc if token.text.casefold() in names or token.lemma_.casefold() in names}
     choices = set(named.values())
     if not predicates or mentions - named.keys() or len(choices) > 1:
-        return _OperationMention(conflicted=True)
+        return _OperationMention(conflicted=True, has_name=bool(mentions))
     if choices:
         selected, = choices
-        return _OperationMention(names[selected])
+        return _OperationMention(names[selected], has_name=True)
     return _OperationMention()
 
 

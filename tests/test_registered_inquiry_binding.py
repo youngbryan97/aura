@@ -60,6 +60,8 @@ async def test_lookup_registrations_with_the_same_open_input_surface_its_questio
     ("What does the Watershed Atlas say about glaciers?", {"query": "glaciers", "collection": "Watershed Atlas"}),
     ("Find 3 entries in your library on glaciers", {"query": "glaciers", "limit": 3, "collection": ""}),
     ("In the Watershed Atlas, look up glaciers", {"query": "glaciers", "collection": "Watershed Atlas"}),
+    ("In the Watershed Atlas, look up aquifer recharge.", {"query": "aquifer recharge", "collection": "Watershed Atlas"}),
+    ("In the Watershed Atlas, do not look up aquifer recharge.", None),
     ("Look up the history of glaciers in the Watershed Atlas.", None),
     ("Look up organizations in Finland", None),
     ("In the Watershed Atlas, remove glaciers", None),
@@ -185,6 +187,22 @@ async def test_an_open_web_attachment_reaches_the_binding_gap_before_prefetch(mo
     assert "‘on the internet’" in bindings[0].detail
     result = await desktop._what_the_world_says_for_the_turn(asked, asked, session_id="turn-work")
     assert result == (None, asked)
+
+
+@pytest.mark.asyncio
+async def test_an_unresolved_search_referent_does_not_send_the_instruction(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from interface.routes import chat_desktop_evidence as desktop
+
+    monkeypatch.setattr(desktop._chat_desktop_objective, "_a_page_she_read_awaits_her_answer", lambda: False)
+    monkeypatch.setattr(desktop, "is_done_and_not_said", lambda _: False)
+    monkeypatch.setattr(desktop._chat_memory_state, "_recent_completed_conversation_exchanges", AsyncMock(return_value=[]))
+    execute = AsyncMock(side_effect=AssertionError("unresolved request reached a search adapter"))
+    monkeypatch.setattr(desktop._chat_capability_inventory, "_execute_governed_live_skill", execute)
+    said = "Search that"
+    assert await desktop._what_the_world_says_for_the_turn(said, said, session_id="turn-work") == (None, said)
+    execute.assert_not_awaited()
 
 
 @pytest.mark.parametrize("topic", ["the history of the bicycle", "the history of the bicycle on the internet"])

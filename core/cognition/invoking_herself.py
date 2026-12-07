@@ -344,6 +344,24 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
     return arguments, gap if isinstance(gap, str) else gap.question
 
 
+def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | None:
+    """Keep document prefetch inside the requested HTTP operation."""
+    from core.cognition.what_each_input_is import _operation_mentions, bind_exact_operation_request
+    from core.runtime.argument_types import operation_argument_contracts
+    from core.skills.http_request import HttpRequestInput
+
+    operations = operation_argument_contracts(HttpRequestInput, "method")
+    mentioned = _operation_mentions(utterance, HttpRequestInput.model_fields["method"], operations)
+    if not mentioned.has_name:
+        return {"url": address, "method": "GET"}
+    if mentioned.conflicted or mentioned.choice != "GET":
+        return None
+    proof, _ = bind_exact_operation_request(HttpRequestInput, utterance, eligible={"get"})
+    if proof is None or proof.given.get("url") != address:
+        return None
+    return dict(proof.given)
+
+
 def observe_read_arguments(
     meta: Any, request: str, *, include_inquiry_defaults: bool = True,
 ) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:

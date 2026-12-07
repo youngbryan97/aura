@@ -1289,6 +1289,8 @@ async def _what_the_world_says_for_the_turn(
     # same: LIVE 17 November 2026, typed into her window, "You should be able to google them. All flights were
     # grounded on Friday. ..." went to the contract's collector and was searched as one query of the whole message.
     asked = await asyncio.to_thread(read_search_request, user_message, previous)
+    if asked.decided_by == "instruction" and not asked.query and not previous:
+        return None, effective_user_message
     instructed = (
         asked.decided_by == "instruction"
         or (asked.decided_by == "learned" and asked.about_the_world)
