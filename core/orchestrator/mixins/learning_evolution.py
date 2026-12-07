@@ -29,28 +29,6 @@ def _require_successful_meta_evolution(result):
     return result
 
 
-def _has_healthy_local_inference_endpoint(router) -> bool:
-    """Return whether the router can currently serve background work locally."""
-    endpoints = getattr(router, "endpoints", None)
-    monitor = getattr(router, "health_monitor", None)
-    if not isinstance(endpoints, dict) or monitor is None:
-        return False
-
-    peek = getattr(monitor, "peek_healthy", None)
-    if not callable(peek):
-        peek = getattr(monitor, "is_healthy", None)
-    if not callable(peek):
-        return False
-
-    for endpoint in endpoints.values():
-        if not bool(getattr(endpoint, "is_local", False)):
-            continue
-        name = str(getattr(endpoint, "name", "") or "")
-        if name and bool(peek(name)):
-            return True
-    return False
-
-
 class LearningEvolutionMixin:
     """Handles learning from exchanges, self-update, meta-evolution, and sovereign self-modification."""
 
@@ -90,8 +68,9 @@ class LearningEvolutionMixin:
 
             kg = getattr(self, "knowledge_graph", None)
             if not kg:
-                from core.container import ServiceContainer
-
+                # The module's own ServiceContainer: an import of it here made the name local to the whole function,
+                # and every exchange with a knowledge graph already held raised UnboundLocalError further down (LIVE
+                # 6 December 2026, from 15:57): nothing of the exchange went on to her long-term memory.
                 kg = ServiceContainer.get("knowledge_graph", default=None)
                 if kg is not None:
                     self.knowledge_graph = kg
@@ -105,84 +84,18 @@ class LearningEvolutionMixin:
                 content=exchange_summary, type="observation", source="conversation", confidence=0.6
             )
 
-            # 2. Use LLM to extract structured knowledge (if cognitive engine available)
-            if self.cognitive_engine:
-                try:
-                    from core.brain.types import ThinkingMode
+            # 2. What the person told her is kept by her continuous learning, read by her readers
+            # (core/learning/continuous_learning.py, core/cognition/what_a_person_tells.py). Her model was asked here
+            # until 6 December 2026 to extract facts and preferences from the exchange, her own reply included, and
+            # what it wrote was kept as knowledge with the confidence it gave itself.
 
-                    extraction_prompt = (
-                        "Extract any factual knowledge, user preferences, or skills demonstrated "
-                        "from this conversation exchange. Return a JSON array of objects, each with "
-                        "'content' (what was learned), 'type' (fact/preference/observation/skill), "
-                        "and 'confidence' (0.0-1.0). If nothing notable, return []. Keep it brief.\n\n"
-                        f"User: {(user_message or '')[:300]}\n"
-                        f"Aura: {(aura_response or '')[:300]}\n\n"
-                        "JSON:"
-                    )
+            # 3. A name they tell her is theirs, read by her encoder and the grammar. Trigger words did it until
+            # 6 December 2026, and "I'm tired" remembered a person called "tired".
+            from core.cognition.what_a_person_tells import the_name_they_tell
 
-                    # Background extraction must never wake or depend on an off-host model.
-                    # If the governed local router exists but has no healthy local lane,
-                    # defer the optional work and leave foreground capacity untouched.
-                    router = ServiceContainer.get("llm_router", default=None)
-                    if router and not _has_healthy_local_inference_endpoint(router):
-                        logger.info(
-                            "Skipping autonomous extraction: no healthy local "
-                            "inference endpoint is available."
-                        )
-                        return
-
-                    result = await self.cognitive_engine.think(
-                        objective=extraction_prompt,
-                        context={},
-                        mode=ThinkingMode.FAST,
-                        is_background=True,
-                    )
-
-                    if hasattr(result, "content"):
-                        content = result.content.strip()
-                    elif isinstance(result, dict):
-                        content = result.get("content", "").strip()
-                    else:
-                        content = str(result).strip()
-
-                    # Try to parse JSON from response
-                    import json as _json
-
-                    # Find JSON array in response
-                    start = content.find("[")
-                    end = content.rfind("]") + 1
-                    if start >= 0 and end > start:
-                        items = _json.loads(content[start:end])
-                        if isinstance(items, list):
-                            for item in items[:5]:  # Max 5 extractions per exchange
-                                if isinstance(item, dict) and item.get("content"):
-                                    kg.add_knowledge(
-                                        content=(item.get("content") or "")[:500],
-                                        type=item.get("type", "observation"),
-                                        source="conversation_extraction",
-                                        confidence=float(item.get("confidence", 0.6)),
-                                    )
-                                    logger.info("Learned: %s", (item.get("content") or "")[:80])
-                except (ImportError, AttributeError, RuntimeError) as e:
-                    _record_learning_degradation(
-                        e,
-                        action="kept raw exchange observation but skipped structured knowledge extraction",
-                    )
-                    logger.debug("Knowledge extraction failed: %s", e)
-
-            # 3. Track user identity/name mentions
-            lower_msg = user_message.lower()
-            for trigger in ["my name is ", "i'm ", "i am ", "call me "]:
-                if trigger in lower_msg:
-                    idx = lower_msg.index(trigger) + len(trigger)
-                    parts = user_message[idx : idx + 30].split()
-                    name_candidate = parts[0].strip(".,!?") if parts else None
-                    if name_candidate and len(name_candidate) > 1:
-                        kg.remember_person(
-                            name_candidate,
-                            {"context": (user_message or "")[:200], "timestamp": time.time()},
-                        )
-                        break
+            name = await asyncio.to_thread(the_name_they_tell, user_message)
+            if name:
+                kg.remember_person(name, {"context": (user_message or "")[:200], "timestamp": time.time()})
 
             # 4. Track questions Aura asked herself or was curious about
             if "?" in aura_response and len(aura_response) > 30:

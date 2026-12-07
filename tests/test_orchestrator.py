@@ -2473,8 +2473,15 @@ async def test_learn_from_exchange_with_name(orchestrator):
         type(orchestrator), "knowledge_graph", new_callable=lambda: property(lambda self: mock_kg)
     ):
         orchestrator._cognitive_engine_override = None
+        read = []
 
-        await orchestrator._learn_from_exchange("My name is Bryan", "Nice to meet you Bryan!")
+        def her_reader(said):
+            read.append(said)
+            return "Bryan"
+
+        with swap("core.cognition.what_a_person_tells.the_name_they_tell", her_reader):
+            await orchestrator._learn_from_exchange("My name is Bryan", "Nice to meet you Bryan!")
+        assert read == ["My name is Bryan"]
         assert mock_kg.remember_person.called
 
 
@@ -2754,29 +2761,26 @@ async def test_handle_action_step_safety_blocked(orchestrator):
     assert "Safety" in result.get("response", "")
 
 
-# --- _learn_from_exchange with cognitive engine LLM extraction (line 2350) ---
+# --- _learn_from_exchange: her model extracts nothing from the exchange ---
 @pytest.mark.asyncio
-async def test_learn_from_exchange_with_llm_extraction(orchestrator):
+async def test_learn_from_exchange_asks_her_model_nothing(orchestrator):
     mock_kg = _CallRecorder()
     mock_kg.add_knowledge = _CallRecorder()
 
-    mock_result = _CallRecorder()
-    mock_result.content = (
-        '[{"content": "User prefers Python", "type": "preference", "confidence": 0.8}]'
-    )
-
     mock_ce = _CallRecorder()
-    mock_ce.think = _AsyncCallRecorder(return_value=mock_result)
+    mock_ce.think = _AsyncCallRecorder(return_value=_CallRecorder())
     orchestrator._cognitive_engine_override = mock_ce
 
     with swap.object(
         RobustOrchestrator, "knowledge_graph", new_callable=_PropertyRecorder
     ) as mock_prop:
         mock_prop.return_value = mock_kg
-        await orchestrator._learn_from_exchange(
-            "I prefer Python for scripting", "Python is excellent!"
-        )
+        with swap("core.cognition.what_a_person_tells.the_name_they_tell", lambda _said: ""):
+            await orchestrator._learn_from_exchange(
+                "I prefer Python for scripting", "Python is excellent!"
+            )
         assert mock_kg.add_knowledge.called
+        assert not mock_ce.think.called
 
 
 # --- _perform_autonomous_thought (line 2097) ---

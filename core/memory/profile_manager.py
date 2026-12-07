@@ -15,7 +15,7 @@ import hashlib
 import logging
 from typing import Any
 
-from core.cognition.what_a_person_tells import DISLIKES, LIKES, SELF
+from core.cognition.what_a_person_tells import DISLIKES, LIKES, SELF, how_sure
 from core.memory.user_profile import UserProfile
 from core.runtime.errors import record_degradation
 from core.social.relational_memory import (
@@ -45,15 +45,6 @@ def _normalize_user_id(value: Any) -> str:
 def _telling_digest(user_id: str, session_id: str, kind: str, said: str) -> str:
     material = "\n".join((user_id, str(session_id or "")[:120], kind[:80], " ".join(said.split())[:320]))
     return hashlib.sha256(material.encode("utf-8", errors="replace")).hexdigest()
-
-
-def _how_sure() -> float:
-    """How surely a telling her readers keep is one: of those they kept when measured, the share right, counted with one
-    more right and one more wrong."""
-    from core.cognition.what_a_person_tells import MEASURED
-
-    right, wrong, _told = MEASURED["this, weighed whole"]
-    return (right + 1) / (right + wrong + 2)
 
 
 def _read(said: str, by: str, kept: list[tuple[str, str, str]]) -> list[tuple[Any, list[tuple[str, str]]]]:
@@ -160,7 +151,7 @@ class ProfileManager:
             session_digest = hashlib.sha256(
                 str(session_id or "").encode("utf-8", errors="replace")
             ).hexdigest()
-            sure = _how_sure()
+            sure = how_sure()
             for telling, replaces in read:
                 category = _KEPT_AS.get(telling.kind)
                 said = " ".join(str(telling.said).split())

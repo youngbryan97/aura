@@ -42,7 +42,7 @@ from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CLAIM", "DISLIKES", "LIKES", "NAMES", "SAYS", "SELF", "TELLS", "Telling", "the_name_they_tell",
+__all__ = ["CLAIM", "DISLIKES", "LIKES", "NAMES", "SAYS", "SELF", "TELLS", "Telling", "how_sure", "the_name_they_tell",
            "what_a_person_tells", "what_it_replaces"]
 
 SELF, LIKES, DISLIKES, CLAIM, NOTHING = "of themselves", "likes", "dislikes", "a claim", "nothing to keep"
@@ -80,6 +80,13 @@ MEASURED_NAMES = {"trigger words": (4, 10, 7), "by meaning and the proper noun":
 MEASURED_INFERRED = {"with her inference reader, while settled": (73, 1, 84), "the patterns, measured once": (0, 0, 17),
                      "the encoder alone, measured once": (10, 1, 17),
                      "with her inference reader, measured once": (15, 2, 17)}
+
+
+def how_sure() -> float:
+    """How surely a telling her readers keep is the kind they read it as: of those they kept when last measured on
+    sentences nothing was settled on, the share right, counted with one more right and one more wrong."""
+    right, wrong, _told = MEASURED_INFERRED["with her inference reader, measured once"]
+    return (right + 1) / (right + wrong + 2)
 
 
 @dataclass(frozen=True)

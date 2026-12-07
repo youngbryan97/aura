@@ -1,15 +1,11 @@
 from __future__ import annotations
 
 import inspect
-from types import SimpleNamespace
 
 import pytest
 
 from core.container import ServiceContainer
 from core.orchestrator.main import RobustOrchestrator
-from core.orchestrator.mixins.learning_evolution import (
-    _has_healthy_local_inference_endpoint,
-)
 
 
 class _RetryableLocalGate:
@@ -79,26 +75,6 @@ async def test_raised_local_initialization_never_forges_readiness(
     assert await orchestrator._ensure_inference_gate_ready("raised_attempt") is False
     assert orchestrator._inference_gate._initialized is False
     assert ServiceContainer.get("inference_gate") is orchestrator._inference_gate
-
-
-def test_learning_admission_counts_only_healthy_local_endpoints():
-    health = {
-        "local-ready": True,
-        "local-down": False,
-        "off-host-ready": True,
-    }
-    router = SimpleNamespace(
-        endpoints={
-            "local-ready": SimpleNamespace(name="local-ready", is_local=True),
-            "local-down": SimpleNamespace(name="local-down", is_local=True),
-            "off-host-ready": SimpleNamespace(name="off-host-ready", is_local=False),
-        },
-        health_monitor=SimpleNamespace(peek_healthy=lambda name: health[name]),
-    )
-
-    assert _has_healthy_local_inference_endpoint(router) is True
-    health["local-ready"] = False
-    assert _has_healthy_local_inference_endpoint(router) is False
 
 
 def test_orchestrator_sources_make_no_retired_model_recovery_claims():

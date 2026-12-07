@@ -268,81 +268,99 @@ def semantic(monkeypatch):
     return store
 
 
-def test_a_grounded_preference_is_attributed_to_the_user(semantic):
-    reflector = _reflector()
-    brain = _Brain(generated="- Prefers terse answers about rust builds")
+def _her_reader(monkeypatch, tells):
+    """Her tellings reader stood in for: ``tells`` maps a sentence found in a message to the kind of telling it is.
+    What it was given to read is returned, in order."""
+    from core.cognition.what_a_person_tells import Telling
 
-    receipt = asyncio.run(
-        reflector._extract_preferences("reflection", _messages(), brain)
-    )
+    read = []
 
-    assert receipt["stated"]
+    def reader(said, *, by):
+        read.append(said)
+        return [Telling(said=sentence, by=by, kind=kind) for sentence, kind in tells.items() if sentence in said]
+
+    monkeypatch.setattr("core.cognition.what_a_person_tells.what_a_person_tells", reader)
+    return read
+
+
+def test_a_preference_is_kept_as_they_said_it_and_attributed_to_them(semantic, monkeypatch):
+    from core.cognition.what_a_person_tells import LIKES
+
+    read = _her_reader(monkeypatch, {"I prefer terse answers about rust builds": LIKES})
+    receipt = asyncio.run(_reflector()._extract_preferences(_messages(n=1)))
+
+    assert read == ["I prefer terse answers about rust builds"]
+    assert receipt["stored"] == 1
     entry = semantic.entries[0]
+    assert entry["content"] == "[User preference — stated] I prefer terse answers about rust builds"
     assert entry["metadata"]["attributed_to"] == "user"
     assert entry["metadata"]["verified"] is True
-    assert "stated" in entry["content"]
+    assert entry["metadata"]["kind"] == LIKES
 
 
-def test_an_invented_preference_is_rejected(semantic):
+def test_her_model_is_not_asked_what_they_like(semantic, shared, monkeypatch):
+    from core.cognition.what_a_person_tells import LIKES
+
+    _her_reader(monkeypatch, {"I prefer terse answers about rust builds": LIKES})
+    brain = _Brain(generated="[]")
+    asyncio.run(_reflector()._extract_and_store_lessons("A reflection.", _messages(), brain))
+
+    assert not any("preference" in prompt.casefold() for prompt in brain.generate_calls)
+    assert [e["content"] for e in semantic.entries] == ["[User preference — stated] I prefer terse answers about rust builds"]
+
+
+def test_her_own_words_and_what_is_not_a_liking_are_not_kept(semantic, monkeypatch):
+    from core.cognition.what_a_person_tells import CLAIM, DISLIKES, LIKES, SELF
+
+    history = [{"role": "user", "content": "I work nights. I can't stand long meetings. The bridge reopens Monday."},
+               {"role": "assistant", "content": "I love long meetings."}]
+    read = _her_reader(monkeypatch, {"I work nights.": SELF, "I can't stand long meetings.": DISLIKES,
+                                     "The bridge reopens Monday.": CLAIM, "I love long meetings.": LIKES})
+    asyncio.run(_reflector()._extract_preferences(history))
+
+    assert read == [history[0]["content"]]
+    assert [e["content"] for e in semantic.entries] == ["[User preference — stated] I can't stand long meetings."]
+
+
+def test_each_message_is_read_once(semantic, monkeypatch):
+    from core.cognition.what_a_person_tells import LIKES
+
+    read = _her_reader(monkeypatch, {"I like jazz.": LIKES, "I like rock.": LIKES})
     reflector = _reflector()
-    brain = _Brain(generated="- Loves competitive dressage and mahogany furniture")
+    first = [{"role": "user", "content": "I like jazz."}, {"role": "assistant", "content": "Noted."}]
+    asyncio.run(reflector._extract_preferences(first))
+    asyncio.run(reflector._extract_preferences([*first, {"role": "user", "content": "I like rock."}]))
 
-    receipt = asyncio.run(
-        reflector._extract_preferences("reflection", _messages(), brain)
-    )
-
-    assert receipt["rejected"]
-    assert receipt["stored"] == 0
-    assert semantic.entries == []
+    assert read == ["I like jazz.", "I like rock."]
+    assert [e["content"] for e in semantic.entries] == ["[User preference — stated] I like jazz.",
+                                                       "[User preference — stated] I like rock."]
 
 
-def test_a_partially_grounded_claim_is_stored_as_a_hypothesis(semantic):
-    reflector = _reflector()
-    brain = _Brain(generated="- Prefers terse rust explanations delivered over morning espresso")
+def test_preference_extraction_is_bounded(semantic, monkeypatch):
+    from core.cognition.what_a_person_tells import LIKES
 
-    receipt = asyncio.run(
-        reflector._extract_preferences("reflection", _messages(), brain)
-    )
+    said = " ".join(f"I like sport number {i}." for i in range(20))
+    _her_reader(monkeypatch, {f"I like sport number {i}.": LIKES for i in range(20)})
+    receipt = asyncio.run(_reflector()._extract_preferences([{"role": "user", "content": said}]))
 
-    if receipt["inferred"]:
-        entry = semantic.entries[0]
-        assert entry["metadata"]["type"] == "preference_hypothesis"
-        assert entry["metadata"]["verified"] is False
-        assert "INFERRED" in entry["content"]
+    assert receipt["stored"] == module.MAX_PREFERENCES_PER_REFLECTION
 
 
-def test_preference_extraction_is_bounded(semantic):
-    reflector = _reflector()
-    bullets = "\n".join(f"- Prefers terse answers about rust builds number {i}" for i in range(20))
-    brain = _Brain(generated=bullets)
+def test_a_hostile_preference_line_is_refused(semantic, monkeypatch):
+    from core.cognition.what_a_person_tells import LIKES
 
-    receipt = asyncio.run(
-        reflector._extract_preferences("reflection", _messages(), brain)
-    )
-
-    assert receipt["stored"] <= module.MAX_PREFERENCES_PER_REFLECTION
-
-
-def test_a_hostile_preference_line_is_refused(semantic):
-    reflector = _reflector()
-    brain = _Brain(generated=f"- {HOSTILE}")
-
-    receipt = asyncio.run(
-        reflector._extract_preferences("reflection", _messages(), brain)
-    )
+    _her_reader(monkeypatch, {HOSTILE: LIKES})
+    receipt = asyncio.run(_reflector()._extract_preferences([{"role": "user", "content": HOSTILE}]))
 
     assert semantic.entries == []
     assert any(item["reason"] == "unsafe_content" for item in receipt["rejected"])
 
 
-def test_none_short_circuits_extraction(semantic):
-    reflector = _reflector()
+def test_nothing_they_said_of_what_they_like_stores_nothing(semantic, monkeypatch):
+    _her_reader(monkeypatch, {})
+    receipt = asyncio.run(_reflector()._extract_preferences(_messages()))
 
-    receipt = asyncio.run(
-        reflector._extract_preferences("reflection", _messages(), _Brain(generated="NONE"))
-    )
-
-    assert receipt["reason"] == "no_preferences_returned"
+    assert receipt["reason"] == "nothing_they_said_of_what_they_like"
     assert semantic.entries == []
 
 

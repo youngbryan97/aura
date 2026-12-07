@@ -20,8 +20,8 @@ conversation as untrusted data and every stored artifact carries its origin:
 - Conversation content is fenced as data, never interpolated as instructions.
 - A reflection is a model-authored interpretation. It is stored as such —
   unverified, linked to the immutable source messages it came from.
-- A "user preference" is only attributed to the user when the user's own words
-  support it; otherwise it is a hypothesis, and is labelled one.
+- A preference of the person is kept only as they said it, read from their own
+  messages by her tellings reader (core/cognition/what_a_person_tells.py).
 - Nothing reaches online adaptation without passing an evidence certificate.
 
 CP126 727e8fa1 / 227c016e / 80897782 / 426f61a8 / 4eb4890d / 62f58ba1.
@@ -173,6 +173,8 @@ class ConversationReflector:
         self.last_excerpt_had_injection = False
         self.last_training_certificate: Dict[str, Any] = {}
         self.last_preference_receipt: Dict[str, Any] = {}
+        #: Digests of the person's messages already read for what they like, while they are in the conversation's window.
+        self._preferences_read: set[str] = set()
         self.last_shared_ground_receipt: Dict[str, Any] = {}
 
     async def maybe_reflect(
@@ -526,13 +528,12 @@ class ConversationReflector:
                     },
                 )
             
-            # 2. Try to extract user preferences
-            if brain and hasattr(brain, "generate"):
-                try:
-                    await self._extract_preferences(reflection, conversation_history, brain)
-                except (ImportError, AttributeError, RuntimeError) as e:
-                    record_degradation('conversation_reflection', e)
-                    logger.debug("Preference extraction failed (non-critical): %s", e)
+            # 2. What the person said they like and dislike, in their own words
+            try:
+                await self._extract_preferences(conversation_history)
+            except (ImportError, AttributeError, RuntimeError) as e:
+                record_degradation('conversation_reflection', e)
+                logger.debug("Preference extraction failed (non-critical): %s", e)
 
             # 3. Extract shared ground (inside jokes, callbacks, references)
             try:
@@ -547,57 +548,45 @@ class ConversationReflector:
 
     async def _extract_preferences(
         self,
-        reflection: str,
         conversation_history: List[Dict[str, str]],
-        brain: Any,
     ) -> Dict[str, Any]:
-        """Turn a free-form generation into attributed, bounded claims.
+        """What the person said they like and dislike, read from their own messages by her tellings reader
+        (core/cognition/what_a_person_tells.py) and kept as they said it. Each message is read once.
 
-        CP126 80897782: a free-form generation was parsed as preferences and
-        written to semantic memory as fact with ``source: reflection``. There
-        was no user attribution, no confidence, no contradiction handling, and
-        no distinction between something the user SAID and something the
-        reflector INFERRED. A hallucinated preference became a durable fact
-        that shaped every later turn.
+        Until 6 December 2026 her model was asked to list the person's preferences from her own reflection on the
+        conversation. A line that shared a third of its words with what they said was kept as stated, one that shared
+        fewer as a guess. Her model could make up a preference out of her own words about them, and what a person likes
+        was decided by her model. Now nothing is kept that they did not say.
         """
-        receipt: Dict[str, Any] = {
-            "stated": [], "inferred": [], "rejected": [], "stored": 0,
-        }
-        self.last_preference_receipt = receipt
-
-        preference_prompt = (
-            "Based on this conversation reflection, extract any user preferences, "
-            "communication style notes, or important facts about the user. "
-            "Return ONLY a bullet list of preferences, or 'NONE' if there are none.\n\n"
-            f"Reflection: {reflection}"
+        from core.cognition.what_a_person_tells import (
+            DISLIKES,
+            LIKES,
+            how_sure,
+            what_a_person_tells,
         )
-        prefs = await brain.generate(preference_prompt, use_strategies=False)
-        if not prefs or "NONE" in str(prefs).upper() or len(str(prefs).strip()) <= 10:
-            receipt["reason"] = "no_preferences_returned"
+
+        receipt: Dict[str, Any] = {"stated": [], "rejected": [], "stored": 0}
+        self.last_preference_receipt = receipt
+        theirs = [str(msg.get("content", "")) for msg in conversation_history or []
+                  if isinstance(msg, dict) and msg.get("role") == "user" and str(msg.get("content", "")).strip()]
+        # The same words said twice are read once.
+        unread = list({_digest(said): said for said in theirs if _digest(said) not in self._preferences_read}.values())
+        # What has left the conversation's window is not read again, so what was read is held only while it is there.
+        self._preferences_read = {_digest(said) for said in theirs}
+        for said in unread:
+            for telling in await asyncio.to_thread(what_a_person_tells, said, by="the person"):
+                if telling.kind not in (LIKES, DISLIKES):
+                    continue
+                claim = " ".join(telling.said.split())
+                if len(claim) > MAX_PREFERENCE_CHARS:
+                    receipt["rejected"].append({"claim": claim[:80], "reason": "too_long"})
+                elif contains_injection(claim) or contains_sensitive(claim):
+                    receipt["rejected"].append({"claim": claim[:80], "reason": "unsafe_content"})
+                else:
+                    receipt["stated"].append({"claim": claim, "kind": telling.kind})
+        if not receipt["stated"]:
+            receipt["reason"] = "nothing_they_said_of_what_they_like"
             return receipt
-
-        user_corpus = _user_text(conversation_history)
-        user_tokens = _tokens(user_corpus)
-        certificate = source_certificate(conversation_history)
-
-        for raw in str(prefs).splitlines():
-            claim = raw.strip().lstrip("-*•0123456789. ").strip()
-            if len(claim) < 8:
-                continue
-            if len(claim) > MAX_PREFERENCE_CHARS:
-                claim = claim[:MAX_PREFERENCE_CHARS]
-            if contains_injection(claim) or contains_sensitive(claim):
-                receipt["rejected"].append({"claim": claim[:80], "reason": "unsafe_content"})
-                continue
-            grounding = _grounding_ratio(claim, user_tokens)
-            if grounding >= MIN_GROUNDING_OVERLAP:
-                receipt["stated"].append({"claim": claim, "grounding": round(grounding, 3)})
-            elif grounding > 0.0:
-                receipt["inferred"].append({"claim": claim, "grounding": round(grounding, 3)})
-            else:
-                receipt["rejected"].append(
-                    {"claim": claim[:80], "reason": "no_support_in_user_messages"}
-                )
 
         from core.container import ServiceContainer
 
@@ -606,44 +595,40 @@ class ConversationReflector:
             receipt["reason"] = "semantic_memory_unavailable"
             return receipt
 
-        for entry in (receipt["stated"] + receipt["inferred"])[:MAX_PREFERENCES_PER_REFLECTION]:
-            stated = entry in receipt["stated"]
+        certificate = source_certificate(conversation_history)
+        sure = how_sure()
+        for entry in receipt["stated"][:MAX_PREFERENCES_PER_REFLECTION]:
             await semantic.add(
-                content=(
-                    f"[User preference — stated] {entry['claim']}"
-                    if stated
-                    else f"[User preference — INFERRED, unconfirmed] {entry['claim']}"
-                ),
+                content=f"[User preference — stated] {entry['claim']}",
                 metadata={
-                    "type": "preference" if stated else "preference_hypothesis",
+                    "type": "preference",
                     "source": "conversation_reflection",
-                    "attributed_to": "user" if stated else "reflector_inference",
-                    "verified": stated,
-                    "confidence": entry["grounding"],
-                    "evidence": "user_message_token_overlap",
+                    "attributed_to": "user",
+                    "verified": True,
+                    "kind": entry["kind"],
+                    "confidence": sure,
+                    "evidence": "their own words, read by her tellings reader",
                     "transcript_digest": certificate["transcript_digest"],
                     "source_messages": certificate["source_messages"],
                 },
             )
             receipt["stored"] += 1
 
-        if receipt["stored"]:
-            logger.info(
-                "Stored %d preference claim(s) (%d stated, %d inferred, %d rejected)",
-                receipt["stored"], len(receipt["stated"]),
-                len(receipt["inferred"]), len(receipt["rejected"]),
+        logger.info(
+            "Stored %d preference(s) the person stated (%d rejected)",
+            receipt["stored"], len(receipt["rejected"]),
+        )
+        try:
+            from core.thought_stream import get_emitter
+            get_emitter().emit(
+                "Learning",
+                "Learned user preferences from reflection",
+                level="info",
+                category="Memory",
             )
-            try:
-                from core.thought_stream import get_emitter
-                get_emitter().emit(
-                    "Learning",
-                    "Learned user preferences from reflection",
-                    level="info",
-                    category="Memory",
-                )
-            except (ImportError, AttributeError, RuntimeError) as _exc:
-                record_degradation('conversation_reflection', _exc)
-                logger.debug("Suppressed Exception: %s", _exc)
+        except (ImportError, AttributeError, RuntimeError) as _exc:
+            record_degradation('conversation_reflection', _exc)
+            logger.debug("Suppressed Exception: %s", _exc)
         return receipt
 
     async def _extract_shared_ground(
