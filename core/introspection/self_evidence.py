@@ -688,77 +688,108 @@ def _degradation_readings() -> list[Reading]:
 def _health_readings() -> list[Reading]:
     """Subsystem health and any repeatedly-failing conducted job."""
 
+    report: Mapping[str, Any] = {}
+    reason = ""
     try:
         from core.runtime.health_contract import runtime_health_report
-    except ImportError as exc:
-        return [Reading(
-            channel="runtime_health",
-            state=ReadingState.ABSENT_UNAVAILABLE,
-            provenance="core.runtime.health_contract",
-            detail=f"{type(exc).__name__}: {exc}",
-        )]
-    try:
-        report = runtime_health_report()
-    except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
-        return [Reading(
-            channel="runtime_health",
-            state=ReadingState.ABSENT_UNAVAILABLE,
-            provenance="runtime_health_report()",
-            detail=f"{type(exc).__name__}: {exc}",
-        )]
-    if not isinstance(report, dict):
-        return [Reading(
-            channel="runtime_health",
-            state=ReadingState.ABSENT_UNAVAILABLE,
-            provenance="runtime_health_report()",
-            detail="report is not a mapping",
-        )]
+        raw = runtime_health_report()
+        if isinstance(raw, Mapping):
+            report = raw
+        else:
+            reason = "the report is unreadable"
+    except (ImportError, RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+        reason = f"the report failed with {type(exc).__name__}"
 
+    status = report.get("status")
+    status_read = isinstance(status, str) and bool(status.strip()) and status != "unknown"
     readings = [Reading(
         channel="runtime_health",
-        state=ReadingState.READ,
-        value=str(report.get("status") or "unknown"),
+        state=ReadingState.READ if status_read else ReadingState.ABSENT_UNAVAILABLE,
+        value=status if status_read else None,
         provenance="runtime_health_report().status",
+        detail="" if status_read else reason or "the report did not establish a status",
     )]
-
-    failing = _failing_jobs(report)
-    readings.append(Reading(
-        channel="failing_jobs",
-        state=ReadingState.READ,
-        value=failing,
-        unit="jobs",
-        provenance="runtime_health_report().full_runtime.components.autonomy_conductor.jobs",
-        detail=f"{len(failing)} with failures",
-    ))
+    if proof := _proof_integrity_reading(report):
+        readings.append(proof)
+    readings.extend(_conducted_job_readings(report))
     return readings
 
 
-def _failing_jobs(report: dict[str, Any]) -> list[dict[str, Any]]:
+def _received_mapping(root: Mapping[str, Any], *path: str) -> Mapping[str, Any] | None:
+    value: Any = root
+    for name in path:
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(name)
+    return value if isinstance(value, Mapping) else None
+
+
+def _proof_integrity_reading(report: Mapping[str, Any]) -> Reading | None:
+    taint = _received_mapping(report, "integrity", "taint")
+    if taint is None or taint.get("tainted") is not True:
+        return None
+    flags = taint.get("flags")
+    meanings = tuple(str(flag["meaning"]) for flag in flags
+                     if isinstance(flag, Mapping) and isinstance(flag.get("meaning"), str)
+                     and flag["meaning"]) if isinstance(flags, list) else ()
+    return Reading(channel="proof_integrity", state=ReadingState.READ,
+                   value={"tainted": True, "reasons": meanings},
+                   provenance="runtime_health_report().integrity.taint")
+
+
+def _conducted_job_readings(report: Mapping[str, Any]) -> list[Reading]:
+    path = ("full_runtime", "components", "autonomy_conductor", "jobs")
+    jobs = _received_mapping(report, *path)
+    provenance = "runtime_health_report()." + ".".join(path)
+    if jobs is None:
+        # The readiness route can omit the component. Read its registered owner
+        # without building a conductor or taking any action on its jobs.
+        from core.runtime.service_access import optional_service
+
+        provenance = "autonomy_conductor.status().jobs"
+        try:
+            owner = optional_service("autonomy_conductor", default=None)
+            snapshot = getattr(owner, "status", None)
+            value = snapshot() if callable(snapshot) else None
+            jobs = _received_mapping(value, "jobs") if isinstance(value, Mapping) else None
+        except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+            return [Reading(channel="failing_jobs", state=ReadingState.ABSENT_UNAVAILABLE,
+                            provenance=provenance, detail=f"the job inventory failed with {type(exc).__name__}")]
+    if jobs is None:
+        return [Reading(channel="failing_jobs", state=ReadingState.ABSENT_UNAVAILABLE,
+                        provenance=provenance, detail="the job inventory could not be read")]
+    failing, unread = _failing_jobs(jobs)
+    sampled = not jobs or unread < len(jobs)
+    readings = [Reading(
+        channel="failing_jobs",
+        state=ReadingState.READ if sampled else ReadingState.ABSENT_UNAVAILABLE,
+        value=failing if sampled else None,
+        unit="jobs",
+        provenance=provenance,
+        detail=f"{len(failing)} with failures" if sampled else "none of the job counters could be read",
+    )]
+    if unread:
+        readings.append(Reading(channel="job_counters_unavailable", state=ReadingState.ABSENT_UNAVAILABLE,
+                                provenance=provenance,
+                                detail=f"I couldn't read the failure counts for {unread} of my background jobs."))
+    return readings
+
+
+def _failing_jobs(jobs: Mapping[str, Any]) -> tuple[list[dict[str, Any]], int]:
     """Conducted jobs with a nonzero failure count, newest error kept.
 
     The question "has a job of yours been failing repeatedly" has an exact
     answer in this structure — overt_action_cycle stood at failures=13 with its
     TypeError attached — and no path existed to reach it.
     """
-    jobs = (
-        report.get("full_runtime", {})
-        .get("components", {})
-        .get("autonomy_conductor", {})
-        .get("jobs", {})
-    )
-    if not isinstance(jobs, dict):
-        return []
     failing: list[dict[str, Any]] = []
+    unread = 0
     for name, job in jobs.items():
-        if not isinstance(job, dict):
+        failures = job.get("failures") if isinstance(job, Mapping) else None
+        if type(failures) is not int or failures < 0:
+            unread += 1
             continue
-        try:
-            failures = int(job.get("failures") or 0)
-        except (TypeError, ValueError):
-            # not a failure: a job whose failure count is not a number is
-            # not shown to be failing, and the guard below skips it.
-            failures = 0
-        if failures <= 0:
+        if failures == 0:
             continue
         last = job.get("last_result")
         error = ""
@@ -766,7 +797,7 @@ def _failing_jobs(report: dict[str, Any]) -> list[dict[str, Any]]:
             error = str(last.get("error") or "")
         failing.append({"job": str(name), "failures": failures, "error": error})
     failing.sort(key=lambda row: (-row["failures"], row["job"]))
-    return failing
+    return failing, unread
 
 
 def _load_readings() -> list[Reading]:
@@ -861,7 +892,7 @@ def resolve_self_health() -> EvidenceBundle:
 
 #: Channels the renderer names in plain English above, so the generic
 #: absent-channel list does not repeat them in debug form.
-_SPOKEN_ABSENCES = frozenset({"host_thermal"})
+_SPOKEN_ABSENCES = frozenset({"host_thermal", "failing_jobs", "job_counters_unavailable"})
 
 
 def render_self_health_answer(bundle: EvidenceBundle) -> str:
@@ -902,6 +933,11 @@ def render_self_health_answer(bundle: EvidenceBundle) -> str:
     status = by_channel.get("runtime_health")
     if status is not None and status.present:
         lines.append(f"Overall runtime status: {status.value}.")
+    integrity = by_channel.get("proof_integrity")
+    if integrity is not None and integrity.present:
+        details = ", ".join(integrity.value["reasons"])
+        lines.append(f"Proof integrity is degraded. Recorded causes include {details}." if details
+                     else "Proof integrity is degraded.")
 
     failing = by_channel.get("failing_jobs")
     if failing is not None and failing.present:
@@ -912,8 +948,12 @@ def render_self_health_answer(bundle: EvidenceBundle) -> str:
                 error = str(row.get("error") or "").strip()
                 suffix = f" — {error}" if error else ""
                 lines.append(f"  • {row['job']}: {row['failures']} failures{suffix}")
-        else:
+        elif "job_counters_unavailable" not in by_channel:
             lines.append("No conducted job is currently recording failures.")
+    elif failing is not None and "job_counters_unavailable" not in by_channel:
+        lines.append("I couldn't read whether my background jobs have been failing.")
+    if unread := by_channel.get("job_counters_unavailable"):
+        lines.append(unread.detail)
 
     degradations = by_channel.get("degradations")
     if degradations is not None and degradations.present:

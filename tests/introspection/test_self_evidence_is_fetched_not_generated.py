@@ -168,7 +168,7 @@ def test_a_repeatedly_failing_job_is_named_with_its_count_and_error() -> None:
 
 def test_failing_jobs_are_extracted_from_the_real_health_shape() -> None:
     """Pinned to the structure /api/health actually serves."""
-    from core.introspection.self_evidence import _failing_jobs
+    from core.introspection.self_evidence import _conducted_job_readings
 
     report = {
         "full_runtime": {"components": {"autonomy_conductor": {"jobs": {
@@ -181,18 +181,51 @@ def test_failing_jobs_are_extracted_from_the_real_health_shape() -> None:
         }}}}
     }
 
-    rows = _failing_jobs(report)
+    [reading] = _conducted_job_readings(report)
+    assert reading.present
+    rows = reading.value
 
     assert [r["job"] for r in rows] == ["overt_action_cycle", "architecture_auto_cycle"]
     assert rows[0]["failures"] == 13
     assert "drive" in rows[0]["error"]
 
 
-def test_a_malformed_health_report_yields_no_rows_rather_than_raising() -> None:
-    from core.introspection.self_evidence import _failing_jobs
+def test_health_reply_distinguishes_unread_job_counters_from_observed_zero(monkeypatch) -> None:
+    from core.introspection.self_evidence import _conducted_job_readings
 
-    assert _failing_jobs({}) == []
-    assert _failing_jobs({"full_runtime": {"components": {"autonomy_conductor": {"jobs": []}}}}) == []
+    monkeypatch.setattr("core.runtime.service_access.optional_service", lambda *_, **__: None)
+    [missing] = _conducted_job_readings({"full_runtime": {"components": {"autonomy_conductor": {"jobs": []}}}})
+    assert not missing.present
+    bundle = EvidenceBundle("self_health", (missing,))
+    assert "couldn't read whether" in render_self_health_answer(bundle)
+
+    statuses = {"a": {"failures": 0}, "b": {"failures": True}, "c": {"failures": 1.9}}
+    report = {"full_runtime": {"components": {"autonomy_conductor": {"jobs": statuses}}}}
+    bundle = EvidenceBundle("self_health", tuple(_conducted_job_readings(report)))
+    assert "failure counts for 2" in render_self_health_answer(bundle)
+    assert "No conducted job" not in render_self_health_answer(bundle)
+    statuses["b"]["failures"] = 0
+    statuses["c"]["failures"] = 0
+    bundle = EvidenceBundle("self_health", tuple(_conducted_job_readings(report)))
+    assert "No conducted job" in render_self_health_answer(bundle)
+
+
+def test_health_reply_reads_registered_jobs_and_proof_integrity_independently(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.introspection.self_evidence import _health_readings
+
+    monkeypatch.setattr("core.runtime.health_contract.runtime_health_report", lambda: {
+        "status": "ok",
+        "integrity": {"taint": {"tainted": True, "flags": [{"meaning": "a blocking operation under a lock"}]}},
+    })
+    owner = SimpleNamespace(status=lambda: {"jobs": {"refresh": {"failures": 3}}})
+    monkeypatch.setattr("core.runtime.service_access.optional_service", lambda name, **_: owner)
+    bundle = EvidenceBundle("self_health", tuple(_health_readings()))
+    reply = render_self_health_answer(bundle)
+    assert "status: ok" in reply
+    assert "Proof integrity is degraded" in reply and "a blocking operation under a lock" in reply
+    assert "refresh: 3 failures" in reply
 
 
 # ── The causal seam: the refusal path consults the readings ────────────────
