@@ -10,7 +10,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.action_executor import ActionExecutor
-from core.runtime.argument_types import ArgumentType, FilesystemPath, IntervalEndpoint, OperationField, OperationInput
+from core.runtime.argument_types import ArgumentType, ClauseContent, FilesystemPath, IntervalEndpoint, OperationField, OperationInput
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -90,7 +90,7 @@ class FileOpInput(OperationInput):
         "Makes another file like it somewhere else, and leaves the first where it is.",
         "Removes a file or folder.",
     ]})
-    path: FilesystemPath = Field(..., description="Target file or directory path.")
+    path: Annotated[FilesystemPath, ClauseContent.DIRECT_OPERAND] = Field(..., description="Target file or directory path.")
     content: Annotated[Optional[str], OperationField("action", frozenset({"write", "append", "patch"}), _PATCH)] = Field(
         None, description="Content for write, append, or patch actions.")
     destination: Annotated[

@@ -634,7 +634,10 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
                 and in_request(token)):
             role_label = _role_label(head, unit_at=token.i + 1 if measure is not None else None)
         literal = Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure, role_label=role_label)
-        out.append(literal)
+        if token.dep_ in ("dobj", "obj") and token.head.i in predicates and in_request(token):
+            out.append(replace(literal, clause_content=ClauseContent.DIRECT_OPERAND))
+        else:
+            out.append(literal)
         if sort == "quoted words" and _is_quotative_complement(token, predicates, begins, written):
             out.append(replace(literal, address_only=True, clause_content=ClauseContent.QUOTATION))
 
@@ -1202,13 +1205,18 @@ def _addressed_clause_content(
         return {}, {}, []
     digest = hashlib.sha256(said.encode()).hexdigest()
     quoted = relation is ClauseContent.QUOTATION
-    literals = ({(start, end): value for sort, value, start, end in _written_in(said) if sort == "quoted words"}
-                if quoted else {})
+    direct = relation is ClauseContent.DIRECT_OPERAND
+    literals = {
+        (start, end): value for sort, value, start, end in _written_in(said) if direct or sort == "quoted words"
+    } if quoted or direct else {}
     observations = [one for one in has if one.clause_content is relation and not one.outside
                     and not one.asks and not one.reference and one.computation is None and one.at is not None
                     and one.utterance_digest == digest and one.value == (
-                        literals.get(one.at) if quoted else said[slice(*one.at)]
+                        literals.get(one.at) if quoted or direct else said[slice(*one.at)]
                     )]
+    if direct:
+        types = {_semantic_type(fields[name]) for name in targets} - {None}
+        observations = [one for one in observations if any(_has_the_semantic_type(one, kind) for kind in types)]
     if not observations:
         return {}, {}, []
     if len(targets) != 1 or len({(one.at, one.source) for one in observations}) != 1:

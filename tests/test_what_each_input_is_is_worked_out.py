@@ -1907,6 +1907,32 @@ def test_unaddressed_text_cannot_supply_an_identity_field_even_with_unanimous_fi
         assert not bound.given and "identity" in bound.open["receiver"]
 
 
+@pytest.mark.parametrize(("said", "target"), [
+    ("Duplicate /tmp/working.pdf as /tmp/archive.pdf", "/tmp/working.pdf"),
+    ("Transfer /tmp/working.pdf to /tmp/archive.pdf", "/tmp/working.pdf"),
+    ("Inspect https://example.org/manifest beside https://example.org/other", "https://example.org/manifest"),
+])
+def test_the_declared_literal_operand_binds_without_slot_scores(said, target):
+    from core.runtime.argument_types import WebAddress
+    from core.skills.file_operation import FileOpInput
+
+    class WebForm(BaseModel):
+        address: Annotated[WebAddress, ClauseContent.DIRECT_OPERAND]
+
+    form, field = (WebForm, "address") if target.startswith("https:") else (FileOpInput, "path")
+    bound = what_each_input_is(form, held_in(said), said=said, near=lambda *_: {})
+    assert bound.given == {field: target}
+    assert said[slice(*bound.came_from[field].at)] == target
+
+
+def test_two_direct_objects_cannot_be_reduced_to_one_source_path():
+    from core.skills.file_operation import FileOpInput
+
+    said = "Read /tmp/working.pdf. Read /tmp/archive.pdf."
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=lambda *_: {})
+    assert "path" not in bound.given and "one direct operand" in bound.open["path"]
+
+
 
 def test_an_observed_collection_and_its_topic_can_share_a_result_noun():
     from core.skills.local_reference import LocalReferenceInput

@@ -68,8 +68,9 @@ class InquiryContent:
 
 
 class ClauseContent(Enum):
-    """A constituent whose scope is stated by a clause operator."""
+    """An argument with a declared grammatical address in a request."""
 
+    DIRECT_OPERAND = "direct operand"
     EXCLUSION = "exclusion"
     QUOTATION = "quotation"
 
