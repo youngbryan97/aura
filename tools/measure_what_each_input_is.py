@@ -5,6 +5,7 @@
     python tools/measure_what_each_input_is.py --held-out   # the other half, with the bars as the code has them
     python tools/measure_what_each_input_is.py --blind      # how many of the blind set came out each way, and no more
     python tools/measure_what_each_input_is.py --blind --which   # and which, once the code is no longer worked on
+    python tools/measure_what_each_input_is.py --blind --which --without-assignment-scores
 
 A request is exact where every input its words settle is given, and nothing else. It is wrong where anything is given
 that they do not say, or in the wrong place. Otherwise it is short: something was left out, and nothing that was given
@@ -118,14 +119,18 @@ def binding_stages(case: Case, form: Any, candidates: Iterable[inputs.Held], res
 def worked_out(
     cases: Iterable[Case], near: Any = None, ordered: dict[tuple[Any, ...], Any] | None = None,
     *, observe: Callable[[Counter[str]], None] | None = None,
-    references: inputs.ReferenceFrame | None = None, explain: bool = False,
+    references: inputs.ReferenceFrame | None = None, explain: bool = False, without_assignment_scores: bool = False,
 ) -> list[tuple[Case, str, list[str]]]:
     """How each case came out. ``ordered`` keeps which of two went where, by the case, the two and their inputs, so it is
     read once however often the bars are tried."""
+    if without_assignment_scores:
+        near = lambda *_: {}  # noqa: E731 - scorer with no preferences
     out = []
     for case in cases:
-        order = None
-        if ordered is not None:
+        if without_assignment_scores:
+            def order(*_args: Any) -> None:
+                return None
+        elif ordered is not None:
             either = inputs._either_way(case.said)
 
             def order(one: Any, other: Any, one_is_for: str, other_is_for: str, said: str = case.said, either: Any = either) -> Any:
@@ -133,6 +138,8 @@ def worked_out(
                 if key not in ordered:
                     ordered[key] = either(one, other, one_is_for, other_is_for)
                 return ordered[key]
+        else:
+            order = None
         form, held, read_only = form_of(case), inputs.held_in(case.said), finds_out(case)
         got = inputs.what_each_input_is(form, held, hers=FORMS[case.ability][2], said=case.said,
                                         finds_out=read_only, near=near, order=order, references=references)
@@ -155,6 +162,7 @@ def counts(results: Iterable[tuple[Case, str, list[str]]]) -> dict[str, int]:
 def installed_distributions() -> inputs.ReferenceFrame:
     """Observe distribution identities from the interpreter running the replay."""
     from importlib.metadata import distributions
+
     from packaging.utils import InvalidName, canonicalize_name
 
     when = time.time()
@@ -186,24 +194,38 @@ def main() -> int:
     ask.add_argument("--which", action="store_true", help="with --blind, which came out how")
     ask.add_argument("--stages", action="store_true", help="also count candidate coverage and unresolved fields")
     ask.add_argument("--installed-distributions", action="store_true", help="supply distribution identities observed in this interpreter")
+    ask.add_argument("--without-assignment-scores", action="store_true",
+                     help="measure the binder with both semantic slot scorers disabled")
     told = ask.parse_args()
+    if told.settle and told.without_assignment_scores:
+        ask.error("cannot settle assignment thresholds with the scorers disabled")
 
-    from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
-    from core.cognition.what_fits import how_each_fits
     from core.language.english_grammar import prewarm_english_grammar
 
-    prewarm_evidence_relevance()
-    if not prewarm_english_grammar() or not semantic_routing_ready():
-        print("her encoder or her grammar is not there, so nothing was measured")
+    if not prewarm_english_grammar():
+        print("her grammar is not available, so nothing was measured")
         return 2
 
-    kept: dict[tuple[str, tuple[tuple[str, str], ...]], Mapping[str, float]] = {}
+    near: inputs.Near | None = None
+    if not told.without_assignment_scores:
+        from core.cognition.evidence_relevance import (
+            prewarm_evidence_relevance,
+            semantic_routing_ready,
+        )
+        from core.cognition.what_fits import how_each_fits
 
-    def near(part: str, these: Mapping[str, str]) -> Mapping[str, float]:
-        key = (part, tuple(sorted(these.items())))
-        if key not in kept:
-            kept[key] = how_each_fits(part, these)
-        return kept[key]
+        prewarm_evidence_relevance()
+        if not semantic_routing_ready():
+            print("her encoder is not available, so nothing was measured")
+            return 2
+
+        kept: dict[tuple[str, tuple[tuple[str, str], ...]], Mapping[str, float]] = {}
+
+        def near(part: str, these: Mapping[str, str]) -> Mapping[str, float]:
+            key = (part, tuple(sorted(these.items())))
+            if key not in kept:
+                kept[key] = how_each_fits(part, these)
+            return kept[key]
 
     cases = SETTLED_ON if told.settle else BLIND if told.blind else HELD_OUT
     ordered: dict[tuple[Any, ...], Any] = {}
@@ -222,12 +244,14 @@ def main() -> int:
     stages: Counter[str] = Counter()
     references = installed_distributions() if told.installed_distributions else None
     results = worked_out(cases, near, ordered, observe=stages.update if told.stages else None,
-                         references=references, explain=told.which)
+                         references=references, explain=told.which, without_assignment_scores=told.without_assignment_scores)
     for case, how, why in results if not told.blind or told.which else ():
         if how != EXACT:
             print(f"  {how}: {case.ability} | {case.said} | {', '.join(why)}")
     which = "settled on" if told.settle else "blind" if told.blind else "held out"
-    print(f"{which}: {counts(results)} of {len(cases)} (FITS {inputs.FITS}, AHEAD {inputs.AHEAD}, FITS_HER_WORDS {inputs.FITS_HER_WORDS})")
+    scoring = ("assignment scores disabled" if told.without_assignment_scores
+               else f"FITS {inputs.FITS}, AHEAD {inputs.AHEAD}, FITS_HER_WORDS {inputs.FITS_HER_WORDS}")
+    print(f"{which}: {counts(results)} of {len(cases)} ({scoring})")
     if told.stages:
         print(f"binding stages: {dict(stages)}")
     return 0
