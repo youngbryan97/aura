@@ -326,7 +326,8 @@ def has_registered_source_inquiry(request: str) -> bool:
         fields = getattr(meta, "schema_def", {})
         properties = fields.get("properties") if isinstance(fields, Mapping) else None
         if not isinstance(properties, Mapping) or not any(
-            isinstance(field, Mapping) and "auraInquirySource" in field for field in properties.values()
+            isinstance(field, Mapping) and ("auraInquirySource" in field or "auraOptionalInquirySource" in field)
+            for field in properties.values()
         ):
             continue
         bound, detail = bind_observed_read_arguments(meta, request)
@@ -345,19 +346,28 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
         return None, ""
     schema = getattr(meta, "schema_def", None)
     source_contract = operation_contract = not isinstance(schema, Mapping)
+    optional_source_contract = False
     if isinstance(schema, Mapping):
         fields = schema.get("properties")
         if not isinstance(fields, Mapping):
             return None, ""
         properties = [field for field in fields.values() if isinstance(field, Mapping)]
         source_contract = any("auraInquirySource" in field for field in properties)
+        optional_source_contract = any("auraOptionalInquirySource" in field for field in properties)
         operation_contract = any("auraOperationField" in field for field in properties)
-        if not source_contract and not operation_contract:
+        if not (source_contract or operation_contract or optional_source_contract):
             return None, ""
     # Do not reinterpret carried material as part of the command. Keep inline
     # quoted arguments intact so the binder retains their original custody.
     if markdown_fences(request) or extract_supplied_material(request).has_material:
         return None, ""
+    if optional_source_contract:
+        from core.cognition.what_each_input_is import inquiry_scope_gap
+
+        if detail := inquiry_scope_gap(request):
+            return None, detail
+        if not (source_contract or operation_contract):
+            return None, ""
     target = resolve_skill_target(meta)
     if source_contract and callable(getattr(target, "inquiry_sources", None)) and _can_stay_within(meta, "read_only"):
         from core.cognition.inquiry_sources import bind_registered_inquiry_arguments

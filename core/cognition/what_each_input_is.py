@@ -1092,6 +1092,18 @@ def _inquiry_qualifiers(said: str) -> tuple[_InquiryQualifier, ...]:
     return tuple(dict.fromkeys(readings))
 
 
+def inquiry_scope_gap(said: str) -> str:
+    """Explain the exact attachment still open before a lookup can run."""
+    qualifiers = _inquiry_qualifiers(said) if 0 < len(said) <= 4096 else ()
+    if not qualifiers:
+        return ""
+    if len(qualifiers) != 1 or not qualifiers[0].covers_request:
+        return "The lookup source and topic were not settled for the complete request"
+    one, = qualifiers
+    phrase = said[slice(*one.qualifier)]
+    return f"Does ‘{phrase}’ tell me where to look, or is it part of the topic?"
+
+
 def _confirmed_inquiry_topic(
     said: str, digest: str, qualifiers: tuple[_InquiryQualifier, ...], observations: Sequence[Held],
     references: ReferenceFrame | None, contract: InquiryContent,

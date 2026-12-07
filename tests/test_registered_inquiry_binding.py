@@ -88,3 +88,25 @@ async def test_an_explicit_library_read_never_spills_into_web_prefetch(tmp_path,
     with bind_shared_past_scope(SharedPastScope("turn-work", "person", "owner")):
         result = await desktop._what_the_world_says_for_the_turn(asked, asked, session_id="turn-work")
     assert result == (None, asked)
+
+
+@pytest.mark.asyncio
+async def test_an_open_web_attachment_reaches_the_binding_gap_before_prefetch(monkeypatch):
+    from core.brain.inference_gate_living_context import _foreground_capabilities
+    from core.skills.web_search import WebSearchInput
+    from interface.routes import chat_desktop_evidence as desktop
+
+    registration = SimpleNamespace(name="web_search", enabled=True, schema_def=WebSearchInput.model_json_schema())
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: {registration.name: registration})
+    monkeypatch.setattr(desktop._chat_desktop_objective, "_a_page_she_read_awaits_her_answer", lambda: False)
+    monkeypatch.setattr(desktop, "is_done_and_not_said", lambda _: False)
+    monkeypatch.setattr(desktop, "_should_collect_desktop_required_search_evidence",
+                        lambda _: pytest.fail("an unresolved source attachment reached web intent"))
+
+    asked = "Find information about the history of the bicycle on the internet"
+    names, bindings = _foreground_capabilities(asked)
+    assert names == ["web_search"] and len(bindings) == 1
+    assert bindings[0].arguments is None
+    assert "‘on the internet’" in bindings[0].detail
+    result = await desktop._what_the_world_says_for_the_turn(asked, asked, session_id="turn-work")
+    assert result == (None, asked)

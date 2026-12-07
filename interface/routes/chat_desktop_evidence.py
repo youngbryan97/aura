@@ -1203,8 +1203,8 @@ async def _what_the_world_says_for_the_turn(
     from core.cognition.invoking_herself import has_registered_source_inquiry
 
     if await asyncio.to_thread(has_registered_source_inquiry, user_message):
-        # The foreground binder owns scoped inquiries, including a named
-        # source that cannot be read. A web search cannot satisfy that scope.
+        # The foreground binder owns scoped inquiries and reports unresolved
+        # attachments before any external lookup uses those words.
         return None, effective_user_message
     looking_began = time.monotonic()
     try:
