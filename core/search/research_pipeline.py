@@ -1004,8 +1004,13 @@ class ResearchSearchPipeline:
         pages: list[SearchPage] = []
         timeout_val = 14.0 if deep else 8.0 # Component A3: Timeout hardening
         
-        # The exact requested reading count can exceed the concurrent fetch budget.
-        fetching = asyncio.Semaphore(self.CONCURRENT_REQUESTS)
+        # The exact requested reading count can exceed the concurrent fetch budget. A page waits for the fetches ahead of
+        # it, each given timeout_val by the network gateway, so its wait is bounded by as many of those as are ahead.
+        from core.runtime.lockdep import ACQUIRE_BUDGET_S, checked_semaphore
+
+        ahead = -(-len(hits) // self.CONCURRENT_REQUESTS) - 1
+        fetching = checked_semaphore("research_pipeline.page_fetches", self.CONCURRENT_REQUESTS,
+                                     budget_s=max(ACQUIRE_BUDGET_S, ahead * timeout_val))
 
         async def fetched_page(hit: SearchHit) -> SearchPage | None:
             async with fetching:
