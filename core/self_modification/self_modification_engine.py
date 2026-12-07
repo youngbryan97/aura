@@ -454,6 +454,9 @@ class AutonomousSelfModificationEngine:
         # Get sample event
         sample_event = pattern.events[0]
 
+        if any(getattr(event, "is_project_observation", False) for event in pattern.events):
+            logger.info("Project test evidence has no authority to change Aura's runtime source")
+            return None
         if not sample_event.file_path or not sample_event.line_number:
             logger.warning("Cannot propose fix: no file/line information")
             return None

@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 from core.governance_context import governed_scope_sync
 from core.runtime.errors import record_degradation
@@ -101,6 +101,14 @@ class ErrorEvent:
     goal: str | None = None
     file_path: str | None = None
     line_number: int | None = None
+    observation_kind: Literal["runtime", "project"] | None = None
+
+    @property
+    def is_project_observation(self) -> bool:
+        if self.observation_kind is not None:
+            return self.observation_kind == "project"
+        # Older retained project findings carried their origin in the context.
+        return self.context.get("classification") == "observed_project_failure"
     
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -122,6 +130,9 @@ class ErrorEvent:
                 f"{self.error_type}:structured:{subsystem}:"
                 f"{reason}:{classification}"
             )
+        if self.is_project_observation:
+            project = str(self.context.get("project") or "")
+            key = json.dumps(("project", project, key))
         return hashlib.sha256(key.encode()).hexdigest()
 
 
@@ -197,7 +208,8 @@ class StructuredErrorLogger:
             skill_name=skill_name,
             goal=goal,
             file_path=file_path,
-            line_number=line_number
+            line_number=line_number,
+            observation_kind="runtime",
         )
         
         # Store in memory
@@ -265,6 +277,7 @@ class StructuredErrorLogger:
             goal=goal,
             file_path=str(file_path) if file_path else None,
             line_number=int(line_number) if line_number else None,
+            observation_kind="project",
         )
         self.recent_errors.append(event)
         if len(self.recent_errors) > self.max_recent:
@@ -482,6 +495,8 @@ class ErrorPatternAnalyzer:
             return "insufficient_occurrences"
         if pattern.severity != "critical" and pattern.last_seen <= time.time() - 3600:
             return "outside_recency_window"
+        if any(event.is_project_observation for event in pattern.events):
+            return "outside_runtime_source"
         located_events = [event for event in pattern.events if event.file_path and event.line_number]
         if not located_events:
             return "no_source_location"

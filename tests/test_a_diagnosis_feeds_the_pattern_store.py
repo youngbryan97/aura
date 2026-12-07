@@ -158,3 +158,41 @@ async def test_repair_scan_reports_unlocated_faults_and_failed_diagnosis_separat
     scan = engine.get_status()["last_repair_scan"]
     assert scan["patterns"] == 2 and scan["eligible"] == 1 and scan["diagnosed"] == 0
     assert scan["without_diagnosis"] == 1 and scan["blocked"] == {"no_source_location": 1}
+
+
+@pytest.mark.asyncio
+async def test_project_findings_keep_their_scope_when_source_lines_collide(tmp_path, monkeypatch):
+    import time
+
+    from core.self_modification.error_intelligence import ErrorEvent, ErrorIntelligenceSystem
+
+    engine = ErrorIntelligenceSystem(None, str(tmp_path))
+    store = engine.logger_system
+    for project in ("first", "second"):
+        for _ in range(2):
+            await store.log_observed_failure(
+                error_type="ValueError",
+                error_message="reported by a project test runner",
+                context={"project": str(tmp_path / project)},
+                file_path="core/x.py",
+                line_number=3,
+            )
+    runtime = ErrorEvent(time.time(), "ValueError", "owned failure", "", {},
+                         file_path="core/x.py", line_number=3, observation_kind="runtime")
+    store.recent_errors.extend((runtime, runtime))
+
+    # Older retained records have a classification and no explicit kind.
+    store.recent_errors[0].observation_kind = None
+    store.recent_errors[0].context["classification"] = "observed_project_failure"
+
+    async def diagnose(pattern):
+        assert pattern.occurrences == 2
+        assert all(event is runtime for event in pattern.events)
+        return {"ok": True, "hypotheses": [{"root_cause": "fixture"}]}
+
+    monkeypatch.setattr(engine.diagnostics, "diagnose_pattern", diagnose)
+    assert len(await engine.find_bugs_to_fix()) == 1
+    scan = engine.get_status()["last_repair_scan"]
+    assert scan["patterns"] == 3
+    assert scan["eligible"] == 1
+    assert scan["blocked"] == {"outside_runtime_source": 2}
