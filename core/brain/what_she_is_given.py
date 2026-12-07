@@ -407,15 +407,29 @@ def for_her_model(
     """
     origin = str((context or {}).get("origin") or "unknown")
     worded = her_turn_is_still_worded(context)
+    withheld = readings_of_herself_withheld()
+    own_reading = ""
+    if user_facing and not withheld:
+        from core.brain.aura_persona import left_out
+        from core.conversation.turn_evidence_custody import turn_operational_self
+
+        if not {"state", "everything"} & left_out():
+            own_reading = turn_operational_self()
     if user_facing and worded:
         messages, system_prompt = without_the_identity_lock(messages, system_prompt)
+        if own_reading and isinstance(messages, list):
+            messages = list(messages)
+            at = next((i for i in reversed(range(len(messages)))
+                       if isinstance(messages[i], dict) and messages[i].get("role") == "user"), len(messages))
+            messages.insert(at, stamp_grounding({"role": RUNTIME_EVIDENCE_ROLE, "content": own_reading}))
     if not user_facing or worded:
         _census(messages, system_prompt, origin, "")
         return messages, system_prompt
-    withheld = readings_of_herself_withheld()
     about_self = not withheld and _turns_to_her(said)
     of_herself = _OF_HERSELF if about_self else ()
     readings = _of_this_turn(said)
+    if own_reading:
+        readings.append(own_reading)
     if about_self:
         from core.brain.aura_persona import left_out
         from core.conversation.answer_provenance import current_affect_context

@@ -141,6 +141,8 @@ def test_her_ways_of_thinking_are_in_it_with_what_they_are_for(hers, monkeypatch
                                             "a closer look": invoking.AWay("a closer look", "to look", think, frozenset({"a board"}))})
     found = what_she_can_do()
     assert found[f"{WAY}:counting"].only_for is None and found[f"{WAY}:a closer look"].only_for == ("a board",)
+    assert found[f"{WAY}:counting"].usable is True
+    assert found[f"{WAY}:a closer look"].usable is None
 
 
 def test_what_is_heard_in_a_decision_is_in_it_with_how_it_was_borne_out(hers):

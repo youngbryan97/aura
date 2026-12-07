@@ -156,9 +156,10 @@ def _retention_evidence() -> list[str]:
 
 
 def _capability_record() -> list[str]:
-    from core.cognition.what_she_can_do import SKILL, what_she_can_do
+    from core.cognition.what_she_can_do import SKILL, feeds, what_she_can_do
 
-    catalogue = tuple(what_she_can_do().values())
+    cards = what_she_can_do()
+    catalogue = tuple(cards.values())
     if not catalogue:
         return []
     registered = Counter(item.sort for item in catalogue)
@@ -172,6 +173,14 @@ def _capability_record() -> list[str]:
     if attempts:
         output.append(f"Owned invocation history includes {sum(check.good for check in checks)} measured successes "
                       f"in {attempts} assessed uses of listed capabilities.")
+    connections = feeds(cards)
+    if connections:
+        output.append(f"The declarations contain {sum(map(len, connections.values()))} typed connections "
+                      "between the output of one ability and a required input of another. "
+                      "The planner still checks the actual input and type before use.")
+        for source, destinations in tuple(connections.items())[:3]:
+            targets = ", ".join(cards[target].name for target in destinations[:3])
+            output.append(f"Declared connection from {cards[source].name} to {targets}.")
     return output
 
 
@@ -277,10 +286,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
 
         if reference:
             lines.append("")
-            lines.append(
-                "From my offline reference corpus (these are the passages I actually "
-                "hold; cite this corpus only for what appears here):"
-            )
+            lines.append("Passages returned from my offline reference corpus on this turn:")
             lines.extend(f"  • {item}" for item in reference)
 
         if wanted("state"):

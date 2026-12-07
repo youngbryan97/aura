@@ -2659,6 +2659,7 @@ async def _run_chat_preflight(
             # Inject evidence-bounded operational self context
             try:
                 from core.conversation.chat_preflight import inject_operational_self_context
+                from core.conversation.turn_evidence_custody import record_turn_operational_self
                 from core.runtime.begun_early import begun
                 from interface.routes.chat_what_is_asked import OF_HERSELF
 
@@ -2667,9 +2668,8 @@ async def _run_chat_preflight(
                     if conversation_only_surface
                     else await begun(OF_HERSELF, _original_user_message, lambda: inject_operational_self_context(_original_user_message))
                 )
-                if _self_context:
-                    body.message = f"{_self_context}{body.message}"
-                    logger.info("Chat preflight: injected operational self context.")
+                if _self_context and record_turn_operational_self(_self_context):
+                    logger.info("Chat preflight: retained operational self evidence for this turn.")
             except _CHAT_RECOVERABLE_ERRORS as _self_context_exc:
                 record_degradation("chat", _self_context_exc)
                 logger.debug("Chat operational self preflight skipped: %s", _self_context_exc)

@@ -277,3 +277,32 @@ def test_expression_receives_only_this_turns_appraisal_as_evidence(monkeypatch):
             assert dispatched() == ""
         monkeypatch.setattr(admission, "readings_of_herself_withheld", lambda: True)
         assert dispatched() == ""
+
+
+def test_operational_self_evidence_reaches_dispatch_without_becoming_the_users_words(monkeypatch):
+    from core.brain import what_she_is_given as admission
+    from core.conversation.turn_evidence_custody import (
+        bind_turn_evidence_custody,
+        record_turn_operational_self,
+    )
+    from core.utils.injected_blocks import is_stamped_grounding
+
+    user = {"role": "user", "content": "Describe the system doing the description."}
+    report = "The resident runtime retains verified plans and carries them between sessions."
+    monkeypatch.setattr(admission, "_turns_to_her", lambda _: False)
+    monkeypatch.setattr(admission, "OF_THIS_TURN", [])
+    monkeypatch.setattr(admission, "readings_of_herself_withheld", lambda: False)
+
+    assert not record_turn_operational_self(report)
+    with bind_turn_evidence_custody(session_id="resident", turn_id="owner"):
+        assert record_turn_operational_self(report)
+        for context in ({}, {"output_shape": "plain"}):
+            given, _ = for_her_model([user], "", context, True, (), user["content"])
+            assert given[-1] == user
+            assert len(given) == 2 and given[0]["role"] == "runtime_evidence"
+            assert given[0]["content"] == report and is_stamped_grounding(given[0])
+        with bind_turn_evidence_custody(session_id="resident", turn_id="other"):
+            assert for_her_model([user], "", {}, True, (), user["content"])[0] == [user]
+        monkeypatch.setattr(admission, "readings_of_herself_withheld", lambda: True)
+        assert for_her_model([user], "", {}, True, (), user["content"])[0] == [user]
+    assert for_her_model([user], "", {}, True, (), user["content"])[0] == [user]

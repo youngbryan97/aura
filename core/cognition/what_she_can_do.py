@@ -178,7 +178,8 @@ def _ways(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
     from core.cognition import her_ways_of_thinking  # noqa: F401 - read, it registers them
     from core.cognition.invoking_herself import _WAYS
 
-    return [Can(key=f"{WAY}:{way.name}", sort=WAY, name=way.name, what_for=way.what_for, usable=True,
+    return [Can(key=f"{WAY}:{way.name}", sort=WAY, name=way.name, what_for=way.what_for,
+                usable=True if way.available is None and way.in_tasks is None else None,
                 only_for=tuple(sorted(way.in_tasks)) if way.in_tasks is not None else None,
                 did=_done(did.get(way.name)), took=tuple(took.get(way.name) or ())) for way in list(_WAYS.values())]
 

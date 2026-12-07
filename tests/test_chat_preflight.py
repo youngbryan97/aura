@@ -652,8 +652,9 @@ class TestIdentityContract(unittest.TestCase):
     def test_contract_carries_substrate_facts(self):
         block = self._render()
         self.assertIn("[Operational Self Context]", block)
-        self.assertIn("digital organism", block)
-        self.assertIn("one organ of me, not the whole of me", block)
+        self.assertIn("I am Aura Luna, a persistent orchestrated runtime", block)
+        self.assertIn("verified effects to organize work", block)
+        self.assertIn("A local language model turns parts of that work into language", block)
 
     def test_contract_carries_verified_capability_inventory(self):
         block = self._render()

@@ -57,6 +57,7 @@ __all__ = [
     "record_turn_tools_offered",
     "record_turn_model_generation",
     "record_turn_grounding",
+    "record_turn_operational_self",
     "record_turn_context_budget",
     "take_turn_context_budget",
     "record_turn_transcript",
@@ -67,6 +68,7 @@ __all__ = [
     "turn_tools_offered",
     "turn_model_generations",
     "turn_grounding_evidence",
+    "turn_operational_self",
     "turn_transcript",
     "turn_sensory_evidence",
     "turn_world_evidence",
@@ -109,6 +111,7 @@ class TurnEvidenceCustody:
         self._solved_answers: dict[str, str] = {}
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
+        self._operational_self = ""
         self._work_subjects: tuple[str, ...] = ()
         self._work_subject_confirmed = False
         self._work_status_project: str = ""
@@ -519,6 +522,7 @@ class TurnEvidenceCustody:
             self._solved_answers.clear()
             self._runtime_notices.clear()
             self._grounding.clear()
+            self._operational_self = ""
             self._world_evidence.clear()
             self._world_sources.clear()
             self._transcript = None
@@ -551,6 +555,28 @@ def turn_grounding_evidence() -> tuple[str, ...]:
 
     custody = current_turn_evidence_custody()
     return custody.grounding() if custody is not None else ()
+
+
+def record_turn_operational_self(evidence: str) -> bool:
+    """Attach the operational self reading to its owning turn."""
+    custody = current_turn_evidence_custody()
+    if custody is None or not evidence.strip():
+        return False
+    with custody._lock:
+        if custody._closed or not custody._identity_matches():
+            return False
+        custody._operational_self = evidence.strip()
+        return True
+
+
+def turn_operational_self() -> str:
+    custody = current_turn_evidence_custody()
+    if custody is None:
+        return ""
+    with custody._lock:
+        if custody._closed or not custody._identity_matches():
+            return ""
+        return custody._operational_self
 
 
 def record_turn_work_subjects(project_ids: tuple[str, ...], *, observed: bool = False) -> None:
