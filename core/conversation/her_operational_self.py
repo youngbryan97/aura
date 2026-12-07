@@ -206,10 +206,16 @@ def _capability_details(card: Can) -> str:
         details.append("Unavailable" + (": " + ". ".join(card.why_not) if card.why_not else "."))
     elif card.usable is None:
         details.append("Readiness depends on the particular task or has not been measured.")
+        if card.why_not:
+            details.extend(f"{reason.rstrip('.')}." for reason in card.why_not)
     elif card.sort == SKILL:
         details.append("Its registered requirements are ready. Invocation still requires grounded inputs and authority.")
     elif card.sort == METHOD:
         details.append("Registered for planning when its preconditions are observed.")
+    if card.backend:
+        details.append(f"Runs through the {card.backend} backend.")
+    if card.exact_input:
+        details.append("The invocation gate requires an admitted exact problem.")
     if card.takes and card.needs:
         details.append("Requires " + ", ".join(f"{key} ({card.takes.get(key, 'any')})" for key in card.needs) + ".")
     if card.signature is not None:
@@ -232,6 +238,8 @@ def _capability_details(card: Can) -> str:
         details.append(f"Effect scope is {card.reaches}.")
     if card.authority:
         details.append(f"Authority class is {card.authority}.")
+    if card.rests_on:
+        details.append("Depends on " + ", ".join(card.rests_on) + ".")
     done = card.how_it_does()
     if done.of:
         details.append(f"{done.good} recorded successes in {done.of} assessed uses.")

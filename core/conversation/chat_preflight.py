@@ -1282,13 +1282,8 @@ _ARCHITECTURAL_CAPACITIES: tuple[str, ...] = (
     "out-of-band.",
     "Governed self-modification: I can analyze, write, test, and propose changes "
     "to my own code through bounded repair paths with verification and rollback.",
-    "Expressive action, chosen by judgment: I can generate an image to show "
-    "what I mean or approximate what you're reaching for; build a real, "
-    "openable artifact (a table, document, or small program) and show it as "
-    "'something like this?'; ask you to share a photo/file/link when I'd "
-    "understand better seeing it; model options out and commit to the one I "
-    "judge best; and examine a file or image you share for genuine feedback. "
-    "I decide when these serve the moment — I am not limited to words.",
+    "Image, document, and software work use registered capabilities. A work record "
+    "keeps what was attempted and what came back so I can speak from the observed result.",
 )
 
 def _live_internals_summary() -> list[str]:

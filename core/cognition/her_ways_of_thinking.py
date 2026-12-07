@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.worked_apart import Worked, worked_apart
@@ -179,7 +180,7 @@ async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | N
 
 
 def _exact_way(engine: str, form: type[Form], name: str, purpose: str) -> Callable:
-    return a_way_she_can(name, purpose, exact_input=True,
+    return a_way_she_can(name, purpose, exact_input=True, input_form=form, backend=engine,
                          available=lambda concern: _problem(engine, form, concern) is not None)
 
 
@@ -196,7 +197,8 @@ def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
 
 
 @a_way_she_can(FLOOR_WAY, "proves policies, values, and possible outcomes from an observed integer model",
-              available=lambda concern: _floor_problem(concern) is not None, exact_input=True)
+              available=lambda concern: _floor_problem(concern) is not None, exact_input=True,
+              input_form=FloorProblemRequest, backend=FLOOR_PROBLEM)
 async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
     from core.cognition.floor_problem import floor_receipt_matches
     from core.cognition.floor_procedure import register_floor_analysis

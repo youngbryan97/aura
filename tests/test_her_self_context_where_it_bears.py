@@ -251,3 +251,15 @@ def test_self_assessment_uses_the_owners_capability_and_outcome_records(monkeypa
     assert "1 (faculty), 2 (skill), 1 (way of thinking)" in report
     assert "1 registered skills currently meet" in report
     assert "2 measured successes in 3 assessed uses" in report
+
+
+def test_floor_self_evidence_describes_the_actual_problem_contract():
+    from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY
+    from core.cognition.what_she_can_do import WAY, _ways
+
+    record = next(record for record in _ways({}, {}) if record.key == f"{WAY}:{FLOOR_WAY}")
+    report = her._capability_details(record)
+    assert record.backend == FLOOR_PROBLEM and record.exact_input and record.usable is None
+    assert "Runs through the floor backend." in report
+    assert "requires an admitted exact problem" in report
+    assert "problem (FloorGameProblem or FloorObservationProblem" in report

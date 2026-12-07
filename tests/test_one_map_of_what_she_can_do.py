@@ -49,7 +49,7 @@ def hers(monkeypatch):
     from core.metacognition import faculty_model
 
     kept = {}
-    engine = SimpleNamespace(skills={})
+    engine = SimpleNamespace(skills={}, read_skill_availability=lambda *_: (True, None))
     faculties = faculty_model.FacultyRegistry()
     methods = procedure.ProcedureRegistry()
     monkeypatch.setattr(invoking, "_engine", lambda: engine)
@@ -59,7 +59,7 @@ def hers(monkeypatch):
     monkeypatch.setattr("core.runtime.what_she_learned.recall", lambda name: kept.get(name))
     monkeypatch.setattr(faculty_model, "get_faculty_registry", lambda: faculties)
     monkeypatch.setattr(procedure, "get_procedure_registry", lambda: methods)
-    return SimpleNamespace(skills=engine.skills, kept=kept, faculties=faculties, methods=methods)
+    return SimpleNamespace(skills=engine.skills, kept=kept, faculties=faculties, methods=methods, engine=engine)
 
 
 # ── what is there ────────────────────────────────────────────────────────────
@@ -86,6 +86,27 @@ def test_what_cannot_be_used_now_says_why_and_can_be_again(hers):
     assert lacks.rests_on == ("package:a_package_that_is_not_there",)
     hers.skills["tides"] = _skill("tides")
     assert what_she_can_do()[f"{SKILL}:tides"].usable is True
+
+
+def test_a_missing_readiness_owner_leaves_the_skill_unmeasured(hers):
+    hers.skills["tides"] = _skill("tides", takes=Tides)
+    del hers.engine.read_skill_availability
+    one = what_she_can_do()[f"{SKILL}:tides"]
+    assert one.usable is None and one.why_not == ("the readiness owner could not be read",)
+    assert one.takes == {"harbour": "string", "day": "string"}
+
+
+def test_reading_the_catalogue_does_not_load_skill_implementations(hers, monkeypatch):
+    def unexpected_load(_meta):
+        pytest.fail("a catalogue read tried to import a skill")
+
+    monkeypatch.setattr(invoking, "_the_class", unexpected_load)
+    hers.skills["tides"] = _skill("tides", schema_override=Tides.model_json_schema())
+    hers.skills["unread"] = _skill("unread", module_path="another.module", class_name="DormantSkill")
+
+    found = what_she_can_do()
+    assert found[f"{SKILL}:tides"].needs == ("harbour",)
+    assert found[f"{SKILL}:unread"].takes is None
 
 
 def test_one_thing_that_cannot_be_read_is_there_and_hides_nothing(hers, monkeypatch):
@@ -143,6 +164,18 @@ def test_her_ways_of_thinking_are_in_it_with_what_they_are_for(hers, monkeypatch
     assert found[f"{WAY}:counting"].only_for is None and found[f"{WAY}:a closer look"].only_for == ("a board",)
     assert found[f"{WAY}:counting"].usable is True
     assert found[f"{WAY}:a closer look"].usable is None
+
+
+def test_an_exact_way_exposes_the_backend_and_its_registered_contract(hers):
+    @invoking.a_way_she_can("checking tides", "check a tide table", exact_input=True,
+                            available=lambda concern: "tides" in concern.problems,
+                            input_form=Tides, backend="tide equations")
+    async def think(_concern):
+        return None
+
+    one = what_she_can_do()[f"{WAY}:checking tides"]
+    assert one.usable is None and one.exact_input and one.backend == "tide equations"
+    assert one.needs == ("harbour",) and one.takes == {"harbour": "string", "day": "string"}
 
 
 def test_what_is_heard_in_a_decision_is_in_it_with_how_it_was_borne_out(hers):

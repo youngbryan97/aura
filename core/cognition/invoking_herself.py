@@ -114,6 +114,8 @@ class AWay:
     in_tasks: frozenset[str] | None = None
     available: Callable[[Concern], bool] | None = None
     exact_input: bool = False
+    input_form: type[BaseModel] | None = None
+    backend: str = ""
 
 
 @dataclass
@@ -147,12 +149,14 @@ def close_undertaking_outcomes(task: str, instance: str) -> None:
 
 
 def a_way_she_can(name: str, what_for: str, *, in_tasks: tuple[str, ...] | None = None,
-                  available: Callable[[Concern], bool] | None = None, exact_input: bool = False
+                  available: Callable[[Concern], bool] | None = None, exact_input: bool = False,
+                  input_form: type[BaseModel] | None = None, backend: str = "",
                   ) -> Callable[[Callable[[Concern], Awaitable[Any]]], Callable[[Concern], Awaitable[Any]]]:
     """Register a way a part of her has of addressing a concern."""
 
     def register(invoke: Callable[[Concern], Awaitable[Any]]) -> Callable[[Concern], Awaitable[Any]]:
-        _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None, available, exact_input)
+        _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None,
+                          available, exact_input, input_form, backend)
         return invoke
 
     return register
@@ -248,12 +252,14 @@ def _surely_for(name: str, concern: Concern) -> bool:
     return fits is not None and fits[0] == name
 
 
-def form_of(meta: Any) -> type[BaseModel] | None:
-    """The form of what a skill takes; None where it has none."""
+def form_of(meta: Any, *, load_class: bool = True) -> type[BaseModel] | None:
+    """Read the skill's input model, loading its implementation only when requested."""
     for owner in (meta, getattr(meta, "instance", None), getattr(meta, "skill_class", None)):
         model = getattr(owner, "input_model", None)
         if isinstance(model, type) and issubclass(model, BaseModel):
             return model
+    if not load_class:
+        return None
     model = getattr(_the_class(meta), "input_model", None)
     return model if isinstance(model, type) and issubclass(model, BaseModel) else None
 

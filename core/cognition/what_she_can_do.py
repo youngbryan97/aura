@@ -96,6 +96,9 @@ class Can:
     unread: tuple[str, ...] = ()
     #: The planner's declaration, including constants and explicit absence.
     signature: Signature | None = None
+    #: The backend and input gate supplied by the registered way.
+    backend: str = ""
+    exact_input: bool = False
 
     def how_it_does(self, task: str | None = None) -> Done:
         """How it did at ``task``, or at all of them."""
@@ -140,7 +143,9 @@ def _usable(name: str, meta: Any, read_availability: Any) -> tuple[bool | None, 
     """Whether a skill can be used now, as its own requirements say, and why not."""
     if not getattr(meta, "enabled", True):
         return False, ("it is turned off",)
-    availability, reason = read_availability(name, meta) if callable(read_availability) else (True, None)
+    availability, reason = read_availability(name, meta) if callable(read_availability) else (
+        None, "the readiness owner could not be read",
+    )
     if availability is None:
         return None, (str(reason),) if reason else ()
     lacks = [str(one) for one in getattr(meta, "dependency_errors", None) or ()] if getattr(meta, "dependency_ready", True) is False else []
@@ -162,7 +167,10 @@ def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
     read_availability = getattr(_engine(), "read_skill_availability", None)
     for name, meta in discoverable_skills().items():
         unread: list[str] = []
-        given = _read("what it takes", lambda meta=meta: _schema_of(form_of(meta)), None, unread)
+        given = _read("what it takes", lambda meta=meta: (
+            meta.schema_def if getattr(meta, "declares_its_arguments", False)
+            else _schema_of(form_of(meta, load_class=False))
+        ), None, unread)
         gives = _read("what it gives", lambda meta=meta: _in(_schema_of(getattr(meta, "output_model", None)) or meta.result_schema_def), None, unread)
         usable, why_not = _read("whether it can be used", lambda meta=meta, name=name: _usable(name, meta, read_availability), (None, ()), unread)
         requires = getattr(meta, "requirements", None)
@@ -189,10 +197,19 @@ def _ways(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
     from core.cognition import her_ways_of_thinking  # noqa: F401 - read, it registers them
     from core.cognition.invoking_herself import _WAYS
 
-    return [Can(key=f"{WAY}:{way.name}", sort=WAY, name=way.name, what_for=way.what_for,
-                usable=True if way.available is None and way.in_tasks is None else None,
-                only_for=tuple(sorted(way.in_tasks)) if way.in_tasks is not None else None,
-                did=_done(did.get(way.name)), took=tuple(took.get(way.name) or ())) for way in list(_WAYS.values())]
+    found = []
+    for way in list(_WAYS.values()):
+        unread: list[str] = []
+        schema = _read("what it takes", lambda: _schema_of(way.input_form), None, unread)
+        found.append(Can(
+            key=f"{WAY}:{way.name}", sort=WAY, name=way.name, what_for=way.what_for,
+            takes=_in(schema), needs=tuple(schema.get("required", ())) if isinstance(schema, Mapping) else (),
+            usable=True if way.available is None and way.in_tasks is None else None,
+            only_for=tuple(sorted(way.in_tasks)) if way.in_tasks is not None else None,
+            did=_done(did.get(way.name)), took=tuple(took.get(way.name) or ()), unread=tuple(unread),
+            backend=way.backend, exact_input=way.exact_input,
+        ))
+    return found
 
 
 def _faculties(measure: bool) -> list[Can]:
@@ -234,6 +251,7 @@ def _methods() -> list[Can]:
             needs=tuple(each.key for each in one.signature.preconditions if not each.negated),
             gives={each.key: each.kind for each in one.signature.effects},
             rests_on=tuple(f"{METHOD}:{part}" for part in one.parts), usable=not one.retired, signature=one.signature,
+            backend=one.backend.value,
             why_not=(one.retired_because or "it was retired",) if one.retired else (),
             did={"everything": Done(int(one.value.successes), int(one.value.uses))} if one.value.uses else {}))
     return found
