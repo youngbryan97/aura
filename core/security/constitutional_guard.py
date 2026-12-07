@@ -1,6 +1,8 @@
 import ast
 import logging
 import re
+import tempfile
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("Security.ConstitutionalGuard")
@@ -97,10 +99,8 @@ class ConstitutionalGuard:
                         # If it's a literal string, check prefix
                         if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                             path_str = arg.value
-                            # Basic check for allowed prefixes (using safe defaults)
-                            allowed = (".", "data/", "core/", "/tmp")
-                            if not any(path_str.startswith(p) for p in allowed):
-                                violations.append(f"Dangerous file access: open('{path_str}') outside allowed roots")
+                            if not self._allowed_literal_file(path_str):
+                                violations.append(f"Dangerous file access at line {node.lineno}: outside allowed roots")
                         else:
                             # Dynamic paths in open() are too risky for autonomous code
                             violations.append(f"Dangerous call at line {node.lineno}: open() with non-literal path")
@@ -140,11 +140,10 @@ class ConstitutionalGuard:
         if tool_name == "file_operation":
             action = params.get("action", "")
             if action == "delete":
-                path = params.get("path", "")
-                # Block deletion of critical system paths
-                critical_paths = ["/", "/etc", "/usr", "/var", "/home", "/root", os.sep]
-                if path in critical_paths:
-                    logger.warning("Constitutional Block: delete on critical path '%s'", path)
+                path = self._resolved_path(params.get("path"))
+                critical_paths = {Path(root).resolve() for root in ("/", "/etc", "/usr", "/var", "/home", "/root")}
+                if path is None or path in critical_paths:
+                    logger.warning("Constitutional block on deletion of an invalid or protected path")
                     return False
 
         # Block dangerous shell commands
@@ -157,6 +156,26 @@ class ConstitutionalGuard:
                     return False
 
         return True
+
+    @staticmethod
+    def _resolved_path(value: Any) -> Path | None:
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            return None
+        try:
+            return Path(value).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    @classmethod
+    def _allowed_literal_file(cls, value: str) -> bool:
+        result = cls._resolved_path(value)
+        if result is None:
+            return False
+        original = Path(value)
+        if original.is_absolute():
+            return any(root in result.parents for root in (Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()))
+        return (value.startswith(".")
+                or bool(original.parts and original.parts[0] in {"data", "core"})) and Path.cwd() in result.parents
 
     @staticmethod
     def _get_call_name(node: ast.Call) -> Optional[str]:
@@ -175,8 +194,5 @@ class ConstitutionalGuard:
             return ".".join(reversed(parts))
         return None
 
-
-# Needs os import for check_action
-import os
 
 constitutional_guard = ConstitutionalGuard()
