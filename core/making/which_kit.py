@@ -131,12 +131,14 @@ _register()
 async def which_kit(asked_for: str, design: Any, *, of: str | None = None) -> tuple[Kit | None, Heard]:
     """The kit a program asked for is built on, as her whole mind decides it, and what it heard; None where it is to be
     written by hand, or nothing was chosen. With ``of``, the kind of program her mind decided it is, only kits for that kind
-    are options."""
+    are options. With no ``design``, asked before anything is designed, nothing is heard of a design: what her model designs is
+    heard and decides nothing (``_as_her_model_designed_it``), so her mind chooses as it would with one."""
     named = kit_for(design)
     options = tuple(option for option in OPTIONS if of is None or option == BY_HAND or KITS[option].of == of)
+    designed = {} if design is None else {"designed": named.played if named is not None else BY_HAND}
     heard = await ask_her_mind(Asked(
         kind=WHICH_KIT, options=options, key=asked_for, one_right=True, within_s=120.0, asks_her_sources=False,
-        situation={"asked": asked_for, "designed": named.played if named is not None else BY_HAND}))
+        situation={"asked": asked_for, **designed}))
     kit = KITS.get(heard.chosen or "")
     logger.info("Which kit %r is built on: %s", asked_for[:80], heard.chosen or f"none chosen ({heard.why})")
     return kit, heard

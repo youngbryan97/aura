@@ -59,6 +59,13 @@ class Picture(BaseModel):
     shows: str = Field(max_length=200, description="what is seen in it, as a painter would be told")
 
 
+class Named(BaseModel):
+    """What a program is called and what it is, for whoever opens it."""
+
+    name: str = Field(max_length=60, description="what they call it, or a name of its own where they gave none")
+    about: str = Field(max_length=300, description="one sentence, for whoever opens it")
+
+
 class KnownBy(BaseModel):
     """What a program is known by, seen small."""
 

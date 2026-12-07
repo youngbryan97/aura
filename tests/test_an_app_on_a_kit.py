@@ -313,3 +313,80 @@ def test_what_an_app_is_checked_by_tells_it_from_a_broken_kit(tmp_path, monkeypa
 
     for rule, failing in _in_a_browser(run).items():
         assert rule in failing, (rule, failing)
+
+
+def _her_mind_chooses(monkeypatch, kind: str, kit: str | None) -> list:
+    """Her mind, standing in, chooses ``kind`` and then the kit named ``kit`` (none, by hand); each design it was asked with."""
+    from core.making import which_kind, which_kit
+
+    class _Heard:
+        chosen = kind
+
+    async def kind_of(*_a, **_k):
+        return _Heard()
+
+    heard_with: list = []
+
+    async def kit_of(asked, design, *, of=None):
+        heard_with.append(design)
+        return (maker.kit_named(kit) if kit else None), None
+
+    monkeypatch.setattr(which_kind, "which_kind", kind_of)
+    monkeypatch.setattr(which_kit, "which_kit", kit_of)
+    return heard_with
+
+
+def test_an_app_her_kit_holds_is_designed_with_no_design_of_her_models(tmp_path, monkeypatch):
+    """Her mind chooses the kit before anything is designed, her readers read what it keeps, and her model is asked only what
+    it is called and what it is. Its look is made by her system and is none she has given another program."""
+    from core.making import what_an_app_keeps, what_an_app_works_out
+    from core.making.design import Look, Named
+
+    monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: _Read(_PLANTS))
+    monkeypatch.setattr(what_an_app_works_out, "read", lambda asked, kinds: [])
+    heard_with = _her_mind_chooses(monkeypatch, "app", "records")
+    asked_of_her_model: list = []
+
+    async def ask(prompt, shape, _room):
+        asked_of_her_model.append(shape)
+        if shape is Named:
+            return Named(name="Plant Care", about="Keeps my plants and when each was watered.")
+        raise AssertionError(f"her model is asked for {shape.__name__}")
+
+    async def run(browser):
+        made = maker._Maker("an app for my plants and when each was watered", ask=ask, write=None, work=Work("w", "plants"),
+                            folder=tmp_path, browser=browser)
+        return made, await made.designed()
+
+    made, design = _in_a_browser(run)
+    assert heard_with == [None], "her mind is asked which kit before anything is designed, and hears no design"
+    assert asked_of_her_model == [Named]
+    assert design is made.design and design.name == "Plant Care" and design.pieces == ["records"]
+    assert design.course["kinds"][0]["name"] == "Plant" and made._a_kit_app() is not None
+    assert design.look.ground and design.look != Look(), "a look of its own"
+    assert made._kit_chosen is None, "what her mind chose is not carried on once it is built on"
+
+
+def test_where_her_mind_builds_it_on_no_kit_her_model_designs_it_and_her_mind_is_asked_once(tmp_path, monkeypatch):
+    from core.making import maker as making
+    from core.making.design import Asked, Named
+
+    heard_with = _her_mind_chooses(monkeypatch, "app", None)
+    asked_of_her_model: list = []
+
+    async def ask(prompt, shape, _room):
+        asked_of_her_model.append(shape)
+        if shape is Asked:
+            return Asked(asks=["an app for my plants"])
+        if isinstance(shape, type) and issubclass(shape, Design):
+            return shape(name="Plants", kind="app", about="Plants.", rules=[Rule(says="plants are kept")], state={"plants": []})
+        return None
+
+    async def nothing(self, *_a, **_k):
+        return ""
+
+    monkeypatch.setattr(making._Maker, "_what_her_sources_say", nothing)
+    made = making._Maker("an app for my plants", ask=ask, write=None, work=Work("w", "plants"), folder=tmp_path, browser=object())
+    design = asyncio.run(made.designed())
+    assert heard_with == [None], "asked once, before it was designed, and not again with her model's design"
+    assert Named not in asked_of_her_model and design.name == "Plants" and not design.course

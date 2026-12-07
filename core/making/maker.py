@@ -40,6 +40,7 @@ from core.making.design import (
     Control,
     Design,
     Look,
+    Named,
     Picture,
     Rule,
     in_proportion,
@@ -306,6 +307,8 @@ class _Maker:
         self.at_its_end = False
         #: What her mind heard when it chose which kit this is built on (core/making/which_kit.py), until what came of it is told.
         self._kit_heard: Any = None
+        #: The kit her mind chose before it was designed, and what it heard, where that is not built on at once (_kept_at_once).
+        self._kit_chosen: tuple[Kit | None, Any] | None = None
         self.began = time.monotonic()
 
     # ── 1. the design ────────────────────────────────────────────────
@@ -315,14 +318,6 @@ class _Maker:
         designed again."""
         self.work.step("Deciding what it is and what has to be so of it" if before is None else
                        "Designing it again, so that what the player does decides how it goes" if played else "Working what you said into the design")
-        got_asks = await self.ask(f"Somebody said:\n{self.asked}\n\nWhat do they ask the program to be and do, and where do they want it put?", Asked, 600)
-        asks = [a for a in (got_asks.asks if isinstance(got_asks, Asked) else []) if quoted_in(a, self.asked)]
-        near_by = await asyncio.to_thread(near, self.asked)
-        told = (f"Somebody asked for a program:\n{self.asked}\n\nWhat they ask of it:\n" + "\n".join(f"- {a}" for a in asks)
-                + f"\n\nEngineered pieces there are to make it from:\n{catalogue()}\n"
-                + f"\nFor a tool in Python, these:\n{catalogue('python')}\n"
-                + (f"Nearest what they asked: {', '.join(near_by)}\n" if near_by else "")
-                + f"\nTools can be written in: {', '.join(languages())}.\n")
         # What kind of program it is is asked of her whole mind before it is designed (core/making/which_kind.py), and her model
         # designs it as that kind. LIVE 28 November 2026 an app to keep track of books was designed as a command-line tool, twice.
         # Where her mind chooses none, the kind her model writes stands: that gap is open.
@@ -331,8 +326,18 @@ class _Maker:
         kind: str | None = None
         if before is None:
             kind = (await which_kind(self.asked, options=tuple(k for k in KINDS if not (self.preview_only and k == "tool")))).chosen
-            if kind is not None:
-                told += f"\nWhat kind of program it is, decided before it is designed: {'an' if kind[0] in 'aeiou' else 'a'} {kind}.\n"
+        if (at_once := await self._kept_at_once(kind, before)) is not None:
+            return self._settled(at_once, before)
+        got_asks = await self.ask(f"Somebody said:\n{self.asked}\n\nWhat do they ask the program to be and do, and where do they want it put?", Asked, 600)
+        asks = [a for a in (got_asks.asks if isinstance(got_asks, Asked) else []) if quoted_in(a, self.asked)]
+        near_by = await asyncio.to_thread(near, self.asked)
+        told = (f"Somebody asked for a program:\n{self.asked}\n\nWhat they ask of it:\n" + "\n".join(f"- {a}" for a in asks)
+                + f"\n\nEngineered pieces there are to make it from:\n{catalogue()}\n"
+                + f"\nFor a tool in Python, these:\n{catalogue('python')}\n"
+                + (f"Nearest what they asked: {', '.join(near_by)}\n" if near_by else "")
+                + f"\nTools can be written in: {', '.join(languages())}.\n")
+        if kind is not None:
+            told += f"\nWhat kind of program it is, decided before it is designed: {'an' if kind[0] in 'aeiou' else 'a'} {kind}.\n"
         if before is None:
             # Her sources are asked about what was asked for, and not about the pieces and
             # languages she makes things from. LIVE 28 November 2026, asked for a little app to keep track of the books
@@ -377,7 +382,8 @@ class _Maker:
         if best is not None and not best.course and best.kind in {"game", "app"}:
             from core.making.which_kit import came_of_the_kit, which_kit
 
-            kit, self._kit_heard = await which_kit(self.asked, best, of=kind)
+            kit, self._kit_heard = self._kit_chosen if self._kit_chosen is not None else await which_kit(self.asked, best, of=kind)
+            self._kit_chosen = None
             if kit is not None:
                 on_it = await self._on_a_kit(best if kit.of == best.kind else best.model_copy(update={"kind": kit.of}), kit)
                 if on_it.course:
@@ -386,14 +392,61 @@ class _Maker:
                     # It could not be begun on the kit chosen, which is what came of choosing it, and it is made by hand.
                     came_of_the_kit(self._kit_heard, False)
                     self._kit_heard = None
-        if best is not None:
-            # Designed again, its tests are still tried on the day they were written to.
-            best.tried_on = best.tried_on or (before.tried_on if before is not None else "")
-            self.design = best
-            self.work.happened("design", design=best.model_dump())
-            self.work.says(f"{best.name}: {best.about} {len(best.rules)} rules"
-                           + (f", made from {', '.join(best.pieces)}" if best.pieces else "") + ".")
+        return self._settled(best, before) if best is not None else None
+
+    def _settled(self, best: Design, before: Design | None) -> Design:
+        """``best`` as its design from now on, and said. Designed again, its tests are still tried on the day they were written to."""
+        best.tried_on = best.tried_on or (before.tried_on if before is not None else "")
+        self.design = best
+        self.work.happened("design", design=best.model_dump())
+        made_from = f"made from {', '.join(best.pieces)}" if best.pieces else ""
+        said = f"{len(best.rules)} rules" + (f", {made_from}" if made_from else "") if best.rules else made_from[:1].upper() + made_from[1:]
+        self.work.says(f"{best.name}: {best.about} {said}".rstrip() + ".")
         return best
+
+    async def _kept_at_once(self, kind: str | None, before: Design | None) -> Design | None:
+        """An app that keeps things, designed with no design of her model's: where her mind, asked before anything is designed,
+        builds it on the records kit and her reader reads what it keeps, the kit and her readers make all of it. Her model
+        gives what it is called and a sentence about it, and a look of its own is made for it (core/making/design.py,
+        diverse_looks). Designed again, as when somebody speaks to it, it is read again on its kit from all that was asked and
+        keeps its name, look and pictures. None where it is not such an app, or what was asked cannot be read so, and it is
+        designed as before, on the kit her mind chose.
+
+        Her model's design decided none of this before. In her mind's choice of kit it was heard and had no part in what was
+        chosen (core/cognition/a_decision_asked_of_her_mind.py, Answer.decides), and on the records kit what an app keeps
+        and its checks are read and written by her system (_checked_by_what_it_keeps). MEASURED 7 December 2026 from her
+        workbench: a cycling log was 106 seconds in design before its kit was chosen, 24 of them her model reading what was
+        asked and about 70 its design, whose 11 rules were all let go of once the kit had it."""
+        records = kit_named("records")
+        if self.browser is None or records is None:
+            return None
+        if before is not None:
+            if before is not self.design or self._a_kit_app() is None:
+                return None
+            again = await self._on_a_kit(before, records)
+            return again if again is not before and again.course else None
+        if kind != "app":
+            return None
+        from core.making.which_kit import came_of_the_kit, which_kit
+
+        kit, heard = await which_kit(self.asked, None, of=kind)
+        self._kit_chosen = (kit, heard)
+        if kit is not records:
+            return None
+        named = await self.ask(f"Somebody asked for a program:\n{self.asked}\n\nWhat is it called, and what is it?", Named, 300)
+        if not isinstance(named, Named):
+            return None
+        others = await asyncio.to_thread(_looks_of_her_others, self.folder)
+        looks = how.diverse_looks(Look(), named.name, 1, apart_from=others)
+        design = with_an_icon(Design(name=named.name, kind="app", about=named.about, look=looks[0] if looks else Look()))
+        on_it = await self._on_a_kit(design, kit)
+        if not on_it.course:
+            # It could not be begun on the kit chosen, which is what came of choosing it, and it is designed and made by hand.
+            came_of_the_kit(heard, False)
+            self._kit_chosen = (None, None)
+            return None
+        self._kit_heard, self._kit_chosen = heard, None
+        return on_it
 
     async def _on_a_kit(self, design: Design, kit: Kit) -> Design:
         """A program built on a kit (core/making/kits.py): what it is made of is data the kit takes and checks, the system

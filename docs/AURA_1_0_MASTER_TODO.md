@@ -9399,6 +9399,14 @@ needs her 27B free (her app down, or her app's own influence trials).
         7 of the kit's tests every check held, each in under half a second, and five breaks made in the kit each failed one.
         Open: a field that points at another thing kept is not filled in by a check, whether a sum is the right sum is
         not checked, and the steps before the kit still take her model 2 to 6 minutes.
+      - An app that keeps things is designed with no design of her model's (7 December, Bryan: "model's design? F25?").
+        Her mind is asked which kit before anything is designed: what her model designed was heard there and decided
+        nothing, so her mind chooses as it did. Where it is the records kit and her reader reads what the app keeps, her
+        readers and the kit make all of it, her system makes its look, and her model gives what it is called and a sentence
+        about it. Before, a cycling log was 106 seconds in design before its kit was chosen, 24 of them her model reading
+        what was asked and about 70 its design, whose 11 rules were all let go of once the kit had it. Open: games on the
+        world and board kits, apps that work something out, and programs written by hand are still designed by her model,
+        their rules, state, controls and look; and what was asked that the kit holds no part of is not said.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.
