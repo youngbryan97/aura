@@ -698,3 +698,78 @@ async def test_research_cycle_integrates_findings_into_semantic_memory(monkeypat
     assert kg_entries
     assert semantic_entries
     assert state.cognition.long_term_memory
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("candidates", "failed"), [(6, 0), (9, 0), (11, 2)])
+async def test_deep_search_reads_and_keeps_the_requested_count_without_model_work(
+    tmp_path, monkeypatch, candidates, failed,
+):
+    from core.skills.web_search import EnhancedWebSearchSkill
+
+    query = "history of basalt"
+    skill = EnhancedWebSearchSkill()
+    store = SearchArtifactStore(tmp_path / "deep-research.jsonl")
+    skill.pipeline.artifact_store = store
+    hits = [SearchHit(f"Reference {i}", f"https://example.org/report/{i}", position=i)
+            for i in range(1, candidates + 1)]
+    fetched = []
+    opened = {hit.url for hit in hits if hit.position > failed}
+
+    async def discover(queries, *, num_results, recent_days):
+        assert list(queries) == [query] and num_results == skill.pipeline.MAX_PAGES
+        return hits
+
+    async def open_pages(selected, *, deep, current):
+        assert deep and not current
+        fetched.extend(selected)
+        return [SearchPage(hit.url, hit.title,
+                           f"Report {hit.position} documents the history of basalt from a particular deposit.",
+                           position=hit.position, resolved_url=hit.url)
+                for hit in selected if hit.position > failed]
+
+    async def no_model(*_, **__):
+        pytest.fail("the provenance and count of the reads must come from the search itself")
+
+    monkeypatch.setattr(skill.pipeline, "_search_candidates", discover)
+    monkeypatch.setattr(skill.pipeline, "_fetch_pages", open_pages)
+    monkeypatch.setattr(skill.pipeline, "_reason", no_model)
+    outcome = await skill.execute({"query": query, "deep": True, "retain": True, "num_results": 9}, {})
+    assert outcome["ok"] and outcome["retained"]
+    assert outcome["answer_verified"] is False
+    assert len(fetched) == candidates and set(row["url"] for row in outcome["chunks"] if row["fetched"]) == opened
+    assert outcome["reading_coverage"] == {
+        "requested": 9, "attempted": candidates, "opened": len(opened), "budget_ended": False,
+    }
+    saved = store.find_best(query)
+    assert set(row["url"] for row in saved.evidence if row["fetched"]) == opened
+
+    replay = await skill.execute({"query": query, "deep": True, "num_results": 9}, {})
+    assert bool(replay.get("cached")) == (len(opened) == 9)
+    assert len(fetched) == (candidates if len(opened) == 9 else 2 * candidates)
+
+
+@pytest.mark.asyncio
+async def test_page_budget_keeps_completed_reads_when_a_replacement_stalls(tmp_path, monkeypatch):
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "deep-research.jsonl"))
+    query = "weathering of volcanic rocks"
+    hits = [SearchHit(f"Source {i}", f"https://example.org/article/{i}", position=i) for i in range(1, 4)]
+
+    async def discover(*_, **__):
+        return hits
+
+    async def open_pages(selected, **_):
+        if len(selected) > 1:
+            first = selected[0]
+            return [SearchPage(first.url, first.title, "Volcanic rock weathering leaves observable traces.",
+                               position=first.position, resolved_url=first.url)]
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(pipeline, "_search_candidates", discover)
+    monkeypatch.setattr(pipeline, "_fetch_pages", open_pages)
+    monkeypatch.setattr(pipeline, "PAGE_READ_BUDGET_S", 0.03)
+    result = await pipeline.search(query, num_results=2, deep=True, retain=False)
+    assert result["ok"] and result["reading_coverage"] == {
+        "requested": 2, "attempted": 3, "opened": 1, "budget_ended": True,
+    }
+    assert {row["url"] for row in result["chunks"] if row["fetched"]} == {hits[0].url}

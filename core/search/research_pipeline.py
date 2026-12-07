@@ -237,11 +237,6 @@ def _freshness_window(query: str) -> int:
     return 14 * 24 * 60 * 60
 
 
-def freshness_window_for_query(query: str) -> int:
-    """Public wrapper for choosing a retention window for a query."""
-    return _freshness_window(query)
-
-
 def _query_is_current(query: str) -> bool:
     return names_any(query, _CURRENTNESS_TERMS)
 
@@ -451,7 +446,11 @@ class SearchArtifactStore:
 
 
 class ResearchSearchPipeline:
-    """Hybrid web retrieval with chunking, synthesis, and retention."""
+    """Bounded web retrieval with attributed passages and retention."""
+
+    MAX_PAGES = 20
+    CONCURRENT_REQUESTS = 6
+    PAGE_READ_BUDGET_S = 120.0
 
     def __init__(self, artifact_store: SearchArtifactStore | None = None):
         self.artifact_store = artifact_store or SearchArtifactStore()
@@ -459,6 +458,7 @@ class ResearchSearchPipeline:
     async def discover_sources(self, query: str, *, num_results: int, recent_days: int = 0) -> dict[str, Any]:
         """Offer addresses in retrieval order for a caller that will read the pages."""
         cleaned = query.strip()
+        num_results = max(1, min(num_results, self.MAX_PAGES))
         if not cleaned:
             return {"ok": False, "error": "No search query provided."}
         if has_private_search_address(cleaned):
@@ -488,6 +488,7 @@ class ResearchSearchPipeline:
             return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
         evidence_only = bool(ctx.get("evidence_only"))
         cleaned_query = query.strip()
+        num_results = max(1, min(num_results, self.MAX_PAGES))
         if not cleaned_query:
             return {"ok": False, "error": "No search query provided."}
 
@@ -496,10 +497,14 @@ class ResearchSearchPipeline:
         # A cached answer is a prior rendering. When the caller requires
         # source evidence or has changed the retrieval scope, read again.
         cached = None
-        if not (evidence_only or deep or recent_days or force_refresh):
+        if not (evidence_only or recent_days or force_refresh):
             cached = await asyncio.to_thread(
                 self.artifact_store.find_best, query, freshness_seconds=freshness_seconds,
             )
+        if cached is not None and deep:
+            observed = {row.get("resolved_url") or row["url"] for row in observed_page_passages(cached.evidence)}
+            if len(observed) < num_results:
+                cached = None
         if cached is not None:
             emitter.emit("Search Reopened", f"Retrieved an earlier search for '{cleaned_query}'.", category="Research")
             result = self._artifact_to_result(cached, cached=True)
@@ -510,11 +515,9 @@ class ResearchSearchPipeline:
         emitter.emit("Searching...", f"Gathering sources for: {cleaned_query}", category="Research")
         admitted_queries = [cleaned_query]
         source_reading = query_requires_source_reading(cleaned_query)
-        candidate_count = (
-            max(1, num_results)
-            if evidence_only and source_reading
-            else max(num_results, 5)
-        )
+        candidate_count = num_results if evidence_only and source_reading else max(num_results, 5)
+        if deep and not evidence_only:
+            candidate_count = self.MAX_PAGES
         stage_started = time.perf_counter()
         hits = await self._search_candidates(
             admitted_queries,
@@ -524,7 +527,7 @@ class ResearchSearchPipeline:
             (time.perf_counter() - stage_started) * 1000.0,
             1,
         )
-        hits = self._rerank_hits(cleaned_query, hits)
+        hits = self._rerank_hits(cleaned_query, hits)[:candidate_count]
         if not hits:
             emitter.emit("Search Failed", f"No results found for '{cleaned_query}'.", level="warning", category="Research")
             return {
@@ -537,21 +540,34 @@ class ResearchSearchPipeline:
                 "mode": "standard",
             }
 
-        if source_reading:
-            # A caller asking for three read sources needs three read sources,
-            # not six speculative page loads.  Source-count repair belongs to
-            # the caller after it can inspect which pages were actually usable.
-            max_pages = max(1, min(len(hits), num_results))
-        else:
-            max_pages = min(len(hits), 6 if deep else 3)
-        emitter.emit("Reading Sources", f"Fetching top {max_pages} pages...", category="Research")
-        
+        wanted_pages = num_results if deep or source_reading else min(num_results, 3)
+        emitter.emit("Reading Sources", f"Opening up to {wanted_pages} result pages.", category="Research")
+
         stage_started = time.perf_counter()
-        pages = await self._fetch_pages(hits[:max_pages], deep=deep, current=_query_is_current(query))
-        timing_ms["source_fetch"] = round(
-            (time.perf_counter() - stage_started) * 1000.0,
-            1,
-        )
+        attempted: list[SearchHit] = []
+        opened: dict[str, SearchPage] = {}
+        current = _query_is_current(query)
+        budget_ended = False
+        deadline = asyncio.get_running_loop().time() + self.PAGE_READ_BUDGET_S
+        while len(opened) < wanted_pages:
+            first = len(attempted)
+            group = hits[first:first + wanted_pages - len(opened)]
+            if not group:
+                break
+            attempted.extend(group)
+            within_budget = asyncio.timeout_at(deadline)
+            try:
+                async with within_budget:
+                    observed = await self._fetch_pages(group, deep=deep, current=current)
+            except TimeoutError:
+                if not within_budget.expired():
+                    raise
+                budget_ended = True
+                break
+            for page in observed:
+                opened.setdefault(page.resolved_url or page.url, page)
+        pages = list(opened.values())
+        timing_ms["source_fetch"] = round((time.perf_counter() - stage_started) * 1000.0, 1)
 
         # Record what is in hand BEFORE the summary is attempted.
         #
@@ -562,7 +578,7 @@ class ResearchSearchPipeline:
         try:
             from core.search.gathered_sources import record_gathered
 
-            record_gathered(cleaned_query, pages or hits[:max_pages])
+            record_gathered(cleaned_query, pages or attempted)
         except (ImportError, AttributeError, TypeError, ValueError) as exc:
             # The comment above is the live defect this record exists to
             # prevent: five pages gathered and the turn answering "I
@@ -575,15 +591,14 @@ class ResearchSearchPipeline:
         else:
             emitter.emit("Search Snippets", "The result contains search snippets.", level="warning", category="Research")
 
-        chunks = self._rerank_chunks(cleaned_query, admitted_queries, pages, hits)
+        evidence_limit = max(5, wanted_pages)
+        chunks = self._rerank_chunks(cleaned_query, admitted_queries, pages, attempted,
+                                     evidence_limit=max(8, evidence_limit))
         allow_model = (ctx.get("consult_model") is True and not evidence_only
-                       and bool(observed_page_passages(chunks[:5])))
+                       and bool(observed_page_passages(chunks[:evidence_limit])))
         stage_started = time.perf_counter()
         synthesized = await self._synthesize_answer(
-            cleaned_query,
-            chunks,
-            ctx,
-            allow_model=allow_model,
+            cleaned_query, chunks, ctx, allow_model=allow_model, evidence_limit=evidence_limit,
         )
         timing_ms["synthesis"] = round(
             (time.perf_counter() - stage_started) * 1000.0,
@@ -609,6 +624,8 @@ class ResearchSearchPipeline:
             "synthesis_mode": synthesized["mode"],
             "timing_ms": timing_ms,
             "count": len(hits[:num_results]),
+            "reading_coverage": {"requested": wanted_pages, "attempted": len(attempted), "opened": len(pages),
+                                 "budget_ended": budget_ended},
             "chunks": synthesized["evidence"],
             "content": "\n\n".join(item["text"] for item in synthesized["evidence"][:3]),
         }
@@ -987,8 +1004,14 @@ class ResearchSearchPipeline:
         pages: list[SearchPage] = []
         timeout_val = 14.0 if deep else 8.0 # Component A3: Timeout hardening
         
-        # 1. Fallback / Normal Mode: canonical network gateway
-        tasks = [self._fetch_page(None, hit, timeout_val=timeout_val) for hit in hits]
+        # The exact requested reading count can exceed the concurrent fetch budget.
+        fetching = asyncio.Semaphore(self.CONCURRENT_REQUESTS)
+
+        async def fetched_page(hit: SearchHit) -> SearchPage | None:
+            async with fetching:
+                return await self._fetch_page(None, hit, timeout_val=timeout_val)
+
+        tasks = [fetched_page(hit) for hit in hits]
         fetched = await asyncio.gather(*tasks, return_exceptions=True)
 
         for item in fetched:
@@ -1150,6 +1173,8 @@ class ResearchSearchPipeline:
         expanded_queries: Iterable[str],
         pages: list[SearchPage],
         hits: list[SearchHit],
+        *,
+        evidence_limit: int = 8,
     ) -> list[dict[str, Any]]:
         query_tokens = set(_tokenize(" ".join(expanded_queries)))
         quoted_phrases = _quoted_phrases(query)
@@ -1157,7 +1182,7 @@ class ResearchSearchPipeline:
         page_by_url = {page.url: page for page in pages}
         ranked: list[dict[str, Any]] = []
 
-        for hit in hits[:8]:
+        for hit in hits:
             page = page_by_url.get(hit.url)
             if page is None:
                 pseudo_text = _normalize_text(f"{hit.title}. {hit.snippet}", limit=600)
@@ -1212,7 +1237,7 @@ class ResearchSearchPipeline:
                         }
                 )
 
-        ranked.sort(key=lambda item: float(item["score"]), reverse=True)
+        ranked.sort(key=lambda item: (item["fetched"], float(item["score"])), reverse=True)
 
         # Preserve source diversity before taking additional chunks from the
         # same page.  Without this, the top eight chunks could all come from one
@@ -1225,13 +1250,13 @@ class ResearchSearchPipeline:
             if url and url not in seen_urls:
                 diversified.append(item)
                 seen_urls.add(url)
-            if len(diversified) >= 8:
+            if len(diversified) >= evidence_limit:
                 return diversified
         for item in ranked:
             if item in diversified:
                 continue
             diversified.append(item)
-            if len(diversified) >= 8:
+            if len(diversified) >= evidence_limit:
                 break
         return diversified
 
@@ -1364,14 +1389,12 @@ class ResearchSearchPipeline:
         context: dict[str, Any],
         *,
         allow_model: bool = False,
+        evidence_limit: int = 5,
     ) -> dict[str, Any]:
-        top_chunks = chunks[:5]
+        top_chunks = chunks[:evidence_limit]
         source_reading = query_requires_source_reading(query)
-        citations = [
-            {"title": item["title"], "url": item["url"]}
-            for item in top_chunks
-            if item.get("url")
-        ]
+        cited = {item["url"]: item["title"] for item in top_chunks if item.get("url")}
+        citations = [{"title": title, "url": url} for url, title in cited.items()]
 
         answer, facts = self._deterministic_synthesis(query, top_chunks) if top_chunks else ("", [])
         mode = "deterministic_evidence"
@@ -1386,9 +1409,10 @@ class ResearchSearchPipeline:
             ]
             if source_reading:
                 prompt_lines.append("Describe the requested source from the observed passages.")
-            chars_per_source = 8000 if len(top_chunks) <= 3 else 4000
+            consulted = top_chunks[:5]
+            chars_per_source = 8000 if len(consulted) <= 3 else 4000
             with canaried_lane("research_pipeline.synthesis") as lane:
-                for index, item in enumerate(top_chunks, start=1):
+                for index, item in enumerate(consulted, start=1):
                     prompt_lines.append(fence(
                         f"{item['title']} | {item['url']}\n{item['text']}",
                         label=f"fetched page {index}",
@@ -1396,7 +1420,7 @@ class ResearchSearchPipeline:
                     ))
                 output = await self._reason(
                     "\n\n".join(prompt_lines), context=context,
-                    timeout_seconds=20.0 if len(top_chunks) >= 4 else 12.0, output_shape="json_object",
+                    timeout_seconds=20.0 if len(consulted) >= 4 else 12.0, output_shape="json_object",
                 )
                 lane.inspect(output)
             if wording := self._parse_synthesis_json(output):
@@ -1654,7 +1678,7 @@ class ResearchSearchPipeline:
                     "title": _normalize_text(str(item.get("title") or ""), limit=500),
                     "url": _normalize_text(str(item.get("url") or ""), limit=1000),
                 }
-                for item in citations[:8]
+                for item in citations[:self.MAX_PAGES]
             ],
             evidence=[
                 {
@@ -1670,7 +1694,7 @@ class ResearchSearchPipeline:
                     "canonical_url": item.get("canonical_url"),
                     "score": float(item.get("score", 0.0) or 0.0),
                 }
-                for item in list(result.get("chunks") or [])[:5]
+                for item in list(result.get("chunks") or [])[:self.MAX_PAGES]
             ],
             created_at=now,
             updated_at=now,
