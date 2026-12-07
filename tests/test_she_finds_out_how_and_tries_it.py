@@ -218,6 +218,47 @@ def test_asked_from_the_start_of_a_task_it_is_waited_on_where_she_is_stuck(monke
     assert asked == ["How do I play a game of chess against Stockfish in en croissant?"]
 
 
+
+def test_asked_while_she_waits_for_a_screen_and_given_up_if_she_never_gets_one(monkeypatch, her_running_mind):
+    """LIVE 7 December 2026 the Mac was locked when she was asked to play, and her question waited for the screen with
+    her, though asking needs no screen."""
+    import core.skills.screen_pursuit as pursuit
+    import core.skills.screen_pursuit_a_setting as setting
+
+    asked, given_up = [], []
+
+    async def her_sources(question, **_kwargs):
+        asked.append(question)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            given_up.append(question)
+            raise
+        return []
+
+    async def a_locked_screen(**_kwargs):
+        waited_until = asyncio.get_running_loop().time() + 20
+        while not asked and asyncio.get_running_loop().time() < waited_until:
+            await asyncio.sleep(0.01)
+        return {"ok": False, "outcome": "stopped", "moves": [], "asked_while_waiting": list(asked)}
+
+    async def from_where_it_is(_app):
+        return None
+
+    monkeypatch.setattr("core.cognition.asking_her_sources.asked", her_sources)
+    monkeypatch.setattr(pursuit, "_set_out", a_locked_screen)
+    monkeypatch.setattr(setting, "her_practice_begins_from_the_opening", from_where_it_is)
+
+    async def asked_to_play():
+        receipt = await pursuit.pursue_on_screen(goal="Plan a route to the harbour", success_when="",
+                                                 target_app="tidewater-charts", narrate=False)
+        await asyncio.sleep(0.05)
+        return receipt, list(given_up)
+
+    receipt, given_up_before_the_end = asyncio.run(asked_to_play())
+    assert receipt["asked_while_waiting"] == ["How do I plan a route to the harbour in tidewater charts?"]
+    assert given_up_before_the_end == receipt["asked_while_waiting"]
+
 def test_a_page_is_kept_by_the_part_of_it_that_answers(monkeypatch):
     from core.cognition.asking_her_sources import the_part_that_answers
 

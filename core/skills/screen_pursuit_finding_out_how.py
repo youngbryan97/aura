@@ -293,6 +293,12 @@ def ask_beside(keep: dict[str, Any], goal: str, app: str) -> bool:
     return True
 
 
+
+def stop_asking(keep: dict[str, Any]) -> None:
+    """The questions still being asked for a pursuit that ended before it began, given up."""
+    for task in (keep.get("finding_out_how") or {}).get("asking", {}).values():
+        task.cancel()
+
 async def find_out_how(keep: dict[str, Any], doing: str, app: str, *, wait_s: float = WAITS_AT_MOST_S,
                        depth: int = 0) -> bool:
     """How ``doing`` is done in ``app``: what she kept from a time it worked, else what her sources say, the steps held

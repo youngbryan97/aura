@@ -979,6 +979,14 @@ async def pursue_on_screen(
         return {"ok": False, "outcome": "needs_person", "moves": [], "goal": goal,
                 "needs_person": "nothing is in front of me but my own window, so I need to be told where to do it"}
     async with AsyncExitStack() as display:
+        # How what she was asked is done in the application she is in, asked of her sources from the start, beside her
+        # work, so the answer is there by the time she needs it (core/skills/screen_pursuit_finding_out_how.py). It is
+        # asked before she waits for a screen, since asking needs none: LIVE 7 December 2026, the Mac was locked when
+        # she was asked to play, and she waited for it with the question not yet asked.
+        from .screen_pursuit_finding_out_how import ask_beside, stop_asking
+
+        found_out: dict[str, Any] = {}
+        ask_beside(found_out, goal, target_app)
         if not resume:
             from .screen_pursuit_a_setting import her_practice_begins_from_the_opening
 
@@ -987,6 +995,7 @@ async def pursue_on_screen(
                 goal=goal, target_app=target_app, move_keys=move_keys, narrate=narrate, ends_at=ends_at, display=display,
             )
             if early_response is not _SEAM_FELL_THROUGH:
+                stop_asking(found_out)
                 return early_response
         else:
             await _keep_the_screen_awake(display, target_app)
@@ -1069,12 +1078,8 @@ async def pursue_on_screen(
             # the two readings comparable.
             "whole": None,
             "watched": {},
+            **found_out,
         }
-        # How what she was asked is done in the application she is in, asked of her sources from the start, beside her
-        # work, so the answer is there by the time she needs it (core/skills/screen_pursuit_finding_out_how.py).
-        from .screen_pursuit_finding_out_how import ask_beside
-
-        ask_beside(pending, goal, target_app)
         # One surface for questions about what a world would do. The rules facet
         # is per-run on purpose: a rule that held on one thing is a guess about
         # the next one, and she should find out rather than assume.
