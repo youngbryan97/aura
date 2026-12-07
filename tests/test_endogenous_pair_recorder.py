@@ -154,16 +154,48 @@ def test_each_pair_records_the_state_its_generation_was_steered_by(tmp_path, mon
     assert "s" not in rows[1]
 
 
-def test_the_job_hook_holds_the_steering_state_beside_the_endogenous_state(monkeypatch):
+async def test_the_job_hook_holds_the_steering_state_beside_the_endogenous_state(monkeypatch):
     from core.brain.llm import endogenous_client_hooks as hooks
 
     held = {}
     monkeypatch.setattr(hooks, "_steering_now", lambda: [0.5, 0.25])
     monkeypatch.setattr(recorder, "remember_pending", lambda *a, **k: held.update(k))
     monkeypatch.setattr("core.brain.llm.endogenous_vocab_head.alpha_from_env", lambda: 0.5)
-    hooks.attach_endogenous_state({"id": "r1", "messages": [{"role": "user", "content": "hi"}]},
-                                  override=_state().to_payload())
+    await hooks.attach_endogenous_state({"id": "r1", "messages": [{"role": "user", "content": "hi"}]},
+                                        override=_state().to_payload())
     assert held["steering"] == [0.5, 0.25]
+
+
+async def test_job_state_reads_run_off_loop_and_cancel_before_pair_admission(monkeypatch):
+    from core.brain.llm import endogenous_client_hooks as hooks
+
+    entered = threading.Event()
+    release = threading.Event()
+    event_thread = threading.get_ident()
+
+    def assemble():
+        assert threading.get_ident() != event_thread
+        entered.set()
+        assert release.wait(3.0)
+        return _state()
+
+    held = []
+    monkeypatch.setattr("core.brain.llm.endogenous_state.assemble_state", assemble)
+    monkeypatch.setattr("core.brain.llm.endogenous_vocab_head.alpha_from_env", lambda: 0.5)
+    monkeypatch.setattr(recorder, "remember_pending", lambda *args, **kwargs: held.append(args))
+    req = {"id": "cancelled-before-state"}
+    pending = asyncio.create_task(hooks.attach_endogenous_state(req))
+
+    try:
+        assert await asyncio.to_thread(entered.wait, 2.0)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    finally:
+        release.set()
+
+    assert req == {"id": "cancelled-before-state"}
+    assert held == []
 
 
 def test_each_pair_records_what_she_felt_beside_the_steering_state(tmp_path, monkeypatch):

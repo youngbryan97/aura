@@ -163,7 +163,7 @@ def test_the_machines_memory_takes_no_room_from_it_short_of_its_critical_line():
     assert under_pressure({"max_tokens": 4600}, SimpleNamespace(max_token_cap=384))["max_tokens"] == 384
 
 
-def test_nothing_of_hers_chooses_its_tokens():
+async def test_nothing_of_hers_chooses_its_tokens():
     from core.brain.llm.endogenous_client_hooks import attach_endogenous_state
     from core.brain.llm.mlx_worker_surface_quality import _surface_control_alpha
     from core.brain.nonparametric_worker import foreground_memory_admitted_for_job
@@ -173,7 +173,7 @@ def test_nothing_of_hers_chooses_its_tokens():
     assert _surface_control_alpha({**job, "read_by_a_machine": False}, 5.0, ceiling=0.2) == 0.2
     assert not foreground_memory_admitted_for_job(job) and foreground_memory_admitted_for_job({})
     before = dict(job)
-    attach_endogenous_state(job, override={"vitality": 1.0})
+    await attach_endogenous_state(job, override={"vitality": 1.0})
     assert job == before
 
 

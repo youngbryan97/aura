@@ -10256,7 +10256,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         )
         return contract_generation_floor, generation_max_tokens
 
-    def _generate_inner_whether_somebody_waiting(self, _bridge, foreground_request, kwargs, progress_owned_completion, req):
+    async def _generate_inner_whether_somebody_waiting(self, _bridge, foreground_request, kwargs, progress_owned_completion, req):
         # Whether somebody is waiting for this one. The worker lets a
         # foreground generation that is still producing tokens run past its
         # deadline rather than cancelling a working answer; background work
@@ -10296,7 +10296,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         # substrate, the goal system, or anything else in this process, so
         # the state travels as declared floats on the job. A worker with no
         # trained head ignores the field; the receipt says which happened.
-        attach_endogenous_state(
+        await attach_endogenous_state(
             req,
             model_path=self.model_path,
             override=kwargs.get("endogenous_state"),
@@ -10804,7 +10804,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             requested_output_contract=requested_output_contract,
             self=self,
         )
-        self._generate_inner_whether_somebody_waiting(_bridge, foreground_request, kwargs, progress_owned_completion, req)
+        await self._generate_inner_whether_somebody_waiting(_bridge, foreground_request, kwargs, progress_owned_completion, req)
         from core.consciousness import her_model_state
 
         if her_model_state.asked_for():

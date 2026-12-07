@@ -6,6 +6,8 @@ patches a name on it has to reach the code that reads it.
 """
 from __future__ import annotations
 
+from heapq import nlargest
+from operator import itemgetter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -41,12 +43,10 @@ class _RunsTheAttentionEconomy:
 
         limit = self._focus_size if k is None else int(k)
         with self._lock:
-            ranked = sorted(
-                ((rec.atom, rec.av.sti) for rec in self._records.values() if rec.av.sti > 0.0),
-                key=lambda pair: pair[1],
-                reverse=True,
-            )
-            return ranked[:limit]
+            attended = ((rec.atom, rec.av.sti) for rec in self._records.values() if rec.av.sti > 0.0)
+            if limit < 0:
+                return sorted(attended, key=itemgetter(1), reverse=True)[:limit]
+            return nlargest(limit, attended, key=itemgetter(1))
 
     def _neighbors_locked(self, atom: Atom) -> set[Atom]:
         from .atomspace import (

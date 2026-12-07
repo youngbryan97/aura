@@ -131,7 +131,7 @@ def _felt_now() -> dict[str, float]:
         return {}
 
 
-def attach_endogenous_state(
+async def attach_endogenous_state(
     req: dict[str, Any],
     *,
     model_path: str = "",
@@ -164,7 +164,7 @@ def attach_endogenous_state(
             # of a causal battery into its own control.
             payload = dict(override)
         else:
-            state = assemble_state()
+            state = await asyncio.to_thread(assemble_state)
             if state.coverage < MIN_COVERAGE:
                 return
             payload = state.to_payload()
