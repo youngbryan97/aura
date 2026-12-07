@@ -330,6 +330,42 @@ async def test_native_chat_answers_a_complete_quantified_math_exercise():
     assert "exact minimax value is 3" in bounded.text
 
 
+async def test_whole_value_question_reaches_the_exact_chat_owner():
+    import asyncio
+
+    from core.language.english_grammar import prewarm_english_grammar
+    from core.verify.turn_receipt import recording_turn
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    assert await asyncio.to_thread(prewarm_english_grammar)
+    question = "What’s max x in [0, 20] min y in [1, 3]: x*y + 20 - x*x?"
+    admitted = floor_problem_from_message(question)
+    assert admitted is not None
+    assert not admitted.show_receipt
+    assert await read_explicit_floor_problem(question.removeprefix("What’s "), admitted) is None
+    with recording_turn("whole-value-question", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(question, None, floor_only=True, floor_input=admitted)
+
+    assert reply is not None and reply.status == "floor_proved"
+    assert "exact minimax value is 20" in reply.text
+    assert not turn.model_generation
+
+
+def test_floor_answer_ownership_requires_every_part_of_the_request():
+    for text in (
+        'What is "max x in [0, 4]: x"?',
+        "What isn't max x in [0, 4]: x?",
+        "Who is max x in [0, 4]: x?",
+        "Repeat max x in [0, 4]: x",
+        "I saw max x in [0, 4]: x",
+        "What is max x in [0, 4]: x? Explain your approach.",
+        "What is max x in [0, 4]: x and min y in [1, 3]: y?",
+        "max x in [0, 4]: x # and explain the method",
+        "max x in [0, 4]: x\n# Also do something else.",
+    ):
+        assert floor_problem_from_message(text) is None, text
+
+
 async def test_parsed_floor_request_cannot_be_applied_to_another_turn_message():
     text = "max x in [0, 4]: x"
     packet = floor_problem_from_message(text)
