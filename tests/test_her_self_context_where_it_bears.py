@@ -19,16 +19,16 @@ def test_no_message_or_no_judgement_means_the_whole_block(monkeypatch):
     import core.cognition.evidence_relevance as relevance
 
     assert her.what_of_herself_bears("", {"state": "x"}) is None
-    monkeypatch.setattr(relevance, "assess_evidence_alignments",
-                        lambda request, passages: [_verdict(False, measured=False) for _ in passages])
+    monkeypatch.setattr(relevance, "assess_evidence_cohort",
+                        lambda requests, passages: [[_verdict(False, measured=False) for _ in passages] for _ in requests])
     assert her.what_of_herself_bears("What's two plus two?", {"state": "x", "what_i_am": "y"}) is None
 
 
 def test_the_parts_the_turn_bears_on_are_named(monkeypatch):
     import core.cognition.evidence_relevance as relevance
 
-    monkeypatch.setattr(relevance, "assess_evidence_alignments",
-                        lambda request, passages: [_verdict(i == 1) for i, _ in enumerate(passages)])
+    monkeypatch.setattr(relevance, "assess_evidence_cohort",
+                        lambda requests, passages: [[_verdict(i == 1) for i, _ in enumerate(passages)] for _ in requests])
     assert her.what_of_herself_bears("Tell me about yourself", {"state": "a", "what_i_am": "b", "what_i_can_do_now": "c"}) == {"what_i_am"}
 
 
@@ -40,8 +40,8 @@ def test_a_compound_request_keeps_the_evidence_for_each_question(monkeypatch):
     joined = " ".join(questions)
     monkeypatch.setattr(what_she_is_asked_to_do, "the_sentences_that_ask_her", lambda said: questions)
     monkeypatch.setattr(
-        evidence_relevance, "assess_evidence_alignments",
-        lambda question, _: [_verdict(question == unit) for unit in questions],
+        evidence_relevance, "assess_evidence_cohort",
+        lambda requests, _: [[_verdict(question == unit) for unit in questions] for question in requests],
     )
     assert her.what_of_herself_bears(joined, {"capacities": "a", "retention": "b"}) == {"capacities", "retention"}
 

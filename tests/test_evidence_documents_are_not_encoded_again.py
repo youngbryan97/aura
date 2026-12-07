@@ -140,3 +140,45 @@ def test_document_vector_retention_is_bounded(encoder, monkeypatch):
     assert calls[-1] == ['one']
     module._DOCUMENT_CACHE['unadmitted'] = [1., 0.]
     assert list(module.document_cache_is_bounded())
+
+
+def test_evidence_cohort_measures_each_query_once_with_one_query_batch(encoder, monkeypatch):
+    engine, documents = encoder
+    module._bind_cache_to_engine(engine)
+    monkeypatch.setattr(module, "semantic_routing_ready", lambda: True)
+    requests = []
+
+    def measure(queries, *, task):
+        requests.append((queries, task))
+        return [[1.0, 0.0] if query == "first" else [0.0, 1.0] for query in queries]
+
+    engine.embed_queries_by_meaning = measure
+    engine.embed_query_by_meaning = lambda query, *, task: measure([query], task=task)[0]
+    engine.embed_batch = lambda texts: documents.append(texts) or [[1.0, 0.0], [0.0, 1.0]]
+    passages = ["one passage", "another passage"]
+
+    first, second, repeated, empty = module.assess_evidence_cohort(
+        ["first", "second", " first ", ""], passages,
+    )
+
+    assert [item.score for item in first] == [1.0, 0.0]
+    assert [item.score for item in second] == [0.0, 1.0]
+    assert first == repeated and all(not item.measured for item in empty)
+    assert module.assess_evidence_alignments("second", passages) == second
+    assert requests == [(["first", "second"], "evidence")]
+    assert documents == [passages]
+
+
+def test_evidence_cohort_does_not_use_vectors_from_a_replaced_encoder(encoder, monkeypatch):
+    engine, _ = encoder
+    module._bind_cache_to_engine(engine)
+    monkeypatch.setattr(module, "semantic_routing_ready", lambda: True)
+
+    def measure(queries, *, task):
+        engine.identity = "replacement"
+        return [[1.0, 0.0] for _ in queries]
+
+    engine.embed_queries_by_meaning = measure
+    rows = module.assess_evidence_cohort(["first", "second"], ["passage"])
+    assert all(not row[0].measured for row in rows)
+    assert not module._ALIGNMENT_QUERY_CACHE

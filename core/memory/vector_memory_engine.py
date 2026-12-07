@@ -921,8 +921,12 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
 
     def embed_query_by_meaning(self, text: str, *, task: str | None = None) -> np.ndarray | None:
         """Produce an asymmetric semantic query vector, or report that none was measured."""
-        vectors = self.embed_batch_by_meaning([text], query_task=task or embedding_model.DEFAULT_TASK)
+        vectors = self.embed_queries_by_meaning([text], task=task)
         return None if vectors is None else vectors[0]
+
+    def embed_queries_by_meaning(self, texts: list[str], *, task: str | None = None) -> np.ndarray | None:
+        """Measure several queries in the same asymmetric retrieval geometry."""
+        return self.embed_batch_by_meaning(texts, query_task=task or embedding_model.DEFAULT_TASK)
 
     def embed_document_views(
         self,

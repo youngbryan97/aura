@@ -58,6 +58,7 @@ __all__ = [
     "EvidenceAlignment",
     "assess_evidence_alignment",
     "assess_evidence_alignments",
+    "assess_evidence_cohort",
     "EVIDENCE_MATCHED_FLOOR",
     "matched_alignment_median",
     "relevance",
@@ -801,42 +802,63 @@ def matched_alignment_median() -> float | None:
 
 
 def assess_evidence_alignments(request: Any, passages: Sequence[Any]) -> list[EvidenceAlignment]:
-    """``assess_evidence_alignment`` for several passages, encoded in one batch."""
+    """Measure one query against several passages."""
+    return assess_evidence_cohort((request,), passages)[0]
 
-    query = " ".join(str(request or "").split())
+
+def assess_evidence_cohort(requests: Sequence[Any], passages: Sequence[Any]) -> list[list[EvidenceAlignment]]:
+    """Measure each request independently against the same set of passages."""
+    queries = [" ".join(str(request or "").split()) for request in requests]
     texts = [" ".join(str(passage or "").split()) for passage in passages]
-    query_terms = _alignment_terms(query)
-    overlaps = [tuple(sorted(query_terms & _alignment_terms(text))) for text in texts]
-    vectors: list[Any | None] = [None] * len(texts)
-    query_vector = None
-    same_engine = False
     wanted = [index for index, text in enumerate(texts) if text]
-    engine = _embedder(initialize=False) if query and wanted and semantic_routing_ready() else None
+    query_vectors: dict[str, Any] = {}
+    vectors: list[Any | None] = [None] * len(texts)
+    engine = _embedder(initialize=False) if any(queries) and wanted and semantic_routing_ready() else None
     if engine is not None:
-        # A search result set has one query and several documents. The old
-        # loop paid one identical query forward per result. Keep the query in
-        # its asymmetric retrieval geometry, but cache it independently from
-        # the symmetric intent vectors.
         with _LOCK:
-            engine_before = _engine_token(engine)
-            if engine_before == _CACHE_ENGINE_TOKEN:
-                query_vector = _ALIGNMENT_QUERY_CACHE.get(query)
-        if query_vector is None:
-            query_vector = _embed(query, as_query=True, engine=engine)
-            if query_vector is not None:
-                with _LOCK:
-                    if engine_before == _CACHE_ENGINE_TOKEN == _engine_token(engine):
-                        if len(_ALIGNMENT_QUERY_CACHE) >= _REQUEST_CACHE_MAX:
-                            _ALIGNMENT_QUERY_CACHE.clear()
-                        _ALIGNMENT_QUERY_CACHE[query] = query_vector
+            generation = _engine_token(engine)
+            if generation == _CACHE_ENGINE_TOKEN:
+                query_vectors = {query: _ALIGNMENT_QUERY_CACHE[query]
+                                 for query in queries if query in _ALIGNMENT_QUERY_CACHE}
+        missing = list(dict.fromkeys(query for query in queries if query and query not in query_vectors))
+        if missing:
+            measure = getattr(engine, "embed_queries_by_meaning", None)
+            if len(missing) > 1 and callable(measure):
+                try:
+                    batch = measure(missing, task="evidence")
+                    if batch is not None and len(batch) == len(missing):
+                        query_vectors.update((query, vector)
+                                             for query, vector in zip(missing, batch, strict=True) if vector is not None)
+                except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                    logger.debug("Evidence query cohort measurement failed: %s", exc)
+            else:
+                for query in missing:
+                    if (vector := _embed(query, as_query=True, engine=engine)) is not None:
+                        query_vectors[query] = vector
         for index, vector in zip(wanted, _embed_documents([texts[index] for index in wanted], engine=engine), strict=True):
             vectors[index] = vector
         with _LOCK:
-            same_engine = engine_before == _CACHE_ENGINE_TOKEN == _engine_token(engine)
+            if generation != _CACHE_ENGINE_TOKEN or generation != _engine_token(engine):
+                query_vectors.clear()
+            else:
+                for query in missing:
+                    if query in query_vectors:
+                        if len(_ALIGNMENT_QUERY_CACHE) >= _REQUEST_CACHE_MAX:
+                            _ALIGNMENT_QUERY_CACHE.clear()
+                        _ALIGNMENT_QUERY_CACHE[query] = query_vectors[query]
+    terms = [_alignment_terms(text) for text in texts]
+    return [_evidence_row(query, query_vectors.get(query), texts, terms, vectors) for query in queries]
+
+
+def _evidence_row(
+    query: str, query_vector: Any | None, texts: list[str], terms: list[set[str]], vectors: list[Any | None],
+) -> list[EvidenceAlignment]:
+    query_terms = _alignment_terms(query)
+    overlaps = [tuple(sorted(query_terms & passage_terms)) for passage_terms in terms]
     boundary = _EVIDENCE_ALIGNMENT_BOUNDARY
     verdicts = []
     for text, overlap, vector in zip(texts, overlaps, vectors, strict=True):
-        score = _cosine(query_vector, vector) if same_engine and query_vector is not None and vector is not None else None
+        score = _cosine(query_vector, vector) if query_vector is not None and vector is not None else None
         if not query or not text:
             verdicts.append(EvidenceAlignment(False, False, None, None, overlap, "empty"))
         elif score is not None:

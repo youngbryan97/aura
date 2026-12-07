@@ -26,7 +26,7 @@ def what_of_herself_bears(objective: str, parts: dict[str, str]) -> set[str] | N
     request = " ".join(str(objective or "").split())
     if not request or not parts:
         return None
-    from core.cognition.evidence_relevance import assess_evidence_alignments
+    from core.cognition.evidence_relevance import assess_evidence_cohort
     from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
 
     names = list(parts)
@@ -36,8 +36,8 @@ def what_of_herself_bears(objective: str, parts: dict[str, str]) -> set[str] | N
     # The complete request can supply a referent that a clause lacks.
     # Each distinct request also gets its own reading, so a long question
     # about something else cannot average away a request about memory.
-    for question in dict.fromkeys((request, *clauses)):
-        verdicts = assess_evidence_alignments(question, passages)
+    questions = list(dict.fromkeys((request, *clauses)))
+    for verdicts in assess_evidence_cohort(questions, passages):
         if not verdicts or not all(verdict.measured for verdict in verdicts):
             return None
         relevant.update(name for name, verdict in zip(names, verdicts, strict=True) if verdict.relevant)
