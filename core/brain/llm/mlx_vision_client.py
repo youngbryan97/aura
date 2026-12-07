@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from core.runtime.model_lane_control import (
     LaneClaim,
     LaneOwnerObservation,
     ModelLaneControlError,
+    ProcessIdentity,
     compensate_registered_model_owner,
     estimate_model_job_footprint_gb,
     prepare_model_lane_claim,
@@ -36,6 +38,7 @@ from core.runtime.subprocess_gateway import (
     PythonProcessSpec,
     get_subprocess_gateway,
 )
+from core.runtime.task_ownership import create_tracked_task, drain_owned_awaitable
 from core.runtime.wall_clock import monotonic_time, wall_time
 
 from .mlx_vision_worker import _mlx_vision_worker_loop
@@ -71,6 +74,7 @@ class MLXVisionClient:
         self._res_q: Any | None = None
         self._lock = checked_lock("core.brain.llm.mlx_vision_client._lock")
         self._start_guard = checked_lock("core.brain.llm.mlx_vision_client._start_guard")
+        self._startup: Future[None] | None = None
         self._pending_lock = checked_lock("core.brain.llm.mlx_vision_client._pending_lock", reentrant=True)
         self._pending_requests: dict[str, dict[str, Any] | None] = {}
         self._listener_thread: threading.Thread | None = None
@@ -278,129 +282,88 @@ class MLXVisionClient:
 
     @contextlib.asynccontextmanager
     async def _start_context(self) -> AsyncIterator[None]:
-        # Shared across event loops; polling a nonblocking thread lock avoids
-        # an orphaned to_thread acquire after caller cancellation.
-        while not self._start_guard.acquire(blocking=False):  # noqa: ASYNC110
-            await asyncio.sleep(0.01)
+        # The latch is shared across event loops. Keep the thread lock only
+        # while exchanging ownership, never across admission or process I/O.
+        while True:
+            if not self._start_guard.acquire(blocking=False):
+                await asyncio.sleep(0.01)
+                continue
+            try:
+                pending = self._startup
+                if pending is None:
+                    owner = Future()
+                    self._startup = owner
+            finally:
+                self._start_guard.release()
+            if pending is None:
+                break
+            await asyncio.shield(asyncio.wrap_future(pending))
         try:
             yield
         finally:
-            self._start_guard.release()
+            with self._start_guard:
+                self._startup = None
+            owner.set_result(None)
 
-    async def start_async(self) -> bool:
-        if not model_workers_allowed():
-            self._init_error = 'model worker start prohibited by process policy'
-            return False
-        if is_shutdown_requested():
-            return False
-        lane_controller = None
-        lane_decision = None
-        async with self._start_context():
-            try:
-                if self.readiness_status()["ready"]:
-                    return True
-                from core.brain.llm.model_registry import get_model_runtime_assignment
+    def _start_claim(self) -> LaneClaim:
+        from core.brain.llm.model_registry import get_model_runtime_assignment
 
-                # Claimed under what the registry RESOLVED the model to, as the assignment is bound to it: a model
-                # named by its id ("mlx-community/...") resolves to its artifact path, and a claim under the id was
-                # refused by the very assignment it carried. LIVE 2026-10-09 every look of her eyes failed so, and
-                # no thing she played among was ever seen as anything (core/brain/llm/mlx_client.py does the same).
-                assignment = get_model_runtime_assignment(self.model_path)
-                claim = LaneClaim(
-                    owner_id=self._lane_owner_id,
-                    model_path=assignment.model_path,
-                    request_gb=estimate_model_job_footprint_gb(
-                        assignment.model_path,
-                        purpose="serve",
-                    ),
-                    purpose="serve",
-                    priority=60,
-                    preemptible=True,
-                    foreground=True,
-                    request_id=f"vision-model-{uuid.uuid4()}",
-                    runtime_assignment=assignment,
-                    metadata={"owner": "MLXVisionClient", "modality": "vision"},
-                )
-                lane_controller, lane_decision = await prepare_model_lane_claim(
-                    claim,
-                    controller=self._lane_controller_override,
-                )
-                from core.utils.task_tracker import get_task_tracker
+        # The claim must name the resolved artifact, as the assignment is
+        # bound to its path even when the caller supplied a model ID.
+        assignment = get_model_runtime_assignment(self.model_path)
+        return LaneClaim(
+            owner_id=self._lane_owner_id,
+            model_path=assignment.model_path,
+            request_gb=estimate_model_job_footprint_gb(
+                assignment.model_path,
+                purpose="serve",
+            ),
+            purpose="serve",
+            priority=60,
+            preemptible=True,
+            foreground=True,
+            request_id=f"vision-model-{uuid.uuid4()}",
+            runtime_assignment=assignment,
+            metadata={"owner": "MLXVisionClient", "modality": "vision"},
+        )
 
-                spawn_task = get_task_tracker().create_task(
-                    asyncio.to_thread(self._spawn_worker_blocking),
-                    name=f"VisionModelSpawn:{Path(self.model_path).name}",
+    def _spawn_and_measure(self) -> tuple[ProcessIdentity | None, float, str]:
+        if not self._spawn_worker_blocking():
+            return None, 0.0, ""
+        process = self._process
+        pid = int(getattr(process, "pid", 0) or 0)
+        if process is None or pid <= 0 or not process.is_alive():
+            return None, 0.0, ""
+        identity = process_identity_for_pid(pid)
+        try:
+            observed_process = get_resource_observer().process(pid)
+            observed_gb = (
+                float(observed_process.rss_bytes) / float(1024**3)
+                if observed_process is not None
+                else 0.0
+            )
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("Vision worker footprint could not be observed: %s", exc)
+            observed_gb = 0.0
+        return identity, observed_gb, str(getattr(process, "name", ""))
+
+    async def _admit_worker(self, claim: LaneClaim, abandoned: asyncio.Event) -> bool:
+        lane_controller, lane_decision = await prepare_model_lane_claim(
+            claim,
+            controller=self._lane_controller_override,
+        )
+        try:
+            if not abandoned.is_set():
+                identity, observed_gb, worker_name = await asyncio.to_thread(self._spawn_and_measure)
+            else:
+                identity, observed_gb, worker_name = None, 0.0, ""
+            if identity is not None and not abandoned.is_set():
+                committed = await lane_controller.commit(
+                    lane_decision,
+                    process=identity,
+                    observed_gb=observed_gb,
+                    metadata={"worker_name": worker_name, "modality": "vision"},
                 )
-                try:
-                    ready = bool(await asyncio.shield(spawn_task))
-                except asyncio.CancelledError:
-                    try:
-                        ready = bool(await asyncio.shield(spawn_task))
-                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                        logger.warning(
-                            "%s unavailable (%s: %s); the vision worker is reported not ready after a cancelled spawn",
-                            "it",
-                            type(exc).__name__,
-                            exc,
-                        )
-                        ready = False
-                    if ready or self._process is not None:
-                        await asyncio.to_thread(self.stop)
-                    await asyncio.shield(
-                        lane_controller.cancel(
-                            lane_decision,
-                            reason="vision_model_start_cancelled",
-                            compensate=compensate_registered_model_owner,
-                        )
-                    )
-                    raise
-                process = self._process
-                pid = int(getattr(process, "pid", 0) or 0) if process is not None else 0
-                if not ready or process is None or not process.is_alive() or pid <= 0:
-                    cancelled = await lane_controller.cancel(
-                        lane_decision,
-                        reason="vision_model_worker_not_ready",
-                        compensate=compensate_registered_model_owner,
-                    )
-                    logger.error(
-                        "Vision worker admission cancelled: %s receipt=%s",
-                        cancelled.reason,
-                        cancelled.receipt_id,
-                    )
-                    return False
-                try:
-                    observed_process = get_resource_observer().process(pid)
-                    observed_gb = (
-                        float(observed_process.rss_bytes) / float(1024**3)
-                        if observed_process is not None
-                        else 0.0
-                    )
-                except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-                    logger.debug(
-                        "%s unavailable (%s: %s); the worker's footprint reads 0 GB, which is not what it costs",
-                        "it",
-                        type(exc).__name__,
-                        exc,
-                    )
-                    observed_gb = 0.0
-                try:
-                    committed = await lane_controller.commit(
-                        lane_decision,
-                        process=process_identity_for_pid(pid),
-                        observed_gb=observed_gb,
-                        metadata={
-                            "worker_name": str(getattr(process, "name", "")),
-                            "modality": "vision",
-                        },
-                    )
-                except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                    await asyncio.to_thread(self.stop)
-                    await lane_controller.cancel(
-                        lane_decision,
-                        reason=f"vision_model_commit_failed:{type(exc).__name__}",
-                        compensate=compensate_registered_model_owner,
-                    )
-                    raise ModelLaneControlError("vision_model_lane_commit_failed") from exc
                 self._lane_controller = lane_controller
                 self._lane_decision = committed
                 register_model_lane_owner_adapter(
@@ -409,28 +372,74 @@ class MLXVisionClient:
                     compensate=self._compensate_lane,
                 )
                 return True
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            was_committed = self._lane_decision is not None
+            if self._process is not None:
+                await asyncio.to_thread(self.stop, reason="vision_model_start_failed")
+            if not was_committed:
+                await lane_controller.cancel(
+                    lane_decision,
+                    reason=f"vision_model_start_failed:{type(exc).__name__}",
+                    compensate=compensate_registered_model_owner,
+                )
+            raise ModelLaneControlError("vision_model_start_failed") from exc
+        reason = (
+            "vision_model_start_cancelled"
+            if abandoned.is_set()
+            else "vision_model_worker_not_ready"
+        )
+        if self._process is not None:
+            await asyncio.to_thread(self.stop, reason=reason)
+        cancelled = await lane_controller.cancel(
+            lane_decision,
+            reason=reason,
+            compensate=compensate_registered_model_owner,
+        )
+        if not abandoned.is_set():
+            logger.error(
+                "Vision worker admission cancelled: %s receipt=%s",
+                cancelled.reason,
+                cancelled.receipt_id,
+            )
+        return False
+
+    async def _finish_cancelled_admission(self, admission: asyncio.Task[bool]) -> None:
+        if await admission:
+            await asyncio.to_thread(self.stop, reason="vision_model_start_cancelled")
+
+    async def start_async(self) -> bool:
+        if not model_workers_allowed():
+            self._init_error = "model worker start prohibited by process policy"
+            return False
+        async with self._start_context():
+            if is_shutdown_requested():
+                return False
+            if self.readiness_status()["ready"]:
+                return True
+            claim = await asyncio.to_thread(self._start_claim)
+            if is_shutdown_requested():
+                return False
+            # Once reserved, track admission through its terminal result.
+            # Cancellation of the caller cannot interrupt a thread applying
+            # a lane decision and strand the worker or its reservation.
+            abandoned = asyncio.Event()
+            admission = create_tracked_task(
+                self._admit_worker(claim, abandoned),
+                name=f"VisionModelAdmission:{Path(self.model_path).name}",
+                owner=claim.owner_id,
+                allow_during_shutdown=True,
+            )
+            try:
+                return await asyncio.shield(admission)
             except asyncio.CancelledError:
-                raise
-            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
-                committed_before_cleanup = self._lane_decision is not None
-                if self._process is not None:
-                    await asyncio.to_thread(
-                        self.stop,
-                        reason="vision_model_start_failed",
-                    )
-                if (
-                    not committed_before_cleanup
-                    and lane_controller is not None
-                    and lane_decision is not None
-                ):
-                    try:
-                        await lane_controller.cancel(
-                            lane_decision,
-                            reason="vision_model_start_failed",
-                            compensate=compensate_registered_model_owner,
-                        )
-                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
-                        logger.exception("Vision model reservation cancellation failed")
+                abandoned.set()
+                cleanup = await drain_owned_awaitable(
+                    self._finish_cancelled_admission(admission),
+                    name="VisionModelAdmissionCleanup",
+                    owner=claim.owner_id,
+                    allow_during_shutdown=True,
+                )
+                cleanup.task.result()
                 raise
 
     def start(self) -> bool:

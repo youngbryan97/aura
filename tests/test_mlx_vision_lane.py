@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from core.brain.llm import mlx_vision_client
 from core.brain.llm.mlx_vision_client import DEFAULT_VISION_MODEL, MLXVisionClient
+from core.runtime.lockdep import get_validator
 from core.runtime.model_lane_control import ModelLaneController
 from core.runtime.receipts import ReceiptStore
 
@@ -144,6 +146,95 @@ async def test_vision_start_wait_cancellation_does_not_strand_start_mutex() -> N
 
     assert client._start_guard.acquire(timeout=0.1) is True
     client._start_guard.release()
+
+
+@pytest.mark.asyncio
+async def test_vision_startup_shares_ownership_without_holding_loop_lock(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    controller = _controller(tmp_path)
+    client = MLXVisionClient("/models/vision-1.5b", lane_controller=controller)
+    claim = client._start_claim
+    reserve = mlx_vision_client.prepare_model_lane_claim
+    loop_thread = threading.get_ident()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    spawned = []
+
+    def _claim():
+        assert threading.get_ident() != loop_thread
+        return claim()
+
+    async def _reserve(*args, **kwargs):
+        assert not get_validator().held_names()
+        entered.set()
+        await release.wait()
+        return await reserve(*args, **kwargs)
+
+    def _spawn() -> bool:
+        process = _CurrentProcessProbe()
+        spawned.append(process)
+        client._process = process
+        return True
+
+    monkeypatch.setattr(client, "_start_claim", _claim)
+    monkeypatch.setattr(mlx_vision_client, "prepare_model_lane_claim", _reserve)
+    monkeypatch.setattr(client, "_spawn_worker_blocking", _spawn)
+    monkeypatch.setattr(
+        client, "readiness_status", lambda: {"ready": client._lane_decision is not None}
+    )
+
+    first = asyncio.create_task(client.start_async())
+    await asyncio.wait_for(entered.wait(), timeout=1.0)
+    second = asyncio.create_task(client.start_async())
+    interrupted = asyncio.create_task(client.start_async())
+    await asyncio.sleep(0)
+    interrupted.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await interrupted
+    release.set()
+    assert await asyncio.gather(first, second) == [True, True]
+    assert len(spawned) == 1
+    await client.stop_async()
+
+
+@pytest.mark.asyncio
+async def test_vision_cancellation_during_commit_releases_published_owner(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    controller = _controller(tmp_path)
+    client = MLXVisionClient("/models/vision-1.5b", lane_controller=controller)
+    process = _CurrentProcessProbe()
+    commit = controller.commit
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    def _spawn() -> bool:
+        client._process = process
+        return True
+
+    async def _commit(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await commit(*args, **kwargs)
+
+    monkeypatch.setattr(client, "_spawn_worker_blocking", _spawn)
+    monkeypatch.setattr(controller, "commit", _commit)
+
+    task = asyncio.create_task(client.start_async())
+    await asyncio.wait_for(entered.wait(), timeout=1.0)
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.terminated
+    snapshot = controller.snapshot()
+    assert snapshot["owners"] == []
+    assert snapshot["reserved_gb"] == 0.0
 
 
 @pytest.mark.asyncio
