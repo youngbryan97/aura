@@ -7,6 +7,7 @@ import pytest
 
 from core.cognition.floor_classes import (
     OpenFloorProgram,
+    bound_integer_floor_program,
     classify_floor_program,
     classify_numbered_world,
     compare_floor_programs,
@@ -211,12 +212,34 @@ def test_abstraction_can_use_bounds_but_cannot_skip_an_undefined_operation():
 
 
 def test_an_intermediate_outside_the_integer_budget_cannot_be_cancelled_away():
-    from core.cognition.the_floor_she_stands_on import MINUS
+    from core.cognition.the_floor_she_stands_on import MINUS, _Meter
 
     multiplied = TIMES(V("x"), N(4))
     expression = OpenFloorProgram.from_expression(MINUS(multiplied, multiplied), ("x",))
     result = classify_floor_program(expression, {"x": range(60, 65)}, max_cells=1, integer_bits=8)
     assert not result.complete and not result.counts
+
+    multiplied = TIMES(V("x"), V("y"))
+    comparison = OpenFloorProgram.from_expression(SAME(multiplied, multiplied), ("x", "y"))
+    inputs = {"x": range(60, 65), "y": range(3, 5)}
+    assert bound_integer_floor_program(comparison, inputs, meter=_Meter(200, integer_bits=8)) is None
+    result = classify_floor_program(comparison, inputs, max_cells=1, integer_bits=8)
+    assert not result.complete and not result.counts
+    assert classify_floor_program(comparison, inputs, max_cells=1, integer_bits=9).counts == ((1, 10),)
+
+
+@pytest.mark.parametrize("divisors", [range(3, 7), range(-7, -3)])
+def test_integer_quotient_and_remainder_bounds_are_sound_for_both_signs(divisors):
+    from core.cognition.the_floor_she_stands_on import LEFTOVER, OVER, _Meter
+
+    axes = {"x": range(-23, 14), "y": divisors}
+    for operator in (OVER, LEFTOVER):
+        term = OpenFloorProgram.from_expression(operator(V("x"), V("y")), ("x", "y"))
+        bounds = bound_integer_floor_program(term, axes, meter=_Meter(100, integer_bits=8))
+        assert bounds is not None
+        low, high = bounds
+        assert all(low <= run(term.code, (y, x)) <= high for x, y in itertools.product(*axes.values()))
+        assert bound_integer_floor_program(term, axes | {"y": range(-1, 2)}, meter=_Meter(100)) is None
 
 
 def test_range_classes_compute_a_shared_result_without_walking_either_side():

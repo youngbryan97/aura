@@ -23,6 +23,7 @@ from core.cognition.floor_classes import (
     FloorPartition,
     IntegerChoices,
     OpenFloorProgram,
+    bound_integer_floor_program,
     classify_floor_program,
     integer_choices,
     prove_floor_constant,
@@ -441,7 +442,7 @@ class EffectForecast:
 
         def across(
             key: str, check: Callable[[Mapping[str, Any]], bool | None], *, target: int | None = None,
-            expected_outcome: bool = True,
+            value_independent: bool = False, expected_outcome: bool = True,
         ) -> bool | None:
             program = computed.get(key)
             if program is None:
@@ -450,6 +451,14 @@ class EffectForecast:
                 domains.get(name, frozenset({before[name]}) if type(before.get(name)) is int else frozenset())
                 for name in program.scope
             )
+            if (value_independent or target is not None) and all(inputs):
+                envelope = evaluation.integer_envelope(program, inputs)
+                if envelope is not None:
+                    low, high = envelope
+                    if target is not None and not low <= target <= high:
+                        return False
+                    if value_independent or low == high:
+                        return check({key: low})
             query = program if target is None else program.matches_integer(target)
             if possibilities is not None:
                 prediction = evaluation.evaluate(query, possibilities)
@@ -480,6 +489,7 @@ class EffectForecast:
             return across(
                 requirement.key, lambda state: _observed_constraint(requirement, state),
                 target=requirement.equals if use_equality else None,
+                value_independent=requirement.equals is None or requirement.negated,
                 expected_outcome=expected_outcome,
             )
 
@@ -596,6 +606,16 @@ class _EffectEvaluation:
         conditioned, work = worlds.conditioned_within(bindings, max_work=self.remaining)
         self.remaining -= work
         return conditioned
+
+    def integer_envelope(
+        self, program: OpenFloorProgram, inputs: tuple[IntegerChoices, ...],
+    ) -> tuple[int, int] | None:
+        # A product proof can also cover a correlated subset. Reserve fuel for
+        # the exact correlated evaluation if the larger domain is inconclusive.
+        meter = _Meter(self.remaining // 4, integer_bits=4096)
+        bounds = bound_integer_floor_program(program, dict(zip(program.scope, inputs, strict=True)), meter=meter)
+        self.remaining -= meter.used
+        return bounds
 
     def _specialize(self, program: OpenFloorProgram, current: tuple[IntegerChoices, ...]) -> FloorPartition | None:
         """Reuse a constant proof only by exact inclusion on every axis."""

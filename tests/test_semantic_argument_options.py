@@ -469,6 +469,30 @@ def test_effect_obligation_checks_the_class_without_listing_distinct_outputs():
     assert forecast.assess(RequestedEffects(required=(supported,)), {"choice": 4}).satisfied
 
 
+def test_effect_observation_proves_a_varying_integer_without_enumerating_values():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import OVER, PLUS, TIMES, V
+
+    x, y = V("x"), V("y")
+    program = OpenFloorProgram.from_expression(PLUS(TIMES(x, y), OVER(x, y)), ("x", "y"))
+    signature = Signature(effects=(Effect("out", "integer"),))
+    axes = {"x": range(1, 10**30), "y": range(1, 10**30)}
+    output = Precondition("out", "integer")
+    required = RequestedEffects(required=(output,))
+    prohibited = RequestedEffects(prohibited=(output,))
+    forecast = EffectForecast(signature, integer_outputs=(("out", program),), input_domains=axes)
+    assert forecast.assess(required, {}).satisfied
+    assert forecast.assess(prohibited, {}).refuted
+    assert forecast.assess(RequestedEffects(required=(Precondition("out", "integer", -1),)), {}).refuted
+    assert forecast.assess(RequestedEffects(required=(Precondition("out", "integer", 2),)), {}).unobserved == {"out"}
+    assert forecast.assess(RequestedEffects(required=(Precondition("out", "boolean"),)), {}).unobserved == {"out"}
+
+    partial = EffectForecast(signature, integer_outputs=(("out", program),), input_domains=axes | {"y": range(10**30)})
+    assert partial.assess(required, {}).unobserved == {"out"}
+    assert partial.assess(prohibited, {}).unobserved == {"out"}
+    assert partial.assess(required, {"y": 1}).satisfied
+
+
 def test_effect_proof_uses_only_inputs_demanded_by_the_observed_branch():
     from core.cognition.floor_classes import OpenFloorProgram
     from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, PLUS, V

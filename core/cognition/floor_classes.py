@@ -138,6 +138,63 @@ class _IntegerBounds:
 
 
 @dataclass(frozen=True, slots=True)
+class _IntegerInterval:
+    low: int
+    high: int
+
+
+@dataclass(frozen=True, slots=True)
+class _IntervalFloor:
+    meter: _Meter
+
+    @staticmethod
+    def interval(value: object) -> _IntegerInterval:
+        if type(value) is int:
+            return _IntegerInterval(value, value)
+        if isinstance(value, _IntegerInterval):
+            return value
+        raise _UnknownAbstraction
+
+    def truth(self, value: object) -> bool:
+        interval = self.interval(value)
+        if interval.low == interval.high == 0:
+            return False
+        if interval.high < 0 or interval.low > 0:
+            return True
+        raise _UnknownAbstraction
+
+    def compute(self, head: str, left: object, right: object) -> int | _IntegerInterval:
+        if type(left) is int and type(right) is int:
+            return ARITHMETIC[head](left, right)
+
+        a, b = self.interval(left), self.interval(right)
+        if head in {"over", "left over"} and b.low <= 0 <= b.high:
+            raise _UnknownAbstraction
+        if head == "left over":
+            # The remainder has the sign of the divisor and smaller magnitude.
+            low, high = (0, b.high - 1) if b.low > 0 else (b.low + 1, 0)
+        elif head == "same as":
+            if a.high < b.low or b.high < a.low:
+                return 0
+            if a.low == a.high == b.low == b.high:
+                return 1
+            low, high = 0, 1
+        elif head in {"plus", "minus", "times", "over", "below"}:
+            # Each remaining operation is monotone in either operand with the
+            # other fixed. The divisor has a fixed sign for floor division.
+            compute = ARITHMETIC[head]
+            self.meter.step(4)
+            corners = (compute(a.low, b.low), compute(a.low, b.high),
+                       compute(a.high, b.low), compute(a.high, b.high))
+            low, high = min(corners), max(corners)
+        else:
+            raise _UnknownAbstraction
+        self.meter.check_value(low)
+        self.meter.check_value(high)
+        return low if low == high else _IntegerInterval(low, high)
+
+
+@dataclass(frozen=True, slots=True)
 class _AffineFloor:
     meter: _Meter
     bounds: dict[int, _IntegerBounds] | None
@@ -398,6 +455,36 @@ def bound_affine_floor_program(
         meter.algebra = None
 
 
+def bound_integer_floor_program(
+    program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], *, meter: _Meter,
+) -> tuple[int, int] | None:
+    """Prove integer definedness and enclose the result on a declared product.
+
+    Every reached arithmetic operation is checked in execution order. A
+    possibly undefined operation, oversized intermediate, or uncertain branch
+    leaves the proof open. The hull can include values absent from the product.
+    """
+    try:
+        cell = tuple((name, domains[name]) for name in program.scope)
+        if any(not group for _, group in cell):
+            return None
+        axes, values = _affine_inputs(cell, meter)
+        bounds = axes.bounds or {}
+        env = tuple(
+            _IntegerInterval(bounds[index].low, bounds[index].high)
+            if index in bounds else meter.check_value(values[index])
+            for index in range(len(cell))
+        )
+        algebra = _IntervalFloor(meter)
+        meter.algebra = algebra
+        result = algebra.interval(run(program.code, env, meter=meter))
+        return result.low, result.high
+    except (_UnknownAbstraction, FloorResourceLimit, OutOfFuel, Stuck):
+        return None
+    finally:
+        meter.algebra = None
+
+
 def bound_multiaffine_floor_program(
     program: OpenFloorProgram, domains: Mapping[str, IntegerChoices], *, meter: _Meter,
 ) -> tuple[int, int] | None:
@@ -422,7 +509,12 @@ def _prove_box_comparison(program: OpenFloorProgram, cell: Domain, meter: _Meter
     difference = OpenFloorProgram(Code("minus", program.code.parts), program.scope)
     probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
     try:
-        limits = bound_multiaffine_floor_program(difference, dict(cell), meter=probe)
+        domains = dict(cell)
+        # Normalizing the difference can cancel an oversized intermediate in
+        # the comparison operands. Check that the original execution is total.
+        if bound_integer_floor_program(program, domains, meter=probe) is None:
+            return None
+        limits = bound_multiaffine_floor_program(difference, domains, meter=probe)
     except (OutOfFuel, FloorResourceLimit):
         return None
     finally:
