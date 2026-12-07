@@ -53,7 +53,7 @@ async def _governed_run(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str
     source = f"mending_a_fault_of_hers.{effect}"
     with local_internal_governed_scope(source, domain=domain, receipt_prefix="her-mend",
                                        constraints={"artifact": "aura.her_mend.v1", "operation": effect}):
-        done = await get_subprocess_gateway().run_async(list(argv), cwd=cwd, env=dict(env) if env else None,
+        done = await get_subprocess_gateway().run_async(list(argv), cwd=cwd, env=dict(env) if env is not None else None,
                                                         timeout=timeout, capture_output=True, source=source,
                                                         accelerator_capability="none")
     return done.returncode, ((done.stdout or "") + (done.stderr or ""))
@@ -126,12 +126,10 @@ def _what_it_rests_on(call: Any, source: str, root: Path, *, made_again: bool = 
 
 
 def _in_a_check() -> dict[str, str]:
-    """What a run of tests in a workspace of hers is given: her machine's own environment, and logs that are not hers."""
-    import os
-    import tempfile
+    """Use the same check environment for candidate evaluation and final review."""
+    from core.self_modification.a_checks_environment import a_checks_environment
 
-    return {**os.environ, "AURA_LOG_DIR": tempfile.mkdtemp(prefix="her-mend-logs-"),
-            "VECLIB_MAXIMUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    return a_checks_environment(log_prefix="her-mend-logs-")
 
 
 async def _why_it_is_left(fault: Any, rests: Any, workspace: Path, source: str) -> str:
@@ -702,11 +700,7 @@ async def _a_draft_that_silences(record: Any, fault: Any, source: str, root: Pat
 
 async def _the_tests_that_pass(workspace: Path, path: str, source: str) -> set[str]:
     """The tests of a written test file that pass in her workspace as it stands, by name. The file is taken away after."""
-    import os
-    import tempfile
-
-    env = {**os.environ, "AURA_LOG_DIR": tempfile.mkdtemp(prefix="her-mend-logs-"),
-           "VECLIB_MAXIMUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    env = _in_a_check()
     await InHerWorkspace(workspace, {})._write({path: source})
     try:
         _, text = await _governed_run(["nice", "-n", "10", sys.executable, "-m", "pytest", "-q", "-rA", "-p",

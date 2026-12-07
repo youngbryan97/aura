@@ -21,18 +21,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def her_runtimes_variables(monkeypatch):
+    monkeypatch.delenv("AURA_TEST_MODE", raising=False)
     for name, value in {"AURA_GOVERNANCE_MODE": "production", "AURA_REQUIRE_GOVERNANCE": "1",
                         "AURA_LAUNCHED_FROM_APP": "1", "AURA_LIVE_STATE_ROOT": "/Users/someone/.aura"}.items():
         monkeypatch.setenv(name, value)
 
 
 @pytest.mark.unit
-def test_none_of_her_runtimes_variables_reach_a_check(her_runtimes_variables):
+def test_a_check_inherits_only_declared_shell_inputs(her_runtimes_variables, monkeypatch):
+    monkeypatch.setenv("PARENT_ONLY_CREDENTIAL", "synthetic-test-value")
+    monkeypatch.setenv("PYTHONPATH", "/parent/extension")
     env = a_checks_environment(log_prefix="t-", PYTHON=sys.executable)
     assert not [name for name in env if name.startswith("AURA_") and name != "AURA_LOG_DIR"]
+    assert "PARENT_ONLY_CREDENTIAL" not in env and "PYTHONPATH" not in env
     assert env["PATH"] and env["PYTHON"] == sys.executable and Path(env["AURA_LOG_DIR"]).is_dir()
     assert env["VECLIB_MAXIMUM_THREADS"] == env["OMP_NUM_THREADS"] == "1"
     assert a_checks_environment(log_dir="/tmp/given")["AURA_LOG_DIR"] == "/tmp/given"
+
+
+@pytest.mark.unit
+def test_mend_candidate_checks_use_the_same_environment_boundary(her_runtimes_variables, monkeypatch):
+    from core.agency.mending_a_fault_of_hers import _in_a_check
+
+    monkeypatch.setenv("PARENT_ONLY_CREDENTIAL", "synthetic-test-value")
+    env = _in_a_check()
+    assert "PARENT_ONLY_CREDENTIAL" not in env and "AURA_GOVERNANCE_MODE" not in env
+    assert Path(env["AURA_LOG_DIR"]).name.startswith("her-mend-logs-")
 
 
 @pytest.mark.unit

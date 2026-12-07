@@ -12,15 +12,17 @@ from __future__ import annotations
 import os
 import tempfile
 
+from core.runtime.constrained_exec import SAFE_ENV_KEYS
+
 __all__ = ["a_checks_environment"]
 
 
 def a_checks_environment(*, log_prefix: str = "her-checks-logs-", log_dir: str | None = None,
                          **extra: str) -> dict[str, str]:
-    """This process's environment without her runtime's own variables (every ``AURA_*``), with a log folder of the
-    check's own, numeric threads capped at one, no bytecode written, and ``extra`` on top."""
-    env = {name: value for name, value in os.environ.items() if not name.startswith("AURA_")}
+    """Give a check the shared child shell settings and its declared inputs."""
+    env = {name: os.environ[name] for name in SAFE_ENV_KEYS if name in os.environ}
+    env.setdefault("PATH", os.defpath)
     env.update({"AURA_LOG_DIR": log_dir or tempfile.mkdtemp(prefix=log_prefix), "VECLIB_MAXIMUM_THREADS": "1",
-                "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+                "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"})
     env.update(extra)
     return env
