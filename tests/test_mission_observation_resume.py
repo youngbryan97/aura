@@ -38,8 +38,6 @@ async def test_open_url_retains_the_browser_owned_outcome(state, monkeypatch, ou
     url = "https://example.com/report"
     node = TaskNode("navigation", "open_url", params={"url": url})
     mission = install(state, node)
-    recovery = AsyncMock()
-    monkeypatch.setattr(state, "_try_recovery", recovery)
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: pytest.fail(
         "browser navigation asked for host automation"
     ) if name == "host_automation" else default)
@@ -58,7 +56,6 @@ async def test_open_url_retains_the_browser_owned_outcome(state, monkeypatch, ou
 
     assert await state.advance_mission(mission.mission_id) is node
 
-    recovery.assert_not_awaited()
     if outcome == "unavailable":
         navigate.assert_not_awaited()
     else:
@@ -142,6 +139,43 @@ def test_a_failed_branch_does_not_block_independent_work():
     assert graph.is_complete and not graph.is_successful
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retryable", [True, False, None])
+async def test_only_a_typed_adapter_receipt_can_schedule_a_retry(state, retryable):
+    node = TaskNode("effect", "test", params={"value": "untouched"},
+                    fallback_action="other", retry_count=1)
+    mission = install(state, node)
+    result = {
+        "success": False, "input_dispatched": False, "receipt_id": "not-dispatched",
+        "error": "timeout while trying to launch another app",
+    }
+    if retryable is not None:
+        result["retryable"] = retryable
+    seen = []
+
+    async def execute(current, _graph):
+        assert current.receipt_id == "" and current.result is None
+        seen.append((current.action, dict(current.params)))
+        return result
+
+    state._execute_node = execute
+    assert await state.advance_mission(mission.mission_id) is node
+    assert node.result == result
+    if retryable is True:
+        assert node.status is TaskStatus.PENDING
+        assert node.retries_used == 1
+        state._load_active_missions()
+        retained = state.get_mission(mission.mission_id).graph.nodes[node.task_id]
+        assert retained.status is TaskStatus.PENDING and retained.receipt_id == "not-dispatched"
+        assert await state.advance_mission(mission.mission_id) is retained
+        assert retained.status is TaskStatus.FAILED and retained.retries_used == 1
+        assert seen == [("test", {"value": "untouched"})] * 2
+    else:
+        assert node.status is TaskStatus.FAILED
+        assert node.retries_used == 0
+        assert seen == [("test", {"value": "untouched"})]
+
+
 def test_terminal_skips_do_not_make_a_mission_successful():
     graph = TaskGraph("skipped", "inspect")
     graph.add_node(TaskNode("inspect", "read_report", critical=False))
@@ -161,7 +195,6 @@ async def test_real_file_verification_survives_restart_without_repeating_effect(
     mission = install(state, node)
     original = state._execute_node
     state._execute_node = AsyncMock(wraps=original)
-    state._try_recovery = AsyncMock(return_value=False)
     offline = SimpleNamespace(verify=AsyncMock(side_effect=RuntimeError("observer offline")))
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: offline if name == "post_action_verifier" else default)
     await state.advance_mission(mission.mission_id)
@@ -169,7 +202,6 @@ async def test_real_file_verification_survives_restart_without_repeating_effect(
     assert node.status == TaskStatus.AWAITING_VERIFICATION
     assert node.verification_result["checked"] is False
     state._execute_node.assert_awaited_once()
-    state._try_recovery.assert_not_awaited()
     state.close()
 
     restarted = MissionState(str(state._data_dir))
@@ -200,7 +232,6 @@ async def test_measured_mismatch_pauses_for_reconciliation(state, tmp_path, monk
     mission = install(state, node)
     verifier = PostActionVerifier()
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: verifier if name == "post_action_verifier" else default)
-    state._try_recovery = AsyncMock(return_value=False)
     await state.advance_mission(mission.mission_id)
     assert node.status is TaskStatus.AWAITING_RECONCILIATION
     assert mission.status is MissionStatus.PAUSED
@@ -208,7 +239,6 @@ async def test_measured_mismatch_pauses_for_reconciliation(state, tmp_path, monk
     assert node.verification_result["outcome"] == "measured_mismatch"
     assert await state.advance_mission(mission.mission_id) is None
     assert target.read_text() == "actual"
-    state._try_recovery.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -313,7 +343,6 @@ async def test_storage_failure_cannot_repeat_an_effect(state, monkeypatch, after
     mission = install(state, node)
     state._execute_node = AsyncMock(return_value={"success": True, "receipt_id": "effect-1"})
     state._verify_node = AsyncMock(return_value=True)
-    state._try_recovery = AsyncMock(return_value=False)
     persist = state._persist_mission
     calls = 0
     def failing(value):
@@ -326,7 +355,6 @@ async def test_storage_failure_cannot_repeat_an_effect(state, monkeypatch, after
     with pytest.raises(sqlite3.OperationalError):
         await state.advance_mission(mission.mission_id)
     assert node.status == (TaskStatus.AWAITING_VERIFICATION if after_effect else TaskStatus.PENDING)
-    state._try_recovery.assert_not_awaited()
     state._verify_node.assert_not_awaited()
     await state.advance_mission(mission.mission_id)
     state._execute_node.assert_awaited_once()
@@ -418,7 +446,6 @@ async def test_uncertain_dispatch_survives_restart_without_recovery_or_follow_on
     node = TaskNode("effect", "test")
     mission = install(state, node)
     mission.graph.add_node(TaskNode("unrelated", "test"))
-    state._try_recovery = AsyncMock(return_value=True)
     state._verify_node = AsyncMock(return_value=True)
     if termination == "crash":
         mission.graph.mark_running(node.task_id)
@@ -444,7 +471,6 @@ async def test_uncertain_dispatch_survives_restart_without_recovery_or_follow_on
                 "success": False, "receipt_id": "possibly-dispatched", "manual_reconciliation_required": True,
             })
         assert await state.advance_mission(mission.mission_id) is node
-    state._try_recovery.assert_not_awaited()
     state._verify_node.assert_not_awaited()
     state.close()
 

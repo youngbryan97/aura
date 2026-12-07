@@ -206,7 +206,6 @@ def test_a_hung_step_pauses_the_mission_with_its_effect_unresolved():
     state._advancing = set()
     state._persist_mission = lambda mission: None
     state._complete_mission = _noop_async
-    state._try_recovery = _fail_recovery
     state._verify_node = _true_async
 
     graph = TaskGraph("m", "g")
@@ -253,12 +252,8 @@ def test_dispatched_effects_with_unresolved_outcomes_cannot_enter_recovery(neste
         node.verification_result = {"checked": True, "success": False}
         return False
 
-    async def recover(*args):
-        pytest.fail("recovery can repeat a dispatched effect")
-
     state._execute_node = execute
     state._verify_node = verify
-    state._try_recovery = recover
 
     asyncio.run(state.advance_mission("m"))
     assert mission.status is MissionStatus.PAUSED
@@ -381,7 +376,6 @@ def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):
     state._advancing = set()
     state._persist_mission = lambda mission: None
     state._complete_mission = _complete
-    state._try_recovery = _fail_recovery
     state._verify_node = _true_async
 
     graph = TaskGraph("orca", "Orca Demo")
@@ -477,10 +471,6 @@ async def _noop_async(*args, **kwargs):
 
 async def _true_async(*args, **kwargs):
     return True
-
-
-async def _fail_recovery(*args, **kwargs):
-    return False
 
 
 # ── The renderer keeps the citations it is handed ────────────────────────

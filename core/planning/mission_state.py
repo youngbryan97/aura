@@ -11,7 +11,7 @@ Integrates with:
 - TaskDecomposer: to create new missions from objectives
 - TaskGraph: to track step-by-step progress
 - PostActionVerifier: to verify each step
-- RecoveryEngine: to handle failures
+- Adapter receipts: to permit a bounded retry after a confirmed non-dispatch
 - LifeTraceLedger: to log audit events
 - InitiativeSynthesizer: active missions submit impulses for their next steps
 """
@@ -380,22 +380,26 @@ class MissionState:
         # Mark running
         previous_start = node.started_at
         previous_graph_update = graph.updated_at
+        previous_outcome = node.result, node.receipt_id, node.verification_result, node.error
+
+        def restore_pending() -> None:
+            node.status = TaskStatus.PENDING
+            node.started_at = previous_start
+            graph.updated_at = previous_graph_update
+            node.result, node.receipt_id, node.verification_result, node.error = previous_outcome
+            mission.narration_log.pop()
+
         graph.mark_running(node.task_id)
+        node.result, node.receipt_id, node.verification_result, node.error = None, "", None, ""
         mission.narration_log.append(f"Starting: {node.description or node.action}")
         try:
             cancellation = await self._checkpoint_mission(mission)
         except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError):
             # No effect has started; this node is safe to admit after storage recovers.
-            node.status = TaskStatus.PENDING
-            node.started_at = previous_start
-            graph.updated_at = previous_graph_update
-            mission.narration_log.pop()
+            restore_pending()
             raise
         if cancellation is not None:
-            node.status = TaskStatus.PENDING
-            node.started_at = previous_start
-            graph.updated_at = previous_graph_update
-            mission.narration_log.pop()
+            restore_pending()
             try:
                 await self._checkpoint_mission(mission)
             except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError) as exc:
@@ -437,8 +441,17 @@ class MissionState:
             opportunity = await self._finish_executed_node(mission, node)
         else:
             error = str(result.get("error") or "The action was not dispatched")
-            if result.get("retryable") is False or not await self._try_recovery(mission, node, error):
-                graph.mark_failed(node.task_id, error)
+            if result.get("retryable") is True and node.retries_used < node.retry_count:
+                node.retries_used += 1
+                node.status = TaskStatus.PENDING
+                node.error = error
+                node.result = result
+                node.receipt_id = str(result.get("receipt_id") or "")
+                graph.updated_at = time.time()
+                mission.narration_log.append(f"The adapter reported no dispatch. Retry {node.retries_used} is pending.")
+            else:
+                graph.mark_failed(node.task_id, error, result=result)
+                node.receipt_id = str(result.get("receipt_id") or "")
                 mission.narration_log.append(f"✗ {node.description}: {error[:100]}")
 
         # Persist updated state
@@ -1129,19 +1142,6 @@ class MissionState:
                 "outcome": "unavailable",
                 "evidence": f"Verifier unavailable: {e}",
             }
-            return False
-
-    async def _try_recovery(self, mission: Mission, node: TaskNode, error: str) -> bool:
-        """Attempt recovery for a failed node."""
-        try:
-            recovery = ServiceContainer.get("recovery_engine", default=None)
-            if recovery is None:
-                from core.planning.recovery_engine import get_recovery_engine
-                recovery = get_recovery_engine()
-
-            return await recovery.recover(mission, node, error)
-        except (ImportError, AttributeError, RuntimeError) as e:
-            logger.debug("Recovery unavailable: %s", e)
             return False
 
     async def _complete_mission(self, mission: Mission) -> None:
