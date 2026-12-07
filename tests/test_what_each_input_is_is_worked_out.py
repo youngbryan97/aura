@@ -278,6 +278,25 @@ def test_the_operation_default_cannot_ignore_a_supplied_inactive_argument():
     assert defaulted.ready and HttpRequestInput.model_validate(defaulted.given).method == "GET"
 
 
+@pytest.mark.parametrize(("words", "expected"), [
+    ("Do a HEAD request", ("HEAD", False)),
+    ("Send a DELETE request", ("DELETE", False)),
+    ("Explain what a DELETE request would do", (None, False)),
+    ("Show the specification for a PATCH request", (None, False)),
+    ("Send the request with POST in the payload", (None, False)),
+    ("Send either a GET or a HEAD request", (None, False)),
+    ("Send a request", (None, True)),
+])
+def test_an_operation_mentioned_as_content_cannot_name_the_requested_effect(words, expected):
+    from core.skills.http_request import HttpRequestInput
+
+    def no_similarity(*_):
+        pytest.fail("an operation selector must be read from its grammatical role")
+
+    result = inputs._one_of(words, HttpRequestInput.model_fields["method"], no_similarity, operation=True)
+    assert result == expected
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

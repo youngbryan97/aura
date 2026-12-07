@@ -2534,6 +2534,34 @@ def _operation_grammar(plain: str, operations: Iterable[Any]) -> str:
     return plain
 
 
+def _named_operation(
+    plain: str, info: Any, options: Mapping[str, Any], served: Collection[str] | None,
+) -> tuple[Any | None, bool]:
+    """Bind an operation named as a requested predicate or a declared object modifier."""
+    doc, _ = _read_as_asked(plain)
+    if doc is None:
+        return None, not plain.strip() and not info.is_required()
+    predicates = requested_predicates(doc)
+    roles = {rule.label for rule in _argument_metadata(info) if isinstance(rule, ArgumentRole)}
+    named = {index: doc[index].lemma_.casefold() for index in predicates if doc[index].lemma_.casefold() in options}
+    named.update({
+        modifier.i: modifier.text.casefold()
+        for index in predicates
+        for operand in doc[index].children
+        if operand.dep_ in ("obj", "dobj") and operand.lemma_.casefold() in roles
+        for modifier in operand.children
+        if modifier.dep_ in ("compound", "amod") and modifier.text.casefold() in options
+    })
+    mentions = {token.i for token in doc if token.text.casefold() in options or token.lemma_.casefold() in options}
+    choices = set(named.values())
+    if mentions - named.keys() or len(choices) > 1:
+        return None, False
+    if choices:
+        selected, = choices
+        return (options[selected] if served is None or selected in served else None), False
+    return None, bool(predicates) and not info.is_required()
+
+
 def _one_of(
     said: str, info: Any, near: Near, served: Collection[str] | None = None, *, named_only: bool = False,
     operation: bool = False,
@@ -2555,7 +2583,7 @@ def _one_of(
     does = _what_each_does(info, options)
     plain = _in_plain_words(said, _written_in(said))[0]
     if operation:
-        plain = _operation_grammar(plain, options)
+        return _named_operation(_operation_grammar(plain, options), info, written, served)
     verbs, acts = the_verbs_asked_of_her(plain), the_acts_asked_of_her(plain)
     named = set(verbs or ()) & set(written)
     if acts is None:

@@ -65,7 +65,7 @@ class HttpRequestInput(OperationInput):
     url: Annotated[WebAddress, ClauseContent.DIRECT_OPERAND] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )
-    method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] = Field(
+    method: Annotated[Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], ArgumentRole("request")] = Field(
         "GET", description="HTTP method. GET and HEAD only read; the rest change server state.",
         # What each method does, in the order they are listed.
         json_schema_extra={"enumDescriptions": [
