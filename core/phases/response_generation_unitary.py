@@ -1220,20 +1220,26 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             logger.debug("UnitaryResponse: integrated present publish skipped: %s", exc)
 
     @staticmethod
-    def _stance_directive(state: AuraState) -> str:
-        """How what was said was meant, as the social phase read it, and nothing she is told to do about it.
+    def _pragmatic_reading(state: AuraState) -> str:
+        """Render attributed meaning and conflict without assigning an intention."""
+        from core.conversation.session_scope import (
+            current_conversation_session,
+            current_conversation_turn,
+        )
 
-        This was a line of instruction for each stance ("play along; don't
-        earnestly correct a joke"). An instruction is not dispatched on her
-        turns; what was read of the turn is (core/brain/what_she_is_given.py).
-        """
         mods = getattr(getattr(state, "cognition", None), "modifiers", None) or {}
-        stance = str(mods.get("communicative_stance", "") or "")
-        flagged = str(mods.get("flagged_false_claim", "") or "")
-        lines = [f"- Read as: {stance}."] if stance and stance != "sincere" else []
-        if flagged:
-            lines.append(f"- It conflicts with what you hold: {flagged}.")
-        return "\n".join(["## HOW WHAT WAS SAID WAS MEANT", *lines]) if lines else ""
+        reading = mods.get("pragmatic_evidence")
+        if (not isinstance(reading, dict) or reading.get("serving_authority") is not False
+                or not current_conversation_turn() or reading.get("turn_id") != current_conversation_turn()
+                or reading.get("session_id") != current_conversation_session()):
+            return ""
+        lines = []
+        modes = reading.get("attributed_modes", ())
+        if modes:
+            lines.append("- The speaker supplied an interpretation of this utterance: " + ", ".join(modes) + ".")
+        if reading.get("incongruent"):
+            lines.append("- Attributed accounts in the same scope disagree. The evidence leaves the cause open.")
+        return "\n".join(["## PRAGMATIC EVIDENCE", *lines]) if lines else ""
 
     def _build_compact_router_system_prompt(self, state: AuraState) -> str:
         phenomenal = self._integrated_phenomenal_claim(state, limit=220)
@@ -1331,9 +1337,9 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             )
             logger.debug("UnitaryResponse: compact conversational context skipped: %s", exc)
         # Last, so nothing after it is taken for part of the reading.
-        stance_directive = self._stance_directive(state)
-        if stance_directive:
-            parts.append(stance_directive)
+        pragmatic_reading = self._pragmatic_reading(state)
+        if pragmatic_reading:
+            parts.append(pragmatic_reading)
         # A turn that measures what these lines do leaves some of them out.
         # See core/brain/aura_persona.py.
         from core.brain.aura_persona import compact_lines_kept

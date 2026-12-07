@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -22,7 +23,12 @@ from core.cognition.indirect_meaning import (
 )
 from core.cognition.indirect_meaning_proposals import consult_indirect_meaning
 from core.cognition.semantic_development import SemanticCase, SemanticDevelopment
-from core.language.contextual_usage import MeaningFeedback, UsageEvent, lexical_terms
+from core.language.contextual_usage import (
+    MeaningFeedback,
+    UsageEvent,
+    lexical_terms,
+    source_text_digest,
+)
 from core.runtime.lockdep import checked_thread_semaphore
 from core.security.structural_redaction import redact_text
 
@@ -64,18 +70,31 @@ def get_semantic_development() -> SemanticDevelopment:
         _SERVICE_INIT.release()
 
 
+def _chat_usage_identity(session_id: str, turn_id: str) -> tuple[str, str]:
+    source_id = "chat:" + hashlib.sha256(
+        (session_id + "\0" + turn_id).encode("utf-8", errors="replace")
+    ).hexdigest()[:32]
+    context_id = "chat:" + hashlib.sha256(
+        session_id.encode("utf-8", errors="replace")
+    ).hexdigest()[:32]
+    return source_id, context_id
+
+
+def chat_pragmatic_evidence(text: str, *, session_id: str, turn_id: str) -> dict[str, Any] | None:
+    """Read scoped pragmatic evidence only for the observed source of this turn."""
+    service = _SERVICE
+    if service is None or not session_id or not turn_id:
+        return None
+    source_id, context_id = _chat_usage_identity(session_id, turn_id)
+    return service.observed_pragmatic_evidence(source_id, context_id, source_text_digest(text), as_of=time.time())
+
+
 def record_chat_usage(text: str, *, session_id: str, turn_id: str = "") -> bool:
     """Retain bounded user exposure; no meaning or affect is inferred from it."""
     _redacted, contains_sensitive_text = redact_text(text)
     if contains_sensitive_text or not lexical_terms(text):
         return False
-    identity = turn_id or str(uuid.uuid4())
-    source_id = "chat:" + hashlib.sha256(
-        (session_id + "\0" + identity).encode("utf-8", errors="replace")
-    ).hexdigest()[:32]
-    context_id = "chat:" + hashlib.sha256(
-        session_id.encode("utf-8", errors="replace")
-    ).hexdigest()[:32]
+    source_id, context_id = _chat_usage_identity(session_id, turn_id or str(uuid.uuid4()))
     service = get_semantic_development()
     event = UsageEvent.from_text(source_id, context_id, text,
                                  setting="conversation", speaker="user")
@@ -203,7 +222,7 @@ def complete_skill_trial(trial: SkillTrial, returned_ok: bool | None) -> None:
         service.save()
 
 
-__all__ = ["SkillTrial", "assess_indirect_episode", "complete_skill_trial",
+__all__ = ["SkillTrial", "assess_indirect_episode", "chat_pragmatic_evidence", "complete_skill_trial",
            "consult_indirect_episode",
            "get_semantic_development",
            "prepare_skill_trial", "propose_indirect_bridges",

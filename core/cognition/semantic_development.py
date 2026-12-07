@@ -44,7 +44,7 @@ from core.cognition.serialized_method import serialized as _serialized
 from core.evidence.packet import EvidenceKind, EvidencePacket
 from core.language.contextual_usage import MeaningFeedback, UsageEvent
 from core.language.pragmatic_evidence import (
-    compare_pragmatic_context,  # noqa: F401  (semantic_development_senses takes it from here at call time)
+    compare_pragmatic_context,
 )
 from core.runtime.lockdep import checked_lock, checked_thread_semaphore
 from core.runtime.state_ownership import state_root
@@ -436,6 +436,44 @@ class SemanticDevelopment(_ReadsSensesInContext):
             return True
         finally:
             self._usage_lane.release()
+
+    def observed_pragmatic_evidence(
+        self, source_id: str, context_id: str, text_sha256: str, *, as_of: float,
+    ) -> dict[str, Any] | None:
+        """Compare one exact retained use with attributable evidence within its context."""
+        if not math.isfinite(as_of):
+            raise ValueError("pragmatic cutoff must be a finite observation time")
+        with self._lock:
+            focal = self.usage_events.get(source_id)
+            if (focal is None or focal.context_id != context_id
+                    or focal.source_text_sha256 != text_sha256 or focal.observed_at > as_of):
+                return None
+            peers = tuple(
+                event for event in self.usage_events.values()
+                if event.source_id != source_id and event.context_id == context_id
+                and event.observed_at <= as_of and event.relations
+            ) if focal.relations else ()
+            feedback = tuple(
+                item for item in self.meaning_feedback.values()
+                if item.usage_source_id == source_id and item.origin == "user_correction"
+                and focal.observed_at <= item.observed_at <= as_of and item.mode != "unresolved"
+            )
+        meanings = {
+            (item.term, item.sense, item.mode) for item in feedback if item.stance == "supports"
+        } - {
+            (item.term, item.sense, item.mode) for item in feedback if item.stance == "refutes"
+        }
+        comparison = compare_pragmatic_context(focal, peers, as_of=as_of)
+        # Retention does not establish what the audience actually received.
+        # Echo claims require a separate audience-exposure record.
+        if not comparison["incongruent"] and not meanings:
+            return None
+        return {
+            "source_id": source_id,
+            "attributed_modes": tuple(sorted({mode for _term, _sense, mode in meanings})),
+            "incongruent": comparison["incongruent"],
+            "serving_authority": False,
+        }
 
     @_serialized
     def require_retained_usage(self, events: tuple[UsageEvent, ...]) -> None:

@@ -157,7 +157,7 @@ _READINGS = (
     "## WHAT YOU ACTUALLY JUST DID",
     # How the social phase read what was said: joking, sarcastic, at odds
     # with something she holds (core/phases/social_context_phase.py).
-    "## HOW WHAT WAS SAID WAS MEANT",
+    "## PRAGMATIC EVIDENCE",
 )
 
 #: What her memory and her skills return. These are readings of her own

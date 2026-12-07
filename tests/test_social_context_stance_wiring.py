@@ -1,114 +1,121 @@
-"""Stance inference must run live in the social context phase and write modifiers."""
-from __future__ import annotations
+"""A live social reading needs attributable evidence for the exact turn."""
 
-import types
+from types import SimpleNamespace
 
 import pytest
 
+from core.cognition import semantic_runtime
+from core.cognition.concept_handle import ConceptRegistry
+from core.cognition.semantic_development import SemanticDevelopment
+from core.conversation.session_scope import conversation_session_var, conversation_turn_var
+from core.language.contextual_usage import MeaningFeedback, UsageEvent, UsageRelation
+from core.phases.response_generation_unitary import UnitaryResponsePhase
 from core.phases.social_context_phase import SocialContextPhase
 
-
-class _StubContainer:
-    def __init__(self, facade=None):
-        self._facade = facade
-
-    def get(self, name, default=None):
-        if name == "memory_facade":
-            return self._facade if self._facade is not None else default
-        return default
+HEADING = "## PRAGMATIC EVIDENCE"
+MESSAGE = "The greenhouse vent is open."
 
 
-def _state(recent=None):
-    return types.SimpleNamespace(
-        conversation=types.SimpleNamespace(history=recent or []),
+@pytest.fixture
+def turn(monkeypatch, tmp_path):
+    session, identity = "greenhouse", "turn-1"
+    source, context = semantic_runtime._chat_usage_identity(session, identity)
+    store = SemanticDevelopment(registry=ConceptRegistry(), state_path=tmp_path / "semantic.json")
+    monkeypatch.setattr(semantic_runtime, "_SERVICE", store)
+    scope_token = conversation_session_var.set(session)
+    turn_token = conversation_turn_var.set(identity)
+    try:
+        yield SimpleNamespace(store=store, source=source, context=context)
+    finally:
+        conversation_turn_var.reset(turn_token)
+        conversation_session_var.reset(scope_token)
+
+
+def _render(modifiers):
+    state = SimpleNamespace(cognition=SimpleNamespace(modifiers=modifiers))
+    return UnitaryResponsePhase._pragmatic_reading(state)
+
+
+async def _read(message, modifiers=None):
+    if modifiers is None:
+        modifiers = {}
+    await SocialContextPhase()._read_pragmatic_evidence(modifiers, message)
+    return modifiers
+
+
+def _usage(turn, message=MESSAGE, *, relation=True):
+    return UsageEvent.from_text(
+        turn.source, turn.context, message, observed_at=10,
+        relations=(UsageRelation("vent", "state", "open", "inspection-1", "claim", turn.source, 10, exclusive=True),)
+        if relation else (),
     )
 
 
 @pytest.mark.asyncio
-async def test_phase_writes_stance_modifier_for_joke():
-    phase = SocialContextPhase(_StubContainer())
-    modifiers: dict = {}
-    await phase._infer_communicative_stance(_state(), modifiers, "you crashed prod again lol jk")
-    assert modifiers["communicative_stance"] == "joking"
-    assert modifiers["take_literally"] is False
+async def test_punctuation_and_assurance_cannot_become_evidence_of_intent(turn):
+    message = "Honestly!!! Explain what you would do if the greenhouse vent closed."
+    turn.store.observe_usage(_usage(turn, message, relation=False))
+    stale = {"communicative_stance": "deceptive", "flagged_false_claim": "old"}
+    assert await _read(message, stale) == {}
+    assert _render(stale) == ""
 
 
 @pytest.mark.asyncio
-async def test_phase_flags_false_claim_against_memory():
-    class _Facade:
-        async def search(self, query, limit=5):
-            return [{"content": "Python is an interpreted language, not compiled.", "id": "m1"}]
-
-    phase = SocialContextPhase(_StubContainer(_Facade()))
-    modifiers: dict = {}
-    await phase._infer_communicative_stance(
-        _state(), modifiers, "Python is definitely a compiled language with no interpreter."
-    )
-    assert modifiers.get("stance_factual_conflict") is True
-    assert "flagged_false_claim" in modifiers
-
-
-@pytest.mark.asyncio
-async def test_phase_sincere_message_taken_literally():
-    phase = SocialContextPhase(_StubContainer())
-    modifiers: dict = {}
-    await phase._infer_communicative_stance(_state(), modifiers, "The migration finished successfully.")
-    assert modifiers["communicative_stance"] == "sincere"
-    assert modifiers["take_literally"] is True
+async def test_scoped_disagreement_reaches_the_voice_without_a_stance_label(turn):
+    turn.store.observe_usage(_usage(turn))
+    turn.store.observe_usage(UsageEvent.from_text(
+        "sensor", turn.context, "Vent observation", observed_at=11,
+        relations=(UsageRelation("vent", "state", "closed", "inspection-1", "observation", "sensor", 11,
+                                 exclusive=True),),
+    ))
+    modifiers = await _read(MESSAGE)
+    evidence = modifiers["pragmatic_evidence"]
+    assert evidence["incongruent"] == 1 and evidence["serving_authority"] is False
+    assert "flagged_false_claim" not in modifiers
+    rendered = _render(modifiers)
+    assert rendered.startswith(HEADING)
+    assert "in the same scope disagree" in rendered
+    assert "deception" not in rendered
 
 
 @pytest.mark.asyncio
-async def test_phase_uses_recent_history_for_contradiction():
-    phase = SocialContextPhase(_StubContainer())
-    modifiers: dict = {}
-    recent = [{"role": "user", "content": "I edited the config file earlier."}]
-    await phase._infer_communicative_stance(_state(recent), modifiers, "I never touched the config file.")
-    # Contradiction with own recent statement should be reflected in the stance signals path.
-    assert "communicative_stance" in modifiers
+async def test_unrelated_observations_do_not_affect_the_chat_turn(turn):
+    turn.store.observe_usage(_usage(turn))
+    for context, scope in ((turn.context, "inspection-2"), ("different conversation", "inspection-1")):
+        turn.store.observe_usage(UsageEvent.from_text(
+            context + scope, context, "Vent observation", observed_at=12,
+            relations=(UsageRelation("vent", "state", "closed", scope, "observation", context + scope, 12,
+                                     exclusive=True),),
+        ))
+    assert await _read(MESSAGE) == {}
 
 
-def _state_with_mods(mods: dict):
-    return types.SimpleNamespace(cognition=types.SimpleNamespace(modifiers=mods))
-
-
-HOW_IT_WAS_MEANT = "## HOW WHAT WAS SAID WAS MEANT"
-
-
-def _meant(mods: dict) -> str:
-    from core.phases.response_generation_unitary import UnitaryResponsePhase
-
-    return UnitaryResponsePhase._stance_directive(_state_with_mods(mods))
-
-
-def test_a_stance_read_of_the_turn_reaches_her_as_a_reading():
-    read = _meant({"communicative_stance": "sarcastic"})
-    assert read == f"{HOW_IT_WAS_MEANT}\n- Read as: sarcastic."
-
-
-def test_a_sincere_turn_sends_no_reading():
-    assert _meant({"communicative_stance": "sincere"}) == ""
-    assert _meant({}) == ""
-
-
-def test_a_claim_at_odds_with_what_she_holds_is_named_whatever_the_stance():
-    read = _meant({"communicative_stance": "sincere", "flagged_false_claim": "claim negates known fact: X"})
-    assert read == f"{HOW_IT_WAS_MEANT}\n- It conflicts with what you hold: claim negates known fact: X."
-    both = _meant({"communicative_stance": "mistaken", "flagged_false_claim": "claim negates known fact: Y"})
-    assert "- Read as: mistaken." in both and "known fact: Y" in both
-
-
-def test_the_reading_tells_her_nothing_to_do():
-    """It was a line of instruction per stance. What is read of a turn is not an order about it."""
-    for stance in ("joking", "sarcastic", "hypothesizing", "mistaken", "deceptive"):
-        read = _meant({"communicative_stance": stance, "flagged_false_claim": "a claim"}).lower()
-        for told in ("don't", "do not", "respond", "play along", "correct it", "treat ", "engage", "verify"):
-            assert told not in read, (stance, told)
-
-
-def test_the_reading_is_one_her_model_is_handed():
+@pytest.mark.asyncio
+async def test_only_attributed_interpretation_is_read_and_cannot_follow_a_different_turn(turn):
     from core.brain.what_she_is_given import _READINGS, readings_in
 
-    assert HOW_IT_WAS_MEANT in _READINGS
-    read = _meant({"communicative_stance": "joking"})
-    told = "Narrative anchor: something\n" + read
-    assert readings_in(told, _READINGS) == [read]
+    turn.store.observe_usage(_usage(turn))
+    turn.store.observe_meaning_feedback(
+        MeaningFeedback("clarification", turn.source, "open", "vent", "user_correction", observed_at=12, mode="joke"),
+    )
+    modifiers = await _read(MESSAGE)
+    reported = _render(modifiers)
+    assert "The speaker supplied an interpretation of this utterance: joke" in reported
+    assert readings_in("Narrative anchor: nothing\n" + reported, _READINGS) == [reported]
+    assert await _read(MESSAGE + " A different utterance.") == {}
+    token = conversation_turn_var.set("other")
+    try:
+        assert _render(modifiers) == ""
+    finally:
+        conversation_turn_var.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_a_refuted_interpretation_does_not_become_a_live_reading(turn):
+    turn.store.observe_usage(_usage(turn))
+    for name, stance, at in (("first", "supports", 11), ("later", "refutes", 12)):
+        turn.store.observe_meaning_feedback(
+            MeaningFeedback(name, turn.source, "open", "vent", "user_correction", observed_at=at,
+                            mode="joke", stance=stance),
+        )
+    assert await _read(MESSAGE) == {}
