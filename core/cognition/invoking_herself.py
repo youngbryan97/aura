@@ -464,6 +464,34 @@ def bind_registered_command(meta: Any, request: str) -> tuple[dict[str, Any] | N
     validated, detail = _validated_skill_arguments(meta, given=supplied, inquiry="")
     return validated, operation, detail
 
+
+def bind_registered_literal_action(meta: Any, request: str) -> tuple[dict[str, Any] | None, str, str]:
+    """Read a capability's literal delivery contract without running it."""
+    from core.cognition.what_each_input_is import bind_exact_literal_action, has_argument_literal
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.argument_types import ArgumentType
+    from core.runtime.structured_input import extract_supplied_material
+
+    if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
+        return None, "", ""
+    schema = getattr(meta, "schema_def", None)
+    properties = schema.get("properties") if isinstance(schema, Mapping) else None
+    if not isinstance(properties, Mapping) or not any(
+        isinstance(value, Mapping) and "auraLiteralAction" in value for value in properties.values()
+    ):
+        return None, "", ""
+    if (not has_argument_literal(request, ArgumentType.QUOTED_TEXT) or markdown_fences(request)
+            or extract_supplied_material(request).has_material):
+        return None, "", ""
+    form = form_of(meta)
+    if form is None:
+        return None, "", ""
+    arguments, operation, gap = bind_exact_literal_action(form, request)
+    if arguments is None:
+        return None, operation, gap
+    result, detail = _validated_skill_arguments(meta, given=arguments, inquiry="")
+    return result, operation, detail
+
 def _bind_scoped_operation_arguments(meta: Any, target: Any, request: str, scopes: frozenset[str]) -> tuple[dict[str, Any] | None, str]:
     from core.cognition.what_each_input_is import bind_exact_operation_request
     from core.skills.action_scope import declared_action_name, declared_action_scopes

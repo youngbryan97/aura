@@ -7,8 +7,9 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentRole, ArgumentType
+from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand
 from core.runtime.errors import FallbackClassification, record_degradation
+from core.runtime.runtime_settings import get_runtime_setting
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -46,11 +47,18 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
 
 
 class SpeakInput(BaseModel):
-    text: str = Field(..., description="The text to convert to speech.")
-    voice: Annotated[str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice")] = Field(
+    text: Annotated[
+        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, LiteralAction("say", requires_option="voice"),
+    ] = Field(..., description="The text to convert to speech.")
+    voice: Annotated[
+        str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice"),
+        PrepositionalOperand("in", anchor="text"), PrepositionalOperand("with", anchor="text"),
+    ] = Field(
         None, description="Optional voice name (e.g., 'Samantha').",
     )
-    rate: int | None = Field(185, ge=80, le=320, description="Speech rate/speed.")
+    rate: Annotated[int | None, ArgumentRole("rate"), PrepositionalOperand("at", anchor="text")] = Field(
+        185, ge=80, le=320, description="Speech rate/speed.",
+    )
 
 
 class SpeakSkill(BaseSkill):
@@ -114,7 +122,8 @@ class SpeakSkill(BaseSkill):
 
     async def _speak_with_macos_say(self, text: str, voice: str, rate: int) -> None:
         process = await get_subprocess_gateway().spawn_async(
-            ["say", "-v", voice, "-r", str(rate), text],
+            ["say", "-v", voice, "-r", str(rate), "-f", "/dev/stdin"],
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             source="tool_execution:speak.macos_say",
@@ -122,7 +131,7 @@ class SpeakSkill(BaseSkill):
         )
         try:
             _stdout, stderr = await asyncio.wait_for(
-                process.communicate(),
+                process.communicate(input=text.encode("utf-8")),
                 timeout=float(self._say_timeout_seconds),
             )
         except TimeoutError as exc:
@@ -168,18 +177,28 @@ class SpeakSkill(BaseSkill):
                 "error": f"Speech text exceeds {self._max_text_chars} characters.",
             }
 
-        logger.info("Speaking: %s...", text[:50])
-        attempts: list[dict[str, str]] = []
+        if not await asyncio.to_thread(get_runtime_setting, "voice.output_enabled", True):
+            return {"ok": False, "status": "voice_output_disabled", "error": "Voice output is disabled."}
 
-        # Strategy 1: Sovereign Voice Engine (Premium/Standard)
-        engine = self._get_engine()
+        attempts: list[dict[str, str]] = []
+        # The general voice engine does not take a system voice or a rate.
+        # Keep explicit delivery options on a backend that takes them.
+        needs_system_options = params.voice is not None or (
+            "rate" in params.model_fields_set and params.rate is not None
+        )
+        engine = None if needs_system_options else self._get_engine()
         if engine:
             try:
-                await engine.synthesize_speech(text)
+                played = await engine.synthesize_speech(text)
+                if isinstance(played, str) and played.split() == text.split():
+                    return {
+                        "ok": True, "mode": "sovereign", "effect_verified": True,
+                        "message": "The requested words were spoken.",
+                    }
                 return {
-                    "ok": True,
-                    "mode": "sovereign",
-                    "message": "Spoken via Sovereign Voice Engine.",
+                    "ok": False, "status": "speech_unverified",
+                    "manual_reconciliation_required": True,
+                    "error": "The voice engine did not confirm speaking the complete text.",
                 }
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 attempts.append({"mode": "sovereign", "error": str(exc)[:250]})
@@ -197,22 +216,25 @@ class SpeakSkill(BaseSkill):
                 return {
                     "ok": True,
                     "mode": "macos_say",
-                    "message": f"Spoken via macOS ({voice}).",
+                    "effect_verified": True,
+                    "message": f"The requested words were spoken in the {voice} voice.",
                 }
             except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
                 attempts.append({"mode": "macos_say", "error": str(exc)[:250]})
                 _record_speak_degradation(
                     exc,
-                    action="Fell back from macOS say to generic local speech engine",
+                    action=("Could not honor the requested voice or rate" if needs_system_options
+                            else "Fell back from macOS say to generic local speech engine"),
                     extra={"mode": "macos_say", "voice": voice, "rate": str(rate)},
                 )
                 logger.error("macOS say failed: %s", exc)
 
         # Strategy 3: Local pyttsx3 (Generic Fallback)
-        if self._fallback_engine:
+        if self._fallback_engine and not needs_system_options:
             try:
                 await self._speak_with_pyttsx3(text)
-                return {"ok": True, "mode": "pyttsx3", "message": "Spoken via local engine."}
+                return {"ok": True, "mode": "pyttsx3", "effect_verified": True,
+                        "message": "The requested words were spoken."}
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 attempts.append({"mode": "pyttsx3", "error": str(exc)[:250]})
                 _record_speak_degradation(

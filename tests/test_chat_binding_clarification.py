@@ -509,3 +509,42 @@ async def test_referential_inquiry_requires_a_same_session_public_query(monkeypa
         receipt, = [row for row in outcome.receipts() if row["kind"] == "inquiry_arguments_bound"]
         assert receipt["payload"]["query_from_exchange"] == "owned-referent"
     assert calls == [(web.name, {"query": "coastal dune restoration"})]
+
+
+@pytest.mark.asyncio
+async def test_literal_delivery_selects_its_capability_without_composing_content(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.notify_user import NotifyUserSkill
+    from core.skills.speak import SpeakSkill
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_no_reply
+
+    registrations = [_registration(skill, "external_io") for skill in (NotifyUserSkill, SpeakSkill)]
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {item.name: item for item in registrations})
+    originated = []
+
+    async def dispatch(name, arguments, **context):
+        assert context["extra_context"]["required_skills"] == (name,)
+        originated.append((name, arguments))
+        return {"ok": False, "status": "replay_effect_intercepted"}
+
+    async def no_reply(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        assert await chat_bound_operation.run_bound_operation("Say 'yes' if that works") is None
+        held = await chat_bound_operation.run_bound_operation("Notify everyone: 'The meeting moved'.")
+        assert json.loads(held.body)["status"] == "operation_arguments_open"
+        assert await chat_bound_operation.run_bound_operation(
+            "Say 'The meeting moved' in the Karen voice and email the organizer.",
+        ) is None
+    assert not originated
+    with _owned_turn("notification"), bind_turn(TurnOutcome()):
+        await chat_bound_operation.run_bound_operation("Notify me: 'The meeting moved'.")
+    with _owned_turn("speech"), bind_turn(TurnOutcome()):
+        await chat_bound_operation.run_bound_operation("Say 'The meeting moved' with Alex’s voice at rate 95.")
+    assert originated[0][0] == "notify_user" and originated[0][1]["message"] == "The meeting moved"
+    assert originated[1] == ("speak", {"text": "The meeting moved", "voice": "Alex", "rate": 95})

@@ -21,7 +21,9 @@ class _OperationReading:
 
 
 def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
-    from core.cognition.invoking_herself import bind_registered_command, bind_scoped_operation_arguments
+    from core.cognition.invoking_herself import (
+        bind_registered_command, bind_registered_literal_action, bind_scoped_operation_arguments,
+    )
     from core.cognition.what_each_input_is import has_argument_literal
     from core.runtime.argument_types import ArgumentType
     from core.skills.action_scope import declared_action_name, declared_action_scopes, resolve_skill_target
@@ -46,6 +48,8 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
             scope = declared_action_scopes(target).get(operation)
         else:
             arguments, operation, gap = bind_registered_command(registration, said)
+            if not operation:
+                arguments, operation, gap = bind_registered_literal_action(registration, said)
             if not operation:
                 continue
             scope = effect_scope_of(name, registration)
@@ -100,7 +104,7 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
     }, once=True)
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
-        "authorised_effect_scope": effect_scope,
+        "authorised_effect_scope": effect_scope, "required_skills": (name,),
     })
     if result.get("ok") is not True:
         reason = str(result.get("error") or "The request did not return a confirmed result.")
@@ -131,9 +135,9 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
             lines.extend(("", "The server responded. Its resulting state is unverified."))
         text = "\n".join(lines)
     elif complete:
-        text = "The requested command completed and its effect was verified."
+        text = str(result.get("message") or "The requested action completed and its effect was verified.")
     else:
-        text = "The command returned successfully. Its resulting state is unverified."
+        text = "The capability returned successfully. Its effect is unverified."
     status = "bound_operation_observed"
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)

@@ -80,6 +80,7 @@ from core.runtime.argument_types import (
     CommandOperand,
     InquiryContent,
     IntervalEndpoint,
+    LiteralAction,
     OperationField,
     PrepositionalOperand,
     SequenceComponent,
@@ -831,6 +832,8 @@ def _has_the_semantic_type(one: Held, kind: ArgumentType | None) -> bool:
     if one.asks or not isinstance(one.value, str) or not one.value.strip():
         return False
     value = one.value
+    if kind is ArgumentType.QUOTED_TEXT:
+        return one.sort == "quoted words"
     if kind is ArgumentType.FILESYSTEM_PATH:
         from pathlib import PurePath
 
@@ -3003,6 +3006,97 @@ def bind_exact_operation_request(
         inputs = replace(inputs, came_from=sources)
     return inputs, ""
 
+
+
+def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | None, str, str]:
+    """Resolve literal content and attached options by their declared grammatical address."""
+    declarations = [
+        (name, action) for name, field in form.model_fields.items() for action in _argument_metadata(field)
+        if isinstance(action, LiteralAction)
+    ]
+    if not declarations:
+        return None, "", ""
+    written = _written_in(said)
+    if not any(sort == "quoted words" for sort, *_ in written):
+        return None, "", ""
+    plain, _ = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None, "", ""
+    root = next(doc.sents).root
+    if requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
+        return None, "", ""
+    particles = [word for word in root.children if word.dep_ == "prt"]
+    matches = [
+        (name, action) for name, action in declarations if action.predicate == root.lemma_.casefold()
+        and (not particles if not action.particle else len(particles) == 1 and particles[0].lemma_ == action.particle)
+    ]
+    if len(matches) != 1:
+        return None, "", ""
+    (content, action), = matches
+    operation = " ".join(filter(None, (action.predicate, action.particle)))
+    observations = held_in(said)
+    inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
+    if action.requires_option and action.requires_option not in inputs.given:
+        return None, "", ""
+    if not inputs.ready or content not in inputs.given:
+        return None, operation, "What exact words should Aura use?"
+    source = inputs.came_from.get(content)
+    if source is None or source.at is None or source.clause_content is not ClauseContent.DIRECT_OPERAND:
+        return None, operation, "The words to deliver are not a literal operand of this request."
+
+    covered = {root.i, *(word.i for word in particles)}
+    for child in root.children:
+        if child.dep_ in {"nsubj", "aux", "intj"}:
+            covered.add(child.i)
+        if (action.to_caller and child.dep_ in {"dobj", "obj", "iobj", "dative"} and child.pos_ == "PRON"
+                and "1" in child.morph.get("Person") and "Sing" in child.morph.get("Number")):
+            covered.add(child.i)
+    spans = [source.at]
+    for field, part in inputs.came_from.items():
+        if field == content:
+            continue
+        tokens = _literal_option_tokens(doc, ahead, written, root, source, part, form.model_fields[field])
+        if not tokens:
+            return None, operation, "An option lacks a closed attachment to the requested content."
+        covered.update(tokens)
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           and not any(left <= _back(written, word.idx - ahead) < right for left, right in spans)
+           for word in doc if word.idx >= ahead):
+        return None, operation, "The request includes words outside the literal delivery contract."
+    return dict(inputs.given), operation, ""
+
+
+def _literal_option_tokens(
+    doc: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
+    root: Any, content: Held, value: Held, info: Any,
+) -> set[int]:
+    if value.at is None or content.at is None or value.outside or value.reference or value.antecedent is not None:
+        return set()
+    metadata = _argument_metadata(info)
+    labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
+    locators = {role.preposition for role in metadata if isinstance(role, PrepositionalOperand)}
+    if value.role_label not in labels or not locators:
+        return set()
+
+    def at(word: Any) -> int:
+        return _back(written, word.idx - ahead)
+
+    holders = [
+        (noun, noun.head) for noun in doc if noun.dep_ == "pobj" and noun.lemma_.casefold() == value.role_label
+        and noun.head.dep_ == "prep" and noun.head.lemma_ in locators
+        and (noun.head.head == root or content.at[0] <= at(noun.head.head) < content.at[1])
+    ]
+    if len(holders) != 1:
+        return set()
+    (noun, prep), = holders
+    parts = {word.i for word in noun.subtree if value.at[0] <= at(word) < value.at[1]}
+    if not parts:
+        return set()
+    decorations = {word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType")}
+    decorations.update(word.i for word in noun.subtree if word.dep_ == "case" and word.head.i in parts)
+    covered = {prep.i, noun.i, *parts, *decorations}
+    return covered if covered == {word.i for word in prep.subtree if not word.is_punct} else set()
 
 def _nominal_operation(
     form: Any, selector: str, operations: Collection[str], said: str,

@@ -25,6 +25,7 @@ class ArgumentType(Enum):
     PYTHON_DISTRIBUTION = "Python distribution name"
     ENTITY_NAME = "entity name"
     INQUIRY_SOURCE = "inquiry source"
+    QUOTED_TEXT = "quoted text"
 
 
 FilesystemPath = Annotated[str, ArgumentType.FILESYSTEM_PATH]
@@ -91,6 +92,29 @@ class CommandOperand:
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         return {**handler(schema), "auraCommandOperand": list(self.introducer)}
+
+
+@dataclass(frozen=True, slots=True)
+class LiteralAction:
+    """An imperative with a quoted content operand in a declared capability."""
+
+    predicate: str
+    particle: str = ""
+    to_caller: bool = False
+    requires_option: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in (self.predicate, self.particle or self.predicate):
+            if not name.isalpha() or name != name.casefold():
+                raise ValueError("a literal action needs canonical grammatical lemmas")
+        if self.requires_option is not None and not self.requires_option.isidentifier():
+            raise ValueError("a literal delivery option must name an input field")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraLiteralAction": {
+            "predicate": self.predicate, "particle": self.particle, "to_caller": self.to_caller,
+            "requiresOption": self.requires_option,
+        }}
 
 
 class ClauseContent(Enum):

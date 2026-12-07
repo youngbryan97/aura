@@ -4,6 +4,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, Field
 
+from core.runtime.argument_types import ArgumentType, ClauseContent, LiteralAction
 from core.runtime.skill_contract import SkillStatus
 from core.senses import notifications
 from core.senses.notifications import DeliveryResult, DesktopNotifier
@@ -24,7 +25,9 @@ def _sound_installed(value: str) -> str:
 
 class NotifyUserInput(BaseModel):
     title: str = Field(description="The bold title of the notification (default: Aura)", default="Aura")
-    message: str = Field(description="The body text of the notification")
+    message: Annotated[
+        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, LiteralAction("notify", to_caller=True),
+    ] = Field(description="The body text of the notification")
     sound: Annotated[str, AfterValidator(_sound_installed)] = Field(
         default="Glass", description="Name of an installed macOS notification sound",
     )
@@ -79,6 +82,7 @@ class NotifyUserSkill(BaseSkill):
                 "ok": True,
                 "status": SkillStatus.SUCCESS_VERIFIED.value,
                 "delivered": True,
+                "effect_verified": True,
                 "input_dispatched": True,
                 "message": "The desktop accepted the notification.",
             }
