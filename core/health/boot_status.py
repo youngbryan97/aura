@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 _BOOT_STATUS_RECOVERABLE_ERRORS = (AttributeError, RuntimeError, TypeError, ValueError)
+_RUNTIME_MAX_AGE_S = 120.0
 
 #: The health surface must be able to report on a mind that failed to start,
 #: which it cannot do if importing it drags in core.brain. This is the display
@@ -183,6 +184,19 @@ def _conversation_lane_is_standby(lane: dict[str, Any] | None) -> bool:
     )
 
 
+def _runtime_report_is_fresh(payload: dict[str, Any], now: float) -> bool:
+    earliest = now - _RUNTIME_MAX_AGE_S
+    if runtime_timestamp := payload.get("timestamp_utc"):
+        try:
+            stamp = datetime.fromisoformat(str(runtime_timestamp).replace("Z", "+00:00"))
+            if stamp.tzinfo is not None and earliest <= stamp.timestamp() <= now:
+                return True
+        except (OSError, OverflowError, ValueError) as exc:
+            logger.debug("Could not read the runtime timestamp (%s: %s)", type(exc).__name__, exc)
+    heartbeat = payload.get("heartbeat_tick")
+    return type(heartbeat) in (int, float) and earliest <= heartbeat <= now
+
+
 def build_boot_health_snapshot(
     orchestrator: Any,
     runtime_state: dict[str, Any] | None,
@@ -241,23 +255,17 @@ def build_boot_health_snapshot(
     except (TypeError, ValueError):
         uptime = 0.0
 
-    runtime_fresh = False
-    runtime_timestamp = runtime_payload.get("timestamp_utc")
-    if runtime_timestamp:
-        try:
-            runtime_dt = datetime.fromisoformat(str(runtime_timestamp).replace("Z", "+00:00"))
-            runtime_fresh = (now - runtime_dt.timestamp()) <= 120.0
-        except ValueError as exc:
-            logger.debug(
-                "the runtime timestamp did not parse, so the report counts as stale (%s: %s)",
-                type(exc).__name__,
-                exc,
-            )
-            runtime_fresh = False
-    if not runtime_fresh:
-        heartbeat_tick = runtime_payload.get("heartbeat_tick")
-        if isinstance(heartbeat_tick, (int, float)):
-            runtime_fresh = (now - float(heartbeat_tick)) <= 120.0
+    has_owned_heartbeat = hasattr(status, "last_heartbeat")
+    if has_owned_heartbeat:
+        # A signed snapshot timestamps the read. Only the loop advances its heartbeat.
+        heartbeat = status.last_heartbeat
+        monotonic_now = time.monotonic()
+        runtime_fresh = (
+            type(heartbeat) in (int, float) and monotonic_now - _RUNTIME_MAX_AGE_S <= heartbeat <= monotonic_now
+        )
+    else:
+        runtime_fresh = _runtime_report_is_fresh(runtime_payload, now)
+    runtime_moving = running or runtime_fresh or (not has_owned_heartbeat and cycle_count > 0)
 
     if is_gui_proxy:
         blockers = []
@@ -312,7 +320,7 @@ def build_boot_health_snapshot(
                 for name, probe in runtime_required_probes.items()
                 if isinstance(probe, dict) and not bool(probe.get("ok", False))
             )
-        if not (running or runtime_fresh or cycle_count > 0):
+        if not runtime_moving:
             blockers.append("running")
 
         conversation_ready = True
@@ -332,12 +340,12 @@ def build_boot_health_snapshot(
             and runtime_integrity_ok
             and runtime_contract_healthy
             and runtime_required_probes_ok
-            and (running or runtime_fresh or cycle_count > 0)
+            and runtime_moving
         )
         launcher_openable = bool(
             orchestrator is not None
             and initialized
-            and (running or runtime_fresh or cycle_count > 0)
+            and runtime_moving
         )
         user_ready = bool(system_ready)
         launcher_ready = launcher_openable
@@ -359,7 +367,7 @@ def build_boot_health_snapshot(
             and runtime_contract_operational
             and runtime_required_probes_ok
             and conversation_ready
-            and (running or runtime_fresh or cycle_count > 0)
+            and runtime_moving
         )
 
         if system_ready and conversation_ready:
@@ -407,7 +415,7 @@ def build_boot_health_snapshot(
             else:
                 boot_phase = "conversation_recovering" if conversation_state == "recovering" else "conversation_warming"
                 status_text = "recovering" if conversation_state == "recovering" else "warming"
-        elif initialized or running or runtime_fresh or cycle_count > 0:
+        elif initialized or runtime_moving:
             # K2 startup latch: once this process has EVER been ready, a
             # later fall into this branch is a DEGRADATION, not a boot. The
             # shell must never regress to "booting N%" over a mind that

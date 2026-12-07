@@ -1,4 +1,5 @@
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -96,6 +97,48 @@ def test_boot_health_reports_booting_when_orchestrator_missing():
     assert payload["boot_phase"] == "kernel_bootstrap"
     assert payload["progress"] == 14
     assert "orchestrator" in payload["blockers"]
+
+
+@pytest.mark.parametrize(("age", "fresh"), [(-3600, False), (30, True), (120, True), (121, False)])
+@pytest.mark.parametrize("encoding", ["timestamp_utc", "heartbeat_tick"])
+def test_only_recent_runtime_evidence_can_support_readiness(monkeypatch, age, fresh, encoding):
+    from core.health import boot_status
+
+    now = 1_800_000_000.0
+    monkeypatch.setattr(boot_status.time, "time", lambda: now)
+    _register_runtime_contract_services(tiers={ServiceTier.CRITICAL, ServiceTier.IMPORTANT})
+    timestamp = now - age
+    evidence = datetime.fromtimestamp(timestamp, tz=UTC).isoformat() if encoding == "timestamp_utc" else timestamp
+    payload, _ = build_boot_health_snapshot(
+        SimpleNamespace(status=SimpleNamespace(initialized=True, healthy=True, running=False, cycle_count=0)),
+        {"state": {encoding: evidence}, "sha256": "snapshot", "signature": "present"},
+        is_gui_proxy=False,
+        conversation_lane={"conversation_ready": True, "state": "ready"},
+    )
+    assert payload["checks"]["runtime_fresh"] is fresh
+    assert payload["ready"] is fresh
+
+
+@pytest.mark.parametrize(("age", "fresh"), [(None, False), (30, True), (121, False), (-1, False)])
+def test_polling_a_stopped_loop_does_not_refresh_its_heartbeat(monkeypatch, age, fresh):
+    from core.health import boot_status
+
+    now = time.time()
+    clock = 1_000.0
+    monkeypatch.setattr(boot_status, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: clock))
+    _register_runtime_contract_services(tiers={ServiceTier.CRITICAL, ServiceTier.IMPORTANT})
+    status = SimpleNamespace(
+        initialized=True, healthy=True, running=False, cycle_count=60,
+        last_heartbeat=None if age is None else clock - age,
+    )
+    payload, _ = build_boot_health_snapshot(
+        SimpleNamespace(status=status),
+        {"state": {"heartbeat_tick": now}, "sha256": "snapshot", "signature": "present"},
+        is_gui_proxy=False,
+        conversation_lane={"conversation_ready": True, "state": "ready"},
+    )
+    assert payload["checks"]["runtime_fresh"] is fresh
+    assert payload["ready"] is fresh
 
 
 def test_boot_health_proxy_mode_cannot_impersonate_runtime_health():
