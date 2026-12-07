@@ -263,3 +263,12 @@ def test_floor_self_evidence_describes_the_actual_problem_contract():
     assert "Runs through the floor backend." in report
     assert "requires an admitted exact problem" in report
     assert "problem (FloorGameProblem or FloorObservationProblem" in report
+
+
+def test_operational_evidence_keeps_its_boundary_and_whole_observations_under_pressure():
+    lines = ["[Operational Self Context]", "A verified observation.", "A longer observation: " + "x" * 500]
+    block = her._bounded_self_context(lines, room=150)
+    assert len(block) <= 150
+    assert block.startswith("[Operational Self Context]\nA verified observation.\n")
+    assert block.endswith("[End operational self context]\n\n")
+    assert "context budget" in block and "A longer observation" not in block

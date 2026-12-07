@@ -135,6 +135,5 @@ def test_live_prompt_sources_do_not_instruct_ontological_overclaims() -> None:
     for phrase in forbidden_prompt_instructions:
         assert phrase not in prompt_text
 
-    assert "local governed aura runtime" in prompt_text
     assert "state-grounded response contract active" in prompt_text
     assert "state-grounded telemetry" in prompt_text

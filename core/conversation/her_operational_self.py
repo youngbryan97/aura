@@ -216,6 +216,8 @@ def _capability_details(card: Can) -> str:
         details.append(f"Runs through the {card.backend} backend.")
     if card.exact_input:
         details.append("The invocation gate requires an admitted exact problem.")
+    if card.only_for:
+        details.append("Registered task contexts are " + ", ".join(card.only_for) + ".")
     if card.takes and card.needs:
         details.append("Requires " + ", ".join(f"{key} ({card.takes.get(key, 'any')})" for key in card.needs) + ".")
     if card.signature is not None:
@@ -240,6 +242,8 @@ def _capability_details(card: Can) -> str:
         details.append(f"Authority class is {card.authority}.")
     if card.rests_on:
         details.append("Depends on " + ", ".join(card.rests_on) + ".")
+    if card.unread:
+        details.append("The catalogue read could not establish " + ", ".join(card.unread) + ".")
     done = card.how_it_does()
     if done.of:
         details.append(f"{done.good} recorded successes in {done.of} assessed uses.")
@@ -277,6 +281,18 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
     return [_capability_details(cards[key]) for key in selected[:4]]
 
 
+def _bounded_self_context(lines: Iterable[str], *, room: int) -> str:
+    """Keep complete evidence lines inside the context's closing boundary."""
+    body = "\n".join(lines).replace("\x00", "")
+    end = "\n[End operational self context]\n\n"
+    if len(body) + len(end) <= room:
+        return body + end
+    omitted = "\n[Some self evidence exceeded this turn's context budget.]"
+    available = room - len(omitted) - len(end)
+    last_line = body.rfind("\n", 0, available + 1) if available > 0 else -1
+    return body[:last_line] + omitted + end if last_line > 0 else ""
+
+
 async def inject_operational_self_context(objective: str = "") -> str:
     """Inject the identity contract: live, truthful self context for the voice.
 
@@ -298,7 +314,6 @@ async def inject_operational_self_context(objective: str = "") -> str:
         _emit_chat_fault,
         _live_internals_summary,
         _reference_corpus_summary,
-        _safe_truncated_text,
     )
 
     timings: dict[str, float] = {}
@@ -405,12 +420,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
             lines += ["", "My commitments in this conversation:",
                       *(f"  • {commitment}" for commitment in self_state.identity_commitments[:3])]
 
-        lines.append("[End operational self context]")
-
-        return _safe_truncated_text(
-            "\n".join(lines) + "\n\n",
-            max_chars=MAX_OPERATIONAL_SELF_CONTEXT_CHARS,
-        )
+        return _bounded_self_context(lines, room=MAX_OPERATIONAL_SELF_CONTEXT_CHARS)
 
     except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
         _emit_chat_fault(
