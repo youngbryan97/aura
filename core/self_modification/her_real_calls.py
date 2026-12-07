@@ -810,7 +810,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     judged = judged_on_her_real_calls(args.repo, args.commit, corpus)
     if args.result is not None:
         verdict = str(judged.get("verdict") or "") if judged else "NOT_APPLICABLE"
-        _write(args.result, json.dumps({"verdict": verdict, **{key: judged.get(key) for key in (
+        _write(args.result, json.dumps({"commit": args.commit, "verdict": verdict, **{key: judged.get(key) for key in (
             "calls", "pinned", "functions", "could_not_be_run")}}), "result")
     if not judged:
         print("held: no real call of hers reached what it changed")

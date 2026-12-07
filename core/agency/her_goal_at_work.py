@@ -999,57 +999,66 @@ def _ask_gates_in_checkout(record: GoalRecord, workspace: Path) -> dict[str, dic
 
     from core.self_modification.a_checks_environment import a_checks_environment
 
-    # A developer's environment, not her runtime's: under her production governance 20 tests fail that pass at a shell.
-    env = a_checks_environment(log_prefix="her-gate-logs-", PYTHON=sys.executable)
-    tests = tests_that_touch(list(record.offer.get("files") or []), workspace)
-    gates: list[tuple[str, list[str]]] = []
-    if tests:
-        # In one order, the files', so a red found here and asked again without the draft is asked in the same order.
-        gates.append(("tests", ["nice", "-n", "10", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                                "-p", "no:randomly", *tests]))
-    # A draft her yes takes lands on origin's main (approve), so it asks what a push there is asked: the gates below
-    # and the governance and DEPS checks.
-    gates += [(name, ["nice", "-n", "10", "make", name])
-              for name in ("smoke", "lint", "layering", "writing", "governance-lint", "deps-check")]
-    # Last, from clean checkouts, by code that shares nothing with her search: does the change keep what worked?
-    # Replayed on 18 November 2026 it refused her overfit 052670e4a, which every gate above had passed. After the fifth
-    # red team it holds three of her other landed changes and puts two on probation.
-    outside = source_root() / "outside_bar" / "verify_change.py"
-    # Each judging gate writes its verdict as data, which is what her yes decides by; its words are for people. The
-    # outside check's verdict also carries what it counted as lost, for her next try to keep (what_her_change_must_keep).
-    shown = Path(tempfile.mkdtemp(prefix="her-gate-results-"))
-    if record.offer.get("commit") and outside.exists():
-        gates.append(("outside-check", ["nice", "-n", "10", sys.executable, str(outside), "--repo", str(workspace),
-                                        "--commit", str(record.offer["commit"]),
-                                        "--result", str(shown / "outside-check.json")]))
-        # And the same check over her real calls of what the draft changes, by the code she runs, not her draft's.
-        gates.append(("her-real-calls", ["nice", "-n", "10", sys.executable, "-m", "core.self_modification.her_real_calls",
-                                         "judge", "--repo", str(workspace), "--commit", str(record.offer["commit"]),
-                                         "--result", str(shown / "her-real-calls.json")]))
-    results: dict[str, dict[str, Any]] = {}
-    for name, argv in gates:
-        started = time.time()
-        outcome, tail = _run_a_gate(argv, cwd=source_root() if name == "her-real-calls" else workspace, env=env,
-                                    seconds=OUTSIDE_CHECK_SECONDS if name in JUDGING_GATES else GATE_SECONDS)
-        before = _failing_without_the_draft(record, tail, env) if name == "tests" and outcome is False else []
-        if before:
-            outcome, tail = True, (f"{tail}\n\nEach test that failed fails on her source without the draft too, so none "
-                                   f"is the draft's: {', '.join(before[:10])}")
-        passed = outcome is True
-        results[name] = {"passed": passed, "finished": outcome is not None, "seconds": round(time.time() - started, 1),
-                         "tail": tail, **({"files": len(tests)} if name == "tests" else {})}
-        if name in JUDGING_GATES:
-            said = _the_verdict_written(shown / f"{name}.json")
-            results[name]["verdict"] = str(said.get("verdict") or "")
-            if name == "outside-check" and not passed:
-                results[name]["must_keep"] = _what_the_outside_check_says_to_keep(said)
-            elif name == "outside-check" and results[name]["verdict"] == "PROBATION":
-                results[name]["what_it_changed"] = _what_the_outside_check_doubted(said)
-                # What it doubted, in its words: probation reads whether the check measured it slower.
-                results[name]["doubts"] = [str(one)[:300] for one in (said.get("doubts") or [])][:20]
-        if not passed:
-            break
-    return results
+    with tempfile.TemporaryDirectory(prefix="her-gate-evidence-") as scratch:
+        shown = Path(scratch)
+        # A developer's environment, not her runtime's: under her production governance 20 tests fail that pass at a shell.
+        env = a_checks_environment(log_dir=str(shown / "logs"), PYTHON=sys.executable)
+        tests = tests_that_touch(list(record.offer.get("files") or []), workspace)
+        gates: list[tuple[str, list[str]]] = []
+        if tests:
+            # In one order, the files', so a red found here and asked again without the draft is asked in the same order.
+            gates.append(("tests", ["nice", "-n", "10", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                    "-p", "no:randomly", *tests]))
+        # A draft her yes takes lands on origin's main (approve), so it asks what a push there is asked: the gates below
+        # and the governance and DEPS checks.
+        gates += [(name, ["nice", "-n", "10", "make", name])
+                  for name in ("smoke", "lint", "layering", "writing", "governance-lint", "deps-check")]
+        # Last, from clean checkouts, by code that shares nothing with her search: does the change keep what worked?
+        # Replayed on 18 November 2026 it refused her overfit 052670e4a, which every gate above had passed. After the fifth
+        # red team it holds three of her other landed changes and puts two on probation.
+        outside = source_root() / "outside_bar" / "verify_change.py"
+        # Each judging gate writes its verdict as data, which is what her yes decides by; its words are for people. The
+        # outside check's verdict also carries what it counted as lost, for her next try to keep (what_her_change_must_keep).
+        if record.offer.get("commit") and outside.exists():
+            gates.append(("outside-check", ["nice", "-n", "10", sys.executable, str(outside), "--repo", str(workspace),
+                                            "--commit", str(record.offer["commit"]),
+                                            "--result", str(shown / "outside-check.json")]))
+            # And the same check over her real calls of what the draft changes, by the code she runs, not her draft's.
+            gates.append(("her-real-calls", ["nice", "-n", "10", sys.executable, "-m", "core.self_modification.her_real_calls",
+                                             "judge", "--repo", str(workspace), "--commit", str(record.offer["commit"]),
+                                             "--result", str(shown / "her-real-calls.json")]))
+        results: dict[str, dict[str, Any]] = {}
+        for name, argv in gates:
+            started = time.time()
+            outcome, tail = _run_a_gate(argv, cwd=source_root() if name == "her-real-calls" else workspace, env=env,
+                                        seconds=OUTSIDE_CHECK_SECONDS if name in JUDGING_GATES else GATE_SECONDS)
+            before = _failing_without_the_draft(record, tail, env) if name == "tests" and outcome is False else []
+            if before:
+                outcome, tail = True, (f"{tail}\n\nEach test that failed fails on her source without the draft too, so none "
+                                       f"is the draft's: {', '.join(before[:10])}")
+            said = _the_verdict_written(shown / f"{name}.json") if name in JUDGING_GATES else {}
+            if said:
+                expected = str(record.offer.get("commit") or "")
+                if said.get("commit") != expected:
+                    outcome, tail = None, "the judging receipt names a different revision"
+                elif said.get("verdict") not in ("HELD", "PROBATION", "REFUSED", "NOT_APPLICABLE"):
+                    outcome, tail = None, "the judging receipt did not establish an outcome"
+                elif outcome is not None and outcome != (said["verdict"] != "REFUSED"):
+                    outcome, tail = None, "the process and judging receipt disagree"
+            passed = outcome is True
+            results[name] = {"passed": passed, "finished": outcome is not None, "seconds": round(time.time() - started, 1),
+                             "tail": tail, **({"files": len(tests)} if name == "tests" else {})}
+            if name in JUDGING_GATES:
+                results[name]["verdict"] = str(said.get("verdict") or "") if outcome is not None else ""
+                if name == "outside-check" and outcome is False and results[name]["verdict"] == "REFUSED":
+                    results[name]["must_keep"] = _what_the_outside_check_says_to_keep(said)
+                elif name == "outside-check" and results[name]["verdict"] == "PROBATION":
+                    results[name]["what_it_changed"] = _what_the_outside_check_doubted(said)
+                    # What it doubted, in its words: probation reads whether the check measured it slower.
+                    results[name]["doubts"] = [str(one)[:300] for one in (said.get("doubts") or [])][:20]
+            if not passed:
+                break
+        return results
 
 
 #: The gates that judge the change itself, each writing its verdict as data (HELD, PROBATION, REFUSED, NOT_APPLICABLE).
@@ -1169,15 +1178,20 @@ def _judged_again(workspace: Path, commit: str) -> tuple[str, list[dict[str, Any
     outside = source_root() / "outside_bar" / "verify_change.py"
     if not outside.exists():
         return "NOT_APPLICABLE", []
-    shown = Path(tempfile.mkdtemp(prefix="her-gate-results-")) / "outside-check-again.json"
     from core.self_modification.a_checks_environment import a_checks_environment
 
-    env = a_checks_environment(log_prefix="her-gate-logs-")
-    passed, _tail = _run_a_gate(["nice", "-n", "10", sys.executable, str(outside), "--repo", str(workspace),
-                                 "--commit", commit, "--result", str(shown)], cwd=workspace, env=env)
-    said = _the_verdict_written(shown)
+    with tempfile.TemporaryDirectory(prefix="her-gate-evidence-") as scratch:
+        shown = Path(scratch) / "outside-check-again.json"
+        env = a_checks_environment(log_dir=str(Path(scratch) / "logs"))
+        passed, _tail = _run_a_gate(["nice", "-n", "10", sys.executable, str(outside), "--repo", str(workspace),
+                                     "--commit", commit, "--result", str(shown)], cwd=workspace, env=env)
+        said = _the_verdict_written(shown)
     verdict = str(said.get("verdict") or "")
-    if verdict:
+    if said and said.get("commit") != commit:
+        return "REFUSED", []
+    if verdict == "REFUSED":
+        return verdict, []
+    if passed is True and verdict in ("HELD", "PROBATION", "NOT_APPLICABLE"):
         return verdict, _what_the_outside_check_doubted(said) if verdict == "PROBATION" else []
     # No verdict written: a check that failed is not taken to have held, and one that passed without saying is a doubt.
     return ("" if passed else "REFUSED"), []

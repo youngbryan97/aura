@@ -29,7 +29,9 @@ def writes_verdict(argv, verdict: str) -> None:
     from pathlib import Path
 
     if "--result" in argv:
-        Path(argv[argv.index("--result") + 1]).write_text(json.dumps({"verdict": verdict}))
+        Path(argv[argv.index("--result") + 1]).write_text(json.dumps({
+            "commit": argv[argv.index("--commit") + 1], "verdict": verdict,
+        }))
 
 
 @pytest.fixture
@@ -325,3 +327,36 @@ def test_a_draft_that_cannot_be_carried_onto_her_source_goes_back_to_her(her_sou
     assert done == {"ok": False, "why": "her draft could not be carried onto the source she runs on"}
     assert kept.status == work.WORKING and asked == [], "no gate is asked of a draft that cannot land"
     assert "could not be carried" in kept.said[-1]["words"]
+
+
+@pytest.mark.parametrize("bad_receipt", ["wrong_commit", "conflicting_exit"])
+def test_a_judging_receipt_is_bound_to_the_exact_offer_and_process_result(her_source, monkeypatch, bad_receipt):  # noqa: F811
+    import json
+    from pathlib import Path
+
+    (her_source / "outside_bar").mkdir()
+    (her_source / "outside_bar" / "verify_change.py").write_text("")
+    checks = []
+    fault = bad_receipt
+
+    def run(argv, *, cwd, env, seconds=0.0):
+        if "--result" in argv:
+            path = Path(argv[argv.index("--result") + 1])
+            checks.append(path.parent)
+            commit = argv[argv.index("--commit") + 1]
+            if fault == "wrong_commit":
+                commit = "0" * 40
+            path.write_text(json.dumps({
+                "commit": commit, "verdict": "REFUSED" if fault == "conflicting_exit" else "HELD",
+            }))
+        return True, "exited successfully"
+
+    monkeypatch.setattr(work, "_run_a_gate", run)
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
+    assert record.status == work.OFFERED and not (her_source / "core" / "more_notes.py").exists()
+    assert checks and all(not path.exists() for path in checks)
+
+    fault = ""
+    assert work.take_it_herself(record.slug)["ok"] is True
+    assert (her_source / "core" / "more_notes.py").exists()
+    assert all(not path.exists() for path in checks)

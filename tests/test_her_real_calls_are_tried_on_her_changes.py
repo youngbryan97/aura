@@ -288,14 +288,13 @@ def test_a_narrower_refusal_still_answers_the_pin_and_a_heard_fault_is_never_pin
     assert _run_guards(pinned, shop)["test_her_call_0"], "code that caught ValueError still catches it"
 
 
-def test_an_outcome_the_two_probes_disagree_on_is_not_pinned(shop, tmp_path, monkeypatch):
+def test_an_outcome_the_two_probes_disagree_on_is_not_pinned(shop, tmp_path):
     guard = tmp_path / "guard.py"
     guard.write_text(real.guard_test_source("shop/qty.py::quantity", _her_calls("-2")["functions"]["shop/qty.py::quantity"]))
     (shop / "shop" / "qty.py").write_text(_QTY.replace(
         "    number = int(text)\n",
-        "    import os\n    flip = os.environ['FLIP']\n    if os.path.exists(flip):\n"
-        "        return 0\n    open(flip, 'w').close()\n    number = int(text)\n"))
-    monkeypatch.setenv("FLIP", str(tmp_path / "flipped"))
+        "    from pathlib import Path\n    flip = Path(__file__).with_name('flipped')\n"
+        "    if flip.exists():\n        return 0\n    flip.touch()\n    number = int(text)\n"))
     assert real.probe(shop, [guard], tmp_path)[str(guard)] == [""]
 
 
