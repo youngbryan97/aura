@@ -73,7 +73,7 @@ class OpenFloorProgram:
 class FloorClass:
     domain: Domain
     outcome: int | None
-    status: Literal["computed", "fuel", "integer_size", "cells", "stuck", "non_integer"]
+    status: Literal["computed", "fuel", "integer_size", "cells", "stuck", "non_integer", "unobserved_input"]
     retained_size: int | None = None
 
     @property
@@ -155,6 +155,8 @@ class _AffineFloor:
         if self.bounds is None:
             return None
         self.meter.step(len(form.coefficients))
+        if any(index not in self.bounds for index, _ in form.coefficients):
+            return None
         low = high = form.offset
         for index, coefficient in form.coefficients:
             axis = self.bounds[index]
@@ -168,7 +170,7 @@ class _AffineFloor:
         self.meter.step(len(form.coefficients))
         origin, stride = form.offset, 0
         for index, coefficient in form.coefficients:
-            axis = self.bounds[index] if self.bounds is not None else None
+            axis = self.bounds.get(index) if self.bounds is not None else None
             if axis is not None:
                 origin += coefficient * axis.low
             stride = math.gcd(stride, coefficient * (axis.stride if axis is not None else 1))
@@ -299,10 +301,19 @@ def unbounded_affine_form(
     return result.offset, {program.scope[-1 - index]: coefficient for index, coefficient in result.coefficients}
 
 
-def _affine_inputs(cell: Domain, meter: _Meter) -> tuple[_AffineFloor, dict[int, int | _Affine]]:
+def _affine_inputs(
+    cell: Domain, meter: _Meter, scope: tuple[str, ...] | None = None,
+) -> tuple[_AffineFloor, dict[int, int | _Affine]]:
     bounds = {}
     values = {}
-    for index, (_, group) in enumerate(reversed(cell)):
+    axes = dict(cell)
+    names = scope if scope is not None else tuple(axes)
+    for index, name in enumerate(reversed(names)):
+        group = axes.get(name)
+        if group is None:
+            meter.step()
+            values[index] = _Affine(0, ((index, 1),))
+            continue
         size = _choices_size(group)
         if size == 1:
             values[index] = next(iter(group))
@@ -329,8 +340,8 @@ def _affine_inputs(cell: Domain, meter: _Meter) -> tuple[_AffineFloor, dict[int,
     return _AffineFloor(meter, bounds), values
 
 
-def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter) -> int | None:
-    meter.algebra, values = _affine_inputs(cell, meter)
+def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter, scope: tuple[str, ...]) -> int | None:
+    meter.algebra, values = _affine_inputs(cell, meter, scope)
     try:
         result = read.with_values(values, meter)
     finally:
@@ -417,19 +428,27 @@ def classify_floor_program(
     fuel: int = ENOUGH_STEPS,
     max_cells: int = 1024,
     integer_bits: int = 4096,
+    allow_unobserved: bool = False,
 ) -> FloorPartition:
     """Evaluate a term over a product or its exactly retained worlds.
 
     For retained worlds, the program may read a subset of the axes. Counts
     still measure full worlds, including axes the program does not read.
+    When permitted, missing axes remain unbounded integers. A result can be
+    certified only when its value follows without assuming a bound for them.
+    Counts refer only to the supplied finite worlds.
     """
     if any(type(value) is not int or value < 1 for value in (fuel, max_cells, integer_bits)):
         raise ValueError("floor class budgets must be positive integers")
     restricted = inputs if isinstance(inputs, IntegerPossibilities) else None
     axes = inputs.unknowns if isinstance(inputs, IntegerPossibilities) else inputs
-    if not set(program.scope).issubset(axes) or (restricted is None and len(axes) != len(program.scope)):
+    if ((not allow_unobserved and not set(program.scope).issubset(axes))
+            or (restricted is None and not axes.keys() <= set(program.scope))):
         raise ValueError("the finite domain must cover exactly the program's input names")
-    domain = tuple((name, integer_choices(axes[name])) for name in program.scope)
+    domain = tuple((name, integer_choices(axes[name])) for name in program.scope if name in axes)
+    finite_axes = dict(domain)
+    positions = {name: index for index, (name, _) in enumerate(domain)}
+    cell_indices = tuple(positions.get(name) for name in reversed(program.scope))
     meter = _Meter(fuel, integer_bits=integer_bits)
     restriction_terms = 0
 
@@ -443,8 +462,8 @@ def classify_floor_program(
         return restricted.count_product(cell)
 
     env = tuple(
-        next(iter(values)) if _choices_size(values) == 1 else UndeterminedInput(index)
-        for index, (_, values) in enumerate(reversed(domain))
+        next(iter(values)) if values is not None and _choices_size(values) == 1 else UndeterminedInput(index)
+        for index, name in enumerate(reversed(program.scope)) for values in (finite_axes.get(name),)
     )
     pending: list[tuple[Domain, _FloorRead | None, int | None, int | None]] = []
     classes: list[FloorClass] = []
@@ -484,23 +503,22 @@ def classify_floor_program(
                 result = continuation.with_value(chosen, meter)
         except InputDemand as demand:
             read = demand.continuation
-            at = len(cell) - 1 - read.index
-            _, values = cell[at]
+            at = cell_indices[read.index]
+            values = cell[at][1] if at is not None else None
             remaining_cells = max_cells - len(classes) - len(pending)
-            size = _choices_size(values)
-            needs_abstraction = size > remaining_cells
-            if needs_abstraction or (isinstance(values, (range, IntegerProgressions)) and size > 1):
+            needs_abstraction = values is None or _choices_size(values) > remaining_cells
+            if needs_abstraction or (isinstance(values, (range, IntegerProgressions)) and _choices_size(values) > 1):
                 try:
-                    outcome = _prove_large_class(read, cell, meter)
+                    outcome = _prove_large_class(read, cell, meter, program.scope)
                 except _AffineBoundary as boundary:
-                    split_at = len(cell) - 1 - boundary.index
-                    _, choices = cell[split_at]
+                    split_at = cell_indices[boundary.index]
+                    choices = cell[split_at][1] if split_at is not None else frozenset()
                     try:
                         pieces = _split_at_boundaries(choices, boundary.cuts, meter)
                     except OutOfFuel:
                         mark_unresolved(cell, population)
                         break
-                    if len(pieces) > 1:
+                    if split_at is not None and len(pieces) > 1:
                         try:
                             branches = branches_for(cell, split_at, reversed(pieces), read, suspend=True)
                         except OutOfFuel:
@@ -514,8 +532,8 @@ def classify_floor_program(
                     # Condition the exact proof on a finite operand it actually
                     # depends on. The initially demanded operand may be far
                     # larger than the other operand that resolves the branch.
-                    affordable = [len(cell) - 1 - index for index in coupling.indices
-                                  if 1 < _choices_size(cell[-1 - index][1]) <= remaining_cells]
+                    affordable = [slot for index in coupling.indices if (slot := cell_indices[index]) is not None
+                                  and 1 < _choices_size(cell[slot][1]) <= remaining_cells]
                     if affordable:
                         split_at = min(affordable, key=lambda index: (_choices_size(cell[index][1]), index))
                         choices = cell[split_at][1]
@@ -535,8 +553,10 @@ def classify_floor_program(
                     mark_unresolved(cell, population)
                     break
                 if outcome is not None or needs_abstraction:
-                    classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed", population))
+                    status = "unobserved_input" if values is None else "cells"
+                    classes.append(FloorClass(cell, outcome, status if outcome is None else "computed", population))
                     continue
+            assert values is not None and at is not None
             ordered = reversed(values) if isinstance(values, (range, IntegerProgressions)) else sorted(values, reverse=True)
             try:
                 pending.extend(branches_for(cell, at, (frozenset({value}) for value in ordered), read, suspend=False))

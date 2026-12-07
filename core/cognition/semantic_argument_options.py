@@ -412,8 +412,12 @@ class EffectForecast:
             query = program if target is None else program.matches_integer(target)
             if possibilities is not None:
                 prediction = evaluation.evaluate(query, possibilities)
+            elif all(inputs):
+                prediction = evaluation.evaluate(query, inputs)
             else:
-                prediction = evaluation.evaluate(query, inputs) if all(inputs) else None
+                prediction = evaluation.evaluate_partial(query, {
+                    axis: values for axis, values in zip(program.scope, inputs, strict=True) if values
+                })
             if prediction is None:
                 return None
             outcomes = {bool(value) if target is not None else check({key: value}) for value, _ in prediction.counts}
@@ -424,7 +428,7 @@ class EffectForecast:
                 # A checked class can refute these worlds even when another
                 # class hit a resource limit or has no defined result.
                 comparisons_with_refutations.append((key, expected_outcome, prediction))
-                analyzed_axes.update(zip(program.scope, inputs, strict=True))
+                analyzed_axes.update((axis, values) for axis, values in zip(program.scope, inputs, strict=True) if values)
             return None
 
         def observe(requirement: Precondition, *, expected_outcome: bool = True) -> bool | None:
@@ -621,6 +625,15 @@ class _EffectEvaluation:
                     self.correlated_constants.setdefault(program, []).append((inputs.conditioned({}), counts[0][0]))
                 else:
                     self.constants.setdefault(program, []).append((choices, counts[0][0]))
+        return prediction
+
+    def evaluate_partial(
+        self, program: OpenFloorProgram, inputs: Mapping[str, IntegerChoices],
+    ) -> FloorPartition | None:
+        if self.remaining <= 0:
+            return None
+        prediction = classify_floor_program(program, inputs, fuel=self.remaining, allow_unobserved=True)
+        self.remaining -= prediction.steps
         return prediction
 
 

@@ -469,6 +469,32 @@ def test_effect_obligation_checks_the_class_without_listing_distinct_outputs():
     assert forecast.assess(RequestedEffects(required=(supported,)), {"choice": 4}).satisfied
 
 
+def test_effect_proof_uses_only_inputs_demanded_by_the_observed_branch():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, PLUS, V
+
+    gate, unknown = V("gate"), V("missing")
+    program = OpenFloorProgram.from_expression(
+        IF(BELOW(gate, N(10)), PLUS(N(7), MINUS(unknown, unknown)), unknown), ("gate", "missing"),
+    )
+    signature = Signature(effects=(Effect("out", "integer"),))
+    forecast = EffectForecast(
+        signature, integer_outputs=(("out", program),), input_domains={"gate": range(10**32)},
+    )
+    wanted = RequestedEffects(required=(Precondition("out", "integer", 7),))
+    forbidden = RequestedEffects(prohibited=(Precondition("out", "integer", 7),))
+    assert forecast.assess(wanted, {"gate": 5}).satisfied
+    assert forecast.assess(forbidden, {"gate": 5}).refuted
+    assert forecast.assess(wanted, {"gate": 50}).unobserved == {"out"}
+    assert forecast.assess(wanted, {}).unobserved == {"out"}
+    assert forecast.assess(wanted, {"gate": 50, "missing": 9}).refuted
+
+    confined = EffectForecast(
+        signature, integer_outputs=(("out", program),), input_domains={"gate": range(-10**32, 10)},
+    )
+    assert confined.assess(wanted, {}).satisfied
+
+
 def test_binder_reuses_proved_correlations_with_evidence_outside_the_effect_program():
     from core.cognition.floor_classes import OpenFloorProgram
     from core.cognition.integer_possibilities import IntegerPossibilities
