@@ -25,9 +25,10 @@ from core.conversation.word_markers import (
 )
 from core.runtime.app_target_resolution import resolve_installed_app_target
 from core.runtime.atomic_writer import atomic_write_text
-from core.runtime.errors import FallbackClassification, record_degradation
+from core.runtime.errors import CapabilityDenied, FallbackClassification, record_degradation
 from core.runtime.host_clock import read_host_clock_text
 from core.runtime.os_automation_effects import canonical_app_target
+from core.runtime.skill_contract import SkillStatus
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 from core.runtime.wall_clock import monotonic_time
 from core.skills._pyautogui_runtime import get_pyautogui
@@ -39,6 +40,14 @@ from .computer_use_browser import _ReadsAndDrivesTheBrowser
 from .computer_use_documents import _MakesFilesToShow
 
 logger = logging.getLogger("Skills.ComputerUse")
+
+class _DesktopTransportDenied(CapabilityDenied):
+    """The transport needs a different admitted context before it can proceed."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+
 
 def _quartz_error_types() -> tuple[type[BaseException], ...]:
     """PyObjC bridges ObjC failures as objc.error; resolve it lazily so
@@ -541,6 +550,9 @@ class ComputerUseSkill(_ReadsAndDrivesTheBrowser, _MakesFilesToShow, BaseSkill):
         )
         if not result.get("ok"):
             stderr = str(result.get("stderr") or result.get("stdout") or "")
+            refused = result.get("refused")
+            if isinstance(refused, str) and refused:
+                raise _DesktopTransportDenied(refused, stderr)
             if result.get("exit_code") == -1:
                 raise TimeoutError(f"AppleScript timed out after {timeout_s}s.")
             raise RuntimeError(self._normalize_script_error(stderr))
@@ -2359,12 +2371,13 @@ end tell
         if tx is None or body_service is None or welfare_service is None:
             return result
 
+        blocked = result.get("status") == SkillStatus.BLOCKED_BY_POLICY.value
         try:
             record = tx.complete(
                 outcome="success" if result.get("ok") else "failure",
                 welfare_after=welfare_service.last_outputs,
                 body_after=body_service.snapshot(),
-                recovery_required=not bool(result.get("ok")),
+                recovery_required=not blocked and not result.get("ok"),
                 error=str(result.get("error", "") or ""),
             )
             result["welfare_transaction_id"] = record.tx_id
@@ -3866,6 +3879,9 @@ end tell
             else:
                 return {"ok": False, "error": f"Unknown action: {action}"}
 
+        except _DesktopTransportDenied as exc:
+            return {"ok": False, "status": SkillStatus.BLOCKED_BY_POLICY.value,
+                    "refused": exc.reason, "retry_safe": False, "error": str(exc)}
         except _COMPUTER_USE_RECOVERABLE_ERRORS as e:
             _record_computer_use_degradation(
                 e,

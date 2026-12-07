@@ -2814,3 +2814,30 @@ async def test_a_refused_screen_capture_returns_the_refusal_not_a_reading(
     # the message only has to tell the person it was a privacy refusal.
     assert "private" in str(result["error"]).lower()
     assert "refused" in str(result["error"]).lower()
+
+
+@pytest.mark.asyncio
+async def test_the_skill_keeps_a_desktop_transport_policy_refusal_terminal(monkeypatch):
+    from core.runtime.action_executor import ActionExecutor
+
+    skill = ComputerUseSkill()
+    attempts = []
+
+    async def permitted(*args):
+        return None
+
+    def refuse(**kwargs):
+        attempts.append(kwargs["source"])
+        return {"ok": False, "refused": "untrusted_context", "exit_code": 126, "stderr": "Policy refused desktop control."}
+
+    monkeypatch.setattr(skill, "_require_permissions", permitted)
+    monkeypatch.setattr(skill, "_frontmost_app_name", lambda: "Calendar")
+    monkeypatch.setattr(ActionExecutor, "request_desktop_transport", refuse)
+
+    result = await skill.execute(
+        {"action": "run_applescript", "target": 'tell application "Notes" to activate'},
+        {"action_executor_managed_welfare_transaction": True},
+    )
+    assert result == {"ok": False, "status": "blocked_by_policy", "retry_safe": False,
+                      "refused": "untrusted_context", "error": "Policy refused desktop control."}
+    assert attempts == ["computer_use"]
