@@ -4,19 +4,23 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Annotated, Any, Dict, Literal, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional
 
 from pydantic import Field, ValidationError, model_validator
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.action_executor import ActionExecutor
 from core.runtime.argument_types import (
-    ArgumentType, ClauseContent, FilesystemPath, IntervalEndpoint, OperationField, OperationInput, PrepositionalOperand,
+    ArgumentRole, ArgumentType, ClauseContent, FilesystemPath, IntervalEndpoint, OperationField, OperationInput,
+    PrepositionalOperand,
 )
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+
+if TYPE_CHECKING:
+    from core.cognition.what_each_input_is import Inputs
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +104,9 @@ class FileOpInput(OperationInput):
         PrepositionalOperand("into", anchor="path"), PrepositionalOperand("as", anchor="path"),
         OperationField("action", _DESTINATION_ACTIONS, _DESTINATION_ACTIONS),
     ] = Field(None, description="Destination path for move or copy actions.")
+    destination_mode: Annotated[
+        str | None, ArgumentRole("destination mode", requires_address=True), OperationField("action", _DESTINATION_ACTIONS),
+    ] = Field(None, pattern=r"^(?:exact|directory|endpoint)$", description="Whether the destination is an exact path, a directory, or an observed endpoint.")
     start_line: Annotated[Optional[int], IntervalEndpoint("line", "lower"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
         None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
     end_line: Annotated[Optional[int], IntervalEndpoint("line", "upper"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
@@ -110,21 +117,78 @@ class FileOpInput(OperationInput):
         """Convert closed file observations into the skill's effect vocabulary."""
         from core.cognition.procedure import Precondition
         from core.cognition.semantic_argument_options import RequestedEffects
-        from core.cognition.what_each_input_is import literal_end_placement, literal_existence_question
+        from core.cognition.what_each_input_is import (
+            literal_content_readback,
+            literal_end_placement,
+            literal_existence_question,
+            literal_resource_revision,
+            literal_transfer_disposition,
+        )
         from core.skills.file_operation_effects import FileEdit, FileEffect, FileResult, file_operation_evidence
 
-        operand = literal_existence_question(request, ArgumentType.FILESYSTEM_PATH)
-        if operand is not None:
-            expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.PRESENCE.value),))
-            return file_operation_evidence(request, source=operand.source, requested=expected,
-                                           observed_arguments={"path": operand.value}), (operand,)
+        for reader, result in ((literal_existence_question, FileResult.PRESENCE), (literal_content_readback, FileResult.TEXT)):
+            operand = reader(request, ArgumentType.FILESYSTEM_PATH)
+            if operand is not None:
+                expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", result.value),))
+                return file_operation_evidence(request, source=operand.source, requested=expected,
+                                               observed_arguments={"path": operand.value}), (operand,)
         placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH)
         if placement is not None:
             payload, target = placement
             expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.APPEND.value),))
             return file_operation_evidence(request, source=target.source, requested=expected,
                                            observed_arguments={"path": target.value, "content": payload.value}), placement
+        transfer = literal_transfer_disposition(request, ArgumentType.FILESYSTEM_PATH)
+        if transfer is not None:
+            source, destination, keep = transfer
+            retention = (Precondition(FileEffect.SOURCE_PRESERVED, "boolean", True) if keep
+                         else Precondition(FileEffect.SOURCE_PRESENT, "boolean", False))
+            expected = RequestedEffects(required=(Precondition(FileEffect.TRANSFERRED_SOURCE, "boolean", True), retention))
+            return file_operation_evidence(request, source=source.source, requested=expected,
+                                           observed_arguments={"path": source.value, "destination": destination.value}), (source, destination)
+        revision = literal_resource_revision(request, ArgumentType.FILESYSTEM_PATH)
+        if revision is not None:
+            source = revision.source
+            arguments = {"path": source.value}
+            operands = (source,)
+            if (destination := revision.destination) is not None:
+                arguments["destination"] = destination.value
+                operands += (destination,)
+                retention = (Precondition(FileEffect.SOURCE_PRESERVED, "boolean", True) if revision.retains_source
+                             else Precondition(FileEffect.SOURCE_PRESENT, "boolean", False))
+                conditions = (Precondition(FileEffect.TRANSFERRED_SOURCE, "boolean", True), retention)
+            elif (replacement := revision.replacement) is not None:
+                arguments["content"] = replacement.value
+                operands += (replacement,)
+                conditions = (Precondition(FileEffect.EDITED, "string", FileEdit.REPLACE.value),)
+            else:
+                conditions = (Precondition(FileEffect.REMOVED_SOURCE, "boolean", True),
+                              Precondition(FileEffect.TRANSFERRED_SOURCE, "boolean", False))
+            return file_operation_evidence(request, source=source.source, requested=RequestedEffects(required=conditions),
+                                           observed_arguments=arguments), operands
         return None
+
+    @classmethod
+    def bound_execution_arguments(cls, request: str, observed: "Inputs") -> dict[str, Any] | None:
+        """Preserve the destination relation proved from the original request."""
+        from core.cognition.what_each_input_is import literal_resource_revision
+
+        given = dict(observed.given)
+        if given.get("action") in {"write", "append", "patch"} and "content" not in given:
+            return None
+        if "destination" not in given:
+            return given
+        revision = literal_resource_revision(request, ArgumentType.FILESYSTEM_PATH)
+        if revision is None or revision.destination_mode is None:
+            if observed.came_from["action"].sort == "checked operation effect":
+                given["destination_mode"] = "endpoint"
+            return given
+        if (revision.destination is None or revision.source.at != observed.came_from["path"].at
+                or revision.destination.at != observed.came_from["destination"].at
+                or revision.destination.value != given["destination"]):
+            return None
+        given["destination_mode"] = revision.destination_mode
+        return given
 
     @model_validator(mode="after")
     def _requirements_for_operation(self) -> "FileOpInput":
@@ -478,6 +542,8 @@ class FileOperationSkill(BaseSkill):
                 if not dest_path:
                     return {"ok": False, "error": f"Missing 'destination' for {action} action"}
                 try:
+                    if params.destination_mode and await asyncio.to_thread((Path(self.root_dir) / dest_path).is_symlink):
+                        return {"ok": False, "error": "The destination is occupied by a symlink"}
                     full_dest = self._safe_resolve(dest_path)
                 except PermissionError as e:
                     return {"ok": False, "error": str(e)}
@@ -485,7 +551,8 @@ class FileOperationSkill(BaseSkill):
                 result = await ActionExecutor.execute(
                     domain=ActionDomain.FILE_WRITE,
                     action_name=f"file_operation.{action}",
-                    params={"op": action, "path": full_path, "destination": full_dest},
+                    params={"op": action, "path": full_path, "destination": full_dest,
+                            **({"destination_mode": params.destination_mode} if params.destination_mode else {})},
                     source="file_operation",
                 )
                 evidence = result.get("verification_evidence") or {}

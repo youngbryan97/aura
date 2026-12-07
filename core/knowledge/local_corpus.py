@@ -81,6 +81,8 @@ CONVERSATION_SEARCH_DEADLINE_S = 0.25
 #: The source of what her own web searches kept (core/search/research_pipeline.py).
 RETAINED_SOURCE = "web_retained"
 DOCUMENT_READ_CHARS = 20_000
+_COLLECTION_META_PREFIX = "inquiry_collection:"
+_MAX_INQUIRY_COLLECTIONS = 512
 
 
 @dataclass(frozen=True)
@@ -213,8 +215,17 @@ class LocalCorpusStore:
             conn = self._connect_rw()
             try:
                 self._create_schema(conn)
-                written = sum(self._insert_document(conn, title, body, source, now) is not None
-                              for title, body, source in docs)
+                written = 0
+                collections = set()
+                for title, body, source in docs:
+                    if self._insert_document(conn, title, body, source, now) is not None:
+                        written += 1
+                        if source and source == source.strip() and len(source) <= 256 and source != RETAINED_SOURCE:
+                            collections.add(source)
+                conn.executemany(
+                    "INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)",
+                    [(_COLLECTION_META_PREFIX + source, source) for source in sorted(collections)],
+                )
                 conn.commit()
                 return written
             finally:
@@ -714,23 +725,36 @@ class LocalCorpusStore:
         finally:
             conn.close()
 
-    def inquiry_catalog(self) -> tuple[bool, str]:
-        """Read the corpus and its declared imported collection in one snapshot."""
+    def inquiry_catalog(self) -> tuple[bool, tuple[str, ...]]:
+        """Observe the ingested shelves through their indexed catalog records."""
         if not self.db_path.exists():
-            return False, ""
+            return False, ()
         try:
             conn = self._connect_ro(timeout_s=CONVERSATION_SEARCH_DEADLINE_S)
         except sqlite3.OperationalError:
-            return False, ""
+            return False, ()
         try:
+            conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT EXISTS(SELECT 1 FROM docs LIMIT 1), "
                 "COALESCE((SELECT value FROM meta WHERE key = 'sources'), '')"
             ).fetchone()
-            return (bool(row[0]), str(row[1]).strip()) if row else (False, "")
+            registered = conn.execute(
+                "SELECT value FROM meta WHERE key >= ? AND key < ? ORDER BY key LIMIT ?",
+                (_COLLECTION_META_PREFIX, _COLLECTION_META_PREFIX[:-1] + ";", _MAX_INQUIRY_COLLECTIONS + 1),
+            ).fetchall()
+            populated = row is not None and bool(row[0])
+            if len(registered) > _MAX_INQUIRY_COLLECTIONS:
+                logger.warning("The inquiry collection catalog exceeded its read budget")
+                return populated, ()
+            names = {str(item[0]) for item in registered}
+            # Existing indexes recorded their last imported shelf here.
+            if populated and row[1] and len(str(row[1])) <= 256:
+                names.add(str(row[1]))
+            return populated, tuple(sorted(names))
         except sqlite3.OperationalError as exc:
             logger.debug("The corpus inquiry catalog was unreadable: %s", exc)
-            return False, ""
+            return False, ()
         finally:
             conn.close()
 

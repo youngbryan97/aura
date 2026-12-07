@@ -102,6 +102,31 @@ async def test_named_collection_reads_only_its_current_source_and_needs_turn_sco
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("source", "asked", "query"), [
+    ("Reference Books", "In your reference books, look up the melting point of gold", "the melting point of gold"),
+    ("Local Encyclopaedia", "What does your local encyclopaedia say about Ada Lovelace?", "Ada Lovelace"),
+    ("Observatory Records", "In your observatory records, find Titan", "Titan"),
+])
+async def test_a_registered_import_can_be_addressed_by_its_owned_name(tmp_path, monkeypatch, source, asked, query):
+    path = tmp_path / "library.sqlite3"
+    store = LocalCorpusStore(path)
+    store.add_documents([(f"{source} entry", query, source), ("Other shelf entry", query, "Other Shelf")])
+    store.add_documents([("", query, "Uncommitted Shelf")])
+    store.add_retained_document("Retained external result", query, artifact_id="external")
+    reopened = LocalCorpusStore(path)
+    assert reopened.inquiry_catalog() == (True, tuple(sorted((source, "Other Shelf"))))
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: reopened)
+    custody = SimpleNamespace(session_id="turn-work", admits_current_execution=lambda: True)
+    monkeypatch.setattr("core.cognition.inquiry_sources.current_turn_evidence_custody", lambda: custody)
+    with bind_shared_past_scope(SharedPastScope("turn-work", "person", "owner")):
+        bound, detail = bind_observed_read_arguments(_registration(), asked)
+    assert bound == {"collection": source, "query": query, "limit": 5} and not detail
+    result = await LocalReferenceSearchSkill().execute(bound, {})
+    assert result["success"] is True
+    assert [row["source"] for row in result["results"]] == [source]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("populated", [True, False])
 @pytest.mark.parametrize("asked", [
     "Find 3 entries in your library on glaciers",
@@ -156,3 +181,23 @@ async def test_an_open_web_attachment_reaches_the_binding_gap_before_prefetch(mo
     assert "‘on the internet’" in bindings[0].detail
     result = await desktop._what_the_world_says_for_the_turn(asked, asked, session_id="turn-work")
     assert result == (None, asked)
+
+
+@pytest.mark.parametrize("topic", ["the history of the bicycle", "the history of the bicycle on the internet"])
+def test_an_explicit_public_source_and_quoted_topic_bind_without_assignment_scores(monkeypatch, topic):
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+    from core.skills.web_search_skill import SearchInput, WebSearchSkill
+
+    canonical = SimpleNamespace(name="web_search", effect_scope="read_only", enabled=True,
+                                skill_class=EnhancedWebSearchSkill, input_model=WebSearchInput,
+                                schema_def=WebSearchInput.model_json_schema())
+    alias = SimpleNamespace(name="search_web", effect_scope="read_only", enabled=True,
+                            skill_class=WebSearchSkill, input_model=SearchInput, schema_def=SearchInput.model_json_schema())
+    custody = SimpleNamespace(session_id="turn-work", admits_current_execution=lambda: True)
+    monkeypatch.setattr("core.cognition.inquiry_sources.current_turn_evidence_custody", lambda: custody)
+    with bind_shared_past_scope(SharedPastScope("turn-work", "person", "owner")):
+        said = f"On the internet, search `{topic}`"
+        bound, detail = bind_observed_read_arguments(canonical, said)
+        assert bound is not None, detail
+        assert bound["query"] == topic and not detail
+        assert bind_observed_read_arguments(alias, said) == (None, "")

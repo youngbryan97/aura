@@ -972,6 +972,14 @@ def _source_qualified_inquiry(
             if result.dep_ not in ("dobj", "obj") or result.pos_ not in ("NOUN", "PROPN"):
                 continue
             modifiers = [word for word in result.children if word.dep_ == "prep" and word.pos_ == "ADP"]
+            if len(modifiers) == 1:
+                # The topic can be a sibling of the result phrase ("find
+                # entries in SOURCE on TOPIC"). Keep its source attachment
+                # exact and require the following topic to stand alone.
+                tail = [word for word in children if word.dep_ == "prep" and word.pos_ == "ADP"
+                        and word.i == modifiers[0].right_edge.i + 1]
+                if len(tail) == 1:
+                    modifiers.extend(tail)
             if len(modifiers) != 2:
                 continue
             locator, subject = modifiers
@@ -1158,18 +1166,19 @@ def _addressed_inquiry(
         return {}, {}, []
     (name, contract), = targets
     digest = hashlib.sha256(said.encode()).hexdigest()
-    if contract.source_identity is not None:
+    if contract.source_identity is not None or (contract.qualified_source_identity is not None and references is not None):
         reading = _source_qualified_inquiry(said, observations, digest)
         if reading is not None:
             relation, topic, reserved = reading
             source = references.resolve_inquiry_source(*relation) if relation and references else None
-            if source is None or topic is None or source.identity != contract.source_identity:
+            if source is not None and topic is not None and source.identity == (contract.source_identity or contract.qualified_source_identity):
+                topic = replace(topic, inquiry_source=source)
+                compatible, value = _could_be(topic, fields[name], _semantic_type(fields[name]))
+                if not compatible:
+                    return {}, {name: "the source-qualified topic does not fit the query contract"}, reserved
+                return {name: (value, topic)}, {}, reserved
+            if contract.source_identity is not None:
                 return {}, {name: "the request does not establish this inquiry's source or scope"}, reserved
-            topic = replace(topic, inquiry_source=source)
-            compatible, value = _could_be(topic, fields[name], _semantic_type(fields[name]))
-            if not compatible:
-                return {}, {name: "the source-qualified topic does not fit the query contract"}, reserved
-            return {name: (value, topic)}, {}, reserved
     direct = [item for item in observations if item.asks and item.part == _A_QUESTION
               and not item.outside and item.utterance_digest == digest and item.at is not None]
     if len(direct) != 1:
@@ -1275,6 +1284,230 @@ def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
     clause_start = _back(written, doc[lo].idx - ahead)
     clause_end = _back(written, doc[hi].idx + len(doc[hi].text) - ahead)
     return probe if checked.only_explicit_claim and checked.claim == said[clause_start:clause_end] else None
+
+
+def literal_content_readback(said: str, kind: ArgumentType) -> Held | None:
+    """Bind a resource opened so its contents can be reported to the requester."""
+    written = _written_in(said)
+    if len(written) != 1:
+        return None
+    plain, offsets = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None:
+        return None
+    markers = [word for word in doc if word.idx - ahead in offsets]
+    if len(markers) != 1:
+        return None
+    resource, = markers
+    opening = resource.head
+    if resource.dep_ not in {"dobj", "obj"} or opening.dep_ != "ROOT" or opening.lemma_ != "open":
+        return None
+    predicates = requested_predicates(doc)
+    if opening.i not in predicates or len(predicates) != 2:
+        return None
+    other, = predicates - {opening.i}
+    report = doc[other]
+    # The report either coordinates with the opening or is the very next
+    # sentence. The literal resource must be the only possible antecedent.
+    sentences = tuple(doc.sents)
+    if len(sentences) == 1 and report.dep_ == "conj" and report.head == opening and report.lemma_ == "show":
+        reports = [word for word in report.children if word.dep_ == "ccomp"]
+        recipients = [word for word in report.children if word.dep_ in {"dobj", "iobj", "obj", "dative"}
+                      and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number")]
+        if len(reports) != 1 or len(recipients) != 1:
+            return None
+        contents, = reports
+        conjunctions = [word for word in opening.children if word.dep_ == "cc" and word.lemma_ == "and"]
+        if len(conjunctions) != 1:
+            return None
+        delivery = {report.i, recipients[0].i, conjunctions[0].i}
+    elif len(sentences) == 2 and sentences[0].root == opening and sentences[1].root == report:
+        contents = report
+        delivery = {word.i for word in contents.children if word.dep_ == "aux" and word.lemma_ == "do"}
+    else:
+        return None
+    if contents.lemma_ != "say":
+        return None
+    subjects = [word for word in contents.children if word.dep_ == "nsubj" and word.pos_ == "PRON"
+                and "3" in word.morph.get("Person") and "Neut" in word.morph.get("Gender")
+                and "Sing" in word.morph.get("Number")]
+    objects = [word for word in contents.children if word.dep_ in {"dobj", "obj"} and word.tag_ == "WP"
+               and word.lemma_ == "what"]
+    if len(subjects) != 1 or len(objects) != 1:
+        return None
+    covered = {resource.i, opening.i, contents.i, subjects[0].i, objects[0].i, *delivery}
+    covered.update(word.i for word in resource.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in doc if word.idx >= ahead):
+        return None
+    sort, value, start, end = written[0]
+    source = Held(value, sort, "resource whose contents were requested", "what was said", (start, end),
+                  utterance_digest=hashlib.sha256(said.encode()).hexdigest(), clause_content=ClauseContent.DIRECT_OPERAND)
+    return source if _has_the_semantic_type(source, kind) else None
+
+
+def literal_transfer_disposition(said: str, kind: ArgumentType) -> tuple[Held, Held, bool] | None:
+    """Compose a transfer between literal addresses with an explicit retention clause."""
+    written = _written_in(said)
+    if len(written) != 2:
+        return None
+    plain, offsets = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    literals = [word for word in doc if word.idx - ahead in offsets]
+    if len(literals) != 2:
+        return None
+    origin, destination = literals
+    transfer, locator = origin.head, destination.head
+    if (origin.dep_ not in {"dobj", "obj"} or transfer.lemma_ != "send" or transfer.dep_ != "ROOT"
+            or destination.dep_ != "pobj" or locator.dep_ != "prep" or locator.lemma_ != "to"
+            or locator.head != transfer):
+        return None
+    retention = [word for word in transfer.children if word.dep_ == "conj" and word.lemma_ == "keep"]
+    conjunction = [word for word in transfer.children if word.dep_ == "cc" and word.lemma_ == "and"]
+    if len(retention) != 1 or len(conjunction) != 1:
+        return None
+    keep, = retention
+    originals = [word for word in keep.children if word.dep_ in {"dobj", "obj"} and word.lemma_ == "original"]
+    if len(originals) != 1:
+        return None
+    original, = originals
+    definite = [word for word in original.children if word.dep_ == "det" and "Def" in word.morph.get("Definite")]
+    if len(definite) != 1:
+        return None
+    negation = [word for word in keep.children if word.dep_ == "neg" and "Neg" in word.morph.get("Polarity")]
+    auxiliary = [word for word in keep.children if word.dep_ == "aux" and word.lemma_ == "do"]
+    if len(negation) > 1 or len(negation) != len(auxiliary):
+        return None
+    expected = {transfer.i} if negation else {transfer.i, keep.i}
+    if requested_predicates(doc) != expected:
+        return None
+    covered = {word.i for word in (origin, transfer, locator, destination, keep, original,
+                                  *conjunction, *definite, *negation, *auxiliary)}
+    covered.update(word.i for word in transfer.children if word.dep_ == "prt" and word.lemma_ == "over")
+    covered.update(word.i for target in literals for word in target.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in doc if word.idx >= ahead):
+        return None
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    clause_at = _back(written, transfer.idx - ahead)
+    source, target = (
+        Held(value, sort, "literal transfer endpoint", "what was said", (start, end), utterance_digest=digest,
+             clause_content=role, clause_at=clause_at, construction_span=span)
+        for (sort, value, start, end), role, span in zip(
+            written, (ClauseContent.DIRECT_OPERAND, PrepositionalOperand("to")),
+            (None, (_back(written, locator.idx - ahead), written[1][3])), strict=True,
+        )
+    )
+    if source.value == target.value or any(not _has_the_semantic_type(point, kind) for point in (source, target)):
+        return None
+    return source, target, not negation
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceRevision:
+    """A closed change to a resource's identity, location, or complete content."""
+
+    source: Held
+    destination: Held | None = None
+    replacement: Held | None = None
+    retains_source: bool = False
+    destination_mode: Literal["exact", "directory"] | None = None
+
+
+def literal_resource_revision(said: str, kind: ArgumentType) -> ResourceRevision | None:
+    """Read a complete resource revision with typed, literal participants.
+
+    Renaming changes the address of the same resource. Duplication creates a
+    replica under a second address. A backup preserves the original and
+    places a replica in the designated store. Erasure has the resource itself
+    as its patient. Overwriting supplies a complete replacement of its content.
+    """
+    written = _written_in(said)
+    if len(written) not in {1, 2}:
+        return None
+    plain, offsets = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    entities = [word for word in doc if word.idx - ahead in offsets]
+    if len(entities) != len(written):
+        return None
+    patient, *others = entities
+    act = patient.head
+    if (patient.dep_ not in {"dobj", "obj"} or act.dep_ != "ROOT"
+            or requested_predicates(doc) != {act.i}):
+        return None
+    covered = {act.i, *(word.i for word in entities)}
+    addressees = [word for word in act.children if word.dep_ == "nsubj" and word.pos_ == "PRON"
+                  and "2" in word.morph.get("Person")]
+    if len(addressees) == 1:
+        covered.add(addressees[0].i)
+        covered.update(word.i for word in act.children if word.dep_ == "aux" and word.tag_ == "MD")
+    nominal_heads = {word.i for word in entities}
+
+    def complete() -> bool:
+        return all(
+            word.i in covered or word.is_space or word.is_punct or (
+                word.dep_ == "det" and word.head.i in nominal_heads and "Art" in word.morph.get("PronType")
+            )
+            for word in doc if word.idx >= ahead
+        )
+
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    clause_at = _back(written, act.idx - ahead)
+
+    def observed(which: int, role: ClauseContent | PrepositionalOperand, construction: tuple[int, int] | None = None) -> Held:
+        sort, value, start, end = written[which]
+        return Held(value, sort, "typed resource revision", "what was said", (start, end), utterance_digest=digest,
+                    clause_content=role, clause_at=clause_at, construction_span=construction)
+
+    source = observed(0, ClauseContent.DIRECT_OPERAND)
+    if not _has_the_semantic_type(source, kind):
+        return None
+    if not others:
+        return ResourceRevision(source) if act.lemma_ == "erase" and complete() else None
+    target, = others
+    if act.lemma_ == "overwrite":
+        # The content carrier addresses the quotation even when the parser
+        # attaches it directly to the action instead of to the carrier.
+        carriers = [word for edge in act.children if edge.dep_ == "prep" and edge.lemma_ == "with"
+                    for word in edge.children if word.dep_ == "pobj" and word.lemma_ == "word"]
+        if written[1][0] != "quoted words" or len(carriers) != 1:
+            return None
+        carrier, = carriers
+        if (target.head not in (carrier, act) or carrier.i + 1 >= target.i
+                or any(not (word.dep_ == "det" and word.head == target or word.is_punct)
+                       for word in doc[carrier.i + 1:target.i])):
+            return None
+        covered.update((carrier.i, carrier.head.i))
+        nominal_heads.add(carrier.i)
+        payload = observed(1, ClauseContent.QUOTATION)
+        return ResourceRevision(source, replacement=payload) if complete() else None
+
+    locator = target.head
+    if target.dep_ != "pobj" or locator.dep_ != "prep" or locator.head not in (act, patient):
+        return None
+    if act.lemma_ == "rename" and locator.lemma_ == "to":
+        retains = False
+        destination_mode = "exact"
+    elif act.lemma_ == "duplicate" and locator.lemma_ == "as":
+        retains = True
+        destination_mode = "exact"
+    elif act.lemma_ == "back" and locator.lemma_ == "into":
+        particle = [word for word in act.children if word.dep_ == "prt" and word.lemma_ == "up"]
+        if len(particle) != 1:
+            return None
+        covered.add(particle[0].i)
+        retains = True
+        destination_mode = "directory"
+    else:
+        return None
+    covered.add(locator.i)
+    destination = observed(1, PrepositionalOperand(locator.lemma_), (_back(written, locator.idx - ahead), written[1][3]))
+    if destination.value == source.value or not _has_the_semantic_type(destination, kind) or not complete():
+        return None
+    return ResourceRevision(source, destination, retains_source=retains, destination_mode=destination_mode)
 
 
 def literal_end_placement(said: str, kind: ArgumentType) -> tuple[Held, Held] | None:
@@ -1626,8 +1859,40 @@ def _recover_operand_beside_interval(
     if len(intervals) != 1:
         return {}, {}, []
     (origin, (start, end)), = intervals
+    written = _written_in(said)
+    plain, offsets = _in_plain_words(said, written)
+    parsed, ahead = _read_as_asked(plain)
+    if parsed is not None and len(tuple(parsed.sents)) == 1:
+        predicates = requested_predicates(parsed)
+        # The of-complement can attach to the interval's noun or its last
+        # bound. Both readings refer to the ordered resource, as long as the
+        # complete interval and its complement belong to the same request.
+        if len(predicates) == 1:
+            owned = []
+            digest = hashlib.sha256(said.encode()).hexdigest()
+            for operand in parsed:
+                index = offsets.get(operand.idx - ahead)
+                locator = operand.head
+                if (index is None or operand.dep_ != "pobj" or locator.dep_ != "prep" or locator.lemma_ != "of"
+                        or _requested_governor(operand, predicates) is None):
+                    continue
+                begin = _back(written, locator.idx - ahead)
+                anchor = _back(written, locator.head.idx - ahead)
+                if begin < end or said[end:begin].strip() or not (start <= anchor < end):
+                    continue
+                if any(word.dep_ != "det" or "Art" not in word.morph.get("PronType") for word in operand.children):
+                    continue
+                sort, value, left, right = written[index]
+                owned.append(Held(value, sort, "resource named by a bounded interval", origin, (left, right),
+                                  utterance_digest=digest, clause_content=ClauseContent.DIRECT_OPERAND,
+                                  construction_span=(begin, right)))
+            if owned:
+                projected, gaps, spans = _addressed_clause_content(ClauseContent.DIRECT_OPERAND, said, owned, fields, (), addressed)
+                if projected or gaps:
+                    return projected, gaps, spans
+
     masked = said[:start] + " " * (end - start) + said[end:]
-    written, remaining = _written_in(said), _written_in(masked)
+    remaining = _written_in(masked)
 
     def anchors(text: str, literals: Sequence[tuple[str, str, int, int]]) -> set[tuple[int, str]]:
         doc, ahead = _read_as_asked(_in_plain_words(text, literals)[0])
@@ -2337,6 +2602,29 @@ def bind_exact_operation_request(
         if not any(left <= begin and end <= right and begin < right for left, right in spans):
             return None, "Part of the request is outside the bound input contract"
     return inputs, ""
+
+
+def display_restatement(form: Any, said: str, *, read_operation: str) -> str | None:
+    """Offer a closed, in-chat reading when the original left print medium open."""
+    if not 0 < len(said) <= 4096:
+        return None
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    sentences = tuple(doc.sents) if doc is not None else ()
+    if len(sentences) != 1:
+        return None
+    act = sentences[0].root
+    if act.lemma_ != "print" or requested_predicates(doc) != {act.i}:
+        return None
+    begin = _back(written, act.idx - ahead)
+    end = _back(written, act.idx + len(act.text) - ahead)
+    if not 0 <= begin < end <= len(said):
+        return None
+    rendered = read_operation.capitalize() if said[begin].isupper() else read_operation
+    proposed = said[:begin] + rendered + said[end:]
+    binding, _ = bind_exact_operation_request(form, proposed, eligible={read_operation})
+    return proposed if binding is not None else None
 
 
 def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] = (), said: str = "",

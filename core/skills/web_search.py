@@ -3,12 +3,13 @@
 
 import asyncio
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
 from core.runtime.argument_types import InquiryContent
 from core.runtime.errors import record_degradation
+from core.runtime.inquiry_source_contract import InquirySource
 from core.search import ResearchSearchPipeline
 from core.search.research_pipeline import query_requires_source_reading
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
@@ -47,6 +48,9 @@ class EnhancedWebSearchSkill(BaseSkill):
         "synthesize an evidence-grounded answer, and retain what was learned when appropriate."
     )
     input_model = WebSearchInput
+    inquiry_registration: ClassVar[str] = name
+    inquiry_locator: ClassVar[str] = "on"
+    inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"search"})
     # Page reads use the caller's count and share the search owner's work bounds.
     timeout_seconds = 180.0
     metabolic_cost = 2
@@ -55,6 +59,10 @@ class EnhancedWebSearchSkill(BaseSkill):
         super().__init__()
         self.pipeline = ResearchSearchPipeline()
         self.browser = _DormantBrowser()
+
+    @staticmethod
+    def inquiry_sources() -> tuple[InquirySource, ...]:
+        return (InquirySource("public_web", "internet", "web_search:public_source"),)
 
     @staticmethod
     def _finalize_result(query: str, result: dict[str, Any]) -> dict[str, Any]:

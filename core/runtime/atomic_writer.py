@@ -870,6 +870,30 @@ def durable_replace(source: PathLike, target: PathLike) -> None:
         _fsync_dir(target_path.parent)
 
 
+def durable_move_to_empty_path(source: PathLike, target: PathLike) -> None:
+    """Rename atomically only if the destination name is still unoccupied."""
+    import ctypes
+    import errno
+
+    source_path, target_path = Path(source), Path(target)
+    libc = ctypes.CDLL(None, use_errno=True)
+    source_name, target_name = os.fsencode(source_path), os.fsencode(target_path)
+    if sys.platform == "darwin" and (rename := getattr(libc, "renamex_np", None)) is not None:
+        rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        status = rename(source_name, target_name, 0x00000004)  # RENAME_EXCL
+    elif sys.platform == "linux" and (rename := getattr(libc, "renameat2", None)) is not None:
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        status = rename(-100, source_name, -100, target_name, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise OSError(errno.ENOTSUP, "exclusive rename is unavailable", str(target_path))
+    if status != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(target_path))
+    _fsync_dir(source_path.parent)
+    if target_path.parent != source_path.parent:
+        _fsync_dir(target_path.parent)
+
+
 async def async_durable_replace(source: PathLike, target: PathLike) -> None:
     import asyncio
 

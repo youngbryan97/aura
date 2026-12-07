@@ -909,6 +909,7 @@ class ActionExecutor(_RunsTheActionSteps):
                     expectation=expectation_contract,
                     effect_handler=effect_handler,
                     execution_timeout_s=execution_timeout,
+                    exact_file_destination=pre_state.get("exact_destination"),
                 )
                 result = dict(dispatch_result)
                 observation = await observe_action_effect(
@@ -1177,6 +1178,7 @@ class ActionExecutor(_RunsTheActionSteps):
         expectation: ActionExpectation,
         effect_handler: EffectHandler | None,
         execution_timeout_s: float,
+        exact_file_destination: str | None = None,
     ) -> dict[str, Any]:
         if effect_handler is not None:
             return await _invoke_effect_handler(
@@ -1241,24 +1243,26 @@ class ActionExecutor(_RunsTheActionSteps):
                 return {"ok": True, "path": str(path), "deleted": deleted}
             if operation == "move":
                 destination = _coerce_path_param(
-                    params.get("destination"),
+                    exact_file_destination or params.get("destination"),
                     "destination",
                 )
                 final = await gateway.move_path_async(
                     path,
                     destination,
                     source=source,
+                    **({"exact_destination": True} if exact_file_destination else {}),
                 )
                 return {"ok": True, "path": str(path), "destination": final}
             if operation == "copy":
                 destination = _coerce_path_param(
-                    params.get("destination"),
+                    exact_file_destination or params.get("destination"),
                     "destination",
                 )
                 final = await gateway.copy_path_async(
                     path,
                     destination,
                     source=source,
+                    **({"exact_destination": True} if exact_file_destination else {}),
                 )
                 return {"ok": True, "path": str(path), "destination": final}
             if "text" in params:

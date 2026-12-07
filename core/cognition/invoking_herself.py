@@ -374,10 +374,11 @@ def observe_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | No
 
         if detail := inquiry_scope_gap(request):
             return None, detail
-        if not (source_contract or operation_contract):
-            return None, ""
     target = resolve_skill_target(meta)
-    if source_contract and callable(getattr(target, "inquiry_sources", None)) and _can_stay_within(meta, "read_only"):
+    registration_name = getattr(meta, "name", None)
+    owns_inquiry = getattr(target, "inquiry_registration", registration_name) == registration_name
+    if ((source_contract or optional_source_contract) and owns_inquiry
+            and callable(getattr(target, "inquiry_sources", None)) and _can_stay_within(meta, "read_only")):
         from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
 
         form = form_of(meta)
@@ -388,21 +389,46 @@ def observe_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | No
             return None, detail
     if not operation_contract:
         return None, ""
-    admitted = {
-        operation for operation, scope in declared_action_scopes(target).items()
-        if within_scope(scope, "read_only")
-    }
+    scopes = frozenset(scope for scope in declared_action_scopes(target).values() if within_scope(scope, "read_only"))
+    return _bind_scoped_operation_arguments(meta, target, request, scopes)
+
+
+def bind_scoped_operation_arguments(meta: Any, request: str, *, scopes: frozenset[str]) -> tuple[dict[str, Any] | None, str]:
+    """Prove one invocation within the caller's admitted effect family."""
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.structured_input import extract_supplied_material
+    from core.skills.action_scope import resolve_skill_target
+
+    if (not request or len(request) > 4096 or not getattr(meta, "enabled", True)
+            or markdown_fences(request) or extract_supplied_material(request).has_material):
+        return None, ""
+    return _bind_scoped_operation_arguments(meta, resolve_skill_target(meta), request, scopes)
+
+
+def _bind_scoped_operation_arguments(meta: Any, target: Any, request: str, scopes: frozenset[str]) -> tuple[dict[str, Any] | None, str]:
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.action_scope import declared_action_name, declared_action_scopes
+
+    declared = declared_action_scopes(target)
+    admitted = {operation for operation, scope in declared.items() if scope in scopes}
     if not admitted:
         return None, ""
     form = form_of(meta)
     if form is None:
         return None, ""
-    from core.cognition.what_each_input_is import bind_exact_operation_request
-
     observed, detail = bind_exact_operation_request(form, request, eligible=admitted)
     if observed is None:
         return None, detail
-    return _validate_bound_read(meta, observed.given)
+    execution_args = getattr(form, "bound_execution_arguments", None)
+    args = execution_args(request, observed) if callable(execution_args) else observed.given
+    if args is None:
+        return None, "The observed arguments do not establish a complete execution contract"
+    bound, detail = _validated_skill_arguments(meta, given=args, inquiry="")
+    if bound is None:
+        return None, detail
+    if declared_action_name(target, bound) not in admitted:
+        return None, "The validated operation exceeds the caller's admitted scope"
+    return bound, ""
 
 
 def _validate_bound_read(meta: Any, arguments: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:

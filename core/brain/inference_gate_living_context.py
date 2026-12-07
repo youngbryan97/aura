@@ -311,7 +311,7 @@ class _BuildsTheLivingContext:
             "a_person_is_waiting": True,
             "requested_by_name": bool(named_referents(instruction, {one: (one,)})),
             "authorised_effect_scope": ceiling,
-            "user_explicitly_authorized": ceiling in {
+            "user_explicitly_authorized": observed_read is not None or ceiling in {
                 _SELF_SERVICE_EFFECT_CEILING, _REQUESTED_ARTIFACT_EFFECT_CEILING,
             },
         }
@@ -433,7 +433,12 @@ class _BuildsTheLivingContext:
             def prepare() -> tuple[str, frozenset[str], list[str], dict[str, Any] | None]:
                 # Authority reads can touch the filesystem. Keep them and
                 # tool definition reads under the turn's preparation budget.
-                ceiling, scopes = requested_effect_ceiling(text)
+                if native_reads and native_reads[0].arguments is not None:
+                    # The observed binding already validated this particular
+                    # call against the registered read-only effect scope.
+                    ceiling, scopes = "read_only", frozenset({"status", "pure_compute", "read_only"})
+                else:
+                    ceiling, scopes = requested_effect_ceiling(text)
                 if time.monotonic() >= deadline:
                     raise TimeoutError("foreground capability budget ended during authority preparation")
                 left = what_is_left_once_the_world_was_read(required, text) if already_read else required

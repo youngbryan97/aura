@@ -78,9 +78,19 @@ async def capture_pre_action_state(
     # The gateway places a move, or a file copy, inside a directory that
     # already exists. A directory copy creates exactly the requested tree.
     requested = _expanded_path(destination)
-    inside = destination_is_directory and (operation == "move" or source_before.get("kind") != "directory")
+    mode = params.get("destination_mode")
+    if mode == "directory" and not destination_is_directory:
+        raise NotADirectoryError(requested)
+    if mode == "exact" and destination_is_directory:
+        raise IsADirectoryError(requested)
+    inside = (mode == "directory" or mode == "endpoint" and destination_is_directory
+              or mode is None and destination_is_directory and (operation == "move" or source_before.get("kind") != "directory"))
     expected = requested / source.name if inside else requested
-    return {**source_before, "expected_destination": _absolute(expected)}
+    return {
+        **source_before,
+        "expected_destination": _absolute(expected),
+        **({"exact_destination": _absolute(expected)} if mode in {"exact", "directory", "endpoint"} else {}),
+    }
 
 
 def _absolute(path: Any) -> str:

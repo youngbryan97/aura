@@ -2071,7 +2071,7 @@ def test_unaddressed_text_cannot_supply_an_identity_field_even_with_unanimous_fi
 
 @pytest.mark.parametrize(("said", "target", "expected"), [
     ("Duplicate /tmp/working.pdf as /tmp/archive.pdf", "/tmp/working.pdf",
-     {"path": "/tmp/working.pdf", "destination": "/tmp/archive.pdf"}),
+     {"action": "copy", "path": "/tmp/working.pdf", "destination": "/tmp/archive.pdf"}),
     ("Inspect https://example.org/manifest beside https://example.org/other", "https://example.org/manifest",
      {"address": "https://example.org/manifest"}),
 ])

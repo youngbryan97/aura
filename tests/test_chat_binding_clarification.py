@@ -1,0 +1,197 @@
+"""The chat chooser sends the full restatement through the current binder."""
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from core.cognition.invoking_herself import bind_observed_read_arguments
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+from core.skills.web_search import EnhancedWebSearchSkill
+from interface.routes import chat_inquiry_clarification as clarification
+
+AMBIGUOUS = "Find information about the history of the bicycle on the internet"
+
+
+def _registration(skill, scope="read_only"):
+    form = skill.input_model
+    return SimpleNamespace(name=skill.name, enabled=True, effect_scope=scope,
+                           skill_class=skill, input_model=form, schema_def=form.model_json_schema())
+
+
+def _registry(monkeypatch, *registrations):
+    table = {registration.name: registration for registration in registrations}
+    monkeypatch.setattr(clarification, "discoverable_skills", lambda: table)
+    return table
+
+
+@contextmanager
+def _owned_turn(turn_id="original", *, custody_session="session", surface="owner"):
+    with (bind_shared_past_scope(SharedPastScope("session", "principal", surface)),
+          bind_turn_evidence_custody(session_id=custody_session, turn_id=turn_id)):
+        yield
+
+
+@pytest.mark.asyncio
+async def test_both_inquiry_readings_are_delivered_and_rebind_in_a_new_turn(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat, chat_no_reply
+
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, web)
+    closed = []
+    outputs = []
+
+    async def close_exchange(_exchange, user_message, *, notice):
+        closed.append((user_message, notice))
+
+    async def emit(text, **fields):
+        outputs.append((text, fields))
+
+    monkeypatch.setattr(chat_no_reply, "close_unanswered", close_exchange)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", emit)
+    with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
+        choice = clarification.build_binding_clarification(AMBIGUOUS)
+        assert choice is not None and choice.kind == "inquiry_scope"
+        response = await clarification.serve_binding_clarification(choice, said=AMBIGUOUS)
+        receipt, = [row for row in outcome.receipts() if row["kind"] == "binding_clarification"]
+    payload = json.loads(response.body)
+    assert response.status_code == 200 and payload["response"] == "" and payload["said_by"] == "runtime"
+    assert payload["notice"] == "Does ‘on the internet’ name the source to search, or is it part of the topic?"
+    assert closed == [(AMBIGUOUS, payload["notice"])] and outputs[0][1]["cause"] == "runtime_notice"
+    assert receipt["payload"]["readings"] == ["source", "topic"]
+    for row, expected in zip(payload["binding_choices"],
+                             ("the history of the bicycle", "the history of the bicycle on the internet"), strict=True):
+        with _owned_turn(row["role"]):
+            bound, detail = bind_observed_read_arguments(web, row["message"])
+        assert not detail and bound["query"] == expected
+
+
+def test_clarification_requires_shared_turn_custody_and_one_available_owner(monkeypatch):
+    canonical = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, canonical)
+    assert clarification.build_binding_clarification(AMBIGUOUS) is None
+    with _owned_turn(custody_session="other-session"):
+        assert clarification.build_binding_clarification(AMBIGUOUS) is None
+    with _owned_turn(surface="paired"):
+        assert clarification.build_binding_clarification(AMBIGUOUS) is None
+    with _owned_turn():
+        assert clarification.build_binding_clarification(
+            "Find information about the atmosphere of the Moon on Mars"
+        ) is None
+        assert clarification.build_binding_clarification("The following is an example. " + AMBIGUOUS) is None
+        canonical.enabled = False
+        assert clarification.build_binding_clarification(AMBIGUOUS) is None
+
+
+def test_display_clarification_only_offers_a_registered_file_read(monkeypatch):
+    from core.skills.file_operation import FileOperationSkill
+
+    file = _registration(FileOperationSkill, "state_mutation")
+    _registry(monkeypatch, file)
+    said = "Print lines 5 through 12 of /tmp/cases/poem.txt"
+    with _owned_turn():
+        choice = clarification.build_binding_clarification(said)
+        assert choice is not None and choice.kind == "display_medium"
+        one, = choice.choices
+        assert one.role == "display"
+        bound, detail = bind_observed_read_arguments(file, one.message)
+        assert not detail
+        assert {field: bound[field] for field in ("action", "path", "start_line", "end_line")} == {
+            "action": "read", "path": "/tmp/cases/poem.txt", "start_line": 5, "end_line": 12,
+        }
+        assert clarification.build_binding_clarification(f"{said} and move the file") is None
+        file.enabled = False
+        assert clarification.build_binding_clarification(said) is None
+
+
+def test_unknown_owned_source_offers_only_actual_local_collections(monkeypatch, tmp_path):
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.skills.local_reference import LocalReferenceSearchSkill
+
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    store.add_documents([("Glacier", "Test corpus text about glaciers.", "Watershed Atlas")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    local = _registration(LocalReferenceSearchSkill)
+    _registry(monkeypatch, local, _registration(EnhancedWebSearchSkill))
+    said = "Find 3 entries in your paper reference books on glaciers"
+    with _owned_turn():
+        choices = clarification.build_binding_clarification(said)
+        assert choices is not None and choices.kind == "registered_source"
+        scoped = {}
+        for choice in choices.choices:
+            bound, detail = bind_observed_read_arguments(local, choice.message)
+            assert not detail and bound["query"] == "glaciers" and bound["limit"] == 3
+            scoped[choice.label] = bound["collection"]
+        assert scoped == {"Use Local Reference Library": "", "Use Watershed Atlas": "Watershed Atlas"}
+        assert clarification.build_binding_clarification("Find 3 entries in your library on glaciers") is None
+
+
+@pytest.mark.asyncio
+async def test_owner_chat_delivers_the_choices_before_entering_cognition(monkeypatch):
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat
+
+    _registry(monkeypatch, _registration(EnhancedWebSearchSkill))
+    allowed = SimpleNamespace(verdict=Verdict.APPROVE)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: allowed))
+    monkeypatch.setattr(chat, "_restore_owner_session_from_request",
+                        lambda *_args: pytest.fail("chat entered cognition without the user's selected reading"))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": "inquiry-choice-first"}, client=SimpleNamespace(host="test"))
+    response = await chat.api_chat(chat.ChatRequest(message=AMBIGUOUS), request, None, None)
+    payload = json.loads(response.body)
+    assert response.status_code == 200, payload
+    assert payload["status"] == "binding_clarification" and payload["response"] == ""
+    assert [item["role"] for item in payload["binding_choices"]] == ["source", "topic"]
+    assert payload["turn_id"]
+    replay = await chat.api_chat(chat.ChatRequest(message=AMBIGUOUS), request, None, None)
+    replay_payload = json.loads(replay.body)
+    assert replay_payload["turn_id"] == payload["turn_id"]
+    assert replay_payload["binding_choices"] == payload["binding_choices"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("governed_result", "expected"), [
+    ({"ok": True, "effect_verified": True, "summary": "The rename was verified."}, "bound_file_effect_verified"),
+    ({"ok": True}, "file_effect_unverified"),
+    ({"ok": False, "status": "approval_required", "approval": {"required": True}}, "approval_required"),
+])
+async def test_owner_chat_binds_the_change_before_handing_it_to_governance(monkeypatch, governed_result, expected):
+    from unittest.mock import AsyncMock
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    registry = {"file_operation": _registration(FileOperationSkill, "state_mutation")}
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: registry)
+    monkeypatch.setattr(clarification, "discoverable_skills", lambda: registry)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    execute = AsyncMock(return_value=governed_result)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "_restore_owner_session_from_request",
+                        lambda *_: pytest.fail("The governed file request reached a second route"))
+    said = "Rename /tmp/binder/report.txt to /tmp/binder/archive.txt"
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"bound-file-{expected}"}, client=SimpleNamespace(host="test"))
+    response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
+    payload = json.loads(response.body)
+    assert payload["status"] == expected, payload
+    execute.assert_awaited_once()
+    name, arguments = execute.await_args.args
+    assert name == FileOperationSkill.name
+    assert {field: value for field, value in arguments.items() if value is not None} == {
+        "action": "move", "path": "/tmp/binder/report.txt", "destination": "/tmp/binder/archive.txt", "destination_mode": "exact",
+    }
+    assert execute.await_args.kwargs["objective"] == said
+    assert bool(payload["response"]) == (expected == "bound_file_effect_verified")

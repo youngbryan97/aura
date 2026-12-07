@@ -8003,6 +8003,18 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         logger.warning("Conscience pre-gate unavailable: %s", _conscience_exc)
         return _pre_gate_unavailable_response("conscience")
 
+    if (_trusted_local_origin and not conversation_only_surface and not is_benchmark
+            and not body.attachments and not body.pasted and _semantic_user_message == _original_user_message):
+        from interface.routes.chat_inquiry_clarification import build_binding_clarification, serve_binding_clarification
+
+        clarification = await asyncio.to_thread(build_binding_clarification, _semantic_user_message)
+        if clarification is not None:
+            return await serve_binding_clarification(clarification, said=_semantic_user_message)
+        from interface.routes.chat_file_binding import run_bound_file_change
+
+        if (file_result := await run_bound_file_change(_semantic_user_message)) is not None:
+            return file_result
+
     owner_session_restored = bool(_restore_owner_session_from_request(request))
     lane = _chat_preflight._collect_conversation_lane_status()
     foreground_timeout = _foreground_timeout_for_lane(

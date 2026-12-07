@@ -9,6 +9,7 @@ import hashlib
 import logging
 import os
 import stat
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
@@ -1389,7 +1390,7 @@ class FileWriteGateway:
         return await asyncio.to_thread(_delete)
 
     async def move_path_async(
-        self, path: PathLike, destination: PathLike, *, source: str = "unknown"
+        self, path: PathLike, destination: PathLike, *, source: str = "unknown", exact_destination: bool = False,
     ) -> str:
         """Move a file or directory under governance, off the event loop.
 
@@ -1407,6 +1408,13 @@ class FileWriteGateway:
         def _move() -> str:
             if not os.path.lexists(src):
                 raise FileNotFoundError(f"move source does not exist: {src}")
+            if exact_destination:
+                from core.runtime.atomic_writer import durable_move_to_empty_path
+
+                if not dst.parent.is_dir():
+                    raise NotADirectoryError(dst.parent)
+                durable_move_to_empty_path(src, dst)
+                return str(dst)
             import shutil
 
             return str(shutil.move(str(src), str(dst)))
@@ -1416,7 +1424,7 @@ class FileWriteGateway:
         return await asyncio.to_thread(_move)
 
     async def copy_path_async(
-        self, path: PathLike, destination: PathLike, *, source: str = "unknown"
+        self, path: PathLike, destination: PathLike, *, source: str = "unknown", exact_destination: bool = False,
     ) -> str:
         """Copy a file or directory tree under governance, off the event loop.
 
@@ -1435,10 +1443,27 @@ class FileWriteGateway:
             if not os.path.lexists(src):
                 raise FileNotFoundError(f"copy source does not exist: {src}")
             import shutil
+            from contextlib import nullcontext
 
-            if src.is_dir():
-                return str(shutil.copytree(str(src), str(dst), symlinks=True))
-            return str(shutil.copy2(str(src), str(dst), follow_symlinks=False))
+            if exact_destination and (src == dst or os.path.lexists(dst)):
+                raise FileExistsError(f"exact copy destination conflicts with an existing path: {dst}")
+            staging = tempfile.TemporaryDirectory(prefix=".aura-copy-", dir=dst.parent) if exact_destination else nullcontext()
+            with staging as directory:
+                target = Path(directory) / dst.name if directory is not None else dst
+                is_directory = src.is_dir()
+                if is_directory:
+                    copied = shutil.copytree(str(src), str(target), symlinks=True)
+                else:
+                    copied = shutil.copy2(str(src), str(target), follow_symlinks=False)
+                if directory is None:
+                    return str(copied)
+                from core.runtime.atomic_writer import durable_move_to_empty_path
+
+                if not is_directory and not target.is_symlink():
+                    with target.open("rb") as stream:
+                        os.fsync(stream.fileno())
+                durable_move_to_empty_path(target, dst)
+                return str(dst)
 
         import asyncio
 

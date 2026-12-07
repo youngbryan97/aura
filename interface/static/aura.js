@@ -3311,6 +3311,34 @@ function chatUserBubble(item, messages = DOM.messages || $('messages')) {
         node.dataset.chatRequestKey === item.idempotencyKey);
 }
 
+function renderBindingChoices(node, choices) {
+    if (!Array.isArray(choices) || !choices.length || node.querySelector('.binding-choices')) return;
+    const section = document.createElement('div');
+    section.className = 'msg-attachments binding-choices';
+    let staged = '';
+    for (const choice of choices) {
+        if (typeof choice?.label !== 'string' || typeof choice.message !== 'string' || !choice.message) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'hdr-btn';
+        button.textContent = choice.label;
+        button.addEventListener('click', () => {
+            const input = $('chat-input');
+            if (!input) return;
+            // Stage only the request the person selected. The regular composer
+            // still shows the whole message and waits for Send.
+            if (!input.value.trim() || input.value === staged) {
+                staged = choice.message;
+                input.value = staged;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            input.focus();
+        });
+        section.append(button);
+    }
+    if (section.childElementCount) node.querySelector('.msg-content')?.append(section);
+}
+
 function renderChatDeliveryAnswer(item, data) {
     discardChatDraft(item);
     const messages = DOM.messages || $('messages');
@@ -3337,10 +3365,11 @@ function renderChatDeliveryAnswer(item, data) {
         || (historyId && node.dataset.historyTurnId === historyId && node.dataset.historyRole === role));
     if (existing) {
         if (!notice) markReplyConfidence(existing, data.response_confidence);
+        if (notice) renderBindingChoices(existing, data.binding_choices);
         return;
     }
     const metadata = { deliveryTurnId: identity, historyTurnId: historyId };
-    if (notice) Object.assign(metadata, { system: true, diagnostic: true });
+    if (notice) Object.assign(metadata, { system: true, diagnostic: true, bindingChoices: data.binding_choices });
     if (data.thought) metadata.thought = data.thought;
     if (data.response_confidence) metadata.responseConfidence = data.response_confidence;
     // A file the turn wrote out of her reply is shown beneath her words.
@@ -7025,6 +7054,7 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
             div.innerHTML = `<div class="msg-content">` + render(text) + attached + `</div><div class="msg-meta" data-timestamp="${tsStr}"><span class="msg-timestamp">${tsStr}</span></div>`;
         }
         if (isAura) window.AuraConversationVisuals?.enhance(div.querySelector('.msg-content'));
+        if (role === 'system') renderBindingChoices(div, metadata.bindingChoices);
         div.classList.remove('typing');
         if (!state.userScrolledUp) messages.scrollTop = messages.scrollHeight;
     };

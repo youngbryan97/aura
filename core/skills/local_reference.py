@@ -71,16 +71,13 @@ class LocalReferenceSearchSkill(BaseSkill):
 
     @staticmethod
     def inquiry_sources() -> tuple[InquirySource, ...]:
-        """Name the library and its ingested collection from the active store."""
+        """Name the library and its ingested collections from the active store."""
         from core.knowledge.local_corpus import get_local_corpus_store
 
-        populated, collection = get_local_corpus_store().inquiry_catalog()
+        populated, collections = get_local_corpus_store().inquiry_catalog()
         library = InquirySource("local_corpus", "Local Reference Library", "local_corpus:documents", available=populated)
-        if not collection or len(collection) > 256:
-            return (library,)
-        imported = InquirySource("local_corpus", collection, "local_corpus:collection_metadata",
-                                 (("collection", collection),))
-        return library, imported
+        return (library, *(InquirySource("local_corpus", collection, "local_corpus:collection_metadata",
+                                        (("collection", collection),)) for collection in collections))
 
     async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         if isinstance(params, dict):

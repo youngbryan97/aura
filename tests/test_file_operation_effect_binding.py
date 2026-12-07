@@ -32,7 +32,7 @@ def _required(*conditions):
     ("read", {"start_line": 5, "end_line": 12}, ((FileEffect.RETURNED, "string", FileResult.TEXT.value),)),
     ("list", {}, ((FileEffect.RETURNED, "string", FileResult.ENTRIES.value),)),
     ("exists", {}, ((FileEffect.RETURNED, "string", FileResult.PRESENCE.value),)),
-    ("delete", {}, ((FileEffect.SOURCE_PRESENT, "boolean", False), (FileEffect.TRANSFERRED_SOURCE, "boolean", False))),
+    ("delete", {}, ((FileEffect.REMOVED_SOURCE, "boolean", True), (FileEffect.TRANSFERRED_SOURCE, "boolean", False))),
     ("write", {"content": "x"}, ((FileEffect.EDITED, "string", FileEdit.REPLACE.value),)),
     ("append", {"content": "x"}, ((FileEffect.EDITED, "string", FileEdit.APPEND.value),)),
     ("patch", {"content": "x", "start_line": 1, "end_line": 2}, ((FileEffect.EDITED, "string", FileEdit.REPLACE_LINES.value),)),
@@ -41,7 +41,7 @@ def test_file_contracts_prove_the_typed_effect_with_its_literal_operands(wanted,
     observations = {"path": _PATH, **arguments}
     evidence = file_operation_evidence(
         "A request paired with a checked file effect", source="user's typed effect", requested=_required(*requirements),
-        observed_arguments=observations, source_present=True if wanted == "delete" else None,
+        observed_arguments=observations,
     )
     contracts = operation_argument_contracts(FileOpInput, "action")
     eligible = [action for action, contract in contracts.items() if contract.accepts_supplied(observations)]
@@ -111,6 +111,110 @@ def test_polar_presence_questions_bind_only_the_complete_read(said, admitted):
         assert bound is not None and bound.given == {"action": "exists", "path": _PATH}
     else:
         assert bound is None
+
+
+@pytest.mark.parametrize(("said", "admitted"), [
+    (f"Open {_PATH} and show me what it says", True),
+    (f"Open {_PATH}. What does it say?", True),
+    (f"Open {_PATH} or show me what it says", False),
+    (f"Open {_PATH} and show her what it says", False),
+    (f"Open {_PATH} in TextEdit and show me what it says", False),
+    (f"Open {_PATH} and show me why it says that", False),
+    (f"Open {_PATH} and show me what {_DESTINATION} says", False),
+    (f"Don't open {_PATH}. What does it say?", False),
+    (f"Open {_PATH}. What does it say? Send it to my phone.", False),
+])
+def test_a_content_report_owns_the_opened_resource_and_the_user_as_recipient(said, admitted):
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+
+    bound, _ = bind_exact_operation_request(FileOpInput, said, eligible={"read", "exists", "list"})
+    if admitted:
+        assert bound is not None and bound.given == {"action": "read", "path": _PATH}
+        assert bound.came_from["action"].sort == "checked operation effect"
+    else:
+        assert bound is None
+
+
+@pytest.mark.parametrize(("said", "action"), [
+    (f"Send {_PATH} over to {_DESTINATION}, and don't keep the original", "move"),
+    (f"Send {_PATH} to {_DESTINATION} and keep the original", "copy"),
+    (f"Send {_PATH} to {_DESTINATION}", None),
+    (f"Send {_PATH} to {_DESTINATION} and don't keep a temporary copy", None),
+    (f"Send {_PATH} to {_DESTINATION} or don't keep the original", None),
+    (f"Send {_PATH} to {_DESTINATION} and don't keep the original after reviewing it", None),
+    (f"Don't send {_PATH} to {_DESTINATION} and keep the original", None),
+    (f"Send {_PATH} to {_PATH} and don't keep the original", None),
+])
+def test_a_transfer_and_an_independent_retention_clause_jointly_settle_the_effect(said, action):
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=lambda *_: {}, order=lambda *_: None)
+    assert bound.given.get("action") == action
+    if action is not None:
+        assert bound.ready and bound.given == {"action": action, "path": _PATH, "destination": _DESTINATION}
+        verified, _ = bind_exact_operation_request(FileOpInput, said, eligible={"copy", "move"})
+        assert verified is not None and verified.given == bound.given
+        screened, _ = bind_exact_operation_request(FileOpInput, said, eligible={"read", "exists", "list"})
+        assert screened is None
+
+
+@pytest.mark.parametrize(("said", "action", "arguments"), [
+    (f"Rename {_PATH} to {_DESTINATION}", "move", {"destination": _DESTINATION}),
+    (f"Could you rename `{_PATH}` to `{_DESTINATION}`?", "move", {"destination": _DESTINATION}),
+    (f"Duplicate {_PATH} as {_DESTINATION}", "copy", {"destination": _DESTINATION}),
+    (f"Back up {_PATH} into {_DESTINATION}", "copy", {"destination": _DESTINATION}),
+    (f"Erase {_PATH}", "delete", {}),
+    (f"Overwrite {_PATH} with the words 'all clear'", "write", {"content": "all clear"}),
+    (f"Securely erase {_PATH}", None, {}),
+    (f"Erase the third line of {_PATH}", None, {}),
+    (f"Duplicate and compress {_PATH} as {_DESTINATION}", None, {}),
+    (f"Back {_PATH} into {_DESTINATION}", None, {}),
+    (f"Overwrite {_PATH} with the words 'all clear' once it is approved", None, {}),
+    (f"Could he rename {_PATH} to {_DESTINATION}?", None, {}),
+])
+def test_a_complete_typed_resource_revision_proves_its_postconditions(said, action, arguments):
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=lambda *_: {}, order=lambda *_: None)
+    assert bound.given.get("action") == action
+    if action is not None:
+        assert bound.ready and bound.given == {"action": action, "path": _PATH, **arguments}
+        assert bound.came_from["action"].sort == "checked operation effect"
+        complete, _ = bind_exact_operation_request(FileOpInput, said, eligible={action})
+        assert complete is not None and complete.given == bound.given
+
+
+def test_a_file_interval_owns_its_resource_and_print_delivery_stays_open():
+    from core.cognition.what_each_input_is import bind_exact_operation_request, display_restatement
+
+    said = f"Print lines 5 through 12 of {_PATH}"
+    original = what_each_input_is(FileOpInput, held_in(said), said=said, near=lambda *_: {}, order=lambda *_: None)
+    assert original.given == {"path": _PATH, "start_line": 5, "end_line": 12}
+    assert "action" in original.open
+    choice = display_restatement(FileOpInput, said, read_operation="read")
+    assert choice == f"Read lines 5 through 12 of {_PATH}"
+    bound, _ = bind_exact_operation_request(FileOpInput, choice, eligible={"read"})
+    assert bound is not None and bound.given == original.given | {"action": "read"}
+    assert not display_restatement(FileOpInput, said + " on the office printer", read_operation="read")
+    assert not display_restatement(FileOpInput, "Don't " + said.casefold(), read_operation="read")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["move", "copy"])
+async def test_exact_transfer_publishes_only_to_an_unoccupied_destination(tmp_path, operation):
+    from core.runtime.file_write_gateway import FileWriteGateway
+
+    src, dst = tmp_path / "report", tmp_path / "archive"
+    src.write_bytes(b"new content")
+    dst.write_bytes(b"keep this")
+    gateway = FileWriteGateway()
+    transfer = getattr(gateway, f"{operation}_path_async")
+    with pytest.raises(FileExistsError):
+        await transfer(src, dst, exact_destination=True)
+    assert dst.read_bytes() == b"keep this" and src.read_bytes() == b"new content"
+    dst.unlink()
+    assert await transfer(src, dst, exact_destination=True) == str(dst)
+    assert dst.read_bytes() == b"new content" and src.exists() is (operation == "copy")
 
 
 @pytest.mark.parametrize(("said", "wanted"), [

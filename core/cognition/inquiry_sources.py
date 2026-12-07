@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from core.cognition.what_each_input_is import (
@@ -21,38 +22,55 @@ from core.runtime.inquiry_source_contract import InquirySource
 from core.runtime.named_referents import name_key
 
 
-def _owned_source_description(mention: str) -> tuple[str, frozenset[str]] | None:
+@dataclass(frozen=True, slots=True)
+class _OwnedSourceDescription:
+    name: str
+    kind: str
+    modifiers: frozenset[str]
+
+
+def _owned_source_description(mention: str) -> _OwnedSourceDescription | None:
     """Read a nominal source restricted to a resource held by the addressee."""
-    phrase = parse(mention)
+    # The source originally filled a nominal slot in the clause. Keep that
+    # constraint when reading the detached span, where a noun like “books”
+    # can otherwise be read as a finite verb.
+    phrase = parse("in " + mention)
     spans = tuple(phrase.sents) if phrase is not None else ()
     if len(spans) != 1:
         return None
-    head = spans[0].root
+    locator = spans[0].root
+    nominal = [word for word in locator.children if word.dep_ == "pobj" and word.pos_ in {"NOUN", "PROPN"}]
+    if len(nominal) != 1 or nominal[0].left_edge.i != locator.i + 1 or nominal[0].right_edge.i != spans[0].end - 1:
+        return None
+    head, = nominal
     possessors = [word for word in head.children if word.dep_ == "poss"]
-    if (head.pos_ != "NOUN" or len(possessors) != 1 or "2" not in possessors[0].morph.get("Person")
+    if (head.pos_ not in {"NOUN", "PROPN"} or len(possessors) != 1 or "2" not in possessors[0].morph.get("Person")
             or any(word.dep_ == "conj" or word.pos_ in {"VERB", "AUX"} for word in head.subtree)):
         return None
-    expressed = frozenset(word.lemma_.casefold() for word in head.subtree if word != head and word not in possessors)
-    return head.lemma_.casefold(), expressed
+    name_words = [word for word in head.subtree if word not in possessors]
+    name = " ".join(word.text for word in name_words)
+    expressed = frozenset(word.lemma_.casefold() for word in name_words if word != head)
+    return _OwnedSourceDescription(name, head.lemma_.casefold(), expressed)
 
 
-def _source_name_matches(mention: str, owned: tuple[str, frozenset[str]] | None, label: str) -> bool:
+def _source_name_matches(mention: str, owned: _OwnedSourceDescription | None, label: str) -> bool:
     if name_key(mention) == name_key(label):
         return True
     if owned is None:
         return False
+    if name_key(owned.name) == name_key(label):
+        return True
     # Keep every restriction of a possessive source description when matching
     # it against the resource owner's catalog.
     title = parse(label)
     labels = tuple(title.sents) if title is not None else ()
     if len(labels) != 1:
         return False
-    kind, expressed = owned
     named = labels[0].root
-    if named.lemma_.casefold() != kind:
+    if named.lemma_.casefold() != owned.kind:
         return False
     observed = {word.lemma_.casefold() for word in named.subtree if word.i != named.i}
-    return expressed <= observed
+    return owned.modifiers <= observed
 
 
 def _active_scope() -> SharedPastScope | None:
@@ -76,7 +94,7 @@ def bind_registered_inquiry_arguments(
     if not callable(provider):
         return None, ""
     contracts = [(name, rule) for name, info in form.model_fields.items() for rule in info.metadata
-                 if isinstance(rule, InquiryContent) and rule.source_identity is not None]
+                 if isinstance(rule, InquiryContent) and (rule.source_identity or rule.qualified_source_identity)]
     if len(contracts) != 1:
         return None, ""
     (field, contract), = contracts
@@ -105,7 +123,7 @@ def bind_registered_inquiry_arguments(
     if len(matched) != 1:
         return None, "The named inquiry source is ambiguous in the active catalog"
     source, = matched
-    if source.identity != contract.source_identity:
+    if source.identity != (contract.source_identity or contract.qualified_source_identity):
         return None, ""
     if not source.available:
         return None, "The named inquiry source is registered but its collection could not be read"

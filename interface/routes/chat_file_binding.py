@@ -1,0 +1,81 @@
+"""Send a fully bound owner file change through the existing governed path."""
+from __future__ import annotations
+
+import asyncio
+from hashlib import sha256
+from typing import Any
+
+from fastapi.responses import JSONResponse
+
+
+async def run_bound_file_change(said: str) -> JSONResponse | None:
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments, discoverable_skills
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.conversation.runtime_notice import the_runtimes_notice
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.turn_outcome import current_turn
+    from core.skills.file_operation import FileOperationSkill
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes import chat_no_reply, chat_preflight
+    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+
+    scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
+    if (scope is None or custody is None or turn is None or not scope.principal_id or scope.principal_surface != "owner"
+            or scope.session_id != custody.session_id or not custody.admits_current_execution()):
+        return None
+    name = FileOperationSkill.name
+    registration = discoverable_skills().get(name)
+    if registration is None:
+        return None
+
+    async def notice(why: str, status: str, **fields: Any) -> JSONResponse:
+        return await chat_no_reply.no_reply_response(why=the_runtimes_notice(why=why), status=status,
+                                                     user_message=said, **fields)
+
+    args, gap = await asyncio.to_thread(bind_scoped_operation_arguments, registration, said,
+                                       scopes=frozenset({"state_mutation"}))
+    if args is None:
+        if gap:
+            return await notice(gap, "file_arguments_open")
+        return None
+    if discoverable_skills().get(name) is not registration:
+        return await notice(
+            "The file capability changed while the request was being prepared. Send it again to retry.",
+            "file_registration_changed",
+        )
+    call_id = f"{turn.turn_id}:bound-file"
+    if not custody.claim_capability_dispatch(name, call_id):
+        return await notice("This turn already has a file action attempt.", "file_attempt_exists")
+    turn.record_receipt("file_arguments_bound", {
+        "utterance_digest": sha256(said.encode()).hexdigest(), "operation": args["action"],
+        "arguments": sorted(key for key, value in args.items() if value is not None),
+    }, once=True)
+    result = await _execute_governed_live_skill(name, args, objective=said, extra_context={
+        "route": "chat.explicit_local_file_objective", "origin": "desktop_ui", "source": "desktop_ui",
+        "explicit_local_file_objective": True,
+    })
+    if result.get("ok") is not True or result.get("effect_verified") is not True:
+        from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+        reason = str(result.get("error") or "The requested file change could not be verified.")
+        if tool_requires_reconciliation(result):
+            return await notice(reason, "delivery_ambiguous")
+        status = str(result.get("status") or "file_effect_unverified")
+        control: dict[str, Any] = {}
+        if status == "approval_required" and isinstance(result.get("approval"), dict):
+            control["approval"] = result["approval"]
+        return await notice(reason, status, **control)
+
+    text = str(result.get("summary") or "The requested file change was verified.")
+    status = "bound_file_effect_verified"
+    record_response_path(status, model_generation=False)
+    await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
+    return JSONResponse({
+        "response": text, "status": status, "response_confidence": "observed",
+        "live_turn_contract": {
+            "response_authority_kind": "verified_action_receipt_serialization",
+            "response_authority_proven": True,
+            "model_generation_used": False,
+            "semantic_completion_satisfied": True,
+        },
+    })

@@ -22,6 +22,7 @@ class FileEffect(StrEnum):
 
     SOURCE_PRESENT = "file.source_present"
     SOURCE_PRESERVED = "file.source_preserved"
+    REMOVED_SOURCE = "file.removed_source"
     TRANSFERRED_SOURCE = "file.transferred_source"
     RETURNED = "file.returned"
     EDITED = "file.edited"
@@ -47,6 +48,7 @@ class FileOperationContract:
     edit: FileEdit = FileEdit.NONE
     source_present: bool | None = None
     source_preserved: bool = False
+    removed_source: bool = False
     transferred_source: bool = False
 
     def forecast(self) -> EffectForecast:
@@ -57,6 +59,7 @@ class FileOperationContract:
             Effect(FileEffect.RETURNED, "string", self.result.value),
             Effect(FileEffect.EDITED, "string", self.edit.value),
             Effect(FileEffect.SOURCE_PRESERVED, "boolean", self.source_preserved),
+            Effect(FileEffect.REMOVED_SOURCE, "boolean", self.removed_source),
             Effect(FileEffect.TRANSFERRED_SOURCE, "boolean", self.transferred_source),
         )
         if self.source_present is not None:
@@ -74,9 +77,9 @@ FILE_OPERATION_CONTRACTS: Mapping[str, FileOperationContract] = MappingProxyType
     "write": FileOperationContract(edit=FileEdit.REPLACE, source_present=True),
     "append": FileOperationContract(edit=FileEdit.APPEND, source_present=True),
     "patch": FileOperationContract(edit=FileEdit.REPLACE_LINES, source_present=True),
-    "move": FileOperationContract(source_present=False, transferred_source=True),
+    "move": FileOperationContract(source_present=False, removed_source=True, transferred_source=True),
     "copy": FileOperationContract(source_present=True, source_preserved=True, transferred_source=True),
-    "delete": FileOperationContract(source_present=False),
+    "delete": FileOperationContract(source_present=False, removed_source=True),
 })
 
 
