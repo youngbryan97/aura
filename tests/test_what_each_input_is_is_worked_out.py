@@ -1884,3 +1884,36 @@ def test_an_observed_collection_and_its_topic_can_share_a_result_noun():
     assert bound.ready and bound.given == {"query": "glaciers", "limit": 3}
     assert said[slice(*bound.came_from["query"].at)] == "glaciers"
     assert bound.came_from["query"].inquiry_source is context.observations[0]
+
+
+def test_read_only_revision_cannot_reopen_an_earlier_effect_binding():
+    earlier = inputs.ReferenceObservation(
+        "artifact:shared", ArgumentType.FILESYSTEM_PATH, "/old/artifact", "owner", "work",
+        1.0, frozenset({"filesystem:initial"}),
+    )
+    current = replace(earlier, value="/new/artifact", observed_at=2.0, outside=True,
+                      roots=frozenset({"filesystem:refresh"}))
+    frame = inputs.ReferenceFrame("owner", "work", 3.0, (earlier, current))
+    assert frame.resolve(earlier.kind, finds_out=True) == current
+    assert frame.resolve(earlier.kind, finds_out=False) is None
+    assert frame.resolve_named(earlier.kind, earlier.value, finds_out=False) is None
+    other_scope = replace(current, session="other")
+    assert replace(frame, observations=(earlier, other_scope)).resolve(earlier.kind, finds_out=False) == earlier
+
+
+def test_same_time_reference_does_not_choose_effect_authority_from_a_conflict():
+    one = inputs.ReferenceObservation(
+        "artifact:shared", ArgumentType.FILESYSTEM_PATH, "/first/artifact", "owner", "work",
+        1.0, frozenset({"filesystem:one"}),
+    )
+    other = replace(one, value="/other/artifact", outside=True, roots=frozenset({"filesystem:other"}))
+    for revision in ((one, other), (other, one)):
+        frame = inputs.ReferenceFrame("owner", "work", 2.0, revision)
+        assert frame.resolve(one.kind, finds_out=False) is None
+        assert frame.resolve(one.kind, finds_out=True) is None
+        assert frame.resolve_named(one.kind, one.value, finds_out=True) == one
+
+    same = replace(other, value=one.value)
+    frame = inputs.ReferenceFrame("owner", "work", 2.0, (one, same))
+    assert frame.resolve(one.kind, finds_out=False) == one
+    assert frame.resolve(one.kind, finds_out=True) == one
