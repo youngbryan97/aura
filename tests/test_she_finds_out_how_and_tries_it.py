@@ -26,6 +26,58 @@ def the_parse():
         pytest.skip("no parse by Universal Dependencies here")
 
 
+@pytest.mark.asyncio
+async def test_dependency_parser_warms_once_without_holding_a_lock_or_running_on_the_loop(monkeypatch):
+    from concurrent.futures import Future
+    from threading import Event
+
+    from core.language import universal_dependencies as dependencies
+    from core.runtime.lockdep import get_validator
+
+    entered, joined, proceed = Event(), Event(), Event()
+    loaded, parsed = [], []
+
+    class ObservedFuture(Future):
+        def result(self, timeout=None):
+            joined.set()
+            return super().result(timeout)
+
+    def load():
+        assert not get_validator().held_names()
+        loaded.append(True)
+        entered.set()
+        assert proceed.wait(5.0), "parser test did not release the loader"
+
+        def read(words):
+            parsed.append(words)
+            return SimpleNamespace(sentences=[words])
+
+        return read
+
+    monkeypatch.setattr(dependencies, "_HELD", {})
+    monkeypatch.setattr(dependencies, "_pending", None)
+    monkeypatch.setattr(dependencies, "_load_pipeline", load)
+    monkeypatch.setattr(dependencies, "Future", ObservedFuture)
+    try:
+        assert dependencies.parse("No inference on the loop.") == ()
+        first = asyncio.create_task(asyncio.to_thread(dependencies.parse, "First worker sentence."))
+        second = None
+        try:
+            assert await asyncio.to_thread(entered.wait, 5.0)
+            second = asyncio.create_task(asyncio.to_thread(dependencies.parse, "Second worker sentence."))
+            assert await asyncio.to_thread(joined.wait, 5.0)
+        finally:
+            proceed.set()
+            results = await asyncio.gather(first, *([second] if second is not None else []))
+        assert results == [("First worker sentence.",), ("Second worker sentence.",)]
+        assert loaded == [True]
+        assert dependencies.held()
+        assert dependencies.parse("Still no inference on the loop.") == ()
+        assert set(parsed) == {"First worker sentence.", "Second worker sentence."}
+    finally:
+        dependencies._parsed.cache_clear()
+
+
 def test_a_guides_steps_are_read_in_order_and_a_list_is_read_by_its_items(the_parse):
     said = ("To start a game, open a new tab with the + button, choose the Play Chess card, and pick an opponent. "
             "Once you have picked one, you will see its settings on the right.")

@@ -15,8 +15,10 @@ put them on a host (326 MB):
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+from concurrent.futures import Future
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -29,8 +31,10 @@ __all__ = ["held", "models_at", "parse"]
 
 #: What is run: words and sentences, their parts of speech and forms, their lemmas, and the parse.
 _RUN = "tokenize,mwt,pos,lemma,depparse"
-_LOCK = checked_lock("universal_dependencies.parser")
+_LOAD_LOCK = checked_lock("universal_dependencies.load")
+_PARSE_LOCK = checked_lock("universal_dependencies.parser")
 _HELD: dict[str, Any] = {}
+_pending: Future[Any] | None = None
 
 
 def models_at() -> Path:
@@ -39,43 +43,47 @@ def models_at() -> Path:
 
 
 def _loaded() -> Any | None:
-    with _LOCK:
-        if "parser" not in _HELD:
-            parser = None
-            try:
-                import stanza
+    global _pending
+    with _LOAD_LOCK:
+        if "parser" in _HELD:
+            return _HELD["parser"]
+        other = _pending
+        if other is None:
+            _pending = loading = Future()
+    if other is not None:
+        return other.result()
+    try:
+        parser = _load_pipeline()
+    except BaseException as exc:
+        with _LOAD_LOCK:
+            _pending = None
+        loading.set_exception(exc)
+        raise
+    with _LOAD_LOCK:
+        _HELD["parser"] = parser
+        _pending = None
+    loading.set_result(parser)
+    return parser
 
-                parser = stanza.Pipeline("en", dir=str(models_at()), processors=_RUN, use_gpu=False, verbose=False,
-                                         download_method=None)
-            except (ImportError, OSError, ValueError, RuntimeError, KeyError) as why:
-                from core.runtime.errors import record_degradation
 
-                record_degradation("language.universal_dependencies", why, severity="warning",
-                                   action=f"no steps are read from what she is told; models looked for at {models_at()}",
-                                   enforce_failure_policy=False)
-            _HELD["parser"] = parser
-        return _HELD["parser"]
+def _load_pipeline() -> Any | None:
+    try:
+        import stanza
+
+        return stanza.Pipeline("en", dir=str(models_at()), processors=_RUN, use_gpu=False, verbose=False,
+                               download_method=None)
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as why:
+        from core.runtime.errors import record_degradation
+
+        record_degradation("language.universal_dependencies", why, severity="warning",
+                           action=f"no steps are read from what she is told; models looked for at {models_at()}",
+                           enforce_failure_policy=False)
+        return None
 
 
 def held() -> bool:
     """Whether the parser is loaded already, loading nothing."""
-    return "parser" in _HELD
-
-
-def _in_hand() -> bool:
-    """Whether the parser is loaded, loading it here first where a load holds nothing still; on a thread running an
-    event loop it is loaded behind the loop, and not here (core/runtime/executors.py)."""
-    if held():
-        return True
-    import asyncio
-
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return _loaded() is not None
-    from core.runtime.executors import behind_the_loop
-
-    return behind_the_loop("universal_dependencies.parser", _loaded)
+    return _HELD.get("parser") is not None
 
 
 @lru_cache(maxsize=256)
@@ -83,7 +91,7 @@ def _parsed(text: str) -> tuple[Any, ...]:
     parser = _loaded()
     if parser is None:
         return ()
-    with _LOCK:
+    with _PARSE_LOCK:
         try:
             return tuple(parser(text).sentences)
         except (ValueError, RuntimeError, IndexError) as why:
@@ -93,9 +101,13 @@ def _parsed(text: str) -> tuple[Any, ...]:
 
 def parse(text: str) -> tuple[Any, ...]:
     """The sentences of ``text``, each parsed (stanza's Sentence: its words with id, head, deprel, upos, xpos, feats,
-    lemma, and their place in ``text``). () where there is no parser, or it is still loading and this is the event loop
-    asking. A reader must not change what it is given: the same text gives the same objects back."""
+    lemma, and their place in ``text``). A running event loop must call this through a worker so inference and
+    serialization cannot stall that loop. A reader must not change the cached result."""
     words = str(text or "")
-    if not words.strip() or not _in_hand() or _HELD.get("parser") is None:
+    if not words.strip():
         return ()
-    return _parsed(words)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return _parsed(words)
+    return ()
