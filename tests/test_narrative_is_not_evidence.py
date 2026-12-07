@@ -110,20 +110,17 @@ def test_the_stream_narrative_state_excludes_its_own_text():
     assert digest(_moment_state(moment)) == first
 
 
-def test_the_witness_is_not_shown_renderings_of_the_state_it_is_judging():
+def test_the_witness_reads_the_states_and_no_rendering_of_them():
     import inspect
 
     from core.consciousness.phenomenological_experiencer import PhenomenalSelfModel
 
     source = inspect.getsource(PhenomenalSelfModel.run_witness_reflection)
-    assert "usable_as_evidence" in source, (
-        "the witness reads narratives again without checking what state each "
-        "was rendered from"
-    )
-    assert "_phenomenal_reports" not in source, (
-        "the witness is shown its own previous outputs as the experiential "
-        "stream it is asked to find patterns in"
-    )
+    assert "recent_moments" in source, "the witness no longer reads the moments themselves"
+    for rendering in ("_phenomenal_reports", "_renderings", "think("):
+        assert rendering not in source, (
+            f"the witness reads {rendering}: a rendering of a state, not the state"
+        )
 
 
 def test_the_deep_narrative_is_not_written_from_the_last_one_of_the_same_state():

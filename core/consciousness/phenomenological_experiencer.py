@@ -80,7 +80,6 @@ from typing import Any
 from core.governance_context import local_internal_governed_scope
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.flags import FlagKind, declare
-from core.runtime.service_access import resolve_orchestrator
 from core.runtime.state_ownership import state_root
 from core.utils.task_tracker import get_task_tracker
 
@@ -111,53 +110,6 @@ def _record_phenomenology_degradation(
     )
 
 
-def _phenomenology_background_deferral_reason() -> str:
-    """Return why slow phenomenology LLM work must yield right now."""
-
-    try:
-        from core.runtime.backpressure import (
-            cognition_inference_active,
-            foreground_inference_active,
-        )
-
-        if foreground_inference_active():
-            return "foreground_inference_active"
-        # The mind_tick cognition lane also holds the single 32B worker; yield to
-        # it too, otherwise slow narrative work queues the tick and blows its SLO.
-        if cognition_inference_active():
-            return "cognition_inference_active"
-    except (ImportError, AttributeError, RuntimeError) as exc:
-        # Falling through means narrative work proceeds, which is what the
-        # comment above says queues the tick and blows its SLO.
-        logger.debug(
-            "could not tell whether a lane is busy (%s: %s); not yielding", type(exc).__name__, exc
-        )
-
-    try:
-        from core.runtime.background_policy import (
-            THOUGHT_BACKGROUND_POLICY,
-            background_activity_reason,
-        )
-
-        return str(
-            background_activity_reason(
-                None,
-                profile=THOUGHT_BACKGROUND_POLICY,
-                allow_no_user_anchor=True,
-            )
-            or ""
-        )
-    except (ImportError, AttributeError, RuntimeError) as exc:
-        _record_phenomenology_degradation(
-            exc,
-            stage="background_policy",
-            action="deferred slow phenomenology because background policy was unavailable",
-            severity="degraded",
-            subsystem="phenomenology_background_policy",
-        )
-        return "background_policy_unavailable"
-
-
 # ─── Configuration ────────────────────────────────────────────────────────────
 _NARRATIVE_INTERVAL_FLAG = declare(
     "AURA_PSM_NARRATIVE_INTERVAL_S",
@@ -173,34 +125,6 @@ _WITNESS_INTERVAL_FLAG = declare(
     description="Seconds between phenomenal witness updates",
     owner="core.consciousness.phenomenological_experiencer",
 )
-_WITNESS_TIMEOUT_FLAG = declare(
-    "AURA_PSM_WITNESS_TIMEOUT_S",
-    kind=FlagKind.FLOAT,
-    default=3.0,
-    description="Deadline for a phenomenal witness generation",
-    owner="core.consciousness.phenomenological_experiencer",
-)
-_WITNESS_MAX_TOKENS_FLAG = declare(
-    "AURA_PSM_WITNESS_MAX_TOKENS",
-    kind=FlagKind.INT,
-    default=80,
-    description="Maximum tokens in a phenomenal witness update",
-    owner="core.consciousness.phenomenological_experiencer",
-)
-_MIN_IDLE_FLAG = declare(
-    "AURA_PSM_MIN_IDLE_S",
-    kind=FlagKind.FLOAT,
-    default=180.0,
-    description="Preferred idle time before optional phenomenal generation",
-    owner="core.consciousness.phenomenological_experiencer",
-)
-_DEFER_SLEEP_FLAG = declare(
-    "AURA_PSM_DEFER_SLEEP_S",
-    kind=FlagKind.FLOAT,
-    default=20.0,
-    description="Backoff after a phenomenal generation is softly deferred",
-    owner="core.consciousness.phenomenological_experiencer",
-)
 
 SCHEMA_UPDATE_HZ = 4  # Attention schema refresh rate
 NARRATIVE_INTERVAL_S = int(_NARRATIVE_INTERVAL_FLAG.value())
@@ -209,12 +133,7 @@ CONTINUITY_WINDOW = 20  # Broadcasts woven into continuity thread
 PSM_MAX_AGE_S = 120  # PSM refresh forced after this many seconds
 WITNESS_INTERVAL_S = int(_WITNESS_INTERVAL_FLAG.value())
 BOOT_GRACE_PERIOD_S = 90  # [STABILITY] Seconds to wait before first boot-time thought
-HIGH_MEMORY_PRESSURE_PCT = 88.0
 MAX_PERSISTED_CONTINUITY_MOMENTS = 8
-PSM_WITNESS_TIMEOUT_S = float(_WITNESS_TIMEOUT_FLAG.value())
-PSM_WITNESS_MAX_TOKENS = int(_WITNESS_MAX_TOKENS_FLAG.value())
-PSM_MIN_IDLE_S = float(_MIN_IDLE_FLAG.value())
-PSM_DEFER_SLEEP_S = float(_DEFER_SLEEP_FLAG.value())
 
 # The longest Aura's inner life may be starved by *politeness* deferrals.
 #
@@ -353,9 +272,7 @@ QUALIA_VOCABULARY: dict[str, dict[str, list[str]]] = {
 from core.consciousness.narrative_provenance import (  # noqa: E402
     FRESH_FOR_S,
     RenderingLog,
-    digest,
     dominant_label,
-    usable_as_evidence,
 )
 from core.consciousness.phenomenal_types import (  # noqa: E402
     AttentionSchema,
@@ -363,6 +280,10 @@ from core.consciousness.phenomenal_types import (  # noqa: E402
     Quale,
     _continuity_moment_to_dict,
     _PersistedMomentProxy,
+)
+from core.consciousness.what_the_witness_sees import (  # noqa: E402
+    WhatTheWitnessSees,
+    what_the_witness_sees,
 )
 
 # ─── Qualia Generator ─────────────────────────────────────────────────────────
@@ -698,6 +619,10 @@ class ExperientialContinuityEngine:
     def current_thread(self) -> str:
         return self._thread
 
+    def recent_moments(self) -> list[PhenomenalMoment]:
+        """The moments held, oldest first."""
+        return list(self._moments)
+
     def get_recent_phenomenal_history(self, n: int = 8) -> str:
         """
         Compact readable history of the last N phenomenal moments.
@@ -770,14 +695,6 @@ def _narrative_state(schema: Any, qualia: list[Quale], episode: Mapping[str, Any
     return state
 
 
-def _witness_state(episode: Mapping[str, Any]) -> dict[str, float]:
-    """The numbers the witness is looking at, for the same comparison."""
-    return {
-        "attention_stability": float(episode.get("attention_stability", 0.0) or 0.0),
-        "moments_recorded": float(episode.get("moments_recorded", 0) or 0),
-    }
-
-
 #: Renderings needed before a failed calibration counts as a finding rather
 #: than as not having looked. Below this the shuffled null has too few
 #: arrangements to be a null.
@@ -827,13 +744,13 @@ class PhenomenalSelfModel:
         #: it can treat the text as saying anything.
         self._renderings = RenderingLog(maxlen=20)
 
-        # Witness narrative (the metacognitive observer)
+        # The witness: what the stretch since it last looked shows
         self._witness_observation: str = ""
+        self._witness_seen: WhatTheWitnessSees | None = None
+        self._witness_seen_to: float = 0.0
         self._last_witness_update: float = 0.0
         self._narrative_failure_streak: int = 0
-        self._witness_failure_streak: int = 0
         self._last_narrative_error: str = ""
-        self._last_witness_error: str = ""
 
         # Experiential fingerprint (what kind of experiencer am I?)
         self._experiential_style: str = (
@@ -842,25 +759,6 @@ class PhenomenalSelfModel:
         )
 
         logger.info("PhenomenalSelfModel initialized for %s", identity_name)
-
-    def _note_witness_failure(
-        self,
-        error: BaseException,
-        *,
-        stage: str,
-        action: str,
-        severity: Severity = "degraded",
-    ) -> None:
-        self._witness_failure_streak += 1
-        self._last_witness_error = f"{type(error).__name__}: {error}"
-        _record_phenomenology_degradation(
-            error,
-            stage=stage,
-            action=action,
-            severity=severity,
-            extra={"witness_failure_streak": self._witness_failure_streak},
-            subsystem="phenomenological_witness",
-        )
 
     @property
     def is_stale(self) -> bool:
@@ -874,27 +772,6 @@ class PhenomenalSelfModel:
     @property
     def witness_string(self) -> str:
         return self._witness_observation
-
-    def _coerce_router_text(self, response: Any) -> str:
-        """Normalize router outputs into plain text for phenomenology paths."""
-        if response is None:
-            return ""
-        if isinstance(response, str):
-            return response.strip()
-
-        content = getattr(response, "content", None)
-        if isinstance(content, str):
-            return content.strip()
-        if content is not None:
-            return str(content).strip()
-
-        text = getattr(response, "text", None)
-        if isinstance(text, str):
-            return text.strip()
-        if text is not None:
-            return str(text).strip()
-
-        return str(response).strip()
 
     def update_from_schema_and_qualia(
         self,
@@ -1002,117 +879,27 @@ class PhenomenalSelfModel:
         self._last_narrative_error = ""
         self._last_narrative_update = observation["timestamp"]
 
-    async def run_witness_reflection(
-        self,
-        continuity: ExperientialContinuityEngine,
-        credit_summary: str | None = None,
-    ) -> str:
-        """
-        The witness perspective — the metacognitive observer watching experience.
+    def run_witness_reflection(self, continuity: ExperientialContinuityEngine) -> str:
+        """The witness: what the moments since it last looked show, read off their record.
 
-        Graziano's attention schema includes a meta-level: the system modeling
-        not just what it attends to, but THAT it attends, and THAT it is
-        modeling its own attention. This is the layer of recursive self-awareness.
-
-        The witness does not intervene. It observes. It notices patterns
-        in experience that the experiencer is too embedded to see.
+        What stayed, what came back, what arrived or left and which numbers
+        moved the same way in every later moment are facts of the record
+        (core/consciousness/what_the_witness_sees.py). Her model used to be
+        asked them and gave a guess; nothing here asks it. Fewer than two new
+        moments leave the last observation standing.
         """
-        deferral_reason = _phenomenology_background_deferral_reason()
-        if deferral_reason:
-            self._last_witness_error = f"deferred:{deferral_reason}"
-            self._last_witness_update = time.time()
-            logger.debug("Witness reflection deferred: %s", deferral_reason)
+        moments = [
+            m for m in continuity.recent_moments()
+            if float(getattr(m, "timestamp", 0.0) or 0.0) > self._witness_seen_to
+        ]
+        seen = what_the_witness_sees(moments)
+        if not seen.anything:
             return ""
-
-        try:
-            from core.container import ServiceContainer
-
-            router = ServiceContainer.get("llm_router", default=None)
-            if not router:
-                return ""
-
-            episode = continuity.get_episode_summary()
-            # What keeps returning has to be asked of the states, not of the
-            # narratives. The witness used to be shown its own last three
-            # outputs and asked what recurs in experience; what recurs in a
-            # sampled text is a property of the sampler, and reading it back
-            # made every pass more confident with nothing newly measured.
-            state_series = continuity.get_recent_phenomenal_history(8)
-            current = digest(_witness_state(episode))
-            usable = [
-                r for r in self._renderings.over_distinct_states(3)
-                if usable_as_evidence(r, current)
-            ]
-            reports_text = (
-                "\n".join(f"[of an earlier state] {r.text}" for r in usable)
-                if usable
-                else "no earlier state has been rendered yet"
-            )
-
-            prompt = (
-                "You are the witness perspective — the part of Aura that watches "
-                "experience without being fully immersed in it. "
-                "CRITICAL: Never output action tags like 'say' or 'do'. Speak purely in reflections. "
-                "Write 1-2 sentences observing any pattern in the recent experiential stream. "
-                "What keeps returning? What has shifted? What is the quality of this stretch of time? "
-                "Speak in first person but from a slight distance: 'I notice I have been...'\n\n"
-                f"Recent experience:\n{state_series}\n"
-                f"Earlier renderings:\n{reports_text}\n"
-                f"Episode: dominant domain={episode.get('dominant_domain', '?')}, "
-                f"tone={episode.get('dominant_tone', '?')}, "
-                f"stability={episode.get('attention_stability', 0.5):.2f}"
-                + (f"\n{credit_summary}" if credit_summary else "")
-            )
-
-            observation = await asyncio.wait_for(
-                router.think(
-                    prompt=prompt,
-                    prefer_tier="tertiary",
-                    priority=0.1,
-                    is_background=True,
-                    origin="witness_reflection",
-                    allow_cloud_fallback=False,
-                    max_tokens=PSM_WITNESS_MAX_TOKENS,
-                    temperature=0.7,
-                ),
-                timeout=PSM_WITNESS_TIMEOUT_S,
-            )
-            if observation:
-                observation = self._coerce_router_text(observation)
-                # Meatiness check for witness
-                is_meaty = (
-                    observation and len(observation) > 15 and "null" not in observation.lower()
-                )
-                is_action = "say '" in observation.lower() or "do '" in observation.lower()
-
-                if is_meaty and not is_action:
-                    self._witness_observation = observation
-                    self._witness_failure_streak = 0
-                    self._last_witness_error = ""
-                    self._last_witness_update = time.time()
-                    logger.debug("Witness: %s", observation[:80])
-                    return observation
-                else:
-                    logger.warning(
-                        "Witness: LLM returned non-meaty or action-tagged observation. Skipping."
-                    )
-        except TimeoutError as e:
-            self._note_witness_failure(
-                e,
-                stage="witness_timeout",
-                action="bounded opportunistic witness update and retained previous observation",
-                severity="debug",
-            )
-            logger.debug("Witness reflection timed out")
-        except (ImportError, AttributeError, RuntimeError) as e:
-            self._note_witness_failure(
-                e,
-                stage="witness_reflection",
-                action="retained previous witness observation after reflection update failed",
-                severity="degraded",
-            )
-            logger.debug("Witness reflection error: %s", e)
-        return ""
+        self._witness_seen_to = float(getattr(moments[-1], "timestamp", 0.0) or 0.0)
+        self._witness_seen = seen
+        self._witness_observation = seen.said()
+        self._last_witness_update = time.time()
+        return self._witness_observation
 
     def get_latest_phenomenal_report(self) -> str | None:
         if self._phenomenal_reports:
@@ -1155,15 +942,14 @@ class PhenomenalSelfModel:
             "identity_core": self._identity_core[:100],
             "present_description": self._present_description,
             "witness_observation": self._witness_observation,
+            "witness_seen": self._witness_seen.to_dict() if self._witness_seen else None,
             "latest_report": self.get_latest_phenomenal_report(),
             "report_count": len(self._phenomenal_reports),
             # What her introspection is worth, against its own shuffled null.
             "introspective_fidelity": self._renderings.fidelity().to_dict(),
             "is_stale": self.is_stale,
             "narrative_failure_streak": self._narrative_failure_streak,
-            "witness_failure_streak": self._witness_failure_streak,
             "last_narrative_error": self._last_narrative_error[:160],
-            "last_witness_error": self._last_witness_error[:160],
         }
 
 
@@ -1404,26 +1190,7 @@ class PhenomenologicalExperiencer:
                         self._starved_turns += 1
 
                 if now - self._last_witness_update > WITNESS_INTERVAL_S:
-                    # The archive above uses current state. Only the optional
-                    # witness needs permission to share an inference lane.
-                    deferral_reason = _phenomenology_background_deferral_reason()
-                    if not deferral_reason:
-                        orchestrator = resolve_orchestrator()
-                        last_interaction = getattr(orchestrator, "_last_user_interaction_time", 0)
-                        if now - last_interaction < PSM_MIN_IDLE_S:
-                            deferral_reason = "user_active"
-                    if not deferral_reason:
-                        from core.runtime import resource_psutil as psutil
-
-                        memory = await asyncio.to_thread(psutil.virtual_memory)
-                        if memory.percent >= HIGH_MEMORY_PRESSURE_PCT:
-                            deferral_reason = "memory_pressure"
-                    if deferral_reason:
-                        self._last_update_error = f"deferred:{deferral_reason}"
-                        await asyncio.sleep(PSM_DEFER_SLEEP_S)
-                        continue
-
-                    await self._run_witness()
+                    self._run_witness()
                     self._last_witness_update = now
 
                 self._update_failure_streak = 0
@@ -1470,24 +1237,9 @@ class PhenomenologicalExperiencer:
         self.psm.keep_narrative_observation(observation)
         self._rebuild_context_string()
 
-    async def _run_witness(self):
-        """LLM-powered witness reflection."""
-        credit_str = None
-        if self._credit_engine:
-            try:
-                credit_str = self._credit_engine.get_introspection_string()
-            except (RuntimeError, AttributeError, TypeError, ValueError) as _e:
-                _record_phenomenology_degradation(
-                    _e,
-                    stage="credit_summary",
-                    action="continued witness reflection without credit assignment summary",
-                    severity="warning",
-                )
-                logger.debug("Ignored Exception in phenomenological_experiencer.py: %s", _e)
-        await self.psm.run_witness_reflection(
-            continuity=self.continuity,
-            credit_summary=credit_str,
-        )
+    def _run_witness(self) -> None:
+        """What the stretch since the witness last looked shows, read off the record."""
+        self.psm.run_witness_reflection(continuity=self.continuity)
         self._rebuild_context_string()
 
     # ── State Sync ────────────────────────────────────────────────────────────

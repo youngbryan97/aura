@@ -29,7 +29,6 @@
   "core/collective/delegator.py:AgentDelegator._run_agent": 1,
   "core/consciousness/metacognition.py:OmniReflector.reflect_on_experience": 2,
   "core/consciousness/neologism_engine.py:NeologismEngine._generate_neologism": 1,
-  "core/consciousness/phenomenological_experiencer.py:PhenomenalSelfModel.run_witness_reflection": 1,
   "core/consciousness/stream_of_being.py:StreamOfBeing._run_deep_narrative": 1,
   "core/consciousness/theory_of_mind.py:TheoryOfMindEngine._deep_analyze": 1,
   "core/consciousness/theory_of_mind.py:TheoryOfMindEngine.predict_reaction": 1,

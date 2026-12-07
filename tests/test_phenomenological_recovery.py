@@ -35,97 +35,20 @@ async def test_failed_archive_does_not_record_a_successful_observation(monkeypat
     assert "archive unavailable" in status["last_narrative_error"]
 
 
-@pytest.mark.asyncio
-async def test_witness_failure_updates_recovery_state(monkeypatch):
-    class _BrokenRouter:
-        async def think(self, **_kwargs):
-            self.think_calls = getattr(self, "think_calls", 0) + 1
-            raise RuntimeError("witness backend offline")
+def test_the_witness_asks_no_model(monkeypatch):
+    """What the witness says is read off the moments; no router is reached for it."""
 
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        lambda name, default=None: _BrokenRouter() if name == "llm_router" else default,
-    )
-    monkeypatch.setattr(
-        "core.consciousness.phenomenological_experiencer._phenomenology_background_deferral_reason",
-        lambda: "",
-    )
+    def _no_router(name, default=None):
+        if name == "llm_router":
+            raise AssertionError("the witness reached for her model")
+        return default
 
+    monkeypatch.setattr("core.container.ServiceContainer.get", _no_router)
+    continuity = ExperientialContinuityEngine()
     psm = PhenomenalSelfModel()
-    observation = await psm.run_witness_reflection(
-        continuity=ExperientialContinuityEngine(),
-        credit_summary="credit assignment active",
-    )
 
-    assert observation == ""
-    assert psm.to_dict()["witness_failure_streak"] == 1
-    last = get_degradation_tracker().recent(subsystem="phenomenological_witness")[-1]
-    assert last.action == "retained previous witness observation after reflection update failed"
-
-
-@pytest.mark.asyncio
-async def test_witness_timeout_is_bounded_and_debug_only(monkeypatch):
-    class _SlowRouter:
-        async def think(self, **kwargs):
-            self.kwargs = kwargs
-            await __import__("asyncio").sleep(5.0)
-
-    router = _SlowRouter()
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        lambda name, default=None: router if name == "llm_router" else default,
-    )
-    monkeypatch.setattr(
-        "core.consciousness.phenomenological_experiencer._phenomenology_background_deferral_reason",
-        lambda: "",
-    )
-    monkeypatch.setattr(
-        "core.consciousness.phenomenological_experiencer.PSM_WITNESS_TIMEOUT_S",
-        0.01,
-    )
-    monkeypatch.setattr(
-        "core.consciousness.phenomenological_experiencer.PSM_WITNESS_MAX_TOKENS",
-        48,
-    )
-
-    psm = PhenomenalSelfModel()
-    observation = await psm.run_witness_reflection(
-        continuity=ExperientialContinuityEngine(),
-        credit_summary="credit assignment active",
-    )
-
-    assert observation == ""
-    assert psm.to_dict()["witness_failure_streak"] == 1
-    assert router.kwargs["max_tokens"] == 48
-    last = get_degradation_tracker().recent(subsystem="phenomenological_witness")[-1]
-    assert last.severity == "debug"
-    assert last.action == "bounded opportunistic witness update and retained previous observation"
-
-
-@pytest.mark.asyncio
-async def test_witness_defers_during_proof_without_router_call(monkeypatch):
-    class _UnexpectedRouter:
-        think_calls = 0
-
-        async def think(self, **_kwargs):
-            self.think_calls += 1
-            raise AssertionError("background phenomenology should not call the router during proof")
-
-    monkeypatch.setenv("AURA_PROOF_RUN", "1")
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        lambda name, default=None: _UnexpectedRouter() if name == "llm_router" else default,
-    )
-
-    psm = PhenomenalSelfModel()
-    witness = await psm.run_witness_reflection(
-        continuity=ExperientialContinuityEngine(),
-        credit_summary="credit assignment active",
-    )
-
-    assert witness == ""
-    assert psm.to_dict()["witness_failure_streak"] == 0
-    assert psm.to_dict()["last_witness_error"] == "deferred:proof_run_active"
+    assert psm.run_witness_reflection(continuity=continuity) == ""
+    assert psm.to_dict()["witness_seen"] is None
 
 
 @pytest.mark.asyncio
@@ -153,10 +76,6 @@ async def test_experiencer_update_loop_uses_adaptive_backoff(monkeypatch, tmp_pa
     monkeypatch.setattr(
         "core.consciousness.phenomenological_experiencer.BOOT_GRACE_PERIOD_S",
         0,
-    )
-    monkeypatch.setattr(
-        "core.consciousness.phenomenological_experiencer._phenomenology_background_deferral_reason",
-        lambda: "",
     )
 
     await experiencer._update_loop()
