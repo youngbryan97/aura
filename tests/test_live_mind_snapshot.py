@@ -28,13 +28,13 @@ class NociceptionReadout:
 
 class AffectGroundingReadout:
     def gather(self) -> AffectGroundingReadout:
-        return self
+        raise AssertionError("Collecting the snapshot must not add affect observations")
 
     def assess(self) -> list[GroundedAffectReadout]:
         return [GroundedAffectReadout("curiosity", 0.68)]
 
     def dominant(self) -> GroundedAffectReadout:
-        return GroundedAffectReadout("curiosity", 0.68)
+        raise AssertionError("Dominant affect must come from the same snapshot as assessments")
 
 
 class DriveIntegrationReadout:

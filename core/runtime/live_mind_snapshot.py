@@ -128,10 +128,8 @@ def _call(service: Any, method: str, **kwargs: Any) -> Any:
 def _affect_grounding_snapshot(service: Any) -> dict[str, Any]:
     if service is None:
         return {}
-    gathered = _call(service, "gather")
-    engine = gathered if gathered is not None else service
-    assessments = _call(engine, "assess")
-    dominant = _call(engine, "dominant")
+    assessments = _call(service, "assess")
+    dominant = assessments[0] if assessments else None
     return {
         "dominant": _compact(dominant),
         "assessments": _compact(assessments, items=8),
