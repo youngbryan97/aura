@@ -473,6 +473,7 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
     began = monotonic_time()
     first_change: float | None = None
     last_change = 0.0
+    landed = False
     unread, looks = 0, 0
     before_cells: list | None = None
     changing: dict[tuple[int, int], int] = {}
@@ -502,6 +503,8 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
         if said == last:
             if first_change is not None:
                 seat.settles.watched(last_change - first_change)
+            elif landed:
+                seat.settles.watched(0.0)
             seat.last_still = said
             return picture, seen
         if before_cells is not None:
@@ -512,12 +515,18 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
         before_cells = seen.cells
         # A reading that differs from the one before it, or from the board as it last stood still, is a change seen.
         # LIVE 22 November 2026 her wait never learned: each of their moves came between her looks, and only a
-        # change seen within one wait was counted.
-        before = last or seat.last_still
-        if before and said != before:
+        # change seen within one wait was counted. Only two looks of this wait say how long a change kept going: one
+        # that differs from the board as it last stood still says a change landed before the wait began, and nothing
+        # of how long it took. LIVE 7 December 2026 her own move, made before the wait, and their answer a few seconds
+        # later were counted as one change lasting the whole wait between looks; the wait is the longest change of
+        # the last eight, so each such pair lengthened it, from 0.5 s to about 5 s, and each of their moves took her a
+        # median 6.4 s to see.
+        if last and said != last:
             now = monotonic_time()
             first_change = now if first_change is None else first_change
             last_change = now
+        elif not last and seat.last_still and said != seat.last_still:
+            landed = True
         last = said
         if time_up():
             break

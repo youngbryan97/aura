@@ -123,3 +123,39 @@ def test_her_move_followed_made_after_it_went_unconfirmed_is_not_learned_as_refu
     game.follow(sent)
     playing._the_untaken_were_refused(game)
     assert refused == [other], refused
+
+
+def test_her_own_move_and_their_answer_are_not_one_change_that_lengthens_her_wait() -> None:
+    """LIVE 7 December 2026 the wait between her looks grew from 0.5 s to about 5 s over a game, and each of Stockfish's
+    moves took her a median 6.4 s to see: the first look of each wait differed from the board as it last stood still
+    (her own move, made before the wait), their answer landed before the next look, and the two were counted as one
+    change lasting the whole wait. The longest of the last eight sets the next wait, so each pair lengthened it."""
+    app = BoardApplication(NOBODYS_GAME, seed=5)
+
+    async def run() -> list[float]:
+        seat = playing.a_board_of_two_sides_at_its_start(app.draw())
+        seat.settles = HowLongItSettles(0.2)
+        waits = []
+        for _turn in range(4):
+            still = app.draw()
+            seat.last_still = seat.looks.read(still, seat.lattice, settled=True).says()
+            mine = next(m for m in moves(NOBODYS_GAME, app.position) if m.taken_at is None)
+            app.make(mine)
+            made = app.draw()
+            answer = next(m for m in moves(NOBODYS_GAME, app.position) if m.taken_at is None)
+            app.make(answer)
+            answered = app.draw()
+            pictures = [made, answered]
+            looks = {"n": 0}
+
+            async def look(pictures=pictures, looks=looks):
+                await asyncio.sleep(0.05)
+                looks["n"] += 1
+                return pictures[min(looks["n"], len(pictures)) - 1]
+
+            assert await playing._seen_still(seat, look) is not None
+            waits.append(seat.settles.wait())
+        return waits
+
+    waits = asyncio.run(run())
+    assert max(waits) <= 0.2, waits
