@@ -104,7 +104,16 @@ from core.agency.using_a_control_on_a_thing import (
     a_place_to_go,
     use_controls_on_things,
 )
-from core.agency.what_meeting_things_does import AVOID, CLICK, IGNORE, MEET, SHOOT, WhatMeetingDoes
+from core.agency.what_meeting_things_does import (
+    A_LEGEND,
+    AVOID,
+    CLICK,
+    IGNORE,
+    MEET,
+    SHOOT,
+    THE_RULES_BY_COLOUR,
+    WhatMeetingDoes,
+)
 from core.agency.what_play_measures_of_a_place import measured_in_play
 from core.agency.what_she_cannot_reach import out_of_her_reach as _out_of_her_reach
 from core.agency.what_she_has_left import CAREFUL_BELOW as CAREFUL_BELOW
@@ -923,7 +932,7 @@ def _what_the_rules_said_of(rules: WhatTheRulesSaid | None, moves: WhatMoves, me
         if stance is None and _as_a_legend_drew(run, kind, meeting, say, at):
             continue
         if stance is not None:
-            meeting.told[kind.number] = stance
+            meeting.tell(kind.number, stance, THE_RULES_BY_COLOUR)
             line = {
                 MEET: "the {c} ones are to be got", AVOID: "the {c} ones are to be kept clear of",
                 SHOOT: "the {c} ones are to be shot", CLICK: "the {c} ones are to be clicked",
@@ -940,7 +949,7 @@ def _as_a_legend_drew(run: _Run, kind: Any, meeting: WhatMeetingDoes, say: Any, 
     stance = {"meet": MEET, "avoid": AVOID, "shoot": SHOOT}.get(drawn.stance if drawn is not None else "")
     if drawn is None or stance is None:
         return False
-    meeting.told[kind.number] = stance
+    meeting.tell(kind.number, stance, A_LEGEND)
     _say(run, say, f"The {colour_name(kind.colour)} thing is what the rules showed: \u201c{drawn.words}\u201d", at,
          once=f"legend {drawn.words}")
     return True

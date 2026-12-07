@@ -22,7 +22,7 @@ __all__ = ["kept_from", "to_keep"]
 # Indexed visual kinds and every record that refers to their positions.
 INDEXED_TABLES = ({
     "table": ["kinds"],
-    "keyed_by": [["evidence"], ["told"], ["physics"]],
+    "keyed_by": [["evidence"], ["told"], ["told_by"], ["physics"]],
     "references": [["hers", "kind"]],
     "histories": [
         ["physics", "*", "accelerations"], ["physics", "*", "speeds"],
@@ -75,6 +75,7 @@ def to_keep(keep: dict[str, Any]) -> dict[str, Any]:
             for kind, e in meeting.evidence.items()
         }
         held["told"] = {str(kind): stance for kind, stance in meeting.told.items()}
+        held["told_by"] = {str(kind): by for kind, by in meeting.told_by.items() if kind in meeting.told}
     physics = keep.get("physics")
     if physics is not None:
         held["physics"] = {
@@ -171,6 +172,7 @@ def kept_from(held: dict[str, Any]) -> dict[str, Any]:
     for kind, values in (held.get("evidence") or {}).items():
         meeting.evidence[int(kind)] = _Evidence(*values)
     meeting.told.update({int(kind): stance for kind, stance in (held.get("told") or {}).items()})
+    meeting.told_by.update({int(kind): str(by) for kind, by in (held.get("told_by") or {}).items()})
     keep["meeting"] = meeting
     physics = HowThingsMoveHere()
     for number, kind_held in (held.get("physics") or {}).items():

@@ -89,6 +89,11 @@ def _keep_what_she_learned(page: Any, keep: dict[str, Any]) -> None:
 
         try:
             remember(world, record)
+            # What each reader of hers told her of the things here came to, where meeting them settled it, across places
+            # (core/agency/what_tellings_came_to.py).
+            from core.agency.what_tellings_came_to import keep_what_tellings_came_to
+
+            keep_what_tellings_came_to(world, record)
             # How often looking a level further changed what she would do, in her looks ahead while she played: the
             # curve her looks stop by is fitted again on them, and kept.
             settled(LOOKS_AHEAD)

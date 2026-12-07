@@ -30,10 +30,14 @@ from typing import Any
 
 from core.verify.invariants import invariant
 
-__all__ = ["AVOID", "CLICK", "IGNORE", "MEET", "SHOOT", "STANCES", "Readouts", "WhatMeetingDoes", "what_a_counter_means"]
+__all__ = ["AVOID", "A_LEGEND", "CLICK", "IGNORE", "ITS_CODE", "MEET", "SHOOT", "STANCES", "THE_RULES_BY_COLOUR", "Readouts",
+           "WhatMeetingDoes", "what_a_counter_means"]
 
 MEET, AVOID, SHOOT, IGNORE, CLICK = "meet", "avoid", "shoot", "ignore", "click"
 STANCES = (MEET, AVOID, SHOOT, IGNORE, CLICK)
+
+#: The readers of hers that tell her what a kind is for before she has met it.
+THE_RULES_BY_COLOUR, A_LEGEND, ITS_CODE = "the rules by colour", "a legend's drawing", "its code"
 
 #: How far meeting a kind must have gone worse (or better) than letting it by,
 #: over three settled meetings and passes or more, to overrule what she was
@@ -322,6 +326,9 @@ class WhatMeetingDoes:
         self._clicks: dict[int, tuple[float, int]] = {}
         #: What reading the situation said each kind is for, before any evidence.
         self.told: dict[int, str] = {}
+        #: Which reader of hers said it (``THE_RULES_BY_COLOUR``, ``A_LEGEND``, ``ITS_CODE``): what it came to is scored
+        #: for each of them across places (core/agency/what_tellings_came_to.py).
+        self.told_by: dict[int, str] = {}
         #: Kinds that cost her as much getting by her as touching her (an invader that lands): what is to be done about
         #: one is to shoot it, and keeping clear of it saves nothing.
         self.lands_anyway: set[int] = set()
@@ -588,6 +595,11 @@ class WhatMeetingDoes:
             if crossed and thing.number not in self._met:
                 self._note("passed", thing, at)
         self._side = {n: s for n, s in self._side.items() if n in seen}
+
+    def tell(self, kind: int, stance: str, by: str) -> None:
+        """What ``by``, a reader of hers, says a kind is for, until meeting it says otherwise."""
+        self.told[kind] = stance
+        self.told_by[kind] = by
 
     # -- what she makes of it ---------------------------------------------
 

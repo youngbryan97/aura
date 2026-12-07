@@ -193,7 +193,7 @@ def what_its_code_says_she_sees(run: Any, moves: Any, hers: Any, meeting: Any, a
     """One picture: each kind she sees matched to the code's things, and what that says put where she keeps it: a stance
     for each kind not yet met that the code says costs her or is worth getting; and her body, taken for hers where no
     trial of her keys has found it yet and one thing on the screen is drawn as it. The matches."""
-    from core.agency.what_meeting_things_does import AVOID, IGNORE, MEET
+    from core.agency.what_meeting_things_does import AVOID, IGNORE, ITS_CODE, MEET
 
     world, guide = _the_world(guide)
     if not world:
@@ -201,7 +201,7 @@ def what_its_code_says_she_sees(run: Any, moves: Any, hers: Any, meeting: Any, a
     matched = kinds_its_code_draws(world, getattr(moves, "kinds", []), _laid(world, moves, guide))
     for kind, code in matched.items():
         if code.name == GROUND_GONE_OVER:
-            meeting.told[kind] = IGNORE                          # ground gone over: nothing to meet or keep clear of
+            meeting.tell(kind, IGNORE, ITS_CODE)                 # ground gone over: nothing to meet or keep clear of
             continue
         if code.name == "hers":
             continue
@@ -216,7 +216,7 @@ def what_its_code_says_she_sees(run: Any, moves: Any, hers: Any, meeting: Any, a
             continue
         stance = {"costs a life": AVOID, "scores": MEET}.get(code.touching)
         if stance and meeting.told.get(kind) != stance:
-            meeting.told[kind] = stance
+            meeting.tell(kind, stance, ITS_CODE)
             if tell is not None:
                 many = code.name.endswith("s")
                 what = ("cost" if many else "costs") + " me" if stance == AVOID else ("are" if many else "is") + " worth getting"
@@ -241,7 +241,7 @@ def what_its_code_says_she_sees(run: Any, moves: Any, hers: Any, meeting: Any, a
         # Another kind drawn in her colour, beside a body of hers of its own kind, is a part of her (a ship's gun): not
         # something to meet, keep clear of, or line up on.
         if body is not None and kind != int(body.kind) and meeting.told.get(kind) != IGNORE:
-            meeting.told[kind] = IGNORE
+            meeting.tell(kind, IGNORE, ITS_CODE)
     _what_her_keys_send(world, moves, hers, matched, tell, guide)
     return matched
 

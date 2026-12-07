@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
 
 #: The modules that keep a part of a world's record, imported so each registers how it reads its part again.
 KEEPERS = ("core.skills.screen_pursuit", "core.skills.screen_pursuit_board_of_pieces",
-           "core.cognition.a_guide_to_a_place")
+           "core.cognition.a_guide_to_a_place", "core.agency.what_tellings_came_to")
 
 
 def main(argv: list[str] | None = None) -> int:
