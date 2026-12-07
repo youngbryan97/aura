@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, quote, quote_plus, unquote, urlparse, urlsplit, urlunsplit
 
 from core.container import ServiceContainer
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
 
@@ -379,6 +380,9 @@ class BrowserController:
     def __init__(self) -> None:
         self._preferred_browser: str = "Google Chrome"
         self._started = False
+        self._navigation_health = ComponentHealth(
+            None, "no admitted browser navigation has returned", measurement_source="browser.navigation",
+        )
 
     async def start(self) -> None:
         if self._started:
@@ -506,6 +510,20 @@ class BrowserController:
         receipt = await AppleScriptRunner.run(script, timeout=10.0)
         receipt.action = "open_url"
         receipt.target = url[:200]
+        if receipt.success is True or receipt.evidence.get("input_dispatched") is True:
+            # This is evidence about the navigation adapter. The page itself
+            # requires an independent observation at the caller's boundary.
+            self._navigation_health = ComponentHealth(
+                float(receipt.success is True),
+                "the browser navigation adapter returned successfully" if receipt.success
+                else "the browser navigation adapter reported failure",
+                measurement_source="browser.navigation",
+            ).at_sample()
+        elif receipt.evidence.get("input_dispatched") is not False:
+            self._navigation_health = ComponentHealth(
+                None, "the browser navigation adapter returned no established outcome",
+                measurement_source="browser.navigation",
+            ).at_sample()
         return receipt
 
     async def current_page(self) -> dict[str, str]:
@@ -1036,6 +1054,10 @@ class BrowserController:
         """Get clean text content from a URL."""
         extract = await self.extract_article_text(url)
         return extract.body
+
+    def observe_health(self) -> ComponentHealth:
+        """Return the last navigation measurement without touching the desktop."""
+        return self._navigation_health
 
     def get_status(self) -> dict[str, Any]:
         return {

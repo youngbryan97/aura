@@ -109,10 +109,7 @@ class _Approved:
 
 @pytest.fixture
 def controller():
-    instance = BrowserController.__new__(BrowserController)
-    instance._preferred_browser = "Google Chrome"
-    instance._started = True
-    return instance
+    return BrowserController()
 
 
 def test_an_unauthorized_open_url_never_reaches_applescript(controller, monkeypatch):
@@ -243,6 +240,7 @@ def test_an_authorized_open_url_does_run(controller, monkeypatch):
         target = ""
         result = ""
         error = ""
+        evidence = {}
 
     async def _run(script, timeout=0):  # noqa: ASYNC109 - fake mirrors adapter API
         ran.append(script)
@@ -261,6 +259,43 @@ def test_an_authorized_open_url_does_run(controller, monkeypatch):
     assert len(ran) == 1
     assert "https://example.com" in ran[0]
     assert receipt.success is True
+
+
+@pytest.mark.asyncio
+async def test_navigation_health_keeps_permission_and_execution_outcomes_distinct(controller, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.capabilities.host_automation import AutomationReceipt
+
+    def outcome(success, evidence):
+        return AutomationReceipt("execute_applescript", "browser", "applescript", success, evidence=evidence)
+
+    run = AsyncMock(side_effect=[
+        outcome(True, {"input_dispatched": True}),
+        outcome(False, {"input_dispatched": False}),
+        outcome(False, {"input_dispatched": True}),
+        outcome(False, {}),
+    ])
+    authorize = AsyncMock(side_effect=[_Approved(), _Refused(), _Approved(), _Approved(), _Approved()])
+    monkeypatch.setattr(controller, "_authorize_effect", authorize)
+    monkeypatch.setattr("core.capabilities.host_automation.AppleScriptRunner.run", run)
+    url = "https://example.com"
+
+    assert controller.observe_health().score is None
+    assert run.await_count == 0
+    await controller.open_url(url)
+    healthy = controller.observe_health()
+    assert healthy.score == 1.0 and healthy.sampled_at is not None
+
+    await controller.open_url(url)
+    await controller.open_url(url)
+    assert controller.observe_health() is healthy
+    await controller.open_url(url)
+    assert controller.observe_health().score == 0.0
+    await controller.open_url(url)
+    assert controller.observe_health().score is None
+    assert controller.observe_health().measurement_source == "browser.navigation"
+    assert run.await_count == 4
 
 
 # ────────────────────────────────────── scraped destinations are not intent

@@ -9502,14 +9502,6 @@
       "category": "raw_file_mutation",
       "count": 1,
       "path": "core/adaptation/dynamic_value_graph.py",
-      "scope": "<module>.DynamicValueGraph.__init__"
-    },
-    {
-      "callee": "_DATA_DIR.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/adaptation/dynamic_value_graph.py",
       "scope": "<module>.DynamicValueGraph._save"
     },
     {
@@ -17682,6 +17674,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "10464ff2b6fc9810ef1f433b99d8078ca183e41cc65e69fa40344ce1429c5717",
+  "inventory_sha256": "8107e324d9859d9497a42b7d52476471d9be44ba836f066e7628f273286fb864",
   "schema_version": 1
 }

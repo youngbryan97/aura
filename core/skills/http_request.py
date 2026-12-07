@@ -33,10 +33,10 @@ from pydantic import Field, ValidationError, model_validator
 from core.engineering.units import QuantityInput
 from core.runtime.argument_types import (
     ArgumentRole,
-    PrepositionalOperand,
     ClauseContent,
     OperationField,
     OperationInput,
+    PrepositionalOperand,
     WebAddress,
 )
 from core.runtime.errors import record_degradation

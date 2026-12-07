@@ -299,6 +299,7 @@ class AppleScriptRunner:
                 error=f"Script blocked by ASTGuard: {reason}",
                 duration_ms=(time.time() - start) * 1000,
                 script_hash=hashlib.sha256(script.encode()).hexdigest()[:16],
+                evidence={"input_dispatched": False, "retryable": False},
             )
 
         from core.runtime.desktop_action_gateway import _refuse_if_untrusted_context
@@ -309,7 +310,7 @@ class AppleScriptRunner:
                 action="execute_applescript", target=source, adapter="applescript", success=False,
                 error=refusal["stderr"], duration_ms=(time.time() - start) * 1000,
                 script_hash=hashlib.sha256(script.encode()).hexdigest()[:16],
-                evidence={"refused": refusal["refused"]},
+                evidence={"refused": refusal["refused"], "input_dispatched": False, "retryable": False},
             )
 
         # Values sent to the script are data in its run handler.
@@ -340,6 +341,7 @@ class AppleScriptRunner:
                 error=error,
                 duration_ms=(time.time() - start) * 1000,
                 script_hash=hashlib.sha256(script.encode()).hexdigest()[:16],
+                evidence={"input_dispatched": True},
             )
         except (TimeoutError, subprocess.TimeoutExpired):
             return AutomationReceipt(
