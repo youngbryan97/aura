@@ -1920,7 +1920,6 @@ def test_unaddressed_text_cannot_supply_an_identity_field_even_with_unanimous_fi
 
 @pytest.mark.parametrize(("said", "target"), [
     ("Duplicate /tmp/working.pdf as /tmp/archive.pdf", "/tmp/working.pdf"),
-    ("Transfer /tmp/working.pdf to /tmp/archive.pdf", "/tmp/working.pdf"),
     ("Inspect https://example.org/manifest beside https://example.org/other", "https://example.org/manifest"),
 ])
 def test_the_declared_literal_operand_binds_without_slot_scores(said, target):
@@ -1934,6 +1933,33 @@ def test_the_declared_literal_operand_binds_without_slot_scores(said, target):
     bound = what_each_input_is(form, held_in(said), said=said, near=lambda *_: {})
     assert bound.given == {field: target}
     assert said[slice(*bound.came_from[field].at)] == target
+
+
+@pytest.mark.parametrize(("said", "destination"), [
+    ("Rename /tmp/notes.md to /tmp/notes-old.md", "/tmp/notes-old.md"),
+    ("Transfer /tmp/notes.md to /tmp/archive.md", "/tmp/archive.md"),
+    ("Copy /tmp/notes.md beside /tmp/archive.md", None),
+    ("Copy /tmp/notes.md to /tmp/archive.md and /tmp/other.md", None),
+    ("Don't copy /tmp/notes.md to /tmp/archive.md", None),
+    ("Read /tmp/notes.md. Write a poem to /tmp/archive.md.", None),
+])
+def test_a_literal_complement_binds_only_in_the_declared_grammatical_role(said, destination):
+    from core.skills.file_operation import FileOpInput
+
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=lambda *_: {})
+    assert bound.given.get("destination") == destination
+    if destination is not None:
+        assert bound.given["path"] == "/tmp/notes.md"
+        assert said[slice(*bound.came_from["destination"].at)] == destination
+
+
+def test_a_file_operand_without_an_origin_remains_the_target_of_writing():
+    from core.skills.file_operation import FileOpInput
+
+    said = "Write something nice to /tmp/cases/card.txt"
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said,
+                              near=lambda _, fields: {name: 8.0 for name in fields if name == "path"})
+    assert bound.given == {"action": "write", "path": "/tmp/cases/card.txt"}
 
 
 def test_two_direct_objects_cannot_be_reduced_to_one_source_path():

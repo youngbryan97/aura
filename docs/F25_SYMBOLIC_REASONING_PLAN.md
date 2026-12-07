@@ -57,6 +57,13 @@ The three package requests need current distribution evidence, including one in 
 produce the full name. Four queries need the requested source and topic separated. Every explicitly open
 field stayed open. These are inspected cases, and the replay supplied no scoped inventories or effect forecasts.
 
+A declared prepositional operand recovered the rename destination, bringing the replay to 65 of 72 exact
+non-enumerated arguments. The request totals stayed at 35 exact, 17 incomplete, and zero wrong. The file
+contract requires a separately observed source path in the same clause before treating a path after the
+preposition as a destination. An independently grounded effect forecast can also name which bound arguments
+restrict its inputs. A test narrowed a line-count proof using the requested interval and rejected a conflicting
+prior observation. The text-only replay supplied no forecasts, so the choice of those ten file operations remains open.
+
 For a supplied injective coordinate-wise affine transition, the space carries its previous cuts forward
 and intersects the resulting possibilities with the next observation. Transitions that merge states need
 an image representation that accounts for overlapping predecessors.

@@ -80,6 +80,7 @@ from core.runtime.argument_types import (
     InquiryContent,
     IntervalEndpoint,
     OperationField,
+    PrepositionalOperand,
     SequenceComponent,
     operation_argument_contracts,
 )
@@ -266,7 +267,8 @@ class Held:
     component_index: int | None = None
     component_spans: tuple[tuple[int, int], ...] = ()
     inquiry_source: ReferenceObservation | None = None
-    clause_content: ClauseContent | None = None
+    clause_content: ClauseContent | PrepositionalOperand | None = None
+    clause_at: int | None = None
 
 
 @dataclass(frozen=True)
@@ -634,8 +636,16 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
                 and in_request(token)):
             role_label = _role_label(head, unit_at=token.i + 1 if measure is not None else None)
         literal = Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure, role_label=role_label)
-        if token.dep_ in ("dobj", "obj") and token.head.i in predicates and in_request(token):
-            out.append(replace(literal, clause_content=ClauseContent.DIRECT_OPERAND))
+        predicate = _requested_governor(token, predicates)
+        if token.dep_ in ("dobj", "obj") and predicate == head.i:
+            out.append(replace(literal, clause_content=ClauseContent.DIRECT_OPERAND,
+                               clause_at=_back(written, head.idx - ahead)))
+        elif (token.dep_ == "pobj" and head.dep_ == "prep" and head.pos_ == "ADP"
+              and head.lemma_.isalpha() and predicate == head.head.i
+              and sum(child.dep_ in ("dobj", "obj") for child in head.head.children) == 1
+              and all(child.dep_ in ("det", "punct") for child in token.children)):
+            operand = PrepositionalOperand(head.lemma_.casefold())
+            out.append(replace(literal, clause_content=operand, clause_at=_back(written, head.head.idx - ahead)))
         else:
             out.append(literal)
         if sort == "quoted words" and _is_quotative_complement(token, predicates, begins, written):
@@ -1196,7 +1206,9 @@ def _addressed_arguments(
 
 
 def _addressed_clause_content(
-    relation: ClauseContent, said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
+    relation: ClauseContent | PrepositionalOperand, said: str, has: Sequence[Held],
+    fields: Mapping[str, Any], hers: Collection[str],
+    addressed: Mapping[str, tuple[Any, Held]],
 ) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
     """Bind a literal under the relation declared by its destination field."""
     targets = {name for name, info in fields.items() if relation in _argument_metadata(info)
@@ -1205,11 +1217,12 @@ def _addressed_clause_content(
         return {}, {}, []
     digest = hashlib.sha256(said.encode()).hexdigest()
     quoted = relation is ClauseContent.QUOTATION
-    direct = relation is ClauseContent.DIRECT_OPERAND
+    direct = relation is ClauseContent.DIRECT_OPERAND or isinstance(relation, PrepositionalOperand)
+    written_relation = PrepositionalOperand(relation.preposition) if isinstance(relation, PrepositionalOperand) else relation
     literals = {
         (start, end): value for sort, value, start, end in _written_in(said) if direct or sort == "quoted words"
     } if quoted or direct else {}
-    observations = [one for one in has if one.clause_content is relation and not one.outside
+    observations = [one for one in has if one.clause_content == written_relation and not one.outside
                     and not one.asks and not one.reference and one.computation is None and one.at is not None
                     and one.utterance_digest == digest and one.value == (
                         literals.get(one.at) if quoted or direct else said[slice(*one.at)]
@@ -1217,6 +1230,12 @@ def _addressed_clause_content(
     if direct:
         types = {_semantic_type(fields[name]) for name in targets} - {None}
         observations = [one for one in observations if any(_has_the_semantic_type(one, kind) for kind in types)]
+    if isinstance(relation, PrepositionalOperand) and relation.anchor is not None:
+        origin = addressed.get(relation.anchor)
+        if origin is None or origin[1].clause_content is not ClauseContent.DIRECT_OPERAND:
+            return {}, {}, []
+        observations = [one for one in observations if one.clause_at == origin[1].clause_at
+                        and one.source == origin[1].source]
     if not observations:
         return {}, {}, []
     if len(targets) != 1 or len({(one.at, one.source) for one in observations}) != 1:
@@ -1938,8 +1957,12 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         has = [one for one in has if one.result_group is None]
     addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers, references, finds_out=finds_out)
     address_groups: dict[str, frozenset[str]] = {}
-    for relation in ClauseContent:
-        content, gaps, spans = _addressed_clause_content(relation, said, has, named_fields, hers)
+    linked_operands = dict.fromkeys(
+        rule for info in named_fields.values() for rule in _argument_metadata(info)
+        if isinstance(rule, PrepositionalOperand)
+    )
+    for relation in (*ClauseContent, *linked_operands):
+        content, gaps, spans = _addressed_clause_content(relation, said, has, named_fields, hers, addressed)
         if content or gaps:
             _merge_addressed_observations(
                 addressed, address_gaps, content, address_groups, group=content.keys() | gaps.keys(),

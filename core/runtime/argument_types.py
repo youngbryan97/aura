@@ -76,6 +76,24 @@ class ClauseContent(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class PrepositionalOperand:
+    """A literal complement linked to a requested predicate by this adposition."""
+
+    preposition: str
+    anchor: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.preposition, str) or not self.preposition.isalpha() or not self.preposition.islower():
+            raise ValueError("a prepositional operand needs one grammatical lemma")
+        if self.anchor is not None and (not isinstance(self.anchor, str) or not self.anchor.isidentifier()):
+            raise ValueError("the anchor must name a field in the input schema")
+
+    @property
+    def value(self) -> str:
+        return f"operand of {self.preposition}"
+
+
+@dataclass(frozen=True, slots=True)
 class IntervalEndpoint:
     """A bound of an ordered integer interval named by the capability's resource unit."""
 
