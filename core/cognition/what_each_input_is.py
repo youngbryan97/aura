@@ -1247,8 +1247,8 @@ def _addressed_inquiry(
     # be mistaken for the source direction or for new words to be supplied.
     begin, end = question.at
     remainder = (said[:begin] + " " + said[end:]).strip(" .?!;")
-    separately = read_search_request(remainder)
-    requested = read_search_request(said)
+    separately = read_search_request(remainder, grammar_only=True)
+    requested = read_search_request(said, grammar_only=True)
     if (separately.decided_by != "instruction" or separately.query
             or requested.decided_by != "instruction" or requested.query != question.value
             or not separately.about_the_world):

@@ -445,7 +445,7 @@ def bind_registered_command(meta: Any, request: str) -> tuple[dict[str, Any] | N
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping):
         return None, "", ""
-    words = request.split(maxsplit=4)
+    words = request.split()
     commands = [value.get("auraCommandOperand") for value in properties.values() if isinstance(value, Mapping)]
     if not words or not any(isinstance(command, (list, tuple)) and len(command) >= 2
                             and (list(command) == words[:len(command)] or command[-1] == words[0].casefold())

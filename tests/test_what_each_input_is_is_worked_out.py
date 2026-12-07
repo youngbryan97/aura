@@ -2320,3 +2320,17 @@ def test_closed_resource_selection_proves_limit_and_content_read(said, bounds):
         assert proof.given == {
             "action": "read", "path": "/tmp/field-notes.txt", "start_line": bounds[0], "end_line": bounds[1],
         }
+
+
+def test_structural_question_binding_never_consults_the_search_intent_encoder(monkeypatch):
+    from core.language import search_request
+    from core.skills.web_search import WebSearchInput
+
+    def no_encoder(_text):
+        pytest.fail("a source-owned question must be bound from its instruction")
+
+    monkeypatch.setattr(search_request, "_finds_out_by_meaning", no_encoder)
+    said = "How far is the Moon from Earth? Could you verify the answer?"
+    bound = what_each_input_is(WebSearchInput, held_in(said), said=said, finds_out=True,
+                               near=lambda *_: {}, order=lambda *_: None)
+    assert "query" not in bound.given
