@@ -182,11 +182,11 @@ class EmailInput(BaseModel):
     to: Annotated[
         str | None, ArgumentType.MAILBOX_ADDRESS, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("to"),
     ] = Field(None, description="Recipient email address (for 'send' mode)")
-    subject: Annotated[str | None, ArgumentRole("subject line")] = Field(None, description="Email subject (for 'send' mode)")
+    subject: Annotated[str | None, ArgumentRole("subject line", designation="subject")] = Field(None, description="Email subject (for 'send' mode)")
     body: Annotated[
         str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text"), ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND,
-        LiteralAction("send", requires_option="to", fixed_input=("mode", "send")),
-        LiteralAction("email", requires_option="to", fixed_input=("mode", "send")),
+        LiteralAction("send", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
+        LiteralAction("email", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
     query: str | None = Field(None, description="IMAP search query (for 'search' mode)")

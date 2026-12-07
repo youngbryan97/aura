@@ -45,6 +45,7 @@ class ArgumentRole:
     requires_identity: bool = False
     #: The complete direct object can also address this identity.
     direct_operand: bool = False
+    designation: str | None = None
 
     def __post_init__(self) -> None:
         label = " ".join(self.label.casefold().split())
@@ -52,6 +53,8 @@ class ArgumentRole:
             raise ValueError("an argument role needs a label")
         if self.direct_operand and not self.requires_identity:
             raise ValueError("a direct operand role needs an observed identity")
+        if self.designation is not None and (not self.designation.isalpha() or self.designation != self.designation.casefold()):
+            raise ValueError("a designation needs a canonical role noun")
         object.__setattr__(self, "label", label)
 
 
@@ -143,6 +146,7 @@ class LiteralAction:
     requires_option: str | None = None
     object_kind: str | None = None
     fixed_input: tuple[str, str] | None = None
+    required_inputs: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in (self.predicate, self.particle or self.predicate):
@@ -156,6 +160,8 @@ class LiteralAction:
             len(self.fixed_input) != 2 or not self.fixed_input[0].isidentifier() or not self.fixed_input[1].strip()
         ):
             raise ValueError("a literal action selector needs a field and a fixed value")
+        if any(not name.isidentifier() for name in self.required_inputs):
+            raise ValueError("a literal action requirement must name an input field")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         result = handler(schema)
@@ -163,6 +169,7 @@ class LiteralAction:
         return {**result, "auraLiteralAction": [*forms, {
             "predicate": self.predicate, "particle": self.particle, "to_caller": self.to_caller,
             "requiresOption": self.requires_option, "objectKind": self.object_kind, "fixedInput": self.fixed_input,
+            "requiredInputs": self.required_inputs,
         }]}
 
 

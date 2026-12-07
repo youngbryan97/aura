@@ -738,6 +738,16 @@ async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(mon
             "Email finn@example.org with 'Morning survey' as the subject."
         )
         assert json.loads(missing.body)["status"] == "operation_arguments_open"
+        from core.cognition.what_each_input_is import bind_exact_literal_action
+
+        form = registration.input_model
+        assert bind_exact_literal_action(form, "Email finn@example.org with 'Morning survey' as the subject.")[2] == (
+            "The request still needs body."
+        )
+        assert bind_exact_literal_action(form, "Send an email to finn@example.org saying 'At the harbor'.")[2] == (
+            "The request still needs subject."
+        )
+        assert bind_exact_literal_action(form, "Send an email to finn@example.org or bob@example.org saying 'Hi'.")[0] is None
         assert not calls
         allowed = await chat_bound_operation.run_bound_operation(
             "Send finn@example.org the subject line 'Morning survey' and the text 'Meet at the harbor'."

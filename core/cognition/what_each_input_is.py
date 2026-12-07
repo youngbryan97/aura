@@ -303,6 +303,7 @@ class Held:
     computation: ComputedArgument | None = None
     utterance_digest: str = ""
     role_label: str = ""
+    role_designation: str = ""
     address_only: bool = False
     result_group: str | None = None
     component_index: int | None = None
@@ -720,7 +721,15 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
             relation = _quantity_genitive(token, doc[token.i + 1])
             if relation is not None and in_request(relation[0]) and in_request(token):
                 role_label = _role_label(relation[0])
-        literal = Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure, role_label=role_label)
+        role_designation = ""
+        if sort == "quoted words" and in_request(token):
+            roles = [noun for edge in token.children if edge.dep_ == "prep" and edge.lemma_ == "as"
+                     for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ == "NOUN"
+                     and all(child.dep_ == "det" and "Art" in child.morph.get("PronType") for child in noun.children)]
+            if len(roles) == 1:
+                role_designation = roles[0].lemma_
+        literal = Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure,
+                       role_label=role_label, role_designation=role_designation)
         predicate = _requested_governor(token, predicates)
         locator_owner = head.head
         if (head.dep_ == "prep" and locator_owner.dep_ in {"dobj", "obj"}
@@ -729,20 +738,27 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
             # of to the predicate. The literal has no internal qualifier. The
             # consuming contract still has to name this preposition and anchor.
             locator_owner = locator_owner.head
+        literal_children = {child.i for child in token.children if child.dep_ in ("det", "punct")}
+        if sort == "email address":
+            literal_children.update(child.i for child in token.children if any(
+                quote.idx in begins and written[begins[quote.idx]][0] == "quoted words"
+                and _is_quotative_complement(quote, predicates, begins, written) for quote in child.children
+            ))
         if token.dep_ in ("dobj", "obj") and predicate == head.i:
             out.append(replace(literal, clause_content=ClauseContent.DIRECT_OPERAND,
                                clause_at=_back(written, head.idx - ahead)))
         elif (token.dep_ == "pobj" and head.dep_ == "prep" and head.pos_ == "ADP"
               and head.lemma_.isalpha() and predicate == locator_owner.i
               and sum(child.dep_ in ("dobj", "obj") for child in locator_owner.children) == 1
-              and all(child.dep_ in ("det", "punct") for child in token.children)):
+              and all(child.i in literal_children for child in token.children)):
             operand = PrepositionalOperand(head.lemma_.casefold())
             out.append(replace(literal, clause_content=operand, clause_at=_back(written, locator_owner.idx - ahead),
                                construction_span=(_back(written, head.idx - ahead), end)))
         else:
             out.append(literal)
         if sort == "quoted words" and _is_quotative_complement(token, predicates, begins, written):
-            out.append(replace(literal, address_only=True, clause_content=ClauseContent.QUOTATION))
+            clause_at = _back(written, doc[predicate].idx - ahead) if predicate is not None else None
+            out.append(replace(literal, address_only=True, clause_content=ClauseContent.QUOTATION, clause_at=clause_at))
 
     for token in doc:
         if token.idx in begins:
@@ -2095,6 +2111,7 @@ def _addressed_arguments(
 ) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
     """Bind grammatical addresses declared by a schema before ranking unnamed roles."""
     by_label: dict[str, list[str]] = {}
+    by_designation: dict[str, list[str]] = {}
     requires_identity: set[str] = set()
     direct_roles: list[str] = []
     for name, info in fields.items():
@@ -2102,6 +2119,8 @@ def _addressed_arguments(
         if len(roles) == 1:
             role, = roles
             by_label.setdefault(role.label, []).append(name)
+            if role.designation:
+                by_designation.setdefault(role.designation, []).append(name)
             if role.requires_identity:
                 requires_identity.add(name)
             if role.direct_operand and name not in hers:
@@ -2114,7 +2133,8 @@ def _addressed_arguments(
         if (one.outside or one.utterance_digest != digest or one.at is None
                 or one.reference or one.asks):
             continue
-        for name in by_label.get(one.role_label, ()):
+        roles = set(by_label.get(one.role_label, ())) | set(by_designation.get(one.role_designation, ()))
+        for name in roles:
             mentions.setdefault(name, []).append(one)
 
     bound: dict[str, tuple[Any, Held]] = {}
@@ -3207,6 +3227,9 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
     if action.requires_option and action.requires_option not in inputs.given:
         return None, "", ""
+    missing = [name.replace("_", " ") for name in action.required_inputs if name not in inputs.given]
+    if missing:
+        return None, operation, f"The request still needs {', '.join(missing)}."
     if not inputs.ready or content not in inputs.given:
         return None, operation, "What exact words should Aura use?"
     source = inputs.came_from.get(content)
