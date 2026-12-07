@@ -39,7 +39,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger("Aura.Cognition.AskingHerSources")
 
 __all__ = ["CHECKED", "KEPT", "SOURCES", "THROWN_OUT", "UNCHECKED", "SourceRead", "Told", "asked", "consulted",
-           "decision_source_reads", "told_about", "wonder", "wonder_about_a_choice"]
+           "decision_source_reads", "the_part_that_answers", "told_about", "without_where_it_is_asked", "wonder",
+           "wonder_about_a_choice"]
 
 #: The retained source evidence for ordinary questions and unresolved decisions.
 KEPT = "what-she-was-told"
@@ -291,10 +292,62 @@ async def _her_memories(question: str, about: str) -> list[Told]:
 A_PAGE_READ = 60_000
 
 
-def the_part_that_answers(question: str, text: str) -> str:
+def without_where_it_is_asked(question: str, about: str) -> str:
+    """``question`` without the words that name ``about``, the place it is asked of: every page found for a question
+    about a place is about that place, so its name says nothing of which part of the page answers. The phrase that
+    names it goes whole where the question can be parsed ("in En Croissant", read off its Universal Dependencies), the
+    name alone where it cannot. ``question`` as it is where it does not name ``about``.
+
+    LIVE 7 December 2026, asked how a game is played against the computer in a chess program, the getting-started page
+    of that program was read from its "What is En Croissant?", nearer the question than anything else on it for the
+    program's name alone, and she took its steps for installing it as the way to play. Without the name, the sentence
+    that says to play a game against the computer is the nearest."""
+    import re
+
+    # Its words, written apart or joined by any mark ("en croissant", "En-Croissant", "chess.com").
+    name = r"[\W_]+".join(re.escape(word) for word in re.split(r"[\W_]+", str(about or "")) if word)
+    found = re.search(r"(?<![\w])" + name + r"(?![\w])", str(question or ""), re.IGNORECASE) if name else None
+    if found is None:
+        return str(question or "")
+    start, end = found.span()
+    try:
+        from core.language.universal_dependencies import parse
+
+        parsed = parse(question)
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.debug("the question was not parsed (%s); only the name is taken out of it", type(exc).__name__)
+        parsed = ()
+
+    def at(word: Any) -> tuple[int, int]:
+        held = word if word.start_char is not None else word.parent
+        return int(held.start_char), int(held.end_char)
+
+    for sentence in parsed:
+        words = list(sentence.words)
+        inside = {int(w.id) for w in words if start <= at(w)[0] and at(w)[1] <= end}
+        top = next((w for w in words if int(w.id) in inside and int(w.head) not in inside), None)
+        if top is None:
+            continue
+        # The name stands as where or of what the question is asked ("in it", "of it"): the phrase goes whole.
+        if str(top.deprel or "").split(":")[0] in ("obl", "nmod"):
+            phrase, left = {int(top.id)}, [int(top.id)]
+            while left:
+                above = left.pop()
+                below = [int(w.id) for w in words if int(w.head) == above]
+                phrase.update(below)
+                left.extend(below)
+            spans = [at(w) for w in words if int(w.id) in phrase]
+            start, end = min(a for a, _ in spans), max(b for _, b in spans)
+        break
+    rest = " ".join((question[:start] + " " + question[end:]).split())
+    return re.sub(r"\s+([?.!,;:])", r"\1", rest)
+
+
+def the_part_that_answers(question: str, text: str, about: str = "") -> str:
     """What a page says that answers ``question``: the sentence of it nearest the question in meaning, and the sentences
-    after it, as a person reading a page for one thing finds the place and reads on from there. "" where her sense of
-    what the words mean cannot be had now, and the page is read from its top as before.
+    after it, as a person reading a page for one thing finds the place and reads on from there. The place the question
+    is ``about`` does not find it (without_where_it_is_asked). "" where her sense of what the words mean cannot be had
+    now, and the page is read from its top as before.
 
     Until 6 December 2026 every page was kept by its first words, which on most pages are its menu and its title: asked
     how a meeting is scheduled in a video-calling program, the page that says to click its Schedule icon was kept as
@@ -313,7 +366,7 @@ def the_part_that_answers(question: str, text: str) -> str:
         sentences.extend(" ".join(s.text.split()) for s in (doc.sents if doc is not None else [line]) if s.text.strip())
     if not sentences or not str(question or "").strip():
         return ""
-    vectors = embed_sentences([question, *sentences])
+    vectors = embed_sentences([without_where_it_is_asked(question, about), *sentences])
     if len(vectors) != len(sentences) + 1:
         return ""
     matrix = np.asarray(vectors, dtype=np.float64)
@@ -347,7 +400,7 @@ async def _the_web(question: str, about: str) -> list[Told]:
             told[index] = replace(original, related_urls=roots)
             continue
         seen[digest] = len(told)
-        answers = await asyncio.to_thread(the_part_that_answers, question, page.text)
+        answers = await asyncio.to_thread(the_part_that_answers, question, page.text, about)
         told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(answers or page.text),
                          page.fetched_at, address=address, material_digest=digest, canonical_url=canonical))
     if not told:

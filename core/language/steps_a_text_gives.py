@@ -10,13 +10,17 @@ A step is a verb that puts an act to the one reading, read off the parse of the 
   "You will see the settings" says what comes of a step; it is no step.
 - A verb listed after a step, with no subject of its own ("can you play a game and tell me how it went").
 
+Steps offered as a choice ("check out the board, play a game against the computer or start a puzzle") are one step:
+read toward what the reader is doing, the one of them nearest it in meaning; read toward nothing, each in turn.
+
 A step is its verb and what it acts on, in the text's own words: without who is to do it or how it was put ("you can",
 "please"), when ("then", "first"), the other steps, or a clause of when, why or what comes of it hanging from it.
 What it acts on keeps the words that say which one ("the card that says Play Chess").
 
-The parse reads what a step is, so nothing here knows a word of any control, application or step. One closed class of
-English is named: the modals that say what may or must be done, which the parse does not tell apart from those that
-say what will be. A text that cannot be parsed gives no steps.
+The parse reads what a step is, so nothing here knows a word of any control, application or step. Two closed classes of
+English are named: the modals that say what may or must be done, which the parse does not tell apart from those that
+say what will be, and the coordinator that offers a choice, which it does not tell apart from one that adds. A text
+that cannot be parsed gives no steps.
 """
 from __future__ import annotations
 
@@ -39,6 +43,9 @@ _BESIDE_IT = frozenset({"advcl", "parataxis", "discourse", "vocative", "list"})
 #: What is said before a step's verb and is no part of the act: who is to do it and how it is put to them ("can you",
 #: "please"), and when ("then", "first").
 _SAID_BEFORE_IT = frozenset({"nsubj", "aux", "advmod", "cc", "mark", "punct", "discourse", "expl"})
+#: The coordinator that offers what it joins as a choice, one of them to be taken, where "and" and "then" add one to
+#: another.
+_ONE_OF = frozenset({"or"})
 
 
 def _relation(word: Any) -> str:
@@ -104,6 +111,19 @@ class _Sentence:
                 steps.add(int(word.id))
         return [w for w in self.words if int(w.id) in steps]
 
+    def choices(self, steps: set[int]) -> list[set[int]]:
+        """The steps offered as a choice: a step and those listed with it, where one of them is joined by "or"."""
+        offered = []
+        for word in self.words:
+            if int(word.id) not in steps:
+                continue
+            listed = {int(k.id) for k in self.of(word) if _relation(k) == "conj" and int(k.id) in steps}
+            together = [word, *(w for w in self.words if int(w.id) in listed)]
+            if listed and any(_relation(k) == "cc" and str(k.lemma or "").lower() in _ONE_OF
+                              for one in together for k in self.of(one)):
+                offered.append({int(word.id), *listed})
+        return offered
+
 
 def _start(word: Any) -> int:
     return int(word.start_char if word.start_char is not None else word.parent.start_char)
@@ -147,10 +167,12 @@ def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str) -> st
     return " ".join(said.split())
 
 
-def steps_in(text: str) -> list[str]:
+def steps_in(text: str, toward: str = "") -> list[str]:
     """The steps ``text`` tells its reader to take, in order, each in its own words; [] where it gives none. Each line
-    is read on its own, as the writer laid it out."""
-    found: list[str] = []
+    is read on its own, as the writer laid it out. Of steps offered as a choice, the one nearest ``toward`` in meaning
+    is taken, where it is given and her sense of what words mean can be had; else each is given in turn."""
+    found: list[tuple[str, int | None]] = []
+    offered: list[list[int]] = []
     for line in str(text or "").splitlines():
         if not line.strip():
             continue
@@ -158,5 +180,40 @@ def steps_in(text: str) -> list[str]:
             sentence = _Sentence(parsed)
             steps = sentence.steps()
             at = {int(w.id) for w in steps}
-            found.extend(step for step in (_step_text(sentence, verb, at, line) for verb in steps) if step)
-    return found
+            choices = sentence.choices(at) if toward.strip() else []
+            first = len(offered)
+            offered.extend([] for _ in choices)
+            for verb in steps:
+                step = _step_text(sentence, verb, at, line)
+                if not step:
+                    continue
+                among = next((first + n for n, one in enumerate(choices) if int(verb.id) in one), None)
+                if among is not None:
+                    offered[among].append(len(found))
+                found.append((step, among))
+    taken = _taken_of(toward, [[found[i][0] for i in one] for one in offered])
+    return [step for at, (step, among) in enumerate(found)
+            if among is None or taken.get(among) is None or offered[among][taken[among]] == at]
+
+
+def _taken_of(toward: str, offered: list[list[str]]) -> dict[int, int | None]:
+    """Of each choice of steps, the one nearest ``toward`` in meaning; none where the meaning cannot be had."""
+    offered_now = [(n, one) for n, one in enumerate(offered) if len(one) > 1]
+    if not offered_now:
+        return {}
+    from core.language.learned_matcher import embed_sentences
+
+    flat = [step for _, one in offered_now for step in one]
+    vectors = embed_sentences([toward, *flat])
+    if len(vectors) != len(flat) + 1:
+        return {}
+    import numpy as np
+
+    matrix = np.asarray(vectors, dtype=np.float64)
+    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+    near = matrix[1:] @ matrix[0]
+    taken, at = {}, 0
+    for n, one in offered_now:
+        taken[n] = int(np.argmax(near[at:at + len(one)]))
+        at += len(one)
+    return taken

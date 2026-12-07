@@ -239,7 +239,7 @@ def test_what_worked_is_kept_and_asked_first_the_next_time(monkeypatch):
     keep["finding_out_how"]["app"] = "en-croissant"
     how.kept_as_worked(keep)
 
-    async def no_sources(question, passed_over=()):
+    async def no_sources(question, passed_over=(), **_how):
         raise AssertionError("her sources are not asked for what she found out before")
 
     monkeypatch.setattr(how, "_what_her_sources_say", no_sources)
@@ -252,13 +252,13 @@ GETTING_STARTED = "Getting Started | En Croissant <https://encroissant.org/docs/
 
 
 def _pages(monkeypatch, pages):
-    async def asked(question, sources=()):
+    async def asked(question, sources=(), **_how):
         return [SimpleNamespace(source="the web", where=where, words=words) for where, words in pages]
 
     monkeypatch.setattr("core.cognition.asking_her_sources.asked", asked)
     monkeypatch.setattr(how, "_in_her_running_mind", lambda: True)
     monkeypatch.setattr("core.language.steps_a_text_gives.steps_in",
-                        lambda words: [step.strip() for step in words.split(".") if step.strip()])
+                        lambda words, toward="": [step.strip() for step in words.split(".") if step.strip()])
 
 
 def test_steps_that_did_not_get_her_there_are_passed_over_the_next_time(monkeypatch):
@@ -296,6 +296,70 @@ def test_kept_steps_that_did_not_work_are_asked_first_no_longer(monkeypatch):
     assert how.found_out_how(again, "play a game")["steps"] == ["Open a new tab with the + button"]
 
 
+def test_kept_steps_none_of_which_she_could_do_are_asked_first_no_longer(monkeypatch):
+    """LIVE 7 December 2026, steps for installing En Croissant were kept as how a game is begun in it. None named
+    anything she could see in it, so none was done, and every practice after asked them first."""
+    _pages(monkeypatch, [(GETTING_STARTED, "Download the .dmg file. Open the .dmg."),
+                         ("Playing | En Croissant <https://example.org/play>", "Open a new tab with the + button.")])
+    keep = _holding(["Download the .dmg file", "Open the .dmg"], done=[1])
+    keep["finding_out_how"]["app"] = "en-croissant"
+    keep["finding_out_how"]["read"]["play a game"]["where"] = f"the web: {GETTING_STARTED}"
+    how.kept_as_worked(keep)
+    later: dict = {}
+    assert asyncio.run(how.find_out_how(later, "play a game", "en-croissant"))
+    assert how.found_out_how(later, "play a game")["where"] == how.BEFORE
+    how.kept_as_not_working(later)
+    again: dict = {}
+    assert asyncio.run(how.find_out_how(again, "play a game", "en-croissant"))
+    assert how.found_out_how(again, "play a game")["steps"] == ["Open a new tab with the + button"]
+
+
+def test_the_place_a_question_is_asked_of_is_taken_out_of_it_whole(the_parse):
+    from core.cognition.asking_her_sources import without_where_it_is_asked
+
+    assert without_where_it_is_asked("How do I plan a route in Tidewater Charts?", "tidewater-charts") == (
+        "How do I plan a route?")
+    assert without_where_it_is_asked("How do I plan a route in Tidewater Charts?", "") == (
+        "How do I plan a route in Tidewater Charts?")
+    assert without_where_it_is_asked("How do I plan a route?", "tidewater charts") == "How do I plan a route?"
+
+
+def test_a_page_is_read_for_what_is_done_not_for_the_name_every_page_found_shares(the_parse, monkeypatch):
+    """Every sentence of a program's own guide names the program; asked how something is done in it, its "What is it?"
+    was nearer the question than the sentence that says how, for the name alone."""
+    from core.cognition.asking_her_sources import the_part_that_answers
+
+    page = ("What is Tidewater Charts?\nThis guide gets you going with Tidewater Charts.\n"
+            "Download the installer.\nExplore: open the chart view, log a voyage or plan a route with waypoints.")
+    looked_for = []
+
+    def meaning(texts):
+        looked_for.append(texts[0])
+        return [[1.0, 0.0] if "route" in text.lower() else [0.0, 1.0] for text in texts]
+
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", meaning)
+    part = the_part_that_answers("How do I plan a route in Tidewater Charts?", page, "tidewater-charts")
+    assert looked_for == ["How do I plan a route?"]
+    assert part.startswith("Explore: open the chart view")
+
+
+def test_of_steps_offered_as_a_choice_she_takes_the_one_toward_what_she_is_doing(the_parse, monkeypatch):
+    text = "Explore: open the chart view, log a voyage or plan a route with waypoints.\nThen save the route."
+    assert steps_in(text)[-4:] == ["open the chart view", "log a voyage", "plan a route with waypoints",
+                                   "save the route"]
+
+    def meaning(texts):
+        return [[1.0, 0.0] if "route" in text.lower() else [0.0, 1.0] for text in texts]
+
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", meaning)
+    taken = steps_in(text, "Plan a route to the harbour")
+    assert "open the chart view" not in taken and "log a voyage" not in taken
+    assert taken[-2:] == ["plan a route with waypoints", "save the route"]
+    # Where what the words mean cannot be had, each is given in turn, as read toward nothing.
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", lambda texts: [])
+    assert steps_in(text, "Plan a route to the harbour") == steps_in(text)
+
+
 def test_steps_she_was_told_and_steps_that_worked_in_the_pursuit_stay(monkeypatch):
     from core.runtime.what_she_learned import recall
 
@@ -315,7 +379,7 @@ def test_steps_she_was_told_and_steps_that_worked_in_the_pursuit_stay(monkeypatc
 def test_a_step_she_cannot_do_is_asked_about_and_its_own_steps_stand_where_it_stood(monkeypatch):
     answers = {"open a new tab": ["press the + button", "wait for the start page"]}
 
-    async def web(question, passed_over=()):
+    async def web(question, passed_over=(), **_how):
         for step, steps in answers.items():
             if step in question:
                 return steps, "https://example.org"
@@ -377,7 +441,7 @@ def at_a_finished_game(monkeypatch):
     async def read(*_args, **_kwargs):
         return current["screen"]
 
-    async def web(question, passed_over=()):
+    async def web(question, passed_over=(), **_how):
         asked.append(question)
         return ["open a new tab with the + button", "choose the Play Chess card"], "https://example.org/guide"
 
@@ -415,7 +479,7 @@ def test_told_how_in_what_she_was_asked_she_follows_those_steps(at_a_finished_ga
                                                                   her_running_mind):
     current, pressed, asked = at_a_finished_game
 
-    async def nothing_found(question, passed_over=()):
+    async def nothing_found(question, passed_over=(), **_how):
         asked.append(question)
         return [], ""
 

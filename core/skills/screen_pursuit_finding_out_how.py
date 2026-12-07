@@ -159,11 +159,14 @@ def _in_her_running_mind() -> bool:
     return ServiceContainer.get("global_workspace", default=None) is not None
 
 
-async def _what_her_sources_say(question: str, passed_over: Sequence[str] = ()) -> tuple[list[str], str]:
+async def _what_her_sources_say(question: str, passed_over: Sequence[str] = (), *, doing: str = "",
+                                app: str = "") -> tuple[list[str], str]:
     """The steps what her sources say of ``question`` gives, and where it was said: the first answer, the web's first,
-    that gives any, from a place not ``passed_over``. Asked only inside her running mind, as her other questions are,
-    and in a record of what was read of its own: a page's words never stand in the record of the undertaking that
-    acts."""
+    that gives any, from a place not ``passed_over``. A page is read for what she is ``doing``, not for the name of the
+    application she is doing it in, which every page found for it shares (without_where_it_is_asked); of steps a page
+    offers as a choice, she takes the one nearest what she is doing. Asked only inside her running mind, as her other
+    questions are, and in a record of what was read of its own: a page's words never stand in the record of the
+    undertaking that acts."""
     from core.cognition.asking_her_sources import SOURCES, asked
     from core.language.steps_a_text_gives import steps_in
     from core.security.content_provenance import turn_scope
@@ -171,12 +174,12 @@ async def _what_her_sources_say(question: str, passed_over: Sequence[str] = ()) 
     if not _in_her_running_mind():
         return [], ""
     with turn_scope():
-        told = await asked(question, sources=SOURCES)
+        told = await asked(question, about=_application_called(app), sources=SOURCES)
     for one in told:
         where = f"{getattr(one, 'source', '')}: {getattr(one, 'where', '')}"
         if where in passed_over:
             continue
-        steps = await asyncio.to_thread(steps_in, str(getattr(one, "words", "") or ""))
+        steps = await asyncio.to_thread(steps_in, str(getattr(one, "words", "") or ""), _plain(doing))
         if steps:
             return steps, where
     return [], ""
@@ -196,7 +199,7 @@ async def _found_out(keep: dict[str, Any], doing: str, app: str, question: str, 
         steps, where, came_from = list(kept["steps"]), BEFORE, str(kept.get("where") or "")
     else:
         logger.info("she asks: %s", question)
-        steps, where = await _what_her_sources_say(question, list(kept.get("passed_over") or []))
+        steps, where = await _what_her_sources_say(question, list(kept.get("passed_over") or []), doing=doing, app=app)
         came_from = where
     logger.info("how to %r in %r, as %s says: %s", doing[:60], app, where or "nothing", steps)
     if not steps:
@@ -360,10 +363,14 @@ def kept_as_worked(keep: dict[str, Any]) -> None:
 
 
 def kept_as_not_working(keep: dict[str, Any]) -> None:
-    """Steps she followed in this pursuit (one of them done) where what she was doing did not come of it: the place
-    they came from is passed over the next time she asks how it is done, and steps kept from a time they worked are
-    asked first no longer. Steps the person who asked told her are theirs to change, and stay as they were; so does
-    all she followed where something she was doing came of it in this pursuit."""
+    """Steps she followed in this pursuit (one of them done, or all of them kept from a time they worked) where what she
+    was doing did not come of it: the place they came from is passed over the next time she asks how it is done, and
+    steps kept from a time they worked are asked first no longer. Steps the person who asked told her are theirs to
+    change, and stay as they were; so does all she followed where something she was doing came of it in this pursuit.
+
+    LIVE 7 December 2026, steps for installing a chess program, kept as how a game is begun in it before a game had to
+    be answered to count as begun, were asked first in every practice after: none of them named anything she could see,
+    so none was done, and a pursuit with none done passed nothing over."""
     from core.runtime.what_she_learned import change
 
     following = keep.get("finding_out_how") or {}
@@ -371,7 +378,7 @@ def kept_as_not_working(keep: dict[str, Any]) -> None:
     if not app or following.get("worked"):
         return
     failed = {doing: str(held.get("from") or "") for doing, held in (following.get("read") or {}).items()
-              if held["done"] and held["where"] != TOLD}
+              if (held["done"] or held["where"] == BEFORE) and held["where"] != TOLD}
     if not failed:
         return
 
