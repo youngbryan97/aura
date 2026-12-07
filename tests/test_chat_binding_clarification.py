@@ -707,3 +707,42 @@ async def test_literal_terminal_command_preserves_working_directory_and_authorit
     name, arguments, scope = calls.pop()
     assert name == registration.name and scope == "privileged_mutation"
     assert arguments["command"] == "printf hello" and arguments["cwd"] == "/tmp/aura/reviews"
+
+
+@pytest.mark.asyncio
+async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.email_adapter import EmailAdapterSkill
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_no_reply
+
+    registration = _registration(EmailAdapterSkill, "external_io")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
+    calls = []
+
+    async def dispatch(name, arguments, **context):
+        assert context["extra_context"]["authorised_effect_scope"] == "external_io"
+        calls.append((name, arguments))
+        return {"ok": False, "status": "approval_required", "approval": {"id": "mail-approval"}}
+
+    async def no_reply(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        assert await chat_bound_operation.run_bound_operation("Write an email to finn@example.org.") is None
+        missing = await chat_bound_operation.run_bound_operation(
+            "Email finn@example.org with 'Morning survey' as the subject."
+        )
+        assert json.loads(missing.body)["status"] == "operation_arguments_open"
+        assert not calls
+        allowed = await chat_bound_operation.run_bound_operation(
+            "Send finn@example.org the subject line 'Morning survey' and the text 'Meet at the harbor'."
+        )
+    assert json.loads(allowed.body)["approval"] == {"id": "mail-approval"}
+    name, arguments = calls.pop()
+    assert name == registration.name
+    assert {"mode": "send", "to": "finn@example.org", "subject": "Morning survey",
+            "body": "Meet at the harbor"}.items() <= arguments.items()

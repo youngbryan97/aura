@@ -43,7 +43,7 @@ from pydantic import BaseModel, Field
 from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
 from core.being.welfare_transaction import WelfareTransaction
-from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent
+from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -179,14 +179,25 @@ def _record_send():
 
 class EmailInput(BaseModel):
     mode: str = Field("check", description="Mode: 'send', 'check', 'read', 'reply', 'search'")
-    to: Annotated[str | None, ArgumentType.MAILBOX_ADDRESS] = Field(None, description="Recipient email address (for 'send' mode)")
+    to: Annotated[
+        str | None, ArgumentType.MAILBOX_ADDRESS, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("to"),
+    ] = Field(None, description="Recipient email address (for 'send' mode)")
     subject: Annotated[str | None, ArgumentRole("subject line")] = Field(None, description="Email subject (for 'send' mode)")
-    body: Annotated[str | None, ClauseContent.QUOTATION] = Field(None, description="Email body (for 'send' / 'reply' mode)")
+    body: Annotated[
+        str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text"), ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND,
+        LiteralAction("send", requires_option="to", fixed_input=("mode", "send")),
+        LiteralAction("email", requires_option="to", fixed_input=("mode", "send")),
+    ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
     query: str | None = Field(None, description="IMAP search query (for 'search' mode)")
     limit: int = Field(10, description="Max results for 'check' / 'search'")
     in_reply_to: str | None = Field(None, description="Message-ID to reply to (internal use)")
     references: str | None = Field(None, description="References header (internal use)")
+
+    @classmethod
+    def literal_action_gap(cls, arguments: dict[str, Any]) -> str:
+        absent = [role for role in ("to", "subject", "body") if not str(arguments.get(role) or "").strip()]
+        return "This email needs " + ", ".join(absent) + " before it can be sent." if absent else ""
 
 
 class EmailAdapterSkill(BaseSkill):
@@ -517,6 +528,7 @@ class EmailAdapterSkill(BaseSkill):
         return {
             "ok": True,
             "message": f"Email sent to {recipient}",
+            "effect_verified": True,
             "subject": subject,
             "to": recipient,
         }

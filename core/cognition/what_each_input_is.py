@@ -2120,6 +2120,31 @@ def _addressed_clause_content(
                         and one.source == origin[1].source]
     if not observations:
         return {}, {}, []
+    if direct and len(targets) > 1:
+        # Distinct types may use the same grammatical relation. A mailbox
+        # operand and quoted text can coexist without competing for a role.
+        choices: dict[str, list[tuple[Any, Held]]] = {}
+        gaps: dict[str, str] = {}
+        for item in observations:
+            accepted = {}
+            for name in targets:
+                kind = _semantic_type(fields[name])
+                fits, value = _could_be(item, fields[name], kind) if kind is not None else (False, None)
+                if fits:
+                    accepted[name] = value
+            if len(accepted) != 1:
+                for name in accepted:
+                    gaps[name] = f"the {relation.value} fits several input contracts"
+                continue
+            (name, value), = accepted.items()
+            choices.setdefault(name, []).append((value, item))
+        placed = {}
+        for name, alternatives in choices.items():
+            if len({(item.at, item.source) for _, item in alternatives}) != 1:
+                gaps[name] = f"several values address this {relation.value}"
+            elif name not in gaps:
+                placed[name] = alternatives[0]
+        return placed, gaps, observations
     if len(targets) != 1 or len({(one.at, one.source) for one in observations}) != 1:
         return {}, dict.fromkeys(targets, f"the request does not establish one {relation.value} for this input"), observations
     name, = targets
@@ -3096,7 +3121,9 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
     if not inputs.ready or content not in inputs.given:
         return None, operation, "What exact words should Aura use?"
     source = inputs.came_from.get(content)
-    if source is None or source.at is None or source.clause_content is not ClauseContent.DIRECT_OPERAND:
+    if source is None or source.at is None or source.clause_content not in {
+        ClauseContent.DIRECT_OPERAND, ClauseContent.QUOTATION,
+    }:
         return None, operation, "The words to deliver are not a literal operand of this request."
 
     covered = {root.i, *(word.i for word in particles)}
@@ -3114,6 +3141,14 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
         if not tokens:
             return None, operation, "An option lacks a closed attachment to the requested content."
         covered.update(tokens)
+    labels = {role.label for role in _argument_metadata(form.model_fields[content]) if isinstance(role, ArgumentRole)}
+    content_terms = [word for word in doc if source.at[0] <= _back(written, word.idx - ahead) < source.at[1]]
+    if labels and content_terms and content_terms[0].i > root.i + 1:
+        label = doc[content_terms[0].i - 1]
+        if label.dep_ == "conj" and label.head.i in covered and _role_label(label) in labels:
+            covered.update(part.i for part in _role_words(label))
+            covered.update(word.i for word in label.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            covered.update(word.i for word in label.head.children if word.dep_ == "cc" and word.i < label.i)
     constraints = [
         (field, info, relation) for field, info in form.model_fields.items() for relation in _argument_metadata(info)
         if isinstance(relation, RelativeQuantity)
@@ -3135,7 +3170,13 @@ def bind_exact_literal_action(form: Any, said: str) -> tuple[dict[str, Any] | No
            and not any(left <= _back(written, word.idx - ahead) < right for left, right in spans)
            for word in doc if word.idx >= ahead):
         return None, operation, "The request includes words outside the literal delivery contract."
-    return dict(inputs.given), operation, ""
+    arguments = dict(inputs.given)
+    if action.fixed_input is not None:
+        name, value = action.fixed_input
+        if name not in form.model_fields or name in arguments:
+            return None, operation, "The request has a conflicting action selector."
+        arguments[name] = value
+    return arguments, operation, ""
 
 
 def _literal_option_tokens(
@@ -3145,6 +3186,8 @@ def _literal_option_tokens(
     if value.at is None or content.at is None or value.outside or value.reference or value.antecedent is not None:
         return set()
     metadata = _argument_metadata(info)
+    if value.clause_content is ClauseContent.DIRECT_OPERAND and value.clause_at == content.clause_at:
+        return {word.i for word in doc if value.at[0] <= _back(written, word.idx - ahead) < value.at[1]}
     if isinstance(value.clause_content, PrepositionalOperand) and value.construction_span is not None:
         if not any(isinstance(rule, PrepositionalOperand) and rule.preposition == value.clause_content.preposition
                    for rule in metadata):
@@ -3155,11 +3198,25 @@ def _literal_option_tokens(
         return {word.i for word in doc if begin <= _back(written, word.idx - ahead) < end}
     labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
     locators = {role.preposition for role in metadata if isinstance(role, PrepositionalOperand)}
-    if value.role_label not in labels or not locators:
+    if value.role_label not in labels:
         return set()
 
     def at(word: Any) -> int:
         return _back(written, word.idx - ahead)
+
+    if not locators:
+        carriers = [word for word in root.children if word.dep_ in {"dobj", "obj"}
+                    and word.pos_ == "NOUN" and _role_label(word) == value.role_label]
+        if len(carriers) != 1:
+            return set()
+        noun, = carriers
+        anchors = [word for word in noun.children if word.dep_ == "appos" and value.at[0] <= at(word) < value.at[1]]
+        if len(anchors) != 1:
+            return set()
+        anchor, = anchors
+        return {noun.i, anchor.i, *(word.i for word in _role_words(noun)),
+                *(word.i for head in (noun, anchor) for word in head.children
+                  if word.dep_ == "det" and "Art" in word.morph.get("PronType"))}
 
     holders = [
         (noun, noun.head) for noun in doc if noun.dep_ == "pobj" and noun.lemma_.casefold() == value.role_label

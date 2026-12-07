@@ -115,6 +115,7 @@ class LiteralAction:
     to_caller: bool = False
     requires_option: str | None = None
     object_kind: str | None = None
+    fixed_input: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
         for name in (self.predicate, self.particle or self.predicate):
@@ -124,13 +125,17 @@ class LiteralAction:
             raise ValueError("a literal delivery option must name an input field")
         if self.object_kind is not None and (not self.object_kind.isalpha() or self.object_kind != self.object_kind.casefold()):
             raise ValueError("a literal artifact needs a canonical object kind")
+        if self.fixed_input is not None and (
+            len(self.fixed_input) != 2 or not self.fixed_input[0].isidentifier() or not self.fixed_input[1].strip()
+        ):
+            raise ValueError("a literal action selector needs a field and a fixed value")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         result = handler(schema)
         forms = result.get("auraLiteralAction", [])
         return {**result, "auraLiteralAction": [*forms, {
             "predicate": self.predicate, "particle": self.particle, "to_caller": self.to_caller,
-            "requiresOption": self.requires_option, "objectKind": self.object_kind,
+            "requiresOption": self.requires_option, "objectKind": self.object_kind, "fixedInput": self.fixed_input,
         }]}
 
 
