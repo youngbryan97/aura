@@ -190,3 +190,19 @@ async def test_optional_self_context_leaves_the_completed_request_reading_intact
         assert result == expected == this_turn()
         assert not was_not_read(said)
         assert how.about_her_state() is None
+
+
+def test_work_reading_needs_the_exact_admitted_request_to_own_reply_coverage():
+    from dataclasses import replace
+
+    from core.runtime.what_this_turn_asks import Asked, hold, in_request_reading, is_done_and_not_said
+
+    said = "Make me an inventory app."
+    proposed = Asked(said, "program", "act")
+    with in_request_reading():
+        hold(proposed)
+        assert not is_done_and_not_said(said)
+        hold(replace(proposed, request_id="owned-work"))
+        assert is_done_and_not_said(said)
+        assert not is_done_and_not_said(said + " Tell me the answer to a different question.")
+        assert not is_done_and_not_said("inventory app")

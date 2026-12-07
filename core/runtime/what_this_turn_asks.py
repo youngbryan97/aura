@@ -164,16 +164,10 @@ def take(job: Any) -> None:
 
 
 def is_done_and_not_said(text: Any) -> bool:
-    """Whether what these words ask for is brought about by work of hers or by something done, so that the reply is to say so
-    and not to be it. LIVE 24 November 2026, asked for an app of her houseplants, "I'm building the plant-watering tracker
-    and will confirm here when it's ready" was refused for not covering the six things asked of the app, seven drafts
-    running, for over five minutes; and "I'm on it. Let me first look at what actually exists" as a plan let slip."""
-    asked = asked_by(text)
-    return asked is not None and (bool(asked.request_id) or (asked.acts and asked.effect in _DONE_AND_NOT_SAID))
-
-
-#: Kinds that are met by something being done, and not by what the reply says.
-_DONE_AND_NOT_SAID = frozenset({"program", "program_changed", "found", "on_machine", "sent", "kept", "resume", "status"})
+    """Whether this exact request has been taken up by the Work ledger."""
+    asked = this_turn()
+    words = _words(text)
+    return bool(asked is not None and asked.request_id and words and words == _words(asked.said))
 
 
 def licensed(text: Any, *effects: str) -> bool | None:

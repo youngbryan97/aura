@@ -12,7 +12,7 @@ from __future__ import annotations
 from core.container import ServiceContainer
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
-from core.runtime.what_this_turn_asks import asked_by
+from core.runtime.what_this_turn_asks import is_done_and_not_said
 from core.runtime.structured_input import (
     analyze_prompt_shape,
     answer_surface_token_floor,
@@ -1162,7 +1162,6 @@ def _only_hands_her_something_to_keep(user_message: str) -> bool:
 
 
 #: What a turn can ask for that a search of the web would only stand other people's pages beside.
-_NEEDS_NOTHING_LOOKED_UP = frozenset({"program", "program_changed", "document_read", "status", "resume", "kept", "on_machine"})
 
 
 async def _what_the_world_says_for_the_turn(
@@ -1199,10 +1198,7 @@ async def _what_the_world_says_for_the_turn(
         # Her browser ended on the page for this question: she answers from it, and a search would only stand other
         # pages beside it. LIVE 11 November 2026, r/nosleep read, this search fetched r/nosleep_gonewild into her turn.
         return None, effective_user_message
-    read = asked_by(user_message)
-    if read is not None and (read.request_id or read.effect in _NEEDS_NOTHING_LOOKED_UP):
-        # Read as asking for nothing from outside: what she says of it, makes of it or reads of it is not on the web.
-        logger.info("Nothing is looked up for this turn: it was read as %s.", read.effect)
+    if is_done_and_not_said(user_message):
         return None, effective_user_message
     looking_began = time.monotonic()
     try:
