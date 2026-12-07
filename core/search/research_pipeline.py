@@ -1128,22 +1128,29 @@ class ResearchSearchPipeline:
                 if not ok:
                     return None
                 text = await browser.read_content()
-                cleaned = _normalize_text(text, limit=60000)
-                if len(cleaned) < 200:
+                if not text:
                     return None
-                title = hit.title
-                try:
-                    if browser.page is not None:
-                        title = _normalize_text(await browser.page.title(), limit=220) or hit.title
-                except (RuntimeError, AttributeError, TypeError):
-                    title = hit.title
+                observation = browser.receipts()["extraction"]
+                _, separator, material = text.partition("\n\n")
+                address = observation.get("final_url")
+                when = observation.get("retrieved_at")
+                if (observation.get("page_bound") is not True or not separator or not isinstance(address, str) or not address
+                        or type(when) not in (int, float) or not 0 < when <= _now()
+                        or hashlib.sha256(material.encode("utf-8", "replace")).hexdigest()
+                        != observation.get("delivered_body_sha256")):
+                    return None
+                if len(material) < 200:
+                    return None
                 return SearchPage(
                     url=hit.url,
-                    title=title,
-                    text=cleaned,
+                    title=observation.get("title") or hit.title,
+                    text=material,
                     snippet=hit.snippet,
                     source_engine=f"{hit.source_engine}|browser",
                     position=hit.position,
+                    fetched_at=when,
+                    resolved_url=address,
+                    canonical_url=str(observation.get("canonical_url") or ""),
                 )
             finally:
                 await browser.close()

@@ -45,6 +45,7 @@ from core.runtime.lockdep import checked_async_lock
 from core.runtime.page_gateway import get_page_gateway, page_script
 from core.runtime.runtime_hygiene import get_runtime_hygiene
 from core.runtime.wall_clock import monotonic_time
+from core.utils.readable_text import published_canonical_address
 
 from .phantom_browser_arrival import _NAVIGATION_MS, _ArrivesWhereItWasSent
 from .phantom_browser_frames import _ReadsItsFrames
@@ -1100,10 +1101,12 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
         """Extract page content by scoring likely article/content containers, or a document's text."""
         principal = self._effective_principal(principal)
         document = self._document_on_the_page()
+        page = self.page
+        allowed_url = document["url"] if document else str(getattr(page, "url", "") or "")
         verdict = authorize_browser_action(
             BrowserAction.READ,
             principal=principal,
-            url=document["url"] if document else str(getattr(self.page, "url", "") or ""),
+            url=allowed_url,
         )
         self._last_verdict = verdict.to_dict()
         if not verdict.allowed:
@@ -1114,6 +1117,8 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             self._last_extraction = {
                 "schema": "aura.capabilities.phantom_browser.extraction.v1",
                 "final_url": document["url"],
+                "page_bound": True,
+                "delivered_body_sha256": hashlib.sha256(text[:self.MAX_EXTRACT_CHARS].encode("utf-8", "replace")).hexdigest(),
                 "title": str(document["title"])[:200],
                 "retrieved_at": time.time(),
                 "characters": len(text),
@@ -1126,13 +1131,12 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             }
             return f"# {document['title']}\n\n{text[:self.MAX_EXTRACT_CHARS]}"
         try:
-            if not self.page:
+            if page is None:
                 return ""
 
-            title = await self.page.title()
             await show_activity(self, "reading")
-
-            candidate_blocks = await get_page_gateway().read(self.page, page_script("""() => {
+            observation = await get_page_gateway().read(page, page_script("""({authorizedUrl, maxChars}) => {
+                if (location.href !== authorizedUrl) return null;
                 function isVisible(el) {
                     const style = window.getComputedStyle(el);
                     const rect = el.getBoundingClientRect();
@@ -1176,22 +1180,40 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
                                 tag: (el.tagName || '').toLowerCase(),
                                 id: (el.id || ''),
                                 class_name: (el.className || '').toString(),
-                                text,
+                                text: text.slice(0, maxChars),
+                                raw_characters: text.length,
                                 paragraph_count: el.querySelectorAll('p, li, blockquote').length,
                                 heading_count: el.querySelectorAll('h1, h2, h3, h4').length,
                                 link_density: text.length ? (linkText.length / text.length) : 0,
                             });
+                            if (blocks.length === 24) return blocks;
                         }
                     }
-                    return blocks.slice(0, 24);
+                    return blocks;
                 }
 
-                return collectCandidates();
-            }"""))
+                const wholeBody = document.body?.innerText || '';
+                return {
+                    url: location.href,
+                    title: document.title || '',
+                    canonical: Array.from(document.head?.querySelectorAll('link[rel~=canonical i][href]') || [])
+                        .map(link => link.href),
+                    blocks: collectCandidates(),
+                    body: wholeBody.slice(0, maxChars),
+                    body_characters: wholeBody.length
+                };
+            }"""), {"authorizedUrl": allowed_url, "maxChars": self.MAX_EXTRACT_CHARS})
+            if (not isinstance(observation, dict) or observation.get("url") != allowed_url
+                    or str(page.url) != allowed_url):
+                self._last_extraction = {}
+                return ""
+            title = str(observation.get("title") or "")
+            candidate_blocks = observation.get("blocks")
 
             best_text = ""
             best_score = float("-inf")
             selected_label = "none"
+            raw_characters = 0
             for block in list(candidate_blocks or []):
                 if not isinstance(block, dict):
                     continue
@@ -1201,25 +1223,31 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
                     best_score = score
                     best_text = text
                     selected_label = str(block.get("selector") or block.get("tag") or "block")
+                    raw_characters = int(block.get("raw_characters") or 0)
 
             if len(best_text) < 200:
-                fallback_text = await get_page_gateway().read(self.page, page_script("() => document.body.innerText"))
-                fallback_text = _clean_extracted_page_text(str(fallback_text or ""))
+                fallback_text = _clean_extracted_page_text(str(observation.get("body") or ""))
                 if len(fallback_text) > len(best_text):
                     best_text = fallback_text
                     # The scored container lost to a raw body dump. That is a
                     # materially different extraction and the caller could
                     # not tell (CP126 ``808c3430``).
                     selected_label = "body_fallback"
+                    raw_characters = int(observation.get("body_characters") or 0)
 
+            body = best_text[:self.MAX_EXTRACT_CHARS]
+            omitted = max(0, raw_characters - self.MAX_EXTRACT_CHARS)
             self._last_extraction = {
                 "schema": "aura.capabilities.phantom_browser.extraction.v1",
-                "final_url": str(getattr(self.page, "url", "") or ""),
-                "title": str(title)[:200],
+                "final_url": allowed_url,
+                "page_bound": True,
+                "canonical_url": published_canonical_address(observation.get("canonical") or (), allowed_url),
+                "delivered_body_sha256": hashlib.sha256(body.encode("utf-8", "replace")).hexdigest(),
+                "title": title[:200],
                 "retrieved_at": time.time(),
                 "characters": len(best_text),
-                "truncated": len(best_text) > self.MAX_EXTRACT_CHARS,
-                "omitted_characters": max(0, len(best_text) - self.MAX_EXTRACT_CHARS),
+                "truncated": omitted > 0,
+                "omitted_characters": omitted,
                 "selected_block": selected_label,
                 "content_sha256": hashlib.sha256(
                     best_text.encode("utf-8", "replace")
@@ -1231,7 +1259,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
                 "extraction": "heuristic_scored_container",
             }
             await show_activity(self, "reading", stage="completed")
-            return f"# {title}\n\n{best_text[:self.MAX_EXTRACT_CHARS]}"
+            return f"# {title}\n\n{body}"
         except (
             OSError,
             ConnectionError,

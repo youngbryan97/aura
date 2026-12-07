@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from unicodedata import normalize
 from urllib.parse import urljoin, urlparse
 
-__all__ = ["SENTENCE_END", "prose_paragraphs", "prose_of", "published_canonical_url", "source_text_digest"]
+__all__ = ["SENTENCE_END", "prose_paragraphs", "prose_of", "published_canonical_address", "published_canonical_url", "source_text_digest"]
 
 
 SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*(?:\s|$)")
@@ -65,13 +66,18 @@ def published_canonical_url(body: str, address: str) -> str:
     head = BeautifulSoup(body, "html.parser", parse_only=SoupStrainer("head")).head
     if head is None:
         return ""
+    links = (str(link["href"]) for link in head.find_all("link", href=True)
+             if "canonical" in (rel.casefold() for rel in (link.get("rel") or ())))
+    return published_canonical_address(links, address)
+
+
+def published_canonical_address(links: Iterable[str], address: str) -> str:
+    """Read the common web address of canonical links observed on one page."""
     canonicals = set()
-    for link in head.find_all("link", href=True):
-        if "canonical" not in (rel.casefold() for rel in (link.get("rel") or ())):
-            continue
+    for link in links:
         try:
-            parsed = urlparse(urljoin(address, str(link["href"])))
-        except ValueError:
+            parsed = urlparse(urljoin(address, link))
+        except (TypeError, ValueError):
             return ""
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
             return ""

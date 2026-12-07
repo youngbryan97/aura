@@ -264,12 +264,12 @@ async def test_research_pipeline_prioritizes_exact_title_page(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_phantom_browser_read_content_prefers_article_block_over_chrome():
     class _FakePage:
-        async def title(self):
-            return "Future Story"
+        url = "https://example.org/future-story"
 
-        async def evaluate(self, script):
+        async def evaluate(self, script, observation):
+            assert observation["authorizedUrl"] == self.url
             if "collectCandidates" in script:
-                return [
+                return {"url": self.url, "title": "Future Story", "blocks": [
                     {
                         "tag": "div",
                         "id": "header",
@@ -290,9 +290,7 @@ async def test_phantom_browser_read_content_prefers_article_block_over_chrome():
                         "paragraph_count": 3,
                         "link_density": 0.02,
                     },
-                ]
-            if "document.body.innerText" in script:
-                return "Home About Subscribe Contact"
+                ], "body": "Home About Subscribe Contact", "canonical": []}
             raise AssertionError(f"Unexpected script: {script[:80]}")
 
     browser = PhantomBrowser(visible=False, principal="grounded_search_test")

@@ -773,3 +773,52 @@ async def test_page_budget_keeps_completed_reads_when_a_replacement_stalls(tmp_p
         "requested": 2, "attempted": 3, "opened": 1, "budget_ended": True,
     }
     assert {row["url"] for row in result["chunks"] if row["fetched"]} == {hits[0].url}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", [False, True])
+async def test_rendered_research_carries_the_browser_receipt_into_its_passages(tmp_path, monkeypatch, mismatch):
+    from hashlib import sha256
+
+    from core.capabilities import phantom_browser
+    from core.utils.readable_text import source_text_digest
+
+    original = "https://example.org/start"
+    resolved = "https://example.org/rendered"
+    canonical = "https://example.net/archive"
+    material = "The report measured tidal changes and sediment transport in the harbour. " * 5
+    at = time.time() - 2
+    hit = SearchHit("Research candidate", original, position=1)
+
+    class Browser:
+        async def ensure_ready(self):
+            return True
+
+        async def browse(self, address):
+            assert address == original
+            return True
+
+        async def read_content(self):
+            return f"# Report\n\n{material}"
+
+        def receipts(self):
+            return {"extraction": {
+                "page_bound": True, "final_url": resolved, "canonical_url": canonical,
+                "title": "Report", "retrieved_at": at,
+                "delivered_body_sha256": sha256((material + ("changed" if mismatch else "")).encode()).hexdigest(),
+            }}
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(phantom_browser, "PhantomBrowser", lambda **_: Browser())
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "observations.jsonl"))
+    page = await pipeline._fetch_page_with_browser(hit)
+    if mismatch:
+        assert page is None
+        return
+    readings = pipeline._rerank_chunks("harbour sediment", ["harbour sediment"], [page], [hit])
+    assert readings[0]["fetched_at"] == at
+    assert readings[0]["resolved_url"] == resolved and readings[0]["canonical_url"] == canonical
+    assert readings[0]["material_digest"] == source_text_digest(material)
+    assert "Report" not in readings[0]["text"]

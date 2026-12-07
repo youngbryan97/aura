@@ -8212,7 +8212,7 @@
       "callee": "core.runtime.page_gateway.get_page_gateway().read",
       "canonical_owner": false,
       "category": "page_gateway",
-      "count": 2,
+      "count": 1,
       "path": "core/capabilities/phantom_browser.py",
       "scope": "<module>.PhantomBrowser.read_content"
     },
@@ -17674,6 +17674,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "8107e324d9859d9497a42b7d52476471d9be44ba836f066e7628f273286fb864",
+  "inventory_sha256": "b8b16bc263bb68d914e84981ee258dcac202235a0965cbae97f9733d68c7ad9e",
   "schema_version": 1
 }

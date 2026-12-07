@@ -184,3 +184,23 @@ def test_the_click_path_falls_back_rather_than_giving_up():
     ordinary = source.index("await get_page_gateway().click(element, ")
     forced = source.index('dispatch_event("click")')
     assert ordinary < forced
+
+
+async def test_rendered_text_and_publisher_are_recorded_by_the_same_browser_read(browser):
+    import hashlib
+
+    url = "https://example.com/observed-edition"
+    canonical = "https://example.com/original-edition"
+    text = "A record of the water levels describes how the reservoir changed after spring rain. " * 4
+    html = (f'<head><title>Reservoir report</title><link rel="canonical" href="{canonical}#p1"></head>'
+            f"<main><p>{text}</p></main>")
+    await browser.page.route(url, lambda route: route.fulfill(status=200, content_type="text/html", body=html))
+    await browser.page.goto(url)
+    rendered = await browser.read_content(principal="owner")
+    receipt = browser.receipts()["extraction"]
+    title, separator, body = rendered.partition("\n\n")
+
+    assert separator and title == "# Reservoir report" and text.strip() in body
+    assert receipt["page_bound"] is True
+    assert receipt["final_url"] == url and receipt["canonical_url"] == canonical
+    assert receipt["delivered_body_sha256"] == hashlib.sha256(body.encode()).hexdigest()
