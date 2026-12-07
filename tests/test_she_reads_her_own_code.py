@@ -521,6 +521,19 @@ class TestTheChoiceIsHersAndHasAReason:
 
     ASKED = "Show me a piece of your own code that you find interesting and why it interests you."
 
+    @pytest.fixture(autouse=True)
+    def _a_recorded_disposition(self, tmp_path, monkeypatch):
+        import json
+
+        from core.self import source_excerpt
+
+        beliefs = tmp_path / "beliefs.json"
+        beliefs.write_text(json.dumps({"beliefs": [
+            {"content": "My code is my body and its upkeep matters.", "confidence": 0.91},
+        ], "self_model": {"core_values": ["Truth"]}}))
+        monkeypatch.setattr(source_excerpt, "_beliefs_path", lambda: beliefs)
+        monkeypatch.setattr(source_excerpt, "_recorded_source_involvement", list)
+
     def test_the_pick_carries_a_recorded_reason(self):
         from core.self.source_excerpt import excerpt_of_standing_interest
 

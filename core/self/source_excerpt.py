@@ -29,6 +29,8 @@ could not open it.
 """
 from __future__ import annotations
 
+import ast
+import hashlib
 import json
 import logging
 import os
@@ -537,6 +539,57 @@ def _distinct_excerpts(topic: str, limit: int = _EVIDENCE_EXCERPTS) -> list[Sour
     return found
 
 
+def _registered_entrypoint(registration: Any) -> SourceExcerpt | None:
+    """Read a single skill's entrypoint from the file version in its registration."""
+    from core.skills.discovery import _MAX_SKILL_SOURCE_BYTES
+
+    expected = getattr(registration, "source_sha256", "")
+    relative = getattr(registration, "source_path", "")
+    owner = getattr(registration, "class_name", "")
+    if not expected or not relative or not owner or Path(relative).is_absolute():
+        return None
+    try:
+        path = (_SOURCE_ROOT / relative).resolve()
+        if not _is_source_file(path):
+            return None
+        with path.open("rb") as stream:
+            raw = stream.read(_MAX_SKILL_SOURCE_BYTES + 1)
+        if len(raw) > _MAX_SKILL_SOURCE_BYTES or hashlib.sha256(raw).hexdigest() != expected:
+            return None
+        code = raw.decode("utf-8")
+        tree = ast.parse(code, filename=relative)
+    except (OSError, RuntimeError, SyntaxError, UnicodeError, ValueError):
+        return None
+
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == owner]
+    if len(classes) != 1:
+        return None
+    methods = [node for node in classes[0].body
+               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "execute"]
+    if len(methods) != 1:
+        return None
+    method, = methods
+    start = method.lineno
+    stop = min(method.end_lineno or start, start + _MAX_EXCERPT_LINES - 1)
+    excerpt = "\n".join(code.splitlines()[start - 1:stop]).rstrip()
+    if len(excerpt) > _MAX_EXCERPT_CHARS:
+        excerpt = excerpt[:_MAX_EXCERPT_CHARS].rpartition("\n")[0].rstrip()
+        stop = start + excerpt.count("\n")
+    if not excerpt:
+        return None
+    return SourceExcerpt(path.relative_to(_SOURCE_ROOT).as_posix(), start, stop, excerpt, f"{owner}.execute")
+
+
+def _registered_source_readings(topic: str) -> list[tuple[str, SourceExcerpt | None]]:
+    """Resolve exact owned names before considering unrelated source passages."""
+    from core.capability_engine import live_capability_engine
+    from core.runtime.named_referents import named_referents
+
+    registrations = dict(getattr(live_capability_engine(), "skills", None) or {})
+    named = named_referents(topic, {name: (name,) for name in registrations})
+    return [(name, _registered_entrypoint(registrations[name])) for name in named[:_EVIDENCE_EXCERPTS]]
+
+
 def source_evidence_brief(request: Any = "", *, max_chars: int = 1800) -> str:
     """Real code from her own tree, for a turn that is about her code.
 
@@ -562,6 +615,27 @@ def source_evidence_brief(request: Any = "", *, max_chars: int = 1800) -> str:
         "[YOUR OWN SOURCE — NOTES, NOT A REPLY]",
         "Read from the source tree moments ago, each with the file and line it lives at:",
     ]
+
+    registered = _registered_source_readings(topic)
+    if registered:
+        closing = "[END YOUR OWN SOURCE]"
+        room = max_chars - len("\n".join(lines)) - len(closing) - 2
+        for index, (name, excerpt) in enumerate(registered):
+            header = f"Registered entrypoint for {name}:"
+            allowance = room // (len(registered) - index) - len(header) - 2
+            if excerpt:
+                location = f"{excerpt.relative_path}:{excerpt.start_line} ({excerpt.symbol})"
+                fence = "\n\n```python\n"
+                body = excerpt.text
+                if len(body) > allowance - len(location) - len(fence) - 4:
+                    body = body[:max(0, allowance - len(location) - len(fence) - 4)].rpartition("\n")[0]
+                detail = f"{location}{fence}{body}\n```" if body else location
+            else:
+                detail = "No own entrypoint was read from the registered source version."
+            if len(detail) <= allowance:
+                lines.extend((header, detail))
+                room -= len(header) + len(detail) + 2
+        return "\n".join((*lines, closing)) if room >= 0 else ""
 
     # What is already on the table. Without this she disowns her own true
     # excerpt: live 2026-08-04 she showed core/mycelium.py:88 and, asked one
@@ -916,6 +990,13 @@ def grounded_excerpt_reply(request: Any = "") -> str:
     """
     if not source_tree_is_readable():
         return ""
+    registered = _registered_source_readings(str(request or ""))
+    if registered:
+        return "\n\n".join(
+            f"Registered entrypoint for {name}.\n\n{excerpt.rendered()}" if excerpt
+            else f"I couldn't read an entrypoint for {name} from its registered source version."
+            for name, excerpt in registered
+        )
     interest = None
     try:
         interest = excerpt_of_standing_interest()

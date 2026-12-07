@@ -286,3 +286,37 @@ def test_a_real_excerpt_is_available_without_any_phrase_matching():
     reply = grounded_excerpt_reply("show me how you're actually built")
     assert reply
     assert re.search(r"\b[\w/]+\.py:\d+", reply), reply[:200]
+
+
+def test_a_named_skill_reads_its_current_registered_entrypoint(monkeypatch):
+    from dataclasses import dataclass, replace
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from core import capability_engine
+    from core.self import source_excerpt
+
+    @dataclass
+    class Registration:
+        source_path: str
+        class_name: str
+        source_sha256: str
+
+    path = "core/skills/computer_use.py"
+    source = (source_excerpt._SOURCE_ROOT / path).read_bytes()
+    registration = Registration(path, "ComputerUseSkill", sha256(source).hexdigest())
+    skills = {"computer_use": registration}
+    monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: SimpleNamespace(skills=skills))
+
+    question = "Show the source for computer_use.pursue_on_screen"
+    brief = source_excerpt.source_evidence_brief(question)
+    assert path in brief and "ComputerUseSkill.execute" in brief
+    assert "refused_while_turned_aside" in brief
+    assert brief.count("```") == 2 and brief.endswith("[END YOUR OWN SOURCE]")
+    assert len(brief) <= 1800
+    assert path in source_excerpt.grounded_excerpt_reply(question)
+
+    skills["computer_use"] = replace(registration, source_sha256="0" * 64)
+    stale = source_excerpt.source_evidence_brief(question)
+    assert "No own entrypoint was read from the registered source version" in stale
+    assert path not in stale and "refused_while_turned_aside" not in stale

@@ -2460,7 +2460,7 @@ def _run_cognitive_engine_chat_turn_compact_binding_finished_at(context, desktop
         )
     return compact_binding_finished_at, mode
 
-def _run_cognitive_engine_chat_turn_desktop_binding_finished_at(effective_user_message, sensory_evidence_payload, state_native_output_owner, visible):
+async def _run_cognitive_engine_chat_turn_desktop_binding_finished_at(effective_user_message, sensory_evidence_payload, state_native_output_owner, visible):
     desktop_binding_finished_at = time.perf_counter()
     engine_user_message = str(effective_user_message or "")
     if sensory_evidence_payload:
@@ -2526,8 +2526,8 @@ def _run_cognitive_engine_chat_turn_desktop_binding_finished_at(effective_user_m
         from core.self.source_excerpt import source_evidence_brief
 
         _source_brief = (
-            source_evidence_brief(visible)
-            if not state_native_output_owner and _turn_may_concern_own_source(visible)
+            await asyncio.to_thread(source_evidence_brief, visible)
+            if not state_native_output_owner and await asyncio.to_thread(_turn_may_concern_own_source, visible)
             else ""
         )
         if _source_brief:
@@ -3524,7 +3524,7 @@ async def _run_cognitive_engine_chat_turn(
         expression_frame_ms = _run_cognitive_engine_chat_turn_existing_style_contract(bounded_planning_contract, capability_inventory_contract, context, conversation_recall_context, identity_continuity_contract, memory_state_contract, require_engine, retained_memory_evidence_context, visible)
         _run_cognitive_engine_chat_turn_part_8(context, visible)
     compact_binding_finished_at, mode = _run_cognitive_engine_chat_turn_compact_binding_finished_at(context, desktop_execution_contract, mode)
-    desktop_binding_finished_at, engine_user_message = _run_cognitive_engine_chat_turn_desktop_binding_finished_at(effective_user_message, sensory_evidence_payload, state_native_output_owner, visible)
+    desktop_binding_finished_at, engine_user_message = await _run_cognitive_engine_chat_turn_desktop_binding_finished_at(effective_user_message, sensory_evidence_payload, state_native_output_owner, visible)
     evidence_binding_finished_at = time.perf_counter()
 
     engine_user_message = _compose_the_engine_message(
