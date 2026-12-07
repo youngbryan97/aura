@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.component_health import ComponentHealth
+from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.DynamicValueGraph")
@@ -303,9 +305,9 @@ class DynamicValueGraph:
         self._nodes: Dict[str, ValueNode] = {}
         self._mutation_log: List[ValueMutation] = []
         self._cycle_count: int = 0
-        _DATA_DIR.mkdir(parents=True, exist_ok=True)
-        self._load()
-        if not self._nodes:
+        self._checkpoint_health = ComponentHealth(None, "the value graph checkpoint has not been read")
+        self._checkpoint_available = self._load()
+        if self._checkpoint_available and not self._nodes:
             # Nothing persisted — a fresh install, or any runtime with its
             # own state root. The graph must not come up EMPTY: the
             # high-risk-tool restraint in core/agency/agency_core.py reads
@@ -363,6 +365,8 @@ class DynamicValueGraph:
         Returns:
             List of mutations applied.
         """
+        if not self._checkpoint_available:
+            raise RuntimeError("value evolution needs a readable checkpoint")
         self._cycle_count += 1
         rollbacks = self._check_rollbacks()
         mutations: List[ValueMutation] = []
@@ -678,6 +682,8 @@ class DynamicValueGraph:
 
     def _save(self) -> bool:
         """Persist the value graph to disk."""
+        if not self._checkpoint_available:
+            return False
         try:
             _DATA_DIR.mkdir(parents=True, exist_ok=True)
             data = {
@@ -688,25 +694,70 @@ class DynamicValueGraph:
             }
             atomic_write_text(_GRAPH_PATH, json.dumps(data, indent=2, default=str), durable=False)
         except (OSError, TypeError, ValueError) as exc:
-            logger.debug("Value graph save failed: %s", exc)
+            self._record_checkpoint_failure("write", exc)
             return False
+        self._checkpoint_health = ComponentHealth(
+            1.0, "the value graph checkpoint was written", measurement_source="value_graph.checkpoint",
+        ).at_sample()
         return True
 
-    def _load(self) -> None:
-        """Load the value graph from disk."""
+    def _load(self) -> bool:
+        """Read the checkpoint before exposing any of its nodes."""
         try:
-            if not _GRAPH_PATH.exists():
-                return
-            data = json.loads(_GRAPH_PATH.read_text())
-            self._cycle_count = int(data.get("cycle_count", 0))
-            for name, node_data in data.get("nodes", {}).items():
-                self._nodes[name] = ValueNode.from_dict(node_data)
-            logger.info(
-                "Value graph restored: %d nodes, cycle=%d",
-                len(self._nodes), self._cycle_count,
-            )
-        except (OSError, ConnectionError, TimeoutError) as exc:
-            logger.debug("Value graph load failed: %s", exc)
+            encoded = _GRAPH_PATH.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            self._checkpoint_health = ComponentHealth(
+                None, "the value graph has no saved checkpoint", measurement_source="value_graph.checkpoint",
+            ).at_sample()
+            return True
+        except (OSError, UnicodeError) as exc:
+            self._record_checkpoint_failure("read", exc)
+            return False
+        try:
+            data = json.loads(encoded)
+            if not isinstance(data, dict):
+                raise ValueError("the value graph checkpoint is not an object")
+            cycle = data.get("cycle_count", 0)
+            records = data.get("nodes")
+            if type(cycle) is not int or cycle < 0 or not isinstance(records, dict):
+                raise ValueError("the value graph checkpoint has an invalid cycle or node collection")
+            nodes = {}
+            for name, record in records.items():
+                if not name or not isinstance(record, dict) or record.get("name") != name:
+                    raise ValueError("a value graph checkpoint node has no matching identity")
+                weight = record.get("weight")
+                if type(weight) not in (int, float) or not 0.0 <= weight <= 1.0:
+                    raise ValueError("a value graph checkpoint node has no valid weight")
+                node = ValueNode.from_dict(record)
+                if (not 0.0 <= node.origin_weight <= 1.0 or node.total_evidence_count < 0
+                        or any(not math.isfinite(stamp) or stamp < 0.0 for stamp in (
+                            node.created_at, node.last_updated, node.adoption_timestamp, node.rollback_deadline,
+                        ))
+                        or any(not target or type(strength) not in (int, float) or not -1.0 <= strength <= 1.0
+                               for target, strength in node.edges.items())):
+                    raise ValueError("a value graph checkpoint node contains invalid stored observations")
+                nodes[name] = node
+        except (TypeError, ValueError, OverflowError) as exc:
+            self._record_checkpoint_failure("read", exc)
+            return False
+        self._nodes = nodes
+        self._cycle_count = cycle
+        self._checkpoint_health = ComponentHealth(
+            1.0, "the value graph checkpoint was read", measurement_source="value_graph.checkpoint",
+        ).at_sample()
+        logger.info("Value graph restored: %d nodes, cycle=%d", len(nodes), cycle)
+        return True
+
+    def _record_checkpoint_failure(self, operation: str, error: Exception) -> None:
+        self._checkpoint_health = ComponentHealth(
+            0.0, f"value graph checkpoint {operation} failed: {type(error).__name__}",
+            measurement_source="value_graph.checkpoint",
+        ).at_sample()
+        record_degradation(f"dynamic_value_graph.checkpoint.{operation}", error)
+
+    def observe_health(self) -> ComponentHealth:
+        """Report the result of the actual checkpoint operation."""
+        return self._checkpoint_health
 
     # ── Events ──────────────────────────────────────────────────────────
 

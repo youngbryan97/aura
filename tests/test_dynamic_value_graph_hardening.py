@@ -6,10 +6,12 @@ state, from evidence against it, or from non-finite numbers.
 """
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
 
+from core.adaptation import dynamic_value_graph as module
 from core.adaptation.dynamic_value_graph import (
     DynamicValueGraph,
     EvidenceType,
@@ -45,6 +47,51 @@ class TestCorruptStateFailsClosed:
     def test_known_status_is_preserved(self):
         node = ValueNode.from_dict({"name": "y", "weight": 0.5, "status": "adopted"})
         assert node.status is ValueNodeStatus.ADOPTED
+
+
+def test_unreadable_checkpoint_keeps_partial_values_out_of_the_runtime(tmp_path, monkeypatch):
+    checkpoint = tmp_path / "graph.json"
+    data = {"cycle_count": 12, "nodes": {
+        "care": {"name": "care", "weight": 0.6, "status": "adopted"},
+        "curiosity": {"name": "curiosity", "weight": float("nan"), "status": "adopted"},
+    }}
+    corrupt = json.dumps(data)
+    checkpoint.write_text(corrupt)
+    monkeypatch.setattr(module, "_GRAPH_PATH", checkpoint)
+    monkeypatch.setattr(module, "_DATA_DIR", tmp_path)
+    recovered = DynamicValueGraph()
+
+    assert recovered.get_adopted_values() == {}
+    assert recovered.get_status()["cycle_count"] == 0
+    assert recovered.observe_health().score == 0.0
+    assert recovered.observe_health().measurement_source == "value_graph.checkpoint"
+    with pytest.raises(RuntimeError, match="readable checkpoint"):
+        recovered.evolve()
+    assert checkpoint.read_text() == corrupt
+
+    data["nodes"]["curiosity"]["weight"] = 0.4
+    checkpoint.write_text(json.dumps(data))
+    graph = DynamicValueGraph()
+    assert graph.get_status()["cycle_count"] == 12
+    assert graph.get_adopted_values() == {"care": 0.6, "curiosity": 0.4}
+    assert graph.observe_health().score == 1.0
+
+
+def test_checkpoint_health_tracks_failed_and_recovered_writes(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "_GRAPH_PATH", tmp_path / "graph.json")
+    monkeypatch.setattr(module, "_DATA_DIR", tmp_path)
+    graph = DynamicValueGraph()
+    assert graph.observe_health().score is None
+
+    with monkeypatch.context() as blocked:
+        def unavailable(*_args, **_kwargs):
+            raise PermissionError("write refused")
+
+        blocked.setattr(module, "atomic_write_text", unavailable)
+        assert not graph._save()
+        assert graph.observe_health().score == 0.0
+    assert graph._save()
+    assert graph.observe_health().score == 1.0
 
 
 class TestNegativeEvidenceCannotPromote:
@@ -133,6 +180,7 @@ def _graph_with_nodes(monkeypatch, *nodes):
     graph._nodes = {node.name: node for node in nodes}
     graph._mutation_log = []
     graph._cycle_count = 0
+    graph._checkpoint_available = True
     monkeypatch.setattr(graph, "_save", lambda: True)
     monkeypatch.setattr(graph, "_publish_event", lambda *_args: None)
     return graph
