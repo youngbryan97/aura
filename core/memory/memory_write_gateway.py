@@ -4,9 +4,9 @@ Implements the abstract `core.runtime.gateways.MemoryWriteGateway` and
 routes every memory write through:
 
   1. governance check (fail-closed if no authority is wired)
-  2. atomic_writer durability (temp + fsync + rename, schema-versioned)
-  3. universal MemoryWriteReceipt emission
-  4. optional registration into the existing memory_facade for retrieval
+  2. durable staging of a schema-versioned record
+  3. durable receipt for the exact staged bytes
+  4. atomic publication followed by recall indexing
 
 Concrete and load-bearing — flagship modules (BryanModelEngine,
 AbstractionEngine, EnhancedMemorySystem) should call this gateway
@@ -25,11 +25,16 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from core.memory.gateway_record_format import (
+    MEMORY_RECORD_SCHEMA_VERSION,
+    read_committed_memory_payload,
+)
 from core.memory.gateway_record_index import get_gateway_record_index
 from core.runtime.atomic_writer import (
+    DEFAULT_TEMP_PREFIX,
+    async_atomic_write_json,
     async_durable_replace,
     async_durable_unlink,
-    read_json_envelope,
 )
 from core.runtime.errors import record_degradation
 from core.runtime.gateways import (
@@ -58,16 +63,6 @@ _GOVERNANCE_DECISION_ERRORS = (
     TypeError,
     ValueError,
 )
-
-
-SCHEMA_VERSIONS = {
-    "user_model": 1,
-    "principle": 1,
-    "episodic": 1,
-    "skill_memory": 1,
-    "movie_session": 1,
-    "default": 1,
-}
 
 
 def _default_memory_root() -> Path:
@@ -120,68 +115,59 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
                 f"MemoryWriteGateway: governance denied write to family '{family}'"
             )
         target = self.root / family / f"{record_id}.json"
+        receipt_id = f"memwr-{uuid.uuid4()}"
+        staged = target.with_name(f"{DEFAULT_TEMP_PREFIX}{receipt_id}.pending")
         payload = {
             "content": request.content,
             "metadata": request.metadata or {},
             "cause": request.cause,
             "governance_receipt_id": gov_receipt_id or request.receipt_id,
+            "memory_write_receipt_id": receipt_id,
             "written_at": time.time(),
         }
-        schema_version = SCHEMA_VERSIONS.get(family, SCHEMA_VERSIONS["default"])
-        from core.runtime.atomic_writer import async_atomic_write_json
 
         async def persist() -> MemoryWriteReceiptDC:
-            existed, old_payload = await asyncio.to_thread(_read_memory_payload, target)
-            receipt_store = get_receipt_store()
             try:
                 await async_atomic_write_json(
-                    target,
+                    staged,
                     payload,
-                    schema_version=schema_version,
+                    schema_version=MEMORY_RECORD_SCHEMA_VERSION,
                     schema_name=f"memory.{family}",
                 )
-                bytes_written = await asyncio.to_thread(lambda: target.stat().st_size)
+                bytes_written, digest = await asyncio.to_thread(_record_fingerprint, staged)
+                receipt_store = await asyncio.to_thread(get_receipt_store)
                 emitted_receipt = await asyncio.to_thread(
                     receipt_store.emit,
                     MemoryWriteReceipt(
-                        receipt_id=f"memwr-{uuid.uuid4()}",
+                        receipt_id=receipt_id,
                         cause=request.cause,
                         family=family,
                         record_id=record_id,
                         bytes_written=bytes_written,
-                        schema_version=schema_version,
+                        schema_version=MEMORY_RECORD_SCHEMA_VERSION,
                         governance_receipt_id=gov_receipt_id or request.receipt_id,
-                        metadata={"path": str(target)},
+                        metadata={"path": str(target), "staged_path": str(staged), "record_sha256": digest},
                     ),
                 )
+                await async_durable_replace(staged, target)
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 try:
-                    await _restore_memory_payload(
-                        target,
-                        existed=existed,
-                        payload=old_payload,
-                        schema_version=schema_version,
-                        schema_name=f"memory.{family}",
-                    )
-                except (OSError, RuntimeError, TypeError, ValueError) as rollback_exc:
+                    await async_durable_unlink(staged, missing_ok=True)
+                except (OSError, RuntimeError, ValueError) as cleanup_exc:
                     record_degradation(
                         "memory_write_gateway",
-                        rollback_exc,
-                        severity="critical",
-                        action="memory receipt failed and compensating rollback also failed",
+                        cleanup_exc,
+                        severity="warning",
+                        action="a failed memory publication left an unpublished staged record",
                         enforce_failure_policy=False,
-                        extra={"target": str(target), "family": family, "record_id": record_id},
+                        extra={"family": family, "record_id": record_id},
                     )
-                    raise RuntimeError(
-                        "memory_write_receipt_failed_and_rollback_failed:"
-                        f"{exc}; rollback={rollback_exc}"
-                    ) from rollback_exc
-                raise RuntimeError(f"memory_write_receipt_failed_rolled_back:{exc}") from exc
+                raise RuntimeError("memory_write_publication_failed") from exc
             return MemoryWriteReceiptDC(
                 record_id=record_id,
                 receipt_id=emitted_receipt.receipt_id,
                 bytes_written=bytes_written,
-                schema_version=schema_version,
+                schema_version=MEMORY_RECORD_SCHEMA_VERSION,
             )
 
         return await self._commit_in_recall_order(target, persist)
@@ -211,8 +197,7 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
             return None
         target = self.root / family / f"{record_id}.json"
         async with self._mutation_lock:
-            existed, payload = await asyncio.to_thread(_read_memory_payload, target)
-        return payload if existed else None
+            return await asyncio.to_thread(read_committed_memory_payload, target)
 
     async def quarantine(self, record_id: str, reason: str) -> None:
         record_id = _safe_component(record_id, "record_id")
@@ -253,7 +238,7 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
                         family="_quarantine",
                         record_id=f"{family}.{record_id}",
                         bytes_written=bytes_written,
-                        schema_version=SCHEMA_VERSIONS["default"],
+                        schema_version=1,
                         governance_receipt_id=gov_receipt_id,
                         metadata={
                             "path": str(target),
@@ -397,35 +382,9 @@ def _safe_memory_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
-def _read_memory_payload(path: Path) -> tuple[bool, dict[str, Any]]:
-    if not path.exists():
-        return False, {}
-    envelope = read_json_envelope(path)
-    payload = envelope.get("payload") if isinstance(envelope, dict) else None
-    if not isinstance(payload, dict):
-        raise ValueError(f"memory envelope payload is not a mapping: {path}")
-    return True, dict(payload)
-
-
-async def _restore_memory_payload(
-    path: Path,
-    *,
-    existed: bool,
-    payload: dict[str, Any],
-    schema_version: int,
-    schema_name: str,
-) -> None:
-    if existed:
-        from core.runtime.atomic_writer import async_atomic_write_json
-
-        await async_atomic_write_json(
-            path,
-            payload,
-            schema_version=schema_version,
-            schema_name=schema_name,
-        )
-        return
-    await async_durable_unlink(path, missing_ok=True)
+def _record_fingerprint(path: Path) -> tuple[int, str]:
+    with path.open("rb") as record:
+        return os.fstat(record.fileno()).st_size, hashlib.file_digest(record, "sha256").hexdigest()
 
 
 def _find_memory_record(root: Path, record_id: str) -> tuple[str, Path] | None:

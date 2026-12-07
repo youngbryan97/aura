@@ -120,13 +120,15 @@ async def test_refresh_only_publishes_completed_gateway_mutations(tmp_path, monk
     def approve(**_kwargs):
         return {"approved": True, "receipt_id": "gov-test"}
 
+    receipt_store = mwg.get_receipt_store()
+
     class PausedReceiptStore:
         def emit(self, receipt):
             entered.set()
             assert release.wait(5)
             if reject:
                 raise OSError("receipt unavailable")
-            return receipt
+            return receipt_store.emit(receipt)
 
     monkeypatch.setattr(gri, "_INDEX", None)
     gateway = mwg.ConcreteMemoryWriteGateway(root=tmp_path, governance_decide=approve)
@@ -145,6 +147,11 @@ async def test_refresh_only_publishes_completed_gateway_mutations(tmp_path, monk
     ))
     try:
         assert await asyncio.to_thread(entered.wait, 5)
+        assert "original" in (tmp_path / "episodic" / "stable.json").read_text()
+        cold = gri.GatewayRecordIndex(tmp_path)
+        await asyncio.to_thread(cold.resync)
+        assert _found(cold, "original") == {"stable"}
+        assert _found(cold, "replacement") == set()
         await asyncio.to_thread(index.resync)
         assert _found(index, "original") == {"stable"}
         assert _found(index, "replacement") == set()

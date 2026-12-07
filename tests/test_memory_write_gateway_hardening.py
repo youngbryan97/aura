@@ -39,7 +39,7 @@ async def test_memory_write_gateway_denies_async_governance_outage(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_memory_write_receipt_failure_restores_previous_record(
+async def test_memory_write_receipt_failure_leaves_previous_record_in_place(
     tmp_path,
     monkeypatch,
 ):
@@ -63,7 +63,7 @@ async def test_memory_write_receipt_failure_restores_previous_record(
             raise OSError("receipt disk unavailable")
 
     monkeypatch.setattr(memory_module, "get_receipt_store", lambda: FailingReceiptStore())
-    with pytest.raises(RuntimeError, match="receipt_failed_rolled_back"):
+    with pytest.raises(RuntimeError, match="memory_write_publication_failed"):
         await gateway.write(
             MemoryWriteRequest(
                 content="after",
@@ -77,7 +77,7 @@ async def test_memory_write_receipt_failure_restores_previous_record(
 
 
 @pytest.mark.asyncio
-async def test_new_memory_write_receipt_failure_removes_unreceipted_record(
+async def test_new_memory_write_receipt_failure_never_publishes_the_record(
     tmp_path,
     monkeypatch,
 ):
@@ -92,7 +92,7 @@ async def test_new_memory_write_receipt_failure_removes_unreceipted_record(
 
     monkeypatch.setattr(memory_module, "get_receipt_store", lambda: FailingReceiptStore())
     gateway = ConcreteMemoryWriteGateway(root=tmp_path, governance_decide=approve)
-    with pytest.raises(RuntimeError, match="receipt_failed_rolled_back"):
+    with pytest.raises(RuntimeError, match="memory_write_publication_failed"):
         await gateway.write(
             MemoryWriteRequest(
                 content="unreceipted",
@@ -102,6 +102,46 @@ async def test_new_memory_write_receipt_failure_removes_unreceipted_record(
         )
 
     assert not (tmp_path / "episodic" / "new-record.json").exists()
+    assert list((tmp_path / "episodic").iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_restart_recall_requires_the_receipt_for_the_exact_record_bytes(tmp_path):
+    import asyncio
+    import json
+    import uuid
+
+    from core.memory.gateway_record_index import GatewayRecordIndex
+
+    gateway = ConcreteMemoryWriteGateway(root=tmp_path, governance_decide=lambda **_: True)
+    await gateway.write(MemoryWriteRequest(
+        content="an authorized observation", cause="test",
+        metadata={"record_id": "source", "family": "episodic"},
+    ))
+    family = tmp_path / "episodic"
+    path = family / "source.json"
+    original = path.read_bytes()
+    (family / "copied.json").write_bytes(original)
+    path.write_bytes(original.replace(b"authorized observation", b"unverified observation"))
+
+    index = GatewayRecordIndex(tmp_path)
+    await asyncio.to_thread(index.resync)
+    assert index.recent(cause="test") == []
+    for record_id in ("source", "copied"):
+        assert await gateway.read_record(family="episodic", record_id=record_id) is None
+
+    unacknowledged = json.loads(original)
+    unacknowledged["payload"]["memory_write_receipt_id"] = f"memwr-{uuid.uuid4()}"
+    path.write_text(json.dumps(unacknowledged))
+    await asyncio.to_thread(index.resync)
+    assert index.recent(cause="test") == []
+    assert await gateway.read_record(family="episodic", record_id="source") is None
+
+    path.write_bytes(original)
+    await asyncio.to_thread(index.resync)
+    assert [item.memory_id for item in index.recent(cause="test")] == ["source"]
+    payload = await gateway.read_record(family="episodic", record_id="source")
+    assert payload is not None and payload["content"] == "an authorized observation"
 
 
 @pytest.mark.asyncio

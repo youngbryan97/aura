@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from core.memory.gateway_record_format import read_committed_memory_payload
+
 logger = logging.getLogger("Aura.Memory.GatewayIndex")
 
 _STOP_TERMS = {"what", "that", "this", "with", "from", "about", "memory", "remember"}
@@ -68,13 +70,12 @@ class GatewayRecordEntry:
 
 def _parse_record(path: Path, mtime: float) -> GatewayRecordEntry | None:
     try:
-        envelope = json.loads(path.read_text(encoding="utf-8"))
+        payload = read_committed_memory_payload(path)
     # not a failure: text that is not the JSON this expects is not a record it can
     # read back.
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return None
-    payload = envelope.get("payload") if isinstance(envelope, dict) else None
-    if not isinstance(payload, dict):
+    if payload is None:
         return None
     content = str(payload.get("content") or "").strip()
     if not content:

@@ -42,7 +42,7 @@ async def test_memory_write_produces_receipt(tmp_root, approve_all):
     assert receipt.receipt_id.startswith("memwr-")
     assert receipt.receipt_id != "rcpt-test"
     assert receipt.bytes_written > 0
-    assert receipt.schema_version == 1
+    assert receipt.schema_version == 2
     # File should exist on disk
     target = tmp_root / "memory" / "episodic" / "test-001.json"
     assert target.exists()
