@@ -114,7 +114,7 @@ class Episode(BaseModel):
         #
         # Naming the speakers costs eight characters and removes the
         # ambiguity at the source, so nothing downstream has to guess.
-        if str(self.action or "").strip().lower().startswith("conversation"):
+        if self.source_metadata.get("conversation_turn") or str(self.action or "").strip().lower().startswith("conversation"):
             said = str(self.context or "").strip()
             replied = str(self.outcome or "").strip()
             parts = []
@@ -177,9 +177,11 @@ class Episode(BaseModel):
                 f"fidelity {self.current_fidelity():.0%}]"
             )
 
+        speech = self.source_metadata.get("conversation_turn") or self.action == "conversation_reply"
+        account = (self.full_description if speech else
+                   f"Context: {self.context} | Action: {self.action} | Outcome: {self.outcome}")
         return (
-            f"[Episodic Memory — {time_desc}] "
-            f"Context: {self.context} | Action: {self.action} | Outcome: {self.outcome} "
+            f"[Episodic Memory — {time_desc}] {account} "
             f"(experienced {valence_desc}, importance: {self.importance:.0%}){fidelity_note}"
         )
 

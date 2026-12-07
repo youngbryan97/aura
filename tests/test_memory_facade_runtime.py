@@ -982,3 +982,50 @@ def test_gateway_index_refresh_parses_in_bounded_passes(tmp_path, monkeypatch):
         index._refresh_running.acquire()
         index._do_refresh()
     assert len(index._entries) == total, "later passes complete the view via the cache"
+
+
+@pytest.mark.asyncio
+async def test_recent_interactions_read_canonical_receipts_inside_the_admitted_transcript(tmp_path, monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.memory import gateway_record_index as index_module
+    from core.memory.memory_write_gateway import ConcreteMemoryWriteGateway
+
+    gateway = ConcreteMemoryWriteGateway(
+        root=tmp_path, governance_decide=lambda **_: {"approved": True, "receipt_id": "consent-test"},
+    )
+    monkeypatch.setattr(index_module, "_INDEX", None)
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway", lambda: gateway)
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(approve_memory_write=AsyncCallFixture((True, "ok"))),
+    )
+    facade = MemoryFacade()
+    monkeypatch.setattr(facade, "_extract_and_track_entity_mentions", lambda *_: None)
+    monkeypatch.setattr(facade, "_detect_relational_significance", lambda *_: 1.0)
+
+    async def record(scope, context):
+        with bind_shared_past_scope(scope):
+            return await facade.commit_interaction(
+                context=context, action="conversation_reply", outcome="I heard you.", success=True,
+                metadata={"conversation_turn": True, "session_id": "adversely-rewritten", "context": "rewrite"},
+            )
+
+    old = SharedPastScope("127.0.0.1:aaaaaaaa:aaaaaaaa", "local-owner", "owner", desktop_continuity=True)
+    new = SharedPastScope("127.0.0.1:bbbbbbbb:bbbbbbbb", "local-owner", "owner", desktop_continuity=True)
+    other = SharedPastScope("independent-chat", "local-owner", "owner")
+    foreign = SharedPastScope(new.session_id, "another-principal", "paired")
+    kept = await record(old, "A measured observation about a surviving project.")
+    await record(other, "Unrelated conversation.")
+    await record(foreign, "A different person's conversation.")
+
+    await asyncio.to_thread(index_module.get_gateway_record_index(tmp_path).resync)
+    with bind_shared_past_scope(new):
+        [episode] = (await facade.get_hot_memory(limit=1))["recent_episodes"]
+        assert episode.episode_id == kept
+        assert episode.source_session_id == old.session_id
+        assert "User: A measured observation" in episode.to_retrieval_text()
+        assert "Aura: I heard you." in episode.to_retrieval_text()
+    with bind_shared_past_scope(other):
+        [episode] = (await facade.get_hot_memory(limit=1))["recent_episodes"]
+        assert episode.context == "Unrelated conversation."
+    assert not (await facade.get_hot_memory(limit=10))["recent_episodes"]

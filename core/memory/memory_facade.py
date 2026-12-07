@@ -10,10 +10,12 @@ import logging
 import os
 import re
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer
+from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.transcript_scope import recall_matches_transcript
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
@@ -355,6 +357,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         ).strip().casefold()
         personal = bool(
             metadata.get("conversation_lane")
+            or metadata.get("conversation_turn")
             or record_principal
             or memory_type in cls.PRINCIPAL_SCOPED_MEMORY_TYPES
             or str(metadata.get("source") or "").strip().casefold()
@@ -963,6 +966,11 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                                  metadata: dict[str, Any] | None = None):
         """Unified commit for an interaction across all relevant systems."""
         metadata = self._merge_unity_metadata(metadata)
+        scope = current_shared_past_scope()
+        if scope is not None:
+            metadata.update(principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+                            session_id=scope.session_id)
+
         action_text = str(action or "")
         action_l = action_text.strip().lower()
         if action_l.startswith("execute_tool("):
@@ -1158,6 +1166,58 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 return await _commit_interaction_effects()
         return await _commit_interaction_effects()
 
+    def _recent_gateway_interactions(self, limit: int) -> list[Any]:
+        """Read recent episodes from the same records that own the writes."""
+        from pydantic import ValidationError
+
+        from core.memory.episodic_memory import Episode
+        from core.memory.gateway_record_index import get_gateway_record_index
+        from core.memory.memory_write_gateway import get_memory_write_gateway
+
+        index = get_gateway_record_index(Path(get_memory_write_gateway().root))
+        episodes = []
+        for entry in index.recent(cause="memory_facade.commit_interaction"):
+            metadata = entry.metadata
+            if not self._hot_memory_visible(metadata) or _probe_harness_reason(entry.content, metadata):
+                continue
+            if not all(isinstance(metadata.get(key), str) for key in ("context", "action", "outcome")):
+                continue
+            try:
+                episode = Episode(
+                    episode_id=entry.memory_id, timestamp=entry.written_at,
+                    context=metadata["context"], action=metadata["action"], outcome=metadata["outcome"],
+                    success=metadata.get("success", True), importance=metadata.get("importance", 0.5),
+                    emotional_valence=metadata.get("emotional_valence", 0.0),
+                    source=str(metadata.get("source") or "memory_write_gateway"),
+                    source_ref=f"memory:{entry.memory_id}", source_metadata=dict(metadata),
+                    source_session_id=str(metadata.get("session_id") or ""),
+                    source_exchange_id=str(metadata.get("exchange_id") or ""),
+                )
+            except ValidationError as exc:
+                record_degradation("memory_facade", exc, action="omitted an unreadable interaction from recent memory")
+                continue
+            episodes.append(episode)
+            if len(episodes) >= limit:
+                break
+        return episodes
+
+    def _hot_memory_visible(self, metadata: dict[str, Any]) -> bool:
+        scope = current_shared_past_scope()
+        if scope is None or not scope.principal_id or not scope.principal_surface:
+            return self._memory_visible_to_principal(metadata, principal_id="", principal_surface="", shared_only=True)
+        return (self._memory_visible_to_principal(metadata, principal_id=scope.principal_id,
+                                                   principal_surface=scope.principal_surface)
+                and recall_matches_transcript(metadata, scope.session_id, desktop_host=scope.desktop_host))
+
+    @staticmethod
+    def _interaction_time(episode: Any) -> float:
+        raw = episode.get("timestamp") if isinstance(episode, dict) else getattr(episode, "timestamp", None)
+        try:
+            timestamp = float(raw or 0.0)
+            return timestamp if isfinite(timestamp) else 0.0
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+
     async def get_hot_memory(self, limit: int = 5) -> dict[str, Any]:
         """Retrieve recent interaction history and context for active thought."""
         hot = {
@@ -1166,14 +1226,36 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             "short_term": {}
         }
         
+        limit = self._normalize_search_limit(limit)
+        recent = []
+        try:
+            gateway = await asyncio.to_thread(self._recent_gateway_interactions, limit)
+        except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+            record_degradation("memory_facade", exc, action="continued recent recall without the gateway index")
+            gateway = []
         if self.episodic:
             try:
-                # Fix: Correct method name and use async
-                recent = await self.episodic.recall_recent_async(limit=limit)
-                hot["recent_episodes"] = recent
-            except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-                record_degradation('memory_facade', e)
-                logger.debug("Failed to get recent episodes: %s", e)
+                peek = getattr(self.episodic, "_peek_recent", None)
+                cap = self.candidate_pool(limit)
+                candidates = (await asyncio.to_thread(peek, cap) if callable(peek)
+                              else await self.episodic.recall_recent_async(limit=cap))
+                for episode in candidates:
+                    metadata = (episode.get("source_metadata") or episode.get("metadata")
+                                if isinstance(episode, dict) else getattr(episode, "source_metadata", None))
+                    metadata = self._safe_metadata(metadata)
+                    session = (episode.get("source_session_id") if isinstance(episode, dict)
+                               else getattr(episode, "source_session_id", ""))
+                    if session:
+                        metadata = {**metadata, "session_id": session, "conversation_turn": True}
+                    action = episode.get("action") if isinstance(episode, dict) else getattr(episode, "action", None)
+                    if action == "conversation_reply":
+                        metadata = {**metadata, "conversation_turn": True}
+                    if self._hot_memory_visible(metadata):
+                        recent.append(episode)
+            except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+                record_degradation("memory_facade", exc, action="continued recent recall without the episode store")
+        episodes = sorted([*gateway, *recent], key=self._interaction_time, reverse=True)
+        hot["recent_episodes"] = episodes[:limit]
 
         if self.goals:
             try:

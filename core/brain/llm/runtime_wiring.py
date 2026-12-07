@@ -472,7 +472,15 @@ async def _hydrate_runtime_memory(payload_state: Any, objective: str) -> None:
                 )
                 if isinstance(hot, dict):
                     for episode in list(hot.get("recent_episodes", []) or []):
-                        _push({"content": episode, "metadata": {"type": "recent_episode"}})
+                        reader = getattr(episode, "to_retrieval_text", None)
+                        if callable(reader):
+                            _push({"content": reader(), "metadata": {
+                                "type": "recent_episode", "source": getattr(episode, "source", ""),
+                            }})
+                        elif isinstance(episode, dict):
+                            _push(episode)
+                        else:
+                            _push({"content": episode, "metadata": {"type": "recent_episode"}})
 
         if not snippets:
             graph = service_access.optional_service("knowledge_graph", default=None)

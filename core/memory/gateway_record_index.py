@@ -63,6 +63,7 @@ class GatewayRecordEntry:
     haystack: str
     metadata: dict[str, Any]
     pin_boost: bool
+    cause: str = ""
 
 
 def _parse_record(path: Path, mtime: float) -> GatewayRecordEntry | None:
@@ -94,6 +95,7 @@ def _parse_record(path: Path, mtime: float) -> GatewayRecordEntry | None:
         content=content,
         haystack=haystack,
         metadata=metadata,
+        cause=str(payload.get("cause") or ""),
         pin_boost=bool(
             metadata.get("session_memory_pin") or metadata.get("explicit_memory_request")
         ),
@@ -335,6 +337,13 @@ class GatewayRecordIndex:
         if entry.pin_boost:
             score += 0.25
         return min(1.0, score)
+
+    def recent(self, *, cause: str) -> list[GatewayRecordEntry]:
+        """Read the current projection of a single canonical producer."""
+        if not self._built or self._stale() or self._write_hint_due():
+            self._kick_refresh()
+        return sorted((entry for entry in self._entries.values() if entry.cause == cause),
+                      key=lambda entry: (entry.written_at, entry.memory_id), reverse=True)
 
     def stamped(self, key: str) -> list[GatewayRecordEntry]:
         """Every record whose metadata carries `key`, from the in-memory view.
