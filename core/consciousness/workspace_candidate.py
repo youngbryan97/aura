@@ -55,6 +55,7 @@ class CognitiveCandidate:
     #: ten sources bid and never once won. Empty means the label is the bidder.
     bidder_id: str = ""
     drive_reserve: DriveReserve | None = None
+    drive_reserve_revision: int = 0
 
     @property
     def bidder(self) -> str:

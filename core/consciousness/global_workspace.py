@@ -635,6 +635,7 @@ class GlobalWorkspace:
         self.attention_schema: Any = attention_schema
         self.last_winner: CognitiveCandidate | None = None
         self._attended_reserves: dict[str, DriveReserve] = {}
+        self._reserve_observations: dict[str, tuple[DriveReserve, int]] = {}
         #: The priority the last winner won with, at the competition's own
         #: instant. Reported instead of the winner's priority now: a bid ages,
         #: so re-scoring the same winner against a later clock moved
@@ -836,22 +837,35 @@ class GlobalWorkspace:
     # Submission API — called by subsystems every heartbeat tick
     # ------------------------------------------------------------------
 
-    def reserve_attention_need(self, reserve: DriveReserve, *, resolution: float) -> float:
+    def observe_reserve_need(self, reserve: DriveReserve, *, resolution: float) -> tuple[float, int]:
         """Need accumulated since the last broadcast or an observed recovery."""
+        observation, revision = self._reserve_observations.get(reserve.name, (None, 0))
+        if reserve != observation:
+            revision += 1
+            self._reserve_observations[reserve.name] = (reserve, revision)
         baseline = self._attended_reserves.get(reserve.name)
         if baseline is None or baseline.capacity != reserve.capacity:
-            return reserve.unmet
+            return reserve.unmet, revision
 
         if reserve.level > baseline.level:
             # At exhaustion, rearm once the restored share itself could bid.
             # Smaller fluctuations remain part of the same depletion episode.
             if baseline.level > 0.0 or reserve.filled > resolution:
                 self._attended_reserves[reserve.name] = reserve
-            return 0.0
+            return 0.0, revision
 
         if reserve.level == 0.0 and baseline.level > 0.0:
-            return 1.0
-        return (baseline.level - reserve.level) / reserve.capacity
+            return 1.0, revision
+        return (baseline.level - reserve.level) / reserve.capacity, revision
+
+    def _unheard_reserve_bid(self, candidate: CognitiveCandidate) -> bool:
+        reserve = candidate.drive_reserve
+        if reserve is None:
+            return True
+        if self._reserve_observations.get(reserve.name) != (reserve, candidate.drive_reserve_revision):
+            return False
+        baseline = self._attended_reserves.get(reserve.name)
+        return baseline is None or baseline.capacity != reserve.capacity or baseline.level > reserve.level
 
     async def publish(
         self,
@@ -1121,6 +1135,8 @@ class GlobalWorkspace:
             # apart by whether it ever got in.
             offered = str(getattr(candidate, "source", "") or "")
             self._bids_by_source[offered] = self._bids_by_source.get(offered, 0) + 1
+            if not self._unheard_reserve_bid(candidate):
+                return False
 
             # Check internal inhibition
             if candidate.source in self._inhibited and self._inhibited[candidate.source] > 0:
@@ -1188,6 +1204,8 @@ class GlobalWorkspace:
                     phase="global_inhibition_policy",
                     reason="source_inhibited",
                 )
+            if not self._unheard_reserve_bid(candidate):
+                return False
             self._inhibition_gate_ready = True
             self._last_inhibition_gate_reason = "healthy"
             for phase in _INHIBITION_GATE_DEGRADATION_PHASES:
@@ -1357,9 +1375,10 @@ class GlobalWorkspace:
             if not self._candidates:
                 return None
 
-            self._candidates = await self._check_candidates_for_competition(
+            eligible = await self._check_candidates_for_competition(
                 list(self._candidates)
             )
+            self._candidates = [candidate for candidate in eligible if self._unheard_reserve_bid(candidate)]
             if not self._candidates:
                 return None
 

@@ -884,11 +884,11 @@ class CognitiveHeartbeat:
         # The full reserves remain observable. The bid is the unread loss,
         # so a shortage heard once leaves room for what might address it.
         needs = [
-            (self.workspace.reserve_attention_need(reserve, resolution=_BID_FLOOR), reserve)
+            (reserve, *self.workspace.observe_reserve_need(reserve, resolution=_BID_FLOOR))
             for reserve in state.get("drive_reserves", ())
         ]
         if needs:
-            priority, reserve = max(needs, key=lambda need: need[0])
+            reserve, priority, revision = max(needs, key=lambda need: need[1])
             if priority > _BID_FLOOR:
                 await self.workspace.submit(
                     CognitiveCandidate(
@@ -898,6 +898,7 @@ class CognitiveHeartbeat:
                         priority=priority,
                         affect_weight=affect_weight,
                         drive_reserve=reserve,
+                        drive_reserve_revision=revision,
                     )
                 )
 

@@ -534,3 +534,32 @@ async def test_one_empty_reserve_report_and_other_attention_until_real_recovery(
         "Neural Competition",
         "Neural Competition",
     ]
+
+
+@pytest.mark.asyncio
+async def test_drive_bids_cannot_rebroadcast_a_consumed_or_superseded_reading(monkeypatch):
+    from core.consciousness.global_workspace import CognitiveCandidate, GlobalWorkspace
+    from core.state.readings_of_her import DriveReserve
+
+    monkeypatch.setenv("AURA_SOMATIC_NOISE", "0")
+    _install_services(monkeypatch)
+    _install_auxiliary_feeds(monkeypatch)
+    workspace = GlobalWorkspace()
+    empty = DriveReserve("curiosity", 0, 100)
+    need, revision = workspace.observe_reserve_need(empty, resolution=0.001)
+
+    def candidate():
+        return CognitiveCandidate("Curiosity reserve", "drive_curiosity", need, drive_reserve=empty,
+                                  drive_reserve_revision=revision)
+
+    assert await workspace.submit(candidate())
+    delayed = candidate()
+    assert (await workspace.run_competition()).drive_reserve == empty
+    assert not await workspace.submit(delayed)
+
+    workspace.observe_reserve_need(DriveReserve("curiosity", 30, 100), resolution=0.001)
+    need, revision = workspace.observe_reserve_need(empty, resolution=0.001)
+    assert await workspace.submit(candidate())
+    workspace.observe_reserve_need(DriveReserve("curiosity", 40, 100), resolution=0.001)
+    assert await workspace.submit(CognitiveCandidate("A world observation", "perception", 0.1))
+    assert (await workspace.run_competition()).source == "perception"
