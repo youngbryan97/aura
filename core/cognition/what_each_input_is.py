@@ -467,13 +467,17 @@ def _itself(token: Any) -> list[Any]:
     return [one for one in token.subtree if one.i <= token.i]
 
 
-def _role_label(noun: Any, *, unit_at: int | None = None) -> str:
-    """Read the nominal label from its own modifiers, without its arguments."""
+def _role_words(noun: Any, *, unit_at: int | None = None) -> list[Any]:
     words = [noun]
     for child in noun.lefts:
         if child.i != unit_at and child.dep_ in ("compound", "amod"):
             words.extend(child.subtree)
-    return " ".join(word.lemma_.casefold() for word in sorted(words, key=lambda word: word.i))
+    return sorted(words, key=lambda word: word.i)
+
+
+def _role_label(noun: Any, *, unit_at: int | None = None) -> str:
+    """Read the nominal label from its own modifiers, without its arguments."""
+    return " ".join(word.lemma_.casefold() for word in _role_words(noun, unit_at=unit_at))
 
 
 def _attribute_value(noun: Any) -> list[Any]:
@@ -1944,6 +1948,49 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
     return [*(replace(candidate, utterance_digest=digest) for candidate in observed), *retained]
 
 
+def _covered_quantity_clause(
+    source: Held, info: Any, root: Any, written: Sequence[tuple[str, str, int, int]],
+    ahead: int, bound: Mapping[str, Held],
+) -> tuple[int, int] | None:
+    """Cover a measured adjunct only through its declared grammatical relation."""
+    if source.measure is None or source.at is None:
+        return None
+    metadata = _argument_metadata(info)
+    labels = {rule.label for rule in metadata if isinstance(rule, ArgumentRole)}
+    if source.role_label not in labels:
+        return None
+    number = next((token for token in root.subtree if token.idx >= ahead
+                   and _back(written, token.idx - ahead) == source.at[0]), None)
+    if number is None or number.text != source.value or number.i + 1 >= len(root.doc):
+        return None
+    unit = root.doc[number.i + 1]
+    noun = unit.head if number.head.i == unit.i else number.head
+    prep = noun.head
+    if noun.dep_ != "pobj" or prep.dep_ != "prep" or prep.head.i != root.i:
+        return None
+    relations = [rule for rule in metadata
+                 if isinstance(rule, PrepositionalOperand) and rule.preposition == prep.lemma_]
+    if len(relations) != 1:
+        return None
+    anchor_name = relations[0].anchor
+    if anchor_name is not None:
+        anchor = bound.get(anchor_name)
+        if (anchor is None or anchor.clause_content is not ClauseContent.DIRECT_OPERAND
+                or anchor.clause_at != _back(written, root.idx - ahead) or anchor.source != source.source):
+            return None
+    role = _role_words(noun, unit_at=unit.i)
+    if " ".join(part.lemma_.casefold() for part in role) != source.role_label:
+        return None
+    span = list(prep.subtree)
+    allowed = {prep.i, number.i, unit.i, *(part.i for part in role),
+               *(child.i for child in noun.children if child.dep_ == "det" and "Art" in child.morph.get("PronType"))}
+    if {part.i for part in span} != allowed or span[-1].i - span[0].i + 1 != len(span):
+        return None
+    if _back(written, unit.idx + len(unit.text) - ahead) != source.at[1]:
+        return None
+    return _back(written, span[0].idx - ahead), _back(written, span[-1].idx + len(span[-1].text) - ahead)
+
+
 def bind_exact_operation_request(
     form: Any, said: str, *, eligible: Collection[str],
 ) -> tuple[Inputs | None, str]:
@@ -1999,7 +2046,8 @@ def bind_exact_operation_request(
         if (source.at is None or source.outside or source.asks or source.reference
                 or source.antecedent is not None):
             return None, "An input lacks a current literal observation"
-        spans.append(source.construction_span or source.at)
+        quantity_clause = _covered_quantity_clause(source, form.model_fields[name], root, written, ahead, inputs.came_from)
+        spans.append(source.construction_span or quantity_clause or source.at)
     for token in parsed:
         if token.i == root.i or token.is_space or token.is_punct or token.idx < ahead:
             continue
