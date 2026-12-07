@@ -82,6 +82,26 @@ def test_observation_counts_are_bound_to_a_canonical_named_scope_and_budget():
     assert "best_measurement" not in limited
 
 
+def test_rare_possible_worlds_do_not_erase_an_informative_measurement():
+    raw = _request()
+    problem = raw["problem"]
+    extent = 10**400
+    problem["state_space"]["padding"]["stop"] = extent
+    problem["probes"]["threshold"]["cost_in_bits"] = 0.5
+    problem["refutations"].append({
+        "where": {"mode": [2], "padding": {"start": 1, "stop": extent}},
+        "because": "the third mode only occurs at the initial padding value",
+    })
+
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert receipt["status"] == "proved", receipt
+    assert receipt["population"] == str(2 * extent + 1)
+    assert receipt["hypothesis_counts"] == {"0": str(extent), "1": str(extent), "2": "1"}
+    assert receipt["joint_counts"]["categorical"]["2"] == {"2": "1"}
+    assert receipt["best_measurement"] == "categorical"
+    assert receipt["measurements"][0]["expected_bits"] == 1.0
+
+
 async def test_reconcile_actual_readings_before_recommending_the_next_probe():
     raw = _request()
     problem = raw["problem"]

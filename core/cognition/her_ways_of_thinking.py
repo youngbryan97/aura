@@ -198,7 +198,7 @@ def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
 @a_way_she_can(FLOOR_WAY, "proves policies, values, and possible outcomes from an observed integer model",
               available=lambda concern: _floor_problem(concern) is not None, exact_input=True)
 async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
-    from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches
+    from core.cognition.floor_problem import floor_receipt_matches
     from core.cognition.floor_procedure import register_floor_analysis
     from core.cognition.procedure import get_procedure_registry
     from core.verify.turn_receipt import record_floor_problem_outcome
@@ -206,7 +206,7 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
     observed = _floor_problem(concern)
     if observed is None:
         return None
-    request = FloorProblemRequest.model_validate_json(observed.request_json)
+    request = observed.request
     register_floor_analysis(get_procedure_registry())
     result = await worked_apart(
         FLOOR_PROBLEM, {"request": request.model_dump(mode="json", by_alias=True),

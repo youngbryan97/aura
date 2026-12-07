@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -133,6 +134,39 @@ class Score:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class CountedObservation:
+    """Exact joint multiplicities, stored only where the count is positive."""
+
+    name: str
+    counts: Mapping[str, Mapping[str, int]]
+    cost: float = 0.0
+
+
+def _log_ratio(numerator: int, denominator: int) -> float:
+    """Return log2 of a positive rational, retaining differences near one."""
+    if denominator <= 2 * numerator <= 4 * denominator:
+        return math.log1p((numerator - denominator) / denominator) / math.log(2)
+    return math.log2(numerator) - math.log2(denominator)
+
+
+def _counted_gain(prior: Mapping[str, int], population: int, observation: CountedObservation) -> float | None:
+    accounted: Counter[str] = Counter()
+    contributions = []
+    for row in observation.counts.values():
+        if not row or any(key not in prior or type(count) is not int or count <= 0 for key, count in row.items()):
+            return None
+        outcome = sum(row.values())
+        for hypothesis, count in row.items():
+            accounted[hypothesis] += count
+            # I(H; O) sums the observed mass times its log ratio to
+            # independent mass. Unrepresented pairs contribute zero.
+            contributions.append((count / population) * _log_ratio(count * population, prior[hypothesis] * outcome))
+    if accounted != prior:
+        return None
+    return max(0.0, math.fsum(contributions))
+
+
 def _normalise(weights: Mapping[str, float], *, floor: float = 0.0) -> dict[str, float]:
     masses = {key: float(value) for key, value in weights.items()}
     if any(not math.isfinite(value) or value < 0.0 for value in masses.values()):
@@ -218,17 +252,23 @@ def score(
 ) -> Score:
     """What this observation is worth, and whether to make it."""
     prior = _normalise(beliefs)
-    prior_bits = _entropy(prior)
-    modeled = _modeled_gain(prior, observation)
-    gain = 0.0 if modeled is None else modeled
-    value = gain * float(value_per_bit) - float(observation.cost)
+    return _score_gain(observation.name, observation.cost, _entropy(prior), _modeled_gain(prior, observation),
+                       has_prior=bool(prior), value_per_bit=value_per_bit)
 
-    if prior and prior_bits <= SETTLED_BELOW_BITS:
+
+def _score_gain(
+    name: str, cost: float, prior_bits: float, modeled: float | None, *,
+    has_prior: bool, value_per_bit: float,
+) -> Score:
+    gain = 0.0 if modeled is None else modeled
+    value = gain * float(value_per_bit) - float(cost)
+
+    if has_prior and prior_bits <= SETTLED_BELOW_BITS:
         return Score(
-            observation=observation.name,
+            observation=name,
             expected_bits=gain,
             prior_bits=prior_bits,
-            cost=observation.cost,
+            cost=cost,
             value=value,
             recommendation=Recommendation.SETTLED,
             because=(
@@ -238,50 +278,47 @@ def score(
         )
     if modeled is None:
         return Score(
-            observation=observation.name,
+            observation=name,
             expected_bits=0.0,
             prior_bits=prior_bits,
-            cost=observation.cost,
+            cost=cost,
             value=value,
             recommendation=Recommendation.UNMODELED,
             because="The observation has no complete likelihood for the live hypotheses.",
         )
     if gain <= MIN_INFORMATIVE_BITS:
         return Score(
-            observation=observation.name,
+            observation=name,
             expected_bits=gain,
             prior_bits=prior_bits,
-            cost=observation.cost,
+            cost=cost,
             value=value,
             recommendation=Recommendation.UNINFORMATIVE,
-            because=(
-                "every hypothesis predicts the same reading, so making it "
-                "changes nothing about what she believes"
-            ),
+            because=f"the expected change is at most {MIN_INFORMATIVE_BITS} bits",
         )
     if value <= 0.0:
         return Score(
-            observation=observation.name,
+            observation=name,
             expected_bits=gain,
             prior_bits=prior_bits,
-            cost=observation.cost,
+            cost=cost,
             value=value,
             recommendation=Recommendation.TOO_EXPENSIVE,
             because=(
                 f"{gain:.3f} bits at {value_per_bit:.3f} a bit does not repay "
-                f"{observation.cost:.3f}"
+                f"{cost:.3f}"
             ),
         )
     return Score(
-        observation=observation.name,
+        observation=name,
         expected_bits=gain,
         prior_bits=prior_bits,
-        cost=observation.cost,
+        cost=cost,
         value=value,
         recommendation=Recommendation.TAKE,
         because=(
             f"it would cut {gain:.3f} of {prior_bits:.3f} bits, which repays "
-            f"{observation.cost:.3f}"
+            f"{cost:.3f}"
         ),
     )
 
@@ -297,9 +334,27 @@ def choose(
     Ties break by name rather than by list order, so the choice does not
     depend on which observation somebody happened to write down first.
     """
-    scored = [score(beliefs, o, value_per_bit=value_per_bit) for o in observations]
-    scored.sort(key=lambda s: (-s.value, -s.expected_bits, s.observation))
-    return tuple(scored)
+    return _rank_scores([score(beliefs, o, value_per_bit=value_per_bit) for o in observations])
+
+
+def choose_counted(
+    hypotheses: Mapping[str, int], observations: Sequence[CountedObservation], *,
+    value_per_bit: float = 1.0,
+) -> tuple[Score, ...]:
+    """Rank complete observed supports without converting counts to a dense probability table."""
+    if not hypotheses or any(type(count) is not int or count <= 0 for count in hypotheses.values()):
+        raise ValueError("each retained hypothesis needs a positive integer count")
+    population = sum(hypotheses.values())
+    prior_bits = math.fsum((count / population) * _log_ratio(population, count) for count in hypotheses.values())
+    return _rank_scores([
+        _score_gain(observation.name, observation.cost, prior_bits, _counted_gain(hypotheses, population, observation),
+                    has_prior=True, value_per_bit=value_per_bit)
+        for observation in observations
+    ])
+
+
+def _rank_scores(scored: list[Score]) -> tuple[Score, ...]:
+    return tuple(sorted(scored, key=lambda item: (-item.value, -item.expected_bits, item.observation)))
 
 
 def best(
@@ -319,11 +374,13 @@ __all__ = [
     "EPSILON",
     "MIN_INFORMATIVE_BITS",
     "SETTLED_BELOW_BITS",
+    "CountedObservation",
     "Observation",
     "Recommendation",
     "Score",
     "best",
     "choose",
+    "choose_counted",
     "entropy",
     "expected_information_gain",
     "posterior",

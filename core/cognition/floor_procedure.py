@@ -30,7 +30,7 @@ _SIGNATURE = Signature(
 class ObservedFloorProblem:
     """An immutable snapshot of a checked input and its originating observation."""
 
-    request_json: str
+    _request_json: str
     roots: frozenset[str]
 
     def __init__(self, request: FloorProblemRequest, roots: frozenset[str]) -> None:
@@ -40,8 +40,13 @@ class ObservedFloorProblem:
         if (not provenance or provenance & {MODEL_ROOT, UNKNOWN_ROOT}
                 or any(not isinstance(root, str) or not root.strip() for root in provenance)):
             raise ValueError("Floor observation needs known non-model provenance")
-        object.__setattr__(self, "request_json", request.model_dump_json(by_alias=True))
+        object.__setattr__(self, "_request_json", request.model_dump_json(by_alias=True))
         object.__setattr__(self, "roots", provenance)
+
+    @property
+    def request(self) -> FloorProblemRequest:
+        """Give the consumer its own execution value."""
+        return FloorProblemRequest.model_validate_json(self._request_json)
 
 
 def register_floor_analysis(registry: ProcedureRegistry) -> Procedure:

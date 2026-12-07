@@ -17,15 +17,34 @@ import pytest
 
 from core.perception.expected_information_gain import (
     SETTLED_BELOW_BITS,
+    CountedObservation,
     Observation,
     Recommendation,
     best,
     choose,
+    choose_counted,
     entropy,
     expected_information_gain,
     posterior,
     score,
 )
+
+
+def test_sparse_counts_match_likelihood_ranking_and_require_complete_support():
+    counts = {"a": 12, "b": 7, "c": 3}
+    rows = {"present": {"a": 3, "b": 7}, "absent": {"a": 9, "c": 3}}
+    likelihoods = {outcome: {key: row.get(key, 0) / count for key, count in counts.items()}
+                   for outcome, row in rows.items()}
+    dense = score(counts, Observation("test", likelihoods))
+    sparse, missing = choose_counted(counts, [
+        CountedObservation("test", rows),
+        CountedObservation("missing", {"present": rows["present"]}),
+    ])
+    assert sparse.recommendation is dense.recommendation
+    assert sparse.prior_bits == pytest.approx(dense.prior_bits)
+    assert sparse.expected_bits == pytest.approx(dense.expected_bits)
+    assert missing.recommendation is Recommendation.UNMODELED
+
 
 THREE_WAY = {"mug": 1 / 3, "phone": 1 / 3, "nothing": 1 / 3}
 

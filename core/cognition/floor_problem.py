@@ -330,7 +330,7 @@ def _observations(
     request: FloorProblemRequest, problem: FloorObservationProblem, compiler: _Compiler,
 ) -> dict[str, Any]:
     """Rank declared measurements by information about the hypothesis partition."""
-    from core.perception.expected_information_gain import Observation, choose
+    from core.perception.expected_information_gain import CountedObservation, choose_counted
 
     scope = tuple(sorted(problem.state_space))
     hypothesis = compiler.program(problem.hypothesis, scope)
@@ -384,16 +384,16 @@ def _observations(
     work += known.steps
     if not known.complete:
         return unresolved("the hypothesis partition could not be proved for all worlds")
-    hypothesis_counts = dict(known.counts)
+    hypothesis_counts = {str(key): count for key, count in known.counts}
     if not hypothesis_counts:
         return unresolved("the supplied evidence leaves no possible worlds")
     population = sum(hypothesis_counts.values())
-    prior = {str(key): count / population for key, count in hypothesis_counts.items()}
-    if not all(prior.values()):
-        return unresolved("hypothesis probabilities exceeded the information calculation's precision")
+    if len(hypothesis_counts) > request.fuel - work:
+        return unresolved("the hypothesis counts exceeded the information calculation's work budget")
+    work += len(hypothesis_counts)
 
     observations, counts_by_probe = [], {}
-    written_hypotheses = {str(key): _population(count) for key, count in hypothesis_counts.items()}
+    written_hypotheses = {key: _population(count) for key, count in hypothesis_counts.items()}
     if None in written_hypotheses.values():
         return unresolved("hypothesis counts exceeded the receipt budget")
     receipt_space = 96_000 - len(json.dumps(written_hypotheses, separators=(",", ":")))
@@ -412,28 +412,32 @@ def _observations(
         work += spent
         if joint is None:
             return unresolved("joint outcomes exceeded the computation budget")
-        accounted: Counter[int] = Counter()
+        # Reserve work per populated cell for constructing the table,
+        # counting outcomes, and summing information contributions.
+        table_work = 3 * len(joint)
+        if table_work > request.fuel - work:
+            return unresolved("measurement ranking exceeded the computation budget")
+        work += table_work
+        accounted: Counter[str] = Counter()
         counts: dict[str, dict[str, str]] = {}
-        positive: dict[str, dict[str, float]] = {}
-        for (key, reading), count in sorted(joint.items()):
-            likelihood = count / hypothesis_counts[key]
+        positive: dict[str, dict[str, int]] = {}
+        for (key, reading), count in joint.items():
             written = _population(count)
-            if written is None or not likelihood:
-                return unresolved("joint outcomes exceeded the information calculation's precision or receipt size")
-            accounted[key] += count
+            if written is None:
+                return unresolved("joint outcomes exceeded the receipt budget")
             label, outcome = str(key), str(reading)
+            accounted[label] += count
             counts.setdefault(outcome, {})[label] = written
-            positive.setdefault(outcome, {})[label] = likelihood
+            positive.setdefault(outcome, {})[label] = count
         if accounted != hypothesis_counts:
             return unresolved("joint outcomes did not cover exactly the retained worlds")
         receipt_space -= len(json.dumps(counts, separators=(",", ":")))
         if receipt_space < 0:
             return unresolved("joint outcomes exceeded the receipt budget")
-        model = {outcome: {key: row.get(key, 0.0) for key in prior} for outcome, row in positive.items()}
-        observations.append(Observation(name, model, cost=problem.probes[name].cost_in_bits))
+        observations.append(CountedObservation(name, positive, cost=problem.probes[name].cost_in_bits))
         counts_by_probe[name] = counts
 
-    scores = choose(prior, observations)
+    scores = choose_counted(hypothesis_counts, observations)
     return {
         "status": "proved", "work": work, "population": _population(population),
         "distribution": "uniform over the retained integer worlds",
