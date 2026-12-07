@@ -262,6 +262,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
         self._dist_scale = max(1e-6, float(dist_scale))
         self._lock = threading.RLock()
         self._persist_lock = checked_lock("nonparametric_memory.persist")
+        self._persisting = False
         self._capacity = min(64, self._max)
         self._size = 0
         self._keys = np.empty((self._capacity, self._dim), dtype=np.float32)
@@ -546,9 +547,14 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
 
     def _reindex_content_keys(self) -> None:
         """Caller holds the lock. Rebuild the dedup index after a compaction."""
-        self._content_keys = {
-            self._content_key(self._keys[i], self._token_ids[i], self._provenance[i].principal): i
-            for i in range(self._size)
+        self._content_keys = self._content_index(self._keys[:self._size], self._token_ids, self._provenance)
+
+    def _content_index(
+        self, keys: np.ndarray, token_ids: list[int], provenance: list[EntryProvenance],
+    ) -> dict[str, int]:
+        return {
+            self._content_key(key, token_id, record.principal): row
+            for row, (key, token_id, record) in enumerate(zip(keys, token_ids, provenance, strict=True))
         }
 
     def __len__(self) -> int:

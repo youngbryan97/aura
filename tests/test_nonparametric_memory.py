@@ -165,6 +165,26 @@ def test_persist_round_trip(tmp_path):
     assert nbrs[0].token_id == 5 and nbrs[0].token == "five"
 
 
+def test_persistence_reserves_the_writer_without_holding_a_lock_during_sync(mem, monkeypatch):
+    from core.brain import nonparametric_memory_store as store
+    from core.runtime.lockdep import assert_no_locks_held
+
+    assert mem.add(np.array([1.0, 0, 0, 0]), token_id=7, provenance=entry_provenance())
+    original_sync = store.os.fsync
+    competing_results = []
+
+    def sync(fd):
+        assert_no_locks_held("fsync", strict=True)
+        competing_results.append(mem.persist())
+        return original_sync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.os, "fsync", sync)
+        assert mem.persist()
+    assert competing_results and not any(competing_results)
+    assert mem.persist()
+
+
 def test_dim_mismatch_on_load_starts_fresh(tmp_path):
     p = tmp_path / "store"
     m1 = NonParametricMemory(dim=3, path=p)
@@ -186,6 +206,25 @@ def test_inconsistent_persistence_metadata_fails_closed(tmp_path):
     loaded = NonParametricMemory(dim=3, path=p)
 
     assert len(loaded) == 0
+
+
+@pytest.mark.parametrize("bad_field", ["keys_sha256", "exact_observations"])
+def test_a_corrupt_saved_generation_never_publishes_rows(tmp_path, bad_field):
+    import json
+
+    path = tmp_path / "store"
+    memory = NonParametricMemory(dim=3, path=path)
+    key = np.array([1.0, 0, 0])
+    assert memory.add(key, token_id=7, provenance=entry_provenance())
+    assert memory.persist()
+    manifest = path.with_suffix(".meta.json")
+    row = json.loads(manifest.read_text())
+    row["exact_tolerance"] = 0.01
+    row[bad_field] = "" if bad_field == "keys_sha256" else "not a count"
+    manifest.write_text(json.dumps(row))
+    restored = NonParametricMemory(dim=3, path=path)
+    assert len(restored) == 0
+    assert restored.query(key) == []
 
 
 def test_nonfinite_persistence_metadata_fails_before_identity_hash(tmp_path):

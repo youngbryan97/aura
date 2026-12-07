@@ -138,7 +138,9 @@ class _KeepsItsStoreOnDiskAndInBounds:
             # Memory-mapped, so the cap applies before the allocation.
             keys = np.load(keys_p, mmap_mode="r")
             if keys.ndim != 2 or keys.shape[1] != self._dim:
-                return
+                raise ValueError("persisted keys do not have the declared shape")
+            if keys.dtype not in (np.dtype(np.float16), np.dtype(np.float32)):
+                raise ValueError("persisted keys have an unsupported dtype")
             digest = str(meta.get("keys_sha256") or "")
             token_ids = list(meta.get("token_ids", []))
             tokens = list(meta.get("tokens", []))
@@ -152,7 +154,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
                 raise ValueError("non-parametric memory persistence metadata is inconsistent")
 
             total = next(iter(lengths))
-            if digest and digest != _streamed_keys_digest(keys):
+            if len(digest) != 64 or digest != _streamed_keys_digest(keys, rows_per_block=self._key_block_rows()):
                 # The manifest names a keys file this is not — a torn publish
                 # or a replaced file. Refusing is the whole point of writing
                 # the digest. Streamed from the memory map so verifying it
@@ -212,6 +214,9 @@ class _KeepsItsStoreOnDiskAndInBounds:
                 new_tolerance = None
             if new_tolerance is not None and not (math.isfinite(new_tolerance) and 0.0 <= new_tolerance < 1.0):
                 new_tolerance = None
+            new_exact_observations = int(meta.get("exact_observations", 0) or 0) if new_tolerance is not None else 0
+            if new_exact_observations < 0:
+                raise ValueError("the persisted exact match calibration has a negative observation count")
             saved_mu = meta.get("query_mu")
             new_mu = None
             new_mu_n = 0
@@ -221,6 +226,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     new_mu = candidate_mu
                     new_mu_n = max(0, min(10_000, int(meta.get("query_mu_n", 0) or 0)))
 
+            content_index = self._content_index(new_keys[:count], new_token_ids, new_provenance)
             with self._lock:
                 self._capacity = capacity
                 self._keys = new_keys
@@ -236,8 +242,8 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     self._query_mu_n = new_mu_n
                     self._mean_generation += 1
                 self._exact_tolerance = new_tolerance
-                self._exact_observations = int(meta.get("exact_observations", 0) or 0) if new_tolerance is not None else 0
-                self._reindex_content_keys()
+                self._exact_observations = new_exact_observations
+                self._content_keys = content_index
                 self._content_generation += 1
                 self._identity_cache = None
         except (OSError, ValueError, TypeError, KeyError, IndexError, json.JSONDecodeError) as exc:
@@ -277,7 +283,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
 
 
     def persist(self) -> bool:
-        """Serialize saves and write a checked generation in bounded blocks."""
+        """Write one checked generation in bounded blocks, or defer to the in-flight writer."""
         from .nonparametric_memory import (
             _fsync_directory,
             held_at_half_precision,
@@ -288,7 +294,10 @@ class _KeepsItsStoreOnDiskAndInBounds:
 
         temporary_keys: Path | None = None
         temporary_meta: Path | None = None
-        self._persist_lock.acquire()
+        with self._persist_lock:
+            if self._persisting:
+                return False
+            self._persisting = True
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
@@ -366,7 +375,8 @@ class _KeepsItsStoreOnDiskAndInBounds:
             record_degradation("nonparametric_memory_persist", exc)
             return False
         finally:
-            self._persist_lock.release()
+            with self._persist_lock:
+                self._persisting = False
             # A failed write left its temporary file behind every time.
             for leftover in (temporary_keys, temporary_meta):
                 if leftover is None:
