@@ -96,11 +96,14 @@ async def test_runtime_self_modification_promotion_requires_operator_opt_in(monk
     engine._auto_fix_requested = True
     engine.session_stats = {"session_start": time.time()}
     engine.diagnose_current_bugs = _AsyncCallRecorder(result=[])
+    engine._start_mending = lambda: True
 
     result = await engine.run_autonomous_cycle()
 
     assert result["success"] is True
     assert result["fixes_applied"] == 0
+    assert result["disposition"] == "no_error_pattern_candidates" and result["mending_started"]
+    assert "health" not in result
     assert engine.auto_fix_enabled is False
     ServiceContainer.clear()
 

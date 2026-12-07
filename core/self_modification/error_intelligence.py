@@ -782,6 +782,10 @@ class ErrorIntelligenceSystem:
         # Sort by priority
         bugs_with_diagnosis.sort(key=lambda x: x["priority"], reverse=True)
         
+        logger.info(
+            "Repair evidence scan: %d recent patterns, %d eligible for diagnosis, %d diagnosed candidates.",
+            len(patterns), len(fixable), len(bugs_with_diagnosis),
+        )
         return bugs_with_diagnosis
     
     def _calculate_priority(self, pattern: ErrorPattern) -> float:

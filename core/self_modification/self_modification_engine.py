@@ -409,7 +409,7 @@ class AutonomousSelfModificationEngine:
 
         bugs = await self.error_intelligence.find_bugs_to_fix()
 
-        logger.info("Found %d bugs that can be fixed", len(bugs))
+        logger.info("Error-pattern scan produced %d repair candidates", len(bugs))
         return bugs
 
     def _repair_decision_key(self, bug: dict[str, Any]) -> str:
@@ -967,8 +967,9 @@ class AutonomousSelfModificationEngine:
             bugs = await self.diagnose_current_bugs()
 
             if not bugs:
-                logger.info("No bugs detected - system healthy (idle)")
-                return {"success": True, "bugs_found": 0, "fixes_applied": taken, "mending_started": mended}
+                logger.info("The error-pattern scan produced no repair candidates. Runtime health is measured separately.")
+                return {"success": True, "bugs_found": 0, "fixes_applied": taken, "mending_started": mended,
+                        "disposition": "no_error_pattern_candidates"}
 
             logger.info("Found %d fixable bugs", len(bugs))
 
