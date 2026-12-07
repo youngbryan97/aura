@@ -149,6 +149,15 @@ def as_the_world_runs(program: Path, conversation: Path) -> AsTheWorldRunsIt | N
     """How the world runs ``program``, from the conversation kept between them (one line each said, as
     tools/a_conversation_with_a_program_kept.py keeps it): from the last run of a program of the same name in which it
     was asked to think and answered. None where it has never been seen doing so."""
+    ways = ways_the_world_runs(program, conversation)
+    return max(ways, key=lambda way: way[0].seen_at)[0] if ways else None
+
+
+def ways_the_world_runs(program: Path, conversation: Path) -> list[tuple[AsTheWorldRunsIt, int]]:
+    """Each way the world has run ``program``, from the conversation kept between them: its settings and request to
+    think as one run of it last sent them, with how many answers the world had of it run that way. A program run another
+    way is another player: the world may run one at the strength a person asked for, and the same one, the next game, at
+    the strength her own practice asked for."""
     try:
         text = conversation.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -184,12 +193,19 @@ def as_the_world_runs(program: Path, conversation: Path) -> AsTheWorldRunsIt | N
             ended = _when(str(row.get("at")))
             run["answered"].append((asked, None if began is None or ended is None else ended - began))
             run["asked"], run["pending"], run["seen_at"] = asked, None, ended or 0.0
-    last = next((runs[s] for s in reversed(order) if runs[s]["asked"] is not None), None)
-    if last is None:
-        return None
-    took = [s for run in runs.values() for asked, s in run["answered"] if asked == last["asked"] and s is not None]
-    return AsTheWorldRunsIt(settings=tuple(last["settings"].items()), asked=last["asked"],
-                            took_at_most_s=max(took, default=0.0), seen_at=float(last.get("seen_at") or 0.0))
+    ways: dict[tuple[tuple[tuple[str, str], ...], str], dict[str, Any]] = {}
+    for session in order:
+        run = runs[session]
+        if run["asked"] is None:
+            continue
+        held = ways.setdefault((tuple(run["settings"].items()), run["asked"]), {"answers": 0, "seen_at": 0.0})
+        held["answers"] += sum(1 for asked, _s in run["answered"] if asked == run["asked"])
+        held["seen_at"] = max(held["seen_at"], float(run.get("seen_at") or 0.0))
+    return [(AsTheWorldRunsIt(settings=settings, asked=asked,
+                              took_at_most_s=max((s for run in runs.values() for said, s in run["answered"]
+                                                  if said == asked and s is not None), default=0.0),
+                              seen_at=held["seen_at"]), held["answers"])
+            for (settings, asked), held in ways.items()]
 
 
 @dataclass(frozen=True)
@@ -632,12 +648,14 @@ Answering = Callable[[Any, list[tuple[Any, Any, Any]], list[tuple[Any, Any, Any]
 
 
 def others_as_the_world_runs_them(app: str, start: dict, *, first: int, royal: Collection[str], conversation: Path,
-                                  copies: int = 1) -> tuple[dict[str, Answering], Callable[[], None]]:
+                                  copies: int = 1,
+                                  way: Callable[[list[tuple[AsTheWorldRunsIt, int]]], AsTheWorldRunsIt] | None = None,
+                                  ) -> tuple[dict[str, Answering], Callable[[], None]]:
     """Every program the app keeps that answers its greeting, lines up with her start, and was seen being run in the
     ``conversation`` kept, each as a way to foretell what the other player it is in the world answers: run with the
-    settings and the request to think the world last sent it. Each is named by its program and how the world runs it,
-    for a program run another way is another player; the one the world ran last comes first. With them, what closes
-    them all.
+    settings and the request to think the world last sent it, or, with ``way``, the way it chooses among every way the
+    world has run it (``ways_the_world_runs``). Each is named by its program and how the world runs it, for a program
+    run another way is another player; the one the world ran last comes first. With them, what closes them all.
 
     Each program is started ``copies`` times, and each ask takes a copy no other ask holds, so that as many asks as
     there are copies can be answered at once from as many threads."""
@@ -645,7 +663,9 @@ def others_as_the_world_runs_them(app: str, start: dict, *, first: int, royal: C
     opened: list[AJudge] = []
     seen = []
     for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
-        told = as_the_world_runs(program, conversation)
+        ways = ways_the_world_runs(program, conversation)
+        # The way the world ran it last, or the one ``way`` chooses among every way it has been run.
+        told = (way(ways) if way is not None else max(ways, key=lambda one: one[0].seen_at)[0]) if ways else None
         if told is None:
             judge.close()
             continue

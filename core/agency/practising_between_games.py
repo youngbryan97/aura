@@ -172,6 +172,25 @@ def _conversations_kept() -> Any:
     return config.paths.project_root / "data" / "board_games" / "engine_conversation.jsonl"
 
 
+def _the_way_least_prepared_for(ways: list[tuple[Any, int]], prepared: Any) -> Any:
+    """Of the ways the world has run the program she plays (each with how many of its answers the world has had), the
+    one whose share of the answers she has foretold falls furthest below its share of the world's: her preparation
+    goes to each way the world runs it as often as the world does. LIVE 6 December 2026 the world had run Stockfish at
+    depth 24 for 988 answers and at depth 4 for 512, the last games were her own practice at depth 4, and preparing
+    against the way it was run last, she foretold a depth-4 program before games at full strength."""
+    from collections import Counter
+
+    foretold = Counter(str(held.get("by") or "") for held in getattr(prepared, "foretold", {}).values())
+    asked = sum(n for _way, n in ways) or 1
+    mine = sum(foretold.values()) or 1
+
+    def short_of(one: tuple[Any, int]) -> float:
+        told, n = one
+        return n / asked - sum(c for by, c in foretold.items() if by.endswith(": " + told.named)) / mine
+
+    return max(ways, key=lambda one: (short_of(one), one[0].seen_at))[0]
+
+
 def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family: Any,
                                         first: int) -> tuple[Any, str, Any]:
     """The other side at the board kept as ``name``, where it is a program the world keeps and was seen running: a way
@@ -184,9 +203,11 @@ def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family
     from core.skills.a_judge_her_world_keeps import others_as_the_world_runs_them
 
     rules = kept["rules"]
+    prepared = kept.get("prepared")
     others, close = others_as_the_world_runs_them(kept.get("app") or name, dict(rules.start),
                                                   first=first, royal=royal_kinds(family),
-                                                  conversation=_conversations_kept())
+                                                  conversation=_conversations_kept(),
+                                                  way=lambda ways: _the_way_least_prepared_for(ways, prepared))
     if not others:
         close()
         return None, "", lambda: None
