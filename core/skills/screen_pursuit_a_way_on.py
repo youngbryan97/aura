@@ -642,9 +642,15 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
 
     if await set_what_the_goal_sets(target_app, goal, keep, reading, read_screen, from_a_window):
         return True
+    from .screen_pursuit_finding_out_how import how_much_she_has_found_out
+
+    found_out_before = how_much_she_has_found_out(keep)
     pressed = await _a_way_on_pressed(target_app, without_its_settings(goal), keep, reading, read_screen, from_a_window,
                                       transitions=transitions)
-    keep["way_on_found_nothing"] = not pressed
+    # A look in which she found out more of how it is done (a question put, steps read, a step found to be one she
+    # cannot do) is no fruitless look: the run goes on to try it. A run ends after three fruitless looks in a row, and
+    # each look puts one question, so she was stopped before she could ask about the steps of a page or read another.
+    keep["way_on_found_nothing"] = not pressed and how_much_she_has_found_out(keep) == found_out_before
     if pressed:
         from .screen_pursuit_a_setting import note_a_way_on_pressed
 
@@ -812,7 +818,9 @@ async def _found_out_and_tried(target_app: str, goal: str, doing: str, step: tup
     if keep.get("found_out_on") is reading:
         return False
     keep["found_out_on"] = reading
+    # Where every step left of what she read is one she cannot do, she reads another place before anything else.
     learned = (await how.find_out_how_a_step_is_done(keep, doing, target_app, step[0]) if step is not None
+               else await how.read_another(keep, doing, target_app) if how.found_out_how(keep, doing)
                else await how.find_out_how(keep, doing, target_app))
     if not learned:
         return False

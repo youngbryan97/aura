@@ -104,10 +104,11 @@ def test_without_the_reader_there_is_no_reading() -> None:
     assert way_on.what_each_says_it_does("Practise some tactics", [[{"text": "Puzzles"}]]) is None
 
 
-def test_where_nothing_leads_on_and_finding_out_how_is_spent_the_look_says_what_she_needs_to_be_told(screen) -> None:
-    """Steps read for what she is doing, each found to be one she cannot do, and nothing on the screen standing out: the
-    look that finds nothing to press records what she needs to be told, and a look at a screen with no controls to read
-    puts it down again."""
+def test_where_the_steps_she_read_got_her_nowhere_she_reads_another_place_then_says_what_she_needs(screen) -> None:
+    """Steps read for what she is doing, each found to be one she cannot do, and nothing on the screen standing out: she
+    asks again with the place those steps came from passed over, and that look is no fruitless one. Where that gives
+    nothing either, what she needs to be told is how what she is doing is done, and the next look that finds nothing is
+    a fruitless one. A look at a screen with no controls to read puts the need down again."""
     doing = "open the engine settings"
     keep = {"finding_out_how": {"doing": doing, "app": "en-croissant", "asked": [f"How do I {doing}?"], "asking": {},
                                 "read": {doing: {"steps": ["choose Engines", "press Configure"], "done": [],
@@ -115,7 +116,12 @@ def test_where_nothing_leads_on_and_finding_out_how_is_spent_the_look_says_what_
                                                  "question": "", "depth": 0}}}}
     assert not asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=True))
     assert screen == []
-    assert keep["needs_to_be_told"].startswith("How do I choose Engines in en croissant?")
-    assert "step 1 of 2" in keep["needs_to_be_told"]
+    assert keep["finding_out_how"]["passed_over"] == ["web: https://guide.example.org/engines"]
+    assert keep["way_on_found_nothing"] is False, "a look that read another place was counted as finding nothing"
+    assert keep["needs_to_be_told"] == f"How do I {doing} in en croissant?"
+    keep["way_on_looked_at"] = -1e9
+    assert not asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=True))
+    assert keep["way_on_found_nothing"] is True
+    assert keep["needs_to_be_told"] == f"How do I {doing} in en croissant?"
     asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=False, seen={"layout": []}))
     assert "needs_to_be_told" not in keep

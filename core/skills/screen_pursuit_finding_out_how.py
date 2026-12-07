@@ -48,7 +48,8 @@ logger = logging.getLogger("Aura.ScreenPursuit.FindingOutHow")
 
 __all__ = ["BEFORE", "FOUND_OUT", "STEPS_READ", "TOLD", "ask_beside", "find_out_how", "find_out_how_a_step_is_done",
            "found_out_how", "kept_as_not_working", "kept_as_worked", "named_in", "the_question", "the_step_now",
-           "the_step_took", "told_how", "what_she_is_doing", "what_she_needs_to_be_told"]
+           "the_step_took", "told_how", "what_she_is_doing", "what_she_needs_to_be_told", "read_another",
+           "how_much_she_has_found_out"]
 
 #: Where what she found out of how things are done is kept: per application, per thing done, the steps that worked
 #: and the places whose steps did not.
@@ -203,11 +204,13 @@ def _kept_for(app: str, doing: str) -> Mapping[str, Any]:
 async def _found_out(keep: dict[str, Any], doing: str, app: str, question: str, depth: int) -> bool:
     following = _following(keep)
     kept = await asyncio.to_thread(_kept_for, app, doing)
-    if kept.get("steps"):
+    # Places whose steps got her nowhere: kept from other pursuits, and passed over in this one (read_another).
+    passed_over = [*(kept.get("passed_over") or []), *following.get("passed_over", [])]
+    if kept.get("steps") and str(kept.get("where") or "") not in passed_over:
         steps, where, came_from = list(kept["steps"]), BEFORE, str(kept.get("where") or "")
     else:
         logger.info("she asks: %s", question)
-        steps, where = await _what_her_sources_say(question, list(kept.get("passed_over") or []), doing=doing, app=app)
+        steps, where = await _what_her_sources_say(question, passed_over, doing=doing, app=app)
         came_from = where
     logger.info("how to %r in %r, as %s says: %s", doing[:60], app, where or "nothing", steps)
     if not steps:
@@ -375,6 +378,43 @@ def what_she_needs_to_be_told(keep: dict[str, Any]) -> str:
     came_from = address.group(1) if address else came_from
     return (f"{the_question(held['steps'][stuck], app)} It is step {stuck + 1} of {len(held['steps'])} of how to "
             f"{doing.rstrip('.?!')}" + (f", as {came_from} gives it" if came_from else ""))
+
+
+async def read_another(keep: dict[str, Any], doing: str, app: str, *, wait_s: float = WAITS_AT_MOST_S) -> bool:
+    """Where every step left of what she read of how ``doing`` is done is one she cannot do: how it is done, asked of her
+    sources again with the place those steps came from passed over, as a person who followed a page and got nowhere
+    reads another before asking anyone. Steps the person told her are theirs, and she does not read past them. Asked
+    within as many questions as one pursuit gives. Whether she holds new steps for it.
+
+    The place was passed over only the next time she asked (kept_as_not_working), so in the pursuit that found it got
+    her nowhere she had nothing left but to stop."""
+    following = _following(keep)
+    doing = _plain(doing)
+    held = following["read"].get(doing)
+    if not held or held["where"] == TOLD or len(following["asked"]) >= QUESTIONS_AT_MOST:
+        return False
+    done = set(held["done"])
+    if any(i not in held["cannot"] for i in range(max(done) + 1 if done else 0, len(held["steps"]))):
+        return False
+    following.setdefault("passed_over", []).append(str(held.get("from") or held["where"]))
+    following["read"].pop(doing)
+    question = the_question(doing, app)
+    following["asked"].append(question)
+    logger.info("the steps she read of how to %r got her nowhere; she reads another", doing[:60])
+    try:
+        return await asyncio.wait_for(_found_out(keep, doing, app, question, held["depth"]), wait_s)
+    except (TimeoutError, OSError, RuntimeError, ValueError, ImportError, AttributeError, LookupError) as why:
+        logger.info("no answer came to how to %r in %r: %s", doing[:60], app, type(why).__name__)
+        return False
+
+
+def how_much_she_has_found_out(keep: dict[str, Any]) -> tuple[Any, ...]:
+    """What she has asked and read in this pursuit, as a measure that changes whenever she finds out more: a question
+    put, steps read, a step found to be one she cannot do."""
+    following = keep.get("finding_out_how") or {}
+    return (len(following.get("asked") or ()),
+            tuple(sorted((doing, len(held["steps"]), len(held["cannot"]), held.get("from") or held["where"])
+                         for doing, held in (following.get("read") or {}).items())))
 
 
 def kept_as_worked(keep: dict[str, Any]) -> None:

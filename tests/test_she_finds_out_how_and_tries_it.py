@@ -674,3 +674,47 @@ def test_asked_and_given_no_steps_she_needs_to_be_told_how_what_she_is_doing_is_
 def test_steps_she_was_told_say_where_they_came_from_as_what_she_was_asked():
     need = how.what_she_needs_to_be_told(_stuck(["choose Export"], cannot=[0], where=how.TOLD))
     assert need.endswith(f"as {how.TOLD} gives it")
+
+
+def test_where_every_step_she_read_got_her_nowhere_she_reads_another_place(monkeypatch):
+    asked_of: list[tuple[str, list[str]]] = []
+
+    async def web(question, passed_over=(), **_how):
+        asked_of.append((question, list(passed_over)))
+        if "web: https://one.example.org" not in passed_over:
+            return ["open the File menu", "choose Export"], "web: https://one.example.org"
+        return ["press the share button", "choose Save image"], "web: https://two.example.org"
+
+    monkeypatch.setattr(how, "_what_her_sources_say", web)
+    keep = _stuck(["open the File menu", "choose Export"], cannot=[0, 1], where="web: https://one.example.org")
+    held = how.found_out_how(keep, "export a chart")
+    held["from"] = held["where"]
+    assert asyncio.run(how.read_another(keep, "export a chart", "tide-charts"))
+    assert asked_of == [("How do I export a chart in tide charts?", ["web: https://one.example.org"])]
+    assert how.found_out_how(keep, "export a chart")["steps"] == ["press the share button", "choose Save image"]
+    assert len(keep["finding_out_how"]["asked"]) == 2
+
+
+def test_she_reads_no_other_place_while_a_step_is_left_past_steps_she_was_told_or_past_her_questions(monkeypatch):
+    async def web(question, passed_over=(), **_how):
+        raise AssertionError("asked again when she should not have been")
+
+    monkeypatch.setattr(how, "_what_her_sources_say", web)
+    assert not asyncio.run(how.read_another(_stuck(["a", "b"], cannot=[0]), "export a chart", "tide-charts"))
+    assert not asyncio.run(how.read_another(_stuck(["a", "b"], cannot=[0, 1], where=how.TOLD), "export a chart",
+                                            "tide-charts"))
+    spent = _stuck(["a", "b"], cannot=[0, 1])
+    spent["finding_out_how"]["asked"] = ["q"] * how.QUESTIONS_AT_MOST
+    assert not asyncio.run(how.read_another(spent, "export a chart", "tide-charts"))
+
+
+def test_steps_kept_from_a_time_they_worked_are_not_taken_again_once_passed_over_in_the_pursuit(monkeypatch):
+    async def web(question, passed_over=(), **_how):
+        return ["press the share button"], "web: https://two.example.org"
+
+    monkeypatch.setattr(how, "_what_her_sources_say", web)
+    monkeypatch.setattr(how, "_kept_for", lambda app, doing: {"steps": ["open the File menu"], "where": "web: https://one"})
+    keep = _stuck(["open the File menu"], cannot=[0], where=how.BEFORE)
+    how.found_out_how(keep, "export a chart")["from"] = "web: https://one"
+    assert asyncio.run(how.read_another(keep, "export a chart", "tide-charts"))
+    assert how.found_out_how(keep, "export a chart")["steps"] == ["press the share button"]
