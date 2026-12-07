@@ -32,6 +32,14 @@ class ForegroundDispatch:
     calls: tuple[dict[str, Any], ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _ReadBinding:
+    name: str
+    registration: Any
+    arguments: dict[str, Any] | None
+    detail: str
+
+
 async def _call_the_one(
     name: str, text: str, loop_context: dict[str, Any], *, arguments: dict[str, Any],
 ) -> dict[str, Any]:
@@ -117,7 +125,7 @@ def what_is_left_once_the_world_was_read(required: list[str], text: str) -> list
         left = [name for name in left if effect_scope_of(name) != "sandboxed_compute"]
     return left
 
-def _foreground_capabilities(text: str) -> tuple[list[str], bool]:
+def _foreground_capabilities(text: str) -> tuple[list[str], tuple[_ReadBinding, ...]]:
     """Resolve complete native read contracts before widening to semantic discovery."""
     from core.cognition.invoking_herself import bind_observed_read_arguments, discoverable_skills
     from core.intent.asks_for_a_computation import asks_for_a_computation
@@ -130,14 +138,14 @@ def _foreground_capabilities(text: str) -> tuple[list[str], bool]:
             continue
         bound, detail = bind_observed_read_arguments(registration, text)
         if bound is not None or detail:
-            plausible.append(name)
+            plausible.append(_ReadBinding(name, registration, bound, detail))
     # An unresolved native rival cannot be displaced by the candidate that
     # bound more readily. Keep the same working set for dispatch to resolve.
     if plausible:
-        return plausible, True
+        return [binding.name for binding in plausible], tuple(plausible)
     instruction = foreground_instruction(text)
     asks_for_a_computation(instruction)
-    return derive_capability_set(instruction), False
+    return derive_capability_set(instruction), ()
 
 
 class _BuildsTheLivingContext:
@@ -211,6 +219,7 @@ class _BuildsTheLivingContext:
         text: str,
         timeout_s: float,
         tools: dict[str, Any],
+        observed_read: _ReadBinding | None = None,
     ) -> dict[str, Any] | None:
         from core.brain.llm.mlx_client import _tool_arguments_schema_error
         from core.brain.llm_health_router_waiting import _await_while_it_is_working
@@ -243,11 +252,11 @@ class _BuildsTheLivingContext:
                 meta = skills.get(chosen)
                 if chosen in previous or meta is None:
                     return chosen, meta, None, "The capability registration is unavailable"
-                args = bind_skill_arguments(meta, inquiry=text)
-                if args is not None:
-                    return chosen, meta, args, ""
                 args, detail = bind_observed_read_arguments(meta, text)
-                return chosen, meta, args, detail
+                if args is not None or detail:
+                    return chosen, meta, args, detail
+                args = bind_skill_arguments(meta, inquiry=text)
+                return chosen, meta, args, ""
             observed = []
             for name in tools:
                 if (meta := skills.get(name)) is None:
@@ -261,14 +270,19 @@ class _BuildsTheLivingContext:
                 return observed[0]
             return None, None, None, "The runtime could not identify one action to perform."
 
-        one, meta, arguments, explanation = await asyncio.wait_for(asyncio.to_thread(bind), timeout=budget)
+        if observed_read is None:
+            one, meta, arguments, explanation = await asyncio.wait_for(asyncio.to_thread(bind), timeout=budget)
+        else:
+            one, meta = observed_read.name, observed_read.registration
+            arguments, explanation = observed_read.arguments, observed_read.detail
         if one is None:
             return {"unbound_capability": {
                 "reason": "unresolved_capability", "candidates": sorted(tools), "detail": explanation,
             }}
         if one in capabilities_run_this_turn():
             return None
-        if (getattr(engine, "skills", None) or {}).get(one) is not meta:
+        current_engine = ServiceContainer.get("capability_engine", default=None)
+        if (getattr(current_engine, "skills", None) or {}).get(one) is not meta:
             arguments, explanation = None, "The capability registration changed during binding"
         needs = _tool_arguments_schema_error(tools.get(one), arguments if arguments is not None else {})
         if arguments is None or needs:
@@ -375,14 +389,14 @@ class _BuildsTheLivingContext:
             # A requested working set is a search boundary. Execution still
             # needs an independent selection and the selected capability's inputs.
             started = time.monotonic()
-            native_read = False
+            native_reads: tuple[_ReadBinding, ...] = ()
             if required_skill:
                 required = [required_skill]
             else:
-                required, native_read = await asyncio.wait_for(
+                required, native_reads = await asyncio.wait_for(
                     asyncio.to_thread(_foreground_capabilities, text), timeout=timeout_s,
                 )
-                if native_read and len(required) > 1:
+                if len(native_reads) > 1:
                     return cls._foreground_not_dispatched({
                         "reason": "unresolved_capability", "candidates": sorted(required),
                         "detail": "More than one registered read contract could own this request.",
@@ -408,7 +422,7 @@ class _BuildsTheLivingContext:
             # five lookup tools again and spent 45 seconds on them.
             from core.conversation.turn_evidence_custody import turn_world_evidence
 
-            if not native_read and turn_world_evidence():
+            if not native_reads and turn_world_evidence():
                 required = await asyncio.to_thread(what_is_left_once_the_world_was_read, required, text)
                 if not required:
                     logger.info("Tool handoff skipped: this turn already read the world for its answer.")
@@ -450,7 +464,10 @@ class _BuildsTheLivingContext:
             remaining = timeout_s - (time.monotonic() - started)
             if remaining <= 0:
                 raise TimeoutError("foreground capability budget ended during capability resolution")
-            result = await cls._tool_grounded_answer_part_1(ceiling, client, origin, required, text, remaining, tools)
+            result = await cls._tool_grounded_answer_part_1(
+                ceiling, client, origin, required, text, remaining, tools,
+                observed_read=native_reads[0] if native_reads else None,
+            )
         except asyncio.CancelledError:
             # Stop belongs to the whole turn, including its fallback path.
             raise

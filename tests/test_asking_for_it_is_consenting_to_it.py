@@ -118,6 +118,10 @@ def test_the_permission_model_still_asks_when_nobody_authorised() -> None:
     ("file_operation", "read /tmp/Notes.txt lines 2 through 4 and /tmp/Other.txt", None),
     ("http_request", "GET https://example.com/report",
      {"method": "GET", "url": "https://example.com/report"}),
+    ("http_request", "HEAD https://example.com/Report",
+     {"method": "HEAD", "url": "https://example.com/Report"}),
+    ("http_request", "HEAD https://example.com/Report and stop", None),
+    ("http_request", "HEAD to https://example.com/Report", None),
     ("file_operation", "Read /tmp/notes.txt unless the export is private", None),
     ("file_operation", "Read /tmp/notes.txt and /tmp/other.txt", None),
     ("file_operation", "Read /tmp/notes.txt, first paragraph only", None),
@@ -203,12 +207,15 @@ async def test_the_read_contract_can_resolve_a_working_set_but_leaves_equal_matc
 
 
 @pytest.mark.asyncio
-async def test_normal_foreground_dispatch_finds_the_read_from_its_own_contract(monkeypatch):
-    from unittest.mock import AsyncMock
+@pytest.mark.parametrize("registration_changes", [False, True])
+async def test_normal_foreground_dispatch_finds_the_read_from_its_own_contract(monkeypatch, registration_changes):
+    from unittest.mock import AsyncMock, Mock
 
     from core.brain import inference_gate_living_context as living
     from core.brain.inference_gate import InferenceGate
+    from core.brain.llm import runtime_wiring
     from core.capability_engine import CapabilityEngine
+    from core.cognition import invoking_herself
     from core.container import ServiceContainer
 
     engine = CapabilityEngine()
@@ -216,14 +223,34 @@ async def test_normal_foreground_dispatch_finds_the_read_from_its_own_contract(m
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: engine if name == "capability_engine" else default)
     dispatch = AsyncMock(return_value={"tool_calls": []})
     monkeypatch.setattr(living, "_call_the_one", dispatch)
+    check = invoking_herself.bind_observed_read_arguments
+    http_check = Mock(wraps=check)
+    monkeypatch.setattr(
+        invoking_herself, "bind_observed_read_arguments",
+        lambda meta, text: (http_check if meta.name == "http_request" else check)(meta, text),
+    )
+    if registration_changes:
+        original_map = runtime_wiring.build_agentic_tool_map
+
+        def reload_after_discovery(*args, **kwargs):
+            result = original_map(*args, **kwargs)
+            engine.reload_skills()
+            return result
+
+        monkeypatch.setattr(runtime_wiring, "build_agentic_tool_map", reload_after_discovery)
 
     def no_legacy_selection(*_args, **_kw):
         pytest.fail("a fully bound native operation needs no inference from a general skill description")
 
     monkeypatch.setattr("core.phases.response_contract.derive_capability_set", no_legacy_selection)
-    await InferenceGate.dispatch_foreground_capability(
+    result = await InferenceGate.dispatch_foreground_capability(
         None, visible="GET https://example.com/Report", timeout_s=15, origin="user",
     )
+    http_check.assert_called_once()
+    if registration_changes:
+        dispatch.assert_not_awaited()
+        assert result.notice and "registration changed" in result.notice
+        return
     dispatch.assert_awaited_once()
     assert dispatch.await_args.args[0] == "http_request"
     given = dispatch.await_args.kwargs["arguments"]

@@ -195,10 +195,18 @@ def _one_capability(monkeypatch, name: str, definition: dict[str, Any], called: 
 
 
 def test_a_directly_requested_capability_stays_open_when_its_inputs_do_not_bind(gate, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.capability_engine import SkillMetadata
     from core.conversation.runtime_notice import is_the_runtimes_notice
+    from core.skills.file_operation import FileOperationSkill
 
     called: list[str] = []
     _one_capability(monkeypatch, "file_operation", _FILE_OPERATION, called)
+    skill = FileOperationSkill
+    meta = SkillMetadata(name=skill.name, description=skill.description, input_model=skill.input_model, skill_class=skill)
+    engine = SimpleNamespace(skills={skill.name: meta})
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: engine)
     client = _Client({"content": "Written", "tool_calls": []})
     notice = _answer(gate, client, "Write today's plan into notes.txt.")
     assert is_the_runtimes_notice(notice)

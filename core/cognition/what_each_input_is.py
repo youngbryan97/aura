@@ -1961,8 +1961,10 @@ def bind_exact_operation_request(
     if len(selectors) != 1:
         return None, ""
     selector, = selectors
+    operations = operation_argument_contracts(form, selector)
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
+    plain = _operation_grammar(plain, operations)
     parsed, ahead = _read_as_asked(plain)
     if parsed is None:
         return None, ""
@@ -1971,7 +1973,7 @@ def bind_exact_operation_request(
         return None, ""
     root = sentences[0].root
     requested = root.lemma_.casefold()
-    options = [option for option in operation_argument_contracts(form, selector)
+    options = [option for option in operations
                if option.casefold() == requested and requested in eligible]
     if (len(options) != 1
             or requested_predicates(parsed) != frozenset({root.i})
@@ -2140,7 +2142,9 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
     enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
-    named_operations = {name: _one_of(said, fields[name], near, named_only=True)[0] for name in operations}
+    named_operations = {
+        name: _one_of(said, fields[name], near, named_only=True, operation=True)[0] for name in operations
+    }
     if operation_effects is not None:
         selector = operation_effects.selector
         digest = hashlib.sha256(said.encode()).hexdigest()
@@ -2359,7 +2363,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                 operation_gaps[name] = "the independently requested effects do not establish a unique compatible operation"
                 continue
         else:
-            chosen, may_default = _one_of(said, info, near, served)
+            chosen, may_default = _one_of(said, info, near, served, operation=True)
         if chosen is not None:
             given[name] = chosen
             came_from[name] = Held(
@@ -2472,8 +2476,17 @@ def _clearly_nearest(what: str, does: Mapping[str, str], near: Near) -> str | No
     return fits[0][0]
 
 
+def _operation_grammar(plain: str, operations: Iterable[Any]) -> str:
+    """Read a declared uppercase operation as a verb while preserving every source offset."""
+    first = re.match(r"[A-Z]+(?=\s|$)", plain)
+    if first is not None and first[0] in operations:
+        return first[0].lower() + plain[first.end():]
+    return plain
+
+
 def _one_of(
     said: str, info: Any, near: Near, served: Collection[str] | None = None, *, named_only: bool = False,
+    operation: bool = False,
 ) -> tuple[Any | None, bool]:
     """Which of a set what was asked says: the one that is an act asked of her, by its grammar, else the one her encoder
     finds clearly nearest what each act asked of her does. Where nothing is asked, a question put to her is read in its
@@ -2491,6 +2504,8 @@ def _one_of(
     written = {str(getattr(one, "value", one)).casefold().replace("_", " "): one for one in options}
     does = _what_each_does(info, options)
     plain = _in_plain_words(said, _written_in(said))[0]
+    if operation:
+        plain = _operation_grammar(plain, options)
     verbs, acts = the_verbs_asked_of_her(plain), the_acts_asked_of_her(plain)
     named = set(verbs or ()) & set(written)
     if acts is None:
