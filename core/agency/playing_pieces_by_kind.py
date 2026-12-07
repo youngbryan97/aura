@@ -758,6 +758,24 @@ class _Game:
         self.believed = by_rules
         self.last_followed = move
 
+    def _held_as_shown_again(self, shown: dict) -> None:
+        """A piece she holds as a kind its side has never surely held (``_held_by_each``), standing off its far row,
+        shown now as a kind her record has seen become that one: the look she took for a change was a mark, and the
+        piece is what it is shown as. LIVE 6 December 2026 her king, landing while attacked, was drawn with the game's
+        glow; the attack went on over a move, and the glow was held as the king becoming a kind of its own."""
+        sure = _held_by_each(self.learned)
+        cells = dict(self.believed.cells)
+        for square, (side, kind) in self.believed.cells.items():
+            seen = shown.get(square)
+            if (seen is None or seen[0] != side or seen[1] in (None, kind) or kind in sure.get(side, set())
+                    or kind not in self.learned.becomes.get(seen[1], [])
+                    or self.learned._row_from_its_back(side, square) == self.learned.rows - 1):
+                continue
+            cells[square] = (side, seen[1])
+        if cells != self.believed.cells:
+            self.believed = Position(cells=cells, turn=self.believed.turn, unmoved=self.believed.unmoved,
+                                     passable=self.believed.passable)
+
     def became_on_landing(self, shown: dict) -> None:
         """The piece of the last move followed, shown on the square it came to as another kind than she holds: the
         move made it that kind there. LIVE-like 22 November 2026 her man crowned on the far row was held a man, its look
@@ -785,11 +803,15 @@ class _Game:
             elif now[1] is not None and now[1] != became:
                 # Shown as something else again: a misreading.
                 self.becoming = None
+        self._held_as_shown_again(shown)
         move = self.last_followed
         if move is None:
             return
         held, seen = self.believed.cells.get(move.end), shown.get(move.end)
         if held is None or seen is None or seen[0] != held[0] or seen[1] in (None, held[1]):
+            return
+        if _where_it_may_have_become(self, move.end) is None:
+            # Her rules make a piece another kind only on its far row: a look it lands with anywhere else is a mark.
             return
         self.becoming = (move.end, held[1], seen[1], len(self.played))
         self.believed = Position(cells={**self.believed.cells, move.end: (held[0], seen[1])}, turn=self.believed.turn,
@@ -1201,10 +1223,28 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         picture, seen = still
         if session is not None and session.pending is not None:
             if not await _reconcile_interrupted_move(seat, seen, session):
-                return {"ended": "resume unavailable", "moves": game.made, "theirs": game.theirs}
+                # Where the board fits neither her move unmade nor her move and one answer to it, she reads it again
+                # afresh and works out where the game stands, as she does when she comes back to a game; and where that
+                # finds nothing, her move is let go unconfirmed and she goes by the board as it stands, as she does
+                # whenever no move she can read explains it. LIVE 6 December 2026 her king, drawn with the game's glow
+                # while attacked, was held as a kind of its own; stepped out of the attack it was drawn as before, no
+                # position she held fitted, and a game 40 moves in was given up as not to be resumed.
+                found = await _resume_from_the_visible_board(seat, look, still, session, tell)
+                if found is not None:
+                    picture, seen = found
+                    logger.info("a move of hers the board did not match was worked out from the board read again; "
+                                "the game goes on at move %d", game.made)
+                else:
+                    # Whether the board took it is not known, so it teaches nothing of the rules, and the act stays
+                    # unsettled in her record of what she did.
+                    session.pending = session.before_input = None
+                    await session.save()
+                    logger.info("a move of hers the board did not match is let go unconfirmed; she goes by the "
+                                "board as it stands at move %d", game.made)
         others = _only_the_others(game.learned)
         landed = game.last_followed.end if game.last_followed is not None else None
-        shown = _read_against(seat.as_rules(seen), game.believed.cells, others, _held_by_each(game.learned), landed)
+        shown = _read_against(seat.as_rules(seen), game.believed.cells, others, _held_by_each(game.learned),
+                              _where_it_may_have_become(game, landed))
         shown = _what_arrived_changed(seat, picture, shown, game.believed.cells, others, landed)
         game.became_on_landing(shown)
         if not _agrees(shown, game.believed.cells):
@@ -1827,8 +1867,13 @@ async def _resume_from_the_visible_board(seat: Seat, look: Look, still: tuple[An
 
 
 def _matches_position(seat: Seat, seen: PiecesSeen, game: _Game, position: Position, *, reply: bool = True) -> bool:
-    shown = _read_against(seat.as_rules(seen), position.cells, _only_the_others(game.learned),
-                          _held_by_each(game.learned))
+    sure = _held_by_each(game.learned)
+    shown = _read_against(seat.as_rules(seen), position.cells, _only_the_others(game.learned), sure)
+    # A kind she holds a piece as that its side has never surely held may be a mark she took for a kind: the piece is
+    # matched by its side alone there, and read as it is shown once the game goes on (_Game._held_as_shown_again).
+    shown = {square: (held[0], None) if square in position.cells and position.cells[square][0] == held[0]
+             and position.cells[square][1] not in sure.get(held[0], set()) else held
+             for square, held in shown.items()}
     if _agrees(_without_marks_where_nothing_stood(shown, position.cells), position.cells):
         return True
     if not reply or position.turn != SECOND:
@@ -2372,6 +2417,15 @@ def _what_arrived_changed(seat: Seat, picture: Any, shown: dict, believed: dict,
             if learned is not None:
                 out[square] = (side, str(learned))
     return out
+
+
+def _where_it_may_have_become(game: _Game, landed: tuple[int, int] | None) -> tuple[int, int] | None:
+    """Where the last move she followed came to, if a piece can have become another kind there: on its far row, the
+    only row her rules make one another kind on (how_the_pieces_move.becomings); else None."""
+    held = game.believed.cells.get(landed) if landed is not None else None
+    if held is None or game.learned._row_from_its_back(held[0], landed) != game.learned.rows - 1:
+        return None
+    return landed
 
 
 def _only_the_others(learned: HowThePiecesMove) -> dict[int, set[str]]:
