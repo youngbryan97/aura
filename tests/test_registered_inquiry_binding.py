@@ -46,7 +46,7 @@ async def test_lookup_registrations_with_the_same_open_input_surface_its_questio
         receipt = turn.receipts()[-1]["payload"]
 
     assert dispatched.calls == () and is_the_runtimes_notice(dispatched.notice)
-    assert dispatched.notice == "Does ‘on the internet’ tell me where to look, or is it part of the topic?"
+    assert dispatched.notice == "Does ‘on the internet’ name the source to search, or is it part of the topic?"
     assert receipt["reason"] == "unresolved_inquiry_scope"
     assert receipt["candidates"] == ([required_skill] if required_skill else sorted(registrations))
     scope = receipt["inquiry_scope"]
@@ -103,7 +103,12 @@ async def test_named_collection_reads_only_its_current_source_and_needs_turn_sco
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("populated", [True, False])
-async def test_an_explicit_library_read_never_spills_into_web_prefetch(tmp_path, monkeypatch, populated):
+@pytest.mark.parametrize("asked", [
+    "Find 3 entries in your library on glaciers",
+    "In your reference books, look up the melting point of gold",
+    "What does your local encyclopaedia say about Ada Lovelace?",
+])
+async def test_an_owned_source_request_never_spills_into_web_prefetch(tmp_path, monkeypatch, populated, asked):
     from interface.routes import chat_desktop_evidence as desktop
 
     store = LocalCorpusStore(tmp_path / "library.sqlite3")
@@ -124,7 +129,6 @@ async def test_an_explicit_library_read_never_spills_into_web_prefetch(tmp_path,
         pytest.fail("a source-scoped request reached web search")
 
     monkeypatch.setattr(desktop._chat_capability_inventory, "_execute_governed_live_skill", no_governed_search)
-    asked = "Find 3 entries in your library on glaciers"
     with bind_shared_past_scope(SharedPastScope("turn-work", "person", "owner")):
         result = await desktop._what_the_world_says_for_the_turn(asked, asked, session_id="turn-work")
     assert result == (None, asked)

@@ -1114,7 +1114,7 @@ def inquiry_scope_gap(said: str) -> InquiryScopeGap | str:
     phrase = said[slice(*one.qualifier)]
     return InquiryScopeGap(
         hashlib.sha256(said.encode()).hexdigest(), one.qualifier, one.full_topic, one.narrowed_topic,
-        f"Does ‘{phrase}’ tell me where to look, or is it part of the topic?",
+        f"Does ‘{phrase}’ name the source to search, or is it part of the topic?",
     )
 
 

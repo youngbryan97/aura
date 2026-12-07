@@ -21,26 +21,36 @@ from core.runtime.inquiry_source_contract import InquirySource
 from core.runtime.named_referents import name_key
 
 
-def _source_name_matches(mention: str, label: str) -> bool:
+def _owned_source_description(mention: str) -> tuple[str, frozenset[str]] | None:
+    """Read a nominal source restricted to a resource held by the addressee."""
+    phrase = parse(mention)
+    spans = tuple(phrase.sents) if phrase is not None else ()
+    if len(spans) != 1:
+        return None
+    head = spans[0].root
+    possessors = [word for word in head.children if word.dep_ == "poss"]
+    if (head.pos_ != "NOUN" or len(possessors) != 1 or "2" not in possessors[0].morph.get("Person")
+            or any(word.dep_ == "conj" or word.pos_ in {"VERB", "AUX"} for word in head.subtree)):
+        return None
+    expressed = frozenset(word.lemma_.casefold() for word in head.subtree if word != head and word not in possessors)
+    return head.lemma_.casefold(), expressed
+
+
+def _source_name_matches(mention: str, owned: tuple[str, frozenset[str]] | None, label: str) -> bool:
     if name_key(mention) == name_key(label):
         return True
-
-    # A second-person possessive licenses a reference by resource type.
-    # Keep every expressed restriction. "Your library" can refer to the
-    # owned Local Reference Library, while "your audio library" cannot.
-    phrase, title = parse(mention), parse(label)
-    if phrase is None or title is None:
+    if owned is None:
         return False
-    spans, labels = tuple(phrase.sents), tuple(title.sents)
-    if len(spans) != 1 or len(labels) != 1:
+    # Keep every restriction of a possessive source description when matching
+    # it against the resource owner's catalog.
+    title = parse(label)
+    labels = tuple(title.sents) if title is not None else ()
+    if len(labels) != 1:
         return False
-    head, named = spans[0].root, labels[0].root
-    if head.pos_ != "NOUN" or head.lemma_.casefold() != named.lemma_.casefold():
+    kind, expressed = owned
+    named = labels[0].root
+    if named.lemma_.casefold() != kind:
         return False
-    possessors = [word for word in head.children if word.dep_ == "poss"]
-    if len(possessors) != 1 or "2" not in possessors[0].morph.get("Person"):
-        return False
-    expressed = {word.lemma_.casefold() for word in head.subtree if word.i != head.i and word not in possessors}
     observed = {word.lemma_.casefold() for word in named.subtree if word.i != named.i}
     return expressed <= observed
 
@@ -87,10 +97,11 @@ def bind_registered_inquiry_arguments(
         accepted = predicate == getattr(owner, "inquiry_source_predicate", None)
     if not accepted:
         return None, ""
+    owned = _owned_source_description(mention)
     sources = tuple(source for source in provider() if isinstance(source, InquirySource))
-    matched = {item for item in sources if _source_name_matches(mention, item.label)}
+    matched = {item for item in sources if _source_name_matches(mention, owned, item.label)}
     if not matched:
-        return None, ""
+        return None, "The named source could not be identified in Aura’s catalog. Which source should Aura use?" if owned else ""
     if len(matched) != 1:
         return None, "The named inquiry source is ambiguous in the active catalog"
     source, = matched
