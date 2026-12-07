@@ -110,6 +110,9 @@ def test_the_permission_model_still_asks_when_nobody_authorised() -> None:
 @pytest.mark.parametrize(("skill_name", "request_text", "expected"), [
     ("file_operation", "Read `/tmp/notes.txt` lines 2 through 4",
      {"action": "read", "path": "/tmp/notes.txt", "start_line": 2, "end_line": 4}),
+    ("file_operation", "read /tmp/Notes.txt lines 2 through 4",
+     {"action": "read", "path": "/tmp/Notes.txt", "start_line": 2, "end_line": 4}),
+    ("file_operation", "read /tmp/Notes.txt lines 2 through 4 and /tmp/Other.txt", None),
     ("http_request", "GET https://example.com/report",
      {"method": "GET", "url": "https://example.com/report"}),
     ("file_operation", "Read /tmp/notes.txt unless the export is private", None),

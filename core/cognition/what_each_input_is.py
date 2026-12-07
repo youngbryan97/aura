@@ -1335,6 +1335,45 @@ def _without_addressed_adjunct(
     return out
 
 
+def _recover_operand_beside_interval(
+    said: str, addressed: Mapping[str, tuple[Any, Held]], fields: Mapping[str, Any],
+) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
+    """Read a literal whose attachment changes beside a proved interval."""
+    if not any(info.is_required() and name not in addressed
+               and ClauseContent.DIRECT_OPERAND in _argument_metadata(info) for name, info in fields.items()):
+        return {}, {}, []
+    intervals = {
+        (source.source, source.construction_span)
+        for name, (_, source) in addressed.items()
+        if name in fields and source.construction_span is not None
+        and any(isinstance(entry, IntervalEndpoint) for entry in _argument_metadata(fields[name]))
+    }
+    if len(intervals) != 1:
+        return {}, {}, []
+    (origin, (start, end)), = intervals
+    masked = said[:start] + " " * (end - start) + said[end:]
+    written, remaining = _written_in(said), _written_in(masked)
+
+    def anchors(text: str, literals: Sequence[tuple[str, str, int, int]]) -> set[tuple[int, str]]:
+        doc, ahead = _read_as_asked(_in_plain_words(text, literals)[0])
+        if doc is None:
+            return set()
+        return {(_back(literals, doc[index].idx - ahead), doc[index].lemma_)
+                for index in requested_predicates(doc) if doc[index].idx >= ahead}
+
+    before = anchors(said, written)
+    if len(before) != 1 or anchors(masked, remaining) != before:
+        return {}, {}, []
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    literal_spans = {(left, right) for _, _, left, right in written if right <= start or end <= left}
+    observations = [
+        replace(item, utterance_digest=digest)
+        for item in _held_in(masked, origin, written=remaining)
+        if item.clause_content is ClauseContent.DIRECT_OPERAND and item.at in literal_spans
+    ]
+    return _addressed_clause_content(ClauseContent.DIRECT_OPERAND, said, observations, fields, (), addressed)
+
+
 def _requested_governor(token: Any, predicates: Collection[int]) -> int | None:
     """Identify which requested clause owns these words, stopping at a nested clause or denial."""
     for parent in (token, *token.ancestors):
@@ -2051,6 +2090,16 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         reserved.extend(inquiry_spans)
     bound_spans, unspoken_bounds = _addressed_intervals(said, has, named_fields, hers, addressed, address_gaps, address_groups)
     reserved.extend(bound_spans)
+    if bound_spans:
+        interval_fields = {name: info for name, info in named_fields.items() if name not in hers}
+        recovered, gaps, spans = _recover_operand_beside_interval(said, addressed, interval_fields)
+        if recovered or gaps:
+            group = recovered.keys() | gaps.keys()
+            _merge_addressed_observations(
+                addressed, address_gaps, recovered, address_groups, group=group,
+                reason="the literal beside the interval conflicts with another argument", unresolved=gaps,
+            )
+            reserved.extend(spans)
     written = _written_sequences(said, has, named_fields)
     if grouped or written:
         try:
