@@ -79,6 +79,13 @@ before attempting coupled analysis cut work from 3,481 to 1,688 steps. The solve
 over \(4 \cdot 10^{176}\) sequences and retained the response policy for both observed choices of the other player.
 A whole-payoff affine proof still takes precedence when it settles the problem with one witness.
 
+For a polynomial that is linear in each variable separately, the Floor checks the endpoint combinations
+of each independent group of terms. It uses these exact bounds when the terms' separate bounds cannot
+establish the sign of a discrete difference. On a coupled problem with more than \(10^{42}\) possible
+sequences, the earlier solver exhausted the table representation. The new proof used one payoff
+evaluation and 1,273 metered steps. The same computation bounded a coupled successor during regime
+discovery. The independent verifier proved preservation across \(10^{20}+1\) integer states.
+
 ## Discover and certify invariants
 
 - **Accept a typed transition specification.** It declares state fields, legal actions, when environment choices are made, disturbances, entry and exit predicates, bad states and valuation. Each claim names the transition model and its version. An alternating or simultaneous game specifies when the policy can observe the environment. For an intermediate regime, check all entries, including re-entry. A transition that exits can require a separate postcondition or remain outside the claim's scope.

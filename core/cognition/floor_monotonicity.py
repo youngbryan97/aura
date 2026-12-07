@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from math import comb
 
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.floor_polynomial import Monomial, polynomial_floor_form
+from core.cognition.floor_polynomial import Monomial, multiaffine_box_bounds, polynomial_floor_form
 from core.cognition.integer_possibilities import IntegerChoices, IntegerProgressions, choices_size
 from core.cognition.the_floor_she_stands_on import (
     ARITHMETIC,
@@ -210,6 +210,18 @@ def _normalised_difference(
             if exponent:
                 term = tuple(map(meter.check_value, _multiply(term, _power_bounds(domain, exponent, meter))))
         total = tuple(map(meter.check_value, _add(total, term)))
+    if total[0] < 0 < total[1]:
+        # Test the shared variable assignments only after the cheaper
+        # independent term bounds fail. Keep work for other proof methods.
+        probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
+        try:
+            exact = multiaffine_box_bounds(difference, domains, meter=probe)
+        except (OutOfFuel, FloorResourceLimit):
+            exact = None
+        finally:
+            meter.step(probe.used)
+        if exact is not None:
+            return exact
     return total
 
 

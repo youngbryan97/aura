@@ -79,6 +79,21 @@ def test_domain_discovery_bounds_conditional_successors_only_where_their_guard_a
     assert result["work"] < 2_000
 
 
+def test_domain_discovery_bounds_a_coupled_integer_successor():
+    raw = _regime()
+    stock, limit = V("stock"), 10**20
+    raw["problem"].update(
+        exit=written_down(build(N(0))),
+        bad=written_down(build(IF(BELOW(stock, N(0)), N(1), BELOW(N(limit), stock)), ("stock",))),
+        successor=[written_down(build(TIMES(MINUS(N(limit), stock), V("consume")), ("stock", "add", "consume")))],
+    )
+    result = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert result["status"] == "proved", result
+    assert result["state_space_source"] == "discovered"
+    assert result["state_space"] == {"stock": {"start": 0, "stop": limit + 1, "step": 1}}
+    assert result["obligations"]["preservation"] == "proved" and result["work"] < 1_000
+
+
 def test_action_envelope_is_derived_without_an_action_list():
     raw = _regime()
     del raw["problem"]["action_space"]

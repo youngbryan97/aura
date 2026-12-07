@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import product
 from math import gcd
 
 from core.cognition.the_floor_she_stands_on import (
@@ -105,6 +106,71 @@ def polynomial_floor_form(
         return None
     finally:
         meter.algebra = None
+
+
+def multiaffine_box_bounds(
+    form: Mapping[Monomial, int], bounds: Sequence[tuple[int, int]], *, meter: _Meter,
+) -> tuple[int, int] | None:
+    """Find exact extrema by checking the corners of each independent term group.
+
+    Holding the other variables fixed makes a multi-affine polynomial linear
+    in the remaining variable. An extremum can therefore be moved to a corner
+    without worsening it. A group with no shared variables can attain its
+    extrema independently of the rest of the polynomial.
+    """
+    parents = list(range(len(bounds)))
+    terms: list[tuple[tuple[int, ...], int]] = []
+    constant = 0
+
+    def component(axis: int) -> int:
+        while parents[axis] != axis:
+            parents[axis] = parents[parents[axis]]
+            axis = parents[axis]
+            meter.step()
+        return axis
+
+    for powers, coefficient in form.items():
+        meter.step(len(bounds) + 1)
+        if not coefficient:
+            continue
+        if len(powers) != len(bounds) or any(power not in (0, 1) for power in powers):
+            return None
+        axes = tuple(axis for axis, power in enumerate(powers) if power)
+        if not axes:
+            constant = coefficient
+            continue
+        root = component(axes[0])
+        for axis in axes[1:]:
+            parents[component(axis)] = root
+        terms.append((axes, coefficient))
+
+    groups: dict[int, list[tuple[tuple[int, ...], int]]] = {}
+    for axes, coefficient in terms:
+        groups.setdefault(component(axes[0]), []).append((axes, coefficient))
+
+    lower = upper = constant
+    for group in groups.values():
+        axes = sorted({axis for indices, _ in group for axis in indices})
+        endpoints = [tuple(dict.fromkeys(bounds[axis])) for axis in axes]
+        work = (1 + len(axes) + sum(len(indices) + 1 for indices, _ in group))
+        for ends in endpoints:
+            work *= len(ends)
+        meter.step(work)
+        low = high = None
+        for vertex in product(*endpoints):
+            point = dict(zip(axes, vertex, strict=True))
+            result = 0
+            for indices, coefficient in group:
+                value = coefficient
+                for axis in indices:
+                    value = meter.check_value(value * point[axis])
+                result = meter.check_value(result + value)
+            low = result if low is None else min(low, result)
+            high = result if high is None else max(high, result)
+        assert low is not None and high is not None
+        lower = meter.check_value(lower + low)
+        upper = meter.check_value(upper + high)
+    return lower, upper
 
 
 def primitive_floor_form(

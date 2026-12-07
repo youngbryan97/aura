@@ -339,3 +339,19 @@ def test_written_payoff_keeps_undefined_arithmetic_even_inside_zero_power():
     receipt = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert receipt["status"] == "unresolved"
     assert receipt["value"] is None and receipt["next_action"] is None
+
+
+def test_coupled_discrete_difference_is_proved_over_the_whole_choice_box():
+    from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+
+    extent = 10**14
+    square = extent**2
+    question = (f"max y in [0,{extent}] min z in [0,{extent}] max x in [0,{extent}]: "
+                f"x*({square}-{extent}*y-{extent}*z+2*y*z)+{square}*(y-z)")
+    raw = read_quantified_integer_problem(question)
+    receipt = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "fuel": 4_000, "space": 10}))
+    assert receipt["status"] == "proved", receipt
+    assert receipt["value"] == extent**3 and receipt["next_action"] == ("y", extent)
+    assert receipt["possible_sequences"] == str((extent + 1)**3)
+    assert receipt["payoff_evaluations"] == 1 and receipt["work"] < 2_000
