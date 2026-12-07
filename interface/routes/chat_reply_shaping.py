@@ -27,7 +27,6 @@ from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_inference_gate
 from core.utils.text_after_removal import closed_up
-from interface.routes import chat_delivery as _chat_delivery  # noqa: E402
 from interface.routes import chat_desktop_repair as _chat_desktop_repair  # noqa: E402
 from interface.routes import chat_memory_state as _chat_memory_state  # noqa: E402
 from interface.routes import chat_preflight as _chat_preflight  # noqa: E402
@@ -736,58 +735,13 @@ def _compose_the_engine_message(
     return engine_user_message
 
 
-async def _realize_expressive_affordances(
-    reply_text: str, user_message: str = ""
-) -> tuple[str, list[dict[str, Any]]]:
-    """Realize any affordance intents the mind emitted in its reply.
+def _strip_unowned_affordance_controls(reply_text: str | None) -> str | None:
+    """Private controls in generated prose never grant authority to act."""
+    from core.cognition.expressive_affordances import sanitize_affordance_control_syntax
 
-    Returns (clean_reply, realized_results). The tags are stripped from the
-    user-visible prose and each chosen affordance is realized through its
-    governed subsystem; the caller attaches results (image paths, artifacts,
-    media requests, scenario models) to the response payload. Realization
-    failures keep the prose but never expose private control syntax.
-    """
-    if not reply_text:
-        return reply_text, []
-    try:
-        from core.cognition.expressive_affordances import (
-            get_affordance_registry,
-            sanitize_affordance_control_syntax,
-        )
-
-        registry = get_affordance_registry()
-        intents = registry.parse_intents(reply_text)
-        clean = sanitize_affordance_control_syntax(reply_text).text
-        if not intents:
-            return clean, []
-        realized: list[dict[str, Any]] = []
-        ctx = {"last_user_message": user_message}
-        for intent in intents[:3]:  # bounded: at most three actions per turn
-            result = await registry.realize(intent, ctx)
-            realized.append(result)
-        # Fold each affordance's spoken line into the reply so the voice
-        # narrates what it did ("does it look like this?").
-        spoken = [str(r.get("spoken") or "").strip() for r in realized if r.get("spoken")]
-        if spoken:
-            clean = (clean + "\n\n" + "\n".join(spoken)).strip()
-        return clean, realized
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat", exc)
-        logger.debug("Affordance realization skipped: %s", exc)
-        try:
-            from core.cognition.expressive_affordances import (
-                sanitize_affordance_control_syntax,
-            )
-
-            return sanitize_affordance_control_syntax(reply_text).text, []
-        except _CHAT_RECOVERABLE_ERRORS:
-            if _chat_delivery._contains_private_affordance_control_syntax(reply_text):
-                return (
-                    "I couldn't verify that the action control stayed private, so I "
-                    "did not deliver that draft.",
-                    [],
-                )
-            return reply_text, []
+    if reply_text:
+        return sanitize_affordance_control_syntax(reply_text).text
+    return reply_text
 
 
 def _complete_repairable_truncated_reply(user_message: Any, reply_text: Any) -> str:

@@ -1,9 +1,4 @@
-"""Expressive affordances — the mind's decide-then-realize layer.
-
-Pins the general architecture: a menu the model reasons with, an intent
-grammar it emits by its own judgment, and a fail-open governed realizer —
-never hardcoded keyword routing.
-"""
+"""Expressive realizers and the boundary between chat prose and action authority."""
 from __future__ import annotations
 
 import asyncio
@@ -141,46 +136,32 @@ def test_registry_is_extensible_without_routing_code():
     assert calls == [{"x": "hello"}]
 
 
-def test_chat_lane_realizes_and_strips_intents():
-    """The live chat helper strips affordance tags from prose and folds the
-    realized spoken lines into the reply — the know-to-ask behavior end to end."""
-    from interface.routes.chat import _realize_expressive_affordances
+def test_chat_lane_strips_a_registered_control_without_running_it(monkeypatch):
+    from interface.routes.chat import _strip_unowned_affordance_controls
 
-    clean, realized = asyncio.run(
-        _realize_expressive_affordances(
-            "I think you mean this. "
-            '⟦affordance:request_media need="a photo of the cabinet hinge"⟧ '
-            "Then I can be exact.",
-            "I have a broken thing on my cabinet",
-        )
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("reply text must never dispatch a realizer")
+
+    monkeypatch.setattr(AffordanceRegistry, "realize", unexpected)
+    clean = _strip_unowned_affordance_controls(
+        'Look for a loose screw. ⟦affordance:request_media need="a photo of the hinge"⟧ '
+        "Check the bracket too.",
     )
-    assert "⟦affordance:" not in clean
-    assert "I think you mean this." in clean
-    assert any(r.get("kind") == "media_request" for r in realized)
-    assert "cabinet hinge" in clean  # spoken request folded into the reply
+    assert clean == "Look for a loose screw. Check the bracket too."
 
 
 def test_chat_lane_passes_through_plain_replies():
-    from interface.routes.chat import _realize_expressive_affordances
+    from interface.routes.chat import _strip_unowned_affordance_controls
 
-    clean, realized = asyncio.run(
-        _realize_expressive_affordances("Just a normal answer.", "hi")
-    )
-    assert clean == "Just a normal answer."
-    assert realized == []
+    assert _strip_unowned_affordance_controls("Just a normal answer.") == "Just a normal answer."
 
 
 def test_chat_lane_strips_unknown_control_without_running_it():
-    from interface.routes.chat import _realize_expressive_affordances
+    from interface.routes.chat import _strip_unowned_affordance_controls
 
-    clean, realized = asyncio.run(
-        _realize_expressive_affordances(
-            "I can show that. ⟦affordance:unknown_machine target=desk⟧ Done.",
-            "Can you show me?",
-        )
-    )
-    assert clean == "I can show that. Done."
-    assert realized == []
+    assert _strip_unowned_affordance_controls(
+        "I can show that. ⟦affordance:unknown_machine target=desk⟧ Done.",
+    ) == "I can show that. Done."
 
 
 def test_model_scenarios_makes_preference_consistent_choice():
@@ -213,20 +194,12 @@ def test_model_scenarios_needs_two_options():
     assert out["reason"] == "need_two_options"
 
 
-def test_menu_enabled_by_default_and_realize_wired():
-    """The action menu is on by default AND the realize path is wired into the
-    response flow (not merely defined) — strip-before-gate, realize-after."""
-
-    from interface.routes import chat as chat_routes
-
+def test_chat_lane_has_no_execution_path_from_private_prose_controls():
     src = chat_lane_source()
-    # Off by default (zero-shot emission needs training first) — pinned at
-    # the typed-flag layer, the canonical form since the C1 migration.
-    assert '"AURA_EXPRESSIVE_AFFORDANCES"' in src
-    assert chat_routes._EXPRESSIVE_AFFORDANCES_FLAG.spec.default is False
-    assert "_pending_affordance_intents" in src          # stashed before gate
-    assert "_affordance_registry.realize(" in src        # realized after assembly
-    assert 'setdefault("data", {})["affordances"]' in src  # surfaced on the wire
+    assert "_strip_unowned_affordance_controls(reply_text)" in src
+    assert "AURA_EXPRESSIVE_AFFORDANCES" not in src
+    assert ".parse_intents(reply_text)" not in src
+    assert "_affordance_registry.realize(" not in src
 
 
 def test_strip_before_gate_keeps_prose_topical():

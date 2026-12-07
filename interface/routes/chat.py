@@ -450,7 +450,6 @@ from interface.routes.chat_preflight import (  # noqa: E402
     _DURABLE_CONVERSATION_WRITE_TIMEOUT_S,  # noqa: F401
     _DURABLE_CONVERSATION_WRITES,  # noqa: F401
     _DURABLE_CONVERSATION_WRITES_LOCK,  # noqa: F401
-    _EXPRESSIVE_AFFORDANCES_FLAG,  # noqa: F401
     _PAIRED_CONVERSATION_LANE_KEYS,  # noqa: F401
     _RUNTIME_ACTION_OBJECTIVE_RE,  # noqa: F401
     _RUNTIME_FACT_STATUS_RE,  # noqa: F401
@@ -640,7 +639,7 @@ from .chat_reply_shaping import (  # noqa: E402
     _preserve_large_user_paste,
     _project_self_condition_claims,
     _readable_result,
-    _realize_expressive_affordances,
+    _strip_unowned_affordance_controls,
     _remove_self_denials_the_record_refutes,
     _shape_with_live_substrate,
     _strip_scaffolding_tags,
@@ -7723,7 +7722,7 @@ def _api_chat_turn_part_10(_delivery_timing, _live_turn_trace, _qualified_exact_
     )
     return _final_reply, _terminal_shaping_started_at
 
-def _api_chat_turn_response_data(_affordance_results, _desktop_exec_state, _final_reply, _final_status, _live_turn_trace, final_live_turn_contract, lane_status, response_confidence):
+def _api_chat_turn_response_data(_desktop_exec_state, _final_reply, _final_status, _live_turn_trace, final_live_turn_contract, lane_status, response_confidence):
     response_data = {
         "response": _final_reply,
         "status": _final_status,
@@ -7739,8 +7738,6 @@ def _api_chat_turn_response_data(_affordance_results, _desktop_exec_state, _fina
         response_data["data"] = {
             "desktop_result": _json_safe_payload(_desktop_exec_state["result"])
         }
-    if _affordance_results:
-        response_data.setdefault("data", {})["affordances"] = [_json_safe_payload(r) for r in _affordance_results]
     response_data.update(the_file_this_turn_saved())  # beside her reply, for her window; never in her words
 
     # The durable delivery boundary may still replace these bytes through
@@ -10679,25 +10676,21 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
 
         # ── Response confidence assessment ────────────────────────
-        _pending_affordance_intents: list[Any] = []
-        _affordance_registry = None
-        if not _qualified_exact_delivery and "⟦affordance:" in (reply_text or ""):
-            try:
-                from core.cognition.expressive_affordances import get_affordance_registry
-
-                _affordance_registry = get_affordance_registry()
-                _pending_affordance_intents = _affordance_registry.parse_intents(reply_text)
-                if _pending_affordance_intents:
-                    reply_text = _affordance_registry.strip_intents(reply_text)
-                    if len(reply_text.strip()) < 5:
-                        reply_text = "Here —"
-            except _CHAT_RECOVERABLE_ERRORS as _aff_exc:
-                record_degradation("chat", _aff_exc)
-                logger.debug("Affordance intent parse skipped: %s", _aff_exc)
-                _pending_affordance_intents = []
-
         _delivery_stage_started_at = time.monotonic()
         response_confidence = "high"
+        if not _qualified_exact_delivery:
+            before_controls = reply_text
+            reply_text = _strip_unowned_affordance_controls(reply_text)
+            _append_turn_text_mutation(
+                _live_turn_trace,
+                stage="chat.unowned_affordance_sanitation",
+                method="remove_private_control_syntax",
+                reasons=["generated_control_has_no_action_authority"],
+                before=before_controls,
+                after=reply_text,
+                deterministic=True,
+                authorship_effect="preserved",
+            )
         if _qualified_exact_delivery:
             is_stale = False
             is_same_diff = False
@@ -11078,36 +11071,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 authorship_effect="replaced_by_runtime",
             )
 
-        _affordance_results: list[dict[str, Any]] = []
-        if _pending_affordance_intents and _affordance_registry is not None:
-            _affordance_ctx = {
-                "last_user_message": _semantic_user_message,
-                "session_id": _chat_session_id,
-            }
-            for _intent in _pending_affordance_intents[:3]:
-                try:
-                    _aff_result = await _affordance_registry.realize(_intent, _affordance_ctx)
-                except _CHAT_RECOVERABLE_ERRORS as _aff_realize_exc:
-                    record_degradation("chat", _aff_realize_exc)
-                    logger.debug("Affordance realize skipped: %s", _aff_realize_exc)
-                    continue
-                _affordance_results.append(_aff_result)
-            _spoken = [
-                str(r.get("spoken") or "").strip() for r in _affordance_results if r.get("spoken")
-            ]
-            if _spoken:
-                _pre_affordance_reply = _final_reply
-                _final_reply = (_final_reply + "\n\n" + "\n".join(_spoken)).strip()
-                _append_turn_text_mutation(
-                    _live_turn_trace,
-                    stage="chat.affordance_spoken_append",
-                    method="effect_receipt_spoken_append",
-                    reasons=["realized_affordance"],
-                    before=_pre_affordance_reply,
-                    after=_final_reply,
-                    deterministic=False,
-                    authorship_effect="augmented_by_runtime",
-                )
         if _qualified_exact_delivery:
             _bind_qualified_recurrent_terminal_contract(
                 _live_turn_trace,
@@ -11310,7 +11273,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 status_code=503 if is_benchmark else 200,
             )
 
-        _resume_trace, response_data = _api_chat_turn_response_data(_affordance_results, _desktop_exec_state, _final_reply, _final_status, _live_turn_trace, final_live_turn_contract, lane_status, response_confidence)
+        _resume_trace, response_data = _api_chat_turn_response_data(_desktop_exec_state, _final_reply, _final_status, _live_turn_trace, final_live_turn_contract, lane_status, response_confidence)
         _retain_resume_after_delivery(_resume_trace)
         _record_recent_response(_final_reply or "…", _semantic_user_message)
         _persistence_started_at = time.monotonic()

@@ -33,7 +33,6 @@ from core.runtime.desktop_objective_intent import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.executors import run_durable_receipt_io
-from core.runtime.flags import FlagKind, declare
 from core.runtime.lockdep import checked_async_lock, checked_lock
 from core.runtime.service_access import resolve_orchestrator
 from core.social.watching_people import watch_a_typed_exchange
@@ -59,14 +58,6 @@ from interface.routes.chat_preflight_senses import (  # noqa: E402
     _heard_at,  # noqa: F401
     _record_the_microphone_reading,
     _run_chat_preflight_sight_how_many,
-)
-
-_EXPRESSIVE_AFFORDANCES_FLAG = declare(
-    "AURA_EXPRESSIVE_AFFORDANCES",
-    kind=FlagKind.BOOL,
-    default=False,
-    description="Inject the expressive-affordance menu into eligible chat turns",
-    owner="interface.routes.chat",
 )
 
 _CHAT_EVIDENCE_PROFILE_CONTEXTUAL_LANGUAGE = "contextual_language_generation"
@@ -2252,39 +2243,6 @@ def _run_chat_preflight_grounded_recall_positional(_grounded, _grounded_recall_c
         logger.debug("Chat grounded-recall preflight skipped: %s", _grounded_exc)
     return _grounded, _grounded_recall_context
 
-def _run_chat_preflight_inject_expressive_affordance(_original_user_message, body, conversation_only_surface, is_benchmark):
-    # Inject the expressive-affordance menu so the mind reasons WITH its
-    # own capabilities present — it decides, by context and judgment,
-    # when to show/demonstrate/ask/model rather than following scripts.
-    # Env-gated: the mechanism is always live, but folding the menu into
-    # every turn's context is opt-in (AURA_EXPRESSIVE_AFFORDANCES=1).
-    try:
-        # Desktop-objective and capability-inventory turns are already
-        # routed to the task engine (which fires demonstrate_artifact
-        # itself) and run at a tight token/time budget — injecting the
-        # menu there enlarged the prompt enough to time out the heavy
-        # 32B turn (observed live). Inject only on conversational turns,
-        # where the expressive CHOICE is what matters.
-        _affordances_on = bool(_EXPRESSIVE_AFFORDANCES_FLAG.value())
-        if (
-            _affordances_on
-            and not is_benchmark
-            and not conversation_only_surface
-            and not _looks_like_desktop_objective(_original_user_message)
-            and not _is_explicit_capability_inventory_request(_original_user_message)
-        ):
-            from core.cognition.expressive_affordances import get_affordance_registry
-
-            _affordance_menu = get_affordance_registry().menu_text()
-            if _affordance_menu:
-                # Placed LAST (highest recency, closest to the user's turn): a base
-                # model ignores a menu buried at the front of a long context.
-                body.message = f"{body.message}\n\n{_affordance_menu}"
-                logger.info("Chat preflight: injected expressive-affordance menu.")
-    except _CHAT_RECOVERABLE_ERRORS as _affordance_exc:
-        record_degradation("chat", _affordance_exc)
-        logger.debug("Chat affordance-menu preflight skipped: %s", _affordance_exc)
-
 #: The longest a person's turn waits for what is on this machine to be looked up, in seconds.
 MEDIA_LOOKUP_WAIT_S = 4.0
 _MEDIA_LOOKUP_IN_FLIGHT: dict[str, Any] = {}
@@ -2674,9 +2632,6 @@ async def _run_chat_preflight(
                 record_degradation("chat", _self_context_exc)
                 logger.debug("Chat operational self preflight skipped: %s", _self_context_exc)
             _finish_timing("operational_self_context")
-
-            _run_chat_preflight_inject_expressive_affordance(_original_user_message, body, conversation_only_surface, is_benchmark)
-            _finish_timing("affordance_context")
 
             body.message = clamp_composed_chat_context(
                 body.message,
