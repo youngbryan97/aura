@@ -9382,8 +9382,14 @@ needs her 27B free (her app down, or her app's own influence trials).
         both asked, and the records kit gives each one a button that does it today and a day it is next due by its own
         pace, counted in days by her units. LIVE 6 December her plant keeper kept both, and nothing in it watered a plant.
         On 10 requests written for it and run once, 3 of the 6 that ask for both were read so, and none of the 4 that do
-        not; of 253 measured before, none. Open: the other 3 lost the pace to her encoder before the rule saw it, and a
-        pace in months or hours is given no day.
+        not; of 253 measured before, none. Open: a pace in months or hours is given no day.
+      - What is asked of one of the things kept by a pronoun for it ("how often it needs oiling") is a field of one
+        wherever her encoder read it as worked out. On 12 requests written for it and run once, 23 of 26 fields were found
+        against 21; of 263 measured before, 6 read differently, each better, among them the 3 paces BLIND v18 lost. Open:
+        sums said with "altogether" or "in total" ("how much they cost altogether"), still read as fields.
+      - Which of the things kept is most of something ("which recipe is the quickest") is worked out wherever her encoder
+        read it as kept. No better on the 12 written for it, where her encoder had set them aside already; of 263
+        measured before, 4 known cases are no longer fields. Open: "furthest" parsed as a noun.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

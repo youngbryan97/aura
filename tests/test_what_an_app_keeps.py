@@ -337,3 +337,34 @@ def test_what_is_done_to_a_thing_again_and_again_is_due_by_its_own_number(stand_
     assert pans is not None and next(k for k in pans.kinds if k["name"] == "Pan")["again"]["days_each"] == 7
     hours = keeps.read("An app for my pans: each pan with how often it needs oiling, in hours, and the day I last oiled it.")
     assert hours is not None and "again" not in next(k for k in hours.kinds if k["name"] == "Pan")
+
+
+def test_which_of_the_things_kept_is_most_is_worked_out_and_no_field(stand_ins):
+    """BLIND v17, 6 December 2026: "which recipe is the quickest", read by her encoder as a number, was kept of each recipe.
+    "My fastest lap" says most of one swim, and is a field of it."""
+    reads, follows, _seen = stand_ins
+    reads.update({"time": "number", "quickest": "number"})
+    follows += [("recipe", "time"), ("recipe", "quickest")]
+    kept = keeps.read("Make an app for my recipes, each recipe with the time it takes, and which recipe is the quickest.")
+    assert kept is not None and not any("quickest" in name.lower() for name in _fields(kept, "Recipe"))
+    assert kept.worked == ["is the quickest"]
+    reads.update({"length": "number", "lap": "number"})
+    follows += [("swim", "length"), ("swim", "lap")]
+    swims = keeps.read("Make an app for my swims, each swim with the length of the pool and my fastest lap.")
+    assert swims is not None and any("fastest" in name.lower() for name in _fields(swims, "Swim"))
+
+
+def test_what_is_asked_of_one_by_a_pronoun_for_it_is_a_field_of_it(stand_ins):
+    """BLIND v18, 7 December 2026: "how often it needs oiling, in days", read by her encoder as worked out, was set aside, and
+    the pan was never oiled again in the app. What the app does ("and it works out who owes who") stays worked out."""
+    reads, follows, _seen = stand_ins
+    reads.update({"oiling": "worked out", "oiled": "date"})
+    follows += [("pan", "oiling"), ("pan", "oiled")]
+    kept = keeps.read("An app for my pans: each pan with how often it needs oiling, in days, and the day I last oiled it.")
+    assert kept is not None and "How often it needs oiling in days" in _fields(kept, "Pan")
+    assert kept.worked == []
+    reads.update({"cooked": "one person", "cost": "money", "owes": "worked out"})
+    follows += [("dinner", "cooked"), ("dinner", "cost"), ("dinner", "owes")]
+    rota = keeps.read("Make me an app for our dinners: each dinner with who cooked and what it cost, and it works out who owes "
+                      "who.")
+    assert rota is not None and rota.worked == ["it works out who owes who"]

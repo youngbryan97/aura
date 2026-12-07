@@ -119,6 +119,25 @@ were read so, and of 4 that do not (a day of one doing, a last doing with no pac
 the same 26 fields were found by both. The 3 missed had lost the pace before this rule: her encoder read "how often it
 needs oiling, in days" as nothing kept. Of 253 requests measured before, none was read with something done again.
 
+A piece that asks which of the things kept is most or least of something, or more or less than the others ("which recipe
+is the quickest", "which car costs me more"), is worked out of many of them wherever her encoder read it as kept: "which"
+and a thing kept, and a word said as most, least, more or less. Measured beside the reader as it was: on BLIND v19,
+written on 7 December 2026 before the rule and run once, the same 24 of 27 fields were found and 1 such piece was read as
+a field by both. Her encoder had set the others aside already, and in the one left ("which dog walks the furthest") the
+parse took "furthest" for a noun. Of 263 requests measured before, 4 read differently, and in each a piece that asks which
+is most is no longer a field; all 4 were known before the rule was written.
+
+What is asked of one of the things kept by a pronoun for it ("how often it needs oiling", "when it runs out", "how often I
+feed it") is a field of one wherever her encoder read it as worked out, as what the asker did to it is: a question word
+first, and a verb said in full with "it" as who does it or what it is done to. Measured beside the reader as it was: on
+BLIND v20, written on 7 December 2026 before the rule and run with its first form, 23 of 26 fields were found against 21,
+and 3 sums over all of them ("how much they cost altogether") were read as fields by both. The first form took any piece
+with "it" in it, and of 263 requests measured before it read 10 differently, 3 of them worse: what the app does ("and it
+works out who owes who", "Then it needs a map") was no longer worked out. With a question word first, BLIND v20 reads the
+same, and 6 of the 263 read differently, each better: three paces BLIND v18 lost are found and each is done again, a
+prescription keeps when it runs out, and a chores app read as nothing before keeps its chores. Where it does no better: a
+sum said with "altogether" or "in total"; and a houseplant read right, which the key, naming a plant, did not count.
+
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
 "every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
 before, "with" for what one thing is said with, "in" before a unit, "which" before one of what is kept, and "when" and
@@ -364,6 +383,19 @@ def _what_was_done(rest: Sequence[Any]) -> bool:
                for t in rest)
 
 
+def _asked_of_one(rest: Sequence[Any]) -> bool:
+    """Whether a piece asks something of one thing by a pronoun for it ("how often it needs oiling", "what it cost me", "when
+    it runs out", "how often I feed it"): a question word first, and a verb said in full with "it" as who does it or what it
+    is done to. What is asked of one thing is no sum of what is kept. "How much they cost altogether" is asked of many, and
+    "it works out who owes who" says what the app does."""
+    return bool(rest) and rest[0].tag_ in {"WP", "WRB", "WDT", "WP$"} and any(
+        t.pos_ in {"VERB", "AUX"} and (t.morph.get("VerbForm") == ["Fin"] or any(
+            a.dep_ in {"aux", "auxpass"} and a.morph.get("VerbForm") == ["Fin"] for a in t.children))
+        and any(d.pos_ == "PRON" and _person(d) == "3" and d.morph.get("Number") == ["Sing"]
+                and d.dep_ in {"nsubj", "nsubjpass", "dobj", "pobj", "dative"} for d in t.subtree)
+        for t in rest)
+
+
 def _over_a_while(rest: Sequence[Any]) -> bool:
     """Whether a piece asks what the asker did over a while said from now ("how much I spent last month", "how many we
     played this month"): a verb said in full with the asker as who did it, a noun after it that says when, with a word that
@@ -419,6 +451,15 @@ def _of_one(rest: Sequence[Any]) -> str | None:
 
 def _best(row: Sequence[float]) -> int:
     return max(range(len(row)), key=lambda i: float(row[i]))
+
+
+def _among_them(piece: Sequence[Any], kinds: Any, also: Any) -> bool:
+    """Whether a piece asks which of the things kept is most or least of something, or more or less than the others ("which
+    recipe is the quickest", "which game I've won most often", "which car costs me more"): which and a thing kept, and a word
+    said as most, least, more or less. That is worked out of many of them, and is no field of one. "my fastest lap" says most
+    of one swim, and asks which of nothing."""
+    return any(piece[i].tag_ in {"WDT", "WP$"} and (piece[i + 1].lemma_.lower() in kinds or piece[i + 1].lemma_.lower() in also)
+               for i in range(len(piece) - 1)) and any(t.tag_ in {"JJS", "RBS", "JJR", "RBR"} for t in piece)
 
 
 def _the_same_doing(a: Any, b: Any) -> bool:
@@ -543,6 +584,7 @@ def read(asked: str) -> Kept | None:
     people_kept = [k for k in in_order if k in kinds and max(bears[n][" people"] for n in named_too[k]) >= HELD_AT_LEAST]
     pieces: list[list[Any]] = []
     links: list[tuple[list[Any], str]] = []
+    among: set[int] = set()
     for piece in _pieces(doc):
         # Of the piece a request is made in, only what is said after what it makes ("an app where we put in who paid").
         making = [i for i, t in enumerate(piece) if t.i in made]
@@ -567,6 +609,8 @@ def read(asked: str) -> Kept | None:
             continue
         rest = _said_of_it(piece, kinds, also)
         if any(t.pos_ in {"NOUN", "PROPN", "VERB", "ADJ", "NUM"} or t.tag_ in {"WP", "WRB", "WDT"} for t in rest):
+            if _among_them(piece, kinds, also):
+                among.add(len(pieces))
             pieces.append(rest)
     if not pieces and not links:
         return None
@@ -580,13 +624,13 @@ def read(asked: str) -> Kept | None:
     fields: dict[str, list[dict[str, Any]]] = {k: [] for k in owners}
     worked: list[str] = []
     kept_kinds = [i for i, name in enumerate(named) if name in FIELD_KINDS]
-    for text, rest, row in zip(said, pieces, near, strict=True):
+    for n, (text, rest, row) in enumerate(zip(said, pieces, near, strict=True)):
         what = named[_best(row)]
         # Read as worked out, something the asker did is held against the things kept as a field of one, of whatever kind
         # of field it is nearest; where it is borne out of none, it is set aside as before.
-        done = what == "worked out" and _what_was_done(rest)
+        done = what == "worked out" and (_what_was_done(rest) or _asked_of_one(rest))
         # Read as kept, what was done over a while said from now is worked out of many of what is kept.
-        if what in FIELD_KINDS and _over_a_while(rest):
+        if what in FIELD_KINDS and (_over_a_while(rest) or n in among):
             what = "worked out"
         if done:
             what = named[max(kept_kinds, key=lambda i: float(row[i]))]
