@@ -27,8 +27,8 @@ def test_a_pages_own_content_is_read_without_its_menus_banner_sidebar_and_footer
     text, marked = the_page_text(_GUIDE)
     assert marked
     lines = text.splitlines()
-    assert lines == ["Planning a route", "Open the chart view.", "Click Route.", "Pick two ports.", "Press Save.",
-                     "Updated in March."]
+    assert lines == ["Planning a route", "Open the chart view.", "1. Click Route.", "2. Pick two ports.",
+                     "3. Press Save.", "Updated in March."]
     for around in ("Skip to content", "Sign up", "Documentation", "Privacy", "Related"):
         assert around not in text
 
@@ -54,3 +54,19 @@ def test_a_menu_named_by_its_role_is_left_out():
             "<div><p>Press Save to keep the route.</p></div></body></html>")
     text, marked = the_page_text(page)
     assert marked and text == "Press Save to keep the route."
+
+
+def test_an_ordered_list_is_read_with_the_numbers_shown_beside_its_items():
+    """Markup says which lists are a sequence: an ordered list's items carry their numbers, from its start, as a
+    browser shows them, and other lists carry none."""
+    page = ("<html><body><main><ol start=\"4\"><li><p>Pick two ports.</p></li><li>Press <b>Save</b>.</li></ol>"
+            "<ul><li>Charts are kept for a year.</li></ul></main></body></html>")
+    text, _ = the_page_text(page)
+    assert text.splitlines() == ["4. Pick two ports.", "5. Press Save .", "Charts are kept for a year."]
+
+
+def test_a_page_that_marks_nothing_has_its_ordered_lists_numbered_too():
+    page = "<html><body><div>Routes</div><ol><li>Click Route.</li><li>Press Save.</li></ol></body></html>"
+    text, marked = the_page_text(page)
+    assert not marked
+    assert text.splitlines()[-2:] == ["1. Click Route.", "2. Press Save."]

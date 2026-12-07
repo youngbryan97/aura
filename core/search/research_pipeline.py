@@ -1116,6 +1116,7 @@ class ResearchSearchPipeline:
         # Its own content where its markup says which that is, whole: cut by its median line as well, the short steps
         # of a procedure went with the menus (core/search/page_text.py).
         own, marked = await asyncio.to_thread(the_page_text, body) if "json" not in content_type.lower() else ("", False)
+        read = own if own and not marked else read
         prose = "" if "json" in content_type.lower() or marked else prose_of(read)
         text = own if marked else (prose if len(prose) >= 200 else read)
         if len(text) < 200:

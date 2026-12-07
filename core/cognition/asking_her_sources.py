@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -343,6 +344,27 @@ def without_where_it_is_asked(question: str, about: str) -> str:
     return re.sub(r"\s+([?.!,;:])", r"\1", rest)
 
 
+#: A line that begins with its number in a list, as a page's ordered lists are read (core/search/page_text.py).
+_ITEM_NUMBER = re.compile(r"^(\d{1,3})[.)]\s+")
+
+
+def _where_its_list_begins(nearest: int, of_line: list[int], numbers: list[int]) -> int:
+    """The first sentence of item 1 of the numbered list whose item holds sentence ``nearest``: the items before it,
+    read back, count down to 1 miscounted. ``nearest`` where it is in no such list."""
+    expected = numbers[of_line[nearest]]
+    for line in range(of_line[nearest] - 1, -1, -1):
+        if expected <= 1:
+            break
+        if not numbers[line]:
+            continue
+        if numbers[line] != expected - 1:
+            break
+        expected -= 1
+        if expected == 1 and line in of_line:
+            return of_line.index(line)
+    return nearest
+
+
 def the_part_that_answers(question: str, text: str, about: str = "") -> str:
     """What a page says that answers ``question``: the sentence of it nearest the question in meaning, and the sentences
     after it, as a person reading a page for one thing finds the place and reads on from there. The place the question
@@ -351,19 +373,33 @@ def the_part_that_answers(question: str, text: str, about: str = "") -> str:
 
     Until 6 December 2026 every page was kept by its first words, which on most pages are its menu and its title: asked
     how a meeting is scheduled in a video-calling program, the page that says to click its Schedule icon was kept as
-    "Zoom, learn more, grow more efficiently across teams"."""
+    "Zoom, learn more, grow more efficiently across teams".
+
+    Where that sentence is an item of a numbered list after its first, she reads from the first: steps are followed
+    from where they begin, and the one nearest the question is often a later one. Asked how a call is set up, the step
+    "Enter the meeting time, date, and duration" was nearest, and "Click the Schedule icon" before it was never read.
+    The numbers are the list's, not the words', and are not kept in what is read."""
     import numpy as np
 
     from core.language.english_grammar import parse
     from core.language.learned_matcher import embed_sentences
 
     sentences: list[str] = []
+    of_line: list[int] = []
+    numbers: list[int] = []
     for line in str(text or "")[:A_PAGE_READ].splitlines():
         line = " ".join(line.split())
         if not line:
             continue
+        numbered = _ITEM_NUMBER.match(line)
+        numbers.append(int(numbered.group(1)) if numbered else 0)
+        line = line[numbered.end():] if numbered else line
         doc = parse(line)
-        sentences.extend(" ".join(s.text.split()) for s in (doc.sents if doc is not None else [line]) if s.text.strip())
+        for said in (doc.sents if doc is not None else [line]):
+            words = " ".join(str(getattr(said, "text", said)).split())
+            if words:
+                sentences.append(words)
+                of_line.append(len(numbers) - 1)
     if not sentences or not str(question or "").strip():
         return ""
     vectors = embed_sentences([without_where_it_is_asked(question, about), *sentences])
@@ -372,7 +408,7 @@ def the_part_that_answers(question: str, text: str, about: str = "") -> str:
     matrix = np.asarray(vectors, dtype=np.float64)
     matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
     nearest = int(np.argmax(matrix[1:] @ matrix[0]))
-    return "\n".join(sentences[nearest:])
+    return "\n".join(sentences[_where_its_list_begins(nearest, of_line, numbers):])
 
 
 async def _the_web(question: str, about: str) -> list[Told]:

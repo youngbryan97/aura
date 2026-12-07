@@ -34,13 +34,37 @@ def _html_to_text(raw_html: str) -> str:
     return "\n".join(lines)
 
 
+def _numbered_as_shown(root: Any) -> bool:
+    """Each item of an ordered list under ``root`` begun with the number a browser shows beside it ("3. Click Save."),
+    counting from the list's ``start``. Whether any was. Markup says which lists are a sequence; read as text, an
+    ordered list was lines like any others, and which of them a procedure begins at was lost."""
+    from bs4 import NavigableString
+
+    numbered = False
+    for listed in root.find_all("ol"):
+        try:
+            number = int(listed.get("start") or 1)
+        except (TypeError, ValueError):
+            number = 1
+        for item in listed.find_all("li", recursive=False):
+            first = next((text for text in item.find_all(string=True)
+                          if type(text) is NavigableString and text.strip()
+                          and text.parent.name not in ("script", "style")), None)
+            if first is not None:
+                first.replace_with(f"{number}. {first.lstrip()}")
+                numbered = True
+            number += 1
+    return numbered
+
+
 def the_page_text(raw_html: str) -> tuple[str, bool]:
     """The text of a page's own content, and whether its markup said which part that is.
 
     HTML5 marks a page's own content (``<main>``) and what stands around it (``<nav>``, ``<aside>``, the page's own
     ``<header>`` and ``<footer>``, and their ARIA roles). The text of what stands around it is left out; a header or
     footer of an article or section is the article's, and stays. Where the markup marks neither, the text is the
-    whole page's, as ``_html_to_text`` reads it, and False.
+    whole page's, as ``_html_to_text`` reads it, and False. Either way the items of its ordered lists carry the numbers
+    a browser shows beside them (_numbered_as_shown).
 
     LIVE 7 December 2026 a program's download page gave "Skip to content En Croissant Search K Main Navigation
     Support Documentation Download" as a step to take: its menu, read as one line with what followed it. On the pages
@@ -58,7 +82,8 @@ def the_page_text(raw_html: str) -> tuple[str, bool]:
     for tag in around:
         tag.decompose()
     if root is soup and not around:
-        return _html_to_text(raw_html), False
+        return (_html_to_text(str(soup)) if _numbered_as_shown(soup) else _html_to_text(raw_html)), False
+    _numbered_as_shown(root)
     return _html_to_text(str(root)), True
 
 

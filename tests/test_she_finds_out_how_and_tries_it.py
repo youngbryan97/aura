@@ -259,6 +259,24 @@ def test_asked_while_she_waits_for_a_screen_and_given_up_if_she_never_gets_one(m
     assert receipt["asked_while_waiting"] == ["How do I plan a route to the harbour in tidewater charts?"]
     assert given_up_before_the_end == receipt["asked_while_waiting"]
 
+
+def test_a_numbered_list_is_read_from_its_first_item_where_a_later_one_answers(monkeypatch):
+    """The step nearest the question is often a later one; steps are followed from where they begin."""
+    from core.cognition.asking_her_sources import the_part_that_answers
+
+    page = ("Planning a route\nRoutes are kept for a year.\n1. Open the chart view.\n2. Click Route.\n"
+            "3. Pick the two ports of the route.\nThe route is drawn in blue.")
+
+    def meaning(texts):
+        return [[1.0, 0.0] if "ports" in text.lower() else [0.0, 1.0] for text in texts]
+
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", meaning)
+    assert the_part_that_answers("Which ports does a route go between?", page).splitlines() == [
+        "Open the chart view.", "Click Route.", "Pick the two ports of the route.", "The route is drawn in blue."]
+    miscounted = page.replace("2. Click Route.", "4. Click Route.")
+    assert the_part_that_answers("Which ports does a route go between?", miscounted).splitlines()[0] == (
+        "Pick the two ports of the route.")
+
 def test_a_page_is_kept_by_the_part_of_it_that_answers(monkeypatch):
     from core.cognition.asking_her_sources import the_part_that_answers
 
