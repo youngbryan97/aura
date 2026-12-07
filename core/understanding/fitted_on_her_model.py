@@ -193,6 +193,9 @@ class FittedOnHerModel:
         return hashlib.sha256(text.encode()).hexdigest()[:24]
 
     def _load(self, model: str) -> dict[str, np.ndarray]:
+        if model.startswith("boot:"):
+            with self._lock:
+                return dict(self._held.states) if self._held.model == model else {}
         path = self._where(model)
         if not path.is_file():
             return {}
@@ -212,6 +215,13 @@ class FittedOnHerModel:
             return {}
 
     async def _save(self, model: str, states: dict[str, np.ndarray]) -> None:
+        if model.startswith("boot:"):
+            with self._lock:
+                if self._held.model != model:
+                    self._held.fitted, self._held.cohort = None, ()
+                    self._held.model = model
+                self._held.states = dict(states)
+            return
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
@@ -227,7 +237,10 @@ class FittedOnHerModel:
 
     @staticmethod
     def model_of(client: Any) -> str:
-        """Which model a client runs: its path, resolved, so a link moved to another model is another model."""
+        """Use the observation owner’s basis when the client reports one."""
+        basis = getattr(client, "turn_state_basis", None)
+        if callable(basis):
+            return basis()
         path = str(getattr(client, "model_path", "") or "")
         try:
             return str(Path(path).resolve()) if path else ""
@@ -278,12 +291,18 @@ class FittedOnHerModel:
                 "%d declared examples, %d transcripts excluded for conflicting labels.",
                 self.name, len(wanted) - len(missing), len(wanted), len(missing), len(declared), conflicts,
             )
+
+            def same_basis() -> bool:
+                return self.model_of(client) == model
+
             for at in range(0, len(missing), A_BATCH):
                 batch = missing[at:at + A_BATCH]
-                got = await self._read_when_it_can([text for _key, text in batch], ask, waiting)
+                got = await self._read_when_it_can([text for _key, text in batch], ask, waiting, same_basis=same_basis)
                 if not got:
                     break
                 states.update({key: state for (key, _text), state in zip(batch, got, strict=True)})
+            if not same_basis():
+                return False
             if any(key not in states for key in wanted):
                 if states:
                     await self._save(model, states)
@@ -292,11 +311,14 @@ class FittedOnHerModel:
                 return False
             if missing:
                 await self._save(model, {key: states[key] for key in wanted})
+
             def fit_cohort() -> Fitted:
                 return fit(np.stack([states[key] for key in wanted]),
                            [kind for kind, _text in given], kind_of_nothing=self._nothing)
 
             fitted = await asyncio.to_thread(fit_cohort)
+            if not same_basis():
+                return False
             with self._lock:
                 self._held.fitted, self._held.states, self._held.model = fitted, {k: states[k] for k in wanted}, model
                 self._held.cohort = cohort
@@ -312,15 +334,18 @@ class FittedOnHerModel:
                 self._held.learning = False
 
     @staticmethod
-    async def _read_when_it_can(texts: list[str], ask: Any, waiting: Any) -> list[np.ndarray]:
-        """One batch, read when nobody is waiting; tried again, at longer pauses, where the lane has no room for it.
-
-        It asks as a turn does. A batch takes a second or two of a model that is resident already, and as background work
-        it was refused for as long as the host was short of memory, which it does not need any of."""
+    async def _read_when_it_can(
+        texts: list[str], ask: Any, waiting: Any, *, same_basis: Callable[[], bool] | None = None,
+    ) -> list[np.ndarray]:
+        """Read one batch within the resident model’s background admission."""
         waited, pause = 0.0, 1.0
         while waited < PATIENCE_S:
+            if same_basis is not None and not same_basis():
+                return []
             if not (callable(waiting) and waiting()):
-                got = list(await ask(texts, in_a_turn=True))
+                got = list(await ask(texts, in_a_turn=False))
+                if same_basis is not None and not same_basis():
+                    return []
                 if len(got) == len(texts):
                     return got
             await asyncio.sleep(pause)
@@ -345,10 +370,12 @@ class FittedOnHerModel:
             if observed_only:
                 return None
             got = await client.states_at_turn([text], in_a_turn=True)
-            if not got:
+            if len(got) != 1:
                 return None
             state = got[0]
-            if observations is not None:
-                observations[key] = state
+        if model != self.model_of(client):
+            return None
+        if observations is not None:
+            observations[key] = state
         note_model_evidence()
         return fitted.probabilities(state)

@@ -154,6 +154,57 @@ class _Nothing:
         return False
 
 
+@pytest.mark.asyncio
+async def test_a_turn_state_batch_is_bound_to_the_worker_representation(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.runtime.observation_pass import in_observation_pass
+
+    def observe(_model, _tokenizer, transcripts):
+        assert in_observation_pass()
+        packed = states._sketched(np.ones(30))
+        return [[packed] * len(states.DEPTHS) for _ in transcripts]
+
+    monkeypatch.setattr(states, "states_where_she_answers", observe)
+
+    class Client(states._ReadsHerStatesAtATurn):
+        runtime_assignment = SimpleNamespace(artifact_identity_exact=True, artifact_identity="a" * 64)
+        identity = {
+            "worker_boot_id": "first",
+            "worker_adapter_stack_sha256": "b" * 64,
+            "worker_runtime_tokenizer": {"type": "fixture"},
+        }
+        response_identity = None
+
+        def get_worker_identity_snapshot(self):
+            return dict(self.identity)
+
+        async def generate_text_async(self, _prompt, **kwargs):
+            assert kwargs["is_background"] and not kwargs["foreground_request"]
+            receipt = states.as_a_job_of_the_worker(
+                kwargs, None, None, None, _Nothing(),
+                worker_identity=self.response_identity or self.identity,
+            )
+            return receipt["text"]
+
+    client = Client()
+    basis = client.turn_state_basis()
+    assert basis and len(await client.states_at_turn(["one"], in_a_turn=False)) == 1
+    assert not in_observation_pass()
+    client.identity = {**client.identity, "worker_boot_id": "second"}
+    assert client.turn_state_basis() == basis
+
+    client.response_identity = {**client.identity, "worker_adapter_stack_sha256": "c" * 64}
+    assert not await client.states_at_turn(["one"], in_a_turn=False)
+    client.identity = client.response_identity
+    assert client.turn_state_basis() != basis
+    assert len(await client.states_at_turn(["one"], in_a_turn=False)) == 1
+
+    client._expert_adapter_state_unknown = True
+    assert not client.turn_state_basis()
+    assert not await client.states_at_turn(["one"], in_a_turn=False)
+
+
 def test_a_sketch_keeps_which_states_are_near():
     rng = np.random.default_rng(3)
     a = rng.normal(size=5000)
@@ -231,6 +282,49 @@ def test_it_is_fitted_once_for_a_model_and_kept(tmp_path):
     assert got is not None and got.effect == "program" and got.acts
 
 
+@pytest.mark.asyncio
+async def test_an_adapter_change_invalidates_fits_at_the_same_model_path(tmp_path):
+    declared = [(kind, f"{kind} {i}") for kind in ("talk", "program") for i in range(3)]
+    encoded = []
+
+    class Client:
+        model_path = str(tmp_path / "model")
+        basis = "artifact:base"
+        swap_on_read = False
+
+        def turn_state_basis(self):
+            return self.basis
+
+        async def states_at_turn(self, transcripts, *, in_a_turn):
+            encoded.append((self.basis, len(transcripts)))
+            if self.swap_on_read:
+                self.basis = "artifact:changed-during-read"
+            return [np.full((2, 4), 1.0 if text.startswith("program") else -1.0, np.float32)
+                    for text in transcripts]
+
+    client = Client()
+    reader = FittedOnHerModel("basis", lambda: declared, kind_of_nothing="talk", root=tmp_path)
+    assert await reader.learn(client)
+    assert reader.ready(client)
+    client.basis = "artifact:with-adapter"
+    assert not reader.ready(client)
+    assert await reader.read_one("program 12", client=client) is None
+    assert await reader.learn(client)
+    assert encoded == [("artifact:base", 6), ("artifact:with-adapter", 6)]
+
+    client.swap_on_read = True
+    assert await reader.read_one("program 12", client=client) is None
+    client.basis = "attempted-training"
+    assert not await reader.learn(client)
+    assert not reader._where("attempted-training").exists()
+
+    client.swap_on_read = False
+    client.basis = "boot:another-worker"
+    assert await reader.learn(client)
+    assert reader.ready(client)
+    assert not reader._where(client.basis).exists()
+
+
 def test_duplicate_and_conflicting_transcripts_cannot_cross_calibration_folds(tmp_path):
     declared = [(kind, f"{kind} {i}") for kind in ("talk", "program") for i in range(3)]
     declared += [declared[0], ("talk", "ambiguous"), ("program", "ambiguous")]
@@ -282,7 +376,7 @@ def test_a_batch_waits_for_room_and_for_whoever_is_talking(monkeypatch):
     talking = iter([True, False, False])
 
     async def ask(texts, *, in_a_turn):
-        assert in_a_turn
+        assert not in_a_turn
         return next(answers)
 
     got = asyncio.run(FittedOnHerModel._read_when_it_can(["x"], ask, lambda: next(talking)))

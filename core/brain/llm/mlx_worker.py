@@ -6739,7 +6739,9 @@ def _mlx_worker_loop(
             take_what_is_asked(job.get("what_is_asked"))
             if action == "generate" and job.get("states_at_turn"):
                 # Her states where her turn opens, for a reading of what was asked; nothing is written.
-                ipc_writer.put(states_as_a_job(job, model, tokenizer, engine, metal_semaphore))
+                ipc_writer.put(states_as_a_job(
+                    job, model, tokenizer, engine, metal_semaphore, worker_identity=worker_identity,
+                ))
             elif action == "generate" and job.get("read_ahead"):
                 # The conversation, read while nobody waits for the turn that will need it read.
                 _ahead_seq = _safe_int(job.get("seq"), 0)

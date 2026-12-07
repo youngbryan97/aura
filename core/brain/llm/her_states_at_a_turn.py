@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.observation_pass import observation_pass
 
 __all__ = ["DEPTHS", "SKETCH", "as_a_job_of_the_worker", "states_from_text", "states_where_she_answers"]
 
@@ -118,7 +120,25 @@ def states_where_she_answers(model: Any, tokenizer: Any, transcripts: Sequence[s
     return read
 
 
-def as_a_job_of_the_worker(job: Any, model: Any, tokenizer: Any, engine: Any, metal: Any) -> dict[str, Any]:
+def _representation_digest(identity: Mapping[str, Any]) -> str:
+    from core.brain.llm.latent_cortex.runtime_identity import (
+        observation_model_basis,
+        worker_representation_basis,
+    )
+
+    basis = worker_representation_basis(observation_model_basis(identity))
+    if not basis.get("worker_adapter_stack_sha256") or not basis.get("worker_runtime_tokenizer"):
+        return ""
+    # Sketch width, sampling positions and truncation belong to this
+    # representation, alongside the resident model and active adapters.
+    payload = ("turn-state-count-sketch.v1", DEPTHS, SKETCH, MOST_TOKENS, basis)
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def as_a_job_of_the_worker(
+    job: Any, model: Any, tokenizer: Any, engine: Any, metal: Any, *,
+    worker_identity: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """The same pass as a job of the worker that owns the model lane, her steering stood down: what is read is what was
     said to her, and not how she feels about it. The answer is JSON in the place a generation's text goes."""
     wanted = [str(item) for item in (job.get("states_at_turn") or ())]
@@ -129,16 +149,21 @@ def as_a_job_of_the_worker(job: Any, model: Any, tokenizer: Any, engine: Any, me
     try:
         with contextlib.ExitStack() as held:
             held.enter_context(metal)
+            held.enter_context(observation_pass())
             if engine is not None and hasattr(engine, "controlled_measurement"):
                 held.enter_context(engine.controlled_measurement())
                 engine.set_alpha(0.0)
-            response["text"] = json.dumps(states_where_she_answers(model, tokenizer, wanted))
+            rows = states_where_she_answers(model, tokenizer, wanted)
+            if worker_identity is None:
+                response["text"] = json.dumps(rows)
+            else:
+                response["text"] = json.dumps({"basis": _representation_digest(worker_identity), "states": rows})
     except (AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError) as exc:
         response.update({"status": "error", "message": f"{type(exc).__name__}: {exc}"})
     return response
 
 
-def states_from_text(text: Any, expected: int) -> list[Any]:
+def states_from_text(text: Any, expected: int, *, basis: str = "") -> list[Any]:
     """What the worker answered, as one array of (depths, sketch) for each transcript; nothing where it does not hold."""
     import numpy as np
 
@@ -146,6 +171,10 @@ def states_from_text(text: Any, expected: int) -> list[Any]:
         rows = json.loads(str(text or "[]"))
     except ValueError:
         return []
+    if basis:
+        if not isinstance(rows, dict) or rows.get("basis") != basis:
+            return []
+        rows = rows.get("states")
     if not isinstance(rows, list) or len(rows) != expected:
         return []
     read = []
@@ -165,10 +194,31 @@ def states_from_text(text: Any, expected: int) -> list[Any]:
 class _ReadsHerStatesAtATurn:
     """The client's side of the job: a part of MLXLocalClient, kept here with the pass it asks for."""
 
+    def _turn_state_origin(self) -> tuple[str, str]:
+        """Return the current observation basis and its cache identity."""
+        if getattr(self, "_expert_adapter_state_unknown", False):
+            return "", ""
+        identity = self.get_worker_identity_snapshot()  # type: ignore[attr-defined]
+        basis = _representation_digest(identity)
+        assignment = getattr(self, "runtime_assignment", None)
+        if not basis:
+            return "", ""
+        if getattr(assignment, "artifact_identity_exact", False) and not identity.get("worker_stack_identity_gaps"):
+            artifact = getattr(assignment, "artifact_identity", "")
+            return (basis, f"artifact:{basis}:{artifact}") if artifact else ("", "")
+        # An incompletely identified stack can be read within its own worker boot.
+        boot = identity.get("worker_boot_id", "")
+        return (basis, f"boot:{basis}:{boot}") if boot else ("", "")
+
+    def turn_state_basis(self) -> str:
+        """Read the cache identity for these exact resident representations."""
+        return self._turn_state_origin()[1]
+
     async def states_at_turn(self, transcripts: Sequence[str], *, in_a_turn: bool) -> list[Any]:
         """Her states at the end of each transcript, or nothing. ``in_a_turn`` when a person is waiting on it."""
         wanted = [str(item) for item in transcripts if str(item or "").strip()][:MOST_TRANSCRIPTS]
-        if not wanted:
+        basis, cache_identity = self._turn_state_origin()
+        if not wanted or not cache_identity:
             return []
         try:
             text = await self.generate_text_async(  # type: ignore[attr-defined]
@@ -180,4 +230,6 @@ class _ReadsHerStatesAtATurn:
             record_degradation("what_is_asked", exc, severity="warning",
                                action="a turn was not read for what it asks of her; the worker gave no states")
             return []
-        return states_from_text(text, len(wanted))
+        if self._turn_state_origin() != (basis, cache_identity):
+            return []
+        return states_from_text(text, len(wanted), basis=basis)
