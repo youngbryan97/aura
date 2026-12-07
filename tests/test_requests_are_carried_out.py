@@ -218,7 +218,10 @@ def test_a_judgement_with_no_words_on_the_page_is_not_one(monkeypatch):
                                    Judged(need=1, stands="yes", quote="fully remote, anywhere in the world")])}
     ask = _finding(monkeypatch, {url: PAGE % "2030-01-01"}, reads, [url])
     came = asyncio.run(find(_request(SAID), lambda line: None, ask=ask))
-    assert "does not say: can be done from home" in came.made["told"]
+    assert "Still to verify: can be done from home" in came.made["told"]
+    assert "Possible matches" in came.made["told"]
+    assert came.made["links"] == []
+    assert not any(part.stands == "met" for part in came.parts)
 
 
 def test_a_list_is_followed_to_what_it_lists(monkeypatch):

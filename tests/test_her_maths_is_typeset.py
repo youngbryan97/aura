@@ -67,6 +67,21 @@ def test_what_is_not_maths_stays_as_she_wrote_it() -> None:
     assert 'class="katex' not in out["unreadable"] and "$\\frac{1}{$" in out["unreadable"]
 
 
+def test_source_links_preserve_valid_addresses_without_printing_them_as_prose() -> None:
+    out = _render({
+        "source": "**[Glacier & climate](https://example.org/glacier_(study)?id=1&lang=en)**",
+        "script": "[Run](javascript:alert(1))",
+        "code": "`[Example](https://example.org)`",
+        "credentials": "[Source](https://secret@example.org/)",
+    })
+    assert 'href="https://example.org/glacier_(study)?id=1&amp;lang=en"' in out["source"]
+    assert "noopener noreferrer" in out["source"]
+    assert ">Glacier &amp; climate</a>" in out["source"]
+    assert "[Glacier" not in out["source"]
+    for name in ("script", "code", "credentials"):
+        assert "<a " not in out[name], name
+
+
 def test_a_streamed_reply_is_rendered_as_a_finished_one_is() -> None:
     source = (STATIC / "aura.js").read_text(encoding="utf-8")
     stream = source[source.index("function appendStreamChunk("):]

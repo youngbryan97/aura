@@ -254,12 +254,12 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
 
     if source == "local_corpus":
         said = "Find 3 entries in your library on glaciers"
-        expected, query = "Observed Glacier\nWatershed Atlas", "glaciers"
+        expected, query = "**Observed Glacier** · Watershed Atlas", "glaciers"
         execute = AsyncMock(side_effect=lambda name, params, **kwargs:
                             LocalReferenceSearchSkill._lookup(LocalReferenceSearchSkill.input_model(**params)))
     else:
         said = "On the internet, search `history of the bicycle`"
-        expected, query = "Observed Bicycle\nhttps://example.org/bicycle", "history of the bicycle"
+        expected, query = "**[Observed Bicycle](https://example.org/bicycle)** · example.org", "history of the bicycle"
         execute = AsyncMock(return_value={"ok": True, "results": [
             {"title": "Observed Bicycle", "url": "https://example.org/bicycle", "snippet": "A passage from the web."},
             {"title": "Unusable source", "url": "javascript:alert(1)"},

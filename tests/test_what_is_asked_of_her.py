@@ -726,6 +726,16 @@ def test_her_words_stand_only_where_they_name_what_there_is():
     assert the_message(request, "Found one.").endswith("1. [A](https://a.example/1)")
 
 
+def test_search_delivery_uses_the_recorded_outcome_and_each_result_once():
+    from interface.routes.chat_carrying_out import the_message
+
+    match = "[A](https://a.example/1)"
+    request = Request(id="a", conversation="c", said="Find three entries.", effect="found", stands=PARTLY,
+                      parts=[Part("A", "met"), Part("Two more", "unmet")], made={"told": match})
+    message = the_message(request, "Everything was verified.")
+    assert message == f"I found 1 match. I couldn’t confirm the rest.\n\n{match}"
+
+
 def test_taking_up_opens_begins_and_records_the_call(tmp_path, monkeypatch):
     from interface.routes import chat_carrying_out as chat
 

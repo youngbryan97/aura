@@ -17,6 +17,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -85,6 +86,7 @@ class Found:
 class _Search:
     wanted: Wanted
     fits: list[Found] = field(default_factory=list)
+    unconfirmed: list[Found] = field(default_factory=list)
     dropped: list[tuple[str, str]] = field(default_factory=list)
     seen: set[str] = field(default_factory=set)
     read: int = 0
@@ -300,7 +302,11 @@ async def _look_through(hits: Sequence[tuple[str, str, str]], search: _Search, g
             continue
         search.seen.add(key)
         if (work := this_work()) is not None:
-            work.step(f"Reading {url[:110]}")
+            try:
+                host = urlsplit(url).hostname or ""
+            except ValueError:
+                host = ""
+            work.step(f"Reading {host.removeprefix('www.')}" if host else "Reading a source")
         page, why = await page_at(url)
         if page is None:
             search.dropped.append((url, why))
@@ -322,12 +328,20 @@ async def _look_through(hits: Sequence[tuple[str, str, str]], search: _Search, g
         if found is None:
             search.dropped.append((url, why))
             continue
+        if _open_requirements(found, search.wanted):
+            search.unconfirmed.append(found)
+            continue
         search.fits.append(found)
         fitted += 1
         tell(f"Found one that fits so far: {found.name}.")
         if (work := this_work()) is not None:
             work.happened("found", title=found.name, where=url)
     return fitted
+
+
+def _open_requirements(found: Found, wanted: Wanted) -> list[str]:
+    return [need.what for i, need in enumerate(wanted.needs)
+            if need.must and found.judged.get(i, ("unclear", ""))[0] != "yes"]
 
 
 def _order(found: Found, wanted: Wanted) -> tuple[int, int]:
@@ -342,12 +356,8 @@ def told(fits: Sequence[Found], wanted: Wanted) -> str:
     for n, found in enumerate(fits, 1):
         lines.append(f"{n}. [{found.name}]({found.url})" + (f" — {found.by}" if found.by else ""))
         lines += [f"   - {fact}" for fact in found.facts[:4]]
-        if found.why:
-            lines.append(f"   - {found.why}")
-        unsaid = [wanted.needs[i].what for i, (stands, _quote) in sorted(found.judged.items())
-                  if stands == "unclear" and wanted.needs[i].must]
-        if unsaid:
-            lines.append(f"   - Its page does not say: {'; '.join(unsaid)}.")
+        if unsaid := _open_requirements(found, wanted):
+            lines.append(f"   - Still to verify: {', '.join(unsaid)}.")
     return "\n".join(lines)
 
 
@@ -376,9 +386,13 @@ async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
     if len(search.fits) < (wanted.how_many or 1):
         short = (wanted.how_many or 1) - len(search.fits)
         parts.append(Part(f"{short} more {wanted.one_is}" if search.fits else wanted.one_is, "unmet", _why_not(search)))
+    report = told(search.fits, wanted)
+    if search.unconfirmed and len(search.fits) < (wanted.how_many or 1):
+        candidates = told(search.unconfirmed[:ENOUGH], wanted)
+        report = "\n\n".join(section for section in (report, f"**Possible matches**\n\n{candidates}") if section)
     return CameTo(how=f"searched, read {search.read} pages and checked each against {len(wanted.needs)} needs",
-                  came_to=f"{len(search.fits)} fit; {len(search.dropped)} did not", parts=parts, again=False,
-                  made={"told": told(search.fits, wanted), "links": [found.url for found in search.fits]})
+                  came_to=f"{len(search.fits)} fit, {len(search.unconfirmed)} unconfirmed, {len(search.dropped)} did not",
+                  parts=parts, again=False, made={"told": report, "links": [found.url for found in search.fits]})
 
 
 def _why_not(search: _Search) -> str:
@@ -386,6 +400,8 @@ def _why_not(search: _Search) -> str:
     for _url, why in search.dropped:
         counts[why] = counts.get(why, 0) + 1
     most = sorted(counts.items(), key=lambda item: -item[1])[:4]
+    if search.unconfirmed:
+        return "Pages found, but the evidence did not establish every required condition."
     return "; ".join(f"{n} pages: {why}" for why, n in most) or "no page was found for any search"
 
 

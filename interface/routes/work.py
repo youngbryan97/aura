@@ -50,8 +50,9 @@ def _listed(work: Work) -> dict[str, Any]:
     request = get_requests_of_her().get(work.id)
     # What she made for herself, with nobody asking for it.
     seen["hers"] = request is not None and request.conversation == "herself"
-    if request is not None and request.effect in {"program", "program_changed"}:
+    if request is not None:
         seen["progress"] = request.stands
+    if request is not None and request.effect in {"program", "program_changed"}:
         seen["project"] = {
             "bytes": project_lifecycle.project_bytes(request),
             "purpose": request.purpose,
@@ -101,6 +102,9 @@ async def work_seen(work_id: str, after: int = 0, _: None = Depends(_require_int
     """One work, and what has happened in it after the last that was seen."""
     work = _the(work_id)
     seen = work.seen(after)
+    request = get_requests_of_her().get(work.id)
+    if request is not None:
+        seen["progress"] = request.stands
     if seen["saved_checks"] is None:
         seen["saved_checks"] = await _recover_saved_checks(work)
     return JSONResponse(seen)
@@ -122,6 +126,8 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
         if project is not None and project.removed_at:
             return
         seen = work.seen(after)
+        if project is not None:
+            seen["progress"] = project.stands
         if seen["saved_checks"] is None:
             seen["saved_checks"] = recovered
         now = seen["now"]
@@ -132,7 +138,8 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
             if len(writing) > at or at < len(sent):
                 now["more"] = [at, writing[at:]]
         sent = writing or ""
-        stands = json.dumps([work.state, now.get("what"), now.get("waits"), now.get("reading"), writing is not None])
+        stands = json.dumps([work.state, seen.get("progress"), now.get("what"), now.get("waits"),
+                             now.get("reading"), writing is not None])
         if seen["happened"] or "more" in now or stands != stood or time.monotonic() - said > QUIET_S:
             after = seen["happened"][-1]["n"] if seen["happened"] else after
             stood, said = stands, time.monotonic()

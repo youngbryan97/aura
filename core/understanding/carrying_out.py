@@ -164,6 +164,10 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
                           parts=[Part(part.what, part.stands, part.shown_by) for part in request.parts]
                           or [Part(_the_whole(request), "unmet", f"it broke off: {type(exc).__name__}: {exc}"[:300])])
         request.parts = came.parts or request.parts or [Part(_the_whole(request), "unmet", came.came_to)]
+        if request.effect == "found":
+            for field in ("told", "links"):
+                if field in came.made:
+                    request.made.pop(field, None)
         request.made.update({key: value for key, value in came.made.items() if value})
         missing = request.missing()
         request.tries.append(Try(at=began, how=came.how, came_to=came.came_to, missing=[part.what for part in missing]))

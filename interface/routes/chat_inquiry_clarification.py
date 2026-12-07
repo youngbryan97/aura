@@ -249,7 +249,9 @@ def _observed_entries(result: Mapping[str, Any], identity: str, limit: int) -> l
         if not isinstance(row, Mapping):
             continue
         title = " ".join(str(row.get("title") or "").split())[:180]
-        snippet = " ".join(str(row.get("snippet") or "").split())[:380]
+        snippet = " ".join(str(row.get("snippet") or "").split())
+        if len(snippet) > 220:
+            snippet = snippet[:220].rsplit(" ", 1)[0] + "…"
         if identity == "public_web":
             url = row.get("url")
             if row.get("provenance") == "local_corpus" or not isinstance(url, str) or len(url) > 2048:
@@ -260,13 +262,14 @@ def _observed_entries(result: Mapping[str, Any], identity: str, limit: int) -> l
                     continue
             except ValueError:
                 continue
-            source = url
+            source = parsed.hostname.removeprefix("www.")
+            title = f"[{title}]({url})" if title else ""
         else:
             if row.get("provenance") != identity:
                 continue
             source = " ".join(str(row.get("source") or "").split())[:180]
         if title and source:
-            rendered.append("\n".join(part for part in (title, source, snippet) if part))
+            rendered.append("\n".join(part for part in (f"**{title}** · {source}", snippet) if part))
         if len(rendered) >= limit:
             break
     return rendered
@@ -323,7 +326,7 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
 
     limit = int(arguments.get("limit") or arguments.get("num_results") or 5)
     entries = _observed_entries(result, identity, limit)
-    heading = "Web search results" if identity == "public_web" else "Reference results"
+    heading = "From the web" if identity == "public_web" else "From Aura’s local library"
     text = "\n\n".join([heading, *entries]) if entries else "The requested source returned no usable entries."
     status = "bound_inquiry_observed"
     record_response_path(status, model_generation=False)

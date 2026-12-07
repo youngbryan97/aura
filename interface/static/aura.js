@@ -6885,6 +6885,20 @@ function renderMessageMarkdown(t, isHtml = false) {
         return protect(`<div class="code-block-wrap">${langLabel}<button class="code-copy-btn" onclick="copyCodeBlock('${codeId}')">COPY</button><pre><code id="${codeId}">${code.trim()}</code></pre></div>`);
     });
 
+    // Keep a source's address in the link rather than in the reading flow.
+    h = h.replace(/`([^`\n]+)`|\[([^\[\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/gi,
+        (markup, code, label, address) => {
+            if (code !== undefined) return protect(`<code>${code}</code>`);
+            try {
+                const url = new URL(address.replace(/&amp;/g, '&'));
+                if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return markup;
+                const href = escHtml(url.href).replace(/"/g, '&quot;');
+                return protect(`<a class="msg-source-link" href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+            } catch (_) {
+                return markup;
+            }
+        });
+
     // Maths, after code so a dollar in code stays code, and before emphasis so a * in TeX stays TeX.
     h = typesetMath(h, protect);
     // An answer marked \\boxed{...} outside maths reads as the answer; the reply's own text keeps the mark.

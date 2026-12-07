@@ -23,7 +23,9 @@ from core.understanding.her_model_between_turns import ORIGIN, nobody_waiting
 from core.understanding.requests_of_her import (
     ASKED,
     HERSELF,
+    MET,
     OFFERED,
+    PARTLY,
     SET_ASIDE,
     Ask,
     Request,
@@ -554,7 +556,7 @@ async def gone_on_with(work_id: str) -> str:
 
 async def tell_what_it_came_to(request: Request) -> None:
     """Say in the conversation what a request came to: her words on the facts of it, and what was found or made."""
-    words = await _her_words(request)
+    words = "" if request.effect == "found" else await _her_words(request)
     message = the_message(request, words)
     from core.conversation.said_unasked import she_said_unasked
 
@@ -565,9 +567,21 @@ async def tell_what_it_came_to(request: Request) -> None:
 
 def the_message(request: Request, words: str) -> str:
     """Her words where they hold to the facts, the facts where they do not; and what was asked for, whole."""
+    deliverable = str(request.made.get("told") or "").strip()
+    if request.effect == "found":
+        matches = sum(part.stands == "met" for part in request.parts)
+        noun = "match" if matches == 1 else "matches"
+        if request.stands == MET:
+            body = f"I found {matches} {noun}."
+        elif request.stands == PARTLY:
+            body = f"I found {matches} {noun}. I couldn’t confirm the rest."
+        else:
+            body = "I couldn’t confirm a match that meets every requirement."
+        return f"{body}\n\n{deliverable}" if deliverable else body
     account = request.account()
     body = words if words and _holds_to(words, account, request) else "\n".join(account)
-    deliverable = str(request.made.get("told") or "").strip()
+    if deliverable and deliverable in body:
+        return body
     return f"{body}\n\n{deliverable}" if deliverable else body
 
 

@@ -6017,6 +6017,12 @@ header {
     white-space: normal;
 }
 
+.msg-source-link {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
 .msg pre,
 .msg code {
     max-width: 100%;

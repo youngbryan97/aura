@@ -30,8 +30,10 @@
 .wb-state.going i { background: var(--aura-ok); animation: wb-beat 1.6s ease-in-out infinite; } .wb-state.held i { background: var(--aura-warn); } .wb-state.stopped i { background: var(--aura-error); }
 .wb-session { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; } .wb-log { max-width: 780px; margin: 0 auto; padding: 20px 18px 28px; display: flex; flex-direction: column; gap: 4px; }
 .wb-step { animation: wb-in .18s ease-out; } .wb-step-head { width: 100%; text-align: left; padding: 6px 8px; margin: 0 -8px; gap: 10px; border-radius: 8px; } .wb-step-head:hover { background: var(--wb-hover); }
-.wb-mark { width: 16px; height: 16px; display: grid; place-items: center; color: var(--aura-ok); flex: none; } .wb-step-name { font-weight: 550; flex: 1; min-width: 0; } .wb-step.was .wb-step-name { color: var(--aura-fg-dim); font-weight: 500; }
-.wb-when { color: var(--aura-fg-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wb-mark { width: 16px; height: 16px; display: grid; place-items: center; color: var(--aura-ok); flex: none; }
+.wb-step-name { font-weight: 550; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wb-step.was .wb-step-name { color: var(--aura-fg-dim); font-weight: 500; }
+.wb-when { color: var(--aura-fg-mute); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; white-space: nowrap; }
 .wb-step-in { margin: 2px 0 8px 7px; padding: 0 0 2px 18px; border-left: 1.5px solid var(--wb-line); display: flex; flex-direction: column; gap: 7px; } .wb-step-in:empty { display: none; } .wb-step.shut .wb-step-in { display: none; } .wb-step.now > .wb-step-in { border-left-color: var(--aura-accent); }
 .wb-says { overflow-wrap: anywhere; animation: wb-in .18s ease-out; } .wb-says p { margin: 0 0 6px; } .wb-says p:last-child, .wb-says ul:last-child { margin-bottom: 0; } .wb-says ul { margin: 0 0 6px; padding-left: 18px; } .wb-says.good { color: var(--aura-ok); } .wb code { font: 12px var(--aura-font-mono); background: var(--aura-card); border-radius: 5px; padding: 1px 5px; }
 .wb-said { align-self: flex-end; max-width: 82%; background: var(--aura-accent-soft); border-radius: 16px 16px 4px 16px; padding: 9px 13px; margin: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; animation: wb-in .18s ease-out; }

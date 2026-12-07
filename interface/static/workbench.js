@@ -89,8 +89,8 @@
     return now + part('What she thinks of what she did', thought) + part('Finding out', finding) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };
-  const PROJECT_PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Checks failed' };
-  const stateOf = (w) => (w.state === 'done' && PROJECT_PROGRESS[w.progress]) || STATE[w.state] || w.state;
+  const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete' };
+  const stateOf = (w) => (w.state === 'done' && PROGRESS[w.progress]) || STATE[w.state] || w.state;
   // A work is named by what it makes once that has a name, and by what was asked until then.
   const nameOf = (w) => (w && (w.name || w.title)) || '';
   const thumbOf = (w) => `<span class="wb-thumb">${w.id === OWN ? icon('search') : w.icon ? `<img alt="" src="/api/work/${esc(w.id)}/picture/icon">` : icon('made')}</span>`;
@@ -327,7 +327,7 @@
     function drawHead() {
       const w = last; if (!w) return;
       const listed = list.find((item) => item.id === w.id);
-      const label = stateOf({ ...w, progress: listed?.progress }), going = w.state === 'going' || w.state === 'held';
+      const label = stateOf({ ...w, progress: w.progress ?? listed?.progress }), going = w.state === 'going' || w.state === 'held';
       const s = $('.wb-state'); s.className = 'wb-state ' + w.state; s.lastElementChild.textContent = label; named(w);
       const hold = $('[data-do=hold]'); hold.innerHTML = icon(w.state === 'held' ? 'go' : 'hold'); hold.title = w.state === 'held' ? 'Let it go on' : 'Hold it where it is'; hold.hidden = !going; $('.wb-stop').hidden = !going;
       drawAgain();
