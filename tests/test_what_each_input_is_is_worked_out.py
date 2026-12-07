@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 import pytest
 from pydantic import BaseModel, Field
@@ -35,6 +35,24 @@ def test_a_measurement_binds_in_the_schema_unit_with_the_full_source_span():
     assert bound.ready
     assert bound.given == {"url": "https://example.org/report", "method": "GET", "timeout_seconds": 1.5}
     assert said[slice(*bound.came_from["timeout_seconds"].at)] == "1500 ms"
+
+
+def test_declared_operation_typography_preserves_commands_with_typed_arguments():
+    from core.skills.http_request import HttpRequestInput
+
+    def near(_part, fields):
+        return {name: 6.0 for name in fields if name in {"url", "timeout_seconds"}}
+
+    for operation in get_args(HttpRequestInput.model_fields["method"].annotation):
+        said = f"{operation} https://example.org/archive with a 13 second timeout"
+        bound = what_each_input_is(HttpRequestInput, held_in(said), said=said, near=near)
+
+        assert bound.ready, (operation, bound.open)
+        assert bound.given == {
+            "url": "https://example.org/archive", "method": operation, "timeout_seconds": 13.0,
+        }
+        left, right = bound.came_from["timeout_seconds"].at
+        assert said[left:right] == "13 second"
 
 
 def test_numeric_schema_units_constrain_roles_before_similarity():

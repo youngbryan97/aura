@@ -2477,10 +2477,12 @@ def _clearly_nearest(what: str, does: Mapping[str, str], near: Near) -> str | No
 
 
 def _operation_grammar(plain: str, operations: Iterable[Any]) -> str:
-    """Read a declared uppercase operation as a verb while preserving every source offset."""
+    """Keep an observed command, or read its declared operator in sentence case."""
     first = re.match(r"[A-Z]+(?=\s|$)", plain)
-    if first is not None and first[0] in operations:
-        return first[0].lower() + plain[first.end():]
+    if first is not None and first[0] in operations and the_verbs_asked_of_her(plain) == []:
+        # The parser can read acronym typography as a proper name. Changing
+        # only its case preserves the operator and every argument offset.
+        return first[0].capitalize() + plain[first.end():]
     return plain
 
 
