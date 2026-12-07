@@ -9407,6 +9407,15 @@ needs her 27B free (her app down, or her app's own influence trials).
         what was asked and about 70 its design, whose 11 rules were all let go of once the kit had it. Open: games on the
         world and board kits, apps that work something out, and programs written by hand are still designed by her model,
         their rules, state, controls and look; and what was asked that the kit holds no part of is not said.
+      - A game on the world engine is made at once and checked by what it is made of, as an app that keeps things is (7
+        December). Her mind chooses the engine before anything is designed, her world reading makes the game, her model
+        gives what it is called and a sentence about it, and her system writes its checks: each thing to be had adds what
+        it is worth and is counted, each that harms takes a life, a shot beats what a shot beats, the last life lost loses
+        it, its goal or its far end wins it and its time ends it. On ten games every check held, the slowest game in eight
+        seconds; each of eight breaks made in the engine failed a check of every game it reached. Open: landing on what is
+        beaten by it and what moves of itself are not tried; where nothing the player does matters it is said and not
+        designed again; a picture that could not be painted fails its check and is not drawn with the pen; her fence run
+        was read with "Game" and "Squirrel" among what harms.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

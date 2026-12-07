@@ -228,3 +228,90 @@ def test_each_kit_takes_a_course_of_its_own_shape():
     assert all(issubclass(kit.shape, BaseModel) and kit.played and kit.name for kit in KITS.values())
     assert AboveCourse(player=AbovePlayer(picture="cat"), things=[AboveThing(name="Fish", worth=5)]).time == 60, \
         "a game seen from above that nothing would end lasts a minute"
+
+
+@pytest.mark.parametrize(("name", "about", "played", "who", "course", "controls", "painted"), _WORLDS, ids=[w[0] for w in _WORLDS])
+def test_a_game_on_the_world_engine_is_checked_by_what_it_is_made_of_and_her_model_writes_none_of_it(
+        tmp_path, name, about, played, who, course, controls, painted):
+    """Bryan, 7 December 2026: "that's the speed i want ... for completed fully done and checked version". A game on the world
+    engine is written whole by it and checked by her system from what it is made of, and every check holds."""
+    async def ask(*_a, **_k):
+        raise AssertionError("her model is asked nothing of a game on the world engine once it is made")
+
+    async def write(*_a, **_k):
+        raise AssertionError("her model writes none of a game on the world engine, and none of its tests")
+
+    async def run(browser):
+        made = maker._Maker(about, ask=ask, write=write, work=Work("w", name), folder=tmp_path, browser=browser)
+        made.design = await made._begun_on(_game(name, about, played, who), KITS[played], KITS[played].taken(course))
+        await made.built()
+        return made
+
+    made = _in_a_browser(run)
+    assert made._a_kit_game() is not None and made.parts.tests and [r.says for r in made.design.rules] == made.has
+    assert made.trial.rules and not made.trial.failing(), [(r.name, r.why[:200]) for r in made.trial.failing()]
+
+
+def test_what_a_game_is_checked_by_tells_it_from_a_broken_engine(tmp_path, monkeypatch):
+    """Where taking a thing adds nothing to the score, the check of what it is worth fails."""
+    from core.making import trying
+
+    name, about, played, who, course, _controls, _painted = _WORLDS[0]
+    whole = trying.bundle
+    monkeypatch.setattr(trying, "bundle", lambda pieces: whole(pieces).replace(
+        "s.score += worth; s.got[o.name] = (s.got[o.name] || 0) + 1; play(\"chime\", 1 + 0.05 * Math.min(s.streak, 12));\n        particles.burst(s.sparks, o.x, o.y, { n: 12, speed: 130, life: 0.45, color: \"#ffe08a\", size: 3, gravity: s.seen",
+        "s.got[o.name] = (s.got[o.name] || 0) + 1; play(\"chime\", 1 + 0.05 * Math.min(s.streak, 12));\n        particles.burst(s.sparks, o.x, o.y, { n: 12, speed: 130, life: 0.45, color: \"#ffe08a\", size: 3, gravity: s.seen", 1))
+
+    async def run(browser):
+        made = maker._Maker(about, ask=None, write=None, work=Work("w", name), folder=tmp_path, browser=browser)
+        made.design = await made._begun_on(_game(name, about, played, who), KITS[played], KITS[played].taken(course))
+        await made.built()
+        return made
+
+    made = _in_a_browser(run)
+    assert "Taking one of the Apples adds 10 to the score, and it is counted" in {r.name for r in made.trial.failing()}
+
+
+def test_a_game_the_world_engine_holds_is_made_with_no_design_of_her_models(tmp_path, monkeypatch):
+    """Her mind chooses the world engine before anything is designed, her world reading makes the game, and her model is asked
+    only what it is called and what it is."""
+    from core.making import which_kind, which_kit
+    from core.making.design import Named
+
+    name, about, played, who, course, _controls, painted = _WORLDS[0]
+
+    class _Heard:
+        chosen = "game"
+
+    async def kind_of(*_a, **_k):
+        return _Heard()
+
+    heard_with: list = []
+
+    async def kit_of(asked, design, *, of=None):
+        heard_with.append(design)
+        return KITS[played], None
+
+    async def on_the_world(self, design, kit):
+        assert design.played == played, "it is played as her mind chose"
+        return await self._begun_on(design, kit, kit.taken(course))
+
+    monkeypatch.setattr(which_kind, "which_kind", kind_of)
+    monkeypatch.setattr(which_kit, "which_kit", kit_of)
+    monkeypatch.setattr(maker._Maker, "_on_the_world", on_the_world)
+    asked_of_her_model: list = []
+
+    async def ask(prompt, shape, _room):
+        asked_of_her_model.append(shape)
+        if shape is Named:
+            return Named(name=name, about=about)
+        raise AssertionError(f"her model is asked for {shape.__name__}")
+
+    async def run(browser):
+        made = maker._Maker(about, ask=ask, write=None, work=Work("w", name), folder=tmp_path, browser=browser)
+        return made, await made.designed()
+
+    made, design = _in_a_browser(run)
+    assert heard_with == [None] and asked_of_her_model == [Named]
+    assert design.kind == "game" and design.pieces == ["world"] and made._a_kit_game() is not None
+    assert painted <= {p.name for p in design.pictures}, "what is in it is painted"

@@ -208,6 +208,8 @@ async def test_revision_uses_the_new_kit_data_in_the_first_trial():
         parts.functions["view"] = "view(s, ui) { return engine.view(s, ui, this); /* kept */ }"
         built_from = None
         _a_kit_app = maker._Maker._a_kit_app
+        _a_kit_game = maker._Maker._a_kit_game
+        _on_a_kit_of_its_own = maker._Maker._on_a_kit_of_its_own
 
         async def designed(self, previous):
             self.design = previous.model_copy(update={"course": new})

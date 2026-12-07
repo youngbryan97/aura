@@ -307,7 +307,7 @@ class _Maker:
         self.at_its_end = False
         #: What her mind heard when it chose which kit this is built on (core/making/which_kit.py), until what came of it is told.
         self._kit_heard: Any = None
-        #: The kit her mind chose before it was designed, and what it heard, where that is not built on at once (_kept_at_once).
+        #: Where the kit her mind chose before it was designed could not begin it: it is made by hand (_made_at_once).
         self._kit_chosen: tuple[Kit | None, Any] | None = None
         self.began = time.monotonic()
 
@@ -326,7 +326,7 @@ class _Maker:
         kind: str | None = None
         if before is None:
             kind = (await which_kind(self.asked, options=tuple(k for k in KINDS if not (self.preview_only and k == "tool")))).chosen
-        if (at_once := await self._kept_at_once(kind, before)) is not None:
+        if (at_once := await self._made_at_once(kind, before)) is not None:
             return self._settled(at_once, before)
         got_asks = await self.ask(f"Somebody said:\n{self.asked}\n\nWhat do they ask the program to be and do, and where do they want it put?", Asked, 600)
         asks = [a for a in (got_asks.asks if isinstance(got_asks, Asked) else []) if quoted_in(a, self.asked)]
@@ -404,48 +404,49 @@ class _Maker:
         self.work.says(f"{best.name}: {best.about} {said}".rstrip() + ".")
         return best
 
-    async def _kept_at_once(self, kind: str | None, before: Design | None) -> Design | None:
-        """An app that keeps things, designed with no design of her model's: where her mind, asked before anything is designed,
-        builds it on the records kit and her reader reads what it keeps, the kit and her readers make all of it. Her model
-        gives what it is called and a sentence about it, and a look of its own is made for it (core/making/design.py,
-        diverse_looks). Designed again, as when somebody speaks to it, it is read again on its kit from all that was asked and
-        keeps its name, look and pictures. None where it is not such an app, or what was asked cannot be read so, and it is
-        designed as before, on the kit her mind chose.
+    async def _made_at_once(self, kind: str | None, before: Design | None) -> Design | None:
+        """An app that keeps things, or a game of figures and things, made with no design of her model's: where her mind, asked
+        before anything is designed, builds it on the records kit or the world engine, and her readers read what it keeps or
+        what figures and things it is made of, the kit and her readers make all of it. Her model gives what it is called and a
+        sentence about it, and a look of its own is made for it (core/making/design.py, diverse_looks). Made again, as when
+        somebody speaks to it, it is read again on its kit from all that was asked and keeps its name, look and pictures. None
+        where it is neither, or what was asked cannot be read so, and it is designed as before; where the kit chosen could not
+        begin it, that is told to her mind and it is made by hand.
 
         Her model's design decided none of this before. In her mind's choice of kit it was heard and had no part in what was
-        chosen (core/cognition/a_decision_asked_of_her_mind.py, Answer.decides), and on the records kit what an app keeps
-        and its checks are read and written by her system (_checked_by_what_it_keeps). MEASURED 7 December 2026 from her
-        workbench: a cycling log was 106 seconds in design before its kit was chosen, 24 of them her model reading what was
-        asked and about 70 its design, whose 11 rules were all let go of once the kit had it."""
-        records = kit_named("records")
-        if self.browser is None or records is None:
+        chosen (core/cognition/a_decision_asked_of_her_mind.py, Answer.decides), and on a kit what it is made of and its checks
+        are read and written by her system (_checked_by_what_it_is_made_of). MEASURED 7 December 2026 from her workbench: a
+        cycling log was 106 seconds in design before its kit was chosen, 24 of them her model reading what was asked and about
+        70 its design, whose 11 rules were all let go of once the kit had it."""
+        if self.browser is None:
             return None
         if before is not None:
-            if before is not self.design or self._a_kit_app() is None:
+            kit = self._on_a_kit_of_its_own()
+            if before is not self.design or kit is None:
                 return None
-            again = await self._on_a_kit(before, records)
+            again = await self._on_a_kit(before, kit_named("records") if kit.of == "app" else kit)
             return again if again is not before and again.course else None
-        if kind != "app":
+        if kind not in {"app", "game"}:
             return None
         from core.making.which_kit import came_of_the_kit, which_kit
 
         kit, heard = await which_kit(self.asked, None, of=kind)
-        self._kit_chosen = (kit, heard)
-        if kit is not records:
+        if kit is None or kit.name not in {"records", "world"}:
             return None
         named = await self.ask(f"Somebody asked for a program:\n{self.asked}\n\nWhat is it called, and what is it?", Named, 300)
         if not isinstance(named, Named):
             return None
         others = await asyncio.to_thread(_looks_of_her_others, self.folder)
         looks = how.diverse_looks(Look(), named.name, 1, apart_from=others)
-        design = with_an_icon(Design(name=named.name, kind="app", about=named.about, look=looks[0] if looks else Look()))
+        design = with_an_icon(Design(name=named.name, kind=kit.of, about=named.about, look=looks[0] if looks else Look(),
+                                     **({"played": kit.played} if kit.of == "game" else {})))
         on_it = await self._on_a_kit(design, kit)
         if not on_it.course:
             # It could not be begun on the kit chosen, which is what came of choosing it, and it is designed and made by hand.
             came_of_the_kit(heard, False)
             self._kit_chosen = (None, None)
             return None
-        self._kit_heard, self._kit_chosen = heard, None
+        self._kit_heard = heard
         return on_it
 
     async def _on_a_kit(self, design: Design, kit: Kit) -> Design:
@@ -950,6 +951,21 @@ class _Maker:
             logger.info("Its pictures were not all painted: %s", why)
             self.work.trouble(f"Its pictures could not all be painted ({type(why).__name__}).")
 
+    def _a_kit_game(self) -> Kit | None:
+        """The world engine a game of figures and things is built on, as it plays; None for anything else."""
+        from core.making.kits import KITS
+
+        design = self.design
+        if design is None or design.kind != "game" or not design.course:
+            return None
+        kit = KITS.get(design.played)
+        return kit if kit is not None and kit.name == "world" and design.pieces == [kit.name] else None
+
+    def _on_a_kit_of_its_own(self) -> Kit | None:
+        """The kit it is written whole on and checked by what it is made of: an app's that keeps things, or a game's on the
+        world engine; None for anything else."""
+        return self._a_kit_app() or self._a_kit_game()
+
     def _a_kit_app(self) -> Kit | None:
         """The kit an app that keeps things is built on, the records kit or the engine; None for anything else."""
         design = self.design
@@ -958,30 +974,35 @@ class _Maker:
         kit = next((k for name in design.pieces if (k := kit_named(name))), None)
         return kit if kit is not None and kit.of == "app" else None
 
-    async def _checked_by_what_it_keeps(self) -> bool:
-        """An app that keeps things, written whole by its kit from what it keeps and checked by what it keeps
-        (core/making/what_an_app_is_checked_by.py), and kept: her model writes none of its tests and mends nothing the kit
-        wrote. A check that fails is said, for it is a fault of the kit or of how what was asked was read, and either is
+    async def _checked_by_what_it_is_made_of(self) -> bool:
+        """An app that keeps things, or a game on the world engine, written whole by its kit and checked by what it keeps or is
+        made of (core/making/what_an_app_is_checked_by.py, what_a_game_is_checked_by.py), and kept: her model writes none of
+        its tests and mends nothing the kit wrote. A game's pictures are waited for first, for what it draws is held to what
+        was painted for it. A check that fails is said, for it is a fault of the kit or of how what was asked was read, and either is
         mended there and not in this app. Bryan, 7 December 2026: "think about how fast it would take you to build all of these
         apps. or chatgpt. that's the speed i want. or better. for completed fully done and checked version". MEASURED that day
         from her workbench: a houseplant tracker took 85 minutes, 47 of them her model writing tests, reading them again and
         mending to them, the same fault diagnosed seven times; her plant keeper was gone on with fourteen times in a day and
         ended with 5 of its 9 checks holding. Her own look at what she made is not taken here: of 59 changes it gave, none was
         kept."""
-        kit = self._a_kit_app()
+        kit = self._on_a_kit_of_its_own()
         if kit is None or self.browser is None:
             return False
-        from core.making.what_an_app_is_checked_by import checks_of
+        from core.making import what_a_game_is_checked_by, what_an_app_is_checked_by
 
         design = self.design
         assert design is not None
         self._on_its_day()
-        checks = checks_of(design.course, design.tried_on)
+        if kit.of == "app":
+            checks, made_of = what_an_app_is_checked_by.checks_of(design.course, design.tried_on), "what it keeps"
+        else:
+            checks, made_of = what_a_game_is_checked_by.checks_of(design.course), "what it is made of"
+            await self.painted()
         design.rules = [Rule(says=says) for says, _test in checks]
         self.parts = Parts(kit.written(design.course), "", "\n\n".join(test for _says, test in checks))
         self.has = [says for says, _test in checks]
-        self.work.says(f"It is written whole by the {kit.name} kit from what it keeps, and checked by what it keeps: {len(checks)} "
-                       "checks of it, written by her system.")
+        self.work.says(f"It is written whole by the {kit.name} kit from {made_of}, and checked by {made_of}: {len(checks)} "
+                       "checks of it, written by her system, beside what every program is checked by.")
         self.work.wrote("tests", self.parts.tests)
         self.trial = await self.tried()
         if failing := self.trial.failing():
@@ -992,7 +1013,7 @@ class _Maker:
     async def built(self) -> None:
         """The program, a layer of its rules at a time: tests of the layer, its code, and what fails mended before the next."""
         self.begin_painting()
-        if await self._checked_by_what_it_keeps():
+        if await self._checked_by_what_it_is_made_of():
             return
         layers = self.layers()
         for n, rules in enumerate(layers):
@@ -1134,8 +1155,8 @@ class _Maker:
         if not (self.parts.functions or self.parts.text.strip()):
             await self.built()
             return
-        if self._a_kit_app() is not None and (records := kit_named("records")) is not None:
-            again = await self._on_a_kit(self.design, records)
+        if (kit := self._on_a_kit_of_its_own()) is not None and self.design is not None:
+            again = await self._on_a_kit(self.design, kit_named("records") or kit if kit.of == "app" else kit)
             if again.course:
                 self.design = again
             await self.built()
@@ -2983,8 +3004,8 @@ def maker_again(maker: _Maker) -> Callable[[], Awaitable[None]]:
         await maker.designed(before)
         if maker.design is None:
             return
-        if maker._a_kit_app() is not None:
-            # An app that keeps things is read again from all that was asked, and written whole by its kit.
+        if maker._on_a_kit_of_its_own() is not None:
+            # An app that keeps things, or a game on the world engine, is read again from all that was asked, and written whole by its kit.
             await maker.built()
             return
         new = [rule.says for rule in maker.design.rules if rule.says not in rules]

@@ -367,7 +367,7 @@ def test_an_app_her_kit_holds_is_designed_with_no_design_of_her_models(tmp_path,
     assert made._kit_chosen is None, "what her mind chose is not carried on once it is built on"
 
 
-def test_where_her_mind_builds_it_on_no_kit_her_model_designs_it_and_her_mind_is_asked_once(tmp_path, monkeypatch):
+def test_where_her_mind_builds_it_on_no_kit_her_model_designs_it_and_her_mind_hears_that_design(tmp_path, monkeypatch):
     from core.making import maker as making
     from core.making.design import Asked, Named
 
@@ -388,5 +388,6 @@ def test_where_her_mind_builds_it_on_no_kit_her_model_designs_it_and_her_mind_is
     monkeypatch.setattr(making._Maker, "_what_her_sources_say", nothing)
     made = making._Maker("an app for my plants", ask=ask, write=None, work=Work("w", "plants"), folder=tmp_path, browser=object())
     design = asyncio.run(made.designed())
-    assert heard_with == [None], "asked once, before it was designed, and not again with her model's design"
+    assert heard_with[0] is None and len(heard_with) == 2 and isinstance(heard_with[1], Design), \
+        "asked before it was designed, and again with her model's design, which it hears and which decides nothing"
     assert Named not in asked_of_her_model and design.name == "Plants" and not design.course
