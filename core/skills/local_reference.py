@@ -13,11 +13,12 @@ than inventing, and never claims freshness it does not have.
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
 from core.runtime.argument_types import ArgumentRole, InquiryContent
+from core.runtime.inquiry_source_contract import InquirySource
 from core.skills.base_skill import BaseSkill
 
 
@@ -29,6 +30,7 @@ class LocalReferenceInput(BaseModel):
     limit: Annotated[int, ArgumentRole("entry")] = Field(
         default=5, ge=1, le=20, description="Maximum number of matching reference entries to return.",
     )
+    collection: str = Field(default="", max_length=256, description="An exact named collection in the local corpus.")
 
 
 class LocalReferenceSearchSkill(BaseSkill):
@@ -61,12 +63,31 @@ class LocalReferenceSearchSkill(BaseSkill):
     timeout_seconds: float = 10.0
     metabolic_cost: int = 1  # Light: bounded disk reads, no model, no network
     requires_approval = False
+    #: Canonical operations the read interface exposes to source-qualified
+    #: clauses. The binder will only recognize these in the observed role.
+    inquiry_source_predicate: ClassVar[str] = "say"
+    inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"find", "look"})
+    inquiry_locator: ClassVar[str] = "in"
+
+    @staticmethod
+    def inquiry_sources() -> tuple[InquirySource, ...]:
+        """Name the library and its ingested collection from the active store."""
+        from core.knowledge.local_corpus import get_local_corpus_store
+
+        populated, collection = get_local_corpus_store().inquiry_catalog()
+        library = InquirySource("local_corpus", "Local Reference Library", "local_corpus:documents", available=populated)
+        if not collection or len(collection) > 256:
+            return (library,)
+        imported = InquirySource("local_corpus", collection, "local_corpus:collection_metadata",
+                                 (("collection", collection),))
+        return library, imported
 
     async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         if isinstance(params, dict):
             params = LocalReferenceInput(
                 query=str(params.get("query") or params.get("q") or ""),
                 limit=int(params.get("limit", 5) or 5),
+                collection=str(params.get("collection") or ""),
             )
         return await asyncio.to_thread(self._lookup, params)
 
@@ -89,7 +110,7 @@ class LocalReferenceSearchSkill(BaseSkill):
                 "provenance": "local_corpus",
             }
 
-        hits = store.search(params.query, limit=params.limit, witness_documents=True)
+        hits = store.search(params.query, limit=params.limit, source=params.collection, witness_documents=True)
         if not hits:
             return {
                 "success": True,

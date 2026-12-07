@@ -1,0 +1,90 @@
+"""A qualified read stays under the source named in the request."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from core.cognition.invoking_herself import bind_observed_read_arguments
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+from core.knowledge.local_corpus import LocalCorpusStore
+from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
+
+
+def _registration():
+    return SimpleNamespace(name=LocalReferenceSearchSkill.name, enabled=True, effect_scope="read_only",
+                           skill_class=LocalReferenceSearchSkill, input_model=LocalReferenceInput,
+                           schema_def=LocalReferenceInput.model_json_schema())
+
+
+@pytest.mark.parametrize(("asked", "expected"), [
+    ("What does the Watershed Atlas say about glaciers?", {"query": "glaciers", "collection": "Watershed Atlas"}),
+    ("Find 3 entries in your library on glaciers", {"query": "glaciers", "limit": 3, "collection": ""}),
+    ("In the Watershed Atlas, look up glaciers", {"query": "glaciers", "collection": "Watershed Atlas"}),
+    ("In the Watershed Atlas, remove glaciers", None),
+    ("What does the Other Atlas say about glaciers?", None),
+    ("Find entries in your photo library on glaciers", None),
+    ("What does the Watershed Atlas say about glaciers? Read it aloud.", None),
+])
+def test_required_source_binds_under_authenticated_custody(asked, expected, tmp_path, monkeypatch):
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    store.add_documents([("Glaciers", "Glaciers contain compacted ice.", "Watershed Atlas")])
+    store.set_meta("sources", "Watershed Atlas")
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    custody = SimpleNamespace(session_id="turn-work", admits_current_execution=lambda: True)
+    monkeypatch.setattr("core.cognition.inquiry_sources.current_turn_evidence_custody", lambda: custody)
+    with bind_shared_past_scope(SharedPastScope("turn-work", "person", "owner")):
+        bound, detail = bind_observed_read_arguments(_registration(), asked)
+    if expected is None:
+        assert bound is None
+    else:
+        assert not detail
+        assert bound == {"limit": 5, **expected}
+
+
+@pytest.mark.asyncio
+async def test_named_collection_reads_only_its_current_source_and_needs_turn_scope(tmp_path, monkeypatch):
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    store.add_documents([("Glaciers A", "Glaciers contain compacted ice.", "Watershed Atlas"),
+                         ("Glaciers B", "Glaciers can flow downhill.", "Other Atlas")])
+    store.set_meta("sources", "Watershed Atlas")
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    custody = SimpleNamespace(session_id="turn-work", admits_current_execution=lambda: True)
+    monkeypatch.setattr("core.cognition.inquiry_sources.current_turn_evidence_custody", lambda: custody)
+    asked = "What does the Watershed Atlas say about glaciers?"
+    with bind_shared_past_scope(SharedPastScope("other-turn", "person", "owner")):
+        bound, detail = bind_observed_read_arguments(_registration(), asked)
+    assert bound is None and "authenticated" in detail
+    with bind_shared_past_scope(SharedPastScope("turn-work", "person", "owner")):
+        bound, _ = bind_observed_read_arguments(_registration(), asked)
+    result = await LocalReferenceSearchSkill().execute(bound, {})
+    assert result["success"] is True
+    assert [row["title"] for row in result["results"]] == ["Glaciers A"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("populated", [True, False])
+async def test_an_explicit_library_read_never_spills_into_web_prefetch(tmp_path, monkeypatch, populated):
+    from interface.routes import chat_desktop_evidence as desktop
+
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    if populated:
+        store.add_documents([("Glaciers", "A glacier is a long-lived body of ice.", "Atlas")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    registration = _registration()
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: {registration.name: registration})
+    monkeypatch.setattr("core.cognition.inquiry_sources.current_turn_evidence_custody", lambda: SimpleNamespace(
+        session_id="turn-work", admits_current_execution=lambda: True,
+    ))
+    monkeypatch.setattr(desktop, "is_done_and_not_said", lambda _: False)
+    monkeypatch.setattr(desktop._chat_desktop_objective, "_a_page_she_read_awaits_her_answer", lambda: False)
+    monkeypatch.setattr(desktop, "_should_collect_desktop_required_search_evidence",
+                        lambda _: pytest.fail("a source-scoped request reached web-intent classification"))
+
+    async def no_governed_search(*_args, **_kwargs):
+        pytest.fail("a source-scoped request reached web search")
+
+    monkeypatch.setattr(desktop._chat_capability_inventory, "_execute_governed_live_skill", no_governed_search)
+    asked = "Find 3 entries in your library on glaciers"
+    with bind_shared_past_scope(SharedPastScope("turn-work", "person", "owner")):
+        result = await desktop._what_the_world_says_for_the_turn(asked, asked, session_id="turn-work")
+    assert result == (None, asked)

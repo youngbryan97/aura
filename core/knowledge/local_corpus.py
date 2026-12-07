@@ -714,6 +714,26 @@ class LocalCorpusStore:
         finally:
             conn.close()
 
+    def inquiry_catalog(self) -> tuple[bool, str]:
+        """Read the corpus and its declared imported collection in one snapshot."""
+        if not self.db_path.exists():
+            return False, ""
+        try:
+            conn = self._connect_ro(timeout_s=CONVERSATION_SEARCH_DEADLINE_S)
+        except sqlite3.OperationalError:
+            return False, ""
+        try:
+            row = conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM docs LIMIT 1), "
+                "COALESCE((SELECT value FROM meta WHERE key = 'sources'), '')"
+            ).fetchone()
+            return (bool(row[0]), str(row[1]).strip()) if row else (False, "")
+        except sqlite3.OperationalError as exc:
+            logger.debug("The corpus inquiry catalog was unreadable: %s", exc)
+            return False, ""
+        finally:
+            conn.close()
+
     def status(self) -> dict[str, Any]:
         exists = self.db_path.exists()
         return {

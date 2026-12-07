@@ -320,6 +320,21 @@ def bind_skill_arguments(
     return _validated_skill_arguments(meta, given=given, inquiry=inquiry)[0]
 
 
+def has_registered_source_inquiry(request: str) -> bool:
+    """Whether the request already belongs to a registered source's read lane."""
+    for meta in discoverable_skills().values():
+        fields = getattr(meta, "schema_def", {})
+        properties = fields.get("properties") if isinstance(fields, Mapping) else None
+        if not isinstance(properties, Mapping) or not any(
+            isinstance(field, Mapping) and "auraInquirySource" in field for field in properties.values()
+        ):
+            continue
+        bound, detail = bind_observed_read_arguments(meta, request)
+        if bound is not None or detail:
+            return True
+    return False
+
+
 def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any] | None, str]:
     """Admit a declared read operation whose arguments are all owned by this request."""
     from core.conversation.request_coverage import markdown_fences
@@ -329,17 +344,32 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
     if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
         return None, ""
     schema = getattr(meta, "schema_def", None)
+    source_contract = operation_contract = not isinstance(schema, Mapping)
     if isinstance(schema, Mapping):
         fields = schema.get("properties")
-        if not isinstance(fields, Mapping) or not any(
-            isinstance(field, Mapping) and "auraOperationField" in field for field in fields.values()
-        ):
+        if not isinstance(fields, Mapping):
+            return None, ""
+        properties = [field for field in fields.values() if isinstance(field, Mapping)]
+        source_contract = any("auraInquirySource" in field for field in properties)
+        operation_contract = any("auraOperationField" in field for field in properties)
+        if not source_contract and not operation_contract:
             return None, ""
     # Do not reinterpret carried material as part of the command. Keep inline
     # quoted arguments intact so the binder retains their original custody.
     if markdown_fences(request) or extract_supplied_material(request).has_material:
         return None, ""
     target = resolve_skill_target(meta)
+    if source_contract and callable(getattr(target, "inquiry_sources", None)) and _can_stay_within(meta, "read_only"):
+        from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+
+        form = form_of(meta)
+        args, detail = bind_registered_inquiry_arguments(target, form, request) if form is not None else (None, "")
+        if args is not None:
+            return _validate_bound_read(meta, args)
+        if detail:
+            return None, detail
+    if not operation_contract:
+        return None, ""
     admitted = {
         operation for operation, scope in declared_action_scopes(target).items()
         if within_scope(scope, "read_only")
@@ -354,7 +384,11 @@ def bind_observed_read_arguments(meta: Any, request: str) -> tuple[dict[str, Any
     observed, detail = bind_exact_operation_request(form, request, eligible=admitted)
     if observed is None:
         return None, detail
-    bound, detail = _validated_skill_arguments(meta, given=observed.given, inquiry="")
+    return _validate_bound_read(meta, observed.given)
+
+
+def _validate_bound_read(meta: Any, arguments: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    bound, detail = _validated_skill_arguments(meta, given=arguments, inquiry="")
     if bound is None or not _stays_within(meta, bound, "read_only"):
         return None, detail or "The validated operation exceeds the read scope"
     return bound, ""

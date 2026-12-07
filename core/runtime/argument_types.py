@@ -69,6 +69,11 @@ class InquiryContent:
         if all(identities):
             raise ValueError("a query can declare one required or optional explicit source")
 
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        if self.source_identity is None:
+            return handler(schema)
+        return {**handler(schema), "auraInquirySource": self.source_identity}
+
 
 @dataclass(frozen=True, slots=True)
 class CommandOperand:
