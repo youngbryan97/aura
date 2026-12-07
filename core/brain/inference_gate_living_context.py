@@ -13,6 +13,7 @@ rather than on wherever it came from.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import time
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
@@ -388,8 +389,9 @@ class _BuildsTheLivingContext:
         try:
             from core.brain.llm.runtime_wiring import build_agentic_tool_map
             from core.phases.response_contract import requested_effect_ceiling
+            from core.runtime.executors import run_blocking_io
 
-            started = time.monotonic()
+            deadline = time.monotonic() + timeout_s
             required, native_reads = await asyncio.wait_for(
                 asyncio.to_thread(_foreground_capabilities, text, required_skill), timeout=timeout_s,
             )
@@ -413,18 +415,11 @@ class _BuildsTheLivingContext:
                     "reason": "unresolved_capability", "candidates": sorted(required),
                     "detail": "More than one registered read contract could own this request.",
                 })
-            # The same ceiling selection used. Offering a capability the
-            # dispatch then refuses is worse than not offering it: the turn
-            # spends itself reaching for something it was never allowed to
-            # use, which is how "build me a web app" ended in an executive
-            # veto on code_repl.
-            ceiling, allowed_scopes = requested_effect_ceiling(text)
-
             if not required:
                 # Said, so a request that should have reached a capability and
                 # was answered in words can be traced: LIVE 2026-10-05 a repair
                 # request became a conversation and nothing said why.
-                logger.info("Tool handoff: no capability derived for this request (ceiling %s).", ceiling)
+                logger.info("Tool handoff: no capability derived for this request.")
                 return ForegroundDispatch()
             required = pending
             # The looking was done: the sources this turn read travel beside it
@@ -433,14 +428,28 @@ class _BuildsTheLivingContext:
             # five lookup tools again and spent 45 seconds on them.
             from core.conversation.turn_evidence_custody import turn_world_evidence
 
-            if not native_reads and turn_world_evidence():
-                required = await asyncio.to_thread(what_is_left_once_the_world_was_read, required, text)
-                if not required:
-                    logger.info("Tool handoff skipped: this turn already read the world for its answer.")
-                    return ForegroundDispatch()
-            tools = build_agentic_tool_map(
-                required, objective=text, max_tools=len(required)
+            already_read = not native_reads and bool(turn_world_evidence())
+
+            def prepare() -> tuple[str, frozenset[str], list[str], dict[str, Any] | None]:
+                # Authority reads can touch the filesystem. Keep them and
+                # tool definition reads under the turn's preparation budget.
+                ceiling, scopes = requested_effect_ceiling(text)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("foreground capability budget ended during authority preparation")
+                left = what_is_left_once_the_world_was_read(required, text) if already_read else required
+                tools = build_agentic_tool_map(left, objective=text, max_tools=len(left)) if left else None
+                return ceiling, scopes, left, tools
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("foreground capability budget ended before tool preparation")
+            ceiling, allowed_scopes, required, tools = await run_blocking_io(
+                contextvars.copy_context().run, prepare,
+                timeout_s=remaining, label="foreground capability preparation",
             )
+            if not required:
+                logger.info("Tool handoff skipped: this turn already read the world for its answer.")
+                return ForegroundDispatch()
             if not tools:
                 logger.info(
                     "Tool handoff: skill=%s offered=NONE (no tool definition)",
@@ -472,7 +481,7 @@ class _BuildsTheLivingContext:
                     ceiling,
                 )
                 return ForegroundDispatch()
-            remaining = timeout_s - (time.monotonic() - started)
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("foreground capability budget ended during capability resolution")
             result = await cls._tool_grounded_answer_part_1(

@@ -179,3 +179,47 @@ async def test_an_unbound_tool_request_owns_its_actual_status(monkeypatch):
         assert dispatched.notice == refusal["detail"]
         assert is_the_runtimes_notice(dispatched.notice)
         assert turn.receipts()[-1]["payload"] == refusal
+
+
+@pytest.mark.asyncio
+async def test_foreground_preparation_times_out_without_blocking_chat_or_dispatching(monkeypatch):
+    import threading
+
+    from core.brain.inference_gate import InferenceGate
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn, current_turn
+
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    took_worker = asyncio.Event()
+    release = threading.Event()
+    observations = []
+
+    def blocked_authority(_text):
+        observations.append((threading.get_ident(), current_turn()))
+        loop.call_soon_threadsafe(took_worker.set)
+        release.wait(5)
+        return "read_only", frozenset({"read_only"})
+
+    monkeypatch.setattr("core.phases.response_contract.requested_effect_ceiling", blocked_authority)
+    monkeypatch.setattr("core.brain.inference_gate_living_context._foreground_capabilities",
+                        lambda *_: (["file_operation"], ()))
+    monkeypatch.setattr("core.brain.inference_gate.record_degradation", Mock())
+    tool_map = Mock(return_value={"file_operation": {}})
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", tool_map)
+    dispatch = AsyncMock()
+    monkeypatch.setattr(InferenceGate, "_tool_grounded_answer_part_1", dispatch)
+
+    with bind_turn(TurnOutcome()) as turn:
+        pending = asyncio.create_task(InferenceGate.dispatch_foreground_capability(
+            None, visible="Read the file.", timeout_s=0.5, required_skill="file_operation",
+        ))
+        try:
+            await asyncio.wait_for(took_worker.wait(), timeout=2)
+            assert observations[0][0] != loop_thread and observations[0][1] is turn
+            result = await asyncio.wait_for(pending, timeout=2)
+            assert not release.is_set()
+            assert result.calls == () and "timed out" in result.notice.lower()
+            dispatch.assert_not_awaited()
+            tool_map.assert_not_called()
+        finally:
+            release.set()

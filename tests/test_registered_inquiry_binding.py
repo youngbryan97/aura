@@ -136,6 +136,8 @@ async def test_an_owned_source_request_never_spills_into_web_prefetch(tmp_path, 
 
 @pytest.mark.asyncio
 async def test_an_open_web_attachment_reaches_the_binding_gap_before_prefetch(monkeypatch):
+    import asyncio
+
     from core.brain.inference_gate_living_context import _foreground_capabilities
     from core.skills.web_search import WebSearchInput
     from interface.routes import chat_desktop_evidence as desktop
@@ -148,7 +150,7 @@ async def test_an_open_web_attachment_reaches_the_binding_gap_before_prefetch(mo
                         lambda _: pytest.fail("an unresolved source attachment reached web intent"))
 
     asked = "Find information about the history of the bicycle on the internet"
-    names, bindings = _foreground_capabilities(asked)
+    names, bindings = await asyncio.to_thread(_foreground_capabilities, asked)
     assert names == ["web_search"] and len(bindings) == 1
     assert bindings[0].arguments is None
     assert "‘on the internet’" in bindings[0].detail
