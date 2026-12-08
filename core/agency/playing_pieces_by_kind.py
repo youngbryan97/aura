@@ -384,6 +384,33 @@ def _the_areas(game: _Game, family: Family, weights: Any) -> Any:
         return None
 
 
+def _decided_with_no_look(game: _Game, family: Family, weights: Any, legal: list[Move], set_aside: list[Move],
+                          prepared: Any, endings: Any) -> tuple[Any, Any]:
+    """What decides her move before any look, and an answer worked out earlier for a look to check. Her only move
+    is made without weighing (core/cognition/when_the_situation_decides.py); an ending she has worked out to the end,
+    won or lost, under the rules she plays by, is answered from every situation that can follow
+    (core/agency/what_a_small_ending_comes_to.py); a situation she worked out ahead, among the choices it offers her
+    now, is answered from what she worked out (core/agency/thinking_before_it_comes.py), where it was certified, and
+    her clock keeps the time. Else her answer worked out ahead, or on their time to the move they made, is a hint her
+    look checks. None for what decides where nothing does; once a move has been refused, none of these."""
+    from core.agency.searching_by_kind import Found
+    from core.cognition.when_the_situation_decides import nothing_to_decide
+
+    left = [m for m in legal if m not in set_aside]
+    only = nothing_to_decide(left) if not set_aside else None
+    ready = _worked_out_ahead(prepared, game, family, weights, legal) if not set_aside else None
+    if ready is None and not set_aside:
+        ready = _answer_worked_out_on_their_time(game, family, legal)
+    ended = worked_to_the_end(endings, family, game.believed, left) if endings else None
+    if only is not None:
+        return Found(only, 0, 0, 0, [only], by="the only move"), ready
+    if ended is not None:
+        return Found(ended, 0, 0, 0, [ended], by="worked out to the end"), ready
+    if ready is not None and ready.by == "worked out ahead":
+        return ready, ready
+    return None, ready
+
+
 def _a_glance_at_each(family: Family, position: Position, legal: list[Move], set_aside: list[Move], weights: Any,
                       earlier: list[Position]) -> Any:
     """Her move where her turn has no time left for a look: her search held to one look at each move her rules leave
@@ -1175,7 +1202,6 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 goes: Callable[..., None] | None = None, paced_s: float | None = None,
                 goes_on_after: bool = False) -> dict[str, Any]:
     from core.agency.searching_by_kind import Found
-    from core.cognition.when_the_situation_decides import nothing_to_decide
 
     tell = say or (lambda _line: None)
     began = monotonic_time()
@@ -1574,24 +1600,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             # Retries and comparisons spend from the same allowance as the first search.
             most = min(_the_most_a_look_may_take(thinks, on_her_clock, time_left),
                        search_deadline - monotonic_time())
-            # A move that is the only one is made without weighing (core/cognition/when_the_situation_decides.py).
-            only = nothing_to_decide([m for m in legal if m not in set_aside]) if not set_aside else None
-            # A situation she worked out ahead, among the choices it offers her now, is answered from what
-            # she worked out (core/agency/thinking_before_it_comes.py), and her clock keeps the time.
-            ready = _worked_out_ahead(prepared, game, family, weights, legal) if not set_aside else None
-            if ready is None and not set_aside:
-                # Her answer to the move they made, where she worked it out on their time: checked by her look now.
-                ready = _answer_worked_out_on_their_time(game, family, legal)
-            # An ending she has worked out to the end, won or lost, under the rules she plays by
-            # (core/agency/what_a_small_ending_comes_to.py): its answer rests on every situation that can follow.
-            ended = (worked_to_the_end(endings, family, game.believed, [m for m in legal if m not in set_aside])
-                     if endings else None)
-            if only is not None:
-                found = Found(only, 0, 0, 0, [only], by="the only move")
-            elif ended is not None:
-                found = Found(ended, 0, 0, 0, [ended], by="worked out to the end")
-            elif ready is not None and ready.by == "worked out ahead":
-                found = ready
+            decided, ready = _decided_with_no_look(game, family, weights, legal, set_aside, prepared, endings)
+            if decided is not None:
+                found = decided
             elif most <= 0:
                 # No time left for a look: a glance at each move her rules leave her, not the first the game offers.
                 found = await asyncio.to_thread(_a_glance_at_each, family, game.believed, legal, set_aside, weights,
