@@ -130,14 +130,13 @@ def build_inquiry_clarification(
 
 def _registered_source_clarification(said: str, catalog: Mapping[str, Any]) -> BindingClarification | None:
     """Offer actual local holdings when the person's source name is unresolved."""
-    from core.cognition.inquiry_sources import admits_inquiry_relation
+    from core.cognition.inquiry_sources import admits_inquiry_relation, registered_inquiry_sources
     from core.cognition.invoking_herself import form_of
     from core.cognition.what_each_input_is import (
         _source_qualified_inquiry,
         held_in,
         what_each_input_is,
     )
-    from core.runtime.inquiry_source_contract import InquirySource
     from core.skills.action_scope import resolve_skill_target
 
     pending = []
@@ -164,15 +163,14 @@ def _registered_source_clarification(said: str, catalog: Mapping[str, Any]) -> B
     start, stop = spans[0].at
 
     form = form_of(registration)
-    provider = getattr(target, "inquiry_sources", None)
-    if form is None or not callable(provider):
+    if form is None:
         return None
     partial = what_each_input_is(form, observations, said=said, finds_out=True,
                                  near=lambda *_: {}, order=lambda *_: None)
     unaffected = {name: value for name, value in partial.given.items() if name != field}
     choices = []
-    for source in provider():
-        if not isinstance(source, InquirySource) or not source.available or source.identity != identity:
+    for source in registered_inquiry_sources(target):
+        if not source.available or source.identity != identity:
             continue
         message = said[:start] + f"the {source.label}" + said[stop:]
         bindings, detail = observe_read_arguments(registration, message)

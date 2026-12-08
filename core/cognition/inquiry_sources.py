@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,6 +33,35 @@ from core.runtime.argument_types import ArgumentType, InquiryContent, InquiryRes
 from core.runtime.inquiry_source_contract import InquirySource
 from core.runtime.named_referents import name_key
 from core.runtime.pending_arguments import PendingArguments
+
+
+_SOURCE_SNAPSHOT: ContextVar[dict[int, tuple[InquirySource, ...]] | None] = ContextVar(
+    "inquiry_sources_for_request", default=None,
+)
+
+
+@contextmanager
+def share_inquiry_sources() -> Iterator[None]:
+    """Read each source owner once while comparing interpretations of one request."""
+    token = _SOURCE_SNAPSHOT.set({})
+    try:
+        yield
+    finally:
+        _SOURCE_SNAPSHOT.reset(token)
+
+
+def registered_inquiry_sources(owner: Any) -> tuple[InquirySource, ...]:
+    provider = getattr(owner, "inquiry_sources", None)
+    if not callable(provider):
+        return ()
+    snapshot = _SOURCE_SNAPSHOT.get()
+    identity = id(owner)
+    if snapshot is not None and identity in snapshot:
+        return snapshot[identity]
+    sources = tuple(source for source in provider() if isinstance(source, InquirySource))
+    if snapshot is not None:
+        snapshot[identity] = sources
+    return sources
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,10 +182,9 @@ def _other_source_named(mention: str, chosen: InquirySource) -> bool:
 
     candidates = set()
     for registration in discoverable_skills().values():
-        provider = getattr(resolve_skill_target(registration), "inquiry_sources", None)
-        if callable(provider):
-            candidates.update(source for source in provider()
-                              if isinstance(source, InquirySource) and _names_source(mention, source))
+        if getattr(registration, "enabled", True):
+            candidates.update(source for source in registered_inquiry_sources(resolve_skill_target(registration))
+                              if _names_source(mention, source))
     return len(candidates) == 1 and next(iter(candidates)) != chosen
 
 
@@ -212,8 +243,7 @@ def _read_direct_source(
                 continue
             if sources is None:
                 identity = contract.source_identity or contract.qualified_source_identity
-                sources = tuple(source for source in owner.inquiry_sources()
-                                if isinstance(source, InquirySource) and source.identity == identity)
+                sources = tuple(source for source in registered_inquiry_sources(owner) if source.identity == identity)
             nominal = governing_act != operation and noun.lemma_.casefold() == operation
             if governing_act in carriers and not nominal:
                 continue
@@ -351,8 +381,8 @@ def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
         return False
     return any(
         _names_source(mention, source)
-        for source in owner.inquiry_sources()
-        if isinstance(source, InquirySource) and source.identity == identity
+        for source in registered_inquiry_sources(owner)
+        if source.identity == identity
         for mention in mentions
     )
 
@@ -492,8 +522,8 @@ def _default_inquiry(
     topic = _instruction_topic(request, observations)
     if not topic:
         return None, ""
-    sources = {source for source in owner.inquiry_sources() if isinstance(source, InquirySource)
-               and source.identity == identity and not source.parameters}
+    sources = {source for source in registered_inquiry_sources(owner)
+               if source.identity == identity and not source.parameters}
     if len(sources) != 1 or _active_scope() is None:
         return None, ""
     source, = sources
@@ -555,8 +585,7 @@ def _read_adverbial_inquiry(
     if not adverbs:
         return None, ""
     identity = contract.source_identity or contract.qualified_source_identity
-    choices = {(source, adverb) for source in owner.inquiry_sources() if isinstance(source, InquirySource)
-               and source.identity == identity for adverb in adverbs
+    choices = {(source, adverb) for source in registered_inquiry_sources(owner) if source.identity == identity for adverb in adverbs
                if any(name_key(adverb.text) == name_key(label) for label in source.adverbial_labels)}
     if len(choices) != 1:
         return None, ""
@@ -711,7 +740,7 @@ def bind_registered_inquiry_arguments(
     mention, predicate, preposition = relation
 
     owned = _owned_source_description(mention)
-    sources = tuple(source for source in provider() if isinstance(source, InquirySource))
+    sources = registered_inquiry_sources(owner)
     matched = {item for item in sources if _names_source(mention, item)}
     if not matched:
         return None, "The named source could not be identified in Aura’s catalog. Which source should Aura use?" if owned else ""

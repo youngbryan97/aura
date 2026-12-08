@@ -516,6 +516,26 @@ async def test_an_addressed_catalog_source_never_substitutes_a_public_search(ins
         dispatch.assert_not_awaited()
 
 
+def test_one_request_reads_each_source_catalog_once_then_observes_new_state():
+    from unittest.mock import Mock
+
+    from core.cognition.inquiry_sources import registered_inquiry_sources, share_inquiry_sources
+    from core.runtime.inquiry_source_contract import InquirySource
+
+    first = InquirySource("test_corpus", "First edition", "first")
+    second = InquirySource("test_corpus", "Second edition", "second")
+    provider = Mock(side_effect=[(first,), (second,)])
+    owner = SimpleNamespace(inquiry_sources=provider)
+    with share_inquiry_sources():
+        assert registered_inquiry_sources(owner) == (first,)
+        assert registered_inquiry_sources(owner) == (first,)
+        provider.assert_called_once()
+    with share_inquiry_sources():
+        assert registered_inquiry_sources(owner) == (second,)
+        assert registered_inquiry_sources(owner) == (second,)
+    assert provider.call_count == 2
+
+
 def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clause(monkeypatch, tmp_path):
     from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
     from core.conversation.our_shared_past import SharedPastScope

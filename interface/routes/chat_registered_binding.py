@@ -5,6 +5,7 @@ import asyncio
 
 from fastapi.responses import JSONResponse
 
+from core.cognition.inquiry_sources import share_inquiry_sources
 from core.cognition.invoking_herself import share_registered_argument_schemas
 from core.cognition.what_each_input_is import InquiryScopeGap, pending_argument_clause
 from core.runtime.pending_arguments import PendingArguments
@@ -69,7 +70,7 @@ def _read(said: str) -> tuple[list[_OperationReading], FileReading | None, list[
 async def run_registered_binding(said: str) -> JSONResponse | None:
     if not _active_owner(said):
         return None
-    with share_registered_argument_schemas():
+    with share_registered_argument_schemas(), share_inquiry_sources():
         operations, file, inquiries, clarifications = await asyncio.to_thread(_read, said)
     clarified_capabilities = {choice.capability for choice in clarifications}
     # A proved restatement can explain an open reading of the same capability.
