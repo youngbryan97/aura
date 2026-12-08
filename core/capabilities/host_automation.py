@@ -816,12 +816,24 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
             end tell
             return frontApp & "|" & winTitle & (character id 31) & (frontPid as text)
         '''
-        receipt = await AppleScriptRunner.run(
-            script,
-            timeout=3.0,
-            read_only=True,
-            source="host_automation.frontmost_window_context",
-        )
+        from core.runtime.desktop_action_gateway import refused_in_this_context
+
+        if await asyncio.to_thread(refused_in_this_context):
+            # This context read untrusted content, and the provenance policy refuses AppleScript from it. The resident
+            # bridge's read below is asked straight away. LIVE 8 December 2026 her ambient loop asked AppleScript first
+            # on every tick: 3,228 refusals in one day's log, each followed by the bridge, which answered.
+            receipt = AutomationReceipt(
+                action="get_frontmost_window_context", target="frontmost_window", adapter="applescript",
+                success=False, error="the provenance policy refuses AppleScript in this context",
+                evidence={"refused": "untrusted_context", "input_dispatched": False, "retryable": False},
+            )
+        else:
+            receipt = await AppleScriptRunner.run(
+                script,
+                timeout=3.0,
+                read_only=True,
+                source="host_automation.frontmost_window_context",
+            )
         receipt.action = "get_frontmost_window_context"
         receipt.target = "frontmost_window"
         said, separated, owner = str(receipt.result or "").rpartition("\x1f")

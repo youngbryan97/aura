@@ -196,7 +196,10 @@ async def test_frontmost_window_context_is_one_atomic_read_only_receipt(monkeypa
     monkeypatch.setattr(host_automation.AppleScriptRunner, "run", _run)
     provider = HostAutomationProvider()
 
-    receipt = await provider.get_frontmost_window_context()
+    from core.security.content_provenance import turn_scope
+
+    with turn_scope():  # A turn that read nothing: AppleScript is asked first.
+        receipt = await provider.get_frontmost_window_context()
 
     assert receipt.success is True
     assert receipt.result == "Google Chrome|Aura - GitHub"

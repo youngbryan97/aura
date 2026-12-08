@@ -36,6 +36,24 @@ _MAX_APPLESCRIPT_CHARS = 50_000
 
 
 
+def refused_in_this_context() -> bool:
+    """Whether a desktop action from this context would be refused because it read untrusted content. It is the
+    same check ``_refuse_if_untrusted_context`` makes, and it fails closed the same way, without logging a refusal or
+    recording one on the turn. A read with another way round the refusal asks this first, and takes that way."""
+    try:
+        from core.security.rule_of_two import get_rule_of_two_registry, install_known_handlers
+
+        handler = get_rule_of_two_registry().get("desktop_automation")
+        if handler is None:
+            install_known_handlers()
+            handler = get_rule_of_two_registry().get("desktop_automation")
+            if handler is None:
+                return governance_runtime_active()
+        return bool(handler.violates_now())
+    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
+        return True
+
+
 def _refuse_if_untrusted_context(operation: str, source: str) -> dict[str, Any] | None:
     """Refuse a desktop action when this turn read something untrusted.
 
