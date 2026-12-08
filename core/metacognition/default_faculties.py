@@ -31,12 +31,12 @@ from core.metacognition.faculty_model import (
     ImprovementMetric,
     get_faculty_registry,
 )
-from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger(__name__)
 
 
-_declared_lock = checked_lock("metacognition.default_faculties", rank=LockRank.REGISTRY, reentrant=True)
+_declarations_ready = threading.Condition()
+_declaring = False
 _declared_registry: FacultyRegistry | None = None
 
 
@@ -383,19 +383,29 @@ def _declare_owned_faculties(registry: FacultyRegistry) -> None:
 
 def ensure_default_faculties() -> FacultyRegistry:
     """Declare the defaults once, on first use of the self-model."""
-    global _declared_registry
+    global _declaring, _declared_registry
     registry = get_faculty_registry()
-    with _declared_lock:
-        if _declared_registry is not registry:
-            declare_default_faculties(registry)
-            _declare_owned_faculties(registry)
+    with _declarations_ready:
+        _declarations_ready.wait_for(lambda: not _declaring)
+        if _declared_registry is registry:
+            return registry
+        _declaring = True
+    try:
+        declare_default_faculties(registry)
+        _declare_owned_faculties(registry)
+        with _declarations_ready:
             _declared_registry = registry
+    finally:
+        with _declarations_ready:
+            _declaring = False
+            _declarations_ready.notify_all()
     return registry
 
 
 def reset_default_faculties_for_test() -> None:
     global _declared_registry
-    with _declared_lock:
+    with _declarations_ready:
+        _declarations_ready.wait_for(lambda: not _declaring)
         _declared_registry = None
 
 

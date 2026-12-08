@@ -202,6 +202,15 @@ class SystemState:
     confidence: float = 0.0
     missing_reason: MissingReason | None = MissingReason.UNAVAILABLE
 
+    def observed_channels(self) -> dict[str, float]:
+        if not self.available:
+            return {}
+        return {
+            "cpu_percent": self.cpu_percent,
+            "memory_percent": self.memory_percent,
+            **({"thermal": self.thermal_pressure} if self.thermal_observed else {}),
+        }
+
 
 @dataclass
 class UserState:
@@ -653,9 +662,11 @@ class PerceptualPump:
         self._errors: int = 0
         self._started_at: float = 0.0
 
-    async def start(self) -> None:
+    async def start(self, *, collect_ambient: bool | None = None) -> None:
         """Start the perceptual pump."""
-        if self.running:
+        if collect_ambient is not None:
+            self._collect_ambient = collect_ambient
+        if self.running and self._task is not None and not self._task.done():
             return
         if self._substrate_executor is None:
             self._substrate_executor = ThreadPoolExecutor(
@@ -676,9 +687,8 @@ class PerceptualPump:
             name="Aura.PerceptualPump",
         )
         logger.info(
-            "PerceptualPump ONLINE — %.0f Hz perceptual grounding active "
-            "(screen every %d ticks, audio every %d ticks, system every %d ticks)",
-            self.PUMP_HZ, self.SCREEN_EVERY_N, self.AUDIO_EVERY_N, self.SYSTEM_EVERY_N,
+            "PerceptualPump ONLINE — %.0f Hz target (ambient collection=%s, system every %d ticks)",
+            self.PUMP_HZ, self._collect_ambient, self.SYSTEM_EVERY_N,
         )
 
     async def stop(self) -> None:
@@ -1154,12 +1164,9 @@ class PerceptualPump:
         try:
             if not self._collect_ambient:
                 substrate = ServiceContainer.get("conscious_substrate", default=None)
-                if substrate and hasattr(substrate, "inject_perceptual_frame") and frame.system.available:
-                    substrate.inject_perceptual_frame({
-                        "cpu_percent": frame.system.cpu_percent,
-                        "memory_percent": frame.system.memory_percent,
-                        **({"thermal": frame.system.thermal_pressure} if frame.system.thermal_observed else {}),
-                    })
+                channels = frame.system.observed_channels()
+                if substrate and hasattr(substrate, "inject_perceptual_frame") and channels:
+                    substrate.inject_perceptual_frame(channels)
                     self._last_device_injection = frame.system.monotonic_ns
                     self._substrate_injections += 1
                 return
@@ -1194,19 +1201,23 @@ class PerceptualPump:
                 # 2. Inject the experience-derived affect into the substrate
                 substrate = ServiceContainer.get("conscious_substrate", default=None)
                 if substrate and hasattr(substrate, "inject_perceptual_frame"):
+                    channels = frame.system.observed_channels() if (
+                        fusion is None or fusion.has_usable(Modality.DEVICE)
+                    ) else {}
+                    if frame.user.available:
+                        channels["user_presence"] = frame.user.presence
+                    if frame.screen.available and (fusion is None or fusion.has_usable(Modality.VISION)):
+                        channels["screen_changed"] = float(frame.screen.screen_changed)
+                    if frame.audio.available and (fusion is None or fusion.has_usable(Modality.AUDIO)):
+                        channels["voice_activity"] = float(frame.audio.voice_activity)
                     substrate.inject_perceptual_frame({
+                        **channels,
                         "source": "perceptual_pump",
                         "valence": experience.valence,
                         "arousal": experience.arousal,
                         "novelty": frame.novelty_score(),
                         "threat": frame.threat_score(),
                         "social": frame.social_signal(),
-                        "cpu_percent": frame.system.cpu_percent,
-                        "memory_percent": frame.system.memory_percent,
-                        "thermal": frame.system.thermal_pressure,
-                        "user_presence": frame.user.presence,
-                        "screen_changed": frame.screen.screen_changed,
-                        "voice_activity": frame.audio.voice_activity,
                         "active_app": frame.screen.active_app,
                         "timestamp": frame.timestamp,
                         "fusion_frame_id": fusion.frame_id if fusion is not None else "",

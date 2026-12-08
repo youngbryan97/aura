@@ -44,6 +44,7 @@ class _Provider:
     # the screen, the microphone. These are the ones that must never
     # outlive their gate.
     privileged: bool = False
+    start_arguments: tuple[tuple[str, bool], ...] = ()
 
 
 # The gate every privileged provider depends on.
@@ -133,6 +134,7 @@ _PROVIDERS: tuple[_Provider, ...] = (
         # A pump with nothing to pump is not a degraded pump, it is a lie.
         requires=(_PERMISSION_GATE, "screen_perception"),
         privileged=True,
+        start_arguments=(("collect_ambient", True),),
     ),
     _Provider(
         "visual_speech",
@@ -233,7 +235,7 @@ async def boot_capabilities() -> dict[str, Any]:
             module = importlib.import_module(provider.module)
             instance = getattr(module, provider.factory)()
             if hasattr(instance, "start"):
-                await instance.start()
+                await instance.start(**dict(provider.start_arguments))
             booted.append(provider.name)
         except (ImportError, AttributeError, RuntimeError, TypeError, OSError) as e:
             failed.append(provider.name)
