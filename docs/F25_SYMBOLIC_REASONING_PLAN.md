@@ -162,7 +162,36 @@ The incomplete results included source and referent scope, artifact property
 composition, and action operands that reached the unavailable conversation
 path. This suite and its receipt remain evidence of the sealed run.
 
-### Signed desktop verification, 8 December 2026
+### Passing post-repair unified binding assessment, 8 December 2026
+
+The [sealed input](../tests/fixtures/binder_ingress_sealed_20261208.json) was
+pushed before its first run at `98b138da6106066d90fad46807ff30409839a19c`.
+Its SHA-256 is `5e96fc01b13bb2764ae43d17c8f36d39795efd0a92589d007abdd72a4cfd2681`.
+The binder maintainer wrote these fresh utterances for the ten registered
+capability families. The sample includes constructions exercised during
+development. All cases used one owner `/api/chat` ingress. The harness
+intercepted external effects and required a finished HTTP response in addition
+to exact handoff arguments.
+
+The [raw receipt](evidence/F25_BINDER_INGRESS_SEALED_2026-12-08.json)
+has SHA-256 `05be046543ab5534e1e9a8fe211331dbc8100d7826c93d8bd2365bebc2a8eece`.
+The agreed gate passed. Of 40 fully specified requests, 36 were exact
+(90%, above the 85% bar), two were short and two timed out. All ten intentionally
+open cases preserved the expected typed inputs and missing fields with no
+dispatch. There were zero wrong handoffs and zero blocked network attempts.
+The short cases involved a source exclusion and a notification modifier.
+The timed-out cases involved a HEAD request and a named collection.
+
+The signed desktop ran the same implementation at
+`1091645a2c7a9ed0b7d52bb19e4881386f6223b0`, before the assessment fixture was
+added. Boot verified the source and bundle. Real typed requests returned HTTP
+200 in 2.15 seconds and rendered an email draft locally in 0.82 seconds.
+Both deliveries proved response authority and recorded zero model generation
+and no later mutation. A request without an image subject returned a typed
+missing prompt in 0.05 seconds. The earlier self-description probe answered
+from the signed runtime's capability and continuity evidence.
+
+### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
 and reached conversation readiness. A typed request with the HTTP address first and a six-second
@@ -172,7 +201,7 @@ complete, with verified response authority, zero generation, and no subsequent t
 The library response retained the tail of its second excerpt. A request with the same source
 and count and no topic returned a typed missing query. The history bootstrap returned both
 completed exchanges and the clarification. These are signed-app probes of the selected paths.
-The sealed unified assessment remains open.
+The sealed unified assessment was open at this earlier revision.
 
 ### Binding repairs from the next development pass
 

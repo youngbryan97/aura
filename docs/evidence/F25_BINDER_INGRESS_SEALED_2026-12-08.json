@@ -1,0 +1,1263 @@
+{
+  "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+  "suite_sha256": "5e96fc01b13bb2764ae43d17c8f36d39795efd0a92589d007abdd72a4cfd2681",
+  "totals": {
+    "exact": 36,
+    "open": 10,
+    "timed_out": 2,
+    "short": 2
+  },
+  "cases": [
+    {
+      "request": "Please read just lines 6 through 9 of `/tmp/aura-evidence/inspections.tsv`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "read",
+            "path": "/tmp/aura-evidence/inspections.tsv",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "start_line": 6,
+            "end_line": 9
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Duplicate `/tmp/aura-evidence/baseline.txt` as `/tmp/aura-evidence/baseline-kept.txt`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "copy",
+            "path": "/tmp/aura-evidence/baseline.txt",
+            "content": null,
+            "destination": "/tmp/aura-evidence/baseline-kept.txt",
+            "destination_mode": "exact",
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "In `/tmp/aura-evidence/crew.txt`, replace lines 7 through 8 with 'Start with the stern section'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "patch",
+            "path": "/tmp/aura-evidence/crew.txt",
+            "content": "Start with the stern section",
+            "destination": null,
+            "destination_mode": null,
+            "start_line": 7,
+            "end_line": 8
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Is there a directory at `/tmp/aura-evidence/reports`?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "exists",
+            "path": "/tmp/aura-evidence/reports",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Delete it.",
+      "verdict": "open",
+      "details": [
+        "path"
+      ],
+      "http_status": 200,
+      "status": "file_arguments_open",
+      "notice": "What should Aura use for path?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "file_operation",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "file_operation",
+            "arguments": {
+              "action": "delete"
+            }
+          },
+          "contract": {
+            "operation": "delete",
+            "missing": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "Could you issue a GET request to https://catalog.example/editions/2026?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://catalog.example/editions/2026",
+            "method": "GET",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Use HEAD on https://supplies.example/reference with a timeout of eleven seconds.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "For https://register.example/passes, send a HEAD request. Its time limit is four seconds.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://register.example/passes",
+            "method": "HEAD",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": 4.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Send POST to https://charts.example/index with JSON body {\"section\":\"river\",\"cards\":[3,9]}.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://charts.example/index",
+            "method": "POST",
+            "params": null,
+            "headers": null,
+            "json_body": {
+              "section": "river",
+              "cards": [
+                3,
+                9
+              ]
+            },
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Make a GET request to the equipment service.",
+      "verdict": "open",
+      "details": [
+        "url"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Which URL should Aura use for the GET request?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "http_request",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "http_request",
+            "arguments": {
+              "method": "GET"
+            }
+          },
+          "contract": {
+            "operation": "get",
+            "missing": [
+              "url"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "Please install `pydantic` with pip.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "pydantic"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Use `pip install pyparsing`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "pyparsing"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Set up urllib3 for Python.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "urllib3"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Install the Python distribution `requests`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "requests"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Can you install a typography library?",
+      "verdict": "open",
+      "details": [
+        "package_name"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Which package should Aura use? Give its exact name.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "install_package",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "install_package",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "install",
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "On the internet, search 'why paper becomes brittle with age'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "why paper becomes brittle with age"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Look up `how to measure the grain direction of paper` online.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "how to measure the grain direction of paper"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Return two results for 'conservation of early ceramic glazes'. Use the public web for the search.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "conservation of early ceramic glazes",
+            "num_results": 2
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Use web search for `plant dyes that survive high temperatures`, not your saved library.",
+      "verdict": "short",
+      "details": [
+        "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe request contrasts the topic with a source that could not be excluded."
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe request contrasts the topic with a source that could not be excluded.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Please search the internet.",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "web_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "web_search",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "Find two entries on 'clay water absorption' in the Ceramics Notebook collection.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_partial",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "collection": "Ceramics Notebook",
+            "query": "clay water absorption",
+            "limit": 2
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "In the Basin Field Records collection, find `seasonal floodplains`.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "What does the Ceramics Notebook say about clay firing temperature?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "clay firing temperature",
+            "collection": "Ceramics Notebook"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Look in your Local Reference Library for `floodplain soils` and give me one entry.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "floodplain soils",
+            "limit": 1
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Search the Ceramics Notebook collection and return two entries.",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "local_reference_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "local_reference_search",
+            "arguments": {
+              "collection": "Ceramics Notebook",
+              "limit": 2
+            }
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "Show a desktop notification titled 'Water level' that reads 'The overflow is clear'.",
+      "verdict": "short",
+      "details": [
+        "The artifact request contains an unverified qualifier."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The artifact request contains an unverified qualifier.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Give me a notification with the message 'Check the bottom hinge' and the title 'Maintenance'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Maintenance",
+            "message": "Check the bottom hinge",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Show a notification that says 'The sample is at room temperature'. Use 'Lab' as its title.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Lab",
+            "message": "The sample is at room temperature",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Notify me with 'Close the inlet valve'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Close the inlet valve",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Show a desktop notification.",
+      "verdict": "open",
+      "details": [
+        "message"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact text should the notification show?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "notify_user",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "show",
+            "missing": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "With Alex\u2019s voice, read aloud 'Stop at the next signal'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Stop at the next signal",
+            "voice": "Alex",
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Use the Karen voice to say 'The third crossing is open'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "The third crossing is open",
+            "voice": "Karen",
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Please read out 'The last pump shut off'. Its rate should be 142 words per minute.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "The last pump shut off",
+            "voice": null,
+            "rate": 142
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Read aloud 'The west lookout is empty' at 145 words per minute.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "The west lookout is empty",
+            "voice": null,
+            "rate": 145
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Use the Alex voice to speak.",
+      "verdict": "open",
+      "details": [
+        "text"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact words should Aura speak?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "speak",
+            "arguments": {
+              "voice": "Alex"
+            }
+          },
+          "contract": {
+            "operation": "speak",
+            "missing": [
+              "text"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "Email sora@example.org with subject 'Rack B' and body 'The clay bowls are dry'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "sora@example.org",
+            "subject": "Rack B",
+            "body": "The clay bowls are dry",
+            "uid": null,
+            "query": null,
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Send an email to devon@example.net. Use the subject 'Serial numbers'. The body is 'Put the labels on the reverse'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "devon@example.net",
+            "subject": "Serial numbers",
+            "body": "Put the labels on the reverse",
+            "uid": null,
+            "query": null,
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Draft an email to alexis@example.com saying 'The opening has moved to Friday', with the subject 'New date'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "draft",
+            "to": "alexis@example.com",
+            "subject": "New date",
+            "body": "The opening has moved to Friday",
+            "uid": null,
+            "query": null,
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Send an email to sirius@example.org saying 'I will bring the paper' with subject 'Workshop supplies'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "sirius@example.org",
+            "subject": "Workshop supplies",
+            "body": "I will bring the paper",
+            "uid": null,
+            "query": null,
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Email north@example.net with 'Delivery time' as the subject.",
+      "verdict": "open",
+      "details": [
+        "body"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request still needs body.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "email_adapter",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "email_adapter",
+            "arguments": {
+              "to": "north@example.net",
+              "subject": "Delivery time"
+            }
+          },
+          "contract": {
+            "operation": "email",
+            "missing": [
+              "body"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "Create an image of 'two blue herons beside a depth gauge' at 704 by 576 pixels.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "two blue herons beside a depth gauge",
+            "negative_prompt": null,
+            "style": null,
+            "width": 704,
+            "height": 576,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Make an image of 'a cotton sail hung above a workbench'. It should measure 832 by 704 pixels.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a cotton sail hung above a workbench",
+            "negative_prompt": null,
+            "style": null,
+            "width": 832,
+            "height": 704,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Draw an image of a green enamel mug beside a closed journal.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a green enamel mug beside a closed journal",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Illustrate a swallow skimming a canal, with dimensions 576 by 768.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a swallow skimming a canal",
+            "negative_prompt": null,
+            "style": null,
+            "width": 576,
+            "height": 768,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Could you draw an image for me?",
+      "verdict": "open",
+      "details": [
+        "prompt"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should the image depict?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "image_gen",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "image_gen",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "draw",
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    },
+    {
+      "request": "In `/tmp/aura-evidence/plates`, please run `wc -l register.tsv`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "wc -l register.tsv",
+            "target": null,
+            "cwd": "/tmp/aura-evidence/plates",
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Use the terminal to execute `ls -1 layouts` inside `/tmp/aura-evidence/drafts`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "ls -1 layouts",
+            "target": null,
+            "cwd": "/tmp/aura-evidence/drafts",
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Run `du -sh .` with `/tmp/aura-evidence/bench` as the working directory.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "du -sh .",
+            "target": null,
+            "cwd": "/tmp/aura-evidence/bench",
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Execute `printf 'third batch\\n'`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "printf 'third batch\\n'",
+            "target": null,
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": []
+    },
+    {
+      "request": "Run the terminal command in `/tmp/aura-evidence/crew`.",
+      "verdict": "open",
+      "details": [
+        "command"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact command should Aura run?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "sovereign_terminal",
+            "arguments": {
+              "cwd": "/tmp/aura-evidence/crew"
+            }
+          },
+          "contract": {
+            "operation": "execute",
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "blocked_network": []
+    }
+  ],
+  "resolved_totals": {
+    "exact": 36,
+    "open": 10,
+    "timed_out": 2,
+    "short": 2
+  },
+  "blind_gate": {
+    "passed": true,
+    "minimum_exact": 0.85,
+    "fully_specified": {
+      "exact": 36,
+      "timed_out": 2,
+      "short": 2
+    },
+    "intentionally_open": {
+      "open": 10
+    },
+    "exact_rate": 0.9,
+    "wrong": 0,
+    "blocked_network": 0
+  }
+}
