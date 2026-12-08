@@ -74,6 +74,20 @@ def test_a_request_needing_no_capability_never_reaches_the_tool_loop(gate, monke
     assert client.calls == []
 
 
+@pytest.mark.parametrize("words", [
+    "Came up on its own. I’m always curious about your self report. And how it evolves over time. Plus generally your value of it",
+    "I remember how you used to search the web. I’m curious about what changed.",
+])
+def test_discussing_an_activity_cannot_create_a_required_action(gate, monkeypatch, words):
+    from unittest.mock import Mock
+
+    derive = Mock(return_value=["environment_info"])
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", derive)
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda: {})
+    assert _answer(gate, _Client({}), words) is None
+    derive.assert_not_called()
+
+
 def test_cancelled_tool_answer_cannot_start_ordinary_fallback(gate, monkeypatch):
     monkeypatch.setattr(
         "core.phases.response_contract.derive_capability_set", lambda _text, **_k: ["code_repl"]
@@ -148,12 +162,10 @@ def test_completed_capability_suppresses_only_itself(gate, monkeypatch):
             "completed_capabilities": ["web_search"],
         }
     )
-    from core.conversation.runtime_notice import is_the_runtimes_notice
-
     client = _Client({})
     monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: None)
-    notice = _answer(gate, client, "search, then calculate", completed_capability_evidence=evidence)
-    assert is_the_runtimes_notice(notice)
+    notice = _answer(gate, client, "Search the web, then calculate the cost.", completed_capability_evidence=evidence)
+    assert notice is None
     assert offered == [["code_repl"]] and not client.calls
 
 
@@ -166,8 +178,6 @@ def test_unstamped_completed_capability_claim_cannot_suppress_execution(gate, mo
         "core.brain.llm.runtime_wiring.build_agentic_tool_map",
         lambda *a, **k: {"web_search": {"name": "web_search"}},
     )
-    from core.conversation.runtime_notice import is_the_runtimes_notice
-
     monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: None)
     client = _Client({})
     evidence = {
@@ -175,9 +185,9 @@ def test_unstamped_completed_capability_claim_cannot_suppress_execution(gate, mo
         "ok": True,
         "completed_capabilities": ["web_search"],
     }
-    assert is_the_runtimes_notice(_answer(
+    assert _answer(
         gate, client, "search the web for the current release", completed_capability_evidence=evidence,
-    ))
+    ) is None
     assert not client.calls
 
 
@@ -226,7 +236,6 @@ def test_typed_no_tool_policy_prevents_capability_inference_and_execution(
 
 
 def test_an_unresolved_action_leaves_a_receipt_without_model_dispatch(gate, monkeypatch):
-    from core.conversation.runtime_notice import is_the_runtimes_notice
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
 
     names = ["code_repl", "local_reference_search"]
@@ -238,7 +247,7 @@ def test_an_unresolved_action_leaves_a_receipt_without_model_dispatch(gate, monk
     monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: None)
     client = _Client({"content": "Output: 7", "tool_calls": [{"tool": "code_repl"}]})
     with bind_turn(TurnOutcome(origin="user")) as turn:
-        assert is_the_runtimes_notice(_answer(gate, client, "Work out the result."))
+        assert _answer(gate, client, "Work out the result.") is None
     assert not client.calls
     (held,) = [read["payload"] for read in turn.receipts() if read["kind"] == "capability_not_dispatched"]
     assert held["reason"] == "unresolved_capability" and held["candidates"] == sorted(names)
@@ -314,6 +323,10 @@ def test_native_dispatch_failure_leaves_the_outcome_unconfirmed(gate, monkeypatc
         lambda *a, **k: {"code_repl": {"name": "code_repl"}},
     )
     monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: "code_repl")
+    meta = SimpleNamespace(declares_its_arguments=True,
+                           schema_def={"type": "object", "additionalProperties": False})
+    engine = SimpleNamespace(skills={"code_repl": meta})
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: engine)
 
     async def fail(*args, **kwargs):
         raise RuntimeError("tool worker died")

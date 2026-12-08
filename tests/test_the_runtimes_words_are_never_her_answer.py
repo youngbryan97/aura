@@ -198,7 +198,6 @@ def test_a_directly_requested_capability_stays_open_when_its_inputs_do_not_bind(
     from types import SimpleNamespace
 
     from core.capability_engine import SkillMetadata
-    from core.conversation.runtime_notice import is_the_runtimes_notice
     from core.skills.file_operation import FileOperationSkill
 
     called: list[str] = []
@@ -208,16 +207,13 @@ def test_a_directly_requested_capability_stays_open_when_its_inputs_do_not_bind(
     engine = SimpleNamespace(skills={skill.name: meta})
     monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: engine)
     client = _Client({"content": "Written", "tool_calls": []})
-    notice = _answer(gate, client, "Write today's plan into notes.txt.")
-    assert is_the_runtimes_notice(notice)
-    assert "missing required argument(s)" in notice
+    assert _answer(gate, client, "Write today's plan into notes.txt.") is None
     assert not called and not client.calls
 
 
 def test_semantic_similarity_cannot_dispatch_even_a_capability_that_needs_no_inputs(gate, monkeypatch):
     from types import SimpleNamespace
 
-    from core.conversation.runtime_notice import is_the_runtimes_notice
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
 
     name = "repair_a_program"
@@ -237,7 +233,7 @@ def test_semantic_similarity_cannot_dispatch_even_a_capability_that_needs_no_inp
 
     with bind_turn(TurnOutcome(origin="user")) as turn:
         result = _answer(gate, client, "Could you get this going again?")
-    assert is_the_runtimes_notice(result)
+    assert result is None
     assert not called and not client.calls
     (receipt,) = [row["payload"] for row in turn.receipts() if row["kind"] == "capability_not_dispatched"]
     assert receipt["reason"] == "unresolved_capability" and receipt["candidates"] == [name]
@@ -269,7 +265,7 @@ def test_quoted_actions_cannot_select_a_foreground_capability(gate, monkeypatch)
 
     monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", inspect_instruction)
     client = _Client({"content": "Explanation", "tool_calls": []})
-    assert _answer(gate, client, 'Could you explain this example? “Repair a program.”')
+    assert _answer(gate, client, 'Could you explain this example? “Repair a program.”') is None
     assert not called and not client.calls
     assert client.calls == []
 
@@ -288,8 +284,7 @@ def test_an_optional_schema_does_not_turn_unresolved_inputs_into_a_dispatch(gate
     monkeypatch.setattr("core.container.ServiceContainer.get",
                         lambda *args, **kwargs: SimpleNamespace(skills={"repair_a_program": meta}))
     client = _Client({"content": "unused"})
-    notice = _answer(gate, client, "The game at /tmp/pong.html is broken. Fix it.")
-    assert "No bound inputs were established" in notice
+    assert _answer(gate, client, "The game at /tmp/pong.html is broken. Fix it.") is None
     assert called == [] and client.calls == []
 
 

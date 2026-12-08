@@ -1287,13 +1287,20 @@ def _orders_a_named_file_changed(objective: str) -> bool:
 
 def derive_required_skill(objective: str) -> str | None:
     """Require a capability only when the runtime can resolve the action."""
+    from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
     from core.intent.capability_selection import foreground_instruction, the_one_asked_for
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
 
     instruction = foreground_instruction(str(objective or "")).strip()
-    if not instruction:
+    if not (instruction and the_acts_asked_of_her(instruction)):
         return None
     candidates = derive_capability_set(instruction)
-    return the_one_asked_for(instruction, dict.fromkeys(candidates))
+    name = the_one_asked_for(instruction, dict.fromkeys(candidates))
+    registration = discoverable_skills(explicit=(name,)).get(name) if name else None
+    if registration is None:
+        return None
+    bound, gap = observe_read_arguments(registration, objective)
+    return name if bound is not None or gap else None
 
 
 #: How many capabilities one turn may be handed at once.

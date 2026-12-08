@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -134,6 +135,7 @@ def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[
     """Resolve complete native read contracts before widening to semantic discovery."""
     from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
     from core.intent.asks_for_a_computation import asks_for_a_computation
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_questions_put_to_her
     from core.phases.response_contract import derive_capability_set
     from core.runtime.pending_arguments import PendingArguments
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
@@ -158,6 +160,11 @@ def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[
     if required_skill:
         return [required_skill], ()
     instruction = foreground_instruction(text)
+    # Discovery ranks relevant capabilities. Open conversation, including
+    # fragments about what the runtime does, provides no action to rank.
+    # Native contracts above can establish their own read request.
+    if not (the_acts_asked_of_her(instruction) or the_questions_put_to_her(instruction)):
+        return [], ()
     asks_for_a_computation(instruction)
     return derive_capability_set(instruction), ()
 
@@ -234,6 +241,7 @@ class _BuildsTheLivingContext:
         timeout_s: float,
         tools: dict[str, Any],
         observed_read: _ReadBinding | None = None,
+        on_execution_start: Callable[[], None] | None = None,
     ) -> dict[str, Any] | None:
         from core.brain.llm.mlx_client import _tool_arguments_schema_error
         from core.brain.llm_health_router_waiting import _await_while_it_is_working
@@ -321,6 +329,8 @@ class _BuildsTheLivingContext:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("foreground capability budget ended during input binding")
+        if on_execution_start is not None:
+            on_execution_start()
         return await _await_while_it_is_working(
             _call_the_one(one, text, context, arguments=arguments),
             budget_s=remaining,
@@ -389,6 +399,12 @@ class _BuildsTheLivingContext:
         text = str(visible or "").strip()
         if not text:
             return ForegroundDispatch()
+        action_required = bool(required_skill)
+
+        def mark_execution_started() -> None:
+            nonlocal action_required
+            action_required = True
+
         try:
             from core.brain.llm.runtime_wiring import build_agentic_tool_map
             from core.phases.response_contract import requested_effect_ceiling
@@ -398,6 +414,7 @@ class _BuildsTheLivingContext:
             required, native_reads = await asyncio.wait_for(
                 asyncio.to_thread(_foreground_capabilities, text, required_skill), timeout=timeout_s,
             )
+            action_required = action_required or bool(native_reads)
             pending = remaining_capabilities(required, completed_capability_evidence)
             if required and not pending:
                 logger.info(
@@ -419,10 +436,7 @@ class _BuildsTheLivingContext:
                     "detail": "More than one registered read contract could own this request.",
                 })
             if not required:
-                # Said, so a request that should have reached a capability and
-                # was answered in words can be traced: LIVE 2026-10-05 a repair
-                # request became a conversation and nothing said why.
-                logger.info("Tool handoff: no capability derived for this request.")
+                logger.debug("Tool handoff: no capability required by this request.")
                 return ForegroundDispatch()
             required = pending
             # The looking was done: the sources this turn read travel beside it
@@ -495,6 +509,7 @@ class _BuildsTheLivingContext:
             result = await cls._tool_grounded_answer_part_1(
                 ceiling, client, origin, required, text, remaining, tools,
                 observed_read=native_reads[0] if native_reads else None,
+                on_execution_start=mark_execution_started,
             )
         except asyncio.CancelledError:
             # Stop belongs to the whole turn, including its fallback path.
@@ -504,10 +519,12 @@ class _BuildsTheLivingContext:
                 "inference_gate.tool_grounded_answer",
                 exc,
                 severity="info",
-                action="reported that the capability result could not be confirmed",
+                action="recorded an unconfirmed capability handoff",
                 enforce_failure_policy=False,
             )
-            return ForegroundDispatch(notice=the_runtimes_notice("The capability timed out. The runtime could not confirm its outcome."))
+            if action_required:
+                return ForegroundDispatch(notice=the_runtimes_notice("The capability timed out. The runtime could not confirm its outcome."))
+            return ForegroundDispatch()
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             # Named, like every other handler in this file. A bare `except
             # Exception` here also swallowed KeyboardInterrupt-adjacent and
@@ -518,16 +535,18 @@ class _BuildsTheLivingContext:
                 "inference_gate.tool_grounded_answer",
                 exc,
                 severity="warning",
-                action="reported that the capability result could not be confirmed",
+                action="recorded an unconfirmed capability handoff",
                 enforce_failure_policy=False,
             )
-            return ForegroundDispatch(notice=the_runtimes_notice("The capability failed to return a result. Its outcome could not be confirmed."))
+            if action_required:
+                return ForegroundDispatch(notice=the_runtimes_notice("The capability failed to return a result. Its outcome could not be confirmed."))
+            return ForegroundDispatch()
 
         if not isinstance(result, dict):
             return ForegroundDispatch()
         unbound = result.get("unbound_capability")
         if isinstance(unbound, dict):
-            return cls._foreground_not_dispatched(unbound)
+            return cls._foreground_not_dispatched(unbound, action_required=action_required)
 
         called = tuple(call for call in (result.get("tool_calls") or ()) if isinstance(call, dict))
         from core.conversation.surface_disposition import record_tool_receipt
@@ -557,7 +576,9 @@ class _BuildsTheLivingContext:
         return ForegroundDispatch(calls=called)
 
     @staticmethod
-    def _foreground_not_dispatched(unbound: dict[str, Any]) -> ForegroundDispatch:
+    def _foreground_not_dispatched(
+        unbound: dict[str, Any], *, action_required: bool = True,
+    ) -> ForegroundDispatch:
         """Keep an open action's actual evidence without claiming a tool ran."""
         from core.conversation.runtime_notice import the_runtimes_notice
         from core.conversation.turn_evidence_custody import turn_world_evidence
@@ -571,7 +592,7 @@ class _BuildsTheLivingContext:
                 pass
         # A turn that already read its requested sources can proceed to answer
         # from that evidence when it has no independently resolved next action.
-        if unbound.get("reason") == "unresolved_capability" and turn_world_evidence():
+        if not action_required or (unbound.get("reason") == "unresolved_capability" and turn_world_evidence()):
             return ForegroundDispatch()
         detail = str(unbound["detail"]).strip()
         return ForegroundDispatch(notice=the_runtimes_notice(why=detail if detail.endswith((".", "?", "!")) else detail + "."))
