@@ -61,6 +61,7 @@ class ToolExecutionTrace:
     error: str | None = None
     execution_time_ms: float = 0.0
     origin: str = "unknown"
+    requested_effect: bool = True
     _progress_activity: ToolActivity | None = field(default=None, repr=False, compare=False)
     
     def to_dict(self) -> dict[str, Any]:
@@ -149,13 +150,14 @@ class DevMode:
         return trace
     
     async def record_tool_execution(self, tool_name: str, params: dict[str, Any],
-                                   origin: str = "unknown") -> ToolExecutionTrace:
+                                   origin: str = "unknown", *, requested_effect: bool = True) -> ToolExecutionTrace:
         """Record the start of tool execution."""
         trace = ToolExecutionTrace(
             tool_name=tool_name,
             params=params,
             status="running",
-            origin=origin
+            origin=origin,
+            requested_effect=requested_effect,
         )
         
         # A turn running a tool is a turn that is working.
@@ -259,6 +261,7 @@ class DevMode:
                     effect_observed=effect_observed,
                     verification=str(result.get("verification") or "tool_result"),
                     evidence=str(result.get("evidence") or result.get("error") or ""),
+                    mirror_to_turn=trace.requested_effect,
                 )
             except Exception as exc:  # never let bookkeeping break a tool result
                 # The tool result stands. A receipt recorder that throws on

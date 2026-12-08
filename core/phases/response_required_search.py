@@ -387,6 +387,7 @@ class _RunsTheRequiredSearch:
             "origin": origin,
             "source": origin,
             "route": "response_generation.named_url_evidence",
+            "supporting_evidence_read": True,
             "objective": url,
             "message": url,
             "user_requested_action": True,

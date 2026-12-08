@@ -40,3 +40,23 @@ def test_every_step_verified_is_the_task_observed():
 def test_a_step_unverified_or_no_step_at_all_is_still_only_asserted(steps):
     effect = _the_task_on_the_ledger(steps, ok=True)["tool:desktop_task:desktop_task"]
     assert not effect.is_confirmed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("requested", "status"), [(False, "succeeded"), (True, "unknown")])
+async def test_a_failed_supporting_read_remains_evidence_without_controlling_turn_completion(requested, status):
+    from core.conversation.surface_disposition import turn_tool_receipts
+
+    with bind_turn(TurnOutcome(turn_id="read-support")) as outcome, \
+            bind_turn_evidence_custody(session_id="s", turn_id="read-support"):
+        dev = DevMode()
+        trace = await dev.record_tool_execution(
+            "document_read", {"url": "https://example.org/"}, requested_effect=requested,
+        )
+        await dev.complete_tool_execution(trace, {"ok": False, "error": "Source unavailable."})
+        reply = "The local reference describes the material."
+        outcome.mark_served(reply)
+        assert turn_tool_receipts()[0]["evidence"] == "Source unavailable."
+        receipt = outcome.finalize()
+        assert receipt.status.value == status
+        assert receipt.served_answer == reply

@@ -631,6 +631,7 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
                     "origin": "desktop_ui",
                     "source": "desktop_ui",
                     "effect_scope": "read_only",
+                    "supporting_evidence_read": True,
                     "risk_level": "low",
                     "foreground_request": True,
                     "user_requested_action": True,

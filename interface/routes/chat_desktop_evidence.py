@@ -1090,6 +1090,7 @@ async def _read_a_page(url: str) -> dict[str, Any] | None:
         record_tool_receipt(
             "web_fetch", action="read_page", object_ref=url, ok=page is not None,
             effect_observed=page is not None, verification="page_text_received" if page else "failed",
+            mirror_to_turn=False,
         )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="warning", action="kept the page without its receipt")
@@ -1110,7 +1111,7 @@ async def _read_a_page_as_shown(url: str) -> dict[str, Any] | None:
 
         record_tool_receipt(
             "web_browser", action="read_rendered_page", object_ref=url, ok=True, effect_observed=True,
-            verification="rendered_text_received",
+            verification="rendered_text_received", mirror_to_turn=False,
         )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="warning", action="kept the page without its receipt")

@@ -50,6 +50,7 @@ def test_the_address_is_read_and_carried(monkeypatch):
         seen["url"] = params.get("url")
         seen["route"] = extra_context.get("route")
         seen["scope"] = extra_context.get("effect_scope")
+        seen["supports_reply"] = extra_context.get("supporting_evidence_read")
         return {"ok": True, "result": {"title": "A Study", "text": "The primary endpoint was X."}}
 
     import interface.routes.chat as chat
@@ -69,6 +70,7 @@ def test_the_address_is_read_and_carried(monkeypatch):
     assert seen["route"] == "chat.named_url_evidence"
     # Reading a page is a read.
     assert seen["scope"] == "read_only"
+    assert seen["supports_reply"] is True
 
 
 def test_a_page_that_cannot_be_read_says_so(monkeypatch):

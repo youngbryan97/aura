@@ -6051,7 +6051,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     dev_mode = get_dev_mode()
                     exec_origin = ctx.get("origin", "unknown")
                     tool_trace = await dev_mode.record_tool_execution(
-                        skill_name, exec_params, origin=exec_origin
+                        skill_name, exec_params, origin=exec_origin,
+                        requested_effect=effect_scope != "read_only" or ctx.get("supporting_evidence_read") is not True,
                     )
                 except (ImportError, AttributeError, RuntimeError) as exc:
                     # The trace is what dev mode SHOWS of a tool call.
