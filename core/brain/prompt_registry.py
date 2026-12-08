@@ -119,7 +119,7 @@ prompt_registry = PromptRegistry()
 def _bootstrap_prompts():
     """Register all known system prompts on first import."""
     try:
-        from core.brain.aura_persona import AURA_IDENTITY, REFLECTION_PROMPT, AUTONOMOUS_THOUGHT_PROMPT
+        from core.brain.aura_persona import AURA_IDENTITY, REFLECTION_PROMPT
         prompt_registry.register(
             "aura_identity", AURA_IDENTITY,
             category="persona",
@@ -129,11 +129,6 @@ def _bootstrap_prompts():
             "reflection", REFLECTION_PROMPT,
             category="reflection",
             description="Used when Aura reflects on recent conversations",
-        )
-        prompt_registry.register(
-            "autonomous_thought", AUTONOMOUS_THOUGHT_PROMPT,
-            category="reflection",
-            description="Drives autonomous thinking when no one is talking to Aura",
         )
     except ImportError as exc:
         # A debug line for a registry that came up EMPTY or half-populated.

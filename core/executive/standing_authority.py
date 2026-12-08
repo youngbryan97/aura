@@ -134,7 +134,6 @@ AUTONOMOUS_AUTHORITY_ORIGINS = frozenset(
         "research_cycle",
         "subconscious_loop",
         "temporal",
-        "autonomy_reflection",
         # Her pass at a goal she set herself (core.agency.her_goal_at_work.ORIGIN). Not
         # here, the capability engine ran its calls as "capability_engine", which no grant
         # names, so aura.own-goal-work was never reached: day run 4, 9 November 2026,

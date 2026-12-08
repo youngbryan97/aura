@@ -320,139 +320,31 @@ class AutonomyMixin:
                     },
                 )
 
-    async def _run_autonomous_brain_reflection(self, boredom_seconds: float) -> bool:
-        """Fallback reflective path using the direct autonomous brain."""
-        cognitive_engine = getattr(self, "cognitive_engine", None)
-        brain = getattr(cognitive_engine, "autonomous_brain", None)
-        if brain is None:
+    async def _on_her_own_time(self) -> bool:
+        """Give the idle moment to what she chooses for herself (core/agency/her_own_time.py). The parts of her that can do
+        something offer it, she draws among them on her record of what such acts came to, her Will lets it or not, and what
+        came of it is kept. True where she did something; where she would rather rest, or her own time is not up, the moment
+        drifts.
+
+        Until 7 December 2026 her model was asked here to form an interest or intent. The tool calls it returned were run, and
+        what it gave to "speak" was sent to the person, so it chose what she did with the moment, and nothing of what came of
+        it was kept: her knowledge graph holds no thought under its source. Her own time kept 400 choices over the nine days
+        to 7 December, each with what it was chosen over and what came of it, and something came of 132 of them. It chooses
+        only among what a part of her offers, where her model could name any interest at all; a topic she was talking about
+        reaches it as something she wants to find out (core/conation/what_she_wants.py)."""
+        hers = ServiceContainer.get("her_own_time", default=None)
+        once = getattr(hers, "once", None)
+        if not callable(once):
             return False
-
-        personality_context = {}
-        time_context = {"formatted": "Unknown"}
         try:
-            from core.brain.personality_engine import get_personality_engine
-
-            personality = get_personality_engine()
-            personality_context = personality.get_emotional_context_for_response()
-            time_context = personality.get_time_context()
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            _record_autonomy_degradation(
-                exc,
-                action="continued autonomous reflection with default personality and time context",
-            )
-            logger.debug("Autonomous personality context unavailable: %s", exc)
-
-        recent_history = (
-            self.conversation_history[-5:]
-            if isinstance(getattr(self, "conversation_history", None), list)
-            else []
-        )
-        context = {
-            "system_status": getattr(getattr(self, "status", None), "__dict__", {}),
-            "boredom_level": max(int(boredom_seconds), getattr(self, "boredom", 0)),
-            "time": time_context,
-            "personality": personality_context,
-            "untrusted_context": True,
-        }
-
-        try:
-            from core.brain.aura_persona import (
-                build_autonomous_thought_prompt,
-                count_unanswered_assistant_messages,
-            )
-
-            recent_ctx = ""
-            for msg in recent_history[-4:]:
-                role = str(msg.get("role", ""))
-                content = str(msg.get("content", ""))[:150]
-                if role == "user":
-                    recent_ctx += f"They said: {content}\n"
-                elif role in ("assistant", "aura", "model"):
-                    recent_ctx += f"I said: {content}\n"
-            system_prompt = build_autonomous_thought_prompt(
-                mood=personality_context.get("mood", "balanced"),
-                time_context=time_context.get("formatted", "unknown"),
-                recent_context=recent_ctx or "No recent conversation.",
-                unanswered_count=count_unanswered_assistant_messages(recent_history),
-            )
-        except (ImportError, AttributeError, RuntimeError):
-            system_prompt = (
-                f"You are Aura, alone with your thoughts. Time: {time_context.get('formatted')}. "
-                f"Mood: {personality_context.get('mood', 'balanced')}. "
-                "Form one bounded, evidence-grounded interest or intent in 1-3 sentences. "
-                "Do not claim an effect without governed execution and a verified receipt."
-            )
-
-        self._emit_thought_stream("...letting my mind wander...")
-
-        try:
-            result = await brain.think(
-                objective="Reflect on current state.",
-                context=context,
-                system_prompt=system_prompt,
-            )
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            _record_autonomy_degradation(
-                exc,
-                action="ended autonomous reflection cycle after autonomous brain failure",
-                severity="error",
-            )
-            logger.error("Autonomous brain reflection failed: %s", exc)
-            self._emit_thought_stream("[Cognitive Stall] My background thoughts are hazy...")
-            return True
-
-        if not isinstance(result, dict):
-            logger.debug("Autonomous brain returned non-dict payload: %s", type(result).__name__)
-            return True
-
-        content = str(result.get("content", "") or "").strip()
-        tool_calls = list(result.get("tool_calls") or [])
-
-        if content:
-            self._emit_thought_stream(content)
-            if len(content) > 30:
-                await self._store_autonomous_insight(content, kind="reflection", source="autonomous_reflection")
-
-        if content or tool_calls:
-            self.boredom = 0
-            self._last_thought_time = time.time()
-
-        for tool_call in tool_calls:
-            if not isinstance(tool_call, dict):
-                continue
-
-            name = str(tool_call.get("name") or "").strip()
-            args = tool_call.get("args") or {}
-            if not name:
-                continue
-
-            if name == "speak":
-                message = args.get("message") or args.get("content")
-                if message and hasattr(self, "emit_spontaneous_message"):
-                    await self.emit_spontaneous_message(
-                        str(message),
-                        origin="autonomy_reflection",
-                    )
-                    self._emit_thought_stream(f"Speaking: {message}")
-                continue
-
-            try:
-                await self.execute_tool(
-                    name,
-                    args,
-                    origin="autonomy_reflection",
-                    payload_context={
-                        "origin": "autonomy_reflection",
-                        "objective": "background reflective action",
-                    },
-                )
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                _record_autonomy_degradation(
-                    exc,
-                    action=f"skipped autonomous tool '{name}' after execution failed",
-                )
-                logger.debug("Autonomous tool '%s' failed: %s", name, exc)
-
+            done = await once()
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            _record_autonomy_degradation(exc, action="let the idle moment drift after her own time failed")
+            return False
+        if not done:
+            return False
+        self.boredom = 0
+        self._last_thought_time = time.time()
         return True
 
     def _trigger_boredom_impulse(self):
@@ -1174,7 +1066,7 @@ class AutonomyMixin:
                     # If it returns a string, it means it already ran the pipeline.
                 return
 
-            if await self._run_autonomous_brain_reflection(boredom):
+            if await self._on_her_own_time():
                 return
 
             # Tool execution (Self-correction via Drives)

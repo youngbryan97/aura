@@ -26,6 +26,15 @@ class AutonomousBrainRecorder:
         }
 
 
+class HerOwnTimeRecorder:
+    def __init__(self):
+        self.asked = 0
+
+    async def once(self):
+        self.asked += 1
+        return {"what": "find out more about current systems research", "got": 1.0}
+
+
 class AutonomyRuntimeProbe(AutonomyMixin):
     def __init__(self, brain):
         self.cognitive_engine = SimpleNamespace(autonomous_brain=brain)
@@ -40,42 +49,34 @@ class AutonomyRuntimeProbe(AutonomyMixin):
         self.knowledge_graph = None
         self.drives = None
         self.streamed = []
-        self.insights = []
         self.tools = []
 
     def _emit_thought_stream(self, message):
         self.streamed.append(message)
 
-    async def _store_autonomous_insight(self, internal_msg, response):
-        self.insights.append({"internal_msg": internal_msg, "response": response})
-
-    async def execute_tool(self, name, args):
+    async def execute_tool(self, name, args, **kwargs):
         self.tools.append({"name": name, "args": args})
         return {"ok": True}
 
 
 @pytest.mark.asyncio
-async def test_autonomy_loop_routes_reflection_through_brain_context_and_tools(monkeypatch):
+async def test_autonomy_loop_gives_the_idle_moment_to_her_own_time(monkeypatch):
     emitter = ThoughtStreamRecorder()
     brain = AutonomousBrainRecorder()
+    hers = HerOwnTimeRecorder()
     runtime = AutonomyRuntimeProbe(brain)
 
     monkeypatch.setattr("core.thought_stream.get_emitter", lambda: emitter)
     monkeypatch.setattr("core.orchestrator.mixins.autonomy.background_activity_reason", lambda *args, **kwargs: None)
-    monkeypatch.setattr("core.orchestrator.mixins.autonomy.ServiceContainer.get", lambda name, default=None: default)
+    monkeypatch.setattr(
+        "core.orchestrator.mixins.autonomy.ServiceContainer.get",
+        lambda name, default=None: hers if name == "her_own_time" else default,
+    )
 
     await runtime._perform_autonomous_thought()
 
     assert emitter.events[0]["title"] == "Autonomous Drift"
-    assert brain.calls
-    assert brain.calls[0]["objective"] == "Reflect on current state."
-    assert brain.calls[0]["context"]["boredom_level"] >= 200
-    assert "keep improving the system" in brain.calls[0]["system_prompt"]
-    assert any("loose thread" in item for item in runtime.streamed)
-    assert runtime.tools == [{"name": "web_search", "args": {"query": "current systems research"}}]
-    assert runtime.insights == [
-        {
-            "internal_msg": "Autonomous Reflection",
-            "response": "I found a useful loose thread and want to investigate it further.",
-        }
-    ]
+    assert hers.asked == 1
+    assert brain.calls == []
+    assert runtime.tools == []
+    assert runtime.boredom == 0

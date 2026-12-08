@@ -4984,47 +4984,6 @@ async def test_cognitive_coordinator_surprise_learning_is_task_tracked(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_cognitive_coordinator_dream_liquid_state_update_is_task_tracked(monkeypatch):
-    import core.coordinators.cognitive_coordinator as cognitive_module
-
-    created = {}
-
-    class _Tracker:
-        def create_task(self, coro, name=None):
-            task = asyncio.create_task(coro, name=name)
-            created["name"] = name
-            created["task"] = task
-            return task
-
-    monkeypatch.setattr(cognitive_module, "get_task_tracker", lambda: _Tracker())
-    monkeypatch.setattr(
-        "core.thought_stream.get_emitter",
-        lambda: SimpleNamespace(emit=lambda *args, **kwargs: None),
-    )
-
-    orch = SimpleNamespace(
-        status=SimpleNamespace(cycle_count=1),
-        boredom=0,
-        goal_hierarchy=None,
-        liquid_state=SimpleNamespace(
-            current=SimpleNamespace(curiosity=0.1),
-            update=_AsyncCallRecorder(return_value=None),
-        ),
-        knowledge_graph=None,
-        cognitive_engine=SimpleNamespace(),
-        _last_thought_time=0.0,
-    )
-    coord = CognitiveCoordinator.__new__(CognitiveCoordinator)
-    coord.orch = orch
-
-    await coord.perform_autonomous_thought()
-    await created["task"]
-
-    assert created["name"] == "cognitive_coordinator.dream_liquid_state_update"
-    orch.liquid_state.update.assert_awaited_once_with(delta_curiosity=0.2)
-
-
-@pytest.mark.asyncio
 async def test_lifecycle_coordinator_start_tracks_background_boot_loops(monkeypatch):
     import core.coordinators.lifecycle_coordinator as lifecycle_module
 

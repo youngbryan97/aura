@@ -30,9 +30,18 @@ class CallRecorder:
         return self.result
 
 
+class HerOwnTimeRecorder:
+    def __init__(self):
+        self.asked = 0
+
+    async def once(self):
+        self.asked += 1
+        return {"what": "find out more about the news", "got": 1.0}
+
+
 @pytest.mark.asyncio
 async def test_autonomy_loop(monkeypatch):
-    """Autonomous thought should fall back to the direct autonomous brain."""
+    """Autonomous thought gives the idle moment to her own time, and her model is not asked what to do with it."""
     monkeypatch.setenv("AURA_BACKGROUND_BOOT_GRACE_S", "0")
     orchestrator = RobustOrchestrator()
     brain_think = AsyncCallRecorder(
@@ -42,29 +51,23 @@ async def test_autonomy_loop(monkeypatch):
         }
     )
     brain = SimpleNamespace(think=brain_think)
+    hers = HerOwnTimeRecorder()
     orchestrator.cognitive_engine = SimpleNamespace(autonomous_brain=brain)
     orchestrator.start_time = time.time() - 400.0
     orchestrator.status = SimpleNamespace(start_time=time.time() - 400.0)
     orchestrator._last_thought_time = time.time() - 200.0
     orchestrator._last_user_interaction_time = time.time() - 240.0
-    emit_thought_stream = CallRecorder()
     execute_tool = AsyncCallRecorder()
-    orchestrator._emit_thought_stream = emit_thought_stream
+    orchestrator._emit_thought_stream = CallRecorder()
     orchestrator.execute_tool = execute_tool
 
     monkeypatch.setattr(
         "core.orchestrator.mixins.autonomy.ServiceContainer.get",
-        staticmethod(lambda _name, default=None: default),
+        staticmethod(lambda name, default=None: hers if name == "her_own_time" else default),
     )
 
     await orchestrator._perform_autonomous_thought()
 
-    assert len(brain_think.calls) == 1
-    kwargs = brain_think.calls[0].kwargs
-    assert kwargs["objective"] == "Reflect on current state."
-    assert kwargs["context"]["boredom_level"] >= 5
-    assert len(execute_tool.calls) == 1
-    assert execute_tool.calls[0].args == ("web_search", {"query": "news"})
-    emitted_text = [call.args[0] for call in emit_thought_stream.calls]
-    assert "...letting my mind wander..." in emitted_text
-    assert "I am bored." in emitted_text
+    assert hers.asked == 1
+    assert brain_think.calls == []
+    assert execute_tool.calls == []
