@@ -720,6 +720,8 @@ class PerceptualPump:
         """Pump status for dashboards."""
         synchronizer_status = dict(self._synchronizer.get_status())
         synchronizer_status.pop("latest", None)
+        world_model = ServiceContainer.peek("unified_world_model", default=None)
+        device = world_model.query("device_prediction")["result"] if world_model is not None else None
         return {
             "running": self.running and self._task is not None and not self._task.done(),
             "direct_ambient_collection": self._collect_ambient,
@@ -744,6 +746,7 @@ class PerceptualPump:
                 else None
             ),
             "synchronizer": synchronizer_status,
+            "device_prediction": device,
             "causal_consumers": [
                 "phenomenal_engine",
                 "conscious_substrate",
@@ -1089,6 +1092,7 @@ class PerceptualPump:
         if n == 1 or n % self.SYSTEM_EVERY_N == 0:
             self._system = await asyncio.to_thread(_collect_system_state)
             self._ingest_system_state(self._system)
+            self._observe_device_dynamics(self._system)
 
         if self._collect_ambient and n % user_every == 0:
             self._user = await asyncio.to_thread(_collect_user_state)
@@ -1312,6 +1316,19 @@ class PerceptualPump:
                 self._substrate_injection_overrun_streak = 0
             self._substrate_worker_active = False
 
+    def _observe_device_dynamics(self, sample: SystemState) -> None:
+        try:
+            model = ServiceContainer.get("unified_world_model", default=None)
+            if model is None:
+                return
+            readings = sample.observed_channels()
+            if readings:
+                readings["cpu_percent"] /= 100.0
+                readings["memory_percent"] /= 100.0
+            model.observe_device(sample.monotonic_ns, sample.source, readings)
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("perceptual_pump.device_dynamics", exc, enforce_failure_policy=False)
+
     def _update_world_state(self, frame: PerceptualFrame) -> None:
         """Push perceptual data into WorldState for downstream consumers."""
         try:
@@ -1326,7 +1343,7 @@ class PerceptualPump:
                 fusion is None or fusion.has_usable(Modality.AUDIO)
             )
             speech_current = audio_current and (fusion is None or fusion.has_usable(Modality.SPEECH))
-            device_current = fusion is None or fusion.has_usable(Modality.DEVICE)
+            device_current = frame.system.available and (fusion is None or fusion.has_usable(Modality.DEVICE))
 
             # Freshness gates prevent a cached sensor value from being rewritten
             # as if it were a new observation after the source has gone stale.
@@ -1371,9 +1388,9 @@ class PerceptualPump:
             if device_current:
                 ws.cpu_percent = frame.system.cpu_percent
                 ws.memory_percent = frame.system.memory_percent
-                if self._collect_ambient or frame.system.thermal_observed:
+                if frame.system.thermal_observed:
                     ws.thermal_pressure = frame.system.thermal_pressure
-                if self._collect_ambient or frame.system.battery_observed:
+                if frame.system.battery_observed:
                     ws.battery_percent = frame.system.battery_percent
                     ws.battery_charging = frame.system.battery_charging
 

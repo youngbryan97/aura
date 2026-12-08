@@ -149,8 +149,11 @@ def test_perceptual_pump_updates_world_state_with_grounded_frame() -> None:
             cpu_percent=22.5,
             memory_percent=51.0,
             thermal_pressure=0.08,
+            thermal_observed=True,
             battery_percent=91.0,
             battery_charging=True,
+            battery_observed=True,
+            available=True,
         ),
         user=UserState(idle_seconds=1.0, presence=1.0),
     )
@@ -266,12 +269,14 @@ def test_perceptual_pump_tick_fuses_modalities_and_publishes_reconciled_beliefs(
 
 def test_resident_pump_delivers_new_device_readings_without_sampling_the_desk(monkeypatch):
     from core.perception import perceptual_pump as module
+    from core.world_model.unified_world_model import UnifiedWorldModel
 
     pump = module.PerceptualPump(collect_ambient=False)
     projections = []
     services = {
         "conscious_substrate": SimpleNamespace(inject_perceptual_frame=projections.append),
         "world_state": SimpleNamespace(active_foreground_app="Existing app", thermal_pressure=0.7),
+        "unified_world_model": UnifiedWorldModel(),
     }
 
     def no_new_sensor(*args):
@@ -294,6 +299,42 @@ def test_resident_pump_delivers_new_device_readings_without_sampling_the_desk(mo
     assert services["world_state"].active_foreground_app == "Existing app"
     assert services["world_state"].thermal_pressure == 0.7
     assert services["world_state"].memory_percent == 47
+    prediction = services["unified_world_model"].query("device_prediction")["result"]
+    assert prediction["samples"] == 1
+    assert prediction["channels"]["memory_percent"]["observed"] == 0.47
+    assert "thermal" not in prediction["channels"]
+
+
+def test_device_prediction_learns_on_later_acquisitions_and_keeps_missing_open():
+    from math import isclose
+
+    from core.world_model.unified_world_model import UnifiedWorldModel
+
+    model = UnifiedWorldModel()
+
+    def reading():
+        return model.query("device_prediction")["result"]["channels"]["load"]
+
+    for step in range(1, 8):
+        model.observe_device(step, "acquisition", {"load": 0.2 if step % 2 else 0.8})
+    paired = reading()
+    assert paired["paired_forecasts"] == 4
+    assert paired["fit_mean_absolute_error"] < paired["persistence_mean_absolute_error"]
+    assert paired["model"] == "increment_regression"
+    assert isclose(paired["expected_next_acquisition"], 0.8)
+
+    model.observe_device(7, "acquisition", {"load": 0.5})
+    assert reading() == paired
+
+    model.observe_device(8, "acquisition", {})
+    assert reading()["expected_next_acquisition"] is None
+    model.observe_device(9, "acquisition", {"load": 0.0})
+    assert reading()["observed"] == 0.0
+    assert reading()["paired_forecasts"] == 4
+
+    model.observe_device(10, "replacement", {"load": 0.5})
+    assert reading()["paired_forecasts"] == 0
+    assert reading()["fit_residual"] is None
 
 
 def test_screen_probe_timeout_does_not_propagate_and_sets_backoff(monkeypatch) -> None:

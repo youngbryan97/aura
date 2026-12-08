@@ -34,9 +34,11 @@ single surface; the typed methods are there for callers that already know which 
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from core.runtime.errors import record_degradation
+from core.world_model.device_dynamics import DeviceDynamics
 
 logger = logging.getLogger("WorldModel.Unified")
 
@@ -59,6 +61,7 @@ class UnifiedWorldModel:
         self._outcome = outcome
         self._rules = rules
         self._belief_store = belief_store
+        self.device_dynamics = DeviceDynamics()
         self._failed: Dict[str, bool] = {}
 
     # ── lazy, fault-isolated facet resolution ─────────────────────────────
@@ -387,6 +390,10 @@ class UnifiedWorldModel:
 
     # ── the single dispatch surface ───────────────────────────────────────
 
+    def observe_device(self, sampled_ns: int, source: str, channels: Mapping[str, float]) -> None:
+        """Observe one device acquisition on the resident sensory clock."""
+        self.device_dynamics.observe(sampled_ns, source, channels)
+
     def query(self, intent: str, **kwargs: Any) -> Dict[str, Any]:
         """One entry point: route a world-model question to the facet that answers it.
 
@@ -397,6 +404,7 @@ class UnifiedWorldModel:
         routes: Dict[str, tuple] = {
             "observe": ("learned", self.observe),
             "surprise": ("learned", lambda **k: self.surprise()),
+            "device_prediction": ("device_dynamics", self.device_dynamics.status),
             "imagine": (self._imagination_facet(kwargs.get("observation")), self.imagine),
             "watched": ("rules", self.watched),
             "predict_outcome": ("outcome", self.predict_outcome),
@@ -429,6 +437,8 @@ class UnifiedWorldModel:
     def status(self) -> Dict[str, Any]:
         """Which facets are live, and each one's own status where it exposes one."""
         out: Dict[str, Any] = {"module": "UnifiedWorldModel", "facets": {}}
+        device = self.device_dynamics.status()
+        out["facets"]["device_dynamics"] = {"available": bool(device["source"]), "detail": device}
         store = self.belief_store
         out["facets"]["beliefs"] = {
             "available": store is not None,
