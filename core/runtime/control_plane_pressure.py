@@ -39,6 +39,7 @@ class PressureSnapshot:
     shutdown_requested: bool = False
     red_zones: tuple[str, ...] = ()
     suspended_capabilities: tuple[str, ...] = ()
+    allostatic_deferral: str = ""
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any] | None) -> PressureSnapshot:
@@ -107,6 +108,7 @@ class PressureSnapshot:
             suspended_capabilities=tuple(
                 str(item) for item in raw.get("suspended_capabilities") or ()
             ),
+            allostatic_deferral=str(raw.get("allostatic_deferral") or ""),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -134,15 +136,24 @@ def _default_pressure_provider() -> PressureSnapshot:
     except (ImportError, RuntimeError) as exc:
         logger.debug("shutdown state unavailable: %s", exc)
 
-    try:
-        from core.runtime.service_registry import get_runtime_service
+    from core.runtime.service_registry import get_runtime_service
 
+    try:
         stakes = get_runtime_service("resource_stakes", default=None)
         if stakes is not None and hasattr(stakes, "action_envelope"):
             envelope = stakes.action_envelope("normal")
             raw["suspended_capabilities"] = tuple(envelope.disabled_capabilities)
     except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("resource stakes unavailable: %s", exc)
+
+    try:
+        allostasis = get_runtime_service("allostasis_engine", default=None)
+        if allostasis is not None:
+            defer, reason = allostasis.should_defer_heavy_work()
+            if defer:
+                raw["allostatic_deferral"] = reason
+    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("allostatic control state unavailable: %s", exc)
 
     return PressureSnapshot.from_mapping(raw)
 
@@ -162,6 +173,7 @@ ADMISSION_REASON_PREFIXES: tuple[str, ...] = (
     "pressure_provider_unavailable",
     "runtime_shutdown_requested",
     "background_capability_suspended",
+    "allostatic_conservation",
     "large_model_capability_suspended",
     "resource_busy",
     "resource_admission_",

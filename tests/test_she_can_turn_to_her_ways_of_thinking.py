@@ -223,6 +223,66 @@ def test_worked_out_as_she_would_have_it_done():
     assert came is not None and came.answer == "25 m/s"
 
 
+@pytest.mark.asyncio
+async def test_observed_body_state_defers_own_time_but_preserves_foreground_exact_work(monkeypatch, tmp_path):
+    from core.runtime import service_access
+    from core.runtime.control_plane import PressureSnapshot, ResourceAdmissionController
+    from core.runtime.receipts import ReceiptStore
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    pressure = PressureSnapshot(memory_percent=42.0, allostatic_deferral="conserving on a measured memory trajectory")
+    controller = ResourceAdmissionController(pressure_provider=lambda: pressure, receipt_store=ReceiptStore(tmp_path))
+    monkeypatch.setattr(service_access, "optional_service", lambda name: controller)
+    time_allowed = []
+
+    async def compute(engine, given, *, within_s):
+        time_allowed.append(within_s)
+        assert len(controller.status()["active_leases"]) == 1
+        return apart.Worked(engine, "6 * 7", "42", "exact")
+
+    monkeypatch.setattr(apart, "_run_worker", compute)
+    given = {"do": "value", "expression": "6 * 7"}
+    own_work = await apart.worked_apart("mathematics", given, within_s=4)
+    assert isinstance(own_work, apart.DeferredWork)
+    assert own_work.admission["reason"] == "allostatic_conservation"
+    assert own_work.admission["pressure"]["allostatic_deferral"] == pressure.allostatic_deferral
+    assert time_allowed == []
+
+    with bind_turn(TurnOutcome(origin="user_chat")):
+        foreground = await apart.worked_apart("mathematics", given, within_s=4)
+        assert foreground.answer == "42"
+    assert 0 < time_allowed[0] < 4
+    assert controller.status()["active_leases"] == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_exact_work_releases_specialist_capacity(monkeypatch, tmp_path):
+    from core.runtime import service_access
+    from core.runtime.control_plane import PressureSnapshot, ResourceAdmissionController
+    from core.runtime.receipts import ReceiptStore
+
+    controller = ResourceAdmissionController(
+        pressure_provider=lambda: PressureSnapshot(memory_percent=42.0), receipt_store=ReceiptStore(tmp_path),
+    )
+    monkeypatch.setattr(service_access, "optional_service", lambda name: controller)
+    working = asyncio.Event()
+
+    async def compute(engine, given, *, within_s):
+        working.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(apart, "_run_worker", compute)
+    first = asyncio.create_task(apart.worked_apart("grid", {}, within_s=4))
+    await asyncio.wait_for(working.wait(), timeout=2)
+    second = await apart.worked_apart("game", {}, within_s=4)
+    assert isinstance(second, apart.DeferredWork)
+    assert second.admission["reason"] == "resource_busy"
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert controller.status()["active_leases"] == []
+
+
 def test_they_are_among_her_ways_whatever_she_is_doing(monkeypatch):
     monkeypatch.setattr(invoking, "_engine", lambda: None)
     for task in ("a conversation", "a game", "something nobody has thought of"):

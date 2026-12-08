@@ -18,12 +18,13 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-__all__ = ["ENGINES", "Worked", "worked_apart"]
+__all__ = ["DeferredWork", "ENGINES", "Worked", "worked_apart"]
 
 _MODULE = "core.cognition.worked_apart"
 _ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +47,13 @@ class Worked:
 
     def __str__(self) -> str:
         return f"{self.asked}: {self.answer} ({self.how})"
+
+
+@dataclass(frozen=True)
+class DeferredWork:
+    """The runtime declined to spend resources on this computation."""
+
+    admission: dict[str, Any]
 
 
 def _mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
@@ -368,9 +376,59 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
 }
 
 
-async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | None:
-    """``given`` worked out by ``engine`` within ``within_s`` seconds; None where it is none of its kind, or its time
-    or its memory ran out."""
+async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | DeferredWork | None:
+    """Work within a shared admission and execution budget."""
+    import asyncio
+
+    from core.runtime.control_plane import AdmissionPriority, AdmissionRequest, WorkClass
+    from core.runtime.service_access import optional_service
+    from core.runtime.turn_outcome import current_turn
+
+    if engine not in ENGINES or within_s <= 0.0:
+        return None
+    admission = optional_service("resource_admission")
+    if admission is None:
+        return await _run_worker(engine, given, within_s=within_s)
+
+    turn = current_turn()
+    foreground = turn is not None and turn.origin == "user_chat"
+    request = AdmissionRequest(
+        owner="cognition.worked_apart",
+        work_class=WorkClass.EXACT_COMPUTE,
+        lane="specialist_cpu",
+        priority=AdmissionPriority.FOREGROUND if foreground else AdmissionPriority.BACKGROUND,
+        timeout_s=within_s if foreground else 0.0,
+        lease_ttl_s=within_s,
+        estimated_memory_mb=MOST_BYTES / (1 << 20),
+        metadata={"backend": engine},
+    )
+    deadline = time.monotonic() + within_s
+    try:
+        async with asyncio.timeout(within_s):
+            decision = await admission.acquire(request, holder_task=asyncio.current_task())
+    except TimeoutError:
+        held = {"request_id": request.request_id, "outcome": "timed_out", "reason": "admission_budget_exhausted"}
+        if turn is not None:
+            turn.record_receipt("specialist_resource_admission", {"backend": engine, **held})
+        return DeferredWork(held)
+
+    held = {key: value for key, value in decision.to_dict().items()
+            if key in {"request_id", "outcome", "reason", "receipt_id", "pressure"}}
+    try:
+        if turn is not None:
+            turn.record_receipt("specialist_resource_admission", {"backend": engine, **held})
+        if not decision.admitted:
+            return DeferredWork(held)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        return await _run_worker(engine, given, within_s=remaining)
+    finally:
+        if decision.admitted:
+            await admission.release(decision.lease_id, reason="specialist_cpu_released")
+
+
+async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | None:
     import logging
     import subprocess
 
@@ -379,8 +437,6 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     logger = logging.getLogger("Aura.Cognition.WorkedApart")
-    if engine not in ENGINES or within_s <= 0.0:
-        return None
     problem = json.dumps({"engine": engine, "given": {**given, "within_s": within_s}})
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     if engine == "floor":

@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.cognition.floor_problem import FloorProblemRequest
 from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
 from core.cognition.invoking_herself import Concern, a_way_she_can
-from core.cognition.worked_apart import Worked, worked_apart
+from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form"]
 
@@ -176,7 +176,8 @@ async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | N
     given = await asyncio.to_thread(_problem, engine, form, concern)
     if given is None:
         return None
-    return await worked_apart(engine, given, within_s=concern.has_s)
+    result = await worked_apart(engine, given, within_s=concern.has_s)
+    return None if isinstance(result, DeferredWork) else result
 
 
 def _exact_way(engine: str, form: type[Form], name: str, purpose: str) -> Callable:
@@ -200,7 +201,7 @@ def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
               available=lambda concern: _floor_problem(concern) is not None, exact_input=True,
               input_form=FloorProblemRequest, backend=FLOOR_PROBLEM)
 async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
-    from core.cognition.floor_problem import floor_receipt_matches
+    from core.cognition.floor_problem import floor_receipt_matches, seal_floor_result
     from core.cognition.floor_procedure import register_floor_analysis
     from core.cognition.procedure import get_procedure_registry
     from core.verify.turn_receipt import record_floor_problem_outcome
@@ -214,6 +215,13 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
         FLOOR_PROBLEM, {"request": request.model_dump(mode="json", by_alias=True),
                         "roots": sorted(observed.roots)}, within_s=concern.has_s,
     )
+    if isinstance(result, DeferredWork):
+        record_floor_problem_outcome(kind=request.problem.kind, status="unavailable")
+        return seal_floor_result(request, {
+            "status": "unresolved",
+            "reason": "The runtime deferred the proof worker under its resource budget.",
+            "resource_admission": result.admission,
+        })
     if result is None or result.evidence is None or not floor_receipt_matches(result.evidence, request):
         record_floor_problem_outcome(kind=request.problem.kind, status="unavailable")
         return None
@@ -257,7 +265,8 @@ async def arrangement(concern: Concern) -> Worked | None:
 async def grid(concern: Concern) -> Worked | None:
     if not await asyncio.to_thread(_grid_available, concern):
         return None
-    return await worked_apart("grid", {"text": concern.what}, within_s=concern.has_s)
+    result = await worked_apart("grid", {"text": concern.what}, within_s=concern.has_s)
+    return None if isinstance(result, DeferredWork) else result
 
 
 @_exact_way("how sure", _HowSure, "working out how sure a result is", "works out how uncertain a result is from how uncertain each measurement in it is, and which matters most")
@@ -281,7 +290,8 @@ async def game(concern: Concern) -> Worked | None:
     given = concern.problems.get("game")
     if given is None:
         return None
-    return await worked_apart("game", given, within_s=concern.has_s)
+    result = await worked_apart("game", given, within_s=concern.has_s)
+    return None if isinstance(result, DeferredWork) else result
 
 
 @_exact_way("total", _Total, "counting the ways to make a total",

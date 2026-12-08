@@ -60,6 +60,7 @@ _ADMISSION_RECEIPT_HEARTBEAT_FLAG = declare(
 
 class WorkClass(StrEnum):
     INFERENCE = "inference"
+    EXACT_COMPUTE = "exact_compute"
     MODEL_LOAD = "model_load"
     EVOLUTION = "evolution"
     DESKTOP = "desktop"
@@ -362,6 +363,8 @@ class ResourceAdmissionController:
 
     @staticmethod
     def _work_conflicts(left: AdmissionRequest, right: AdmissionRequest) -> bool:
+        if left.work_class == right.work_class == WorkClass.EXACT_COMPUTE:
+            return left.lane == right.lane
         if left.work_class == WorkClass.INFERENCE and right.work_class == WorkClass.INFERENCE:
             if bool(left.metadata.get("global_inference_scope")) or bool(
                 right.metadata.get("global_inference_scope")
@@ -421,8 +424,14 @@ class ResourceAdmissionController:
             return "large_model_capability_suspended", True
 
         is_foreground = request.priority <= AdmissionPriority.FOREGROUND
+        if request.work_class == WorkClass.EXACT_COMPUTE and not is_foreground:
+            if "background_exploration" in suspended or "tool_use" in suspended:
+                return "background_capability_suspended", True
+            if pressure.allostatic_deferral:
+                return "allostatic_conservation", True
         if pressure.memory_percent >= cls.MEMORY_CRITICAL_PERCENT:
-            if request.work_class in {WorkClass.EVOLUTION, WorkClass.MODEL_LOAD, WorkClass.BACKGROUND}:
+            if request.work_class in {WorkClass.EVOLUTION, WorkClass.MODEL_LOAD, WorkClass.BACKGROUND,
+                                      WorkClass.EXACT_COMPUTE}:
                 return f"critical_memory_pressure_{pressure.memory_percent:.1f}", False
             if not is_foreground:
                 return f"critical_memory_pressure_{pressure.memory_percent:.1f}", False
@@ -439,6 +448,7 @@ class ResourceAdmissionController:
                 WorkClass.EVOLUTION,
                 WorkClass.MODEL_LOAD,
                 WorkClass.BACKGROUND,
+                WorkClass.EXACT_COMPUTE,
             }:
                 return f"critical_thermal_pressure_{pressure.thermal_level}", False
         elif pressure.thermal_level >= cls.THERMAL_SERIOUS_LEVEL:

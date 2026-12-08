@@ -15966,7 +15966,7 @@
       "category": "subprocess_gateway",
       "count": 1,
       "path": "core/cognition/worked_apart.py",
-      "scope": "<module>.worked_apart"
+      "scope": "<module>._run_worker"
     },
     {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
@@ -17674,6 +17674,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "a7634dffbe19ed99a71895fb6abd2b62cf133a372fe71afcef7e586b331c6d6a",
+  "inventory_sha256": "ae9880f3412eed2dbb6711d2ff7d372d4570125bb94f7b3f4815c19cebaa2202",
   "schema_version": 1
 }
