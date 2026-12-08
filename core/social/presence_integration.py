@@ -155,9 +155,8 @@ def apply_presence_patch(orchestrator):
     # 10. DiscourseTracker (topic threading, user emotional trend, conversation energy)
     try:
         from core.brain.discourse_tracker import DiscourseTracker
-        ce = getattr(orchestrator, "cognitive_engine", None)
-        discourse_tracker = DiscourseTracker(ce)
-        register_runtime_service("discourse_tracker", discourse_tracker)
+        if get_runtime_service("discourse_tracker", default=None) is None:
+            register_runtime_service("discourse_tracker", DiscourseTracker())
         logger.info("DiscourseTracker registered.")
     except (ImportError, AttributeError, RuntimeError) as e:
         record_degradation('presence_integration', e)

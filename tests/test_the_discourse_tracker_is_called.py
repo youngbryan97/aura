@@ -1,63 +1,33 @@
-"""Three of the workspace's readings had no writer, because nothing called it.
-
-`DiscourseTracker.update` says in its own docstring: "Call this after each
-incoming user message." Nothing in the tree called it. The tracker was
-constructed inside `core/social/presence_integration.py`, which is optional and
-does not run in every runtime, so in most of them the service did not exist
-either.
-
-It is the only writer of `cognition.conversation_energy`,
-`cognition.discourse_depth` and `cognition.user_emotional_trend`. All three
-were constants for the life of every state — and the workspace prices the
-exchange's claim on attention from the first of them, so what had just been
-said asked for attention by exactly the same amount on every turn of every
-conversation.
-"""
+"""Discourse follows the phase's reading within one scoped conversation."""
 from __future__ import annotations
 
-import ast
-from pathlib import Path
+import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_the_tracker_is_registered_wherever_the_container_is():
-    source = (ROOT / "core" / "service_registration.py").read_text()
-    assert "'discourse_tracker'" in source
+from core.brain.discourse_tracker import DiscourseTracker
+from core.conversation.session_scope import conversation_session_scope, conversation_turn_var
+from core.state.aura_state import AuraState
 
 
-def test_the_phase_that_has_the_message_calls_it():
-    source = (ROOT / "core" / "phases" / "conversational_dynamics_phase.py").read_text()
-    tree = ast.parse(source)
-    calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "update"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "tracker"
-    ]
-    assert calls, "nothing calls the tracker's update"
+@pytest.mark.asyncio
+async def test_discourse_depth_counts_distinct_turns_and_resets_on_observed_change():
+    tracker = DiscourseTracker()
+    state = AuraState()
 
+    async def observe(turn: str, topic: str) -> int:
+        token = conversation_turn_var.set(turn)
+        try:
+            await tracker.update(state, topic=topic, partner="reader", origin="user")
+            return state.cognition.discourse_depth
+        finally:
+            conversation_turn_var.reset(token)
 
-def test_the_tracker_writes_the_three_fields_nothing_else_writes():
-    source = (ROOT / "core" / "brain" / "discourse_tracker.py").read_text()
-    for field in (
-        "conversation_energy",
-        "discourse_depth",
-        "user_emotional_trend",
-    ):
-        assert f"state.cognition.{field}" in source, field
-
-
-def test_no_other_writer_appeared_for_conversation_energy():
-    """If one does, this file's premise needs rechecking rather than keeping."""
-    writers = []
-    for path in (ROOT / "core").rglob("*.py"):
-        if path.name == "discourse_tracker.py":
-            continue
-        text = path.read_text(errors="ignore")
-        if "cognition.conversation_energy =" in text or "cognition.conversation_energy=" in text:
-            writers.append(str(path.relative_to(ROOT)))
-    assert not writers, f"conversation energy now has other writers: {writers}"
+    with conversation_session_scope("first"):
+        assert await observe("one", "optics") == 1
+        assert await observe("one", "optics") == 1
+        assert await observe("two", "optics") == 2
+        assert await observe("three", "general") == 0
+        assert await observe("four", "instrumentation") == 1
+        assert await observe("five", "instrumentation") == 2
+    with conversation_session_scope("second"):
+        assert await observe("six", "instrumentation") == 1
+    assert tracker.get_status() == {"turn_count": 6, "last_topic": "instrumentation"}

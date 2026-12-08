@@ -658,9 +658,10 @@ class ConversationalDynamicsPhase(Phase):
         cog = new_state.cognition
 
         # Update discourse state with richer data
-        if dynamics.current_topic != "general":
-            cog.discourse_topic = dynamics.current_topic
-        cog.user_emotional_trend = dynamics.partner_frame
+        cog.discourse_topic = dynamics.current_topic if dynamics.current_topic != "general" else ""
+        # A current frame is not evidence about how the speaker is changing.
+        # Publish the frame in conv_dynamics_state and leave the trend unmeasured.
+        cog.user_emotional_trend = ""
 
         # Mirror conversation_energy from partner intensity
         cog.conversation_energy = dynamics.partner_intensity
@@ -697,29 +698,16 @@ class ConversationalDynamicsPhase(Phase):
             "association_chain": dynamics.association_chain,
         }
 
-        # ── Discourse threading, energy and the user's trend ──
-        #
-        # `DiscourseTracker` is constructed and registered in
-        # `core/social/presence_integration.py` and its `update` was called
-        # by nothing in the tree. It is the only writer of
-        # `cognition.conversation_energy`, `cognition.discourse_depth` and
-        # `cognition.user_emotional_trend`, so all three were constants for
-        # the whole of every life — and the workspace prices the exchange's
-        # claim on attention from the first of them, so what had just been
-        # said always asked for attention by exactly the same amount.
-        #
-        # "Call this after each incoming user message", says the method.
-        # This is the phase that has the message.
         try:
             from core.container import ServiceContainer
 
             tracker = ServiceContainer.get("discourse_tracker", default=None)
-            if tracker is not None and objective:
-                await tracker.update(new_state, str(objective))
+            if tracker is not None:
+                await tracker.update(new_state, topic=cog.discourse_topic, partner=active_user_id, origin=origin)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             _record_conversational_degradation(
                 exc,
-                action="continued without discourse threading for this turn",
+                action="continued without discourse thread depth for this turn",
                 severity="degraded",
             )
 

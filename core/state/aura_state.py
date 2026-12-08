@@ -762,7 +762,7 @@ class CognitiveContext:
     #: like. See core/conversational/dynamics.py.
     turns_since_user_spoke: int = 0
     discourse_branches: list[str] = field(default_factory=list)  # Adjacent topics available
-    user_emotional_trend: str = "neutral"        # "warming_up"|"engaged"|"cooling_off"|"neutral"
+    user_emotional_trend: str = ""               # empty when there is no measured trend
     #: Whether she is keeping somebody company rather than helping them: they
     #: are testifying, asking nothing, and `company` is how low they are while
     #: she does. Written by the conversation phase; routing, the reply and the

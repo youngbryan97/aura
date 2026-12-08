@@ -108,6 +108,7 @@ def test_phase_preserves_core_dynamics_when_optional_context_modules_fail(monkey
     assert dynamics_state["partner_frame"] == "focused"
     assert result.cognition.discourse_topic == "launch_readiness"
     assert result.cognition.conversation_energy == 0.8
+    assert result.cognition.user_emotional_trend == ""
     recent_actions = {
         event.action
         for event in tracker.recent(subsystem="conversational_dynamics_phase", limit=10)
@@ -169,3 +170,29 @@ def test_humor_phase_updates_observed_banter_without_emitting_style_guidance(mon
     assert not humor.guidance_for
     assert not humor.banter_for
     assert "humor_guidance" not in result.response_modifiers
+
+
+def test_the_phase_updates_discourse_without_asking_the_model(monkeypatch):
+    from core.brain.discourse_tracker import DiscourseTracker
+
+    tracker = DiscourseTracker()
+
+    class ForbiddenRouter:
+        async def think(self, **kwargs):
+            raise AssertionError("discourse must be projected from the turn's reading")
+
+    router = ForbiddenRouter()
+    services = {"discourse_tracker": tracker, "llm_router": router}
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: services.get(name, default)))
+    phase = ConversationalDynamicsPhase(kernel=None)
+    phase._engine = FakeDynamicsEngine()
+
+    state = AuraState()
+    state.cognition.current_origin = "user"
+    for index in range(1, 8):
+        state = asyncio.run(phase.execute(state, "Continue the release review", origin="user"))
+        assert state.cognition.discourse_topic == "launch_readiness"
+        assert state.cognition.discourse_depth == index
+        assert state.cognition.conversation_energy == 0.8
+        assert state.cognition.user_emotional_trend == ""
+    assert tracker.get_status()["turn_count"] == 7

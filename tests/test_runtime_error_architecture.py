@@ -2561,7 +2561,7 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
         assert factories[0][2] == SERVICE_LIFETIME_SINGLETON
 
         tracker = discourse_tracker.DiscourseTracker()
-        assert tracker._get_brain() is services["cognitive_engine"]
+        assert tracker.get_status() == {"turn_count": 0, "last_topic": None}
 
         narrative = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=None))
         assert "Aura learned" in narrative.get_narrative_context()
