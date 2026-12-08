@@ -3297,6 +3297,12 @@ function ownsChatStreamEvent(data) {
 }
 
 function discardChatDraft(item) {
+    const formed = chatFormingBubble(item);
+    if (formed) formed.remove();
+    discardChatStream(item);
+}
+
+function discardChatStream(item) {
     if (!item.streamDiv) return;
     if (activeStreamDiv === item.streamDiv) {
         activeStreamDiv = null;
@@ -3309,6 +3315,11 @@ function discardChatDraft(item) {
 function chatUserBubble(item, messages = DOM.messages || $('messages')) {
     return Array.from(messages?.children || []).find(node =>
         node.dataset.chatRequestKey === item.idempotencyKey);
+}
+
+function chatFormingBubble(item, messages = DOM.messages || $('messages')) {
+    return Array.from(messages?.children || []).find(node =>
+        node.dataset.chatPreviewKey === item.idempotencyKey);
 }
 
 function renderBindingChoices(node, choices) {
@@ -3339,9 +3350,9 @@ function renderBindingChoices(node, choices) {
     if (section.childElementCount) node.querySelector('.msg-content')?.append(section);
 }
 
-function renderChatDeliveryAnswer(item, data) {
-    discardChatDraft(item);
+async function renderChatDeliveryAnswer(item, data) {
     const messages = DOM.messages || $('messages');
+    const formed = chatFormingBubble(item, messages);
     const identity = String(data.turn_id || item.turnId || item.idempotencyKey);
     const candidate = String(data.history_exchange_id || '');
     const exchangeId = /^[0-9a-f]{32}$/.test(candidate) ? candidate : '';
@@ -3366,15 +3377,17 @@ function renderChatDeliveryAnswer(item, data) {
     if (existing) {
         if (!notice) markReplyConfidence(existing, data.response_confidence);
         if (notice) renderBindingChoices(existing, data.binding_choices);
+        discardChatDraft(item);
         return;
     }
-    const metadata = { deliveryTurnId: identity, historyTurnId: historyId };
+    const metadata = { deliveryTurnId: identity, historyTurnId: historyId, formed: Boolean(formed || item.streamDiv) };
     if (notice) Object.assign(metadata, { system: true, diagnostic: true, bindingChoices: data.binding_choices });
     if (data.thought) metadata.thought = data.thought;
     if (data.response_confidence) metadata.responseConfidence = data.response_confidence;
     // A file the turn wrote out of her reply is shown beneath her words.
     if (data.saved_file) metadata.savedFile = String(data.saved_file);
-    appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, user?.nextSibling || null);
+    await appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, user?.nextSibling || formed || null);
+    discardChatDraft(item);
     if (data.terminal_view) showTerminalFile(data.terminal_view);
 }
 
@@ -6551,7 +6564,7 @@ async function runChatRequest(value, { messageAlreadyRendered = false } = {}) {
         });
         if (outcome.deferred) return;
         if (outcome.unreachable) {
-            discardChatDraft(item);
+            discardChatStream(item);
             state.conversationReady = false;
             state.activeChatRequest = null;
             state.chatSendQueue.unshift(item);
@@ -6630,7 +6643,7 @@ async function runChatRequest(value, { messageAlreadyRendered = false } = {}) {
         if (!outcome.ok) {
             // A turn with no reply of hers carries the runtime's notice; it is drawn as the runtime's, never as hers.
             if (data.notice && !data.response) {
-                renderChatDeliveryAnswer(item, data);
+                await renderChatDeliveryAnswer(item, data);
             } else {
                 appendMsg('system', data.response || 'Communication error. Check connection.', false,
                     { system: true, diagnostic: true });
@@ -6642,9 +6655,10 @@ async function runChatRequest(value, { messageAlreadyRendered = false } = {}) {
 
         // If it's just a dispatch confirmation, don't clutter the chat
         if ((data.response || data.notice) && data.response !== "Message dispatched to cognitive core.") {
-            renderChatDeliveryAnswer(item, data);
+            await renderChatDeliveryAnswer(item, data);
         }
     } catch (err) {
+        deliverySettled = false;
         console.error('[CHAT] Delivery state machine failed:', err);
         recordChatLatency(requestId, performance.now() - requestStartedAt, false);
         item.deliveryState = 'pending';
@@ -7001,16 +7015,24 @@ function replyAsItForms(data) {
     if (!item || data.key !== item.idempotencyKey) return;
     if (data.doing) updateTypingLabel(`${data.doing}…`);
     const messages = DOM.messages || $('messages');
-    let forming = $('reply-forming');
-    if (data.done) { if (forming) forming.dataset.done = '1'; window.setTimeout(() => $('reply-forming')?.remove(), 4000); return; }
+    let forming = chatFormingBubble(item, messages);
+    if (data.done) {
+        if (forming) forming.querySelector('.reply-preview-label').textContent = 'Checking draft…';
+        return;
+    }
     if (!data.text || !messages) return;
     if (!forming) {
-        forming = document.createElement('div'); forming.id = 'reply-forming'; forming.className = 'msg aura forming'; forming.setAttribute('aria-live', 'off');
-        forming.innerHTML = '<div class="aura-avatar"></div><div class="msg-content"></div>';
-        messages.appendChild(forming); $('typing-ind')?.classList.remove('show');
+        forming = document.createElement('div');
+        forming.dataset.chatPreviewKey = item.idempotencyKey;
+        forming.className = 'msg aura forming';
+        forming.setAttribute('aria-live', 'off');
+        forming.innerHTML = '<div class="aura-avatar"></div><div class="msg-content">'
+            + '<div class="reply-preview-label">Draft</div><div class="reply-preview-text"></div></div>';
+        const user = chatUserBubble(item, messages);
+        messages.insertBefore(forming, user?.nextSibling || null);
+        $('typing-ind')?.classList.remove('show');
     }
-    if (forming.nextSibling) messages.appendChild(forming);
-    forming.querySelector('.msg-content').innerHTML = renderMessageMarkdown(data.text, false);
+    forming.querySelector('.reply-preview-text').innerHTML = renderMessageMarkdown(data.text, false);
     if (!state.userScrolledUp) messages.scrollTop = messages.scrollHeight;
 }
 
@@ -7018,9 +7040,6 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
     const messages = DOM.messages || $('messages');
     const remarkId = metadata.transcript_remark_id;
     if (remarkId && Array.from(messages.children).some(node => node.dataset.transcriptRemarkId === remarkId)) return;
-    // A separate remark does not finish an answer that is still forming.
-    const formed = role === 'aura' && !remarkId ? $('reply-forming') : null;
-    if (formed) { formed.remove(); metadata = { ...metadata, formed: true }; }
     const div = document.createElement('div');
     div.className = `msg ${role} typing`;
     if (metadata.transcriptEvent === true) div.dataset.transcriptEvent = 'true';
@@ -7164,7 +7183,7 @@ let activeStreamContentRaw = '';
 
 function startStreamMsg(role) {
     const messages = DOM.messages || $('messages');
-    if (state.activeChatRequest) discardChatDraft(state.activeChatRequest);
+    if (state.activeChatRequest) discardChatStream(state.activeChatRequest);
     activeStreamDiv = document.createElement('div');
     if (state.activeChatRequest) state.activeChatRequest.streamDiv = activeStreamDiv;
     activeStreamDiv.className = `msg ${role}`;

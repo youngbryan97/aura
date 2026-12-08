@@ -72,7 +72,7 @@ def test_socket_and_restored_remarks_have_one_ui_identity():
     a = AURA_JS.index("function withEntryTimestamp")
     b = AURA_JS.index("// The lane-status text", a)
     start = AURA_JS.index("async function appendMsg(")
-    end = AURA_JS.index("    // A separate remark", start)
+    end = AURA_JS.index("    const div = document.createElement(", start)
     program = AURA_JS[a:b] + AURA_JS[start:end] + '    throw Error("duplicate reached the renderer");\n}\n'
     program += """
     const assert = require('node:assert/strict');

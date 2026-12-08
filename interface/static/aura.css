@@ -8196,6 +8196,12 @@ body.theme-light .skill-card::before {
     padding-top: 10px;
 }
 
+.reply-preview-label {
+    margin-bottom: 0.35rem;
+    color: var(--text-dim);
+    font-size: 0.75rem;
+}
+
 .narration-card {
     display: flex;
     flex-direction: column;
