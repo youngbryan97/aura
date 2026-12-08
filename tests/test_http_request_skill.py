@@ -80,6 +80,7 @@ async def test_request_uses_the_pinned_public_transport_with_query_and_json(
     )
 
     assert result["ok"] is True
+    assert "effect_verified" not in result
     assert result["json"] == {"accepted": True}
     assert result["content_type"] == "application/json"
     assert calls[0][0] == (
@@ -117,9 +118,46 @@ async def test_response_limit_failure_is_reported_as_partial_not_complete(
     )
 
     assert result["ok"] is False
+    assert not result.get("effect_verified")
     assert result["truncated"] is True
     assert result["error"] == "response_too_large:declared=600000:limit=524288"
     assert result["text"] == "bounded prefix"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "status", "confirmed"), (
+    ("GET", 200, True),
+    ("HEAD", 204, True),
+    ("HEAD", 0, False),
+    ("HEAD", 503, False),
+    ("DELETE", 204, False),
+))
+async def test_transport_observation_confirms_the_requested_read_in_the_turn_ledger(
+    monkeypatch, method, status, confirmed,
+):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills import http_request as module
+    from core.transparency.dev_mode import DevMode, ToolExecutionTrace
+
+    url = "https://example.org/"
+    monkeypatch.setattr(module, "check_url", lambda value: (value, ""))
+
+    async def transport(*_args, **_kwargs):
+        return {"ok": True, "status_code": status, "url": url, "content": b""}
+
+    monkeypatch.setattr(module, "request_public_http", transport)
+    with bind_turn(TurnOutcome(turn_id="http-read")) as outcome, \
+            bind_turn_evidence_custody(session_id="session", turn_id="http-read"):
+        params = {"method": method, "url": url}
+        result = await module.HttpRequestSkill().execute(params)
+        await DevMode().complete_tool_execution(
+            ToolExecutionTrace(tool_name="http_request", origin="desktop_ui", params=params), result,
+        )
+        effect, = outcome.effects()
+        assert effect.is_confirmed is confirmed
+        if confirmed:
+            assert effect.observed == f"HTTP {status} observed"
 
 
 def test_reading_is_scoped_as_reading_and_writing_is_not() -> None:

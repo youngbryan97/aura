@@ -191,6 +191,21 @@ and no later mutation. A request without an image subject returned a typed
 missing prompt in 0.05 seconds. The earlier self-description probe answered
 from the signed runtime's capability and continuity evidence.
 
+### Signed desktop follow-up, 8 December 2026
+
+The signed app verified source and bundle revision
+`d3091c92067300c32cc16f9e4ed94a0ea3c17a3b`. A HEAD request with a thirteen-second
+deadline returned HTTP 200 and the content type in 1.51 seconds. The desktop
+accepted a titled notification with the supplied text. Both replies were
+recorded as complete with zero generation. The previously held Work item
+remained held across restart with its event count unchanged.
+
+A separate development replay used new requests to exercise these constructions,
+an explicit exclusion of the saved library, and a named collection search. All
+four reached the expected handlers with no blocked network attempts. The collection
+search ran against the replay's local corpus. The original sealed receipt retains
+its two timeouts, including the named collection timeout.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`

@@ -271,7 +271,7 @@ class HttpRequestSkill(BaseSkill):
         final_url = str(response.get("url") or url)
         bounded = response.get("response_body_limit_exceeded") is True
         result: dict[str, Any] = {
-            "ok": bool(response.get("ok")) and status < 400,
+            "ok": bool(response.get("ok")) and 100 <= status < 400 and not bounded,
             "url": final_url,
             "status": status,
             "content_type": content_type,
@@ -279,6 +279,10 @@ class HttpRequestSkill(BaseSkill):
             "truncated": bounded,
             "text": text,
         }
+        if result["ok"] and self.ACTION_EFFECT_SCOPES.get(method.casefold()) == "read_only":
+            # The bounded transport response witnesses the read. A response
+            # to a mutation does not witness the new state of the resource.
+            result.update(effect_verified=True, evidence=f"HTTP {status} observed")
         if "json" in content_type or text.lstrip()[:1] in {"{", "["}:
             try:
                 result["json"] = json.loads(text)
