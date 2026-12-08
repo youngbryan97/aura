@@ -83,6 +83,26 @@ def _source_name_matches(mention: str, owned: _OwnedSourceDescription | None, la
     return owned.modifiers <= observed
 
 
+def _names_source(mention: str, source: InquirySource) -> bool:
+    owned = _owned_source_description(mention)
+    if any(_source_name_matches(mention, owned, label) for label in (source.label, *source.aliases)):
+        return True
+    parameters = dict(source.parameters)
+    if not parameters:
+        return False
+    phrase = parse("in " + mention)
+    if phrase is None:
+        return False
+    arguments = [word for word in phrase[0].children if word.dep_ == "pobj"]
+    if len(arguments) != 1:
+        return False
+    kind, = arguments
+    if kind.lemma_ not in parameters or kind.i != len(phrase) - 1:
+        return False
+    name = " ".join(word.text for word in kind.subtree if word != kind and word.dep_ != "det")
+    return name_key(name) == name_key(parameters[kind.lemma_])
+
+
 def _active_scope() -> SharedPastScope | None:
     scope, custody = current_shared_past_scope(), current_turn_evidence_custody()
     if (scope is None or custody is None or not scope.principal_surface or scope.session_id != custody.session_id
@@ -172,10 +192,7 @@ def _read_direct_source(
                 mention = " ".join(text(*span(word, word)) for word in noun.subtree
                                    if word not in excluded and (word.dep_ != "det" or word.head != noun)
                                    and (not nominal or word != noun))
-                owned = _owned_source_description(mention)
-                matches = {source for source in sources if any(
-                    _source_name_matches(mention, owned, label) for label in (source.label, *source.aliases)
-                )}
+                matches = {source for source in sources if _names_source(mention, source)}
                 if matches:
                     readings.append((predicate, noun, locator, matches))
     if not readings:
@@ -257,7 +274,18 @@ def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
     if document is None:
         return False
     mentions = []
-    for position in requested_predicates(document):
+    requested = requested_predicates(document)
+    if not requested:
+        # A fronted source can make an imperative's root read as a noun.
+        # Recover the act only where the remainder parses as that same request.
+        requested = frozenset(
+            root.i for sentence in document.sents for root in (sentence.root,)
+            if root.lemma_.casefold() in getattr(owner, "inquiry_locator_predicates", ())
+            and any(child.dep_ == "prep" and child.right_edge.i + 1 < root.i
+                    and document[child.right_edge.i + 1].text == "," for child in root.children)
+            and the_verbs_asked_of_her(document[root.i:sentence.end].text) == [root.lemma_.casefold()]
+        )
+    for position in requested:
         predicate = document[position]
         for locator in predicate.subtree:
             if locator.dep_ != "prep" or not admits_inquiry_relation(
@@ -275,15 +303,14 @@ def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
                 stop = _back(written, words[-1].idx + len(words[-1].text) - ahead)
                 mention = next((value for _, value, begin, end in written if (begin, end) == (start, stop)),
                                request[start:stop])
-                mentions.append((mention, _owned_source_description(mention)))
+                mentions.append(mention)
     if not mentions:
         return False
     return any(
-        _source_name_matches(mention, owned, label)
+        _names_source(mention, source)
         for source in owner.inquiry_sources()
         if isinstance(source, InquirySource) and source.identity == identity
-        for label in (source.label, *source.aliases)
-        for mention, owned in mentions
+        for mention in mentions
     )
 
 
@@ -526,8 +553,7 @@ def bind_registered_inquiry_arguments(
 
     owned = _owned_source_description(mention)
     sources = tuple(source for source in provider() if isinstance(source, InquirySource))
-    matched = {item for item in sources
-               if any(_source_name_matches(mention, owned, label) for label in (item.label, *item.aliases))}
+    matched = {item for item in sources if _names_source(mention, item)}
     if not matched:
         return None, "The named source could not be identified in Aura’s catalog. Which source should Aura use?" if owned else ""
     if len(matched) != 1:

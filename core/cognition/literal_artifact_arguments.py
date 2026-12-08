@@ -217,14 +217,16 @@ def read_artifact_description(
                 arguments.update(product)
                 option_terms.update(word.i for word in modifiers)
         for group, unit, preposition in getattr(form, "literal_product_units", ()):
-            dimension_terms = [
-                (edge, noun) for edge in root.children
-                if edge.dep_ == "prep" and edge.lemma_ == preposition
-                for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ == unit
-            ]
-            for edge, noun in dimension_terms:
-                notation = tuple(word for word in noun.subtree if word.i < noun.i)
-                if not notation or noun.right_edge != noun or notation[0].i != edge.i + 1:
+            for edge in document:
+                if (edge.dep_ != "prep" or edge.lemma_ != preposition
+                        or edge.head != root and edge.head not in artifact.subtree):
+                    continue
+                terms = tuple(edge.subtree)
+                if not terms or terms[0] != edge or terms[-1].lemma_ != unit:
+                    continue
+                notation, noun = terms[1:-1], terms[-1]
+                if (not notation or noun.pos_ != "NOUN"
+                        or any(word.i != edge.i + offset for offset, word in enumerate(terms))):
                     return None, operation, "The artifact dimensions need a complete ordered quantity."
                 start, stop = bounds(notation[0])[0], bounds(notation[-1])[1]
                 product = declared_product(form, said[start:stop], start, group=group)
@@ -295,7 +297,8 @@ def read_artifact_description(
     if not scene:
         return None, operation, "What should the artifact depict?"
     start, stop = bounds(scene[0])[0], bounds(scene[-1])[1]
-    value = said[start:stop]
+    value = next((text for sort, text, begin, end in written
+                  if sort == "quoted words" and (begin, end) == (start, stop)), said[start:stop])
     if not value.strip() or any(word.i in option_terms for word in scene):
         return None, operation, "The subject conflicts with an artifact setting."
     covered.update((*(word.i for word in scene), *option_terms))

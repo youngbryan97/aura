@@ -473,6 +473,49 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
     assert execute.await_args.kwargs["extra_context"]["required_inquiry_source"] == source
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("instruction", [
+    "In the Regional Maps collection, search for `tidal deltas`.",
+    "Look in your Local Reference Library for `tidal deltas`.",
+    "Find one entry on `tidal deltas` in the Regional Maps collection.",
+])
+async def test_an_addressed_catalog_source_never_substitutes_a_public_search(instruction, monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from core.ethics.conscience import Verdict
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    store.add_documents([("Tidal deltas", "A record of tidal deltas.", "Regional Maps")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    _registry(monkeypatch, _registration(LocalReferenceSearchSkill), _registration(EnhancedWebSearchSkill))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    read_turn = AsyncMock(side_effect=AssertionError("catalog ownership escaped its reader"))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", read_turn)
+
+    async def execute(name, params, **_kwargs):
+        assert name == LocalReferenceSearchSkill.name
+        return LocalReferenceSearchSkill._lookup(LocalReferenceSearchSkill.input_model(**params))
+
+    dispatch = AsyncMock(side_effect=execute)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": "catalog-source-inquiry"}, client=SimpleNamespace(host="test"))
+    response = await chat.api_chat(chat.ChatRequest(message=instruction), request, None, None)
+    payload = json.loads(response.body)
+    assert payload["status"] in {"bound_inquiry_observed", "inquiry_arguments_open"}, payload
+    read_turn.assert_not_awaited()
+    if payload["status"] == "bound_inquiry_observed":
+        assert dispatch.await_args.args[1]["query"] == "tidal deltas"
+    else:
+        dispatch.assert_not_awaited()
+
+
 def test_the_same_document_only_counts_once_and_stays_with_its_collection():
     entry = {"title": "Glacier", "source": "Watershed Atlas", "provenance": "local_corpus", "doc_id": 12}
     rows = [entry, {**entry, "title": "Alternate title"}, {**entry, "source": "Other Shelf", "doc_id": 13}]
@@ -904,6 +947,61 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         SpeakInput, "Read out 'The tide is rising' slowly, at rate 260.",
     )[0] is None
+
+
+def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fields():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.email_adapter import EmailInput
+    from core.skills.notify_user import NotifyUserInput
+
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Show a desktop notification. The title should be 'Doors open' and the message should be 'Ring the bell'.",
+    )[0] == {"title": "Doors open", "message": "Ring the bell"}
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Give me a notification with the message 'Ring the bell' and the title 'Doors open'.",
+    )[0] == {"title": "Doors open", "message": "Ring the bell"}
+
+    pending = []
+    assert bind_exact_literal_action(
+        EmailInput, "Email lin@example.org with subject 'Shared notes'.", on_pending=pending.append,
+    )[0] is None
+    assert len(pending) == 1 and pending[0].missing == {"body"}
+    assert pending[0].observed == {"to": "lin@example.org", "subject": "Shared notes"}
+    expected = {"to": "lin@example.org", "subject": "Shared notes", "body": "The tables are ready", "mode": "send"}
+    for instruction in (
+        "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready'.",
+        "Send an email to lin@example.org saying 'The tables are ready' with subject 'Shared notes'.",
+    ):
+        assert bind_exact_literal_action(EmailInput, instruction)[0] == expected
+
+    for instruction in (
+        "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready' if the train leaves.",
+        "Email lin@example.org with subject 'Shared notes' and subject 'The tables are ready'.",
+        "Show a notification with title 'Doors open' and message 'Ring the bell' and disconnect the modem.",
+    ):
+        form = EmailInput if instruction.startswith("Email") else NotifyUserInput
+        assert bind_exact_literal_action(form, instruction)[0] is None
+
+
+@pytest.mark.parametrize(("instruction", "expected"), [
+    ("Generate an image of a ruined stone pier at 640 by 768 pixels.",
+     {"prompt": "a ruined stone pier", "width": 640, "height": 768}),
+    ("Make an image of 'a red roof in snowfall'.", {"prompt": "a red roof in snowfall"}),
+    ("Draw an image of a malachite beetle.", {"prompt": "a malachite beetle"}),
+    ("Create an image of a lark at sunset in a garden.", {"prompt": "a lark at sunset in a garden"}),
+    ("Draw a picture.", None),
+])
+def test_artifact_subject_and_measured_options_have_separate_original_spans(instruction, expected):
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.image_gen import ImageGenInput
+
+    pending = []
+    arguments, _, _ = bind_exact_literal_action(ImageGenInput, instruction, on_pending=pending.append)
+    assert arguments == expected
+    if expected is None:
+        assert len(pending) == 1 and pending[0].missing == {"prompt"}
+    else:
+        assert not pending
 
 
 @pytest.mark.asyncio

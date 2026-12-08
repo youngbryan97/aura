@@ -146,6 +146,74 @@ def property_clause_spans(
     return ((0, len(said[:start].rstrip(" ,"))), (end, len(said)))
 
 
+def attached_property_spans(
+    document: Any, ahead: int, written: Sequence[tuple[str, str, int, int]], end: int,
+) -> tuple[tuple[int, int], ...]:
+    """Separate a governing act from one attached nominal property group."""
+    sentences = tuple(document.sents)
+    if len(sentences) != 1:
+        return ()
+    sentence, = sentences
+    root = sentence.root
+    candidates = []
+    for locator in sentence:
+        if locator.dep_ != "prep" or locator.lemma_ != "with" or locator.i <= root.i:
+            continue
+        # The adjunct may attach to the act or its operand. Each resulting
+        # phrase must independently prove a declared property before use.
+        if root not in locator.ancestors:
+            continue
+        words = tuple(word for word in sentence if word.i > locator.i and not word.is_punct)
+        if not words:
+            continue
+        boundaries = []
+        begin = words[0].idx
+        for word in words:
+            if word.dep_ == "cc" and word.lemma_ == "and":
+                boundaries.append((begin, word.idx))
+                begin = word.idx + len(word.text)
+        boundaries.append((begin, sentence.end_char))
+        candidates.append(((0, _back(written, locator.idx - ahead)),
+                           *((_back(written, start - ahead), min(end, _back(written, stop - ahead)))
+                             for start, stop in boundaries)))
+    return candidates[0] if len(candidates) == 1 else ()
+
+
+def read_attached_property(form: type, clause: str) -> dict[str, Held] | None:
+    """Read one nominal label and one quoted value in an attached property."""
+    written = _written_in(clause)
+    if len(written) != 1 or written[0][0] != "quoted words":
+        return None
+    _, value, start, end = written[0]
+    if clause[end:].strip(" .!?"):
+        return None
+    from core.language.english_grammar import parse
+
+    locator = parse("with " + clause[:start].strip())
+    if locator is None:
+        return None
+    nouns = [word for word in locator[0].children if word.dep_ == "pobj" and word.pos_ in {"NOUN", "PROPN"}]
+    if len(nouns) != 1 or any(
+        word.dep_ not in {"det", "amod", "compound"} for word in locator[1:] if word != nouns[0]
+    ):
+        return None
+    noun, = nouns
+    if len(tuple(noun.subtree)) != len(locator) - 1:
+        return None
+    roles = {_role_label(noun), noun.lemma_}
+    candidates = [
+        (name, info) for name, info in form.model_fields.items()
+        if any(isinstance(rule, ArgumentRole) and roles.intersection({rule.label, rule.designation})
+               for rule in _argument_metadata(info))
+    ]
+    if len(candidates) != 1:
+        return None
+    name, info = candidates[0]
+    observed = Held(value, "quoted words", "attached property", "what was said", (start, end))
+    valid, typed = _could_be(observed, info, _semantic_type(info))
+    return {name: replace(observed, value=typed)} if valid else None
+
+
 def compose_artifact_request(
     form: type,
     said: str,
@@ -156,17 +224,23 @@ def compose_artifact_request(
     on_pending: Callable[[PendingArguments], None] | None,
 ) -> tuple[dict[str, Any] | None, str, str] | None:
     """Join property clauses to the unique artifact already introduced."""
-    spans = property_clause_spans(said, document, ahead, written)
-    if not spans:
+    spans = attached_property_spans(document, ahead, written, len(said))
+    settings = [read_attached_property(form, said[start:end].strip()) for start, end in spans[1:]]
+    uses_attached_properties = bool(spans) and all(settings)
+    if not uses_attached_properties:
+        spans = property_clause_spans(said, document, ahead, written)
+        settings = [read_property_clause(form, said[start:end].strip()) for start, end in spans[1:]]
+    if not spans or any(setting is None for setting in settings):
         return None
-    clauses = [said[start:end].strip() for start, end in spans]
 
+    start, end = spans[0]
+    anchor = said[start:end].strip()
     pending: list[PendingArguments] = []
-    fixed, operation, _ = read_anchor(clauses[0], pending.append)
-    if fixed is None and getattr(form, "literal_composition_requires_located_pending", False):
+    fixed, operation, _ = read_anchor(anchor, pending.append)
+    if fixed is None and not uses_attached_properties and getattr(form, "literal_composition_requires_located_pending", False):
         from core.cognition.located_arguments import read_located_action
 
-        _, operation, located = read_located_action(form, clauses[0])
+        _, operation, located = read_located_action(form, anchor)
         pending = [located] if located is not None else []
     if not operation or (fixed is None and len(pending) != 1):
         return None
@@ -178,8 +252,7 @@ def compose_artifact_request(
         return None
     selector, = selectors
     supplied = dict(fixed if fixed is not None else pending[0].observed)
-    for clause in clauses[1:]:
-        values = read_property_clause(form, clause)
+    for values in settings:
         if values is None or values.keys() & supplied.keys():
             return None
         supplied.update({name: observation.value for name, observation in values.items()})
@@ -342,6 +415,17 @@ def read_property_clause(
         return True
 
     if root.lemma_ == "be":
+        conjunctions = [word for word in root.children if word.dep_ == "cc" and word.lemma_ == "and"]
+        joined = [word for word in root.children if word.dep_ == "conj" and word.lemma_ == "be"]
+        if len(conjunctions) == len(joined) == 1 and conjunctions[0].i < joined[0].left_edge.i:
+            conjunction, = conjunctions
+            before = _back(written, conjunction.idx - ahead)
+            after = _back(written, conjunction.idx + len(conjunction.text) - ahead)
+            first = read_property_clause(form, said[:before].strip(), allowed_fields=permitted)
+            second = read_property_clause(form, said[after:].strip(), allowed_fields=permitted)
+            if first and second and not first.keys() & second.keys():
+                return first | second
+            return None
         subjects = [word for word in root.children if word.dep_ == "nsubj"]
         complements = [word for word in root.children if word.dep_ in {"attr", "acomp", "oprd"}]
         modal = tuple(word.lemma_ for word in root.children if word.tag_ == "MD")

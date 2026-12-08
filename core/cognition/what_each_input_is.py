@@ -1112,7 +1112,18 @@ def _source_qualified_inquiry(
                 trailing = (admits_relation is not None and boundary == locator.left_edge.i) or (
                     boundary == locator.left_edge.i - 1 and doc[boundary].text == ","
                 )
-                if fronted or trailing:
+                enclosed = (
+                    admits_relation is not None and predicate.i < locator.i and locator.right_edge.i + 1 == topic.head.i
+                    and topic.head.head == predicate and topic.head.lemma_ == "for"
+                )
+                if fronted or trailing or enclosed:
+                    if enclosed:
+                        covered = {predicate.i, *(word.i for word in locator.subtree),
+                                   *(word.i for word in topic.head.subtree)}
+                        if any(word.i not in covered and not (word.is_punct or word.is_space or
+                               (word.head == predicate and word.dep_ in {"nsubj", "aux", "intj"}))
+                               for word in sentence if word.idx >= ahead):
+                            continue
                     if topic.dep_ == "nsubj":
                         covered = {predicate.i, predicate.i + 1}
                         covered.update(token.i for component in (locator, topic) for token in component.subtree)
@@ -3864,9 +3875,7 @@ def bind_exact_literal_action(
         return None, "", ""
     sentences = tuple(doc.sents)
     root = sentences[0].root
-    if getattr(form, "literal_property_clauses", False) and (
-        len(sentences) > 1 or len(requested_predicates(doc)) > 1
-    ):
+    if getattr(form, "literal_property_clauses", False):
         from core.cognition.artifact_property_clauses import compose_artifact_request
 
         composed = compose_artifact_request(
@@ -3898,6 +3907,13 @@ def bind_exact_literal_action(
     matches = [(name, action, forms) for name, action, forms in matches
                if (action.particle and len(forms) == 1 and all(particle in forms for particle in particles))
                or (not action.particle and not particles)]
+    if len(matches) > 1 and any(action.object_kind for _, action, _ in matches):
+        from core.language.concepts import object_class_of
+
+        objects = {word.lemma_ for word in root.children if word.dep_ in {"dobj", "obj"}}
+        named = [match for match in matches if match[1].object_kind and
+                 objects.intersection(object_class_of(match[1].object_kind) or {match[1].object_kind})]
+        matches = named or [match for match in matches if not match[1].object_kind]
     if len(matches) != 1:
         return None, "", ""
     (content, action, forms), = matches
