@@ -784,21 +784,21 @@ async def test_store_autonomous_insight(orchestrator, mock_container):
     ) as mock_prop:
         mock_prop.return_value = mock_kg
 
-        # 1. Dream mapping
-        await orchestrator._store_autonomous_insight("I had a very long dream tonight", response)
-        mock_kg.add_knowledge.assert_called_with(
-            content=(response or "")[:500],
-            type="dream",
-            source="dream_cycle",
-            confidence=0.7,
+        # The kind of thought is the one its caller names, whatever words it holds.
+        await orchestrator._store_autonomous_insight(
+            "I had a very long dream tonight about tide pools.", kind="reflection", source="autonomous_reflection",
         )
-
-        # 2. Reflection mapping
-        await orchestrator._store_autonomous_insight("I reflect on things greatly", response)
         mock_kg.add_knowledge.assert_called_with(
-            content=(response or "")[:500],
+            content="I had a very long dream tonight about tide pools.",
             type="reflection",
             source="autonomous_reflection",
+            confidence=0.7,
+        )
+        await orchestrator._store_autonomous_insight(response, kind="reflection", source="autonomous_thought")
+        mock_kg.add_knowledge.assert_called_with(
+            content=response[:500],
+            type="reflection",
+            source="autonomous_thought",
             confidence=0.7,
         )
 
@@ -1065,10 +1065,8 @@ async def test_store_autonomous_insight_property_patch(orchestrator, mock_contai
         RobustOrchestrator, "knowledge_graph", new_callable=_PropertyRecorder
     ) as mock_prop:
         mock_prop.return_value = mock_kg
-        # Use a long enough internal_msg and response to pass the filters
-        internal_msg = "Autonomous reflection on recent events"
         response = "This is a detailed insight about the system state and recent interactions."
-        await orchestrator._store_autonomous_insight(internal_msg, response)
+        await orchestrator._store_autonomous_insight(response, kind="reflection", source="autonomous_reflection")
         assert mock_kg.add_knowledge.called
 
 
@@ -2381,74 +2379,31 @@ async def test_store_autonomous_insight_no_kg(orchestrator):
     with swap.object(
         type(orchestrator), "knowledge_graph", new_callable=lambda: property(lambda self: None)
     ):
-        await orchestrator._store_autonomous_insight(
-            "Impulse: wonder about AI", "AI is fascinating"
-        )
+        await orchestrator._store_autonomous_insight("AI is fascinating", kind="reflection", source="autonomous_thought")
 
 
 @pytest.mark.asyncio
-async def test_store_autonomous_insight_dream(orchestrator):
+async def test_store_autonomous_insight_keeps_every_thought_as_its_caller_names_it(orchestrator):
     mock_kg = _CallRecorder()
     mock_kg.add_knowledge = _CallRecorder()
+    mock_kg.ask_question = _CallRecorder()
     with swap.object(
         type(orchestrator), "knowledge_graph", new_callable=lambda: property(lambda self: mock_kg)
     ):
-        await orchestrator._store_autonomous_insight(
-            "dream cycle: floating through space", "I dreamed about floating through a cosmic void"
-        )
-        assert mock_kg.add_knowledge.called
+        for thought in ("I dreamed about floating through a cosmic void",
+                        "goal: execute the research plan for AI safety",
+                        "curious about quantum computing approaches"):
+            await orchestrator._store_autonomous_insight(thought, kind="reflection", source="autonomous_reflection")
+            assert mock_kg.add_knowledge.call_args.kwargs["type"] == "reflection"
 
 
 @pytest.mark.asyncio
-async def test_store_autonomous_insight_reflection(orchestrator):
-    mock_kg = _CallRecorder()
-    mock_kg.add_knowledge = _CallRecorder()
-    with swap.object(
-        type(orchestrator), "knowledge_graph", new_callable=lambda: property(lambda self: mock_kg)
-    ):
-        await orchestrator._store_autonomous_insight(
-            "I wonder about the nature of consciousness",
-            "Consciousness might emerge from recursive self-reference.",
-        )
-        assert mock_kg.add_knowledge.called
-
-
-@pytest.mark.asyncio
-async def test_store_autonomous_insight_curiosity(orchestrator):
-    mock_kg = _CallRecorder()
-    mock_kg.add_knowledge = _CallRecorder()
-    with swap.object(
-        type(orchestrator), "knowledge_graph", new_callable=lambda: property(lambda self: mock_kg)
-    ):
-        await orchestrator._store_autonomous_insight(
-            "curious about quantum computing approaches",
-            "Quantum computing uses qubits instead of classical bits.",
-        )
-        assert mock_kg.add_knowledge.called
-
-
-@pytest.mark.asyncio
-async def test_store_autonomous_insight_goal(orchestrator):
-    mock_kg = _CallRecorder()
-    mock_kg.add_knowledge = _CallRecorder()
-    with swap.object(
-        type(orchestrator), "knowledge_graph", new_callable=lambda: property(lambda self: mock_kg)
-    ):
-        await orchestrator._store_autonomous_insight(
-            "goal: execute the research plan for AI safety",
-            "I need to compile research papers on AI alignment.",
-        )
-        assert mock_kg.add_knowledge.called
-
-
-@pytest.mark.asyncio
-async def test_store_autonomous_insight_trivial_skip(orchestrator):
+async def test_store_autonomous_insight_skips_an_empty_thought(orchestrator):
     mock_kg = _CallRecorder()
     with swap.object(
         type(orchestrator), "knowledge_graph", new_callable=lambda: property(lambda self: mock_kg)
     ):
-        # Short message should be skipped
-        await orchestrator._store_autonomous_insight("hi", "ok")
+        await orchestrator._store_autonomous_insight("  ", kind="reflection", source="autonomous_reflection")
         assert not mock_kg.add_knowledge.called
 
 
@@ -2776,10 +2731,15 @@ async def test_learn_from_exchange_asks_her_model_nothing(orchestrator):
     ) as mock_prop:
         mock_prop.return_value = mock_kg
         with swap("core.cognition.what_a_person_tells.the_name_they_tell", lambda _said: ""):
+            # What they tell her is kept by her continuous learning; what they ask her is kept here.
             await orchestrator._learn_from_exchange(
                 "I prefer Python for scripting", "Python is excellent!"
             )
-        assert mock_kg.add_knowledge.called
+            assert not mock_kg.add_knowledge.called
+            await orchestrator._learn_from_exchange(
+                "Is Python good for scripting?", "Python is excellent!"
+            )
+        assert mock_kg.add_knowledge.call_args.kwargs["content"].endswith("asked: Is Python good for scripting?")
         assert not mock_ce.think.called
 
 

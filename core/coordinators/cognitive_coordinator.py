@@ -86,18 +86,15 @@ class CognitiveCoordinator:
 
     Delegates focused concerns to extracted modules:
     - ToolExecutor: tool execution, forge, learning, ACG recording
-    - KnowledgeExtractor: conversation learning, autonomous insights, name detection
     """
 
     def __init__(self, orch):
         self.orch = orch
 
         # Extracted focused modules
-        from core.coordinators.knowledge_extractor import KnowledgeExtractor
         from core.coordinators.tool_executor import ToolExecutor
 
         self._tool_executor = ToolExecutor(orch)
-        self._knowledge_extractor = KnowledgeExtractor(orch)
 
     # ------------------------------------------------------------------
     # Response Finalization & Output Filtering
@@ -885,14 +882,6 @@ class CognitiveCoordinator:
     async def execute_plan(self, plan: dict[str, Any]) -> list[Any]:
         """Batch tool execution — delegates to ToolExecutor."""
         return await self._tool_executor.execute_plan(plan)
-
-    async def store_autonomous_insight(self, internal_msg: str, response: str):
-        """Store autonomous insight — delegates to KnowledgeExtractor."""
-        return await self._knowledge_extractor.store_autonomous_insight(internal_msg, response)
-
-    async def learn_from_exchange(self, user_message: str, aura_response: str):
-        """Learn from conversation — delegates to KnowledgeExtractor."""
-        return await self._knowledge_extractor.learn_from_exchange(user_message, aura_response)
 
     async def generate_autonomous_thought(self, impulse_message: str):
         """Handle internal cognitive impulses via CognitiveManager."""

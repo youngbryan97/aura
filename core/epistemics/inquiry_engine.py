@@ -45,6 +45,9 @@ from core.utils.task_tracker import get_task_tracker
 _DISPUTE_ID_PREFIX = "fact-dispute:"
 #: A claim about the world that a person told her, held open until her sources settle it.
 _TOLD_ID_PREFIX = "told-claim:"
+#: A question about the world she raised herself, held open until her sources settle it. What follows the prefix is the
+#: digest her knowledge graph files the same question under (KnowledgeGraph.ask_question).
+_WONDERED_ID_PREFIX = "wondered:"
 #: The unknown an open question's possible answers are held under (core/cognition/what_could_still_be.py): every
 #: answer a source told, held at once and weighed by the sources that told it, until a checked answer rules the rest out.
 THE_ANSWER = "the answer"
@@ -314,6 +317,21 @@ def a_person(by: str) -> str:
     return f"what {' '.join(str(by).split()) or 'a person'} told her"
 
 
+def wondered_digest(question: str) -> str:
+    """The digest her knowledge graph files a question under (KnowledgeGraph.ask_question)."""
+    return hashlib.sha256(question.encode()).hexdigest()[:16]
+
+
+def _answered_where_she_wondered(digest: str, answer: str) -> None:
+    """Answer the question her knowledge graph shows her wondering, now that her sources have settled it."""
+    from core.container import ServiceContainer
+
+    knowledge = ServiceContainer.get("knowledge_graph", default=None)
+    answer_question = getattr(knowledge, "answer_question", None)
+    if callable(answer_question):
+        answer_question(digest, answer)
+
+
 def how_much_a_check_would_teach(record: dict[str, list[int]], where: str, *, waiting: int = 0) -> float:
     """How much settling one more of ``where``'s tellings would tell her about how often it is right: the spread of
     Beta(right + 1, wrong + 1) over its spread before any check. 1.0 for a source never checked, falling toward 0.0 as
@@ -453,6 +471,33 @@ class InquiryEngine:
     async def hear_a_claim_async(self, claim: str, by: str) -> OpenQuestion | None:
         """``hear_a_claim`` on the event loop, with the record written off it."""
         q = self.hear_a_claim(claim, by)
+        await off_the_loop(self._save)
+        return q
+
+    def wonder(self, question: str) -> OpenQuestion | None:
+        """A question about the world she raised herself, in a reply or a thought (core/cognition/what_she_wonders.py),
+        held open until her sources settle it, when the question her knowledge graph shows her wondering is answered.
+
+        The more often she raises it, the more urgent it is: raised n times, n / (n + 1), a half the first time."""
+        question = " ".join(str(question or "").split())
+        if not question or len(question) > 500:
+            return None
+        identity = f"{_WONDERED_ID_PREFIX}{wondered_digest(question)}"
+        q = self._get_by_id(identity)
+        now = time.time()
+        if q is None:
+            q = OpenQuestion(identity, question, "wondered", 0.0, now, now)
+            self._questions.append(q)
+        q.conversation_references += 1
+        q.last_active = now
+        raised = q.conversation_references
+        q.urgency = max(q.urgency, raised / (raised + 1.0))
+        self._trim_to_max()
+        return q if self._get_by_id(identity) is q else None
+
+    async def wonder_async(self, question: str) -> OpenQuestion | None:
+        """``wonder`` on the event loop, with the record written off it."""
+        q = self.wonder(question)
         await off_the_loop(self._save)
         return q
 
@@ -643,6 +688,8 @@ class InquiryEngine:
         q.last_research_at = time.time()
         if answer is not None and answer.matches(question):
             self._settle_checked_question(q, answer)
+            if q.id.startswith(_WONDERED_ID_PREFIX):
+                await off_the_loop(_answered_where_she_wondered, q.id.removeprefix(_WONDERED_ID_PREFIX), answer.answer)
         elif reads:
             if all(read.completed for read in reads):
                 q.research_attempts += 1
@@ -905,6 +952,7 @@ class InquiryEngine:
                 sum(q.confidence for q in self._questions) / max(1, len(self._questions)), 2
             ),
             "told_claims_open": sum(q.id.startswith(_TOLD_ID_PREFIX) for q in self._questions),
+            "her_wonderings_open": sum(q.id.startswith(_WONDERED_ID_PREFIX) for q in self._questions),
             "how_often_each_source_was_right": {
                 where: {"right": right, "of": of} for where, (right, of, *_) in self._reliability_record().items()
             },

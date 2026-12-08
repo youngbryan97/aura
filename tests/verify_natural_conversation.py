@@ -38,8 +38,8 @@ class NaturalConversationHarness(AutonomyMixin):
     def _emit_thought_stream(self, thought):
         self.thoughts.append(str(thought))
 
-    async def _store_autonomous_insight(self, internal_msg, response):
-        self.thoughts.append(f"stored:{internal_msg}:{response[:40]}")
+    async def _store_autonomous_insight(self, response, *, kind, source):
+        self.thoughts.append(f"stored:{kind}:{source}:{response[:40]}")
 
     async def emit_spontaneous_message(self, message, **kwargs):
         self.spoken_messages.append({"message": message, "kwargs": kwargs})

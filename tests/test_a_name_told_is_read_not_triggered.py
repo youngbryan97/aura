@@ -1,5 +1,5 @@
 """A name a person tells her is theirs is read by her encoder and the grammar, and her model extracts nothing from the
-exchange (core/coordinators/knowledge_extractor.py, core/cognition/what_a_person_tells.py the_name_they_tell).
+exchange (core/orchestrator/mixins/learning_evolution.py, core/cognition/what_a_person_tells.py the_name_they_tell).
 
 Trigger words read the word after "i'm " as a name until 6 December 2026: "I'm tired" remembered a person called
 "tired".
@@ -7,11 +7,10 @@ Trigger words read the word after "i'm " as a name until 6 December 2026: "I'm t
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
-from core.coordinators.knowledge_extractor import KnowledgeExtractor
+from core.orchestrator.mixins.learning_evolution import LearningEvolutionMixin
 
 pytestmark = pytest.mark.unit
 
@@ -31,22 +30,22 @@ class _Graph:
         return None
 
 
-def _extractor(graph):
-    async def no_model(*_a, **_k):
-        raise AssertionError("her model was asked to extract knowledge")
+class _Her(LearningEvolutionMixin):
+    def __init__(self, graph) -> None:
+        async def no_model(*_a, **_k):
+            raise AssertionError("her model was asked to extract knowledge")
 
-    extractor = KnowledgeExtractor(SimpleNamespace(cognitive_engine=SimpleNamespace(think=no_model)))
-    extractor._ensure_knowledge_graph = lambda: graph  # type: ignore[method-assign]
-    return extractor
+        self.knowledge_graph = graph
+        self.cognitive_engine = type("Engine", (), {"think": staticmethod(no_model)})()
 
 
 def test_her_model_is_not_asked_and_a_name_comes_from_her_reader(monkeypatch):
     graph = _Graph()
     monkeypatch.setattr("core.cognition.what_a_person_tells.the_name_they_tell",
                         lambda said: "Priya" if "Priya" in said else "")
-    asyncio.run(_extractor(graph).learn_from_exchange("Hello there, my name is Priya.", "Lovely to meet you, Priya."))
+    asyncio.run(_Her(graph)._learn_from_exchange("Hello there, my name is Priya.", "Lovely to meet you, Priya."))
     assert graph.people == ["Priya"]
-    asyncio.run(_extractor(graph).learn_from_exchange("I'm tired after such a long day.", "Rest well tonight."))
+    asyncio.run(_Her(graph)._learn_from_exchange("I'm tired after such a long day.", "Rest well tonight."))
     assert graph.people == ["Priya"]
 
 

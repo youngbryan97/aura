@@ -411,7 +411,7 @@ class AutonomyMixin:
         if content:
             self._emit_thought_stream(content)
             if len(content) > 30:
-                await self._store_autonomous_insight("Autonomous Reflection", content)
+                await self._store_autonomous_insight(content, kind="reflection", source="autonomous_reflection")
 
         if content or tool_calls:
             self.boredom = 0
@@ -1167,7 +1167,7 @@ class AutonomyMixin:
                     self._last_thought_time = time.time()
 
                     # Store as insight
-                    await self._store_autonomous_insight("Autonomous Inquiry", response)
+                    await self._store_autonomous_insight(response, kind="reflection", source="autonomous_thought")
 
                     # Logic to speak if appropriate (determined by LanguageCenter in the turn)
                     # For now, we rely on the process_autonomous calling process_turn internally.
@@ -1208,53 +1208,28 @@ class AutonomyMixin:
             logger.error("Autonomous thought failed: %s", e)
             # Don't crash the loop
 
-    async def _store_autonomous_insight(self, internal_msg: str, response: str):
-        """Store knowledge from autonomous cognition (idle thoughts, reflections, dreams).
-        Unlike conversation learning, this stores the insight directly as a reflection.
+    async def _store_autonomous_insight(self, response: str, *, kind: str, source: str):
+        """Keep a thought of hers from her own time in her knowledge as the kind of thought its caller says it is, and
+        hold open the questions about the world it raises until her sources settle them
+        (core/cognition/what_she_wonders.py).
+
+        Until 7 December 2026 the kind was guessed from words in a label its caller passed ("dream", "rem", "reflect",
+        "wonder", "curious", "explore", "goal", "execute"), and a person's message beginning "[System" was passed here
+        as such a label. Each caller now says what its thought is.
         """
+        content = str(response or "").strip()
+        kg = getattr(self, "knowledge_graph", None)
+        if not kg or not content:
+            return
         try:
-            kg = getattr(self, "knowledge_graph", None)
-            if not kg:
-                return
+            await asyncio.to_thread(kg.add_knowledge, content=content[:500], type=kind, source=source, confidence=0.7)
+            logger.info("Autonomous insight stored: [%s] %s", kind, content[:80])
+            from core.cognition.what_she_wonders import hold_what_she_wonders
 
-            # Clean the internal prefix
-            clean_msg = internal_msg
-            for prefix in ("Impulse: ", "Thought: ", "[System] "):
-                clean_msg = clean_msg.replace(prefix, "")
-            clean_msg = clean_msg.strip()
-
-            if not clean_msg or len(clean_msg) < 15:
-                return  # Skip trivial internal chatter
-
-            # Determine the type of autonomous thought
-            if "dream" in internal_msg.lower() or "rem" in internal_msg.lower():
-                thought_type = "dream"
-                source = "dream_cycle"
-            elif "reflect" in internal_msg.lower() or "wonder" in internal_msg.lower():
-                thought_type = "reflection"
-                source = "autonomous_reflection"
-            elif "curious" in internal_msg.lower() or "explore" in internal_msg.lower():
-                thought_type = "curiosity"
-                source = "curiosity_engine"
-            elif "goal" in internal_msg.lower() or "execute" in internal_msg.lower():
-                thought_type = "goal_progress"
-                source = "autonomous_volition"
-            else:
-                thought_type = "reflection"
-                source = "autonomous_thought"
-
-            # Store the response content as knowledge (the actual insight)
-            if response and len(response) > 20:
-                kg.add_knowledge(
-                    content=(response or "")[:500], type=thought_type, source=source, confidence=0.7
-                )
-                logger.info(
-                    "\U0001f4da Autonomous insight stored: [%s] %s",
-                    thought_type,
-                    (response or "")[:80],
-                )
-
-        except (RuntimeError, AttributeError, TypeError) as e:
+            await hold_what_she_wonders(
+                content, knowledge=kg, inquiries=ServiceContainer.get("inquiry_engine", default=None),
+            )
+        except (RuntimeError, AttributeError, TypeError, ValueError, OSError, ImportError) as e:
             _record_autonomy_degradation(
                 e,
                 action="skipped autonomous insight write after knowledge graph storage failed",

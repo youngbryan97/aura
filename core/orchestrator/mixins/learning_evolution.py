@@ -50,22 +50,20 @@ class LearningEvolutionMixin:
                 self._correction_shards.pop(0)
 
     async def _learn_from_exchange(self, user_message: str, aura_response: str):
-        """Extract knowledge from conversation exchanges and store in knowledge graph.
-        Runs as a background task after each exchange.
+        """What an exchange with a person leaves her with, as a background task after it: what they asked her, a name
+        they tell her is theirs, and the questions about the world her reply raises, held open in her inquiries until
+        her sources settle them (core/cognition/what_she_wonders.py).
+
+        Until 7 December 2026 every message was kept as "User asked about: <its first 150 characters>", a question or
+        not, and one went on into a goal of hers: "Mastery of: User asked about: I am about to give you a smarter brain"
+        (tests/test_autonomous_topic_selection.py). A message beginning
+        "[System" or "[INTERNAL" was kept as her own reflection, whoever wrote it. And a sentence of her reply holding
+        "what", "how", "why", "wonder" or "curious" before a question mark was kept as a question she was curious about,
+        in a table nothing answered.
         """
+        if not user_message or not aura_response:
+            return
         try:
-            # Skip if empty
-            if not user_message or not aura_response:
-                return
-
-            # Route internal/system messages through autonomous learning
-            is_autonomous = user_message.startswith(("[INTERNAL", "[System", "INTERNAL_IMPULSE"))
-            if is_autonomous:
-                await self._store_autonomous_insight(user_message, aura_response)
-                return
-            if len(user_message) < 10 and len(aura_response) < 20:
-                return  # Skip trivial exchanges like "hey" / "yo"
-
             kg = getattr(self, "knowledge_graph", None)
             if not kg:
                 # The module's own ServiceContainer: an import of it here made the name local to the whole function,
@@ -77,41 +75,36 @@ class LearningEvolutionMixin:
                 else:
                     logger.debug("Knowledge graph unavailable for exchange learning")
                     return
-
-            # 1. Store the exchange itself as an observation
-            exchange_summary = f"User asked about: {(user_message or '')[:150]}"
-            kg.add_knowledge(
-                content=exchange_summary, type="observation", source="conversation", confidence=0.6
-            )
-
-            # 2. What the person told her is kept by her continuous learning, read by her readers
-            # (core/learning/continuous_learning.py, core/cognition/what_a_person_tells.py). Her model was asked here
-            # until 6 December 2026 to extract facts and preferences from the exchange, her own reply included, and
-            # what it wrote was kept as knowledge with the confidence it gave itself.
-
-            # 3. A name they tell her is theirs, read by her encoder and the grammar. Trigger words did it until
-            # 6 December 2026, and "I'm tired" remembered a person called "tired".
             from core.cognition.what_a_person_tells import the_name_they_tell
+            from core.cognition.what_she_wonders import hold_what_she_wonders, questions_raised
 
+            by = (getattr(self, "user_identity", None) or {}).get("name") or "the person"
+
+            # 1. What they asked her, each question as they put it. What the person told her is kept by her continuous
+            # learning, read by her readers (core/learning/continuous_learning.py, core/cognition/what_a_person_tells.py).
+            asked = await asyncio.to_thread(questions_raised, user_message)
+
+            def keep_what_they_asked() -> None:
+                for one in asked or ():
+                    kg.add_knowledge(content=f"{by} {'wondered' if one.embedded else 'asked'}: {one.words}",
+                                     type="observation", source="conversation", confidence=0.6)
+
+            await asyncio.to_thread(keep_what_they_asked)
+
+            # 2. A name they tell her is theirs, read by her encoder and the grammar. Trigger words did it until
+            # 6 December 2026, and "I'm tired" remembered a person called "tired".
             name = await asyncio.to_thread(the_name_they_tell, user_message)
             if name:
-                kg.remember_person(name, {"context": (user_message or "")[:200], "timestamp": time.time()})
+                await asyncio.to_thread(
+                    kg.remember_person, name, {"context": (user_message or "")[:200], "timestamp": time.time()},
+                )
 
-            # 4. Track questions Aura asked herself or was curious about
-            if "?" in aura_response and len(aura_response) > 30:
-                # Extract questions from Aura's response
-                for sentence in aura_response.split("?"):
-                    sentence = sentence.strip()
-                    if len(sentence) > 15 and len(sentence) < 200:
-                        # Only store genuinely curious questions, not rhetorical
-                        if any(
-                            w in sentence.lower()
-                            for w in ["what", "how", "why", "wonder", "curious"]
-                        ):
-                            kg.ask_question(sentence + "?", importance=0.5)
-                            break  # Max 1 question per exchange
+            # 3. The questions about the world her reply raises.
+            await hold_what_she_wonders(
+                aura_response, knowledge=kg, inquiries=ServiceContainer.get("inquiry_engine", default=None),
+            )
 
-        except (ImportError, AttributeError, RuntimeError) as e:
+        except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as e:
             _record_learning_degradation(
                 e,
                 action="skipped exchange learning after conversation learning pipeline failed",
