@@ -9,7 +9,6 @@ worth routing rather than discarding.
 """
 from __future__ import annotations
 
-import copy
 import logging
 import math
 import re
@@ -778,155 +777,6 @@ def _repair_live_user_surface_operational_status(
         )
 
 
-# What the model should actually DO about each rejection reason.
-#
-# A retry used to be handed the raw reason name and nothing else — "failed for:
-# generic_memory_pin_acknowledgement" — which is an internal token, not an
-# instruction. Measured live: the same draft was rejected three times with the
-# identical reason AND the identical validation hash, burning the turn's whole
-# budget on regenerating the same mistake, until "Request deadline reached at
-# token 23" ended it and the person got a refusal. A retry that does not say
-# what to fix is a wasted decode, and wasted decodes are what kill the turn.
-_SURFACE_RETRY_INSTRUCTIONS: dict[str, str] = {
-    "backend_symbolic_surface_leak": (
-        "Restate the same substantive answer in natural language without raw backend "
-        "enum names, internal variable names, or control identifiers."
-    ),
-    "corrupted_language": (
-        "Regenerate the complete answer in clean grammatical language. Do not copy any "
-        "malformed token from the rejected draft."
-    ),
-    "telemetry_path_wall": (
-        "Answer the request without dumping internal telemetry paths. Include a path only "
-        "when the user asked for that specific path and it is necessary to the answer."
-    ),
-    "unbounded_numeric_identifier": (
-        "Do not expose an unexplained internal numeric identifier. Preserve a long exact "
-        "number only when the user requested it or it is necessary to the answer."
-    ),
-    "generic_memory_pin_acknowledgement": (
-        "The user asked you to remember something AND asked something else in the "
-        "same turn. State the exact value you are keeping, then answer the rest of "
-        "the turn in full — a bare acknowledgement is not a reply."
-    ),
-    "truncated_tail": (
-        "End on a complete sentence. If the room is tight, say less and finish the "
-        "thought rather than stopping mid-clause."
-    ),
-    "reliability_diagnostic_too_thin": (
-        "Name the concrete mechanism — what happens, in what order, and what it "
-        "costs — instead of reassurance."
-    ),
-    "too_thin_for_reliability_turn": (
-        "Name the concrete mechanism and its consequence, not a summary judgement."
-    ),
-    "reliability_diagnostic_deflection": (
-        "Do not deflect. Say what the actual cause or consequence is, plainly."
-    ),
-    "too_thin_for_user_turn": (
-        "Say more than one clause: take a position and give the reason for it."
-    ),
-    "too_thin_for_open_ended_turn": (
-        "This was an open question. Develop an actual thought rather than a line."
-    ),
-    "generic_assistant_language": (
-        "Do not offer help, ask if there is anything else, or describe yourself as "
-        "an assistant. Answer as yourself."
-    ),
-    "question_back_non_answer": (
-        "Answer first, in your own words. A question back does not substitute for the answer."
-    ),
-    "low_signal_acknowledgement_placeholder": (
-        "An acknowledgement is not an answer. Say the substance."
-    ),
-}
-
-
-def _surface_retry_repair_instructions(reasons: list[str]) -> str:
-    """Actionable repair text for the reasons a draft was rejected for."""
-
-    seen: list[str] = []
-    for reason in list(reasons or [])[:8]:
-        instruction = _SURFACE_RETRY_INSTRUCTIONS.get(str(reason))
-        if instruction and instruction not in seen:
-            seen.append(instruction)
-    return (" " + " ".join(seen)) if seen else ""
-
-
-def _messages_with_user_surface_retry(
-    messages: Any,
-    reasons: list[str],
-    job: dict[str, Any] | None = None,
-) -> list[dict[str, Any]] | None:
-    """Her turn asked again as it was asked, with a reading of what happened to the draft that was not served.
-
-    This put a system message ahead of her turn: "The previous assistant draft failed the live user-surface quality
-    gate ... Regenerate ... avoid generic assistant identity, do not invent unsupported prior topics, do not mention
-    validation ...", with more instructions per reason. That is instruction on the path to her words (F06; Bryan's
-    rule, no prompt engineering, ever), and LIVE 13 November 2026 it ran on a draft a detector had wrongly thrown
-    away. Only text that is not her speech (core/conversation/surface_disposition.UNSPEAKABLE_REASONS) reaches here
-    now, and what her model is told is what became of her draft, as a reading at the head of the person's message:
-    the fact, never what to do about it.
-    """
-    del job  # what the draft was asked is in the messages; nothing else is added
-    if not isinstance(messages, list):
-        return None
-    retry_messages = copy.deepcopy(messages)
-    found = ", ".join(str(reason).replace("_", " ") for reason in list(reasons or [])[:8]) or "a check of its text"
-    reading = (f"[WHAT THE RECORD SAYS]\n- Your draft of this reply was not served; its text was found to carry: "
-               f"{found}.\n[END WHAT THE RECORD SAYS]\n\n")
-    for message in reversed(retry_messages):
-        if isinstance(message, dict) and str(message.get("role") or "").lower() == "user":
-            message["content"] = reading + str(message.get("content") or "")
-            return retry_messages
-    return retry_messages
-
-
-def _build_user_surface_quality_retry_prompt(
-    *,
-    tokenizer: Any,
-    messages: Any,
-    tools: Any,
-    fallback_prompt: Any,
-    reasons: list[str],
-    job: dict[str, Any] | None = None,
-    enable_thinking: bool | None = None,
-    reasoning_effort: str | None = None,
-) -> str:
-    retry_messages = _messages_with_user_surface_retry(messages, reasons, job)
-    if retry_messages is not None and hasattr(tokenizer, "apply_chat_template"):
-        try:
-            from core.brain.llm.chat_format import render_chat_template
-
-            # The same channel and effort as the draft being retried. Rendered
-            # with the template's defaults, the retry opened the channel at
-            # xhigh, which puts an effort sentence at the head of the prompt:
-            # the cache matched 3 tokens of it (2026-09-16), and the retry
-            # re-read a prompt the draft had just read.
-            rendered = render_chat_template(
-                tokenizer,
-                retry_messages,
-                tools=tools,
-                add_generation_prompt=True,
-                enable_thinking=enable_thinking,
-                reasoning_effort=reasoning_effort,
-            )
-            if rendered:
-                return str(rendered)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            _record_mlx_degradation(
-                exc,
-                action="continued live user-surface retry with prompt suffix after template render failed",
-                severity="warning",
-            )
-            logger.debug("Live surface retry template render failed: %s", exc)
-
-    # No chat template to render with: the draft's own prompt again, with nothing appended. A "[LIVE USER-SURFACE
-    # RETRY] ... Regenerate ..." block went here, instruction on the path to her words (F06).
-    del reasons, job
-    return str(fallback_prompt or "")
-
-
 def _prepare_clean_retry_kwargs(kwargs: dict[str, Any], *, structured: bool = False, said_before: bool = False) -> None:
     """Reset sampling after a corrupt/looping draft instead of amplifying it. One that said again what she had said is asked
     for as it was asked for: cooled, it is the same words once more."""
@@ -949,12 +799,6 @@ def _prepare_clean_retry_kwargs(kwargs: dict[str, Any], *, structured: bool = Fa
         _safe_int(kwargs.get("repetition_context_size"), 64),
         96,
     )
-
-
-def _self_claim_retry_uses_original_context(reasons: Any) -> bool:
-    """Self-claim correction resamples; it never adds a behavior instruction."""
-
-    return "self_claim_contradiction" in {str(reason) for reason in (reasons or ()) if str(reason)}
 
 
 def _surface_retry_is_futile(reasons: Any) -> bool:

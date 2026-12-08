@@ -157,6 +157,19 @@ class TestAPreviousReplyIsSomethingTheReaderSaw:
         assert talks_about_the_asking("Previous draft failed for missing numeric answer.") is True
         assert talks_about_the_asking("My earlier attempt was rejected.") is True
 
+    @pytest.mark.parametrize(
+        "said",
+        [
+            'I notice the shift when you say "continue on, try again" — that\'s not a new request, it\'s frustration with my last attempt.',
+            "In my earlier draft I used a network diagram to show what changed.",
+        ],
+    )
+    def test_a_reference_to_visible_work_does_not_prove_a_private_attempt(self, said):
+        from core.conversation.response_reliability import internal_task_prompt_leak_evidence
+
+        assert not talks_about_the_asking(said)
+        assert not internal_task_prompt_leak_evidence(said)
+
     def test_a_reply_treated_as_a_failed_internal_one_is_caught(self):
         """The word is innocent; what the sentence does with it is not."""
 

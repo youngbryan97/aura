@@ -3716,12 +3716,9 @@ from .mlx_worker_surface_repair import (  # noqa: E402
     _SELF_CLAIM_BOUNDARY_SUFFIX,  # noqa: F401
     _SELF_CONDITION_SIGNAL_INSTRUCTION,  # noqa: F401
     _SEMANTIC_COUNT_CONTRACT_RETRY_REASONS,
-    _SURFACE_RETRY_INSTRUCTIONS,  # noqa: F401
-    _build_user_surface_quality_retry_prompt,
     _exact_reply_token_requirement,  # noqa: F401
     _expand_user_surface_retry_budget,
     _job_needs_concrete_status_signal_guidance,  # noqa: F401
-    _messages_with_user_surface_retry,  # noqa: F401
     _normalize_surface_format,
     _ontology_retry_permitted,
     _prepare_clean_retry_kwargs,
@@ -3737,12 +3734,10 @@ from .mlx_worker_surface_repair import (  # noqa: E402
     _route_cooperative_partial_draft,
     _route_telemetry_sanitizer_draft,
     _salvage_exhausted_user_surface,
-    _self_claim_retry_uses_original_context,
     _semantic_count_contract_retry_instruction,  # noqa: F401
     _shrink_scaffold_to_context_window,
     _surface_rejected_draft_rank,  # noqa: F401
     _surface_retry_is_futile,
-    _surface_retry_repair_instructions,  # noqa: F401
     _surface_retry_wall_exceeded,
     _terminal_contract_refusal,
     _verify_contract_authority,
@@ -8848,9 +8843,11 @@ def _mlx_worker_loop(
                                                 try:
                                                     import core.conversation.response_reliability as _rr
 
-                                                    candidate = getattr(_rr, _repair_name)(
-                                                        response_text
-                                                    )
+                                                    repair = getattr(_rr, _repair_name)
+                                                    if repair is _rr.strip_internal_task_leak_sentences:
+                                                        candidate = repair(response_text, _surface_prompt_resolution(job).prompt)
+                                                    else:
+                                                        candidate = repair(response_text)
                                                     candidate_reasons = (
                                                         _surface_quality_failure_reasons(
                                                             job,
@@ -8946,23 +8943,12 @@ def _mlx_worker_loop(
                                                         "after structural truncation.",
                                                         kwargs.get("max_tokens"),
                                                     )
-                                                if _self_claim_retry_uses_original_context(
-                                                    rejection_reasons
-                                                ):
-                                                    prompt = her_retry_continues(job, original_prompt, original_messages, emitted_reply_preview)
-                                                else:
-                                                    prompt = her_retry_continues(job, (
-                                                        _build_user_surface_quality_retry_prompt(
-                                                            tokenizer=tokenizer,
-                                                            messages=original_messages,
-                                                            tools=tools,
-                                                            fallback_prompt=original_prompt,
-                                                            reasons=rejection_reasons,
-                                                            job=job,
-                                                            enable_thinking=native_thinking,
-                                                            reasoning_effort=native_effort,
-                                                        )
-                                                    ), original_messages, emitted_reply_preview)
+                                                # A rejection is internal evidence about this attempt. Putting
+                                                # it inside the user's message gives the next draft new text to leak
+                                                # and changes the request it is supposed to answer.
+                                                prompt = her_retry_continues(
+                                                    job, original_prompt, original_messages, emitted_reply_preview,
+                                                )
                                                 _prepare_clean_retry_kwargs(
                                                     kwargs,
                                                     structured=bool(

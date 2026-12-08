@@ -6420,7 +6420,7 @@ _ABOUT_HER_OWN_INSTRUCTIONS = re.compile(
 )
 
 
-def strip_internal_task_leak_sentences(reply_text: Any) -> str:
+def strip_internal_task_leak_sentences(reply_text: Any, asked: Any = "") -> str:
     """Remove the sentences that quote her scaffolding, keep the answer.
 
     Returns "" when nothing was removed or when too little is left to be an
@@ -6434,6 +6434,8 @@ def strip_internal_task_leak_sentences(reply_text: Any) -> str:
     is untouched, and the person keeps the reply they were owed.
     """
 
+    from core.utils.an_answer import talks_about_the_asking
+
     body = str(reply_text or "")
     if not body.strip():
         return ""
@@ -6442,6 +6444,7 @@ def strip_internal_task_leak_sentences(reply_text: Any) -> str:
         return bool(
             _INTERNAL_TASK_PROMPT_RE.search(fragment)
             or _ABOUT_HER_OWN_INSTRUCTIONS.search(fragment)
+            or talks_about_the_asking(fragment, str(asked or ""))
         )
 
     # Keep the separators so rejoining cannot fuse two sentences or lose the

@@ -43,6 +43,15 @@ def test_the_answer_stays():
     assert "a signal is not a feeling" in kept
 
 
+def test_an_internal_retry_reference_can_be_removed_before_another_decode():
+    first = "I can follow what you meant by comparing the new request with what you already asked for."
+    second = "I can explain my own response from the available decisions and evidence."
+    scaffolding = "The system just told me my previous draft was rejected for leaking internal machinery."
+    draft = f"{first} {scaffolding} {second}"
+    asked = "How are my requests and your responses understood?"
+    assert strip_internal_task_leak_sentences(draft, asked) == f"{first} {second}"
+
+
 def test_a_clean_reply_is_left_for_the_gate_to_pass():
     """No removal means no repair, which is how the caller tells them apart."""
     assert strip_internal_task_leak_sentences("Two plus two is four. The sky is blue.") == ""

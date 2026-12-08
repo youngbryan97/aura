@@ -176,12 +176,10 @@ _ENOUGH_TO_BE_MORE_THAN_AN_ANNOUNCEMENT = 5
 #: it quotes the exchange because the exchange is the subject. Judged as
 #: commentary, that repair returned None and the turn had nothing to serve.
 #:
-#: So draft and attempt are caught under any of the four adjectives, and a
-#: reply or answer only when the sentence goes on to treat it as a failed
-#: internal one.
+#: A reference to earlier work needs a predicate about a failed internal
+#: attempt. The reference alone can describe work both people saw.
 _ABOUT_ITS_OWN_ATTEMPTS = re.compile(
-    r"\b(?:previous|earlier|last|first)\s+(?:draft|attempt)\b"
-    r"|\b(?:previous|earlier|last|first)\s+(?:response|reply|answer)\s+"
+    r"\b(?:previous|earlier|last|first)\s+(?:draft|attempt|response|reply|answer)\s+"
     r"(?:failed|was\s+rejected|was\s+refused|did\s+not|was\s+missing)\b"
     r"|\bdraft\s+(?:failed|was\s+rejected|did\s+not)\b"
     r"|\b(?:the\s+)?contract\s+(?:says|requires|demands)\b"
