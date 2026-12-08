@@ -193,3 +193,20 @@ def test_with_no_record_of_a_better_one_her_habits_are_judged_by_her_games_again
     examined_by, close = _the_examiner_of_how_she_looks("A Board App", {}, NOBODYS_GAME, SimpleNamespace())
     assert examined_by is None
     close()
+
+
+def test_no_pair_is_played_once_she_is_called_away() -> None:
+    played: list = []
+    run = trying.Trying.begun(["shorten_by"], {"shorten_by": 2.25}, pairs_given=400, seed=3)
+    run.one_pair = lambda *args, **kwargs: played.append(1)
+    weights = first_weights(NOBODYS_GAME)
+    assert run.a_round(NOBODYS_GAME, weights, 10, 30.0, called_away=lambda: True) is None
+    assert played == []
+    calls: list = []
+
+    def away_after_three() -> bool:
+        calls.append(1)
+        return len(calls) > 3
+
+    assert run.a_round(NOBODYS_GAME, weights, 10, 30.0, called_away=away_after_three) is None
+    assert len(played) == 3

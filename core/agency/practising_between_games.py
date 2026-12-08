@@ -159,7 +159,7 @@ def _prepare_some(name: str) -> int:
                                 threads=_cores_to_practise_with(),
                                 doubtful=lambda position, move: rules.seen_going_there(position, move) < SEEN_TO_BELIEVE,
                                 answering=answering, answering_named=answering_named, search=look,
-                                by_a_better_one=judge)
+                                by_a_better_one=judge, called_away=_called_away)
     finally:
         if held_judge is not None:
             held_judge.__exit__(None, None, None)
@@ -577,7 +577,8 @@ def _one_rehearsal(name: str, written: tuple[int, int]) -> dict[str, Any] | None
         examined_by, close = _the_examiner_of_how_she_looks(name, kept, family, rehearsal)
         try:
             rehearsal.last = a_round_of_trying(rehearsal, family, seconds=float(_HELD["round_s"]),
-                                               examined_by=examined_by, threads=_cores_to_practise_with())
+                                               examined_by=examined_by, threads=_cores_to_practise_with(),
+                                               called_away=_called_away)
         finally:
             close()
     else:

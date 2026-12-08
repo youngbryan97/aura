@@ -158,10 +158,11 @@ class Trying:
         return self.played >= self.pairs_given
 
     def a_round(self, family: Any, weights: Any, nodes: int, seconds: float, *, pair: Pairing | None = None,
-                by: str = HERSELF) -> str | None:
+                by: str = HERSELF, called_away: Callable[[], bool] | None = None) -> str | None:
         """Pairs played for about ``seconds``, each judged by ``pair`` (named ``by``): the habits moved while the
         pairs given last, then what they found played against hers. "better" or "no better" once the sequential test
-        decides (undecided after as many pairs as the run was given is no better); None while it goes on."""
+        decides (undecided after as many pairs as the run was given is no better); None while it goes on, and where
+        ``called_away`` says she is wanted elsewhere before the next pair."""
         import statistics
         import time
 
@@ -173,6 +174,8 @@ class Trying:
             self.tested, self.tested_by = [], by
         began = time.monotonic()
         while time.monotonic() - began < seconds:
+            if called_away is not None and called_away():
+                return None
             if not self.done():
                 self.one_pair(family, weights, nodes, pair)
                 continue
@@ -324,7 +327,8 @@ def wants_a_round(rehearsal: Any) -> bool:
 
 
 def a_round_of_trying(rehearsal: Any, family: Any, seconds: float,
-                      examined_by: tuple[str, Callable[[], Any]] | None = None, *, threads: int = 1) -> dict[str, Any]:
+                      examined_by: tuple[str, Callable[[], Any]] | None = None, *, threads: int = 1,
+                      called_away: Callable[[], bool] | None = None) -> dict[str, Any]:
     """One round of setting how she looks: a run begun where none is under way, its pairs played for about
     ``seconds``, and what it found kept in the weights she plays by where the test finds it better. ``examined_by``,
     where given, is the examiner's name and a way to play it: every pair is judged by games against it, from
@@ -349,7 +353,7 @@ def a_round_of_trying(rehearsal: Any, family: Any, seconds: float,
             run.against = {}
         ladder = Ladder.from_dict(run.against)
         pair = against_the_examiner(player, ladder, threads=threads)
-    said = run.a_round(family, weights, LONGER_LOOK_NODES, seconds, pair=pair, by=by)
+    said = run.a_round(family, weights, LONGER_LOOK_NODES, seconds, pair=pair, by=by, called_away=called_away)
     if ladder is not None:
         run.against = ladder.as_dict()
     last: dict[str, Any] = {"tried": "how she looks", "felt": len(run.names), "moving": run.played,

@@ -205,7 +205,7 @@ class Prepared:
     def prepare(self, family: Any, start: Any, weights: Any, *, they_answered: Any = None, went_wrong: Any = None,
                 positions: int, plies: int, seconds: float = LOOKS_FOR_S, threads: int = 1, search: Any = None,
                 doubtful: Any = None, among_equals: bool = False, answering: Any = None,
-                answering_named: str = "", by_a_better_one: str = "") -> int:
+                answering_named: str = "", by_a_better_one: str = "", called_away: Any = None) -> int:
         """Spends up to ``positions`` looks of ``seconds`` on the situations she expects to meet and has not worked
         out, walking from ``start`` through her own answers and the other side's, ``plies`` turns deep at most: each
         look goes to the one the largest share of her games reach, by the answers they have given on the way. A move
@@ -225,8 +225,8 @@ class Prepared:
         six. An ask costs the share of a look its time comes to: against a program that answers at once, asking takes
         none of her looks, and against one that thinks for a few seconds, a few seconds' worth. With
         ``by_a_better_one`` (the name of the judge her record shows better than her look whose look ``search`` is),
-        each answer is kept as that judge's, to stand at the board whatever her own judgement becomes. How many
-        situations it worked out or asked about."""
+        each answer is kept as that judge's, to stand at the board whatever her own judgement becomes. No look or ask
+        is begun once ``called_away`` says she is wanted elsewhere. How many situations it worked out or asked about."""
         from core.agency.pieces_by_their_kind import FIRST, after, moves
         from core.agency.playing_pieces_by_kind import _a_place as _a_place_alone
         from core.agency.playing_pieces_by_kind import _named
@@ -241,6 +241,8 @@ class Prepared:
         done = asked = 0
         asking_s = 0.0
         while done + asking_s / max(seconds, 1e-9) < positions:
+            if called_away is not None and called_away():
+                break
             theirs: list[tuple[Any, list[Any], int, str, float, Any]] = []
             unasked: list[tuple[Any, list[Any], int, str, float]] = []
             doubted: list[tuple[Any, list[Any], int, str, float]] = []

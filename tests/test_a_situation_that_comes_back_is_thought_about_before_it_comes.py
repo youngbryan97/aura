@@ -347,3 +347,21 @@ def test_a_kind_of_practice_that_pays_as_often_in_less_time_is_chosen_more() -> 
     assert chosen.count("quick") > 2 * chosen.count("slow") and chosen.count("slow") >= 2
     again = WherePracticePays.from_memory(pays.as_memory())
     assert again.ranked(["slow", "quick"]) == pays.ranked(["slow", "quick"])
+
+
+def test_no_look_is_begun_once_she_is_called_away() -> None:
+    """A round of thinking ahead runs in a thread, which is not stopped with the task that began it: it asks before
+    each look whether a game of hers has begun or she is stopping."""
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+    searched: list = []
+    calls: list = []
+
+    def away_after_two() -> bool:
+        calls.append(1)
+        return len(calls) > 2
+
+    done = Prepared().prepare(CHESS, start, weights, positions=6, plies=6, search=_a_quick_look(searched),
+                              called_away=away_after_two)
+    assert done == 2 and len(searched) == 2
+    assert Prepared().prepare(CHESS, start, weights, positions=6, plies=6, search=_a_quick_look([]),
+                              called_away=lambda: True) == 0
