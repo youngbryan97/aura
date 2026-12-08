@@ -36,6 +36,7 @@ from core.runtime.argument_types import (
     ClauseContent,
     OperationField,
     OperationInput,
+    OperationPayload,
     PrepositionalOperand,
     UnresolvedEndpoint,
     WebAddress,
@@ -64,6 +65,7 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 
 class HttpRequestInput(OperationInput):
     operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send"})
+    operation_protocol: ClassVar[str] = "HTTP"
 
     @staticmethod
     def excludes_operation_effect(positive: str, denied: str) -> bool:
@@ -93,7 +95,10 @@ class HttpRequestInput(OperationInput):
         None, description="Query-string parameters, appended to the URL."
     )
     headers: dict[str, str] | None = Field(None, description="Request headers.")
-    json_body: Annotated[dict[str, Any] | list[Any] | None, OperationField("method", frozenset(WRITE_METHODS))] = Field(
+    json_body: Annotated[
+        dict[str, Any] | list[Any] | None, OperationPayload("JSON", "to"),
+        OperationField("method", frozenset(WRITE_METHODS)),
+    ] = Field(
         None, description="JSON request body, for methods that take one."
     )
     timeout_seconds: Annotated[

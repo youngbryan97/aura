@@ -91,13 +91,15 @@ def _active_scope() -> SharedPastScope | None:
     return scope
 
 
-def _requested_result_delivery(form: type, root: Any) -> tuple[str, Any, set[int]] | None:
-    """Bind a following request to return a declared number of results."""
+def _requested_result_count(
+    form: type, root: Any, *, delivery: bool,
+) -> tuple[str, Any, set[int]] | str | None:
+    """Read a result count from the governing act's declared result noun."""
     from core.conversation.request_coverage import _count_value
 
     fields = [
         (name, info, rule) for name, info in form.model_fields.items() for rule in info.metadata
-        if isinstance(rule, InquiryResultCount) and rule.delivery == root.lemma_
+        if isinstance(rule, InquiryResultCount) and (not delivery or rule.delivery == root.lemma_)
     ]
     nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "NOUN"]
     if len(fields) != 1 or len(nouns) != 1:
@@ -105,15 +107,17 @@ def _requested_result_delivery(form: type, root: Any) -> tuple[str, Any, set[int
     name, info, rule = fields[0]
     noun, = nouns
     quantity = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
-    if noun.lemma_ != rule.unit or len(quantity) != 1:
+    if noun.lemma_ != rule.unit or not quantity:
         return None
+    if len(quantity) != 1:
+        return "The source needs one unambiguous result count."
     numeral, = quantity
     count = _count_value(numeral.text)
     if count is None:
-        return None
+        return "The requested result count could not be read."
     valid, value = _could_be(Held(count, "number", rule.unit, "what was said"), info)
     if not valid:
-        return None
+        return "The requested count is outside this source's supported range."
     tokens = {root.i, noun.i, numeral.i}
     tokens.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     return name, value, tokens
@@ -202,12 +206,16 @@ def _read_direct_source(
     if len(remaining) == 1:
         position, = remaining
         follower = document[position]
-        if follower.i > predicate.i and (delivery := _requested_result_delivery(form, follower)):
-            name, value, delivery_tokens = delivery
-            if name in fixed:
-                return None, "The requested count conflicts with the named source's scope."
-            fixed[name] = value
-            remaining = frozenset()
+        if follower.i > predicate.i:
+            delivery = _requested_result_count(form, follower, delivery=True)
+            if isinstance(delivery, str):
+                return None, delivery
+            if delivery is not None:
+                name, value, delivery_tokens = delivery
+                if name in fixed:
+                    return None, "The requested count conflicts with the named source's scope."
+                fixed[name] = value
+                remaining = frozenset()
     if remaining or acts.count(predicate.lemma_.casefold()) != 1:
         if not topics and acts == [operation]:
             observations = held_in(request)
@@ -510,4 +518,17 @@ def bind_registered_inquiry_arguments(
     extra = dict(source.parameters)
     if extra.keys() & bound.given.keys():
         return None, "The inquiry conflicts with the active source's scope"
-    return bound.given | extra, ""
+    arguments = bound.given | extra
+    written = _written_in(request)
+    document, _ = _read_as_asked(_in_plain_words(request, written)[0])
+    if document is not None:
+        sentence, = tuple(document.sents)  # The source proof covers one sentence.
+        count = _requested_result_count(form, sentence.root, delivery=False)
+        if isinstance(count, str):
+            return None, count
+        if count is not None:
+            name, value, _ = count
+            if name in arguments and arguments[name] != value:
+                return None, "The requested count conflicts with another binding."
+            arguments[name] = value
+    return arguments, ""

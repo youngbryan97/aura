@@ -84,6 +84,7 @@ from core.runtime.argument_types import (
     IntervalEndpoint,
     LiteralAction,
     OperationField,
+    OperationPayload,
     PrepositionalOperand,
     RelativeQuantity,
     SequenceComponent,
@@ -3468,6 +3469,12 @@ def bind_exact_operation_request(
         return None, ""
     selector, = selectors
     operations = operation_argument_contracts(form, selector)
+    if "{" in said or "[" in said:
+        from core.cognition.structured_operation_arguments import bind_written_payload
+
+        structured = bind_written_payload(form, said, selector=selector, operations=operations, eligible=eligible)
+        if structured is not None:
+            return structured
     denial = _independent_operation_denial(form, said, operations)
     if denial is not None:
         clause, positive = denial
@@ -3925,7 +3932,7 @@ def _operation_carrier(
     if root.lemma_ not in carriers:
         return None
     selector_info = form.model_fields[selector]
-    mention = _operation_mentions(said, selector_info, operations)
+    mention = _operation_mentions(said, selector_info, operations, document=document)
     if mention.conflicted or mention.choice is None:
         return None
     roles = {rule.label for rule in _argument_metadata(selector_info) if isinstance(rule, ArgumentRole)}
@@ -3947,11 +3954,30 @@ def _nominal_operation(
     """Recognize an operation's declared event noun and literal complement."""
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
+    protocol = getattr(form, "operation_protocol", "")
+    protocol_at = None
+    if protocol:
+        operators = "|".join(re.escape(operation) for operation in operations if operation.isupper())
+        if operators:
+            labels = [rule.label for rule in _argument_metadata(form.model_fields[selector])
+                      if isinstance(rule, ArgumentRole)]
+            for label in labels:
+                expression = rf"(?<!\w){re.escape(protocol)}(?=\s+(?:{operators})\s+{re.escape(label)}\b)"
+                matches = tuple(re.finditer(expression, plain))
+                if len(matches) == 1:
+                    protocol_at = matches[0].start()
+                    plain = plain[:protocol_at] + " " * len(protocol) + plain[protocol_at + len(protocol):]
+                    break
     doc, ahead = _read_as_asked(plain)
     reading = _operation_carrier(form, selector, operations, doc, said)
     if reading is None:
         return None
     root, noun, operator, _ = reading
+    if protocol_at is not None and (
+        operator.idx - ahead < protocol_at + len(protocol)
+        or plain[protocol_at + len(protocol):operator.idx - ahead].strip()
+    ):
+        return None
     bindings = [(kind, rule.preposition)
                 for info in form.model_fields.values()
                 if ClauseContent.DIRECT_OPERAND in _argument_metadata(info)
@@ -3995,6 +4021,10 @@ def unresolved_named_endpoint_request(
     selector, = selectors
     operations = operation_argument_contracts(form, selector)
     document, ahead = _read_as_asked(said)
+    if document is not None:
+        sentences = tuple(document.sents)
+        if len(sentences) > 1 and requested_predicates(document) == {sentences[0].root.i}:
+            return unresolved_named_endpoint_request(form, said[:sentences[0].end_char - ahead], eligible=eligible)
     reading = _operation_carrier(form, selector, operations, document, said)
     if reading is None:
         return None
@@ -4543,11 +4573,15 @@ class _OperationMention:
     has_name: bool = False
 
 
-def _operation_mentions(said: str, info: Any, options: Collection[str]) -> _OperationMention:
+def _operation_mentions(
+    said: str, info: Any, options: Collection[str], *, document: Any = None,
+) -> _OperationMention:
     """Read an operation named as a requested predicate or a declared object modifier."""
     names = {one.casefold().replace("_", " "): one for one in options}
     plain = _in_plain_words(said, _written_in(said))[0]
-    doc, _ = _read_as_asked(_operation_grammar(plain, options))
+    doc = document
+    if doc is None:
+        doc, _ = _read_as_asked(_operation_grammar(plain, options))
     if doc is None:
         return _OperationMention(conflicted=bool(plain.strip()), has_name=bool(plain.strip()))
     predicates = requested_predicates(doc)

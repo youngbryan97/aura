@@ -1,0 +1,115 @@
+"""Bind a structured payload whose request names its notation and destination."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections.abc import Collection, Mapping
+from typing import Any
+
+from core.cognition.what_each_input_is import (
+    Held, Inputs, _argument_metadata, _back, _could_be, _in_plain_words, _operation_grammar,
+    _read_as_asked, _semantic_type, _written_in, requested_predicates, the_verbs_asked_of_her,
+)
+from core.runtime.argument_types import ClauseContent, OperationPayload
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return result
+
+
+def _reject_nonfinite(_text: str) -> None:
+    raise ValueError("nonfinite JSON quantity")
+
+
+def _finite_decimal(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        _reject_nonfinite(text)
+    return value
+
+
+_JSON = json.JSONDecoder(object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite, parse_float=_finite_decimal)
+
+
+def bind_written_payload(
+    form: Any, said: str, *, selector: str, operations: Mapping[str, Any], eligible: Collection[str],
+) -> tuple[Inputs | None, str] | None:
+    """Require one complete JSON value after a colon in an affirmative request."""
+    fields = form.model_fields
+    payloads = [(name, rule) for name, info in fields.items() for rule in _argument_metadata(info)
+                if isinstance(rule, OperationPayload)]
+    if len(payloads) != 1:
+        return None
+    openings = tuple(re.finditer(r":\s*(?P<payload>[{\[])", said))
+    if not openings:
+        return None
+    opening = openings[0]
+    prefix = said[:opening.start()]
+    written = _written_in(prefix)
+    plain, positions = _in_plain_words(prefix, written)
+    document, ahead = _read_as_asked(_operation_grammar(plain, operations))
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    selected = next((name for name in operations if name.casefold() == root.lemma_.casefold()), None)
+    if (selected is None or selected.casefold() not in eligible or requested_predicates(document) != {root.i}
+            or the_verbs_asked_of_her(document.text) != [root.lemma_]):
+        return None
+    field, rule = payloads[0]
+    fields_active = operations[selected]
+    if field not in fields_active.required | fields_active.optional:
+        return None, "This operation does not accept a structured payload."
+
+    markers = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.text.upper() == rule.notation]
+    destinations = [(preposition, operand) for preposition in root.children
+                    if preposition.dep_ == "prep" and preposition.lemma_ == rule.destination_relation
+                    for operand in preposition.children if operand.dep_ == "pobj" and operand.idx - ahead in positions]
+    if len(markers) != 1 or len(destinations) != 1:
+        return None
+    marker, = markers
+    (preposition, operand), = destinations
+    sort, literal, start, end = written[positions[operand.idx - ahead]]
+    datum = Held(literal, sort, "structured operation destination", "what was said", (start, end))
+    matching = []
+    for name, info in fields.items():
+        kind = _semantic_type(info)
+        if kind is None or ClauseContent.DIRECT_OPERAND not in _argument_metadata(info):
+            continue
+        valid, value = _could_be(datum, info, kind)
+        if valid:
+            matching.append((name, value))
+    if len(matching) != 1:
+        return None
+    destination, address = matching[0]
+    covered = {root.i, marker.i, preposition.i, operand.i}
+    covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
+    covered.update(word.i for noun in (marker, operand) for word in noun.children
+                   if word.dep_ == "det" and {"Art", "Dem"}.intersection(word.morph.get("PronType")))
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           for word in document if word.idx >= ahead):
+        return None, "The structured request still has an unresolved qualifier."
+
+    first = opening.start("payload")
+    try:
+        value, last = _JSON.raw_decode(said, first)
+    except (ValueError, RecursionError):
+        return None, "The payload needs one complete JSON value with distinct keys."
+    if said[last:].strip(" .!?\t\r\n") or not isinstance(value, (dict, list)):
+        return None, "The payload needs one object or array with a clear boundary."
+    arguments = {selector: selected, destination: address, field: value}
+    if fields_active.required - arguments.keys():
+        return None, "The structured operation needs more required inputs."
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    operator = (_back(written, root.idx - ahead),
+                _back(written, root.idx + len(root.text) - ahead))
+    sources = {
+        selector: Held(selected, "operation", "requested operation", datum.source, operator, utterance_digest=digest),
+        destination: Held(address, sort, datum.part, datum.source, datum.at, utterance_digest=digest),
+        field: Held(value, "json", "exact structured payload", datum.source, (first, last), utterance_digest=digest),
+    }
+    return Inputs(arguments, sources), ""

@@ -57,6 +57,7 @@ def test_command_instrument_keeps_the_operation_and_requests_an_exact_name():
 @pytest.mark.parametrize("said,want", [
     ("Could you issue a HEAD request for https://example.org/notes?", {"method": "HEAD"}),
     ("Send a GET request to https://example.org/notes.", {"method": "GET"}),
+    ("Make an HTTP GET request to https://example.org/notes.", {"method": "GET"}),
     ("HEAD https://example.org/notes with a 2-second timeout.", {"method": "HEAD", "timeout_seconds": 2.0}),
     ("GET https://example.org/notes, but do not POST to it.", {"method": "GET"}),
 ])
@@ -70,7 +71,7 @@ def test_named_http_method_covers_its_endpoint_and_attached_options(said, want):
 
 
 def test_named_http_method_cannot_create_an_unobserved_endpoint():
-    request = "Could you make a HEAD request to the census endpoint?"
+    request = "Could you make a HEAD request to the census endpoint? I still need its address."
     held = unresolved_named_endpoint_request(HttpRequestInput, request, eligible={"head"})
     assert held is not None
     assert held.operation == "head" and held.observed == {"method": "HEAD"}
@@ -78,6 +79,30 @@ def test_named_http_method_cannot_create_an_unobserved_endpoint():
     assert not unresolved_named_endpoint_request(
         HttpRequestInput, "Could you make a HEAD request every hour?", eligible={"head"},
     )
+
+
+def test_structured_operation_binds_the_complete_payload_at_its_owned_span():
+    request = 'PATCH this JSON to https://example.org/labels/7: {"label":"ink","batch":[2,3]}.'
+    result, detail = bind_exact_operation_request(HttpRequestInput, request, eligible={"patch"})
+    assert not detail and result is not None
+    assert result.given == {
+        "method": "PATCH", "url": "https://example.org/labels/7", "json_body": {"label": "ink", "batch": [2, 3]},
+    }
+    payload = result.came_from["json_body"]
+    assert request[slice(*payload.at)] == '{"label":"ink","batch":[2,3]}'
+    assert payload.utterance_digest == hashlib.sha256(request.encode()).hexdigest()
+    assert bind_exact_operation_request(HttpRequestInput, request, eligible={"get"})[0] is None
+
+
+@pytest.mark.parametrize("request_text", [
+    'GET this JSON to https://example.org/labels/7: {"label":"ink"}.',
+    'PATCH this JSON to https://example.org/labels/7: {"label":"ink","label":"sand"}.',
+    'PATCH this JSON to https://example.org/labels/7: {"batch":NaN}.',
+    'PATCH this JSON to https://example.org/labels/7: {"label":"ink"}. Then open the link.',
+    'Do not PATCH this JSON to https://example.org/labels/7: {"label":"ink"}.',
+])
+def test_payload_as_text_cannot_supply_a_different_effect(request_text):
+    assert bind_exact_operation_request(HttpRequestInput, request_text, eligible={"get", "patch"})[0] is None
 
 
 @pytest.mark.parametrize("range_text", ["14–16", "14-16", "14 through 16"])

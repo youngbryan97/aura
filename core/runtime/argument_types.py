@@ -327,6 +327,18 @@ class SequenceComponent:
 
 
 @dataclass(frozen=True, slots=True)
+class OperationPayload:
+    """A structured operand introduced by a named, clause-local reference."""
+
+    notation: Literal["JSON"]
+    destination_relation: str
+
+    def __post_init__(self) -> None:
+        if self.notation != "JSON" or not self.destination_relation.isalpha():
+            raise ValueError("a structured operand needs a supported notation and destination relation")
+
+
+@dataclass(frozen=True, slots=True)
 class OperationField:
     """When a schema field participates in a declared operation."""
 

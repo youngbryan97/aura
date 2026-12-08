@@ -282,3 +282,7 @@ def test_an_explicit_public_source_and_quoted_topic_bind_without_assignment_scor
         assert bind_observed_read_arguments(alias, said) == (None, "")
         named, detail = bind_observed_read_arguments(canonical, f"Run a web search for `{topic}`.")
         assert named is not None and named["query"] == topic and not detail
+        counted, detail = bind_observed_read_arguments(
+            canonical, f"Find three articles on the web about `{topic}`.",
+        )
+        assert counted is not None and counted["query"] == topic and counted["num_results"] == 3 and not detail

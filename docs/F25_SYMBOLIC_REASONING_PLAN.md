@@ -110,6 +110,22 @@ The exactness and typed-gap gates both failed. The previously inspected regressi
 signed-app checks exercise specific requests and remain separate evidence. Preserve this holdout
 as a record of the tested revision. A later closure measurement requires a newly sealed suite.
 
+### Binding repairs from the next development pass
+
+The foreground reader now keeps a named source's scope while it asks for a missing topic.
+Bound result counts come from the source's declared result unit. A recognized local source
+or an explicit HTTP method cannot fall through to a public web lookup when its binding is
+open. File ranges, method names, structured payloads and separate artifact settings each
+carry evidence from their clause. Pending dispatches preserve known inputs and list the
+required fields still missing.
+
+The inspected 52-case ingress regression passed with 41 exact handoffs and 11 typed
+clarifications. A supplemental development suite found zero wrong handoffs after the
+source-ownership repair. It still missed the exactness and typed-gap requirements, so
+unified binding remains open. The new replay gate checks the proportion of exact fully
+specified requests, validates each expected pending contract, and fails if any wrong
+handoff occurs on either turn. It records calls at both the skill and action boundaries.
+
 For a supplied injective coordinate-wise affine transition, the space carries its previous cuts forward
 and intersects the resulting possibilities with the next observation. Transitions that merge states need
 an image representation that accounts for overlapping predecessors.
