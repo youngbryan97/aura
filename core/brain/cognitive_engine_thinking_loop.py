@@ -1182,10 +1182,23 @@ class _RunsTheThinkingLoop:
         if last_msg and not is_background and not this_turn_is_a_measurement():
             from core.phases.learning_phase import read_what_the_turn_was_worth
 
+            exchange = None
+            if _is_foreground_turn:
+                from core.conversation.runtime_notice import is_the_runtimes_notice
+                from core.conversation.user_surface_contract import resolve_user_surface_prompt
+
+                visible = resolve_user_surface_prompt(context)
+                answer = str(last_msg.get("content") or "")
+                exchange = ()
+                if visible.bound and visible.valid:
+                    exchange = (visible.prompt,)
+                    if answer and not is_the_runtimes_notice(answer):
+                        exchange += (answer,)
             await read_what_the_turn_was_worth(
                 state,
                 person=str((context or {}).get("user_id") or ""),
-                sent_from=str(origin or "") if self._is_user_facing_origin(origin) else "",
+                sent_from=str(origin or "") if _is_foreground_turn else "",
+                exchange=exchange,
             )
         if last_msg:
             self.autopoiesis.experience_friction(objective[:20], 0.05)

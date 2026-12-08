@@ -117,6 +117,8 @@ def test_what_was_said_is_the_newest_message_and_her_answer_after_it():
                 {"role": "assistant", "content": "an older answer"},
                 {"role": "user", "content": "How does a limpet find its scar?"},
                 {"role": "assistant", "content": "By fit. The scar is its own shape."},
+                {"role": "tool", "content": "Raw unrelated output"},
+                {"role": "thought", "content": "Private notes about the result"},
             ],
             last_response="an older answer",
         )
@@ -126,6 +128,20 @@ def test_what_was_said_is_the_newest_message_and_her_answer_after_it():
         "By fit. The scar is its own shape.",
     ]
     assert learning_phase._said_this_turn(state) == []
+
+
+def test_an_unanswered_exchange_does_not_teach_an_older_reply_and_a_repeat_counts():
+    from core.phases import learning_phase
+
+    question = {"role": "user", "content": "What is it made of?", "timestamp": 3}
+    state = SimpleNamespace(cognition=SimpleNamespace(
+        working_memory=[question, {"role": "system", "content": "Background evidence"}],
+        last_response="An answer to a different question.",
+    ))
+    assert learning_phase._said_this_turn(state) == ["What is it made of?", ""]
+    assert learning_phase._said_this_turn(state) == []
+    state.cognition.working_memory.append({**question, "timestamp": 4})
+    assert learning_phase._said_this_turn(state) == ["What is it made of?", ""]
 
 
 def test_the_loop_that_serves_chat_reads_the_turn_once_she_has_answered():

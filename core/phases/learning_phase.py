@@ -137,18 +137,21 @@ def _said_this_turn(state: AuraState) -> list[str]:
     """
     cognition = getattr(state, "cognition", None)
     heard = answered = ""
+    question_at = reply_at = None
     # The newest thing somebody said, and what she said after it. Her answer
     # is in working memory before it is committed as her last response.
     for entry in list(getattr(cognition, "working_memory", []) or []):
         if not isinstance(entry, dict):
             continue
         content = str(entry.get("content", "") or "")
-        if str(entry.get("role", "")).lower() == "user":
+        role = str(entry.get("role", "")).lower()
+        if role == "user":
             heard, answered = content, ""
-        elif heard and content:
+            question_at, reply_at = entry.get("timestamp"), None
+        elif role in {"assistant", "aura"} and heard and content and not is_the_runtimes_notice(content):
             answered = content
-    answered = answered or str(getattr(cognition, "last_response", "") or "")
-    exchange = (heard, answered)
+            reply_at = entry.get("timestamp")
+    exchange = (question_at, reply_at, heard, answered)
     if not heard or exchange == getattr(_said_this_turn, "last", None):
         return []
     _said_this_turn.last = exchange
@@ -197,7 +200,9 @@ def _how_they_are_reaches_her(who: str) -> None:
 
 
 @timed_as("turn_learning")
-async def read_what_the_turn_was_worth(state: AuraState, *, person: str = "", sent_from: str = "") -> None:
+async def read_what_the_turn_was_worth(
+    state: AuraState, *, person: str = "", sent_from: str = "", exchange: tuple[str, ...] | None = None,
+) -> None:
     """Read the turn that just ended against what she expected, and teach by it.
 
     Its own function because the rest of this phase waits for a background
@@ -254,7 +259,7 @@ async def read_what_the_turn_was_worth(state: AuraState, *, person: str = "", se
                 await asyncio.to_thread(
                     get_what_she_wants().started, who, "conversation", label=who.split(":", 1)[1],
                 )
-            said = _said_this_turn(state)
+            said = _said_this_turn(state) if exchange is None else list(exchange)
             # Whoever the turn was with, named by the door it came through or
             # by her own reading of who was in it. A turn through the kernel
             # arrives with no place on it.

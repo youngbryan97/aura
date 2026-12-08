@@ -112,12 +112,18 @@ def test_the_reply_is_still_extracted_after_an_uncommitted_turn(fail_closed_and_
 def test_quick_reply_commits_the_derived_state_and_reads_the_admitted_user_words(monkeypatch):
     from core.brain.cognitive_engine import CognitiveEngine
     from core.brain.types import ThinkingMode, Thought
+    from core.phases import learning_phase
     from core.state.aura_state import AuraState
 
     first = AuraState.default()
+    first.cognition.working_memory.extend([
+        {"role": "user", "content": "An old question"},
+        {"role": "assistant", "content": "An old answer"},
+    ])
     visible = "The shoreline disappeared behind the fog."
     spoken = []
     committed = []
+    exchanges = []
 
     class ConversationalDynamicsPhase:
         async def execute(self, state, *, objective):
@@ -131,14 +137,20 @@ def test_quick_reply_commits_the_derived_state_and_reads_the_admitted_user_words
         committed.append(state.cognition.discourse_depth)
         return "bypassed_test_isolation", state
 
+    async def learn(_state, **evidence):
+        exchanges.append(evidence["exchange"])
+
     engine = CognitiveEngine()
     engine._phases = [ConversationalDynamicsPhase()]
     monkeypatch.setattr(engine, "_run_thinking_loop_should_bypass_commit", commit)
+    monkeypatch.setattr(learning_phase, "read_what_the_turn_was_worth", learn)
     reply = Thought(id="test-quick", content=REPLY, mode=ThinkingMode.FAST, confidence=0.6)
     thought = asyncio.run(engine._run_thinking_loop(
         first, "An assembled objective with runtime evidence", ThinkingMode.FAST, "desktop_ui",
-        context={"visible_user_message": visible}, is_background=False, timeout_s=30.0,
+        context={"visible_user_message": visible, "suppress_user_memory_append": True},
+        is_background=False, timeout_s=30.0,
         precomputed_direct_reply=reply,
     ))
     assert thought.content == REPLY
     assert spoken == [visible] and committed == [4]
+    assert exchanges == [(visible, REPLY)]
