@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import os
 import random
 import threading
 import time
@@ -88,26 +87,19 @@ async def run_io_bound(func, *args, **kwargs):
 
 
 
-def _who_starved_the_loop(process_cores: float | None, ran_meanwhile: str = "") -> str:
-    """Say whether the loop waited on its own process or on the host, and which threads ran."""
-    try:
-        load = os.getloadavg()[0] / max(1, os.cpu_count() or 1)
-    except (OSError, AttributeError):
-        load = None  # not a failure: a host with no load average says none
-    parts = []
+def _starvation_evidence(process_cores: float | None, ran_meanwhile: str = "") -> str:
+    """Describe the lag sample and the host load over its separate window."""
+    from core.runtime.resource_observation import get_resource_observer
+
+    load = get_resource_observer().host_load_per_core()
+    parts = ["The cause of the wait is undetermined."]
     if process_cores is not None:
-        parts.append(f"the rest of this process used {process_cores:.2f} cores meanwhile")
+        parts.append(f"Other threads in this process used {process_cores:.2f} cores during the sample.")
     if load is not None:
-        parts.append(f"host load {load:.2f} per core")
-    reading = "; ".join(parts)
-    if load is not None and load >= 0.9:
-        verdict = "The host is not scheduling it"
-    elif process_cores is not None and process_cores >= 0.5:
-        verdict = "Its own process held it (the GIL or threads it started), not the host"
-    else:
-        verdict = "Neither the host nor this process was busy: the loop thread was waiting on something outside Python"
-    said = f"{verdict} ({reading})." if reading else f"{verdict}."
-    return f"{said} {ran_meanwhile}" if ran_meanwhile else said
+        parts.append(f"One-minute host load averaged {load:.2f} per core.")
+    if ran_meanwhile:
+        parts.append(ran_meanwhile)
+    return " ".join(parts)
 
 class RobustLock:
     """
@@ -829,26 +821,18 @@ class EventLoopMonitor:
     def _note_starvation(
         self, lag: float, loop_share: float, *, process_cores: float | None = None, ran_meanwhile: str = ""
     ) -> None:
-        """Lag the loop did not cause: counted, said once a minute, not a breach.
-
-        Who did is read rather than assumed. A loop thread that got a few
-        percent of a core while the rest of this process ran is waiting on its
-        own process (the GIL, or threads it started); while the host's run queue
-        is full, it is the host. It said "the host is not scheduling it" either
-        way: on the third day run (6 November 2026) 30 times, with the Mac 77%
-        idle and a load average under 3 on its cores.
-        """
+        """Count low-CPU lag and report its observations at most once a minute."""
         self._starved_samples += 1
         now = time.monotonic()
         if now - self._last_starvation_log_at >= 60.0:
             self._last_starvation_log_at = now
             logger.warning(
-                "Event loop starved, not blocked: %.2fs of lag on %.0f%% of a core "
+                "Event loop lag with low loop CPU: %.2fs of lag on %.0f%% of a core "
                 "(%d such samples this run). %s",
                 lag,
                 100.0 * loop_share,
                 self._starved_samples,
-                _who_starved_the_loop(process_cores, ran_meanwhile),
+                _starvation_evidence(process_cores, ran_meanwhile),
             )
 
     async def _run(self):
@@ -868,13 +852,10 @@ class EventLoopMonitor:
             actual_elapsed = end_time - start_time
             lag = actual_elapsed - self.interval
             sampled_at = time.time()
-            # This runs on the loop thread, so its own CPU clock over the
-            # sample says what the lag was: a loop thread that got a few
-            # percent of a core was runnable and not scheduled, which is the
-            # host's doing and nothing in this process can repair. LIVE
-            # 2026-09-16, load 34 on 18 cores: 52 CRITICAL degradations in
-            # 22 minutes for lag the loop was not causing.
-            loop_share = (time.thread_time() - cpu_start) / max(actual_elapsed, 1e-9)
+            # A thread CPU clock measures time spent running during the sample.
+            # It cannot distinguish waiting for a lock, I/O or a scheduled CPU.
+            loop_cpu = time.thread_time() - cpu_start
+            loop_share = loop_cpu / max(actual_elapsed, 1e-9)
             starved = LOOP_BLOCKED_CEILING_FRACTION <= loop_share < LOOP_HOLD_STARVED_FRACTION
             self._capture_lag_sample(
                 lag,
@@ -889,7 +870,8 @@ class EventLoopMonitor:
             )
 
             if lag > threshold and not in_startup_grace and starved:
-                process_cores = (time.process_time() - process_cpu_start) / max(actual_elapsed, 1e-9)
+                others_cpu = max(0.0, time.process_time() - process_cpu_start - loop_cpu)
+                process_cores = others_cpu / max(actual_elapsed, 1e-9)
                 self._note_starvation(
                     lag, loop_share, process_cores=process_cores,
                     ran_meanwhile=who_ran_meanwhile(threads_at_start, actual_elapsed, leave_out=threading.get_ident()),
@@ -918,8 +900,7 @@ class EventLoopMonitor:
                 severe = lag >= max(threshold * 3.0, 0.50)
                 if severe or self._consecutive_breaches >= 5:
                     logger.warning(
-                        "EVENT LOOP LAG DETECTED: %.4fs (context=%s threshold=%.2fs, streak=%d). "
-                        "Something is blocking the event loop!",
+                        "EVENT LOOP LAG DETECTED: %.4fs (context=%s threshold=%.2fs, streak=%d).",
                         lag,
                         context,
                         threshold,

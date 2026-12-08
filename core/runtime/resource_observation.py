@@ -420,6 +420,8 @@ class ResourceObserver(Protocol):
 
     def compute(self) -> ComputeObservation: ...
 
+    def host_load_per_core(self) -> float | None: ...
+
     def power(self) -> PowerObservation: ...
 
     #: A cumulative machine counter by its psutil name: disk and network
@@ -1222,6 +1224,14 @@ class HostResourceObserver:
                 detail=f"{type(exc).__name__}:{exc}",
             )
 
+    def host_load_per_core(self) -> float | None:
+        """Read the one-minute host load without sampling other CPU counters."""
+        try:
+            count = os.cpu_count()
+            return os.getloadavg()[0] / count if count else None
+        except (AttributeError, OSError):
+            return None
+
     def compute(self) -> ComputeObservation:
         provenance = self.provenance
         try:
@@ -1697,6 +1707,10 @@ class SimulatedResourceObserver:
     def compute(self) -> ComputeObservation:
         with self._lock:
             return replace(self._compute, provenance=self.provenance)
+
+    def host_load_per_core(self) -> float | None:
+        with self._lock:
+            return self._compute.load_1m / self._compute.cpu_count if self._compute.available else None
 
     def power(self) -> PowerObservation:
         with self._lock:

@@ -173,20 +173,20 @@ class Hypervisor:
     def _note_starvation(
         self, lag: float, loop_share: float, *, process_cores: float | None = None, ran_meanwhile: str = ""
     ) -> None:
-        """Lag the loop did not cause: counted, said once a minute, never a freeze."""
+        """Count low-CPU lag and report its observations at most once a minute."""
         self._starved_samples += 1
         now = time.monotonic()
         if now - self._last_starvation_log_at >= 60.0:
             self._last_starvation_log_at = now
-            from core.utils.concurrency import _who_starved_the_loop
+            from core.utils.concurrency import _starvation_evidence
 
             logger.warning(
-                "Event loop starved, not frozen: %.2fs of lag on %.0f%% of a core "
+                "Event loop lag with low loop CPU: %.2fs of lag on %.0f%% of a core "
                 "(%d such samples this run). %s",
                 lag,
                 100.0 * loop_share,
                 self._starved_samples,
-                _who_starved_the_loop(process_cores, ran_meanwhile),
+                _starvation_evidence(process_cores, ran_meanwhile),
             )
 
     def _confirm_severe_lag_failure(self, lag: float, uptime: float) -> bool:
@@ -284,12 +284,8 @@ class Hypervisor:
             # Simple async sleep to measure lag
             await asyncio.sleep(_LAG_SAMPLE_INTERVAL_S)
             actual_sleep = _monotonic_now() - start
-            # This runs on the loop thread: its own CPU clock over the sleep
-            # says whether the lag was the loop working, the loop blocked, or
-            # the host not scheduling a runnable loop. Only the last is not a
-            # freeze. LIVE 2026-09-16, load 34 on 18 cores: 38 SEVERE FREEZE
-            # criticals in 22 minutes on a loop getting a fifth of a core.
-            loop_share = (time.thread_time() - cpu_start) / max(actual_sleep, 1e-9)
+            loop_cpu = time.thread_time() - cpu_start
+            loop_share = loop_cpu / max(actual_sleep, 1e-9)
             starved = LOOP_BLOCKED_CEILING_FRACTION <= loop_share < LOOP_HOLD_STARVED_FRACTION
             lag, announced_by_monitor = self._lag_reading(actual_sleep - _LAG_SAMPLE_INTERVAL_S)
             self._last_lag = lag
@@ -300,9 +296,10 @@ class Hypervisor:
             lag_threshold, lag_context = self._lag_threshold_for_context()
             if lag > lag_threshold and starved:
                 self._severe_lag_streak = 0
+                others_cpu = max(0.0, time.process_time() - process_cpu_start - loop_cpu)
                 self._note_starvation(
                     lag, loop_share,
-                    process_cores=(time.process_time() - process_cpu_start) / max(actual_sleep, 1e-9),
+                    process_cores=others_cpu / max(actual_sleep, 1e-9),
                     ran_meanwhile=who_ran_meanwhile(threads_at_start, actual_sleep, leave_out=threading.get_ident()),
                 )
             elif lag > lag_threshold:

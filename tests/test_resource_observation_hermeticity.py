@@ -490,10 +490,10 @@ def test_lane_decisions_are_invariant_to_host_api_failure(
 
         return guarded
 
-    monkeypatch.setattr(host, "virtual_memory", forbidden_here(host.virtual_memory))
-    monkeypatch.setattr(host, "process_iter", forbidden_here(host.process_iter))
-
-    actual = _decision_signature(LaneAdmissionController(observer=resource_observer))
+    with monkeypatch.context() as admission:
+        admission.setattr(host, "virtual_memory", forbidden_here(host.virtual_memory))
+        admission.setattr(host, "process_iter", forbidden_here(host.process_iter))
+        actual = _decision_signature(LaneAdmissionController(observer=resource_observer))
     assert actual == expected
     assert actual[4] == ObservationSource.SIMULATED.value
 

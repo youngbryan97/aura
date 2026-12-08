@@ -263,7 +263,7 @@ async def test_the_loop_monitor_files_no_breach_for_a_starved_sample(monkeypatch
     assert recorded == [], "a starved loop is not an event_loop_monitor failure"
     assert monitor._consecutive_breaches == 0
     assert monitor._starved_samples == 1
-    assert any("starved, not blocked" in r.getMessage() for r in caplog.records)
+    assert any("lag with low loop CPU" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -302,7 +302,7 @@ async def test_the_hypervisor_opens_no_freeze_for_a_starved_sample(monkeypatch, 
         assert hypervisor._severe_lag_streak == 0
         assert hypervisor._starved_samples == 1
         assert not [r for r in caplog.records if "SEVERE FREEZE" in r.getMessage()]
-        assert any("starved, not frozen" in r.getMessage() for r in caplog.records)
+        assert any("lag with low loop CPU" in r.getMessage() for r in caplog.records)
     finally:
         ServiceContainer.clear()
 

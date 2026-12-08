@@ -1,31 +1,27 @@
-"""A starved event loop says whether its own process or the host starved it (third day run, 6 November 2026).
-
-"Event loop starved, not blocked ... The host is not scheduling it." was said 30 times with the Mac 77% idle and a load
-average under 3 across its cores.
-"""
+"""The event loop reports the CPU observations collected during a late sample."""
 from __future__ import annotations
 
+from core.runtime.resource_observation import SimulatedResourceObserver, resource_observer_scope
 from core.utils import concurrency
 
 
-def test_her_own_process_busy_on_a_quiet_host(monkeypatch):
-    monkeypatch.setattr(concurrency.os, "getloadavg", lambda: (2.6, 2.8, 2.8))
-    monkeypatch.setattr(concurrency.os, "cpu_count", lambda: 16)
-    said = concurrency._who_starved_the_loop(1.3)
-    assert said.startswith("Its own process held it")
-    assert "1.30 cores" in said and "0.16 per core" in said
+def test_host_and_process_cpu_observations_preserve_their_windows():
+    with resource_observer_scope(SimulatedResourceObserver(load_1m=34.0, cpu_count=18)):
+        said = concurrency._starvation_evidence(1.3)
+    assert said == (
+        "The cause of the wait is undetermined. Other threads in this process used 1.30 cores during the sample. "
+        "One-minute host load averaged 1.89 per core."
+    )
 
 
-def test_a_full_run_queue_is_the_host(monkeypatch):
-    monkeypatch.setattr(concurrency.os, "getloadavg", lambda: (34.0, 30.0, 28.0))
-    monkeypatch.setattr(concurrency.os, "cpu_count", lambda: 18)
-    assert concurrency._who_starved_the_loop(0.2).startswith("The host is not scheduling it")
+def test_missing_cpu_observations_do_not_imply_an_idle_system():
+    class NoLoad(SimulatedResourceObserver):
+        def host_load_per_core(self) -> None:
+            return None
 
-
-def test_nothing_busy_says_so(monkeypatch):
-    monkeypatch.setattr(concurrency.os, "getloadavg", lambda: (1.0, 1.0, 1.0))
-    monkeypatch.setattr(concurrency.os, "cpu_count", lambda: 16)
-    assert concurrency._who_starved_the_loop(0.05).startswith("Neither the host nor this process was busy")
+    with resource_observer_scope(NoLoad()):
+        said = concurrency._starvation_evidence(None)
+    assert said == "The cause of the wait is undetermined."
 
 
 def test_the_threads_that_ran_while_she_waited_are_named():
@@ -57,8 +53,6 @@ def test_the_threads_that_ran_while_she_waited_are_named():
     assert "holds_the_interpreter" in said
 
 
-def test_the_names_reach_the_starvation_line(monkeypatch):
-    monkeypatch.setattr(concurrency.os, "getloadavg", lambda: (2.6, 2.8, 2.8))
-    monkeypatch.setattr(concurrency.os, "cpu_count", lambda: 16)
-    said = concurrency._who_starved_the_loop(1.3, "Ran meanwhile: mlx-reader 96% of a core.")
-    assert said.startswith("Its own process held it") and said.endswith("Ran meanwhile: mlx-reader 96% of a core.")
+def test_the_names_reach_the_starvation_line():
+    said = concurrency._starvation_evidence(1.3, "Ran meanwhile: mlx-reader 96% of a core.")
+    assert said.endswith("Ran meanwhile: mlx-reader 96% of a core.")
