@@ -2004,7 +2004,9 @@ def addressed_text_request(
         return None
     return target, replace(payload, clause_content=ClauseContent.QUOTATION)
 
-def literal_end_placement(said: str, kind: ArgumentType) -> tuple[Held, Held] | None:
+def literal_end_placement(
+    said: str, kind: ArgumentType, *, declared_append: str,
+) -> tuple[Held, Held] | None:
     """Read a literal payload placed at the end of an exact ordered resource."""
     written = _written_in(said)
     if len(written) != 2 or written[0][0] != "quoted words":
@@ -2023,10 +2025,20 @@ def literal_end_placement(said: str, kind: ArgumentType) -> tuple[Held, Held] | 
     if (requested_predicates(doc) != frozenset({predicate.i}) or predicate.dep_ != "ROOT"
             or payload.dep_ not in {"dobj", "obj"} or placement.head.i != predicate.i
             or resource.dep_ != "pobj" or belonging.dep_ != "prep" or belonging.lemma_ != "of"
-            or endpoint.dep_ != "pobj" or endpoint.lemma_ != "end" or placement.dep_ != "prep"
-            or placement.lemma_ != "onto"):
+            or endpoint.dep_ != "pobj" or endpoint.lemma_ != "end" or placement.dep_ != "prep"):
+        return None
+    # A directional complement also denotes placement when its governor
+    # declares that effect. The preposition alone conveys no write authority.
+    anchored_placement = placement.lemma_ == "onto"
+    declared_direction = placement.lemma_ == "to" and predicate.lemma_ == declared_append
+    if not (anchored_placement or declared_direction):
         return None
     terms = {word.i for word in (predicate, payload, placement, endpoint, belonging, resource)}
+    terms.update(
+        word.i for word in predicate.children
+        if word.dep_ == "nsubj" and "2" in word.morph.get("Person")
+        or word.dep_ == "aux" and word.tag_ == "MD"
+    )
     nominal_heads = {payload.i, endpoint.i, resource.i}
     if any(word.i not in terms and not (word.is_space or word.is_punct or (
         word.dep_ == "det" and word.head.i in nominal_heads and "Art" in word.morph.get("PronType")

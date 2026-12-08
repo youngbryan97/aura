@@ -173,7 +173,7 @@ class FileOpInput(OperationInput):
             expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.REPLACE.value),))
             return file_operation_evidence(request, source=target.source, requested=expected,
                                            observed_arguments={"path": target.value, "content": payload.value}), (target, payload)
-        placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH)
+        placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH, declared_append="append")
         if placement is not None:
             payload, target = placement
             expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.APPEND.value),))

@@ -54,6 +54,26 @@ def test_command_instrument_keeps_the_operation_and_requests_an_exact_name():
     assert pending[0].operation == operation and pending[0].missing == frozenset({"package_name"})
 
 
+@pytest.mark.parametrize("said", [
+    'Append "one more entry" to the end of /tmp/field.log.',
+    'Could you append "one more entry" to the end of /tmp/field.log?',
+])
+def test_ordered_resource_boundary_is_composed_with_a_declared_operation(said):
+    result, detail = bind_exact_operation_request(FileOpInput, said, eligible={"append"})
+    assert not detail and result is not None
+    assert result.given == {"action": "append", "path": "/tmp/field.log", "content": "one more entry"}
+    assert result.came_from["path"].utterance_digest == hashlib.sha256(said.encode()).hexdigest()
+
+
+def test_a_boundary_address_alone_does_not_authorize_an_append():
+    for said in (
+        'Compare "one more entry" to the end of /tmp/field.log.',
+        'Do not append "one more entry" to the end of /tmp/field.log.',
+    ):
+        result, _ = bind_exact_operation_request(FileOpInput, said, eligible={"append"})
+        assert result is None
+
+
 @pytest.mark.parametrize("said,want", [
     ("Could you issue a HEAD request for https://example.org/notes?", {"method": "HEAD"}),
     ("Send a GET request to https://example.org/notes.", {"method": "GET"}),
