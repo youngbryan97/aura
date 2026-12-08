@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from copy import deepcopy
+
+import pytest
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
@@ -15,6 +19,29 @@ from core.cognition.the_floor_she_stands_on import (
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from interface.routes.chat_floor_analysis import floor_problem_from_message, read_explicit_floor_problem
+
+
+@pytest.mark.parametrize("fault", ("limit", "observation"))
+def test_exact_worker_aborts_before_solving_without_a_valid_memory_budget(fault):
+    child = subprocess.run(
+        [sys.executable, "-c", """
+import sys
+
+from core.cognition import worked_apart
+from core.runtime import resource_observation
+
+if sys.argv[1] == 'limit':
+    worked_apart.MOST_BYTES = 0
+else:
+    def unavailable():
+        raise OSError('peak RSS unavailable')
+    resource_observation.self_peak_rss_bytes = unavailable
+
+worked_apart._hold_it(2.0)
+""", fault],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert child.returncode == 3, child.stderr
 
 
 def _regime() -> dict:

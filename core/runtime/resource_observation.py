@@ -1828,6 +1828,14 @@ _HOST_OBSERVER = HostResourceObserver()
 _PROCESS_OBSERVER: ResourceObserver | None = None
 
 
+def self_peak_rss_bytes() -> int:
+    """Read the OS high-water RSS of this process for hard worker limits."""
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024
+
+
 def get_resource_observer() -> ResourceObserver:
     with _OBSERVER_LOCK:
         return _PROCESS_OBSERVER or _HOST_OBSERVER
@@ -1894,5 +1902,6 @@ __all__ = [
     "assert_live_pressure_observer",
     "get_resource_observer",
     "resource_observer_scope",
+    "self_peak_rss_bytes",
     "set_resource_observer_for_test",
 ]

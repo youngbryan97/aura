@@ -496,18 +496,29 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
 
 def _hold_it(within_s: float) -> None:
     """Ends this process where it takes more time or memory than it may, whether or not anything waits for it."""
+    import logging
     import math
     import resource
     import threading
-    import time
+
+    from core.runtime.resource_observation import self_peak_rss_bytes
 
     cpu = max(1, math.ceil(within_s))
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
-    # The most it has held, in bytes here and in kilobytes elsewhere.
-    unit = 1 if sys.platform == "darwin" else 1024
+    logger = logging.getLogger("Aura.Cognition.WorkedApart")
+
+    def under_limit() -> bool:
+        try:
+            return 0 < self_peak_rss_bytes() <= MOST_BYTES
+        except OSError:
+            logger.exception("Could not read the exact worker's peak memory")
+            return False
+
+    if not under_limit():
+        os._exit(3)
 
     def watch() -> None:
-        while resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit <= MOST_BYTES:
+        while under_limit():
             time.sleep(0.05)
         os._exit(3)
 
