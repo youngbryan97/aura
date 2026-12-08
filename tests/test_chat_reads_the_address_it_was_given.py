@@ -29,6 +29,8 @@ def test_no_address_means_nothing_to_read():
     "Do a HEAD request on https://example.invalid/page",
     "PUT https://example.invalid/page with a 10 second timeout",
     "Should I use GET or HEAD on https://example.invalid/page?",
+    "Do not visit https://example.invalid/page.",
+    "I don't want you to read https://example.invalid/page.",
 ])
 def test_document_prefetch_cannot_replace_a_named_operation(monkeypatch, message):
     import interface.routes.chat as chat
@@ -40,6 +42,19 @@ def test_document_prefetch_cannot_replace_a_named_operation(monkeypatch, message
     evidence = asyncio.run(_collect_named_url_evidence(message))
     assert evidence["ok"] is False
     assert "requested operation" in evidence["error"]
+
+
+def test_a_source_denial_is_attached_to_its_own_reference():
+    from core.cognition.invoking_herself import document_read_arguments
+
+    refused = "https://example.invalid/commentary"
+    chosen = "https://example.org/report"
+    said = f"Read {chosen}, but do not consult {refused}."
+    assert document_read_arguments(said, refused) is None
+    assert document_read_arguments(said, chosen) == {"url": chosen, "method": "GET"}
+    assert document_read_arguments(f"I don't know the findings in {chosen}.", chosen) == {
+        "url": chosen, "method": "GET",
+    }
 
 
 def test_the_address_is_read_and_carried(monkeypatch):

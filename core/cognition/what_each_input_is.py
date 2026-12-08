@@ -65,6 +65,7 @@ from core.engineering.units import QuantityInput, UnitMagnitude
 from core.language.english_grammar import held as grammar_is_loaded, parse
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
+    denied_predicates,
     requested_predicates,
     the_acts_asked_of_her,
     the_questions_put_to_her,
@@ -379,6 +380,26 @@ def has_argument_literal(said: str, kind: ArgumentType) -> bool:
     """Check whether the utterance supplied a literal of the required kind."""
     return any(_has_the_semantic_type(Held(value, sort, sort, "what was said"), kind)
                for sort, value, _, _ in _written_in(said))
+
+
+def denies_using_literal(said: str, literal: str) -> bool:
+    """Find a literal governed by a denied act in the user's own request."""
+    written = _written_in(said)
+    plain, begins = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None:
+        return False
+    denied = denied_predicates(document)
+    if not denied:
+        return False
+    for token in document:
+        index = begins.get(token.idx - ahead)
+        if index is None or written[index][1] != literal:
+            continue
+        owner = next((word for word in token.ancestors if word.pos_ in {"VERB", "AUX"}), None)
+        if owner is not None and owner.i in denied:
+            return True
+    return False
 
 
 def pending_argument_clause(said: str) -> str | None:

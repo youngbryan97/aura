@@ -93,11 +93,11 @@ def _requested_complement(verb: Any) -> Any | None:
     return acts[0] if len(acts) == 1 else None
 
 
-def _asks_her(verb: Any) -> bool:
+def _asks_her(verb: Any, *, include_denied: bool = False) -> bool:
     """Whether this verb's clause puts an act to the person addressed."""
     subject = _subject(verb)
     auxiliaries = [c for c in verb.children if c.dep_ in ("aux", "auxpass")]
-    if any(c.dep_ == "neg" for c in verb.children):
+    if not include_denied and any(c.dep_ == "neg" for c in verb.children):
         return False  # "don't open it" asks her not to act
     if subject is None and verb.tag_ == "VB" and all(a.tag_ == "VB" for a in auxiliaries):
         # An imperative: the one to act is the one addressed. A helper in its bare form belongs to it ("go play
@@ -156,20 +156,22 @@ def the_parts_that_ask_her(text: str) -> list[str] | None:
     return asked
 
 
-def _acts_in(doc: Any) -> Iterator[Any]:
+def _acts_in(doc: Any, *, denied: bool = False) -> Iterator[Any]:
     """The verb of each act that is asked of her, in order."""
     for verb in doc:
-        if verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj") or _told_not_to(verb):
+        if (verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj")
+                or (not denied and _told_not_to(verb))):
             continue
         head = verb
         while head.dep_ == "conj" and head.head is not head:
             head = head.head
-        if not (_asks_her(verb) or (verb is not head and _subject(verb) is None and _asks_her(head))):
+        if not (_asks_her(verb, include_denied=denied)
+                or (verb is not head and _subject(verb) is None and _asks_her(head, include_denied=denied))):
             continue
         # "I want you to water it": the act is the one that is wanted, unless that is the one denied.
         wanted = _requested_complement(verb)
         act = wanted if wanted is not None else verb
-        if not _told_not_to(act):
+        if (_told_not_to(act) or _told_not_to(verb)) == denied:
             yield act
 
 
@@ -219,6 +221,11 @@ def asks_only_to_be_in(text: str, name: str) -> bool | None:
     return not any(token.pos_ in _SOMETHING and token.i not in named
                    for child in verb.children if child.dep_ not in _NOT_WHAT_IT_ACTS_ON
                    for token in child.subtree)
+
+
+def denied_predicates(document: Any) -> frozenset[int]:
+    """Dependency indices of the acts the person directed Aura to omit."""
+    return frozenset(act.i for act in _acts_in(document, denied=True))
 
 
 def requested_predicates(document: Any) -> frozenset[int]:

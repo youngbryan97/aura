@@ -1354,6 +1354,10 @@ async def _what_the_world_says_for_the_turn(
     async def already_read_or_fetch(url: str) -> dict[str, Any] | None:
         if named_url_evidence is not None and named_url_evidence.get("url") == url:
             return named_url_evidence if named_url_evidence.get("ok") is True else None
+        from core.cognition.invoking_herself import document_read_arguments
+
+        if await asyncio.to_thread(document_read_arguments, user_message, url) is None:
+            return None
         return await _read_a_page(url)
 
     try:
