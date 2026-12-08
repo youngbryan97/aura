@@ -2,20 +2,60 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.runtime.pending_arguments import PendingArguments
 
-async def run_bound_file_operation(said: str) -> JSONResponse | None:
-    from core.cognition.invoking_herself import bind_scoped_operation_arguments, discoverable_skills
+
+@dataclass(frozen=True, slots=True)
+class FileReading:
+    registration: Any
+    arguments: dict[str, Any] | None = None
+    gap: str = ""
+    pending: PendingArguments | None = None
+
+
+def read_file_operation(said: str, registration: Any) -> FileReading | None:
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments
     from core.cognition.what_each_input_is import addressed_text_request, has_argument_literal, held_in
+    from core.runtime.argument_types import ArgumentType
+
+    pending: list[PendingArguments] = []
+    args, gap = bind_scoped_operation_arguments(
+        registration, said, scopes=frozenset({"read_only", "state_mutation"}), on_pending=pending.append,
+    )
+    if args is not None:
+        return FileReading(registration, arguments=args)
+    if len(pending) == 1:
+        return FileReading(registration, pending=pending[0])
+    if not gap:
+        return None
+    if has_argument_literal(said, ArgumentType.FILESYSTEM_PATH):
+        content_request = addressed_text_request(said, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to")
+        if content_request is not None and content_request[1] is None:
+            target, _ = content_request
+            return FileReading(registration, pending=PendingArguments(
+                "write", {"action": "write", "path": target.value}, frozenset({"content"}),
+                "What exact text should Aura write to the file?",
+            ))
+        return FileReading(registration, gap=gap)
+    observations = held_in(said)
+    if any(item.reference for item in observations) and not any(
+        item.sort in {"quoted words", "email address", "web address"} for item in observations
+    ):
+        return FileReading(registration, gap=gap)
+    return None
+
+
+async def run_bound_file_operation(said: str, *, reading: FileReading | None = None) -> JSONResponse | None:
+    from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
-    from core.runtime.argument_types import ArgumentType
-    from core.runtime.pending_arguments import PendingArguments
     from core.runtime.turn_outcome import current_turn
     from core.skills.action_scope import declared_action_scopes, resolve_skill_target
     from core.skills.file_operation import FileOperationSkill
@@ -29,41 +69,23 @@ async def run_bound_file_operation(said: str) -> JSONResponse | None:
             or scope.session_id != custody.session_id or not custody.admits_current_execution()):
         return None
     name = FileOperationSkill.name
-    registration = discoverable_skills().get(name)
-    if registration is None:
-        return None
+    if reading is None:
+        registration = discoverable_skills().get(name)
+        if registration is None:
+            return None
+        reading = await asyncio.to_thread(read_file_operation, said, registration)
+        if reading is None:
+            return None
 
     async def notice(why: str, status: str, **fields: Any) -> JSONResponse:
         return await chat_no_reply.no_reply_response(why=the_runtimes_notice(why=why), status=status,
                                                      user_message=said, **fields)
 
-    pending: list[PendingArguments] = []
-    args, gap = await asyncio.to_thread(bind_scoped_operation_arguments, registration, said,
-                                       scopes=frozenset({"read_only", "state_mutation"}), on_pending=pending.append)
+    registration, args = reading.registration, reading.arguments
     if args is None:
-        if len(pending) == 1:
-            return await serve_pending_arguments(name, pending[0], said=said, status="file_arguments_open")
-        if not gap:
-            return None
-        if has_argument_literal(said, ArgumentType.FILESYSTEM_PATH):
-            content_request = await asyncio.to_thread(
-                addressed_text_request, said, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to",
-            )
-            if content_request is not None and content_request[1] is None:
-                target, _ = content_request
-                return await serve_pending_arguments(name, PendingArguments(
-                    "write", {"action": "write", "path": target.value}, frozenset({"content"}),
-                    "What exact text should Aura write to the file?",
-                ), said=said, status="file_arguments_open")
-            return await notice(gap, "file_arguments_open")
-        observations = await asyncio.to_thread(held_in, said)
-        # A pronoun with no current referent is a genuine input gap. A
-        # competing literal belongs to its own typed contract instead.
-        if any(item.reference for item in observations) and not any(
-            item.sort in {"quoted words", "email address", "web address"} for item in observations
-        ):
-            return await notice(gap, "file_arguments_open")
-        return None
+        if reading.pending is not None:
+            return await serve_pending_arguments(name, reading.pending, said=said, status="file_arguments_open")
+        return await notice(reading.gap, "file_arguments_open")
     if discoverable_skills().get(name) is not registration:
         return await notice(
             "The file capability changed while the request was being prepared. Send it again to retry.",

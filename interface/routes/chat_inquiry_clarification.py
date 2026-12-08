@@ -60,10 +60,12 @@ def _active_owner(said: str) -> bool:
             and 0 < len(said) <= 4096)
 
 
-def _source_registrations(annotation: str) -> Iterator[tuple[str, Any, str, str]]:
+def _source_registrations(
+    annotation: str, *, catalog: Mapping[str, Any] | None = None,
+) -> Iterator[tuple[str, Any, str, str]]:
     from core.skills.action_scope import resolve_skill_target
 
-    for name, registration in discoverable_skills().items():
+    for name, registration in (catalog if catalog is not None else discoverable_skills()).items():
         if name not in NOT_OFFERED_TO_A_TURN and (query := _query_field(registration, annotation)):
             owner = getattr(resolve_skill_target(registration), "inquiry_registration", name)
             if owner == name:
@@ -259,11 +261,14 @@ async def serve_binding_clarification(clarification: BindingClarification, *, sa
     )
 
 
-def _bound_inquiries(said: str) -> list[tuple[str, Any, str, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]]:
+InquiryReading = tuple[str, Any, str, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]
+
+
+def _bound_inquiries(said: str, *, catalog: Mapping[str, Any] | None = None) -> list[InquiryReading]:
     """Hold competing source interpretations until there is exactly one owner."""
     registrations = tuple(
         entry for annotation in ("auraInquirySource", "auraOptionalInquirySource")
-        for entry in _source_registrations(annotation)
+        for entry in _source_registrations(annotation, catalog=catalog)
     )
     for allow_default_source in (False, True):
         interpretations = []
@@ -327,7 +332,7 @@ def _observed_entries(
     return rendered
 
 
-async def run_bound_inquiry(said: str) -> JSONResponse | None:
+async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = None) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
     from core.conversation.runtime_notice import the_runtimes_notice
@@ -348,7 +353,8 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
             why=the_runtimes_notice(why), status=status, user_message=said,
         )
 
-    bound = await asyncio.to_thread(_bound_inquiries, said)
+    if bound is None:
+        bound = await asyncio.to_thread(_bound_inquiries, said)
     reference_exchange = ""
     if not bound:
         if not await asyncio.to_thread(points_back_to_an_inquiry, said):

@@ -7956,14 +7956,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
     if (_trusted_local_origin and not conversation_only_surface and not is_benchmark
             and not body.attachments and not body.pasted and _semantic_user_message == _original_user_message):
         from core.cognition.what_each_input_is import share_held_observations
-        from interface.routes.chat_bound_operation import run_bound_operation
         from interface.routes.chat_bound_self import run_bound_self_description
-        from interface.routes.chat_file_binding import run_bound_file_operation
         from interface.routes.chat_inquiry_clarification import (
             build_binding_clarification,
-            run_bound_inquiry,
             serve_binding_clarification,
         )
+        from interface.routes.chat_registered_binding import run_registered_binding
 
         with share_held_observations():
             clarification = await asyncio.to_thread(build_binding_clarification, _semantic_user_message)
@@ -7971,12 +7969,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 return await serve_binding_clarification(clarification, said=_semantic_user_message)
             if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
                 return self_description
-            if (operation_result := await run_bound_operation(_semantic_user_message)) is not None:
-                return operation_result
-            if (file_result := await run_bound_file_operation(_semantic_user_message)) is not None:
-                return file_result
-            if (inquiry_result := await run_bound_inquiry(_semantic_user_message)) is not None:
-                return inquiry_result
+            if (registered_result := await run_registered_binding(_semantic_user_message)) is not None:
+                return registered_result
 
     read_started = time.monotonic()
     calculation = None

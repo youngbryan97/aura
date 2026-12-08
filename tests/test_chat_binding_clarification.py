@@ -55,7 +55,9 @@ async def test_request_observations_share_the_parse_across_workers_and_retain_so
 
 def _registry(monkeypatch, *registrations):
     table = {registration.name: registration for registration in registrations}
-    monkeypatch.setattr(clarification, "discoverable_skills", lambda: table)
+    discover = lambda **_: table
+    monkeypatch.setattr(clarification, "discoverable_skills", discover)
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", discover)
     return table
 
 
@@ -64,6 +66,46 @@ def _owned_turn(turn_id="original", *, custody_session="session", surface="owner
     with (bind_shared_past_scope(SharedPastScope("session", "principal", surface)),
           bind_turn_evidence_custody(session_id=custody_session, turn_id=turn_id)):
         yield
+
+
+@pytest.mark.asyncio
+async def test_capability_readings_compete_before_any_reader_can_dispatch(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    from core.runtime.pending_arguments import PendingArguments
+    from interface.routes import chat_no_reply, chat_registered_binding as binding
+    from interface.routes.chat_bound_operation import _OperationReading
+    from interface.routes.chat_file_binding import FileReading
+
+    registration = object()
+    diagnostic = _OperationReading("other", registration, "", None, None, "Unverified qualifier")
+    pending = _OperationReading("other", registration, "work", None, None, "Missing input",
+                                PendingArguments("work", {}, frozenset({"target"}), "Which target?"))
+    local = ("local", registration, "local_corpus", {"query": "water levels"}, "")
+    generic_file = FileReading(registration, gap="Unresolved file")
+    calls = []
+
+    async def serve_inquiry(said, *, bound):
+        calls.append((said, bound))
+        return JSONResponse({"status": "inquiry"})
+
+    async def notice(**fields):
+        return JSONResponse(fields)
+
+    monkeypatch.setattr(binding, "run_bound_inquiry", serve_inquiry)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", notice)
+    request = "Look up water levels in the archives."
+    monkeypatch.setattr(binding, "_read", lambda _: ([diagnostic], generic_file, [local]))
+    with _owned_turn():
+        result = await binding.run_registered_binding(request)
+        assert json.loads(result.body)["status"] == "inquiry"
+    assert calls == [(request, [local])]
+
+    monkeypatch.setattr(binding, "_read", lambda _: ([pending], generic_file, [local]))
+    with _owned_turn("ambiguous"):
+        result = await binding.run_registered_binding(request)
+        assert json.loads(result.body)["status"] == "operation_arguments_open"
+    assert calls == [(request, [local])]
 
 
 @pytest.mark.asyncio

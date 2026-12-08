@@ -91,7 +91,7 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
     return readings
 
 
-async def run_bound_operation(said: str) -> JSONResponse | None:
+async def run_bound_operation(said: str, *, readings: list[_OperationReading] | None = None) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
@@ -109,7 +109,8 @@ async def run_bound_operation(said: str) -> JSONResponse | None:
         return None
     if not 0 < len(said) <= 4096:
         return None
-    readings = await asyncio.to_thread(_read_operations, said, discoverable_skills())
+    if readings is None:
+        readings = await asyncio.to_thread(_read_operations, said, discoverable_skills())
     if not readings:
         return None
 
