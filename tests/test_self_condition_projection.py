@@ -508,29 +508,6 @@ def test_learning_admission_rejects_misgrounded_condition_reply():
     assert "host_telemetry_substituted_for_self_condition" in assessment.reasons
 
 
-def test_dream_seed_requires_verified_admission_for_conversation_nodes():
-    from core.sleep.dreamer_v2 import DreamerV2
-
-    legacy = {
-        "content": "Conversation continuity memory. User asked if Aura was okay.",
-        "type": "conversation_continuity",
-        "source": "chat_api",
-        "metadata": {},
-    }
-    rejected = {
-        **legacy,
-        "metadata": {"learning_admission": "rejected"},
-    }
-    verified = {
-        **legacy,
-        "metadata": {"learning_admission": "verified"},
-    }
-
-    assert not DreamerV2._dream_seed_is_admissible(legacy)
-    assert not DreamerV2._dream_seed_is_admissible(rejected)
-    assert DreamerV2._dream_seed_is_admissible(verified)
-
-
 def test_unmeasured_depletion_is_not_wellness():
     """LIVE DEFECT 2026-08-10: "I feel energized" at soma vitality 0.135.
 

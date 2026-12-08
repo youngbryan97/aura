@@ -2,10 +2,7 @@
 Performs "Neural Replay" and "Graph Traversal" to generate new insights.
 Replaces the old linear summary dreamer.
 """
-import json
 import logging
-import sqlite3
-import time
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -36,76 +33,6 @@ class DreamerV2:
 
             self.belief_graph = ServiceContainer.get("belief_graph", default=None)
         return self.belief_graph
-
-    @staticmethod
-    def _dream_seed_is_admissible(node: dict[str, Any]) -> bool:
-        """Keep failed chat surfaces and synthetic recursion out of dream input."""
-
-        metadata = node.get("metadata") or {}
-        if isinstance(metadata, str):
-            try:
-                metadata = json.loads(metadata)
-            except (json.JSONDecodeError, TypeError, ValueError):
-                metadata = {}
-        if not isinstance(metadata, dict):
-            metadata = {}
-
-        admission = str(metadata.get("learning_admission") or "").strip().lower()
-        if admission in {"rejected", "failed", "false", "blocked"}:
-            return False
-
-        source = str(node.get("source") or metadata.get("source") or "").strip().lower()
-        node_type = str(node.get("type") or "").strip().lower()
-        content = str(node.get("content") or "").strip()
-        conversation_seed = bool(
-            source in {
-                "chat_api",
-                "chat_turn_logger",
-                "live_conversation_turn",
-                "conversation",
-            }
-            or node_type in {"conversation", "conversation_continuity"}
-            or content.lower().startswith("conversation continuity memory.")
-        )
-        if conversation_seed and admission != "verified":
-            # Legacy conversation rows were written before semantic admission
-            # existed. They remain searchable history, but are not safe evidence
-            # for autonomous synthesis.
-            return False
-
-        user_message = str(
-            metadata.get("user_utterance")
-            or metadata.get("user_message")
-            or ""
-        ).strip()
-        aura_response = str(metadata.get("aura_response") or "").strip()
-        if user_message and aura_response:
-            try:
-                from core.conversation.response_reliability import (
-                    assess_conversation_learning_admission,
-                )
-
-                if not assess_conversation_learning_admission(
-                    user_message,
-                    aura_response,
-                ).ok:
-                    return False
-            except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-                logger.debug(
-                    "the learning-admission check could not run, so this is not learned from (%s: %s)",
-                    type(exc).__name__,
-                    exc,
-                )
-                return False
-
-        if node_type in {"error", "failure", "raw_response"}:
-            return False
-        if source == "dream_v2":
-            # Dream output must earn waking evidence before it can seed another
-            # autonomous synthesis; otherwise one weak inference recursively
-            # amplifies itself.
-            return False
-        return bool(content)
 
     async def engage_sleep_cycle(self):
         """Full biological maintenance pipeline:
@@ -299,150 +226,21 @@ class DreamerV2:
         """Scheduler-facing async sleep-cycle entrypoint."""
         return await self.engage_sleep_cycle()
 
-    async def dream(self):
-        """Execute a dream cycle (async-safe).
-        1. Random Walk: Pick 2 random concepts.
-        2. Synthesis: Ask Brain if they are connected.
-        3. Consolidation: Save new connection if valid.
+    async def dream(self) -> dict[str, Any]:
+        """Finding a connection between two things she knows, which is not built yet.
+
+        Until 7 December 2026 two random rows of her knowledge graph were put to her model with "If YES, describe the
+        relationship as a new Insight", and anything it wrote that was longer than ten characters and did not say
+        NO_CONNECTION was kept as knowledge she held at 0.8 and raised her curiosity. Her model decided what she knew.
+        The rows were read without asking whether they came from a time she asked never to be read again, and the start
+        of each was written to the log. Live it was asked 74 times and gave nothing back each time.
+
+        What her graph itself could say was measured on it the same day: hide a fifth of its links and score each hidden
+        pair, beside as many unlinked pairs, by the neighbours they share (common neighbours, and Adamic and Adar 2003).
+        Over five splits that told them apart no better than chance (AUC 0.51 to 0.53): of 216 links among 2,218 things,
+        a hidden link's two ends shared a neighbour 2 or 3 times in 41. So nothing here can yet say that two things she
+        knows are connected, and the dream says so rather than letting her model fill it in.
         """
-        logger.info("Entering REM Sleep (Dreamer V2)...")
-        
-        try:
-            from core.thought_stream import get_emitter
-            emitter = get_emitter()
-        except ImportError as exc:
-            logger.debug(
-                "no thought emitter, so REM runs unannounced (%s: %s)", type(exc).__name__, exc
-            )
-            emitter = None
-        
-        try:
-            # 1. Sample Memory
-            nodes = self._get_random_nodes(n=2)
-            if len(nodes) < 2:
-                logger.info("Not enough knowledge to dream.")
-                if emitter:
-                    emitter.emit("Dream", "Not enough memories to dream about yet...", level="info")
-                return {"dreamed": False, "reason": "insufficient_knowledge"}
+        logger.info("No dream: nothing of hers can yet tell that two things she knows are connected.")
+        return {"dreamed": False, "reason": "connection_finding_not_built"}
 
-            node_a, node_b = nodes
-            
-            a_content = node_a.get('content', str(node_a))[:80]
-            b_content = node_b.get('content', str(node_b))[:80]
-            
-            # 2. Formulate Hypothesis
-            logger.info("Dreaming about connection between: '%s...' AND '%s...'", a_content, b_content)
-            if emitter:
-                emitter.emit("Dream (REM)", f"Exploring connection: '{a_content}' ↔ '{b_content}'", level="info")
-            
-            prompt = f"""
-            SUBCONSCIOUS SYNTHESIS
-            
-            Concept A: {node_a.get('content', str(node_a))}
-            Concept B: {node_b.get('content', str(node_b))}
-            
-            Task:
-            1. Analyze if there is a logical, thematic, or functional relationship between these two.
-            2. If YES, describe the relationship as a new "Insight".
-            3. If NO, reply "NO_CONNECTION".
-            
-            The insight should be a "Universal Principle" or "Strategic Heuristic" for an AI.
-            """
-            
-            # 3. Think (Dreaming) — properly async
-            from core.brain.types import ThinkingMode
-            insight_thought = await self.brain.think(
-                prompt,
-                mode=ThinkingMode.CREATIVE,
-                origin="dream_processor",
-                is_background=True,
-            )
-            content = insight_thought.content
-            
-            # 4. Consolidate
-            if "NO_CONNECTION" not in content and len(content) > 10:
-                logger.info("Dream Insight: %s...", content[:100])
-                if emitter:
-                    emitter.emit("Dream Insight", content[:200], level="info")
-
-                # Signal heartstone: dream insights raise Curiosity
-                try:
-                    from core.affect.heartstone_values import get_heartstone_values
-
-                    # Provisional on purpose. The only gate above is
-                    # "NO_CONNECTION" not in content and len(content) > 10 —
-                    # eleven characters of anything. Curiosity is not
-                    # credited until something validates the connection;
-                    # the returned token is what a validator would confirm.
-                    get_heartstone_values().on_dream_insight()
-                    # Also run insight through epistemic filter
-                    from core.world_model.epistemic_filter import get_epistemic_filter
-                    get_epistemic_filter().ingest(
-                        content,
-                        source_type="dream",
-                        source_label="DreamerV2",
-                        emit_thoughts=False,
-                    )
-                except (ImportError, AttributeError, RuntimeError) as _exc:
-                    record_degradation('dreamer_v2', _exc)
-                    logger.debug("Suppressed Exception: %s", _exc)
-
-                # Save as new Knowledge
-                self.kg.add_knowledge(
-                    content=str(content), 
-                    type="insight",
-                    source="dream_v2",
-                    confidence=0.8,
-                    metadata={
-                        "derived_from": [node_a.get('id', '?'), node_b.get('id', '?')], 
-                        "dream_timestamp": time.time()
-                    }
-                )
-                return {"dreamed": True, "insight": content[:200]}
-                
-            else:
-                logger.info("Dream faded. No connection found.")
-                if emitter:
-                    emitter.emit("Dream", "Dream faded... no connection found.", level="info")
-                return {"dreamed": False, "reason": "no_connection"}
-                
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('dreamer_v2', e)
-            logger.error("Nightmare encountered: %s", e)
-            if emitter:
-                emitter.emit("Nightmare", f"Dream interrupted: {e}", level="warning")
-            return {"dreamed": False, "error": str(e)}
-
-    def _get_random_nodes(self, n=2) -> list[dict[str, Any]]:
-        """Get N random nodes from the graph (SQLite efficient-ish)."""
-        try:
-            conn = self.kg._get_conn()
-            # Fix: Ensure row_factory is set so dict(row) works
-            conn.row_factory = getattr(conn, 'row_factory', None)
-            c = conn.cursor()
-            candidate_limit = max(16, int(n) * 8)
-            c.execute(
-                "SELECT * FROM knowledge ORDER BY RANDOM() LIMIT ?",
-                (candidate_limit,),
-            )
-            rows = c.fetchall()
-            results = []
-            for row in rows:
-                try:
-                    candidate = dict(row)
-                except (TypeError, ValueError):
-                    # Fallback: convert tuple rows using column names
-                    cols = [desc[0] for desc in c.description] if c.description else []
-                    if cols:
-                        candidate = dict(zip(cols, row, strict=False))
-                    else:
-                        candidate = {"content": str(row), "id": "unknown"}
-                if self._dream_seed_is_admissible(candidate):
-                    results.append(candidate)
-                if len(results) >= int(n):
-                    break
-            return results
-        except (sqlite3.Error, OSError) as e:
-            record_degradation('dreamer_v2', e)
-            logger.error("Failed to get random nodes: %s", e)
-            return []

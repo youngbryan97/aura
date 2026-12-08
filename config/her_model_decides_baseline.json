@@ -96,7 +96,6 @@
   "core/skills/vision_actor.py:VisionActorSkill._locate_target": 1,
   "core/sleep/dream_processor.py:DreamProcessor._contract_graph": 1,
   "core/sleep/dream_processor.py:DreamProcessor.dream": 1,
-  "core/sleep/dreamer_v2.py:DreamerV2.dream": 1,
   "core/social/conversational_profile.py:ConversationalProfiler._deep_llm_analysis": 1,
   "core/synthesis.py:ConversationalSynthesizer.synthesize_response": 1,
   "core/together/remarks.py:_her_remark": 1,
