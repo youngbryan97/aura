@@ -119,6 +119,19 @@ def test_an_answer_returned_is_followed_back_to_what_called_for_it() -> None:
     assert asks_in(helper + elsewhere, "core/made_up.py")[0].uses == (census.WORDS,)
 
 
+def test_what_an_answer_is_put_into_holds_it_and_what_that_belongs_to_does_not() -> None:
+    """As her deep narrative was: kept as ``self._deep_narrative``, and every test of anything else on ``self`` after it was
+    counted as a choice by her model, until 7 December 2026."""
+    assert _uses("self.kept = await brain.think(text)\nif self.busy:\n    self.wait()\n") == (census.WORDS,)
+    assert _uses("self.kept = await brain.think(text)\nif self.kept == 'go':\n    self.go()\n") == (census.CHOOSES,)
+    assert _uses("self.kept = await brain.think(text)\nreturn float(self.kept.strip())\n") == (census.SCORES,)
+    # A container a subscript puts it in holds it; the key it is put under does not.
+    assert _uses("kept = {}\nkey = 'a'\nkept[key] = await brain.think(text)\nif key == 'a':\n    self.go()\n") == (census.WORDS,)
+    assert _uses("kept = {}\nkept['a'] = await brain.think(text)\nif kept['a'] == 'go':\n    self.go()\n") == (census.CHOOSES,)
+    # Whether what came back is to be awaited says nothing of what it says.
+    assert _uses("import inspect\nsaid = brain.think(text)\nif inspect.isawaitable(said):\n    said = await said\nreturn said\n") == (census.WORDS,)
+
+
 def test_one_ask_is_not_taken_for_another() -> None:
     source = textwrap.dedent("""
         async def asks(brain, text):

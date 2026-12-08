@@ -114,7 +114,7 @@ _READ_AS_DATA = {"loads", "model_validate_json", "model_validate", "parse_raw", 
                  "fromstring", "as_answered", "json_repair", "repair_json"}
 _MATCHES = {"search", "match", "fullmatch", "findall", "finditer", "startswith", "endswith"}
 #: Asking these of an answer says only whether there was one.
-_WHETHER_THERE_IS_ONE = {"isinstance", "hasattr", "callable", "bool", "len"}
+_WHETHER_THERE_IS_ONE = {"isinstance", "hasattr", "callable", "bool", "len", "isawaitable", "iscoroutine"}
 _AVAILABILITY = {"ok", "success", "error", "status", "endpoint", "deferred", "retryable", "timed_out", "failed"}
 
 
@@ -238,6 +238,29 @@ def _functions_of(tree: ast.AST) -> dict[str, ast.AST]:
     return {name: those[0] for name, those in named.items() if len(those) == 1}
 
 
+def _dotted(node: ast.AST) -> str:
+    """``self.kept`` for ``self.kept``; "" for anything that is not a name or a chain of attributes on one."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted(node.value)
+        return f"{base}.{node.attr}" if base else ""
+    return ""
+
+
+def _holders(target: ast.AST) -> set[str]:
+    """What holds a value once it is put into a target: a name, an attribute by its whole path (``self.kept``, not
+    ``self``), or the container a subscript puts it in (``kept`` of ``kept[key]``, not ``key``)."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*(_holders(one) for one in target.elts)) if target.elts else set()
+    if isinstance(target, ast.Starred):
+        return _holders(target.value)
+    if isinstance(target, ast.Subscript):
+        return _holders(target.value)
+    held = _dotted(target)
+    return {held} if held else set()
+
+
 class _Followed(ast.NodeVisitor):
     """Where one answer goes in the function that asked for it, and in those of its file that it is given to.
 
@@ -262,13 +285,13 @@ class _Followed(ast.NodeVisitor):
                 targets, value = self._bound(node)
                 if value is not None and self._carries(value):
                     for target in targets:
-                        self.held |= {one.id for one in ast.walk(target) if isinstance(one, ast.Name)}
+                        self.held |= _holders(target)
             if len(self.held) == before:
                 break
         for node in ast.walk(scope):
             targets, value = self._bound(node)
             if value is not None and self._returns_a_verdict(value):
-                self.verdicts |= {one.id for target in targets for one in ast.walk(target) if isinstance(one, ast.Name)}
+                self.verdicts |= {held for target in targets for held in _holders(target)}
         for node in ast.walk(scope):
             self._look(node)
 
@@ -294,6 +317,8 @@ class _Followed(ast.NodeVisitor):
             return False
         if isinstance(node, ast.Name):
             return node.id in self.held
+        if isinstance(node, ast.Attribute) and _dotted(node) in self.held:
+            return True
         if isinstance(node, ast.Call) and _name(node.func) in _WHETHER_THERE_IS_ONE:
             return False
         return any(self._carries(one) for one in ast.iter_child_nodes(node))
@@ -351,7 +376,7 @@ class _Followed(ast.NodeVisitor):
             self.returned = True
         if isinstance(node, ast.Return) and node.value is not None and (
                 self._returns_a_verdict(node.value)
-                or any(isinstance(one, ast.Name) and one.id in self.verdicts for one in ast.walk(node.value))):
+                or any(_dotted(one) in self.verdicts for one in ast.walk(node.value) if isinstance(one, (ast.Name, ast.Attribute)))):
             self._found(CHOOSES, node)
         if not isinstance(node, ast.Call) or node is self.call:
             return
