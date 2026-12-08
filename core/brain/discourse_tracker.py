@@ -17,7 +17,10 @@ class DiscourseTracker:
 
     async def update(self, state, *, topic: str, partner: str, origin: str) -> None:
         cog = state.cognition
-        scope = [current_conversation_session(), partner, origin]
+        # A session is the conversation's identity. A separate partner lookup
+        # can become more specific as the phase records that same person.
+        session = current_conversation_session()
+        scope = [session] if session else [partner, origin]
         turn_id = current_conversation_turn()
         previous = cog.modifiers.get("discourse_topic_observation") or {}
         same_scope = previous.get("scope") == scope

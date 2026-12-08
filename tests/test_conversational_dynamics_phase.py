@@ -174,6 +174,7 @@ def test_humor_phase_updates_observed_banter_without_emitting_style_guidance(mon
 
 def test_the_phase_updates_discourse_without_asking_the_model(monkeypatch):
     from core.brain.discourse_tracker import DiscourseTracker
+    from core.conversation.session_scope import conversation_session_scope, conversation_turn_var
 
     tracker = DiscourseTracker()
 
@@ -189,10 +190,15 @@ def test_the_phase_updates_discourse_without_asking_the_model(monkeypatch):
 
     state = AuraState()
     state.cognition.current_origin = "user"
-    for index in range(1, 8):
-        state = asyncio.run(phase.execute(state, "Continue the release review", origin="user"))
-        assert state.cognition.discourse_topic == "launch_readiness"
-        assert state.cognition.discourse_depth == index
-        assert state.cognition.conversation_energy == 0.8
-        assert state.cognition.user_emotional_trend == ""
+    with conversation_session_scope("release-review"):
+        for index in range(1, 8):
+            token = conversation_turn_var.set(f"release-review-{index}")
+            try:
+                state = asyncio.run(phase.execute(state, "Continue the release review", origin="user"))
+            finally:
+                conversation_turn_var.reset(token)
+            assert state.cognition.discourse_topic == "launch_readiness"
+            assert state.cognition.discourse_depth == index
+            assert state.cognition.conversation_energy == 0.8
+            assert state.cognition.user_emotional_trend == ""
     assert tracker.get_status()["turn_count"] == 7
