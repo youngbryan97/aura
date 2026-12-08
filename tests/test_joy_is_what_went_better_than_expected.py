@@ -131,18 +131,18 @@ def test_joy_is_largest_when_least_expected_and_fades_as_it_comes_to_be_expected
 
     joys = []
     for _ in range(6):
-        session = asyncio.run(engine.run_session("storytelling"))
+        session = asyncio.run(engine.run_session("philosophy"))
         joys.append(session.joy_signals[0].intensity if session.joy_signals else 0.0)
 
     assert joys[0] > 0.0
     assert all(later <= earlier for earlier, later in zip(joys, joys[1:]))
     assert joys[-1] < joys[0] / 2
-    assert engine._profiles["storytelling"].affinity > 0.5
+    assert engine._profiles["philosophy"].affinity > 0.5
 
 
 def test_the_hobbies_that_come_to_something_are_the_ones_she_goes_back_to(hobbies, affect):
     random.seed(7)
-    works = {name: name in ("storytelling", "word_games") for name in hobbies.HOBBY_CATALOG}
+    works = {name: name in ("philosophy", "word_games") for name in hobbies.HOBBY_CATALOG}
     engine = _engine(hobbies, works)
 
     chosen = []
@@ -152,7 +152,7 @@ def test_the_hobbies_that_come_to_something_are_the_ones_she_goes_back_to(hobbie
     later = chosen[60:]
     assert sum(works[name] for name in later) / len(later) > 0.9
     ranked = sorted(engine._profiles.values(), key=lambda p: p.affinity, reverse=True)
-    assert {ranked[0].name, ranked[1].name} == {"storytelling", "word_games"}
+    assert {ranked[0].name, ranked[1].name} == {"philosophy", "word_games"}
 
 
 def test_nothing_about_a_session_is_drawn_at_random(hobbies, affect, monkeypatch):
@@ -163,6 +163,7 @@ def test_nothing_about_a_session_is_drawn_at_random(hobbies, affect, monkeypatch
     engine = _engine(hobbies, {name: True for name in hobbies.HOBBY_CATALOG})
     engine._profiles["creative_writing"].outcomes.clear()
     monkeypatch.setattr(hobbies.random, "uniform", lambda *_: pytest.fail("a session's worth was drawn at random"))
+    monkeypatch.setattr(hobbies.random, "choice", lambda *_: pytest.fail("what to make was drawn at random"))
     asyncio.run(engine.run_session("creative_writing"))
 
     assert engine._profiles["creative_writing"].outcomes[-1] == pytest.approx(first, abs=0.01)
@@ -190,3 +191,29 @@ def test_an_act_of_her_own_time_is_felt_against_what_she_expected_when_she_chose
     assert context["event_id"] == "own_time:find_out:x:12.000"
     assert context["evidence"]["came"] == 0.5 and context["evidence"]["expected"] == -0.25
     assert context["appraisal"]["v"] == pytest.approx(0.75)
+
+
+def test_a_piece_made_comes_to_nothing_either_way_and_nothing_made_is_put_down(hobbies, affect):
+    """Whether her model wrote anything is all that is read of it (tools/what_her_model_is_asked_for.py, REVIEWED)."""
+    engine = _engine(hobbies, {name: True for name in hobbies.HOBBY_CATALOG})
+    prompts = hobbies._GENERATIVE_PROMPTS["storytelling"]
+    asked = []
+
+    async def generate(prompt: str) -> str:
+        asked.append(prompt)
+        return "what was made " * 10
+
+    engine._do_generate = generate
+    for _ in range(len(prompts) + 1):
+        asyncio.run(engine.run_session("storytelling"))
+    made = engine._profiles["storytelling"]
+    assert all(-0.1 <= outcome <= 0.0 for outcome in made.outcomes), made.outcomes
+    assert asked == prompts + prompts[:1], "each prompt in turn, the one made longest ago after all are made"
+
+    async def nothing(prompt: str) -> str:
+        return ""
+
+    engine._do_generate = nothing
+    before = list(made.outcomes)
+    asyncio.run(engine.run_session("storytelling"))
+    assert made.outcomes == before

@@ -88,6 +88,12 @@ DECIDES = (CHOOSES, SCORES, FILLS)
 #: Asks a person has looked at, by file and function, that decide nothing though something of the answer is read. Each
 #: says why, and names the test that holds it. One that is no longer found fails the check.
 REVIEWED: dict[str, tuple[str, str]] = {
+    "skills/hobbies.py:HobbyEngine._do_generate": (
+        "The model writes a piece for a making pastime. Only whether it wrote anything is read: nothing written puts the "
+        "session down, and a piece written comes to nothing either way, so what the session is learned as is her state "
+        "across it.",
+        "tests/test_joy_is_what_went_better_than_expected.py",
+    ),
     "core/cognition/asking_her_sources.py:consulted": (
         "The model supplies candidate prose. The source comparison decides its evidence status.",
         "tests/test_her_model_is_asked_last_as_a_consultant.py",

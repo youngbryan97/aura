@@ -105,7 +105,6 @@
   "interface/routes/chat_foreground_lane.py:_answer_from_fallback_ladder": 1,
   "interface/routes/chat_reply_repair.py:_stabilize_user_facing_reply_part_3": 1,
   "interface/routes/chat_reply_shaping.py:_grounded_competent_recovery": 1,
-  "llm/client.py:OpenAIClient.call": 1,
-  "skills/hobbies.py:HobbyEngine._do_generate": 2
+  "llm/client.py:OpenAIClient.call": 1
  }
 }

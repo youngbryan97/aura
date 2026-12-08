@@ -534,14 +534,18 @@ class HobbyEngine:
     def _next_to_read(self, hobby_name: str, seeds: List[str], of: str) -> str:
         """Where she left off: what she is still looking into for this hobby, or else the first of its subjects she has
         not read, or else the one read longest ago."""
-        recent = self._profiles[hobby_name].recent_topics
         held = self._held_inquiry(of)
         if held is not None and held.about in seeds and held.next() is not None:
             return held.about
-        unread = [seed for seed in seeds if seed not in recent]
+        return self._least_recent(hobby_name, seeds)
+
+    def _least_recent(self, hobby_name: str, items: List[str]) -> str:
+        """The first of ``items`` this hobby has not gone to lately, or else the one it went to longest ago."""
+        recent = self._profiles[hobby_name].recent_topics
+        unread = [item for item in items if item not in recent]
         if unread:
             return unread[0]
-        return min(seeds, key=lambda seed: max(i for i, topic in enumerate(recent) if topic == seed))
+        return min(items, key=lambda item: max(i for i, topic in enumerate(recent) if topic == item))
 
     @staticmethod
     def _held_inquiry(of: str) -> Any:
@@ -561,14 +565,22 @@ class HobbyEngine:
         hobby_name: str,
         session: HobbySession,
     ) -> tuple[str, float | None, bool, EntertainmentItem | None]:
-        """Make an original piece: what was made, how far it got (made something or not), and what to keep."""
+        """Make an original piece: what was made, how far it got, whether it went further, and what to keep.
+
+        Until 8 December 2026 the piece was asked for with a prompt drawn at random, and any words that came back counted
+        as the whole of it done (1.0, the most a session can come to), so whether her model wrote anything decided the
+        joy she felt. Nothing of hers judges a made piece yet. A piece made goes further and comes to nothing either
+        way, so what it was worth to her, measured by her state across the session (`_came_to`), is all that moves
+        her; where her model wrote nothing, the session is put down and nothing is learned of the hobby."""
         prompts = _GENERATIVE_PROMPTS.get(hobby_name, ["Write something beautiful and precise."])
-        chosen = random.choice(prompts)
+        chosen = self._least_recent(hobby_name, prompts)
+        profile = self._profiles[hobby_name]
+        profile.recent_topics = (profile.recent_topics + [chosen])[-12:]
 
         session.activities.append(f"Creating: {chosen[:60]}")
         output = await self._do_generate(chosen)
         if not output.strip():
-            return f"[{hobby_name}] Set out to make something and nothing came of it.", 0.0, False, None
+            return f"[{hobby_name}] Set out to make something and nothing came of it.", None, False, None
 
         item = EntertainmentItem(
             title=f"{hobby_name}: {chosen[:45]}",
@@ -578,7 +590,7 @@ class HobbyEngine:
             summary=output[:260],
             interest_score=0.0,
         )
-        return output, 1.0, False, item
+        return output, 0.0, True, item
 
     async def _came_to(
         self,
