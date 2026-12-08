@@ -141,6 +141,18 @@ that discarded an explicit email subject. The replay intercepted effects, and ca
 certify that a real effect would have completed. Keep this suite and receipt sealed as
 evidence of the tested revision.
 
+### Signed desktop verification, 8 December 2026
+
+The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
+and reached conversation readiness. A typed request with the HTTP address first and a six-second
+time limit completed with HTTP 200. A typed local-library request returned two entries and checked
+the requested count against actual local results. The delivery journal marked both replies
+complete, with verified response authority, zero generation, and no subsequent text mutation.
+The library response retained the tail of its second excerpt. A request with the same source
+and count and no topic returned a typed missing query. The history bootstrap returned both
+completed exchanges and the clarification. These are signed-app probes of the selected paths.
+The sealed unified assessment remains open.
+
 ### Binding repairs from the next development pass
 
 The foreground reader now keeps a named source's scope while it asks for a missing topic.

@@ -3333,15 +3333,16 @@ function renderBindingChoices(node, choices) {
         button.type = 'button';
         button.className = 'hdr-btn';
         button.textContent = choice.label;
-        button.addEventListener('click', () => {
+        button.addEventListener('click', event => {
             const input = $('chat-input');
-            if (!input) return;
-            // Stage only the request the person selected. The regular composer
-            // still shows the whole message and waits for Send.
+            if (!event.isTrusted || !input) return;
+            // A real selection adopts only this restatement. It still waits
+            // in the regular composer for the person to send or change it.
             if (!input.value.trim() || input.value === staged) {
                 staged = choice.message;
                 input.value = staged;
                 input.dispatchEvent(new Event('input', { bubbles: true }));
+                markComposerWordsOwned();
             }
             input.focus();
         });
@@ -6798,12 +6799,15 @@ const pastedInTheBox = $('chat-input') && window.AuraPastedText
         if (note) note.hidden = !held.any;
     })
     : null;
-$('pasted-is-mine')?.addEventListener('click', () => {
+function markComposerWordsOwned() {
     if (!pastedInTheBox) return;
-    pastedInTheBox.look();
-    pastedInTheBox.isMine();
+    pastedInTheBox.look().isMine();
     const note = $('pasted-note');
     if (note) note.hidden = true;
+}
+$('pasted-is-mine')?.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    markComposerWordsOwned();
     $('chat-input')?.focus();
 });
 $('chat-input')?.addEventListener('paste', event => {

@@ -64,6 +64,43 @@ for (const how of ['insertFromPaste', 'insertFromDrop', 'insertFromPasteAsQuotat
     b.on.beforeinput({}); b.value = 'words'; b.on.input({ inputType: how }); assert(v.any, String(how));
 }
 box.value = 'set without an event'; assert(w.look().any);
+const app = require('fs').readFileSync(process.argv[3], 'utf8');
+const fragments = [
+    ['function renderBindingChoices(', 'async function renderChatDeliveryAnswer('],
+    ['function markComposerWordsOwned(', "$('pasted-is-mine')?.addEventListener("],
+].map(([start, end]) => app.slice(app.indexOf(start), app.indexOf(end)));
+class Element {
+    constructor() { this.value = ''; this.children = []; this.on = {}; }
+    append(node) { this.children.push(node); }
+    get childElementCount() { return this.children.length; }
+    querySelector(selector) { return selector === '.msg-content' ? this : null; }
+    addEventListener(name, handler) { this.on[name] = handler; }
+    dispatchEvent(event) { this.on[event.type]?.(event); }
+    focus() {}
+}
+const input = new Element();
+const note = { hidden: true };
+const document = { createElement: () => new Element() };
+const $ = selector => selector === 'chat-input' ? input : selector === 'pasted-note' ? note : null;
+const pastedInTheBox = watch(input, state => { note.hidden = !state.any; });
+const showChoices = new Function('$', 'document', 'pastedInTheBox', fragments.join('\n') + '\nreturn renderBindingChoices;')(
+    $, document, pastedInTheBox,
+);
+const notice = new Element();
+const approved = 'Search the local library for quartz.';
+showChoices(notice, [{label: 'Use the library', message: approved}]);
+const button = notice.children[0].children[0];
+button.on.click({isTrusted: false});
+assert.strictEqual(input.value, '');
+button.on.click({isTrusted: true});
+assert.strictEqual(input.value, approved);
+assert.deepStrictEqual(pastedInTheBox.look().ofTheMessage(), []);
+assert.strictEqual(note.hidden, true);
+input.value = 'An unrelated carried draft';
+input.dispatchEvent(new Event('input'));
+button.on.click({isTrusted: true});
+assert.strictEqual(input.value, 'An unrelated carried draft');
+assert.deepStrictEqual(pastedInTheBox.look().ofTheMessage(), [[0, input.value.length]]);
 console.log('the rest agree');
 """
 
@@ -72,7 +109,7 @@ console.log('the rest agree');
 def test_every_character_is_told_from_the_rest_however_it_is_edited(tmp_path):
     script = tmp_path / "check.js"
     script.write_text(CHECK, encoding="utf-8")
-    done = subprocess.run(["node", str(script), str(PASTED)], capture_output=True, text=True, timeout=120)
+    done = subprocess.run(["node", str(script), str(PASTED), str(ROOT / "interface" / "static" / "aura.js")], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr[-2000:]
     assert "edits agree" in done.stdout and "the rest agree" in done.stdout
 
