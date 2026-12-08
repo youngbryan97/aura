@@ -147,3 +147,37 @@ def test_a_reply_nobody_was_given_and_a_client_that_cannot_read_ahead_begin_noth
 
     asyncio.run(turn())
     assert ahead.what_the_next_turn_reads([{"role": "user", "content": "hi"}], "hi", "") == []
+
+
+def test_only_the_latest_waiting_conversation_reads_after_the_active_one():
+    async def turn():
+        active = asyncio.Event()
+        release = asyncio.Event()
+        latest = asyncio.Event()
+        replies = []
+
+        async def read_ahead(messages):
+            reply = messages[-1]["content"]
+            replies.append(reply)
+            if reply == "First":
+                active.set()
+                await release.wait()
+            else:
+                latest.set()
+
+        with her_turn_as_asked.a_turn_is_asked("c"):
+            her_turn_as_asked.keep(prompt="", messages=[{"role": "user", "content": "hi"}], system_prompt="", max_tokens=1)
+            for reply in ("First", "Second", "Third"):
+                assert ahead.read_ahead_of_the_next_turn(
+                    "hi", _served(reply), client=SimpleNamespace(read_ahead=read_ahead), good_for_s=0,
+                )
+                if reply == "First":
+                    await asyncio.wait_for(active.wait(), timeout=1)
+                else:
+                    await asyncio.sleep(0)
+            assert replies == ["First"]
+            release.set()
+            await asyncio.wait_for(latest.wait(), timeout=1)
+            assert replies == ["First", "Third"]
+
+    asyncio.run(turn())

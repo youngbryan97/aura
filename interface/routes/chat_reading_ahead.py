@@ -17,8 +17,8 @@ __all__ = ["read_ahead_of_the_next_turn", "stop_waiting_to_read", "what_the_next
 
 logger = logging.getLogger("Aura.Chat")
 
-#: The reading that is waiting its time, or under way. One, since her worker is one and reads for one conversation at a time.
-_AHEAD: dict[str, Any] = {"task": None, "reading": False}
+_waiting: asyncio.Task[None] | None = None
+_reading: asyncio.Task[None] | None = None
 
 
 def what_the_next_turn_reads(dispatched: Any, said: str, reply: str) -> list[dict[str, Any]]:
@@ -49,13 +49,13 @@ def _delivered(served: Any) -> str:
 def stop_waiting_to_read() -> None:
     """A turn has come: a reading still waiting its time is let go, and one under way is left to finish what that turn would
     read."""
-    task = _AHEAD["task"]
-    if task is not None and not task.done() and not _AHEAD["reading"]:
-        task.cancel()
+    if _waiting is not None and not _waiting.done():
+        _waiting.cancel()
 
 
 def read_ahead_of_the_next_turn(said: str, served: Any, *, client: Any, good_for_s: float) -> bool:
     """Have the conversation read for its next turn once the state held for it is no longer good; whether it will be."""
+    global _waiting
     from core.brain.her_turn_as_asked import as_asked
 
     ask = getattr(client, "read_ahead", None)
@@ -67,19 +67,28 @@ def read_ahead_of_the_next_turn(said: str, served: Any, *, client: Any, good_for
         return False
 
     async def read() -> None:
-        if good_for_s > 0.0:
-            await asyncio.sleep(good_for_s)
-        _AHEAD["reading"] = True
+        global _waiting, _reading
+        task = asyncio.current_task()
         try:
+            if good_for_s > 0.0:
+                await asyncio.sleep(good_for_s)
+            if _reading is not None and not _reading.done():
+                await asyncio.shield(_reading)
+            _waiting = None
+            _reading = task
             await ask(messages)
         except (RuntimeError, OSError, TimeoutError) as exc:
             record_degradation("reading_ahead", exc, severity="warning", action="the next turn reads the conversation for itself")
+        finally:
+            if _waiting is task:
+                _waiting = None
+            if _reading is task:
+                _reading = None
 
     stop_waiting_to_read()
     try:
-        task = asyncio.get_running_loop().create_task(read(), name="reading_ahead")
+        _waiting = asyncio.get_running_loop().create_task(read(), name="reading_ahead")
     # not a failure: with no loop there is nobody's turn to read ahead of.
     except RuntimeError:
         return False
-    _AHEAD.update(task=task, reading=False)
     return True
