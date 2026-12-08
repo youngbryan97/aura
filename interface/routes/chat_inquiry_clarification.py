@@ -29,6 +29,7 @@ class BindingClarification:
     kind: str
     question: str
     choices: tuple[BindingChoice, ...]
+    capability: str
 
 
 def _query_field(registration: Any, annotation: str) -> tuple[str, str] | None:
@@ -72,12 +73,14 @@ def _source_registrations(
                 yield name, registration, *query
 
 
-def build_inquiry_clarification(said: str) -> BindingClarification | None:
+def build_inquiry_clarification(
+    said: str, catalog: Mapping[str, Any],
+) -> BindingClarification | None:
     """Offer both meanings only when each binds to one current read contract."""
     if not _active_owner(said):
         return None
 
-    registrations = list(_source_registrations("auraOptionalInquirySource"))
+    registrations = list(_source_registrations("auraOptionalInquirySource", catalog=catalog))
     gaps: set[InquiryScopeGap] = set()
     for _, registration, _, _ in registrations:
         arguments, gap = observe_read_arguments(registration, said)
@@ -117,10 +120,11 @@ def build_inquiry_clarification(said: str) -> BindingClarification | None:
         choices.append(BindingChoice(role, label, message))
     if len(owners) != 1:
         return None
-    return BindingClarification("inquiry_scope", gap.question, tuple(choices))
+    owner, = owners
+    return BindingClarification("inquiry_scope", gap.question, tuple(choices), owner)
 
 
-def _registered_source_clarification(said: str) -> BindingClarification | None:
+def _registered_source_clarification(said: str, catalog: Mapping[str, Any]) -> BindingClarification | None:
     """Offer actual local holdings when the person's source name is unresolved."""
     from core.cognition.inquiry_sources import admits_inquiry_relation
     from core.cognition.invoking_herself import form_of
@@ -133,15 +137,15 @@ def _registered_source_clarification(said: str) -> BindingClarification | None:
     from core.skills.action_scope import resolve_skill_target
 
     pending = []
-    for _, registration, field, identity in _source_registrations("auraInquirySource"):
+    for name, registration, field, identity in _source_registrations("auraInquirySource", catalog=catalog):
         arguments, gap = observe_read_arguments(registration, said)
         if arguments is not None:
             return None
         if isinstance(gap, str) and gap:
-            pending.append((registration, field, identity))
+            pending.append((name, registration, field, identity))
     if len(pending) != 1:
         return None
-    registration, field, identity = pending[0]
+    name, registration, field, identity = pending[0]
     observations = held_in(said)
     target = resolve_skill_target(registration)
     reading = _source_qualified_inquiry(
@@ -173,10 +177,10 @@ def _registered_source_clarification(said: str) -> BindingClarification | None:
             choices.append(BindingChoice("source", f"Use {source.label}", message))
     if not choices:
         return None
-    return BindingClarification("registered_source", "Which registered source should Aura search?", tuple(choices))
+    return BindingClarification("registered_source", "Which registered source should Aura search?", tuple(choices), name)
 
 
-def _display_clarification(said: str) -> BindingClarification | None:
+def _display_clarification(said: str, catalog: Mapping[str, Any]) -> BindingClarification | None:
     """Offer chat display only when the registered file reader can serve it."""
     from core.cognition.invoking_herself import form_of
     from core.cognition.what_each_input_is import display_restatement
@@ -187,7 +191,7 @@ def _display_clarification(said: str) -> BindingClarification | None:
     if (markdown_fences(said) or extract_supplied_material(said).has_material
             or FileOperationSkill.name in NOT_OFFERED_TO_A_TURN):
         return None
-    registration = discoverable_skills().get(FileOperationSkill.name)
+    registration = catalog.get(FileOperationSkill.name)
     if registration is None or not getattr(registration, "enabled", True):
         return None
     form = form_of(registration)
@@ -201,16 +205,17 @@ def _display_clarification(said: str) -> BindingClarification | None:
         "display_medium",
         "Show the requested text here? For a physical copy, specify the printer.",
         (BindingChoice("display", "Show here", message),),
+        FileOperationSkill.name,
     )
 
 
-def _replica_name_clarification(said: str) -> BindingClarification | None:
+def _replica_name_clarification(said: str, catalog: Mapping[str, Any]) -> BindingClarification | None:
     from core.cognition.invoking_herself import bind_scoped_operation_arguments
     from core.cognition.what_each_input_is import ambiguous_replica_addresses
     from core.runtime.argument_types import ArgumentType
     from core.skills.file_operation import FileOperationSkill
 
-    registration = discoverable_skills().get(FileOperationSkill.name)
+    registration = catalog.get(FileOperationSkill.name)
     if registration is None or FileOperationSkill.name in NOT_OFFERED_TO_A_TURN:
         return None
     addresses = ambiguous_replica_addresses(said, ArgumentType.FILESYSTEM_PATH)
@@ -228,16 +233,21 @@ def _replica_name_clarification(said: str) -> BindingClarification | None:
     return BindingClarification(
         "replica_name", f"Should the new copy be called {destination}?",
         (BindingChoice("destination", "Use this name for the copy", message),),
+        FileOperationSkill.name,
     )
 
 
 def build_binding_clarification(said: str) -> BindingClarification | None:
-    if not _active_owner(said):
-        return None
-    readings = [one for read in (build_inquiry_clarification, _registered_source_clarification, _display_clarification,
-                                _replica_name_clarification)
-                if (one := read(said)) is not None]
+    readings = binding_clarifications(said, catalog=discoverable_skills())
     return readings[0] if len(readings) == 1 else None
+
+
+def binding_clarifications(said: str, *, catalog: Mapping[str, Any]) -> list[BindingClarification]:
+    if not _active_owner(said):
+        return []
+    return [one for read in (build_inquiry_clarification, _registered_source_clarification, _display_clarification,
+                            _replica_name_clarification)
+            if (one := read(said, catalog)) is not None]
 
 
 async def serve_binding_clarification(clarification: BindingClarification, *, said: str) -> Any:
@@ -250,6 +260,7 @@ async def serve_binding_clarification(clarification: BindingClarification, *, sa
     if outcome is not None:
         outcome.record_receipt("binding_clarification", {
             "kind": clarification.kind,
+            "capability": clarification.capability,
             "request_digest": sha256(said.encode()).hexdigest(),
             "readings": [choice.role for choice in clarification.choices],
         }, once=True)

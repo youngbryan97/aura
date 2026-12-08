@@ -7957,16 +7957,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             and not body.attachments and not body.pasted and _semantic_user_message == _original_user_message):
         from core.cognition.what_each_input_is import share_held_observations
         from interface.routes.chat_bound_self import run_bound_self_description
-        from interface.routes.chat_inquiry_clarification import (
-            build_binding_clarification,
-            serve_binding_clarification,
-        )
         from interface.routes.chat_registered_binding import run_registered_binding
 
         with share_held_observations():
-            clarification = await asyncio.to_thread(build_binding_clarification, _semantic_user_message)
-            if clarification is not None:
-                return await serve_binding_clarification(clarification, said=_semantic_user_message)
             if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
                 return self_description
             if (registered_result := await run_registered_binding(_semantic_user_message)) is not None:

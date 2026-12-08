@@ -379,6 +379,31 @@ def has_argument_literal(said: str, kind: ArgumentType) -> bool:
     return any(_has_the_semantic_type(Held(value, sort, sort, "what was said"), kind)
                for sort, value, _, _ in _written_in(said))
 
+
+def pending_argument_clause(said: str) -> str | None:
+    """Locate a single request followed by statements about the speaker.
+
+    The excerpt can establish an input gap only. A binding for the excerpt
+    cannot authorize an effect for the complete utterance.
+    """
+    written = _written_in(said)
+    document, ahead = _read_as_asked(_in_plain_words(said, written)[0])
+    sentences = tuple(document.sents) if document is not None else ()
+    if len(sentences) < 2:
+        return None
+    first, *rest = sentences
+    requested = requested_predicates(document)
+    if len(requested) != 1 or next(iter(requested)) not in range(first.start, first.end):
+        return None
+    if any(not any(word.dep_ == "nsubj" and "1" in word.morph.get("Person")
+                   for word in sentence.root.children) for sentence in rest):
+        return None
+    end = _back(written, first.end_char - ahead)
+    if any(stop > end for _, _, _, stop in written):
+        return None
+    return said[:end]
+
+
 def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
     """Find a directed endpoint request whose type is known but whose address is absent."""
     contracts = [

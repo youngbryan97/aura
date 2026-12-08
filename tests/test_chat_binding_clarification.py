@@ -95,17 +95,85 @@ async def test_capability_readings_compete_before_any_reader_can_dispatch(monkey
     monkeypatch.setattr(binding, "run_bound_inquiry", serve_inquiry)
     monkeypatch.setattr(chat_no_reply, "no_reply_response", notice)
     request = "Look up water levels in the archives."
-    monkeypatch.setattr(binding, "_read", lambda _: ([diagnostic], generic_file, [local]))
+    monkeypatch.setattr(binding, "_read", lambda _: ([diagnostic], generic_file, [local], []))
     with _owned_turn():
         result = await binding.run_registered_binding(request)
         assert json.loads(result.body)["status"] == "inquiry"
     assert calls == [(request, [local])]
 
-    monkeypatch.setattr(binding, "_read", lambda _: ([pending], generic_file, [local]))
+    monkeypatch.setattr(binding, "_read", lambda _: ([pending], generic_file, [local], []))
     with _owned_turn("ambiguous"):
         result = await binding.run_registered_binding(request)
         assert json.loads(result.body)["status"] == "operation_arguments_open"
     assert calls == [(request, [local])]
+
+
+@pytest.mark.asyncio
+async def test_scope_clarification_competes_with_another_proved_capability(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    from interface.routes import chat_no_reply, chat_registered_binding as binding
+    from interface.routes.chat_bound_operation import _OperationReading
+
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, web)
+    complete = _OperationReading("other", object(), "inspect", "read_only", {"probe": "bicycles"}, "")
+
+    async def notice(**fields):
+        return JSONResponse(fields)
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("a competing binding bypassed adjudication")
+
+    monkeypatch.setattr(binding, "_read_operations", lambda *args: [complete])
+    monkeypatch.setattr(binding, "run_bound_operation", unexpected)
+    monkeypatch.setattr(binding, "run_bound_inquiry", unexpected)
+    monkeypatch.setattr(binding, "serve_binding_clarification", unexpected)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", notice)
+
+    with _owned_turn():
+        selected = await binding.run_registered_binding(AMBIGUOUS)
+    assert json.loads(selected.body)["status"] == "operation_arguments_open"
+
+
+@pytest.mark.parametrize(("said", "skill", "operation", "observed", "missing"), [
+    ("Can you ping the booking API? I haven't given you the address yet.",
+     "http_request", "ping", {}, {"url"}),
+    ("Send an email to sam@example.com saying 'See you at 3'. I'll give you the subject later.",
+     "email_adapter", "send", {"to": "sam@example.com", "body": "See you at 3"}, {"subject"}),
+])
+def test_trailing_speaker_statement_preserves_the_typed_gap(monkeypatch, said, skill, operation, observed, missing):
+    from core.skills.email_adapter import EmailAdapterSkill
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes.chat_registered_binding import _read
+
+    _registry(monkeypatch, _registration(EmailAdapterSkill, "external_io"),
+              _registration(HttpRequestSkill, "external_io"))
+    with _owned_turn():
+        operations, file, inquiries, clarifications = _read(said)
+    one, = operations
+    assert file is None and not inquiries and not clarifications
+    assert one.name == skill and one.arguments is None
+    assert one.pending is not None and one.pending.operation == operation
+    assert one.pending.missing == missing and dict(one.pending.observed) == observed
+
+
+@pytest.mark.parametrize("tail", [
+    "I have not decided whether that is the correct resource.",
+    "I meant https://example.org/ instead.",
+    "What would that do?",
+])
+def test_a_complete_excerpt_never_grants_dispatch_for_a_longer_request(monkeypatch, tail):
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes.chat_registered_binding import _read
+
+    _registry(monkeypatch, _registration(HttpRequestSkill, "external_io"))
+    first = "GET https://example.com/"
+    with _owned_turn():
+        closed, *_ = _read(first)
+        readings, *_ = _read(f"{first}. {tail}")
+    assert any(item.arguments is not None for item in closed)
+    assert all(item.arguments is None for item in readings)
 
 
 @pytest.mark.asyncio
@@ -136,6 +204,7 @@ async def test_both_inquiry_readings_are_delivered_and_rebind_in_a_new_turn(monk
     assert payload["notice"] == "Does ‘on the internet’ name the source to search, or is it part of the topic?"
     assert closed == [(AMBIGUOUS, payload["notice"])] and outputs[0][1]["cause"] == "runtime_notice"
     assert receipt["payload"]["readings"] == ["source", "topic"]
+    assert receipt["payload"]["capability"] == web.name
     for row, expected in zip(payload["binding_choices"],
                              ("the history of the bicycle", "the history of the bicycle on the internet"), strict=True):
         with _owned_turn(row["role"]):
