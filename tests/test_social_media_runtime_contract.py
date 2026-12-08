@@ -172,9 +172,6 @@ def test_joy_social_integration_uses_private_agency_core_and_service_registry(
         def get_context_injection(self):
             return "joy context"
 
-        def propose_hobby_action(self, *_args, **_kwargs):
-            return None
-
         def propose_social_action(self, *_args, **_kwargs):
             return None
 
@@ -189,11 +186,7 @@ def test_joy_social_integration_uses_private_agency_core_and_service_registry(
 
     assert coordinator is orchestrator.joy_social
     assert service_container.get("joy_social") is coordinator
-    assert [name for name, _callback in registered_hooks] == [
-        "aesthetic_creation",
-        "curiosity_drive",
-        "social_hunger",
-    ]
+    assert [name for name, _callback in registered_hooks] == ["social_hunger"]
 
 
 def test_joy_social_agency_binding_can_attach_after_delayed_agency_boot(service_container) -> None:
@@ -205,7 +198,6 @@ def test_joy_social_agency_binding_can_attach_after_delayed_agency_boot(service_
 
     coordinator = SimpleNamespace(
         get_context_injection=lambda: "joy context",
-        propose_hobby_action=lambda *_args, **_kwargs: None,
         propose_social_action=lambda *_args, **_kwargs: None,
     )
     orchestrator = SimpleNamespace(joy_social=coordinator)
@@ -213,18 +205,10 @@ def test_joy_social_agency_binding_can_attach_after_delayed_agency_boot(service_
 
     assert bind_joy_social_agency(orchestrator=orchestrator, agency=AgencyScenario()) is True
     assert getattr(coordinator, "_agency_hooks_registered") is True
-    assert registered_hooks == [
-        "aesthetic_creation",
-        "curiosity_drive",
-        "social_hunger",
-    ]
+    assert registered_hooks == ["social_hunger"]
 
     assert bind_joy_social_agency(orchestrator=orchestrator, agency=AgencyScenario()) is True
-    assert registered_hooks == [
-        "aesthetic_creation",
-        "curiosity_drive",
-        "social_hunger",
-    ]
+    assert registered_hooks == ["social_hunger"]
 
 
 @pytest.mark.asyncio

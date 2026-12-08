@@ -33,8 +33,8 @@ Here it is read from what she already measures:
 
     what came       what an act came to in all (CameOf.reward): how far it got, and what it was worth to her where
                     that was read off her (core/affect/what_an_act_was_worth.py)
-    what she        for an act of her own time, what her chooser expected of it when she chose it; for a hobby, what
-    expected        sessions of it had come to (skills/hobbies.py)
+    what she        what her own-time chooser expected of the act when she chose it
+    expected
     the surprise    what came less what she expected, in [-1, 1]
 
 The surprise reaches her affect engine (core/affect/damasio_v2.py) as the valence of an observed event, and its size
@@ -43,16 +43,17 @@ to rest over time. Her joy is then a sum of recent surprises, the latest countin
 with her engine's own rate of return to rest as the forgetting.
 
 What it changes: her joy and sadness, and whatever reads her affect, such as how hopeful or afraid she is before a turn
-(core/affect/appraisal.py) and the valence what an act was worth is read beside. In the hobbies it is also which one
-she goes back to: a hobby's pull is what its sessions have come to.
+(core/affect/appraisal.py) and the valence what an act was worth is read beside. Until 8 December 2026 it also chose
+which of fifteen pastimes written for her she went back to; what she reads and makes in her own time is now chosen by
+her own time, from what she wants.
 
 What it does not change, measured on her 308 acts of her own time up to 7 December 2026. A trace of recent surprises did
 not predict the next one: the correlation of one with the next was 0.001, and the trace that fitted the first half
 best gave a held-out squared error of 0.1351 against 0.1345 for none. Learning progress in a sort of act, the fall in
 its errors that Oudeyer and Kaplan (Frontiers in Neurorobotics 1, 2007) and Schmidhuber (2010) take as the pleasure of
 an activity, did not predict how the next act of that sort went either (0.1421 against 0.1426 at five acts a window,
-worse at eight). So joy is not made to steer her chooser. Nor does it judge what she made: a hobby's poem counts as
-made when it has words, and whether it is good is not measured here.
+worse at eight). So joy is not made to steer her chooser. Nor does it judge what she made: whether a thing she made is
+good is not measured here.
 
 Frustration. Amsel (Psychological Bulletin, 1958; Frustration Theory, 1992) named frustrative nonreward: an aversive
 state that comes when a reward that was expected does not, and only where it was expected. So it is the part of a

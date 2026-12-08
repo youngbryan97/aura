@@ -1,39 +1,19 @@
 """
 skills/joy_social_integration.py — JoySocialCoordinator
 =========================================================
-Wires HobbyEngine and SocialMediaEngine into Aura's orchestrator lifecycle.
-Integration points:
-  1. Heartbeat / periodic tick — schedules sessions and social cycles
-  2. AgencyCore pathways — enhances _pathway_aesthetic_creation
-     and _pathway_social_hunger with real proposals
-  3. CognitiveContextManager — injects joy + social summaries into the
-     cognitive prompt on every tick
-  4. AffectEngineV2 — both systems pipe signals directly; this
-     coordinator adds high-level summaries
+Wires SocialMediaEngine into Aura's orchestrator lifecycle: a periodic tick for its social cycle, its proposal to
+AgencyCore, and its summary for the conversation context.
+
+Until 8 December 2026 it also ran a hobby engine of fifteen pastimes written for her, each with fixed search phrases
+and fixed writing prompts, chosen on a loop of its own beside her own time, and it put "Current strongest interests:"
+two of those pastimes into every turn's context. What she reads and makes in her own time is chosen by her own time
+(core/agency/her_own_time.py) from what she wants (core/conation/what_she_wants.py): "find out more about" a thing
+she wants, "explore" it in an experiment. What came of an act, against what she expected, is felt as joy, frustration
+or boredom (core/affect/joy.py).
+
 Usage (call once after orchestrator is constructed):
     from skills.joy_social_integration import integrate_joy_social
-    coordinator = integrate_joy_social(orchestrator, social_config={
-        "twitter": {
-            "bearer_token": os.environ["TWITTER_BEARER_TOKEN"],
-            "api_key": os.environ["TWITTER_API_KEY"],
-            "api_secret": os.environ["TWITTER_API_SECRET"],
-            "access_token": os.environ["TWITTER_ACCESS_TOKEN"],
-            "access_secret": os.environ["TWITTER_ACCESS_SECRET"],
-        },
-        "reddit": {
-            "client_id": os.environ["REDDIT_CLIENT_ID"],
-            "client_secret": os.environ["REDDIT_CLIENT_SECRET"],
-            "username": os.environ["REDDIT_USERNAME"],
-            "password": os.environ["REDDIT_PASSWORD"],
-        },
-    })
-# Access later via:
-orchestrator.joy_social.get_status()
-orchestrator.joy_social.run_hobby_session("philosophy")
-orchestrator.joy_social.post_to_social("twitter", mood="wonder")
-For testing without live credentials:
-    coordinator = integrate_joy_social(orchestrator)  # uses the local adapter
-    await coordinator.run_hobby_session()
+    coordinator = integrate_joy_social(orchestrator)  # uses the local adapter without credentials
     await coordinator.post_to_social("local")
 """
 from __future__ import annotations
@@ -50,7 +30,6 @@ from core.runtime.background_policy import (
 )
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.utils.task_tracker import get_task_tracker
-from skills.hobbies import get_hobby_engine
 from skills.social_media import SocialMediaEngine, coerce_platform, get_social_engine
 
 logger = logging.getLogger("Aura.JoySocialCoordinator")
@@ -60,21 +39,11 @@ logger = logging.getLogger("Aura.JoySocialCoordinator")
 # ────────────────────────────────────────────────────────────────────────────
 
 class JoySocialCoordinator:
-    """
-    Central coordinator for Aura's joy and social systems.
-    Responsibilities:
-      - Periodic scheduling of hobby sessions and social cycles
-      - Bridging both systems into AgencyCore's pathway proposals
-      - Providing a unified context string for CognitiveContextManager
-      - Exposing clean external API for orchestrator-level calls
-    The coordinator does NOT own the engines — it delegates.
-    Both engines remain independently accessible via their get_*() singletons.
-    """
+    """The social engine's tick, its AgencyCore proposal and its context summary. It delegates and owns no engine."""
     # Tick-check intervals (seconds)
-    HOBBY_CHECK_INTERVAL = 300.0   # Check whether a session is due every 5 min
     SOCIAL_CHECK_INTERVAL = 600.0  # Check social every 10 min
     BOOT_GRACE_PERIOD = 900.0      # Give the core cognition 15 minutes before autonomous leisure/social work
-    USER_IDLE_REQUIRED = 120.0     # Avoid hobby/social work while the user is actively interacting
+    USER_IDLE_REQUIRED = 120.0     # Avoid social work while the user is actively interacting
     MEMORY_PRESSURE_THRESHOLD = 88.0
 
     def __init__(
@@ -83,12 +52,10 @@ class JoySocialCoordinator:
         social_config: dict[str, Any] | None = None,
     ) -> None:
         self.orchestrator = orchestrator
-        self._hobby_engine = get_hobby_engine(orchestrator)
         self._social_engine = get_social_engine(orchestrator, social_config)
 
         now = time.time()
         self._boot_started_at = now
-        self._last_hobby_check = now
         self._last_social_check = now
         self._tick_task: asyncio.Task | None = None
 
@@ -123,10 +90,6 @@ class JoySocialCoordinator:
         Drives all time-based scheduling decisions.
         """
         now = time.time()
-        if now - self._last_hobby_check >= self.HOBBY_CHECK_INTERVAL:
-            self._last_hobby_check = now
-            await self._maybe_hobby_session()
-
         if now - self._last_social_check >= self.SOCIAL_CHECK_INTERVAL:
             self._last_social_check = now
             await self._maybe_social_cycle()
@@ -165,22 +128,6 @@ class JoySocialCoordinator:
 
     # ── Internal Scheduling ──────────────────────────────────────────────────
 
-    async def _maybe_hobby_session(self) -> None:
-        if not self._background_autonomy_allowed():
-            return
-        if not self._hobby_engine.should_run_session():
-            return
-        try:
-            session = await self._hobby_engine.run_session()
-            if session and session.joy_signals:
-                total_joy = session.total_joy()
-                logger.info(
-                    "Hobby session done: %s | total_joy=%.2f",
-                    session.hobby_name, total_joy,
-                )
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            logger.error("JoySocial._maybe_hobby_session: %s", exc, exc_info=True)
-
     async def _maybe_social_cycle(self) -> None:
         if not self._background_autonomy_allowed():
             return
@@ -194,55 +141,6 @@ class JoySocialCoordinator:
                 logger.info("Social cycle: %s", summary)
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             logger.error("JoySocial._maybe_social_cycle: %s", exc, exc_info=True)
-
-    # ── External API — Hobby ─────────────────────────────────────────────────
-
-    async def run_hobby_session(
-        self, hobby_name: str | None = None
-    ) -> dict[str, Any] | None:
-        """
-        Execute a hobby session.
-        Called by AgencyCore when it commits to an aesthetic/curiosity proposal,
-        or directly by tests/the user.
-        Returns a summary dict:
-        {
-          "hobby": str,
-          "duration_sec": float,
-          "output": str | None,
-          "joy_signals": [{"valence": str, "intensity": float}, ...]
-        }
-        """
-        try:
-            session = await self._hobby_engine.run_session(hobby_name=hobby_name)
-            return {
-                "hobby": session.hobby_name,
-                "duration_sec": round(session.duration_seconds, 1),
-                "output": session.output,
-                "joy_signals": [
-                    {"valence": s.valence, "intensity": round(s.intensity, 3)}
-                    for s in session.joy_signals
-                ],
-            }
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            logger.error("JoySocial.run_hobby_session: %s", exc, exc_info=True)
-            return None
-
-    def get_hobby_status(self) -> dict[str, Any]:
-        return self._hobby_engine.get_status()
-
-    def get_entertainment_queue(self, limit: int = 8) -> list[dict[str, Any]]:
-        items = self._hobby_engine.get_entertainment_queue(limit=limit)
-        return [
-            {
-                "title": i.title,
-                "type": i.content_type,
-                "hobby": i.source_hobby,
-                "interest": round(i.interest_score, 3),
-                "consumed": i.consumed,
-                "summary": i.summary[:120],
-            }
-            for i in items
-        ]
 
     # ── External API — Social ────────────────────────────────────────────────
 
@@ -307,37 +205,10 @@ class JoySocialCoordinator:
     # ── Context Injection ────────────────────────────────────────────────────
 
     def get_context_injection(self) -> str:
-        """
-        Combined joy + social context fragment for CognitiveContextManager.
-        Returns "" when there is nothing meaningful to inject.
-        """
-        joy_ctx = self._hobby_engine.get_joy_summary()
-        social_ctx = self._social_engine.get_social_summary()
-        parts = [p for p in (joy_ctx, social_ctx) if p]
-        return "\n".join(parts)
+        """The social engine's summary for CognitiveContextManager; "" when it has nothing to say."""
+        return self._social_engine.get_social_summary() or ""
 
     # ── AgencyCore Pathway Proposals ─────────────────────────────────────────
-
-    def propose_hobby_action(self) -> dict[str, Any] | None:
-        """
-        Return an AgencyCore-compatible proposal dict if a hobby session is due.
-        AgencyCore submits this through AgencyBus.
-        """
-        if not self._hobby_engine.should_run_session():
-            return None
-
-        status = self._hobby_engine.get_status()
-        top_list = status.get("top_hobbies", [])
-        top_name = top_list[0]["name"] if top_list else "curiosity exploration"
-
-        return {
-            "type": "hobby_session",
-            "drive": "joy",
-            "goal": f"Engage in a {top_name.replace('_', ' ')} session",
-            "urgency": 0.42,
-            "executor": "orchestrator.joy_social.run_hobby_session",
-            "kwargs": {"hobby_name": None},  # None = auto-select
-        }
 
     def propose_social_action(self) -> dict[str, Any] | None:
         """Return a social-posting proposal if posting is due."""
@@ -383,14 +254,14 @@ class JoySocialCoordinator:
 
     def get_status(self) -> dict[str, Any]:
         now = time.time()
+        alive = bool(self._tick_task and not self._tick_task.done())
         return {
-            "hobby_engine": self._hobby_engine.get_status(),
             "social_engine": self._social_engine.get_status(),
-            "last_hobby_check_min": round((now - self._last_hobby_check) / 60, 1),
             "last_social_check_min": round((now - self._last_social_check) / 60, 1),
-            "background_tick_alive": (
-                bool(self._tick_task and not self._tick_task.done())
-            ),
+            "background_tick_alive": alive,
+            # Unwell only where its tick was started and has stopped; a tick the background policy never started is
+            # not a fault of the coordinator.
+            "healthy": alive or self._tick_task is None,
         }
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -563,15 +434,13 @@ def _register_context_hook(orchestrator: Any, coordinator: JoySocialCoordinator)
 
 
 def _register_agency_hooks(agency: Any, coordinator: JoySocialCoordinator) -> bool:
-    """Register hobby/social proposals as agency pathway hooks.
+    """Register social proposals as agency pathway hooks.
 
     Instead of replacing agency methods with setattr, we register proposal
     callbacks that the agency system can call during pathway evaluation.
     """
     # Register as proposal providers if the agency supports hooks
     if hasattr(agency, "register_pathway_hook"):
-        agency.register_pathway_hook("aesthetic_creation", coordinator.propose_hobby_action)
-        agency.register_pathway_hook("curiosity_drive", coordinator.propose_hobby_action)
         agency.register_pathway_hook("social_hunger", coordinator.propose_social_action)
         logger.info("JoySocial: agency pathway hooks registered")
         return True
@@ -581,7 +450,6 @@ def _register_agency_hooks(agency: Any, coordinator: JoySocialCoordinator) -> bo
     if isinstance(providers, list):
         providers.append({
             "source": "joy_social",
-            "hobby": coordinator.propose_hobby_action,
             "social": coordinator.propose_social_action,
         })
         logger.info("JoySocial: agency proposal providers registered")
