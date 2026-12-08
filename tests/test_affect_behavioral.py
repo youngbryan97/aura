@@ -165,7 +165,8 @@ class TestExpandedAffectiveDrivers:
 
         assert "loneliness" not in idle_deltas
         assert "longing" not in idle_deltas
-        assert idle_deltas["boredom"] >= 0.0
+        # Silence is not boredom: boredom is what her resting gives up (core/affect/joy.py, feel_resting).
+        assert "boredom" not in idle_deltas
 
         markers.temporal_texture = 0.9
         markers.last_interaction_time = time.time()
