@@ -383,6 +383,12 @@ class _RunsTheRequiredSearch:
             logger,
         )
 
+        from core.runtime.the_turn_clock import time_for_supporting_read
+
+        budget = time_for_supporting_read(35.0)
+        if budget <= 0.0:
+            return False
+
         context = {
             "origin": origin,
             "source": origin,
@@ -404,7 +410,7 @@ class _RunsTheRequiredSearch:
         try:
             result = await asyncio.wait_for(
                 cap.execute("http_request", arguments, context),
-                timeout=35.0,
+                timeout=budget,
             )
         except (
             OSError,

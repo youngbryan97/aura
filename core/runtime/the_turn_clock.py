@@ -115,6 +115,12 @@ def the_turn_clock() -> TheTurnClock | None:
     return _THE_CLOCK.get()
 
 
+def time_for_supporting_read(maximum_s: float) -> float:
+    """Bound supporting evidence by the time available before reply delivery."""
+    clock = the_turn_clock()
+    return maximum_s if clock is None else min(maximum_s, clock.remaining(reserve=ROOM_KEPT_FOR_DELIVERY_S))
+
+
 def ask_the_turn_for(seconds: float, why: str = "") -> float:
     """Ask for more wall clock, wherever there is a turn to ask.
 
@@ -138,4 +144,5 @@ __all__ = [
     "close_the_turn_clock",
     "open_a_turn_clock",
     "the_turn_clock",
+    "time_for_supporting_read",
 ]

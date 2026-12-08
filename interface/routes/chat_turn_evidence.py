@@ -614,7 +614,12 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
     arguments = await asyncio.to_thread(document_read_arguments, user_message, url)
     if arguments is None:
         return {"ok": False, "url": url, "error": "A document read would change or leave open the requested operation."}
+    from core.runtime.the_turn_clock import time_for_supporting_read
     from core.runtime.turn_outcome import current_turn
+
+    budget = time_for_supporting_read(35.0)
+    if budget <= 0.0:
+        return {"ok": False, "url": url, "error": "The time available for supporting sources elapsed."}
 
     if (turn := current_turn()) is not None:
         turn.record_receipt("named_document_read_admitted", {
@@ -637,9 +642,12 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
                     "user_requested_action": True,
                 },
             ),
-            timeout=35.0,
+            timeout=budget,
         )
-    except (TimeoutError, RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+    except TimeoutError:
+        logger.info("Supporting document read reached its deadline.")
+        return {"ok": False, "url": url, "error": "The supporting read reached its deadline."}
+    except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
         record_degradation(
             "chat.named_url_evidence",
             exc,

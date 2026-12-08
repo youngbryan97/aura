@@ -219,6 +219,16 @@ The transport validates and pins the DNS result off the event loop. Supporting
 page reads retain their receipts even when unavailable, so a reply from other
 sources can settle independently. Binding now records its own per-turn duration.
 
+The next signed launch verified source and bundle revision
+`d0fa3cd07251220d105392a68013beccaebd7a5f`. Native chat displayed a live
+HTTP 404 and a live HTTP 200 in 1.40 and 0.60 seconds by the delivery journal.
+Both records prove response authority and show zero generation. The 404
+record leaves the requested effect incomplete. The 200 settles successfully.
+The 404 also exposed a false chat degradation after the reply was composed.
+The subsequent turn-ledger repair classifies the failed effect and validates
+the exact report at the response boundary. Its native replay is pending.
+The previously held Work item retained 207 events across this launch.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`

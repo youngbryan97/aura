@@ -115,6 +115,23 @@ def test_an_empty_body_is_not_evidence(monkeypatch):
     assert "nothing readable" in got["error"]
 
 
+@pytest.mark.asyncio
+async def test_optional_read_respects_the_turn_clock_before_starting(monkeypatch):
+    from core.runtime.the_turn_clock import close_the_turn_clock, open_a_turn_clock
+    from interface.routes import chat
+
+    async def unexpected_read(*args, **kwargs):
+        pytest.fail("A supporting read spent the time reserved for the reply.")
+
+    monkeypatch.setattr(chat._chat_capability_inventory, "_execute_governed_live_skill", unexpected_read)
+    open_a_turn_clock(1.0)
+    try:
+        evidence = await _collect_named_url_evidence("https://example.org/report")
+    finally:
+        close_the_turn_clock()
+    assert evidence["ok"] is False and "time available" in evidence["error"]
+
+
 def test_the_turn_attaches_the_page_it_read():
     """The evidence has to reach the message, or the fetch is decorative."""
     from pathlib import Path
