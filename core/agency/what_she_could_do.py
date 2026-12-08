@@ -24,7 +24,7 @@ from core.agency.her_own_time import HERSELF, HerOwnTime, recorded_action_accoun
 from core.agency.what_she_does_next import CameOf, Option
 
 __all__ = ["OBJECTIVE", "act_of_a_goal", "begin_her_own_time", "doers_of_her_objectives", "goals_of_hers", "her_own_makes", "left_unmet",
-           "things_to_find_out", "things_to_make", "things_to_tell"]
+           "reading_into", "things_to_find_out", "things_to_make", "things_to_tell"]
 
 #: A goal that asks for something to be known or found is looked up; one that asks for something to be built or changed is
 #: about her, and is worked in her own source. One that asks for anything else is done by whatever in her addresses it. A
@@ -209,6 +209,25 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
                       what=f"asked “{_whole(question.question)}”, and {result}. Read {len(one.read)} pages{source}, {len(new)} new"), inquiry
     finally:
         hers.end_inquiry(of)
+
+
+async def reading_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) -> tuple[CameOf, list[tuple[str, str, str]]]:
+    """Look into something as a want to find something out is looked into, under its own key ``of``: what it came to, and
+    each page newly read for it as (address, title, what it says nearest what was asked), as a person reading a page for
+    one thing finds the place (core/cognition/asking_her_sources.py)."""
+    from core.cognition.asking_her_sources import the_part_that_answers
+
+    held = hers.inquiries.get(of)
+    before = {url for question in held.questions for url in question.readings} if held is not None and held.about == about else set()
+    came, inquiry = await _look_into(hers, looks, of, about)
+    read: list[tuple[str, str, str]] = []
+    for question in inquiry.questions:
+        for page in question.material:
+            if page.url in before or any(page.url == url for url, _title, _said in read):
+                continue
+            said = await asyncio.to_thread(the_part_that_answers, question.question, page.text, about)
+            read.append((page.url, page.title, " ".join((said or page.text).split())))
+    return came, read
 
 
 def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
@@ -743,4 +762,5 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
 
     hers.offers("objectives", objectives)
     hers.act_of = lambda goal: act_of_a_goal(goal, hers=hers, asks=asks, looks=looks, make=make)
+    hers.looks_into = lambda of, about: reading_into(hers, looks, of, about)
     return hers

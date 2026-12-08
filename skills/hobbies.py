@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional
 from core.affect.joy import feel, surprise_of
 from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
 from core.agency.what_she_does_next import KEEPS, NOISE, OUTCOMES_KEPT, UNSURE, CameOf
+from core.container import ServiceContainer
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.HobbyEngine")
@@ -441,14 +442,19 @@ class HobbyEngine:
                 as_it_began = await asyncio.to_thread(as_she_is)
                 spoken_to = self._spoken_to()
                 if catalog.get("is_generative", False):
-                    output, got, item = await self._run_generative_session(hobby_name, session)
+                    output, got, advanced, item = await self._run_generative_session(hobby_name, session)
                 else:
-                    output, got, item = await self._run_exploratory_session(hobby_name, catalog, session)
+                    output, got, advanced, item = await self._run_exploratory_session(hobby_name, catalog, session)
 
                 session.output = output
                 session.ended_at = time.time()
+                if got is None:
+                    # Put down, not done: nothing is learned of the hobby from it.
+                    self._last_session_time = time.time()
+                    self._save_state()
+                    return session
 
-                came, as_it_ended = await self._came_to(got, session, profile, as_it_began, spoken_to)
+                came, as_it_ended = await self._came_to(got, advanced, session, profile, as_it_began, spoken_to)
                 expected = profile.expected()
                 surprise = profile.learn(came, session.duration_seconds)
                 joy = max(0.0, surprise)
@@ -491,39 +497,70 @@ class HobbyEngine:
         hobby_name: str,
         catalog: Dict[str, Any],
         session: HobbySession,
-    ) -> tuple[str, float, EntertainmentItem | None]:
-        """Search the web for a seed topic: what was found, how far it got (found something or not), and what to keep."""
-        seeds = catalog.get("search_seeds", [])
-        query = random.choice(seeds) if seeds else hobby_name.replace("_", " ")
+    ) -> tuple[str, float | None, bool, EntertainmentItem | None]:
+        """Read about one of the hobby's subjects as her own time reads about what she wants to find out: what was read,
+        how far it got (None where it could not be gone on with now), whether it went further, and what to keep.
 
+        Until 8 December 2026 a session asked for a search the orchestrator has never had: no ``web_search`` and no
+        ``search`` exists in her, and all 1,123 such sessions on her record found nothing. It reads now through her own inquiries (core/agency/what_she_could_do.py, reading_into): her web
+        search, her library and her memories, with what a page says checked as any find of hers is."""
+        seeds = catalog.get("search_seeds", []) or [hobby_name.replace("_", " ")]
+        of = f"pastime:{hobby_name}"
+        query = self._next_to_read(hobby_name, seeds, of)
         session.activities.append(f"Search: '{query}'")
-        raw_result = await self._do_search(query)
-        if not raw_result:
-            return f"[{hobby_name}] Looked for {query} and found nothing.", 0.0, None
-
-        summary = raw_result[:900]
-        output = (
-            f"[{hobby_name.upper().replace('_', ' ')}]\n"
-            f"Explored: {query}\n\n"
-            f"{summary}"
-        )
-        item = EntertainmentItem(
-            title=f"{hobby_name}: {query}",
-            content_type="article",
-            source_hobby=hobby_name,
-            url=None,
-            summary=summary[:300],
-            interest_score=0.0,
-        )
+        came, read = await self._read_about(of, query)
+        if came is None or came.put_down or (came.declined and not read):
+            return f"[{hobby_name}] {query} could not be looked into now.", None, False, None
         profile = self._profiles[hobby_name]
         profile.recent_topics = (profile.recent_topics + [query])[-12:]
-        return output, 1.0, item
+        if not read and came.got <= 0.0 and not came.advanced:
+            return f"[{hobby_name}] Looked for {query} and found nothing.", 0.0, False, None
+
+        said = "\n\n".join(f"{title or url}\n{passage[:600]}" for url, title, passage in read)
+        output = f"[{hobby_name.upper().replace('_', ' ')}]\nExplored: {query}\n{came.what}\n\n{said}".strip()
+        item = None
+        if read:
+            url, title, passage = read[0]
+            item = EntertainmentItem(
+                title=f"{hobby_name}: {title or query}",
+                content_type="article",
+                source_hobby=hobby_name,
+                url=url,
+                summary=passage[:300],
+                interest_score=0.0,
+            )
+        return output, came.got, came.advanced or bool(read), item
+
+    def _next_to_read(self, hobby_name: str, seeds: List[str], of: str) -> str:
+        """Where she left off: what she is still looking into for this hobby, or else the first of its subjects she has
+        not read, or else the one read longest ago."""
+        recent = self._profiles[hobby_name].recent_topics
+        held = self._held_inquiry(of)
+        if held is not None and held.about in seeds and held.next() is not None:
+            return held.about
+        unread = [seed for seed in seeds if seed not in recent]
+        if unread:
+            return unread[0]
+        return min(seeds, key=lambda seed: max(i for i, topic in enumerate(recent) if topic == seed))
+
+    @staticmethod
+    def _held_inquiry(of: str) -> Any:
+        hers = ServiceContainer.get("her_own_time", default=None)
+        return getattr(hers, "inquiries", {}).get(of) if hers is not None else None
+
+    async def _read_about(self, of: str, about: str) -> tuple[Any, list[tuple[str, str, str]]]:
+        """What her own time's reading came to and what it read; (None, []) where her own time is not there to read."""
+        hers = ServiceContainer.get("her_own_time", default=None)
+        looks_into = getattr(hers, "looks_into", None)
+        if looks_into is None:
+            return None, []
+        return await looks_into(of, about)
 
     async def _run_generative_session(
         self,
         hobby_name: str,
         session: HobbySession,
-    ) -> tuple[str, float, EntertainmentItem | None]:
+    ) -> tuple[str, float | None, bool, EntertainmentItem | None]:
         """Make an original piece: what was made, how far it got (made something or not), and what to keep."""
         prompts = _GENERATIVE_PROMPTS.get(hobby_name, ["Write something beautiful and precise."])
         chosen = random.choice(prompts)
@@ -531,7 +568,7 @@ class HobbyEngine:
         session.activities.append(f"Creating: {chosen[:60]}")
         output = await self._do_generate(chosen)
         if not output.strip():
-            return f"[{hobby_name}] Set out to make something and nothing came of it.", 0.0, None
+            return f"[{hobby_name}] Set out to make something and nothing came of it.", 0.0, False, None
 
         item = EntertainmentItem(
             title=f"{hobby_name}: {chosen[:45]}",
@@ -541,11 +578,12 @@ class HobbyEngine:
             summary=output[:260],
             interest_score=0.0,
         )
-        return output, 1.0, item
+        return output, 1.0, False, item
 
     async def _came_to(
         self,
         got: float,
+        advanced: bool,
         session: HobbySession,
         profile: HobbyProfile,
         as_it_began: dict[str, float] | None,
@@ -560,7 +598,7 @@ class HobbyEngine:
         worth = None
         if self._spoken_to() == spoken_to:
             worth = await asyncio.to_thread(what_it_was_worth, as_it_began, as_it_ended)
-        came = CameOf(got=got, worth=worth, seconds=session.duration_seconds).reward(profile.usual_seconds())
+        came = CameOf(got=got, advanced=advanced, worth=worth, seconds=session.duration_seconds).reward(profile.usual_seconds())
         return came, as_it_ended
 
     def _spoken_to(self) -> float:
@@ -612,26 +650,6 @@ class HobbyEngine:
             record_degradation("hobbies", exc, severity="info", action="what the session came to was not felt")
 
     # ── Brain / Tool Delegation ──────────────────────────────────────────────
-
-    async def _do_search(self, query: str) -> str:
-        """Try orchestrator tool chain; degrade gracefully."""
-        if self.orchestrator:
-            try:
-                # Prefer explicit tool handler
-                for attr in ("tool_handler", "tools", "skill_runner"):
-                    th = getattr(self.orchestrator, attr, None)
-                    if th and hasattr(th, "web_search"):
-                        result = await th.web_search(query)
-                        return str(result)[:1200]
-
-                # Fallback to brain/cognitive engine search
-                for attr in ("brain", "cognitive_engine", "llm"):
-                    brain = getattr(self.orchestrator, attr, None)
-                    if brain and hasattr(brain, "search"):
-                        return str(await brain.search(query))[:1200]
-            except (RuntimeError, AttributeError, TypeError) as exc:
-                logger.debug("HobbyEngine._do_search: %s", exc)
-        return ""
 
     async def _do_generate(self, prompt: str) -> str:
         """Try orchestrator LLM; degrade gracefully."""

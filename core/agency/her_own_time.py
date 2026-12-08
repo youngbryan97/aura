@@ -110,6 +110,9 @@ class HerOwnTime:
         self.may: Callable[[Option], Awaitable[bool]] | None = None
         #: What would do a goal of hers, where something would.
         self.act_of: Callable[[str], Awaitable[Option | None]] | None = None
+        #: Something looked into as a want to find something out is, under a key of its own: what it came to, and each page
+        #: newly read for it as (address, title, what it says nearest what was asked).
+        self.looks_into: Callable[[str, str], Awaitable[tuple[CameOf, list[tuple[str, str, str]]]]] | None = None
         #: What she makes of what she did, asked of her once it is done; and what she has made of what she did.
         self.reflects: Reflects | None = None
         self.thoughts: list[dict[str, Any]] = []

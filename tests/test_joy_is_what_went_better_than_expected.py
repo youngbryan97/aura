@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.affect.joy import SOURCE, feel, surprise_of
+from core.agency.what_she_does_next import CameOf
 from core.container import ServiceContainer
 
 
@@ -46,17 +47,19 @@ def hobbies(tmp_path, monkeypatch):
 
 
 def _engine(module, found: dict[str, bool]):
-    """A hobby engine whose searches and makings come to what ``found`` says of each hobby."""
+    """A hobby engine whose readings and makings come to what ``found`` says of each hobby."""
     engine = module.HobbyEngine(orchestrator=None)
     doing = {"name": ""}
 
-    async def search(query: str) -> str:
-        return "what was found " * 10 if found[doing["name"]] else ""
+    async def read_about(of: str, about: str):
+        if found[doing["name"]]:
+            return CameOf(got=1.0, what=f"read about {about}"), [("https://example.org/a", "A page", "what was found " * 10)]
+        return CameOf(got=0.0, what="nothing"), []
 
     async def generate(prompt: str) -> str:
         return "what was made " * 10 if found[doing["name"]] else ""
 
-    engine._do_search, engine._do_generate = search, generate
+    engine._read_about, engine._do_generate = read_about, generate
     run = engine.run_session
 
     async def run_session(hobby_name=None):
