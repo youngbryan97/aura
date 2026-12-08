@@ -108,7 +108,6 @@ def test_boot_has_one_owner_for_autonomy_substeps():
 
 @pytest.mark.asyncio
 async def test_motivation_boot_rebinds_drive_aliases_to_started_engine(monkeypatch):
-    from core.motivation import engine as motivation_module
     from core.orchestrator.mixins.boot import boot_autonomy
 
     registered: dict[str, object] = {}
@@ -121,12 +120,6 @@ async def test_motivation_boot_rebinds_drive_aliases_to_started_engine(monkeypat
         "register_instance",
         staticmethod(_register),
     )
-    monkeypatch.setattr(
-        motivation_module,
-        "_background_autonomy_block_reason",
-        lambda _orchestrator: "unit_test_hold",
-    )
-
     class Harness(BootAutonomyMixin):
         pass
 

@@ -17542,14 +17542,6 @@
       "category": "will_decision",
       "count": 1,
       "path": "core/orchestrator/mixins/autonomy.py",
-      "scope": "<module>.AutonomyMixin._trigger_boredom_impulse"
-    },
-    {
-      "callee": "core.will.get_will().decide",
-      "canonical_owner": false,
-      "category": "will_decision",
-      "count": 1,
-      "path": "core/orchestrator/mixins/autonomy.py",
       "scope": "<module>.AutonomyMixin.emit_spontaneous_message"
     },
     {
@@ -17690,6 +17682,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "e01ca0cb7e2bd525f2f93f0a21e32d2dd86a6fe407a06f24c8dd05ed25c71f1f",
+  "inventory_sha256": "836f7b4cc7239a65d27c9b7b89a66ca6440462c0f69bbd6520ff874fc53a0a71",
   "schema_version": 1
 }
