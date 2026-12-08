@@ -92,13 +92,17 @@ def test_every_part_of_her_that_is_running_is_read(monkeypatch) -> None:
                                                                            free_energy=0.6, phi=0.3, welfare_score=0.8,
                                                                            coherence=0.9)),
         "liquid_substrate": SimpleNamespace(get_substrate_affect=lambda: {"valence": 0.0, "energy": 0.5, "volatility": 0.2,
+                                                                          "frustration": 0.4, "curiosity": 0.6, "focus": 0.5,
                                                                           "snapshot_age_s": 4.0, "update_rate_hz": 20.0}),
     }
     monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: engines.get(name, default)))
     read = state.readings()
     for name in ("drive:curiosity", "drive:boredom", "budget:social", "homeostasis:metabolism", "emotion:frustration",
                  "emotion:awe", "affect:engagement", "somatic:stress", "chemical:dopamine", "chemical:cortisol",
-                 "felt:distress", "felt:welfare_score", "substrate:volatility"):
+                 "felt:distress", "felt:welfare_score", "substrate:volatility",
+                 # An obstructed intention's frustration, which her substrate held and her chooser did not read until
+                 # 8 December 2026 (core/phases/affect_update.py, `_obstruction`).
+                 "substrate:frustration", "substrate:curiosity", "substrate:focus"):
         assert name in read, name
     assert read["chemical:dopamine"] == 0.45 and "somatic:classification" not in read
     assert "substrate:snapshot_age_s" not in read and "substrate:update_rate_hz" not in read
@@ -386,3 +390,16 @@ def test_what_she_put_down_is_still_held_when_she_is_next_opened(fresh, tmp_path
 
     place.ways_of_taking_up(TASK, take_up)
     assert [o.id for o in place.put_down_for_later()] == [f"come_back:{TASK}"]
+
+
+def test_her_substrate_reports_the_frustration_it_holds() -> None:
+    from core.consciousness.liquid_substrate import LiquidSubstrate
+
+    substrate = LiquidSubstrate.__new__(LiquidSubstrate)
+    x = [0.0] * 8
+    x[3], x[4], x[6] = 0.7, 0.2, 0.9
+    substrate.idx_frustration, substrate.idx_curiosity, substrate.idx_focus = 3, 4, 6
+    substrate._state_snapshot_nowait = lambda: {"x": __import__("numpy").array(x), "v": __import__("numpy").zeros(8),
+                                                "snapshot_age_s": 0.0, "freshness_threshold_s": 5.0, "update_rate_hz": 20.0}
+    held = substrate.get_substrate_affect()
+    assert (held["frustration"], held["curiosity"], held["focus"]) == pytest.approx((0.7, 0.2, 0.9))

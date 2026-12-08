@@ -95,7 +95,8 @@ def _felt(engine: Any) -> dict[str, float]:
 def _substrate(engine: Any) -> dict[str, float]:
     held = dict(engine.get_substrate_affect() or {})
     # How old the reading is and how fast it is made say how it was read, not how she is.
-    return _of_numbers("substrate", {k: held.get(k) for k in ("valence", "arousal", "dominance", "energy", "volatility")})
+    return _of_numbers("substrate", {k: held.get(k) for k in ("valence", "arousal", "dominance", "energy", "volatility",
+                                                              "frustration", "curiosity", "focus")})
 
 
 #: Where each part of her state is held, and how it is read. A part that is not running is not read.

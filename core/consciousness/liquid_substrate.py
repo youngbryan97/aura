@@ -892,6 +892,12 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                 "dominance": float(np.tanh(x[2])),
                 "energy": float(np.clip(np.mean(np.abs(x)), 0.0, 1.0)),
                 "volatility": float(min(1.0, np.mean(np.abs(v)) * 10.0)),
+                # What the substrate holds of frustration (raised by an obstructed intention, core/phases/affect_update.py),
+                # curiosity and focus, as `current` reads them. Until 8 December 2026 nothing that reads this report saw
+                # them, so her chooser (core/agency/as_she_is_now.py) did not.
+                "frustration": float(np.clip(x[self.idx_frustration], -1, 1)),
+                "curiosity": float(np.clip(x[self.idx_curiosity], -1, 1)),
+                "focus": float(np.clip(x[self.idx_focus], -1, 1)),
                 "snapshot_age_s": age_s,
                 "snapshot_stale": 1.0 if stale else 0.0,
                 "update_rate_hz": float(snapshot["update_rate_hz"]),
@@ -905,6 +911,9 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                 "dominance": 0.0,
                 "energy": 0.5,
                 "volatility": 0.0,
+                "frustration": 0.0,
+                "curiosity": 0.5,
+                "focus": 0.5,
                 "snapshot_age_s": float("inf"),
                 "snapshot_stale": 1.0,
                 "update_rate_hz": 0.0,
