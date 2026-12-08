@@ -1353,12 +1353,14 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "resolve_command_operand",
         staticmethod(lambda kind, name: name if kind is ArgumentType.PYTHON_DISTRIBUTION and name == "plotkit" else None),
     )
-    for said in ("Get the plotkit package set up.", "Set up the plotkit package for Python."):
+    for said in ("Get the plotkit package set up.", "Set up the plotkit package for Python.", "Set up plotkit for Python."):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
     for said in (
         "Get the plotkit package set up and send it to me.",
         "Get the plotkit package set up on the remote host.",
         "Set up the plotkit package for Java.",
+        "Set up plotkit for Java.",
+        "Set up plotkit.",
     ):
         assert bind_registered_command(registration, said)[0] is None
 

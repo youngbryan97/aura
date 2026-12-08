@@ -2452,14 +2452,14 @@ def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | N
     if not outcomes:
         return None
     written = _written_in(said)
-    plain, _ = _in_plain_words(said, written)
+    plain, positions = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
     if document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
     if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
         return None
-    resources = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ == role.label]
+    resources = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
     if len(resources) != 1:
         return None
     resource, = resources
@@ -2467,7 +2467,7 @@ def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | N
     for outcome in outcomes:
         if root.lemma_ == outcome.predicate:
             predicates = [root]
-        elif root.lemma_ == outcome.carrier:
+        elif root.lemma_ == outcome.carrier and resource.lemma_ == role.label:
             predicates = [word for word in resource.children if word.dep_ == "acl"
                           and word.tag_ == "VBN" and word.lemma_ == outcome.predicate]
         else:
@@ -2482,6 +2482,7 @@ def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | N
     covered = {root.i, resource.i, predicate.i, particle.i}
     covered.update(word.i for word in resource.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
+    environment = None
     if outcome.environment:
         relation, kind = outcome.environment
         owners = [
@@ -2489,9 +2490,21 @@ def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | N
             for word in prep.children if word.dep_ == "pobj" and word.lemma_.casefold() == kind
         ]
         if len(owners) == 1:
-            covered.update((owners[0].i, owners[0].head.i))
-    names = [item for item in held_in(said) if item.role_label == role.label and item.at is not None
-             and not (item.outside or item.asks or item.reference)]
+            environment = owners[0]
+            covered.update((environment.i, environment.head.i))
+    observed = [item for item in held_in(said) if item.at is not None and not (item.outside or item.asks or item.reference)]
+    if resource.lemma_ == role.label:
+        names = [item for item in observed if item.role_label == role.label]
+    else:
+        # The named environment gives a bare object its resource type. The
+        # command still has to resolve the complete name in that inventory.
+        if environment is None or resource.pos_ not in {"NOUN", "PROPN"}:
+            return None
+        index = positions.get(resource.idx - ahead)
+        span = written[index][2:] if index is not None else (
+            _back(written, resource.idx - ahead), _back(written, resource.idx + len(resource.text) - ahead),
+        )
+        names = [item for item in observed if item.at == span]
     distinct = {(item.at, item.value) for item in names}
     if len(distinct) != 1:
         return None
