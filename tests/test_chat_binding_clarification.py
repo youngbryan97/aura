@@ -751,6 +751,27 @@ async def test_literal_terminal_command_preserves_working_directory_and_authorit
     assert name == registration.name and scope == "privileged_mutation"
     assert arguments["command"] == "printf hello" and arguments["cwd"] == "/tmp/aura/reviews"
 
+    for said in (
+        "In the terminal, run `printf hello` inside /tmp/aura/reviews.",
+        "Run `printf hello` inside /tmp/aura/reviews in the terminal.",
+    ):
+        with _owned_turn(), bind_turn(TurnOutcome()):
+            result = await chat_bound_operation.run_bound_operation(said)
+        assert json.loads(result.body)["approval"] == {"id": "terminal-approval"}
+        name, arguments, scope = calls.pop()
+        assert name == registration.name and scope == "privileged_mutation"
+        assert arguments["command"] == "printf hello" and arguments["cwd"] == "/tmp/aura/reviews"
+
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        for said in (
+            "In the terminal, run `printf hello` inside /tmp/aura and inside /tmp/reviews.",
+            "In the terminal, run `printf hello` inside /tmp/aura if it has finished copying.",
+            "In the terminal, do not run `printf hello` inside /tmp/aura.",
+        ):
+            held = await chat_bound_operation.run_bound_operation(said)
+            assert held is None or json.loads(held.body)["status"] == "operation_arguments_open"
+    assert not calls
+
 
 @pytest.mark.asyncio
 async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(monkeypatch):

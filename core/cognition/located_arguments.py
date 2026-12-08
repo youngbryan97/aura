@@ -7,12 +7,14 @@ from core.cognition.what_each_input_is import (
     _argument_metadata,
     _could_be,
     _in_plain_words,
+    _literal_option_tokens,
     _read_as_asked,
     _semantic_type,
     _written_in,
     held_in,
     requested_predicates,
     the_verbs_asked_of_her,
+    what_each_input_is,
 )
 from core.runtime.argument_types import ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, QuotedProperty
 from core.runtime.pending_arguments import PendingArguments
@@ -73,7 +75,7 @@ def read_located_action(
         elif contract.unresolved_nominal:
             if written or value.pos_ != "NOUN" or value.lemma_ != contract.unresolved_nominal:
                 continue
-        elif index is None or len(written) != 1:
+        elif index is None:
             continue
         covered = {root.i, object_.i, prep.i, noun.i}
         covered.update(word.i for pair in formats for word in pair)
@@ -82,8 +84,6 @@ def read_located_action(
         covered.update(child.i for child in descriptor.children if child.dep_ == "poss"
                        and child.pos_ in {"PRON", "DET"} and "2" in child.morph.get("Person"))
         covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
-        if any(word.i not in covered and not (word.is_space or word.is_punct) for word in document if word.idx >= ahead):
-            continue
         args = {}
         if not (contract.caller or contract.unresolved_nominal):
             assert index is not None
@@ -94,6 +94,24 @@ def read_located_action(
             if not admitted or any(value != admitted[0] for value in admitted[1:]):
                 continue
             args[field] = admitted[0]
+            if len(written) > 1:
+                # Both the medium and every additional literal must belong to
+                # this same action. The selector and its scope are set later.
+                inputs = what_each_input_is(form, observed, said=said, near=lambda *_: {}, order=lambda *_: None)
+                source = inputs.came_from.get(field)
+                if (not inputs.ready or source is None or source.at != literal[2:]
+                        or inputs.given.get(field) != args[field]):
+                    continue
+                options = {
+                    name: _literal_option_tokens(document, ahead, written, root, source, part, form.model_fields[name])
+                    for name, part in inputs.came_from.items() if name != field
+                }
+                if not options or any(not tokens or tokens & covered for tokens in options.values()):
+                    continue
+                covered.update(*options.values())
+                args.update({name: inputs.given[name] for name in options})
+        if any(word.i not in covered and not (word.is_space or word.is_punct) for word in document if word.idx >= ahead):
+            continue
         if contract.missing:
             pending = PendingArguments(contract.operation, args, frozenset(contract.missing), contract.question)
             readings.append((None, contract.operation, pending))
