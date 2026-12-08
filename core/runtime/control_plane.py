@@ -766,6 +766,7 @@ class ResourceAdmissionController:
 
                     if (
                         not admitted_lease_id
+                        and pressure_block is None
                         and blockers
                         and request.priority <= AdmissionPriority.FOREGROUND
                     ):

@@ -392,6 +392,17 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
 
     turn = current_turn()
     foreground = turn is not None and turn.origin == "user_chat"
+    owner = asyncio.current_task()
+    worker: asyncio.Task[Worked | None] | None = None
+    preempted = ""
+
+    def yield_worker(reason: str) -> None:
+        nonlocal preempted
+        if not preempted and (worker is None or not worker.done()):
+            preempted = reason
+            if worker is not None:
+                worker.cancel()
+
     request = AdmissionRequest(
         owner="cognition.worked_apart",
         work_class=WorkClass.EXACT_COMPUTE,
@@ -399,13 +410,14 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
         priority=AdmissionPriority.FOREGROUND if foreground else AdmissionPriority.BACKGROUND,
         timeout_s=within_s if foreground else 0.0,
         lease_ttl_s=within_s,
+        preemptible=not foreground,
         estimated_memory_mb=MOST_BYTES / (1 << 20),
         metadata={"backend": engine},
     )
     deadline = time.monotonic() + within_s
     try:
         async with asyncio.timeout(within_s):
-            decision = await admission.acquire(request, holder_task=asyncio.current_task())
+            decision = await admission.acquire(request, holder_task=owner, on_preempt=yield_worker)
     except TimeoutError:
         held = {"request_id": request.request_id, "outcome": "timed_out", "reason": "admission_budget_exhausted"}
         if turn is not None:
@@ -422,10 +434,29 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
-        return await _run_worker(engine, given, within_s=remaining)
+        if not preempted:
+            worker = asyncio.create_task(_run_worker(engine, given, within_s=remaining))
+            try:
+                return await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                if owner is not None and owner.cancelling():
+                    if not worker.done() and not worker.cancelling():
+                        worker.cancel()
+                    # Keep the lease until the subprocess gateway has reaped
+                    # the child, including when a preemption raced this cancel.
+                    while not worker.done():
+                        try:
+                            await asyncio.wait({worker})
+                        except asyncio.CancelledError:
+                            continue
+                    raise
+                if not preempted:
+                    raise
+        return DeferredWork({**held, "outcome": "preempted", "reason": preempted})
     finally:
         if decision.admitted:
-            await admission.release(decision.lease_id, reason="specialist_cpu_released")
+            await admission.release(decision.lease_id, reason=preempted or "specialist_cpu_released",
+                                    preempted=bool(preempted))
 
 
 async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | None:

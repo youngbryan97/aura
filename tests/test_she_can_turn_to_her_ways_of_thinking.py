@@ -316,6 +316,43 @@ async def test_a_resource_deferral_does_not_teach_that_a_specialist_succeeded_or
     invoking.came_of(invocation, False)
 
 
+@pytest.mark.asyncio
+async def test_foreground_proof_takes_capacity_after_the_background_worker_exits(monkeypatch, tmp_path):
+    from core.runtime import service_access
+    from core.runtime.control_plane import PressureSnapshot, ResourceAdmissionController
+    from core.runtime.receipts import ReceiptStore
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    controller = ResourceAdmissionController(
+        pressure_provider=PressureSnapshot, receipt_store=ReceiptStore(tmp_path),
+    )
+    monkeypatch.setattr(service_access, "optional_service", lambda name: controller)
+    working = asyncio.Event()
+    reaped = asyncio.Event()
+
+    async def compute(engine, given, *, within_s):
+        if given["foreground"]:
+            assert reaped.is_set()
+            return apart.Worked(engine, "6 * 7", "42", "exact")
+        working.set()
+        try:
+            await asyncio.Future()
+        finally:
+            await asyncio.sleep(0)
+            reaped.set()
+
+    monkeypatch.setattr(apart, "_run_worker", compute)
+    background = asyncio.create_task(apart.worked_apart("grid", {"foreground": False}, within_s=4))
+    await asyncio.wait_for(working.wait(), timeout=2)
+    with bind_turn(TurnOutcome(origin="user_chat")):
+        foreground = await apart.worked_apart("mathematics", {"foreground": True}, within_s=4)
+    assert foreground.answer == "42"
+    yielded = await background
+    assert isinstance(yielded, apart.DeferredWork)
+    assert yielded.admission["outcome"] == "preempted"
+    assert controller.status()["active_leases"] == []
+
+
 def test_they_are_among_her_ways_whatever_she_is_doing(monkeypatch):
     monkeypatch.setattr(invoking, "_engine", lambda: None)
     for task in ("a conversation", "a game", "something nobody has thought of"):
