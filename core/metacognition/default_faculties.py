@@ -22,8 +22,6 @@ this model is built to reject.
 from __future__ import annotations
 
 import logging
-import threading
-from typing import Any
 
 from core.metacognition.faculty_model import (
     Faculty,
@@ -31,11 +29,12 @@ from core.metacognition.faculty_model import (
     ImprovementMetric,
     get_faculty_registry,
 )
+from core.runtime.lockdep import checked_condition
 
 logger = logging.getLogger(__name__)
 
 
-_declarations_ready = threading.Condition()
+_declarations_ready = checked_condition("metacognition.default_faculties")
 _declaring = False
 _declared_registry: FacultyRegistry | None = None
 
