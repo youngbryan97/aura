@@ -224,6 +224,35 @@ def read_attached_property(form: type, clause: str) -> dict[str, Held] | None:
     return {name: replace(observed, value=typed)} if valid else None
 
 
+def literal_instrument(
+    form: type, said: str, root: Any, ahead: int,
+    written: Sequence[tuple[str, str, int, int]],
+) -> tuple[str, dict[str, Any]] | None:
+    """Bind the chosen option of a requested act with an explicit purpose clause."""
+    if root.lemma_ != "use":
+        return None
+    actions = [word for word in root.children if word.dep_ == "xcomp" and word.pos_ == "VERB"]
+    if len(actions) != 1:
+        return None
+    action, = actions
+    markers = [word for word in action.children if word.tag_ == "TO" and word.i + 1 == action.i]
+    if len(markers) != 1 or any(word.i >= action.i and word != action and action not in word.ancestors
+                               and not (word.is_space or word.is_punct) for word in root.sent):
+        return None
+    anchored = {name for name, info in form.model_fields.items() for spec in _argument_metadata(info)
+                if isinstance(spec, LiteralAction) and spec.predicate == action.lemma_}
+    options = {name for name, info in form.model_fields.items() for spec in _argument_metadata(info)
+               if isinstance(spec, PrepositionalOperand) and spec.anchor in anchored}
+    if not options:
+        return None
+    boundary = _back(written, markers[0].idx - ahead)
+    start = _back(written, action.idx - ahead)
+    observed = read_property_clause(form, said[:boundary].rstrip(), allowed_fields=options)
+    if not observed:
+        return None
+    return said[start:], {name: held.value for name, held in observed.items()}
+
+
 def compose_artifact_request(
     form: type,
     said: str,

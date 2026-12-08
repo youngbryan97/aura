@@ -536,6 +536,38 @@ def test_one_request_reads_each_source_catalog_once_then_observes_new_state():
     assert provider.call_count == 2
 
 
+def test_catalog_scope_and_count_are_retained_for_literal_topics_and_open_references(monkeypatch):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.runtime.inquiry_source_contract import InquirySource
+    from core.runtime.pending_arguments import PendingArguments
+    from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
+
+    source = InquirySource("local_corpus", "Regional Maps", "atlas", (("collection", "Regional Maps"),))
+    monkeypatch.setattr(LocalReferenceSearchSkill, "inquiry_sources", staticmethod(lambda: (source,)))
+    scope = SimpleNamespace(principal_id="owner", session_id="atlas")
+
+    def bind(words):
+        return bind_registered_inquiry_arguments(LocalReferenceSearchSkill, LocalReferenceInput, words, scope=scope)
+
+    known = {"collection": "Regional Maps", "limit": 2}
+    assert bind("Find two entries on 'tidal deltas' in the Regional Maps collection.") == (
+        known | {"query": "tidal deltas"}, "",
+    )
+    for request, expected in (
+        ("Find it in the Regional Maps collection.", {"collection": "Regional Maps"}),
+        ("Search the Regional Maps collection and give me two entries.", known),
+    ):
+        arguments, pending = bind(request)
+        assert arguments is None and isinstance(pending, PendingArguments)
+        assert pending.observed == expected and pending.missing == {"query"}
+    for request in (
+        "Find two entries on 'tidal deltas' in the Regional Maps collection if the connection is down.",
+        "Search the Regional Maps collection and give them two entries.",
+    ):
+        arguments, pending = bind(request)
+        assert arguments is None and not isinstance(pending, PendingArguments)
+
+
 def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clause(monkeypatch, tmp_path):
     from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
     from core.conversation.our_shared_past import SharedPastScope
@@ -956,9 +988,17 @@ async def test_literal_delivery_selects_its_capability_without_composing_content
         await chat_bound_operation.run_bound_operation(
             'Please read out "The pier is open." at a rate of 145 words per minute.',
         )
+    with _owned_turn("speech-selected-instrument"), bind_turn(TurnOutcome()):
+        await chat_bound_operation.run_bound_operation("Use the Karen voice to announce 'The gallery is open'.")
+    with _owned_turn("speech-selected-instrument-held"), bind_turn(TurnOutcome()):
+        result = await chat_bound_operation.run_bound_operation("Use the Karen voice to speak.")
+        assert json.loads(result.body)["binding_missing"] == ["text"]
+        await chat_bound_operation.run_bound_operation("Use the Karen voice to speak 'Ready' if I call.")
+        await chat_bound_operation.run_bound_operation("Use the Karen voice to speak 'Ready' with Alex’s voice.")
     assert originated[0][0] == "notify_user" and originated[0][1]["message"] == "The meeting moved"
     assert originated[1] == ("speak", {"text": "The meeting moved", "voice": "Alex", "rate": 95})
     assert originated[2] == ("speak", {"text": "The pier is open.", "voice": None, "rate": 145})
+    assert originated[3:] == [("speak", {"text": "The gallery is open", "voice": "Karen", "rate": 185})]
 
 
 def test_count_rates_use_the_schema_units_and_require_one_observed_value():

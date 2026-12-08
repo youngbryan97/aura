@@ -27,7 +27,8 @@ class LocalReferenceInput(BaseModel):
         ..., min_length=1, max_length=500, description="Question or subject to look up in the local reference corpus.",
         json_schema_extra={"aura_evidence": "local_inquiry"},
     )
-    limit: Annotated[int, ArgumentRole("entry"), InquiryResultCount("entry", "on", delivery="return")] = Field(
+    limit: Annotated[int, ArgumentRole("entry"),
+                     InquiryResultCount("entry", "on", delivery="return", delivery_to_caller="give")] = Field(
         default=5, ge=1, le=20, description="Maximum number of matching reference entries to return.",
     )
     collection: str = Field(default="", max_length=256, description="An exact named collection in the local corpus.")

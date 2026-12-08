@@ -93,11 +93,11 @@ class InquiryResultCount:
     delivery: str | None = None
     unit_aliases: frozenset[str] = frozenset()
     topic_aliases: frozenset[str] = frozenset()
+    delivery_to_caller: str | None = None
 
     def __post_init__(self) -> None:
         names = (self.unit, self.topic_relation, *self.unit_aliases, *self.topic_aliases)
-        if self.delivery is not None:
-            names += (self.delivery,)
+        names += tuple(verb for verb in (self.delivery, self.delivery_to_caller) if verb is not None)
         if any(not term.isalpha() or term != term.casefold() for term in names):
             raise ValueError("a result limit needs an exact unit and topic relation")
 

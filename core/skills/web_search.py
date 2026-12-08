@@ -24,7 +24,10 @@ class WebSearchInput(BaseModel):
         ..., description="The search query to look up on the web.",
     )
     deep: bool = Field(False, description="If True, open up to the requested number of result pages.")
-    num_results: Annotated[int, InquiryResultCount("article", "on", delivery="return", unit_aliases=frozenset({"result"}), topic_aliases=frozenset({"for"}))] = Field(
+    num_results: Annotated[int, InquiryResultCount(
+        "article", "on", delivery="return", unit_aliases=frozenset({"result"}),
+        topic_aliases=frozenset({"for"}), delivery_to_caller="give",
+    )] = Field(
         5, ge=1, le=20, description="Number of search hits to return.",
     )
     retain: bool | None = Field(

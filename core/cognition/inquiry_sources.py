@@ -151,12 +151,28 @@ def _requested_result_count(
 
     fields = [
         (name, info, rule) for name, info in form.model_fields.items() for rule in info.metadata
-        if isinstance(rule, InquiryResultCount) and (not delivery or rule.delivery == root.lemma_)
+        if isinstance(rule, InquiryResultCount) and (not delivery or root.lemma_ in {rule.delivery, rule.delivery_to_caller})
     ]
     nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "NOUN"]
     if len(fields) != 1 or len(nouns) != 1:
         return None
     name, info, rule = fields[0]
+    audience: set[int] = set()
+    if delivery and rule.delivery_to_caller == root.lemma_:
+        recipients = [
+            ({word.i}, word) for word in root.children if word.dep_ in {"dative", "iobj"} and word.pos_ == "PRON"
+        ]
+        recipients.extend(
+            ({edge.i, word.i}, word) for edge in root.children
+            if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "to"
+            for word in edge.children if word.dep_ == "pobj" and word.pos_ == "PRON"
+        )
+        if len(recipients) != 1:
+            return None
+        audience, recipient = recipients[0]
+        if ("1" not in recipient.morph.get("Person") or "Sing" not in recipient.morph.get("Number")
+                or tuple(recipient.children)):
+            return None
     noun, = nouns
     quantity = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
     if not rule.names_unit(noun.lemma_) or not quantity:
@@ -170,7 +186,7 @@ def _requested_result_count(
     valid, value = _could_be(Held(count, "number", rule.unit, "what was said"), info)
     if not valid:
         return "The requested count is outside this source's supported range."
-    tokens = {root.i, noun.i, numeral.i}
+    tokens = {root.i, noun.i, numeral.i, *audience}
     tokens.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     return name, value, tokens
 
@@ -679,6 +695,67 @@ def _inquiry_with_separate_source(
     return (dict(gap.observed) | {field: query, name: count}, "") if valid else (None, "")
 
 
+def _read_delimited_counted_inquiry(
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str,
+    scope: SharedPastScope | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Bind a delimited topic even if the parser attaches the source inside it."""
+    written = _written_in(request)
+    if not any(sort == "quoted words" for sort, *_ in written):
+        return None, ""
+    plain, positions = _in_plain_words(request, written)
+    doc, ahead = _read_as_asked(plain)
+    sentences = tuple(doc.sents) if doc is not None else ()
+    if len(sentences) != 1:
+        return None, ""
+    root = sentences[0].root
+    if (root.lemma_ not in getattr(owner, "inquiry_locator_predicates", ())
+            or requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(doc.text) != [root.lemma_]):
+        return None, ""
+    count = _requested_result_count(form, root, delivery=False)
+    if not isinstance(count, tuple):
+        return None, ""
+    name, amount, covered = count
+    rules = [rule for rule in form.model_fields[name].metadata if isinstance(rule, InquiryResultCount)]
+    topics = [(edge, topic) for result in root.children if result.i in covered and result.dep_ in {"obj", "dobj"}
+              for edge in result.children if edge.dep_ == "prep" and any(rule.marks_topic(edge.lemma_) for rule in rules)
+              for topic in edge.children if topic.dep_ == "pobj" and topic.idx - ahead in positions]
+    if len(topics) != 1:
+        return None, ""
+    (marker, topic), = topics
+    sort, value, first, last = written[positions[topic.idx - ahead]]
+    if sort != "quoted words":
+        return None, ""
+    locators = [(edge, noun) for governor in (root, marker.head, topic) for edge in governor.children
+                if edge.dep_ == "prep" and admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
+                for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}]
+    if len(locators) != 1:
+        return None, ""
+    (locator, noun), = locators
+    mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
+    identity = contract.source_identity or contract.qualified_source_identity
+    matches = {source for source in registered_inquiry_sources(owner)
+               if source.identity == identity and _names_source(mention, source)}
+    if len(matches) != 1:
+        return None, ""
+    covered.update((marker.i, topic.i, *(word.i for word in locator.subtree)))
+    covered.update(word.i for word in topic.children if word.idx - ahead >= 0
+                   and first <= _back(written, word.idx - ahead) < last)
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           for word in doc if word.idx >= ahead):
+        return None, ""
+    source, = matches
+    scope = scope or _active_scope()
+    if not source.available or scope is None or not scope.principal_id or not scope.session_id:
+        return None, "The selected source is unavailable for this turn."
+    settings = dict(source.parameters)
+    if settings.keys() & {field, name}:
+        return None, "The inquiry conflicts with the selected source's scope."
+    observation = Held(value, sort, "delimited topic", "what was said", (first, last))
+    valid, query = _could_be(observation, form.model_fields[field])
+    return (settings | {field: query, name: amount}, "") if valid else (None, "")
+
+
 def bind_registered_inquiry_arguments(
     owner: Any, form: type, request: str, *, scope: SharedPastScope | None = None,
     allow_default_source: bool = True,
@@ -717,7 +794,7 @@ def bind_registered_inquiry_arguments(
             return supplied | {name: value}, ""
         if gap:
             return None, gap
-    for reader in (_read_direct_source, _read_adverbial_inquiry):
+    for reader in (_read_direct_source, _read_adverbial_inquiry, _read_delimited_counted_inquiry):
         direct, problem = reader(owner, form, field, contract, request, scope)
         if direct is not None or problem:
             return direct, problem
@@ -725,6 +802,7 @@ def bind_registered_inquiry_arguments(
     reading = _source_qualified_inquiry(
         request, observations, hashlib.sha256(request.encode()).hexdigest(),
         admits_relation=lambda relation: admits_inquiry_relation(owner, relation),
+        allow_reference_topic=True,
     )
     if (reading is None or reading[0] is None) and _unsettled_catalog_locator(
         owner, request, contract.source_identity or contract.qualified_source_identity,
@@ -754,6 +832,9 @@ def bind_registered_inquiry_arguments(
     scope = scope if scope is not None else _active_scope()
     if scope is None or not scope.principal_id or not scope.session_id:
         return None, "The named inquiry source needs an authenticated turn scope"
+    if topic.reference:
+        return None, PendingArguments(getattr(owner, "inquiry_object_operation"), dict(source.parameters),
+                                      frozenset({field}), "What should Aura look up in that source?")
 
     now = time.time()
     witnessed = ReferenceObservation(source.identity, ArgumentType.INQUIRY_SOURCE, mention,

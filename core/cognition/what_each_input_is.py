@@ -1054,6 +1054,7 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
 def _source_qualified_inquiry(
     said: str, observations: Sequence[Held], digest: str, *,
     admits_relation: Callable[[tuple[str, str, str]], bool] | None = None,
+    allow_reference_topic: bool = False,
 ) -> tuple[tuple[str, str, str] | None, Held | None, list[Held]] | None:
     """Read the source and topic of a query as separate constituents."""
     written = _written_in(said)
@@ -1180,11 +1181,11 @@ def _source_qualified_inquiry(
         first, last = token.left_edge, token.right_edge
         return _back(written, first.idx - ahead), _back(written, last.idx + len(last.text) - ahead)
 
-    def evidence(span: tuple[int, int]) -> Held | None:
+    def evidence(span: tuple[int, int], *, allow_reference: bool = False) -> Held | None:
         start, end = span
         value = next((value for _, value, begin, finish in written if (begin, finish) == span), said[start:end])
         matches = [item for item in current if item.at == span and item.value == value
-                   and not item.asks and not item.reference]
+                   and not item.asks and (allow_reference or not item.reference)]
         return matches[0] if len({item.source for item in matches}) == 1 else None
 
     def relation_of(predicate: Any, subject: Any, preposition: str) -> tuple[str, str, str]:
@@ -1210,7 +1211,8 @@ def _source_qualified_inquiry(
         return None, None, reserved
 
     subject_span, topic_span = spans(subject), spans(topic)
-    subject_observation, topic_observation = evidence(subject_span), evidence(topic_span)
+    subject_observation = evidence(subject_span)
+    topic_observation = evidence(topic_span, allow_reference=allow_reference_topic)
     if (subject_observation is None or topic_observation is None
             or subject_observation.source != topic_observation.source):
         return None, None, reserved
@@ -3931,7 +3933,7 @@ def _unspoken_operation_arguments(
 
 def bind_exact_literal_action(
     form: Any, said: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
-    _read_fronted: bool = True,
+    _read_fronted: bool = True, _instrument: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Resolve literal content and attached options by their declared grammatical address."""
     declarations = [
@@ -3955,7 +3957,7 @@ def bind_exact_literal_action(
         return None, "", ""
     sentences = tuple(doc.sents)
     root = sentences[0].root
-    if getattr(form, "literal_property_clauses", False):
+    if _instrument is None and getattr(form, "literal_property_clauses", False):
         from core.cognition.artifact_property_clauses import compose_artifact_request
 
         composed = compose_artifact_request(
@@ -3978,6 +3980,15 @@ def bind_exact_literal_action(
                 on_pending(pending)
                 return None, pending.operation, pending.question
         return None, "", ""
+    if _instrument is None and root.lemma_ == "use":
+        from core.cognition.artifact_property_clauses import literal_instrument
+
+        instrument = literal_instrument(form, said, root, ahead, written)
+        if instrument is not None:
+            clause, options = instrument
+            return bind_exact_literal_action(
+                form, clause, on_pending=on_pending, _read_fronted=False, _instrument=options,
+            )
     particles = [word for word in root.children if word.dep_ == "prt"]
     matches = [
         (name, action, tuple(word for word in root.children
@@ -3998,6 +4009,12 @@ def bind_exact_literal_action(
         return None, "", ""
     (content, action, forms), = matches
     operation = " ".join(filter(None, (action.predicate, action.particle)))
+    external_options = _instrument or {}
+    if external_options and (action.object_kind or content in description_fields or any(
+        not any(isinstance(rule, PrepositionalOperand) and rule.anchor == content
+                for rule in _argument_metadata(form.model_fields[name])) for name in external_options
+    )):
+        return None, "", ""
     if content in description_fields:
         from core.cognition.literal_artifact_arguments import read_artifact_description
 
@@ -4010,14 +4027,17 @@ def bind_exact_literal_action(
         return read_literal_artifact(form, said, doc, ahead, written, begins, root, content, action, on_pending=on_pending)
     observations = held_in(said)
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
-    if action.requires_option and action.requires_option not in inputs.given:
+    if external_options.keys() & inputs.given.keys():
+        return None, operation, "More than one expression supplies the same option."
+    given = inputs.given | external_options
+    if action.requires_option and action.requires_option not in given:
         return None, "", ""
-    missing = frozenset(action.required_inputs) - inputs.given.keys()
-    other_gaps = inputs.open.keys() - missing
+    missing = frozenset(action.required_inputs) - given.keys()
+    other_gaps = inputs.open.keys() - missing - external_options.keys()
     if missing and not other_gaps and inputs.assignment_complete:
         question = f"The request still needs {', '.join(name.replace('_', ' ') for name in sorted(missing))}."
         if on_pending is not None:
-            on_pending(PendingArguments(operation, inputs.given, frozenset(missing), question))
+            on_pending(PendingArguments(operation, given, frozenset(missing), question))
         return None, operation, question
     covered = {root.i, *(word.i for word in forms)}
     for child in root.children:
@@ -4038,7 +4058,7 @@ def bind_exact_literal_action(
         if (question and on_pending is not None and inputs.assignment_complete and inputs.open.keys() == {content}
                 and all(word.i in covered or word in placeholders or word.is_space or word.is_punct
                         for word in root.sent if word.idx >= ahead)):
-            on_pending(PendingArguments(operation, inputs.given, frozenset({content}), question))
+            on_pending(PendingArguments(operation, given, frozenset({content}), question))
         return None, operation, question or "What exact words should Aura use?"
     source = inputs.came_from.get(content)
     admitted_roles = {ClauseContent.DIRECT_OPERAND, ClauseContent.QUOTATION}
@@ -4096,7 +4116,9 @@ def bind_exact_literal_action(
            and not any(left <= _back(written, word.idx - ahead) < right for left, right in spans)
            for word in doc if word.idx >= ahead):
         return None, operation, "The request includes words outside the literal delivery contract."
-    arguments = inputs.given | rates
+    if external_options.keys() & rates.keys():
+        return None, operation, "More than one expression supplies the same option."
+    arguments = given | rates
     if action.fixed_input is not None:
         name, value = action.fixed_input
         if name not in form.model_fields or (name in arguments and arguments[name] != value):
