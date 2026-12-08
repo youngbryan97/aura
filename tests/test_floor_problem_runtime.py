@@ -62,6 +62,27 @@ time.sleep(20)
     assert child.returncode == -signal.SIGALRM
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ("failed", "partial", "duplicate", "untyped"))
+async def test_exact_worker_replies_require_one_complete_result(monkeypatch, fault):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.cognition import worked_apart
+
+    frame = worked_apart._ANSWER + '{"asked":"a problem","answer":"3","how":"by calculation"}'
+    output = {
+        "failed": frame,
+        "partial": frame[:-1],
+        "duplicate": f"{frame}\n{frame}",
+        "untyped": worked_apart._ANSWER + '{"asked":"a problem","answer":3}',
+    }
+    result = subprocess.CompletedProcess([], -signal.SIGALRM if fault == "failed" else 0, output[fault], "")
+    gateway = SimpleNamespace(run_async=AsyncMock(return_value=result))
+    monkeypatch.setattr("core.runtime.subprocess_gateway.get_subprocess_gateway", lambda: gateway)
+    assert await worked_apart._run_worker("mathematics", {}, within_s=5.0) is None
+
+
 def _regime() -> dict:
     quantity, add, consume = V("stock"), V("add"), V("consume")
     state = ("stock",)

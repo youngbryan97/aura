@@ -482,17 +482,23 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
     except (TimeoutError, subprocess.TimeoutExpired):
         logger.info("%s was not worked out in the %.0f s there were", engine, within_s)
         return None
-    line = next((line for line in (done.stdout or "").splitlines() if line.startswith(_ANSWER)), "")
-    if not line:
-        logger.info("%s came to nothing (it ended with %s)", engine, done.returncode)
+    if done.returncode:
+        logger.info("%s worker exited with status %s", engine, done.returncode)
         return None
-    came = json.loads(line[len(_ANSWER):])
-    if "answer" not in came:
-        logger.info("%s: none of its kind", engine)
+    frames = [line[len(_ANSWER):] for line in (done.stdout or "").splitlines() if line.startswith(_ANSWER)]
+    if len(frames) != 1:
+        logger.info("%s worker produced %d result frames", engine, len(frames))
+        return None
+    try:
+        came = json.loads(frames[0])
+    except (ValueError, RecursionError) as exc:
+        logger.info("%s worker returned an unreadable result (%s)", engine, type(exc).__name__)
+        return None
+    if not isinstance(came, dict) or not all(isinstance(came.get(key), str) for key in ("asked", "answer", "how")):
+        logger.info("%s worker did not return a complete answer", engine)
         return None
     evidence = came.get("evidence")
-    return Worked(engine, str(came["asked"]), str(came["answer"]), str(came["how"]),
-                  evidence if isinstance(evidence, dict) else None)
+    return Worked(engine, came["asked"], came["answer"], came["how"], evidence if isinstance(evidence, dict) else None)
 
 
 def _hold_it(within_s: float) -> None:
