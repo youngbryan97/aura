@@ -1430,23 +1430,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         turn_began = monotonic_time()
         # Her clock has run since their move was seen, or since her turn began where nothing of theirs came first.
         clock_began = game.their_move_seen_at if game.theirs else turn_began
-        # A game kept to go on after this end, on a board with no clock, is not hurried to it. LIVE 7 December 2026 a
-        # practice game against Stockfish was held to the 14 minutes of her practice: her share fell from 13 s a move to
-        # 0.2 s, and at move 36, on half a second, she took a pawn that lost the ending. Looked at for 40 s, her own
-        # search keeps the king back instead.
-        hurried_to = None if goes_on_after and game.count.value is None else began + seconds
-        share, on_her_clock = await _time_for_a_move(clock, rehearsing, game.made, thinks_s, game, clock_began,
-                                                     ends_at=hurried_to, paced_s=paced_s)
-        if hurried_to is None and began + seconds - monotonic_time() < share + game.finish_s:
-            # Her turn does not fit in what is left before the end: the game is kept here, at her turn, to go on from,
-            # rather than played on less than its share.
+        share, on_her_clock, fits = await _her_share_of_the_turn(
+            clock, rehearsing, game, thinks_s, clock_began, ends_at=began + seconds, goes_on_after=goes_on_after,
+            paced_s=paced_s)
+        if not fits:
+            # Her turn does not fit before the end: the game is kept here, at her turn, not played on less than it.
             break
-        if on_her_clock:
-            game.last_share = share
-        elif clock is not None and game.last_share:
-            # Her clock went on running while it could not be read. LIVE 21 November 2026, game 10, four late turns
-            # read no clock and were given four seconds of thought where the last reading left her one or two.
-            share, on_her_clock = game.last_share, True
         if session is not None:
             session.before_input = picture
         # Learn from a few pieces she has not seen enough of, then think.
@@ -2335,6 +2324,28 @@ def _their_pace(game: _Game | None, otherwise: float) -> float:
     middle = len(answered) // 2
     pace = answered[middle] if len(answered) % 2 else (answered[middle - 1] + answered[middle]) / 2
     return max(otherwise, pace)
+
+
+async def _her_share_of_the_turn(clock: Callable[[], Awaitable[float | None]] | None, rehearsing: Any, game: _Game,
+                                 thinks_s: float, clock_began: float, *, ends_at: float, goes_on_after: bool,
+                                 paced_s: float | None) -> tuple[float, bool, bool]:
+    """Her share of this turn, whether it is on her clock, and whether it fits before ``ends_at``.
+
+    A game kept to go on after that end, on a board with no clock, is not hurried to it. LIVE 7 December 2026 a
+    practice game against Stockfish was held to the 14 minutes of her practice: her share fell from 13 s a move to 0.2
+    s, and at move 36, on half a second, she took a pawn that lost the ending. Looked at for 40 s, her own search keeps
+    the king back instead."""
+    hurried_to = None if goes_on_after and game.count.value is None else ends_at
+    share, on_her_clock = await _time_for_a_move(clock, rehearsing, game.made, thinks_s, game, clock_began,
+                                                 ends_at=hurried_to, paced_s=paced_s)
+    fits = hurried_to is not None or ends_at - monotonic_time() >= share + game.finish_s
+    if on_her_clock:
+        game.last_share = share
+    elif clock is not None and game.last_share:
+        # Her clock went on running while it could not be read. LIVE 21 November 2026, game 10, four late turns read no
+        # clock and were given four seconds of thought where the last reading left her one or two.
+        share, on_her_clock = game.last_share, True
+    return share, on_her_clock, fits
 
 
 async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, rehearsing: _Rehearsing, made: int,

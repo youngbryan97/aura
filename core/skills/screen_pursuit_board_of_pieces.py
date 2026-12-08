@@ -472,9 +472,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     if seat is None:
         return None
     input_record = keep["board_input"]
-    # Names the window gave or her eyes agreed on. One kept before she said how it came is read again.
-    named = {kind: name for kind, name in getattr(learned, "names", {}).items()
-             if getattr(learned, "named_by", {}).get(kind)}
+    named = _names_come_by(learned)
     if retained is None and not named.keys() >= {kind for _, kind in seat.start.values()}:
         try:
             seat.opening_labels = await asyncio.wait_for(
@@ -504,13 +502,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
 
     from .screen_pursuit_a_setting import FOR_HER_PRACTICE
 
-    # What the game was begun for goes with it, so a game of her practice kept at the end of her time is gone on with
-    # in her next, and what it comes to counts at the setting it was begun at.
-    if retained is None:
-        playing.kept_for = {"target_app": target_app, "app_key": app_key, "practice": bool(FOR_HER_PRACTICE.get()),
-                            "settings_set": dict(keep.get("settings_set") or {})}
-    elif retained.kept_for.get("settings_set") and not keep.get("settings_set"):
-        keep["settings_set"] = dict(retained.kept_for["settings_set"])
+    _what_it_was_begun_for(playing, retained, keep, target_app, app_key)
     # A game of her practice on a board with no clock is kept at the end of her time to go on from in her next practice
     # game, at the pace it was begun at; on a clock, the game's own time runs on without her, and it is put away.
     goes_on_after = bool(FOR_HER_PRACTICE.get())
@@ -675,12 +667,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         if came.get("ended") == "resume unavailable":
             return came
         if goes_on_after and came.get("ended") == "out of time" and not came.get("on_a_clock"):
-            # Her count of a clock is kept only once she has read one, which a turn early in a game may not have: the
-            # board is looked at for one before the game is kept as if it had none.
-            try:
-                came["on_a_clock"] = await clock() is not None
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                logger.info("the board was not looked at for a clock as her time ended (%s)", exc)
+            came["on_a_clock"] = await _a_clock_after_all(clock)
         if retained is not None:
             came["moves_before_resume"] = moves_before_resume
         came["the_window_when_it_began"] = (await began)[:WORDS_KEPT]
@@ -783,6 +770,35 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         if not put_away:
             _tell(f"That's the game. I've closed {target_app}." if came["closed"] else "That's the game.", news=True)
     return came
+
+
+def _names_come_by(learned: Any) -> dict[str, str]:
+    """The names in her record that the window gave or her eyes agreed on. One kept before she said how it came is read
+    again."""
+    return {kind: name for kind, name in getattr(learned, "names", {}).items()
+            if getattr(learned, "named_by", {}).get(kind)}
+
+
+def _what_it_was_begun_for(playing: Any, retained: Any, keep: dict[str, Any], target_app: str, app_key: str) -> None:
+    """What the game was begun for goes with it, so a game of her practice kept at the end of her time is gone on with in
+    her next, and what it comes to counts at the setting it was begun at."""
+    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
+
+    if retained is None:
+        playing.kept_for = {"target_app": target_app, "app_key": app_key, "practice": bool(FOR_HER_PRACTICE.get()),
+                            "settings_set": dict(keep.get("settings_set") or {})}
+    elif retained.kept_for.get("settings_set") and not keep.get("settings_set"):
+        keep["settings_set"] = dict(retained.kept_for["settings_set"])
+
+
+async def _a_clock_after_all(clock: Any) -> bool:
+    """Whether the board shows a clock. Her count of one is kept only once she has read it, which a turn early in a game
+    may not have: the board is looked at for one before a game is kept as if it had none."""
+    try:
+        return await clock() is not None
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("the board was not looked at for a clock as her time ended (%s)", exc)
+        return False
 
 
 def _put_away(came: dict[str, Any]) -> bool:
