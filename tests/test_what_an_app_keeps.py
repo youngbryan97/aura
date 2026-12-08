@@ -137,7 +137,7 @@ def test_a_thing_said_two_ways_is_one_and_which_one_points_at_it(stand_ins, monk
     follows += [("payment", "how much"), ("payment", "which child")]
     asked_of = what_her_record_refutes.how_far_each_follows
     # Kids are children and children kids, and both are people; a payment is none of them.
-    same = {("kids", "childs"), ("childs", "kids"), ("kids", "people"), ("childs", "people")}
+    same = {("kids", "children"), ("children", "kids"), ("kids", "people"), ("children", "people")}
 
     def how_far_each_follows(premise, hypotheses):
         if not premise.startswith("They are "):
@@ -368,3 +368,26 @@ def test_what_is_asked_of_one_by_a_pronoun_for_it_is_a_field_of_it(stand_ins):
     rota = keeps.read("Make me an app for our dinners: each dinner with who cooked and what it cost, and it works out who owes "
                       "who.")
     assert rota is not None and rota.worked == ["it works out who owes who"]
+
+
+def test_one_and_many_of_a_thing_kept_are_as_english_says_them():
+    """LIVE 7 December 2026 her film app said "Add a people" and "What the people is called", for the parse leaves "people" as
+    its own lemma; and a series was kept as Serieses."""
+    from core.language.english_grammar import LARGE, parse
+
+    words = {t.text: t for t in parse("the films people tell me about, each series, and my geese", LARGE)}
+    assert [keeps._one(words[w]) for w in ("people", "films", "geese")] == ["person", "film", "goose"]
+    assert [keeps._many(words[w]) for w in ("people", "series")] == ["people", "series"]
+
+
+def test_a_yes_or_no_said_as_something_done_to_each_is_ticked_where_each_is_shown(stand_ins):
+    """LIVE 7 December 2026 her film app kept whether each film was watched, and it could be changed only in each one's form.
+    What was done to one ("whether it has been fed") says whether it is done; what one is ("whether it is ripe") does not."""
+    reads, follows, _seen = stand_ins
+    reads.update({"name": "words", "fed": "yes or no", "ripe": "yes or no"})
+    follows += [("goose", "name"), ("goose", "fed"), ("plum", "name"), ("plum", "ripe")]
+    fed = keeps.read("Make me a little app for my geese: each goose with its name and whether it has been fed")
+    assert fed is not None and [(k["name"], k["many"], k.get("done")) for k in fed.kinds] == [("Goose", "Geese", "Fed")]
+    assert fed.records().kinds[0].done == "Fed"
+    ripe = keeps.read("Make me a little app for my plums: each plum with its name and whether it is ripe")
+    assert ripe is not None and [(k["name"], k.get("done")) for k in ripe.kinds] == [("Plum", None)]

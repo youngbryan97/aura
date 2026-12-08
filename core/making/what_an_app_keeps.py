@@ -138,6 +138,17 @@ same, and 6 of the 263 read differently, each better: three paces BLIND v18 lost
 prescription keeps when it runs out, and a chores app read as nothing before keeps its chores. Where it does no better: a
 sum said with "altogether" or "in total"; and a houseplant read right, which the key, naming a plant, did not count.
 
+LIVE 7 December 2026 her film app said "Add a people", and whether each film was watched could be changed only in its form.
+The parse leaves a plural with no rule to undo it as its own lemma, so one of the people was a people, and her entailment
+reader was asked whether "each people" has something. One of a thing and many of it are now as the English inflector says
+them (``inflect``), and a yes or no said as something done to one ("whether I've watched it") is what says each is done,
+ticked where each is shown. What one is ("whether it is ripe") is no doing. Measured beside the reader as it was, on 100
+requests kept from BLIND v1 to v6 and her own: 5 read differently. Two keep Person where they kept People; two list the
+people first, as they were said first; and one is worse: "how many kilometres each pair of shoes has done", misread as a
+yes or no before, is now each run's tick. On 13 written on 7 December 2026 before the change was run, 7 read differently,
+each better: Person for People twice, a series kept as Series and no longer Serieses, and six ticks (Watched, Picked, Paid,
+Replied, Finished, Fed). Where it does no better: "whether it is paid", which the parse takes for what a bill is.
+
 Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
 "every"), the quantifiers that count a field ("how many"), "who" for whoever does something, "one" for a thing said
 before, "with" for what one thing is said with, "in" before a unit, "which" before one of what is kept, and "when" and
@@ -145,6 +156,7 @@ before, "with" for what one thing is said with, "in" before a unit, "which" befo
 """
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from collections.abc import Sequence
@@ -214,7 +226,7 @@ class Kept:
         from core.making.kits import RecordAgain, RecordField, RecordKind, Records
 
         return Records(kinds=[RecordKind(name=k["name"], many=k["many"], fields=[RecordField(name=f["name"], kind=f["kind"]) for f in k["fields"]],
-                                         again=RecordAgain(**k["again"]) if k.get("again") else None)
+                                         again=RecordAgain(**k["again"]) if k.get("again") else None, done=k.get("done", ""))
                               for k in self.kinds])
 
     def said(self) -> str:
@@ -255,11 +267,36 @@ def _pieces(doc: Any) -> list[list[Any]]:
     return pieces
 
 
+def _one(t: Any) -> str:
+    """A noun as one of it is said. The parse gives each word its lemma, but a plural with no rule to undo it is its own
+    lemma there ("people"), and a thing kept would be one people. There the English inflector says the one ("person")."""
+    lemma = t.lemma_.lower()
+    if t.tag_ not in {"NNS", "NNPS"} or lemma != t.lower_:
+        return lemma
+    inflector = _inflector()
+    return (inflector.singular_noun(lemma) or lemma) if inflector is not None else lemma
+
+
+@functools.cache
+def _inflector() -> Any:
+    """The English inflector, which knows the one and the many of a noun; None where it is not installed, and the parse's
+    lemma and the endings English most often adds are used."""
+    try:
+        import inflect
+    except ImportError:
+        logger.info("what_an_app_keeps: no English inflector; the one and the many of a noun are read without it")
+        return None
+    return inflect.engine()
+
+
 def _many(t: Any) -> str:
-    """A noun as more than one of it is said."""
+    """A noun as more than one of it is said: as it was said, where it was said of many, and otherwise as the English
+    inflector makes it ("series", "leaves", "geese")."""
     if t.tag_ in {"NNS", "NNPS"}:
         return t.text.lower()
     lemma = t.lemma_.lower()
+    if (inflector := _inflector()) is not None:
+        return inflector.plural_noun(lemma) or lemma
     if lemma.endswith(("s", "x", "ch", "sh")):
         return lemma + "es"
     if lemma.endswith("y") and lemma[-2:-1] not in set("aeiou"):
@@ -340,7 +377,7 @@ def _past_the_askers_doing(piece: list[Any]) -> list[Any]:
 def _said_of_it(piece: list[Any], kinds: dict[str, Any], also: dict[str, str]) -> list[Any]:
     """What a piece says is kept, with the thing it is of left off where it says it ("each run with its distance" is the
     distance of each run), and with what says which things are kept left out ("the dishes I'm thinking of")."""
-    at = [i for i, t in enumerate(piece) if t.lemma_.lower() in kinds or t.lemma_.lower() in also
+    at = [i for i, t in enumerate(piece) if _one(t) in kinds or _one(t) in also
           or (t.lemma_ == "one" and i > 0 and piece[i - 1].lower_ in _ONE_AT_A_TIME)]
     if at and at[-1] == len(piece) - 1:
         return []
@@ -359,12 +396,17 @@ def _said_of_it(piece: list[Any], kinds: dict[str, Any], also: dict[str, str]) -
     return rest
 
 
+def _so_of_one(rest: Sequence[Any]) -> Any:
+    """For a yes or no, the word that says what is so of one: what was done to it ("whether I've watched it") or what it
+    is ("whether it is ripe")."""
+    said = [t for t in rest if t.pos_ in {"VERB", "ADJ"} and t.dep_ not in {"aux", "auxpass"}]
+    return said[-1] if said else None
+
+
 def _named(rest: Sequence[Any], kind: str) -> str:
     """What a field is called: what it is said to be, or for yes or no, what is so of one."""
-    if kind == "yes or no":
-        verbs = [t for t in rest if t.pos_ in {"VERB", "ADJ"} and t.dep_ not in {"aux", "auxpass"}]
-        if verbs:
-            return _named_as(verbs[-1].text)
+    if kind == "yes or no" and (so := _so_of_one(rest)) is not None:
+        return _named_as(so.text)
     nouns = [t for t in rest if t.pos_ == "NOUN"]
     if rest and rest[0].tag_ not in {"WP", "WRB", "WDT", "IN"} and nouns:
         inside = {t.i for t in rest}
@@ -458,7 +500,7 @@ def _among_them(piece: Sequence[Any], kinds: Any, also: Any) -> bool:
     recipe is the quickest", "which game I've won most often", "which car costs me more"): which and a thing kept, and a word
     said as most, least, more or less. That is worked out of many of them, and is no field of one. "my fastest lap" says most
     of one swim, and asks which of nothing."""
-    return any(piece[i].tag_ in {"WDT", "WP$"} and (piece[i + 1].lemma_.lower() in kinds or piece[i + 1].lemma_.lower() in also)
+    return any(piece[i].tag_ in {"WDT", "WP$"} and (_one(piece[i + 1]) in kinds or _one(piece[i + 1]) in also)
                for i in range(len(piece) - 1)) and any(t.tag_ in {"JJS", "RBS", "JJR", "RBR"} for t in piece)
 
 
@@ -537,18 +579,18 @@ def read(asked: str) -> Kept | None:
     # What a request makes is one new thing: never one of many ("each rehearsal", however the parse joined it to the asking).
     made = {c.i for v in asked_with for c in v.children if c.dep_ in {"dobj", "ccomp", "oprd"} and c.pos_ == "NOUN" and c.tag_ == "NN"
             and not any(d.dep_ == "det" and d.lower_ in _ONE_AT_A_TIME for d in c.children)}
-    parts = {t.lemma_.lower() for t in doc if t.pos_ == "NOUN" and _a_part(t, made)}
+    parts = {_one(t) for t in doc if t.pos_ == "NOUN" and _a_part(t, made)}
     kinds: dict[str, Any] = {}
     #: A thing's whole name, where it is said in two words joined by a hyphen ("fill-up").
     whole: dict[str, str] = {}
     for t in doc:
-        if _could_be_kept(t, made) and t.lemma_.lower() not in parts:
-            kinds.setdefault(t.lemma_.lower(), t)
+        if _could_be_kept(t, made) and _one(t) not in parts:
+            kinds.setdefault(_one(t), t)
         after = doc[t.i + 1] if t.i + 1 < len(doc) else None
         # "each run": what follows a word for each one of many is one of them, however the parse tagged it. Not where the word
         # is said of a pronoun before it ("we each add"), where it says that each of them does something.
         if t.lower_ in _ONE_AT_A_TIME and t.head.pos_ != "PRON" and after is not None and after.pos_ in {"NOUN", "VERB", "PROPN"} and after.i not in made and after.lemma_ != "one":
-            name = after.lemma_.lower() if after.pos_ != "VERB" else after.lower_
+            name = _one(after) if after.pos_ != "VERB" else after.lower_
             kinds.setdefault(name, after)
             if after.i + 2 < len(doc) and doc[after.i + 1].text == "-" and not doc[after.i + 1].whitespace_:
                 whole.setdefault(name, f"{after.lower_}-{doc[after.i + 2].lower_}")
@@ -594,7 +636,7 @@ def read(asked: str) -> Kept | None:
             # What the thing made is for ("an app for my cycling") is said of the app, and is nothing it keeps: a phrase on
             # it that names nothing kept.
             if piece and piece[0].pos_ == "ADP" and piece[0].head.i in made and not any(
-                    t.lemma_.lower() in kinds or t.lemma_.lower() in also for t in piece):
+                    _one(t) in kinds or _one(t) in also for t in piece):
                 continue
         elif asking:
             piece = piece[asking[-1] + 1:]
@@ -602,10 +644,10 @@ def read(asked: str) -> Kept | None:
         # "with which child" or "which needles I used", where children or needles are kept: a field that points at one of
         # them. Not "which episode is the longest", which asks which one, and is worked out.
         which = next((i for i in range(len(piece) - 1) if piece[i].tag_ in {"WDT", "WP$"}
-                      and (piece[i + 1].lemma_.lower() in kinds or piece[i + 1].lemma_.lower() in also)
+                      and (_one(piece[i + 1]) in kinds or _one(piece[i + 1]) in also)
                       and (not any(t.pos_ in {"VERB", "AUX"} for t in piece[i + 2:]) or _points_at_one(piece, i))), None)
         if which is not None:
-            links.append((piece[which:], also.get(piece[which + 1].lemma_.lower(), piece[which + 1].lemma_.lower())))
+            links.append((piece[which:], also.get(_one(piece[which + 1]), _one(piece[which + 1]))))
             continue
         rest = _said_of_it(piece, kinds, also)
         if any(t.pos_ in {"NOUN", "PROPN", "VERB", "ADJ", "NUM"} or t.tag_ in {"WP", "WRB", "WDT"} for t in rest):
@@ -697,8 +739,12 @@ def read(asked: str) -> Kept | None:
         if not any(f["kind"] == "words" and f["rest"][0].tag_ != "WRB" for f in fs):
             made_of.insert(0, {"name": "Name" if k in people_kept else (whole.get(k) or k).capitalize(), "kind": "words"})
         again = _done_again([one for one in said_as if one[0] in {x["name"] for x in made_of[:10]}])
+        # A yes or no said as something done to one ("whether I've watched it") says whether each is done, and is ticked
+        # where each is shown. What one is ("whether it is ripe") is no doing.
+        done = next((name for name, kind, rest in said_as if kind == "yes or no" and name in {x["name"] for x in made_of[:10]}
+                     and (so := _so_of_one(rest)) is not None and so.pos_ == "VERB"), "")
         out.append({"name": (whole.get(k) or k).capitalize(), "many": many(k).capitalize(), "fields": made_of[:10],
-                    **({"again": again} if again else {})})
+                    **({"again": again} if again else {}), **({"done": done} if done else {})})
     if people and not people_kept:
         out.append({"name": person.capitalize(), "many": people_many, "fields": [{"name": "Name", "kind": "words"}]})
     return Kept(kinds=out[:3], worked=worked)
