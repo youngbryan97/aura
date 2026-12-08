@@ -95,7 +95,6 @@ class CognitiveHeartbeat:
 
     _TICK_RATE_HZ = 1.0  # Beats per second
     _NARRATIVE_EMIT_TICKS = 60  # Inject autobiographical narrative every 60s
-    _SURPRISE_CURIOSITY_THRESHOLD = 0.55  # If surprise > this, seed curiosity
 
     def __init__(
         self,
@@ -530,7 +529,7 @@ class CognitiveHeartbeat:
         # can be a model of her in a situation rather than an average of her
         # past. Everything here is already computed for this tick.
         body_pressure = 1.0 - max(0.0, min(1.0, float(state.get("body_energy", 100.0)) / 100.0))
-        await self.predictor.tick(
+        observed_prediction_error = await self.predictor.tick(
             actual_valence=actual_valence,
             actual_drive=actual_drive,
             actual_focus_source=actual_focus,
@@ -671,8 +670,8 @@ class CognitiveHeartbeat:
         await self._emit_telemetry(winner, state, tick, surprise)
 
         # ── 8. PROACTIVE CURIOSITY SEEDING ─────────────────────────────
-        if surprise > self._SURPRISE_CURIOSITY_THRESHOLD:
-            await self._seed_curiosity_from_surprise(surprise)
+        if observed_prediction_error is not None and observed_prediction_error.was_surprising:
+            await self._seed_curiosity_from_surprise(observed_prediction_error.composite_error)
 
         # ── 8b. Φ → WORKSPACE FEED ────────────────────────────────────
         try:

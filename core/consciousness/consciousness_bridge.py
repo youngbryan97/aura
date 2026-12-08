@@ -777,6 +777,8 @@ class ConsciousnessBridge:
 
     def _hook_neurochemical_events(self):
         """Wire neurochemical events to existing system events."""
+        from .self_prediction import PredictionError
+
         if not self.neurochemical:
             return
 
@@ -800,11 +802,11 @@ class ConsciousnessBridge:
                     result = original_tick(**kwargs)
                     if inspect.isawaitable(result):
                         result = await result
-                    # After prediction tick, feed surprise to neurochemicals
                     try:
-                        surprise = predictor.get_surprise_signal()
-                        if surprise > 0.3:
-                            ncs.on_prediction_error(surprise)
+                        # The running surprise is useful as state. Each acute
+                        # dose belongs to one freshly settled prediction.
+                        if isinstance(result, PredictionError) and result.was_surprising:
+                            ncs.on_prediction_error(result.composite_error)
                     except _RECOVERABLE_BRIDGE_ERRORS as exc:
                         record_degradation("consciousness_bridge", exc)
                         logger.debug("Prediction surprise neurochemical hook failed: %s", exc)

@@ -255,6 +255,8 @@ def test_neurochemical_modulation_push_failure_is_structured(monkeypatch):
 
 
 def test_consciousness_bridge_prediction_hook_records_failures(monkeypatch):
+    from core.consciousness.self_prediction import PredictionError
+
     recorded: list[tuple[str, str]] = []
     monkeypatch.setattr(
         consciousness_bridge,
@@ -262,12 +264,11 @@ def test_consciousness_bridge_prediction_hook_records_failures(monkeypatch):
         lambda module, exc: recorded.append((module, type(exc).__name__)),
     )
 
+    fresh = PredictionError(0.0, 1.0, 1.0, 0.7, True)
+
     class _Predictor:
         async def tick(self, **_kwargs):
-            return "tick-ok"
-
-        def get_surprise_signal(self):
-            return 0.9
+            return fresh
 
     bridge = ConsciousnessBridge.__new__(ConsciousnessBridge)
     bridge.neurochemical = types.SimpleNamespace(
@@ -279,7 +280,7 @@ def test_consciousness_bridge_prediction_hook_records_failures(monkeypatch):
 
     result = asyncio.run(bridge._cs.self_prediction.tick())
 
-    assert result == "tick-ok"
+    assert result is fresh
     assert recorded == [("consciousness_bridge", "RuntimeError")]
 
 
@@ -380,16 +381,22 @@ def test_consciousness_bridge_somatic_gate_hook_is_idempotent_and_visible(monkey
 
 
 def test_consciousness_bridge_neurochemical_hook_supports_sync_tick_once():
+    from core.consciousness.self_prediction import PredictionError
+
+    fresh = PredictionError(0.0, 1.0, 0.0, 0.4, True)
+    typical = PredictionError(0.0, 0.0, 1.0, 0.3, False)
+
     class _Predictor:
         def __init__(self):
             self.tick_calls = 0
+            self.outcomes = iter((None, fresh, typical))
 
         def tick(self, **_kwargs):
             self.tick_calls += 1
-            return "tick-ok"
+            return next(self.outcomes)
 
         def get_surprise_signal(self):
-            return 0.5
+            return 0.9
 
     class _Neurochemical:
         def __init__(self):
@@ -409,9 +416,11 @@ def test_consciousness_bridge_neurochemical_hook_supports_sync_tick_once():
     bridge._hook_neurochemical_events()
 
     assert predictor.tick is installed_tick
-    assert asyncio.run(predictor.tick()) == "tick-ok"
-    assert predictor.tick_calls == 1
-    assert neurochemical.prediction_errors == [0.5]
+    assert asyncio.run(predictor.tick()) is None
+    assert asyncio.run(predictor.tick()) is fresh
+    assert asyncio.run(predictor.tick()) is typical
+    assert predictor.tick_calls == 3
+    assert neurochemical.prediction_errors == [0.4]
 
 
 def test_consciousness_bridge_status_reports_authority_and_will_layers():

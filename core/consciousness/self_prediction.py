@@ -37,7 +37,7 @@ class PredictionError:
     drive_error: float                   # 0 if correct drive, 1 if wrong
     focus_error: float                   # 0 if correct focus source, 1 if wrong
     composite_error: float               # Weighted composite 0.0–1.0
-    was_surprising: bool                 # True if composite > 0.4
+    was_surprising: bool                 # Outside the expected upper range
     timestamp: float = field(default_factory=lambda: time.time())
 
 
@@ -124,14 +124,17 @@ class SelfPredictionLoop:
         actual_drive: str,
         actual_focus_source: str,
         situation: Optional[Mapping[str, Any]] = None,
-    ):
+    ) -> PredictionError | None:
         """One prediction cycle:
         1. Evaluate last prediction vs reality (compute error)
         2. Record actual state in history
         3. Generate next prediction
+
+        Return the error settled on this tick, if it had a prior prediction.
         """
         if self._lock is None: self._lock = asyncio.Lock()
         async with self._lock:
+            error = None
             # Step 1: Evaluate previous prediction
             if self._current_prediction is not None:
                 error = self._compute_error(
@@ -208,6 +211,7 @@ class SelfPredictionLoop:
             # Step 3: Predict next state
             self._current_prediction = None  # Clear before generating new
             self._current_prediction = self._predict_next()
+            return error
 
     def get_current_prediction(self) -> Optional[InternalStatePrediction]:
         return self._current_prediction
