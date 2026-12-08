@@ -1335,6 +1335,11 @@ def _addressed_inquiry(
                 return {name: (value, topic)}, {}, reserved
             if contract.source_identity is not None:
                 return {}, {name: "the request does not establish this inquiry's source or scope"}, reserved
+        elif contract.source_identity is not None:
+            # An unavailable, foreign or expired source must not turn its
+            # topic and source name into generic candidates for this form.
+            # Any independently addressed settings were read before this.
+            return {}, {name: "the request does not establish this inquiry's source or scope"}, list(observations)
     direct = [item for item in observations if item.asks and item.part == _A_QUESTION
               and not item.outside and item.utterance_digest == digest and item.at is not None]
     if len(direct) != 1:
@@ -1347,8 +1352,6 @@ def _addressed_inquiry(
                     return {name: (value, topic)}, {}, [topic]
                 return {}, {name: "the confirmed topic does not fit the query contract"}, [topic]
             return {}, {name: "the final qualifier could name a lookup source or further limit the topic"}, []
-        return {}, {}, []
-    if contract.source_identity is not None:
         return {}, {}, []
     question, = direct
     from core.language.search_request import read_search_request
@@ -3147,9 +3150,19 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
     if time.monotonic() >= deadline:
         raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
     things, inputs = worth.shape
-    whole = np.hstack([worth, np.zeros((things, things))])
-    rows, columns = linear_sum_assignment(whole, maximize=True)
-    placed = {int(at): int(to) for at, to in zip(rows, columns, strict=True) if to < inputs and worth[at, to] > 0}
+    # Leaving a candidate unused and leaving its corresponding slot open
+    # are equivalent zero-value choices. Put dummy alternatives on the
+    # smaller side so a long request does not need a square span matrix.
+    if things <= inputs:
+        whole = np.hstack([worth, np.zeros((things, things))])
+        rows, columns = linear_sum_assignment(whole, maximize=True)
+        placed = {int(row): int(column) for row, column in zip(rows, columns, strict=True)
+                  if column < inputs and worth[row, column] > 0}
+    else:
+        whole = np.hstack([worth.T, np.zeros((inputs, inputs))])
+        columns, rows = linear_sum_assignment(whole, maximize=True)
+        placed = dict(sorted((int(row), int(column)) for row, column in zip(rows, columns, strict=True)
+                             if row < things and worth[row, column] > 0))
     clashes = any(one in placed and other in placed for one, other in apart)
     clashes = clashes or any(placed.get(one) == left and placed.get(other) == right
                              for (one, left), (other, right) in excluded_pairs)
@@ -3264,8 +3277,9 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
     An order observation addresses two values in two roles. Where only one
     of those placements is used, the same observation has no conclusion.
     """
-    asked, could = set(), frozenset(could)
-    for one, other in ((a, b) for a in range(len(has)) for b in range(a + 1, len(has))):
+    asked, could, apart = set(), frozenset(could), frozenset(apart)
+    active = [int(row) for row in np.flatnonzero(np.any(worth > 0, axis=1))]
+    for one, other in ((one, other) for pos, one in enumerate(active) for other in active[pos + 1:]):
         if (has[one].reference or has[other].reference or has[one].sort != has[other].sort
                 or has[one].sort == "words" or (one, other) in apart):
             continue
@@ -4387,7 +4401,9 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     worth[row, column] += _A_WORD * len(str(one.value).split())
 
     if len(has) and len(names):
-        apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
+        active = [int(row) for row in np.flatnonzero(np.any(worth > 0, axis=1))]
+        apart = [(one, other) for position, one in enumerate(active) for other in active[position + 1:]
+                 if _share(has[one], has[other])]
         remaining = _ASSIGNMENT_BUDGET_S
         required_rows = frozenset()
         excluded_pairs: set[_ExcludedPair] = set()

@@ -654,6 +654,29 @@ def test_joint_assignment_and_forced_alternative_match_exhaustive_results() -> N
         assert rival == max(alternative_scores, default=-np.inf)
 
 
+def test_many_spans_do_not_allocate_a_square_matrix(monkeypatch) -> None:
+    import time
+
+    import numpy as np
+    from scipy import optimize
+
+    solve = optimize.linear_sum_assignment
+    shapes = []
+
+    def compare(matrix, **kwargs):
+        shapes.append(matrix.shape)
+        return solve(matrix, **kwargs)
+
+    monkeypatch.setattr(optimize, "linear_sum_assignment", compare)
+    worth = np.full((16_000, 3), -1.0)
+    worth[2_000, 0] = 10
+    worth[8_000, 1] = 5
+    best, chosen = inputs._placed(worth, deadline=time.monotonic() + 5)
+
+    assert shapes == [(3, 16_003)]
+    assert best == 15 and chosen == {2000: 0, 8000: 1}
+
+
 def test_uncertified_assignment_cannot_emit_a_binding(monkeypatch) -> None:
     monkeypatch.setattr(inputs, "_ASSIGNMENT_BUDGET_S", 0.0)
     result = what_each_input_is(_Moves, [Held("/tmp/a", "file path", "source", "user")],
