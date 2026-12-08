@@ -176,8 +176,13 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
     from core.language.english_grammar import parse
     from core.language.typography import quotation_spans
 
-    if len(readings) < 2 or not (claim := _asserted_proposition(question)):
+    if len(readings) < 2:
         return None
+    if not (claim := _asserted_proposition(question)):
+        # A bare name asks what the thing is (core/epistemics/what_a_thing_is.py).
+        from core.epistemics.what_a_thing_is import what_it_is
+
+        return what_it_is(question, readings)
     today = time.strftime("%Y-%m-%d")
     assertion = claim + "."
     observed: list[Attestation] = []

@@ -1,0 +1,107 @@
+"""What a thing is, where two independent sources put it in the same class (core/epistemics/what_a_thing_is.py)."""
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from core.epistemics import what_she_has_verified as verified
+from core.epistemics.checked_answer import checked_passage_answer
+from core.epistemics.what_a_thing_is import definitions_in, thing_named, what_it_is
+
+TODAY = time.strftime("%Y-%m-%d")
+REFERENCE = "https://en.wikipedia.org/wiki/Subtraction"
+OTHER_REFERENCE = "https://www.britannica.com/science/subtraction"
+UNRANKED = "https://www.example-lessons.com/subtraction"
+
+
+@pytest.fixture(autouse=True)
+def separate_verified_record(monkeypatch, tmp_path):
+    monkeypatch.setattr(verified, "her_verified_facts", lambda: verified.VerifiedFacts(tmp_path / "facts.json"))
+
+
+def reading(material: str, url: str):
+    return verified.SourceReading.from_material(material, url, read_at=TODAY)
+
+
+def classes(text: str, name: str) -> list[str]:
+    head, words, qualifier = thing_named(name)
+    return [found for found, _sentence in definitions_in(text, head, words, qualifier)]
+
+
+@pytest.mark.parametrize("name", ["Subtraction", "Chess engine", "Sync (Unix)", "Blue", "Quantum gravity"])
+def test_a_bare_name_asks_what_it_names(name):
+    assert thing_named(name) is not None
+
+
+@pytest.mark.parametrize("asked", ["Who wrote Solaris?", "Subtraction is an operation.", "Copper conducts electricity"])
+def test_a_question_or_a_statement_is_not_a_bare_name(asked):
+    assert thing_named(asked) is None
+
+
+def test_the_class_is_the_noun_after_be_with_the_thing_its_subject():
+    assert classes("Subtraction is an operation that represents removal of objects from a collection.", "Subtraction") == ["operation"]
+    assert classes("An author is the creator of an original work.", "Author") == ["creator"]
+
+
+def test_what_a_number_counts_is_the_class_and_spelling_is_one_word():
+    assert classes("Blue is one of the three primary colours in the RGB colour model.", "Blue") == ["color"]
+    assert classes("Blue is one of the three primary colors.", "Blue") == ["color"]
+
+
+@pytest.mark.parametrize("text", [
+    "Sky blue is a popular color in interior design.",          # a subject of its own words names another thing
+    "Morning prayer is a common practice.",                      # its head is another thing
+    "Eos was the goddess of the dawn.",                          # the past says what was, not what it is
+    "The person who inherits the copyright is not the author.",  # not
+    "What is the pronunciation of blue?",                        # asked, not said
+    "Blue may be a calming colour.",                             # may
+])
+def test_a_sentence_that_does_not_say_what_the_thing_is_gives_no_class(text):
+    name = "Author" if "author" in text else "Morning" if "Morning" in text else "Blue"
+    assert classes(text, name) == []
+
+
+def test_a_title_line_is_not_read_into_the_first_sentence():
+    page = "Medical condition\nPain\nPain is an unpleasant sensory and emotional experience."
+    assert classes(page, "Pain") == ["experience"]
+
+
+def test_two_independent_sources_that_agree_answer_what_it_is():
+    answer = what_it_is("Subtraction", (
+        reading("Subtraction is an operation that represents removal of objects from a collection.", REFERENCE),
+        reading("Subtraction is an arithmetic operation that finds the difference between two numbers.", OTHER_REFERENCE),
+    ))
+    assert answer is not None and answer.matches("Subtraction")
+    assert answer.candidate == "operation"
+    assert {row.address for row in answer.readings} == {REFERENCE, OTHER_REFERENCE}
+
+
+def test_her_checker_answers_a_bare_name_by_what_it_is():
+    answer = checked_passage_answer("Subtraction", (
+        reading("Subtraction is an operation that represents removal of objects from a collection.", REFERENCE),
+        reading("Subtraction is an arithmetic operation that finds the difference between two numbers.", OTHER_REFERENCE),
+    ))
+    assert answer is not None and answer.candidate == "operation"
+
+
+@pytest.mark.parametrize("second", [
+    reading("Subtraction is a process of taking one number away from another.", OTHER_REFERENCE),   # another class
+    reading("Subtraction is an operation used to find the difference.", UNRANKED),                  # does not count
+    reading("Subtraction is an operation used to find the difference.", "https://simple.wikipedia.org/wiki/Subtraction"),  # one publisher
+])
+def test_no_answer_without_two_counted_publishers_putting_it_in_one_class(second):
+    first = reading("Subtraction is an operation that represents removal of objects from a collection.", REFERENCE)
+    assert what_it_is("Subtraction", (first, second)) is None
+
+
+def test_a_page_about_another_sense_is_not_read_for_a_qualified_name():
+    sync = "Sync is a command that writes buffered data to disk."
+    assert what_it_is("Sync (Unix)", (
+        reading(sync + " It is part of Unix.", "https://en.wikipedia.org/wiki/Sync_(Unix)"),
+        reading(sync + " Our cloud keeps teams together.", "https://www.britannica.com/technology/sync"),
+    )) is None
+    assert what_it_is("Sync (Unix)", (
+        reading(sync + " It is part of Unix.", "https://en.wikipedia.org/wiki/Sync_(Unix)"),
+        reading(sync + " Every Unix system has it.", "https://www.britannica.com/technology/sync"),
+    )) is not None
