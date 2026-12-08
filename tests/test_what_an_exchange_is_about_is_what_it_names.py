@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -49,6 +50,13 @@ class Library:
         name = name.casefold()
         return [self._hit(i) for i, (title, _body) in self.docs.items()
                 if title.casefold() == name or title.casefold().startswith((name + " (", name + ", "))][:limit]
+
+    def titled_many(self, names, *, limit=32, passage_chars=None):
+        return {
+            name: [replace(hit, snippet=self.body(hit.doc_id, max_chars=passage_chars))
+                   for hit in self.titled(name, limit=limit)]
+            for name in names
+        }
 
     def body(self, doc_id, *, max_chars=20000):
         return self.docs[doc_id][1][:max_chars]

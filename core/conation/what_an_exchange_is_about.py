@@ -368,15 +368,14 @@ class WhatItIsAbout:
         threading.Thread(target=reading, name="what_an_exchange_is_about", daemon=True).start()
         return None
 
-    def _senses(self, form: str) -> tuple[Any, list[tuple[Any, str]]]:
+    def _senses(self, form: str, family: Sequence[Any]) -> tuple[Any, list[tuple[Any, str]]]:
         """What ``form`` could name: the document titled by it alone, the encyclopedia's primary sense, where there is
         one, first; and the senses titled by it with what tells them apart. Each with its opening; a page that lists
         senses is none of them."""
-        family = self.store().titled(form, limit=SENSES)
         primary = next((hit for hit in family if hit.title.casefold() == form.casefold()), None)
         held: list[tuple[Any, str]] = []
         for hit in sorted(family, key=lambda hit: hit is not primary):
-            opening = self._opening(hit.doc_id, hit.title)
+            opening = f"{hit.title}: " + " ".join(hit.snippet.split())
             if not _lists_senses(hit.title, opening):
                 held.append((hit, opening))
         return (primary if held and held[0][0] is primary else None), held
@@ -389,11 +388,16 @@ class WhatItIsAbout:
             for phrase, tried in self._phrases(text).items() if text.strip() else ():
                 named.setdefault(phrase, set()).add(place)
                 forms.setdefault(phrase, tried)
+        catalog = self.store().titled_many(
+            list(dict.fromkeys(form for tried in forms.values() for form in tried)),
+            limit=SENSES, passage_chars=OPENING_CHARS,
+        )
         senses: dict[str, tuple[Any, list[tuple[Any, str]]]] = {}
         for phrase, tried in forms.items():
             # The first way of saying it that has a primary sense, or failing that the first with any: "apples" is
             # titled only as a card game, and "apple" as the fruit.
-            found = [(primary, held) for primary, held in (self._senses(form) for form in tried) if held]
+            found = [(primary, held) for primary, held in
+                     (self._senses(form, catalog.get(form, ())) for form in tried) if held]
             if found:
                 senses[phrase] = next((pair for pair in found if pair[0] is not None), found[0])
         if not senses:

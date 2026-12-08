@@ -557,28 +557,57 @@ class LocalCorpusStore:
         """The documents titled ``name``, in any case, and those titled by it with what tells one sense of it from
         another ("Parameter (computer programming)", "Monterey, California"); [] without the title index, which
         reading every title instead would take seconds (9.9 s for one title on 28 November 2026)."""
-        said = " ".join(str(name or "").split())
-        if not said or not self.has_title_index():
-            return []
+        return self.titled_many((name,), limit=limit).get(name, [])
+
+    def titled_many(
+        self, names: Sequence[str], *, limit: int = 32, passage_chars: int | None = None,
+    ) -> dict[str, list[CorpusHit]]:
+        """Read title families and optional opening passages from one corpus snapshot."""
+        requested = {name: " ".join(str(name or "").split()) for name in names}
+        requested = {name: title for name, title in requested.items() if title}
+        if not requested or not self.db_path.exists():
+            return {}
         try:
             conn = self._connect_ro()
         except sqlite3.OperationalError:
-            return []
-        # Ranges on the index rather than LIKE, which would read "%" and "_" in a name as patterns: "Name (sense)", and
-        # "Name, Region", which is how the encyclopedia titles a place by where it is ("Monterey, California").
+            return {}
         try:
-            rows = conn.execute(
+            conn.execute("BEGIN")
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (TITLE_INDEX,),
+            ).fetchone() is None:
+                return {}
+            # Indexed ranges keep punctuation in a title literal.
+            title_sql = (
                 "SELECT id, title, source, ingested_at FROM docs WHERE title = ? COLLATE NOCASE "
                 "OR (title >= ? COLLATE NOCASE AND title < ? COLLATE NOCASE) "
-                "OR (title >= ? COLLATE NOCASE AND title < ? COLLATE NOCASE) LIMIT ?",
-                (said, said + " (", said + " )", said + ", ", said + ",!", max(1, int(limit)))).fetchall()
+                "OR (title >= ? COLLATE NOCASE AND title < ? COLLATE NOCASE) LIMIT ?"
+            )
+            families = {}
+            for title in dict.fromkeys(requested.values()):
+                families[title] = conn.execute(
+                    title_sql, (title, title + " (", title + " )", title + ", ", title + ",!", max(1, int(limit))),
+                ).fetchall()
+            passages = {}
+            if passage_chars is not None:
+                length = max(1, int(passage_chars))
+                ids = {int(row[0]) for family in families.values() for row in family}
+                for doc_id in ids:
+                    row = conn.execute("SELECT substr(body, 1, ?) FROM docs_fts WHERE rowid = ?",
+                                       (length, doc_id)).fetchone()
+                    if row and row[0]:
+                        passages[doc_id] = str(row[0])
+            return {
+                name: [CorpusHit(title=str(row[1]), snippet=passages.get(int(row[0]), ""), source=str(row[2]),
+                                 rank=0.0, doc_id=int(row[0]), ingested_at=float(row[3] or 0.0))
+                       for row in families[title]]
+                for name, title in requested.items()
+            }
         except sqlite3.OperationalError as exc:
             logger.debug("Corpus title lookup degraded to none: %s", exc)
-            return []
+            return {}
         finally:
             conn.close()
-        return [CorpusHit(title=str(row[1]), snippet="", source=str(row[2]), rank=0.0, doc_id=int(row[0]),
-                          ingested_at=float(row[3] or 0.0)) for row in rows]
 
     def largest_id(self) -> int:
         """The largest document id there is; 0 where there are none or they cannot be read."""

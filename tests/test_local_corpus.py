@@ -42,6 +42,32 @@ def _seeded_store(tmp_path: Path) -> LocalCorpusStore:
 
 
 class TestLocalCorpusStore:
+    def test_title_families_and_openings_use_one_catalog_snapshot(self, tmp_path, monkeypatch):
+        store = _seeded_store(tmp_path)
+        store.add_documents([("Chlorophyll (book)", "A book about plant life.", "books")])
+        assert store.index_titles()
+        names = ("chlorophyll", " Apollo  11 ", "missing subject")
+        expected = {
+            name: [(hit.doc_id, hit.title, hit.source, store.body(hit.doc_id, max_chars=16))
+                   for hit in store.titled(name)] for name in names
+        }
+        connect = store._connect_ro
+        opened = []
+
+        def counted_connection():
+            conn = connect()
+            opened.append(conn)
+            return conn
+
+        monkeypatch.setattr(store, "_connect_ro", counted_connection)
+
+        result = store.titled_many(names, passage_chars=16)
+
+        assert len(opened) == 1
+        assert len(result["chlorophyll"]) == 2
+        assert {name: [(hit.doc_id, hit.title, hit.source, hit.snippet) for hit in result[name]]
+                for name in names} == expected
+
     def test_search_returns_ranked_hits_with_provenance(self, tmp_path):
         store = _seeded_store(tmp_path)
         hits = store.search("green pigment light absorption", limit=2)
