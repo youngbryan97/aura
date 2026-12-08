@@ -4266,43 +4266,53 @@ impl Judgement {
         Ok(Judgement { g, table: Table::new(1) })
     }
 
-    /// What each position is worth to its side to move, in order.
-    fn of_each(&self, positions: Vec<String>) -> PyResult<Vec<i32>> {
-        let mut judged = Vec::with_capacity(positions.len());
-        let mut searcher: Option<Searcher> = None;
-        for position in &positions {
-            let p: PosD = serde_json::from_str(position).map_err(|e| PyValueError::new_err(format!("position: {e}")))?;
-            let b = Board::from(&self.g, &p).map_err(PyValueError::new_err)?;
-            let s = match searcher.as_mut() {
-                Some(s) => {
-                    s.b = b;
-                    s
-                }
-                None => searcher.insert(Searcher::fresh(&self.g, b, &self.table, 1e9, Instant::now(), 0)),
-            };
-            judged.push(s.evaluate_afresh());
-        }
-        Ok(judged)
+    /// What each position is worth to its side to move, in order. Read with Python's lock let go, as
+    /// seen_as_practice_sees is.
+    fn of_each(&self, py: Python<'_>, positions: Vec<String>) -> PyResult<Vec<i32>> {
+        let (g, table) = (&self.g, &self.table);
+        py.allow_threads(|| {
+            let mut judged = Vec::with_capacity(positions.len());
+            let mut searcher: Option<Searcher> = None;
+            for position in &positions {
+                let p: PosD =
+                    serde_json::from_str(position).map_err(|e| PyValueError::new_err(format!("position: {e}")))?;
+                let b = Board::from(g, &p).map_err(PyValueError::new_err)?;
+                let s = match searcher.as_mut() {
+                    Some(s) => {
+                        s.b = b;
+                        s
+                    }
+                    None => searcher.insert(Searcher::fresh(g, b, table, 1e9, Instant::now(), 0)),
+                };
+                judged.push(s.evaluate_afresh());
+            }
+            Ok(judged)
+        })
     }
 
     /// What each position is made of, as self-play's samples are: from the first side's view, for fitting weights to
-    /// how games ended. For positions she met in games played in the world, not in her model.
-    fn features_of_each(&self, positions: Vec<String>) -> PyResult<Vec<Vec<f32>>> {
-        let mut rows = Vec::with_capacity(positions.len());
-        let mut searcher: Option<Searcher> = None;
-        for position in &positions {
-            let p: PosD = serde_json::from_str(position).map_err(|e| PyValueError::new_err(format!("position: {e}")))?;
-            let b = Board::from(&self.g, &p).map_err(PyValueError::new_err)?;
-            let s = match searcher.as_mut() {
-                Some(s) => {
-                    s.b = b;
-                    s
-                }
-                None => searcher.insert(Searcher::fresh(&self.g, b, &self.table, 1e9, Instant::now(), 0)),
-            };
-            rows.push(s.features());
-        }
-        Ok(rows)
+    /// how games ended. For positions she met in games played in the world, not in her model. Read with Python's lock
+    /// let go.
+    fn features_of_each(&self, py: Python<'_>, positions: Vec<String>) -> PyResult<Vec<Vec<f32>>> {
+        let (g, table) = (&self.g, &self.table);
+        py.allow_threads(|| {
+            let mut rows = Vec::with_capacity(positions.len());
+            let mut searcher: Option<Searcher> = None;
+            for position in &positions {
+                let p: PosD =
+                    serde_json::from_str(position).map_err(|e| PyValueError::new_err(format!("position: {e}")))?;
+                let b = Board::from(g, &p).map_err(PyValueError::new_err)?;
+                let s = match searcher.as_mut() {
+                    Some(s) => {
+                        s.b = b;
+                        s
+                    }
+                    None => searcher.insert(Searcher::fresh(g, b, table, 1e9, Instant::now(), 0)),
+                };
+                rows.push(s.features());
+            }
+            Ok(rows)
+        })
     }
 }
 
@@ -4313,6 +4323,7 @@ impl Judgement {
 #[pyfunction]
 #[allow(clippy::type_complexity)]
 fn seen_as_practice_sees(
+    py: Python<'_>,
     description: &str,
     positions: Vec<String>,
     weights: &str,
@@ -4324,20 +4335,27 @@ fn seen_as_practice_sees(
         serde_json::from_str(weights).map_err(|e| PyValueError::new_err(format!("weights: {e}")))?
     };
     let g = Game::new(&f, &w).map_err(PyValueError::new_err)?;
-    let table = Table::new(1 << 12);
-    let mut rows = Vec::with_capacity(positions.len());
-    for position in &positions {
-        let p: PosD = serde_json::from_str(position).map_err(|e| PyValueError::new_err(format!("position: {e}")))?;
-        let b = Board::from(&g, &p).map_err(PyValueError::new_err)?;
-        measure_the_margin(&g, &b);
-        let mut s = Searcher::fresh(&g, b.clone(), &table, 1e9, Instant::now(), 0);
-        let judged = s.evaluate();
-        let first_look = judged - s.learned_judgement();
-        let (stands, _) = s.judged();
-        let takes_settled = s.quiesce(-INF, INF, 0);
-        let quiet = (takes_settled - stands).abs() <= g.margin.load(Ordering::Relaxed);
-        rows.push((s.cells_seen_by_the_mover(), first_look, quiet, b.turn as u8));
-    }
+    // Read with Python's lock let go, as her searches are. MEASURED 8 December 2026: her practice reads every position
+    // she keeps before a fit, 100,000 of them in 23.3 s, and another thread of hers waited 22.1 s of it. Her event loop
+    // was held 21.2 s at the end of one practice round that morning. Let go, the other thread waited 0.3 s at most.
+    let rows = py.allow_threads(|| -> PyResult<Vec<(Vec<u16>, i32, bool, u8)>> {
+        let table = Table::new(1 << 12);
+        let mut rows = Vec::with_capacity(positions.len());
+        for position in &positions {
+            let p: PosD =
+                serde_json::from_str(position).map_err(|e| PyValueError::new_err(format!("position: {e}")))?;
+            let b = Board::from(&g, &p).map_err(PyValueError::new_err)?;
+            measure_the_margin(&g, &b);
+            let mut s = Searcher::fresh(&g, b.clone(), &table, 1e9, Instant::now(), 0);
+            let judged = s.evaluate();
+            let first_look = judged - s.learned_judgement();
+            let (stands, _) = s.judged();
+            let takes_settled = s.quiesce(-INF, INF, 0);
+            let quiet = (takes_settled - stands).abs() <= g.margin.load(Ordering::Relaxed);
+            rows.push((s.cells_seen_by_the_mover(), first_look, quiet, b.turn as u8));
+        }
+        Ok(rows)
+    })?;
     Ok((g.kinds.iter().map(|k| k.letter.clone()).collect(), rows))
 }
 
