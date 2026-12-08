@@ -1243,9 +1243,7 @@ class IncomingLogicMixin:
                                         ExpectationEngine,
                                     )
 
-                                    ee = ExpectationEngine(
-                                        getattr(self, "cognitive_engine", None)
-                                    )
+                                    ee = ExpectationEngine()
                                     await ee.update_beliefs_from_result(
                                         pathway.skill_name,
                                         rich_res,

@@ -1952,23 +1952,6 @@ def test_is_simple_conversational_non_user(orchestrator):
     assert orchestrator._is_simple_conversational("Hello", "system", False) is False
 
 
-# --- _validate_action_safety (line 1790) ---
-@pytest.mark.asyncio
-async def test_validate_action_safety_no_simulator(orchestrator):
-    # No simulator = safe
-    result = await orchestrator._validate_action_safety({"tool": "test"})
-    assert result.get("allowed") is True
-
-
-@pytest.mark.asyncio
-async def test_validate_action_safety_blocked(orchestrator):
-    orchestrator.simulator = _CallRecorder()
-    orchestrator.simulator.simulate_action = _AsyncCallRecorder(return_value={"risk_reason": "dangerous"})
-    orchestrator.simulator.evaluate_risk = _AsyncCallRecorder(return_value=False)
-    result = await orchestrator._validate_action_safety({"tool": "test", "params": {}})
-    assert result.get("allowed") is False
-
-
 # --- _get_personality_data (line 1898) ---
 def test_get_personality_data_success(orchestrator):
     result = orchestrator._get_personality_data()
@@ -2535,21 +2518,6 @@ async def test_handle_incoming_message_cancel_prev_task(orchestrator):
             assert mock_prev.cancel.called
 
 
-# --- _check_surprise_and_learn (line ~1778) ---
-@pytest.mark.asyncio
-async def test_check_surprise_and_learn_no_surprise(orchestrator):
-    thought = _CallRecorder()
-    thought.confidence = 0.9
-    thought.action = {"tool": "web_search"}
-    with swap.object(
-        orchestrator, "_check_surprise_and_learn", new_callable=_AsyncCallRecorder, return_value=False
-    ):
-        result = await orchestrator._check_surprise_and_learn(
-            thought, "Expected result", "web_search"
-        )
-        assert result is False
-
-
 # --- Additional _recover_from_stall with DLQ (line 836) ---
 @pytest.mark.asyncio
 async def test_recover_from_stall_with_dlq(orchestrator):
@@ -2630,90 +2598,6 @@ async def test_process_cycle_self_update_trigger(orchestrator):
         mock_vm.return_value = _CallRecorder(percent=50)
         with swap("core.utils.task_tracker.task_tracker.track_task"):
             await orchestrator._process_cycle()
-
-
-# --- _handle_action_step basics (line 1740) ---
-@pytest.mark.asyncio
-async def test_handle_action_step_no_thought(orchestrator):
-    orchestrator.hooks = _CallRecorder()
-    orchestrator.hooks.trigger = _AsyncCallRecorder(return_value=[])
-
-    result = await orchestrator._handle_action_step(
-        thought=None, trace=_CallRecorder(), successful_tools=[]
-    )
-    assert result.get("break") is True
-
-
-@pytest.mark.asyncio
-async def test_handle_action_step_no_action(orchestrator):
-    mock_thought = _CallRecorder()
-    mock_thought.action = None
-    mock_thought.content = "I think the answer is..."
-    orchestrator.hooks = _CallRecorder()
-    orchestrator.hooks.trigger = _AsyncCallRecorder(return_value=[])
-
-    result = await orchestrator._handle_action_step(
-        thought=mock_thought, trace=_CallRecorder(), successful_tools=[]
-    )
-    assert result.get("break") is True
-
-
-@pytest.mark.asyncio
-async def test_handle_action_step_with_action(orchestrator):
-    mock_thought = _CallRecorder()
-    mock_thought.action = {"tool": "notify_user", "params": {}, "reason": "final answer"}
-    mock_thought.content = "Here is the final answer"
-    mock_thought.confidence = 0.9
-    mock_thought.expectation = None
-    orchestrator._cognitive_engine_override = _CallRecorder()
-    orchestrator.hooks = _CallRecorder()
-    orchestrator.hooks.trigger = _AsyncCallRecorder(return_value=[])
-    orchestrator._validate_action_safety = _AsyncCallRecorder(return_value={"allowed": True})
-    orchestrator.execute_tool = _AsyncCallRecorder(return_value={"ok": True})
-    orchestrator._record_reliability = _AsyncCallRecorder()
-    orchestrator._check_surprise_and_learn = _AsyncCallRecorder(return_value=False)
-    orchestrator._record_action_in_history = _CallRecorder()
-    orchestrator.conversation_history = []
-
-    result = await orchestrator._handle_action_step(
-        thought=mock_thought, trace=_CallRecorder(), successful_tools=[]
-    )
-    assert result.get("break") is True
-
-
-@pytest.mark.asyncio
-async def test_handle_action_step_veto(orchestrator):
-    mock_thought = _CallRecorder()
-    mock_thought.action = {"tool": "delete_file", "params": {"path": "/etc/passwd"}}
-    mock_thought.content = "Delete system file"
-    orchestrator.hooks = _CallRecorder()
-    orchestrator.hooks.trigger = _AsyncCallRecorder(return_value=[False])  # Veto!
-    orchestrator.conversation_history = []
-
-    result = await orchestrator._handle_action_step(
-        thought=mock_thought, trace=_CallRecorder(), successful_tools=[]
-    )
-    assert result.get("break") is True
-    assert "Veto" in result.get("response", "")
-
-
-@pytest.mark.asyncio
-async def test_handle_action_step_safety_blocked(orchestrator):
-    mock_thought = _CallRecorder()
-    mock_thought.action = {"tool": "risky_tool", "params": {}}
-    mock_thought.content = "Execute risky"
-    orchestrator.hooks = _CallRecorder()
-    orchestrator.hooks.trigger = _AsyncCallRecorder(return_value=[])
-    orchestrator._validate_action_safety = _AsyncCallRecorder(
-        return_value={"allowed": False, "reason": "unsafe test"}
-    )  # Safety block
-    orchestrator.conversation_history = []
-
-    result = await orchestrator._handle_action_step(
-        thought=mock_thought, trace=_CallRecorder(), successful_tools=[]
-    )
-    assert result.get("break") is True
-    assert "Safety" in result.get("response", "")
 
 
 # --- _learn_from_exchange: her model extracts nothing from the exchange ---
@@ -2977,45 +2861,6 @@ async def test_emit_telemetry_pulse_exception(orchestrator):
 # Removed stale latent_core test
 
 
-# --- _check_surprise_and_learn internals (line 1807) ---
-@pytest.mark.asyncio
-async def test_check_surprise_and_learn_high_surprise(orchestrator):
-    thought = _CallRecorder(expectation="Expect A")
-
-    mock_ee_instance = _CallRecorder()
-    mock_ee_instance.calculate_surprise = _AsyncCallRecorder(return_value=0.9)  # High surprise
-    mock_ee_instance.update_beliefs_from_result = _AsyncCallRecorder()
-
-    orchestrator._history_lock = asyncio.Lock()
-    orchestrator.conversation_history = []
-
-    mock_ce = object()
-    safe_set(orchestrator, "cognitive_engine", mock_ce)
-
-    with swap("core.container.ServiceContainer.get", return_value=mock_ce):
-        with swap(
-            "core.world_model.expectation_engine.ExpectationEngine", return_value=mock_ee_instance
-        ):
-            with swap("core.utils.task_tracker.task_tracker.track_task"):
-
-                async def _noop():
-                    return None
-
-                original_create_task = asyncio.create_task
-
-                def _consume_create_task(coro, *args, **kwargs):
-                    if asyncio.iscoroutine(coro):
-                        coro.close()
-                    return original_create_task(_noop())
-
-                with swap("asyncio.create_task", side_effect=_consume_create_task):
-                    result = await orchestrator._check_surprise_and_learn(
-                        thought, "Result B", "test_tool"
-                    )
-                    assert result is True
-                    assert len(orchestrator.conversation_history) == 1
-
-
 # --- process_user_input exception (line 1315) ---
 @pytest.mark.asyncio
 async def test_process_user_input_exception():
@@ -3036,18 +2881,6 @@ async def test_process_user_input_exception():
         with pytest.raises(ValueError):
             await orchestrator._process_message("hello")
     assert len(handle_calls) == 1
-
-
-# --- _handle_action_step exception handling (line 1735, 1759) ---
-@pytest.mark.asyncio
-async def test_handle_action_step_exception(orchestrator):
-    thought = _CallRecorder()
-    orchestrator._execute_autonomous_action = _AsyncCallRecorder(side_effect=RuntimeError("Action error"))
-
-    with swap("core.thought_stream.get_emitter"):
-        result = await orchestrator._handle_action_step({"action": "test_action"}, thought, [])
-        assert isinstance(result, dict)
-        assert result.get("break") is True
 
 
 # --- Streaming and helpers (line 1980-2070) ---

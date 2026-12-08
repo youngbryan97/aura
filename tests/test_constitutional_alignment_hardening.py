@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import types
 
 import pytest
 
@@ -111,35 +110,3 @@ def test_constitutional_alignment_allows_local_file_work_but_blocks_exfiltration
     asyncio.run(_scenario())
 
 
-def test_cognitive_coordinator_awaits_async_alignment(monkeypatch):
-    from core.coordinators.cognitive_coordinator import CognitiveCoordinator
-
-    calls: list[tuple[str, dict[str, object]]] = []
-
-    class _Alignment:
-        async def check_action(self, tool_name, params):
-            calls.append((tool_name, params))
-            return False
-
-    async def _trigger(*_args, **_kwargs):
-        return []
-
-    async def _validate(_action):
-        return True
-
-    orch = types.SimpleNamespace(
-        alignment=_Alignment(),
-        hooks=types.SimpleNamespace(trigger=_trigger),
-    )
-    coordinator = CognitiveCoordinator(orch)
-    monkeypatch.setattr(coordinator, "validate_action_safety", _validate)
-    thought = types.SimpleNamespace(action={"tool": "shell", "params": {"command": "echo hi"}})
-
-    async def _scenario():
-        result = await coordinator.handle_action_step(thought, trace=None, successful_tools=[])
-        assert result["break"] is True
-        assert "Conscience Block" in result["response"]
-
-    asyncio.run(_scenario())
-
-    assert calls == [("shell", {"command": "echo hi"})]

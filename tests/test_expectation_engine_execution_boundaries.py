@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
-from core.coordinators.cognitive_coordinator import CognitiveCoordinator
-from core.orchestrator.mixins.message_pipeline import MessagePipelineMixin
 from core.world_model.expectation_engine import (
     ExpectationEngine,
     result_supports_learning,
@@ -27,36 +23,12 @@ def test_non_executed_results_do_not_support_learning(result) -> None:
 
 
 @pytest.mark.asyncio
-async def test_deferred_result_never_enters_cognitive_extraction() -> None:
-    class Brain:
-        async def generate(self, *_args, **_kwargs):
-            raise AssertionError("deferred result entered direct generation")
-
-        async def think(self, *_args, **_kwargs):
-            raise AssertionError("deferred result entered task cognition")
-
-    engine = ExpectationEngine(Brain())
-
-    await engine.update_beliefs_from_result(
-        "web_search",
-        {"ok": False, "status": "deferred", "error": "orchestrator_busy"},
-    )
-
-
-@pytest.mark.asyncio
-async def test_successful_unknown_result_uses_tool_disabled_generation(monkeypatch) -> None:
+async def test_only_what_a_result_states_exactly_is_kept_as_a_belief(monkeypatch) -> None:
+    """Until 7 December 2026 her model wrote "Entity | Relation | Target" lines out of any other result, and each was kept
+    as a belief at confidence 0.8."""
     import core.world_model.belief_graph as belief_module
 
-    calls: list[tuple[str, dict]] = []
     updates: list[tuple[str, str, str, float]] = []
-
-    class Brain:
-        async def generate(self, prompt, **kwargs):
-            calls.append((prompt, dict(kwargs)))
-            return "Europa | evidence_state | observed"
-
-        async def think(self, *_args, **_kwargs):
-            raise AssertionError("utility extraction entered the task pipeline")
 
     class BeliefGraph:
         @staticmethod
@@ -68,59 +40,24 @@ async def test_successful_unknown_result_uses_tool_disabled_generation(monkeypat
             updates.append((entity, relation, target, confidence_score))
 
     monkeypatch.setattr(belief_module, "belief_graph", BeliefGraph())
-    engine = ExpectationEngine(Brain())
+    engine = ExpectationEngine()
 
-    await engine.update_beliefs_from_result(
-        "web_search",
-        {"ok": True, "results": [{"title": "Europa ocean evidence"}]},
-    )
+    await engine.update_beliefs_from_result("web_search", {"ok": True, "results": [{"title": "Europa ocean evidence"}]})
+    await engine.update_beliefs_from_result("web_search", {"ok": False, "status": "deferred", "error": "orchestrator_busy"})
+    assert updates == []
 
-    assert len(calls) == 1
-    _prompt, kwargs = calls[0]
-    assert kwargs["origin"] == "expectation_engine"
-    assert kwargs["purpose"] == "internal_analysis"
-    assert kwargs["allow_tools"] is False
-    assert kwargs["use_strategies"] is False
-    assert updates == [("Europa", "evidence_state", "observed", 0.8)]
+    await engine.update_beliefs_from_result("read_file", {"ok": True, "path": "/tmp/notes.txt", "exists": False})
+    assert updates == [("/tmp/notes.txt", "exists", "false", 0.8), ("/tmp/notes.txt", "state", "missing", 0.8)]
 
 
-@pytest.mark.asyncio
-async def test_message_pipeline_skips_surprise_for_deferred_result() -> None:
-    class Brain:
-        async def generate(self, *_args, **_kwargs):
-            raise AssertionError("deferred result entered surprise generation")
+def test_nothing_here_asks_her_model_for_a_belief_a_prediction_or_a_surprise() -> None:
+    import inspect
 
-        async def think(self, *_args, **_kwargs):
-            raise AssertionError("deferred result entered surprise cognition")
+    import core.world_model.belief_graph as belief_module
+    import core.world_model.expectation_engine as expectation_module
 
-    pipeline = object.__new__(MessagePipelineMixin)
-    pipeline.cognitive_engine = Brain()
-
-    should_rethink = await pipeline._check_surprise_and_learn(
-        SimpleNamespace(expectation="search executes"),
-        {"ok": False, "status": "deferred", "error": "orchestrator_busy"},
-        "web_search",
-    )
-
-    assert should_rethink is False
-
-
-@pytest.mark.asyncio
-async def test_cognitive_coordinator_skips_surprise_for_deferred_result() -> None:
-    class Brain:
-        async def generate(self, *_args, **_kwargs):
-            raise AssertionError("deferred result entered surprise generation")
-
-        async def think(self, *_args, **_kwargs):
-            raise AssertionError("deferred result entered surprise cognition")
-
-    coordinator = object.__new__(CognitiveCoordinator)
-    coordinator.orch = SimpleNamespace(cognitive_engine=Brain())
-
-    should_rethink = await coordinator.check_surprise_and_learn(
-        SimpleNamespace(expectation="search executes"),
-        {"ok": False, "status": "deferred", "error": "orchestrator_busy"},
-        "web_search",
-    )
-
-    assert should_rethink is False
+    for gone in ("predict_outcome", "calculate_surprise", "_run_internal_analysis"):
+        assert not hasattr(ExpectationEngine, gone)
+    assert not hasattr(belief_module.BeliefGraph, "calculate_surprise")
+    assert ".think(" not in inspect.getsource(expectation_module)
+    assert ".generate(" not in inspect.getsource(expectation_module)

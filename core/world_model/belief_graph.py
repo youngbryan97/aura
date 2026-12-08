@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import time
-import re
 import math
 import threading
 from dataclasses import dataclass, field
@@ -754,30 +753,6 @@ class BeliefGraph:
         except (OSError, IOError) as e:
             record_degradation('belief_graph', e)
             logger.debug("BeliefGraph: Failed to load causal links: %s", e)
-
-    # ── Expectation Engine (Merged from ExpectationEngine) ────
-    async def predict_outcome(self, action: str, context: str, brain: Any) -> str:
-        prompt = f"Action: {action}\nContext: {context}\nPredict the outcome. Be concise."
-        try:
-            from core.brain.types import ThinkingMode
-            response = await brain.think(prompt, mode=ThinkingMode.FAST)
-            return response.content
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('belief_graph', e)
-            logger.debug("BeliefGraph: Prediction failed: %s", e)
-            return "Unknown"
-
-    async def calculate_surprise(self, expectation: str, reality: str, brain: Any) -> float:
-        prompt = f"Expected: {expectation}\nActual: {reality}\nRate Surprise (0.0 to 1.0). Return ONLY the number."
-        try:
-            from core.brain.types import ThinkingMode
-            response = await brain.think(prompt, mode=ThinkingMode.FAST)
-            match = re.search(r"(\d+(\.\d+)?)", response.content)
-            return float(match.group(1)) if match else 0.5
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('belief_graph', e)
-            logger.debug("BeliefGraph: Surprise calculation failed: %s", e)
-            return 0.5
 
 
 # Global Instance

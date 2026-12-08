@@ -4940,50 +4940,6 @@ async def test_cognitive_coordinator_voice_tts_is_task_tracked(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cognitive_coordinator_surprise_learning_is_task_tracked(monkeypatch):
-
-    created = {}
-
-    class _Tracker:
-        def create_task(self, coro, name=None):
-            task = asyncio.create_task(coro, name=name)
-            created["name"] = name
-            created["task"] = task
-            return task
-
-    class _ExpectationEngine:
-        def __init__(self, _engine):
-            self.engine = _engine
-
-        async def calculate_surprise(self, *_args, **_kwargs):
-            return 0.8
-
-        async def update_beliefs_from_result(self, *_args, **_kwargs):
-            return None
-
-    orch = SimpleNamespace(
-        cognitive_engine=SimpleNamespace(),
-        _history_lock=asyncio.Lock(),
-        conversation_history=[],
-    )
-    coord = CognitiveCoordinator.__new__(CognitiveCoordinator)
-    coord.orch = orch
-    thought = SimpleNamespace(expectation="expected result")
-
-    monkeypatch.setattr("core.utils.task_tracker.task_tracker", _Tracker())
-    monkeypatch.setattr(
-        "core.world_model.expectation_engine.ExpectationEngine",
-        _ExpectationEngine,
-    )
-
-    result = await coord.check_surprise_and_learn(thought, "actual result", "web_search")
-
-    assert result is True
-    assert created["name"] == "cognitive_coordinator.surprise_learning"
-    assert orch.conversation_history[-1]["role"] == "internal"
-
-
-@pytest.mark.asyncio
 async def test_lifecycle_coordinator_start_tracks_background_boot_loops(monkeypatch):
     import core.coordinators.lifecycle_coordinator as lifecycle_module
 
