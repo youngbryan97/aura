@@ -409,7 +409,9 @@ class MemoryGovernor:
         boundary = reported != previous_state or identity != self._model_allocation_identity
 
         if boundary:
-            self._reset_trend()
+            reason = ("Resident allocation changed" if reported == previous_state
+                      else f"Resource lifecycle changed from {previous_state} to {reported}")
+            self._reset_trend(baseline_reason=reason)
             self._model_resource_state = reported
             self._model_allocation_identity = identity
             if reported == "model_loading":
@@ -418,11 +420,7 @@ class MemoryGovernor:
                 self._model_settle_until = now + self._model_settling_s
             else:
                 self._model_settle_until = 0.0
-            logger.info(
-                "Memory Governor resource lifecycle %s → %s; trend baseline reset.",
-                previous_state,
-                reported,
-            )
+            logger.info("Memory Governor: %s. Starting a new trend baseline.", reason)
 
         if reported == "model_loading":
             state = "model_loading"
@@ -440,8 +438,8 @@ class MemoryGovernor:
         self._trend_provisional = provisional
         return state, provisional
 
-    def _reset_trend(self) -> None:
-        self._runaway.reset()
+    def _reset_trend(self, *, baseline_reason: str = "") -> None:
+        self._runaway.reset(baseline_reason=baseline_reason)
         self._trend_parts.clear()
         self._called_runaway = False
 

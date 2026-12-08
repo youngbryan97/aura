@@ -105,6 +105,30 @@ def test_insufficient_history_is_not_a_verdict():
     assert "insufficient history" in verdict.reason
 
 
+def test_an_observed_allocation_boundary_replaces_old_history_until_a_new_trend_is_measured():
+    detector = RunawayDetector("managed", _policy(
+        min_samples=3, min_window_s=60, sample_valid_for_s=70,
+        confirm_fraction=0.8, confirm_min_samples=3, confirm_min_window_s=60,
+    ))
+    detector.reset(baseline_reason="Resident allocation changed")
+    assert detector.assess(now=1000).state is RunawayState.PROVISIONAL
+
+    for now in (1000, 1010, 1020):
+        detector.observe(16_000, now=now)
+    during = detector.assess(now=1020)
+    assert during.state is RunawayState.PROVISIONAL and during.samples == 3
+    assert "Resident allocation changed" in during.reason
+
+    detector.observe(16_000, now=1060)
+    assert detector.assess(now=1060).state is RunawayState.PROVISIONAL
+    for now in range(1070, 1131, 10):
+        detector.observe(16_000, now=now)
+    assert detector.assess(now=1130).state is RunawayState.NOMINAL
+    observed_gap = detector.assess(now=1210)
+    assert observed_gap.state is RunawayState.UNKNOWN
+    assert "validity window" in observed_gap.reason
+
+
 # ---------------------------------------------------------------------------
 # The judgement the receipt-only system cannot make
 # ---------------------------------------------------------------------------

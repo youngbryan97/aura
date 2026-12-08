@@ -170,9 +170,13 @@ def test_model_lifecycle_resets_and_settles_before_new_trend_epoch(monkeypatch):
     governor._runaway.observe(10_000.0, now=1.0)
 
     assert governor._update_runaway_lifecycle(10.0) == ("model_loading", True)
-    assert governor._runaway.assess(now=10.0).samples == 0
+    during_load = governor._runaway.assess(now=10.0)
+    assert during_load.samples == 0 and during_load.state == "provisional"
+    assert "model_loading" in during_load.reason
     assert governor._update_runaway_lifecycle(20.0) == ("settling", True)
-    assert governor._runaway.assess(now=20.0).samples == 0
+    after_load = governor._runaway.assess(now=20.0)
+    assert after_load.samples == 0 and after_load.state == "provisional"
+    assert "steady" in after_load.reason
     assert governor._update_runaway_lifecycle(141.0) == ("steady", False)
 
 

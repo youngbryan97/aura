@@ -52,6 +52,7 @@ class RunawayState(StrEnum):
 
     NOMINAL = "nominal"          # flat or falling
     UNKNOWN = "unknown"          # insufficient recent evidence to judge
+    PROVISIONAL = "provisional"  # a known allocation change started a baseline
     LEVEL_SHIFT = "level_shift"  # rose, then settled at a new baseline
     DRIFT = "drift"               # rising steadily, mitigation not yet proven useless
     RUNAWAY = "runaway"           # rising despite repeated mitigation — fail closed
@@ -183,6 +184,7 @@ class RunawayDetector:
         self._mitigations: deque[float] = deque(maxlen=max_samples)
         self._lock = threading.RLock()
         self._last_state = RunawayState.NOMINAL
+        self._baseline_reason = ""
         self._cached: tuple[RunawayPolicy, bool, RunawayVerdict] | None = None
 
     @property
@@ -205,6 +207,7 @@ class RunawayDetector:
                 if age < 0 or (validity is not None and age >= validity):
                     self._samples.clear()
                     self._mitigations.clear()
+                    self._baseline_reason = ""
                     restarted = True
                 elif not age:
                     self._samples.pop()
@@ -223,11 +226,13 @@ class RunawayDetector:
             self._mitigations.append(now)
             self._cached = None
 
-    def reset(self) -> None:
+    def reset(self, *, baseline_reason: str = "") -> None:
+        """Discard incomparable history and retain any observed reason for a new baseline."""
         with self._lock:
             self._samples.clear()
             self._mitigations.clear()
-            self._last_state = RunawayState.NOMINAL
+            self._baseline_reason = baseline_reason
+            self._last_state = RunawayState.PROVISIONAL if baseline_reason else RunawayState.NOMINAL
             self._cached = None
 
     # -- judgement --------------------------------------------------------
@@ -247,6 +252,11 @@ class RunawayDetector:
                 )
             else:
                 verdict = self._assess(list(self._samples), list(self._mitigations), policy)
+                if self._baseline_reason and verdict.state is RunawayState.UNKNOWN:
+                    verdict = replace(verdict, state=RunawayState.PROVISIONAL,
+                                      reason=f"{self._baseline_reason}. {verdict.reason}")
+                else:
+                    self._baseline_reason = ""
             self._cached = (policy, stale, verdict)
             changed = self._last_state is not verdict.state
             self._last_state = verdict.state
@@ -429,7 +439,7 @@ class RunawayDetector:
                 logger.error("Could not record runaway degradation: %s", exc)
         elif verdict.state is RunawayState.DRIFT:
             logger.warning("DRIFT [%s]: %s", self.name, verdict.reason)
-        elif verdict.state in {RunawayState.LEVEL_SHIFT, RunawayState.UNKNOWN}:
+        elif verdict.state in {RunawayState.LEVEL_SHIFT, RunawayState.UNKNOWN, RunawayState.PROVISIONAL}:
             logger.info("[%s] %s: %s", self.name, verdict.state.value, verdict.reason)
         else:
             logger.info("[%s] trend back to nominal: %s", self.name, verdict.reason)
