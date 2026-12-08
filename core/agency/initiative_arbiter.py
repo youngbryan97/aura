@@ -9,6 +9,7 @@ flows through this arbiter. No initiative bypasses scoring.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import re
@@ -211,14 +212,12 @@ class InitiativeArbiter:
         # Her own wants are left alone here: the choice below weighs each on
         # the same liking. See core/conation/what_she_wants.py.
         try:
-            from core.conation.what_she_wants import get_what_she_wants
-
-            record = get_what_she_wants()
-            for item in scored:
-                if isinstance((item.initiative.get("metadata") or {}).get("want"), dict):
-                    continue
-                regard = record.regard_for_text(_goal(item.initiative))
-                if regard:
+            other_options = [item for item in scored
+                             if not isinstance((item.initiative.get("metadata") or {}).get("want"), dict)]
+            if other_options:
+                goals = [_goal(item.initiative) for item in other_options]
+                regards = await asyncio.to_thread(_regard_for_goals, goals)
+                for item, regard in zip(other_options, regards, strict=True):
                     item.final_score *= 1.0 + regard
         except (ImportError, AttributeError, TypeError, ValueError) as exc:
             logger.debug("her likes and dislikes did not reach arbitration: %s", exc)
@@ -876,6 +875,12 @@ def _rarity(texts: list[set[str]]) -> dict[str, float]:
         for word in words:
             holding[word] = holding.get(word, 0) + 1
     return {word: math.log((1 + len(texts)) / count) for word, count in holding.items()}
+
+
+def _regard_for_goals(goals: Sequence[str]) -> list[float]:
+    from core.conation.what_she_wants import get_what_she_wants
+
+    return get_what_she_wants().regards_for_texts(goals)
 
 
 def _goal(initiative: dict) -> str:

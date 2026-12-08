@@ -92,6 +92,44 @@ def test_an_option_is_worth_more_or_less_to_her_by_the_things_it_names(record):
     assert record.regard_for_text("Running a self-integrity scan") == 0.0
 
 
+def test_a_slate_uses_the_same_regard_as_individual_options(record):
+    options = (
+        "Write back to Marek about the schedule",
+        "Read more on tide pools",
+        "Ask Tomas what he meant",
+        "Read a note about tide pools from Ines",
+        "",
+    )
+    assert record.regards_for_texts(options) == [record.regard_for_text(option) for option in options]
+
+
+@pytest.mark.asyncio
+async def test_arbiter_reads_a_whole_slate_off_the_event_loop(record, monkeypatch):
+    import threading
+
+    from core.agency.initiative_arbiter import InitiativeArbiter
+    from core.conation import what_she_wants
+    from core.state.aura_state import AuraState
+
+    loop_thread = threading.get_ident()
+    reads = []
+    read = record.regards_for_texts
+
+    def observe(goals):
+        reads.append(tuple(goals))
+        assert threading.get_ident() != loop_thread
+        return read(goals)
+
+    monkeypatch.setattr(what_she_wants, "get_what_she_wants", lambda: record)
+    monkeypatch.setattr(record, "regards_for_texts", observe)
+    candidates = [
+        {"goal": "Read more on tide pools", "source": "reflection"},
+        {"goal": "Write back to Marek about the schedule", "source": "reflection"},
+    ]
+    await InitiativeArbiter().arbitrate(AuraState.default(), candidates=candidates)
+    assert reads == [tuple(candidate["goal"] for candidate in candidates)]
+
+
 def test_her_verdicts_are_worked_out_outside_the_record_s_lock(record, monkeypatch):
     """14 November 2026: lockdep caught her appraisal holding this record's lock 67 ms on her event loop, 32 ms of it
     computing, because the test behind each verdict ran inside it for every thing she knows."""

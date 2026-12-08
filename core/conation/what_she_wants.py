@@ -839,8 +839,14 @@ class WhatSheWants(_WantReadouts):
         is a thing's own label, whole, so this reads which of her things an
         option is about and nothing about how the option is worded.
         """
-        lowered = " ".join(str(text or "").lower().split())
-        strongest = 0.0
+        return self.regards_for_texts((text,))[0]
+
+    def regards_for_texts(self, texts: Iterable[str]) -> list[float]:
+        """Read an option slate against one snapshot of what she has met."""
+        lowered = [" ".join(str(text or "").lower().split()) for text in texts]
+        strongest = [0.0] * len(lowered)
+        if not any(lowered):
+            return strongest
         with self._lock:
             things = [(thing.label, thing.liking, thing.good, thing.contacts) for thing in self._things.values()]
             good_turns, turns = self._good_turns, self._turns
@@ -848,10 +854,13 @@ class WhatSheWants(_WantReadouts):
             # A thing read from her library is called by its name without its sense: "Parameter" of
             # "Parameter (computer programming)".
             name = name_of(label).lower()
-            if len(name) <= 2 or name not in lowered or _verdict(good, contacts, good_turns, turns) is None:
+            if len(name) <= 2:
                 continue
-            if abs(liking) > abs(strongest):
-                strongest = liking
+            named = [index for index, text in enumerate(lowered)
+                     if abs(liking) > abs(strongest[index]) and name in text]
+            if named and _verdict(good, contacts, good_turns, turns) is not None:
+                for index in named:
+                    strongest[index] = liking
         return strongest
 
     # ── what she wants ───────────────────────────────────────────────────
