@@ -72,6 +72,7 @@ def _record_imagegen_degradation(
 class ImageGenInput(BaseModel):
     literal_content_question: ClassVar[str] = "What should the image depict?"
     literal_property_clauses: ClassVar[bool] = True
+    literal_measure_predicate: ClassVar[str] = "measure"
     literal_product_units: ClassVar[tuple[tuple[str, str, str], ...]] = (("dimensions", "pixel", "at"),)
 
     prompt: Annotated[

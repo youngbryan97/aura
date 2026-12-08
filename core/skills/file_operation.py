@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Optional
@@ -133,8 +134,9 @@ class FileOpInput(OperationInput):
         )
         from core.skills.file_operation_effects import FileEdit, FileEffect, FileResult, file_operation_evidence
 
-        for reader, result in ((literal_existence_question, FileResult.PRESENCE), (literal_content_readback, FileResult.TEXT)):
-            operand = reader(request, ArgumentType.FILESYSTEM_PATH)
+        presence = literal_existence_question(request, ArgumentType.FILESYSTEM_PATH, observed_kinds={"file", "directory"})
+        readback = literal_content_readback(request, ArgumentType.FILESYSTEM_PATH) if presence is None else None
+        for operand, result in ((presence, FileResult.PRESENCE), (readback, FileResult.TEXT)):
             if operand is not None:
                 expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", result.value),))
                 return file_operation_evidence(request, source=operand.source, requested=expected,
@@ -176,6 +178,11 @@ class FileOpInput(OperationInput):
             return file_operation_evidence(request, source=target.source, requested=expected,
                                            observed_arguments={"path": target.value, "content": payload.value}), (target, payload)
         placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH, declared_append="append")
+        if placement is None:
+            addressed = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="append", preposition="to")
+            if addressed is not None and addressed[1] is not None:
+                destination, payload = addressed
+                placement = payload, destination
         if placement is not None:
             payload, target = placement
             expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.APPEND.value),))
@@ -553,15 +560,26 @@ class FileOperationSkill(BaseSkill):
                     return {"ok": False, "error": "Path is not a directory", "path": path}
 
             elif action == "exists":
-                exists = await asyncio.to_thread(os.path.exists, full_path)
-                is_dir = await asyncio.to_thread(os.path.isdir, full_path) if exists else False
-                kind = "directory" if is_dir else "file"
-                summary = f"{path} exists." if exists else f"{path} does not exist."
+                try:
+                    metadata = await asyncio.to_thread(os.stat, full_path)
+                except (FileNotFoundError, NotADirectoryError):
+                    metadata = None
+                exists = metadata is not None
+                kind = None
+                summary = f"{path} does not exist."
+                if metadata is not None:
+                    if stat.S_ISDIR(metadata.st_mode):
+                        kind = "directory"
+                    elif stat.S_ISREG(metadata.st_mode):
+                        kind = "file"
+                    else:
+                        kind = "other"
+                    summary = f"{path} exists." if kind == "other" else f"{path} is a {kind}."
                 return {
                     "ok": True,
                     "path": path,
                     "exists": exists,
-                    "kind": kind if exists else None,
+                    "kind": kind,
                     "state": "present" if exists else "missing",
                     "summary": summary,
                 }

@@ -64,6 +64,22 @@ def declared_product(form: type, words: str, begin: int, *, group: str | None = 
     return result
 
 
+def _counted_units(noun: Any, unit: str, per_unit: str) -> tuple[Any, set[int]] | None:
+    if noun.lemma_ != unit:
+        return None
+    counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
+    divisors = [word for word in noun.children if word.dep_ == "prep" and word.lemma_ == "per"]
+    if len(counts) != 1 or len(divisors) != 1:
+        return None
+    count, = counts
+    divisor, = divisors
+    units = [word for word in divisor.children if word.dep_ == "pobj" and word.lemma_ == per_unit]
+    if len(units) != 1:
+        return None
+    terms = {noun.i, count.i, divisor.i, units[0].i}
+    return (count, terms) if terms == {word.i for word in noun.subtree if not word.is_punct} else None
+
+
 def declared_count_rates(
     form: type, document: Any, root: Any, source: Held,
     written: Sequence[tuple[str, str, int, int]], ahead: int,
@@ -99,18 +115,11 @@ def declared_count_rates(
                 terms.update((named.i, genitive.i))
                 terms.update(word.i for word in named.children
                              if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
-            if noun.lemma_ != numerator:
+            reading = _counted_units(noun, numerator, denominator)
+            if reading is None:
                 continue
-            counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
-            divisors = [word for word in noun.children if word.dep_ == "prep" and word.lemma_ == "per"]
-            if len(counts) != 1 or len(divisors) != 1:
-                continue
-            count, = counts
-            divisor, = divisors
-            units = [word for word in divisor.children if word.dep_ == "pobj" and word.lemma_ == denominator]
-            if len(units) != 1:
-                continue
-            terms.update(word.i for word in (noun, count, divisor, units[0]))
+            count, counted_terms = reading
+            terms.update(counted_terms)
             if terms != {word.i for word in relation.subtree if not word.is_punct}:
                 continue
             at = _back(written, count.idx - ahead)
@@ -268,7 +277,7 @@ def compose_artifact_request(
     uses_attached_properties = bool(spans) and all(settings)
     if not uses_attached_properties:
         spans = property_clause_spans(said, document, ahead, written)
-        settings = [read_property_clause(form, said[start:end].strip()) for start, end in spans[1:]]
+        settings = [read_property_clause(form, said[start:end].strip(), same_artifact=True) for start, end in spans[1:]]
     if not spans or any(setting is None for setting in settings):
         return None
 
@@ -311,7 +320,7 @@ def compose_artifact_request(
 
 
 def read_property_clause(
-    form: type, said: str, *, allowed_fields: Collection[str] | None = None,
+    form: type, said: str, *, allowed_fields: Collection[str] | None = None, same_artifact: bool = False,
 ) -> dict[str, Held] | None:
     """Read an independently addressed setting and preserve its literal source."""
     written = _written_in(said)
@@ -334,6 +343,7 @@ def read_property_clause(
     supplied: dict[str, Held] = {}
     covered = {root.i}
     covered.update(word.i for word in root.children if word.dep_ in {"aux", "intj"})
+    count_rates = getattr(form, "literal_count_rates", {})
 
     def source_span(words: Sequence[Any]) -> tuple[int, int]:
         return (_back(written, words[0].idx - ahead),
@@ -387,6 +397,13 @@ def read_property_clause(
     def cover_article(nominal: Any) -> None:
         covered.update(word.i for word in nominal.children if word.dep_ == "det"
                        and "Art" in word.morph.get("PronType"))
+        if same_artifact:
+            covered.update(word.i for word in nominal.children if refers_to_artifact(word))
+
+    def refers_to_artifact(word: Any) -> bool:
+        return (word.dep_ == "poss" and "3" in word.morph.get("Person")
+                and "Neut" in word.morph.get("Gender") and "Sing" in word.morph.get("Number")
+                and not tuple(word.children))
 
     def has_quantity(name: str) -> bool:
         return any(isinstance(rule, QuantityInput) for rule in fields[name].metadata)
@@ -467,8 +484,8 @@ def read_property_clause(
             conjunction, = conjunctions
             before = _back(written, conjunction.idx - ahead)
             after = _back(written, conjunction.idx + len(conjunction.text) - ahead)
-            first = read_property_clause(form, said[:before].strip(), allowed_fields=permitted)
-            second = read_property_clause(form, said[after:].strip(), allowed_fields=permitted)
+            first = read_property_clause(form, said[:before].strip(), allowed_fields=permitted, same_artifact=same_artifact)
+            second = read_property_clause(form, said[after:].strip(), allowed_fields=permitted, same_artifact=same_artifact)
             if first and second and not first.keys() & second.keys():
                 return first | second
             return None
@@ -479,22 +496,65 @@ def read_property_clause(
             return None
         subject, = subjects
         complement, = complements
-        possessors = [word for word in subject.children if word.dep_ == "poss" and "3" in word.morph.get("Person")
-                      and "Neut" in word.morph.get("Gender") and "Sing" in word.morph.get("Number")
-                      and not tuple(word.children)]
-        if modal != ("should",) and (modal or "Pres" not in root.morph.get("Tense") or len(possessors) != 1):
+        possessors = [word for word in subject.children if refers_to_artifact(word)]
+        definite = any(word.dep_ == "det" and "Def" in word.morph.get("Definite") for word in subject.children)
+        if modal != ("should",) and (modal or "Pres" not in root.morph.get("Tense")
+                                     or not (len(possessors) == 1 or same_artifact and definite)):
             return None
         covered.update(word.i for word in possessors)
         names = fields_for(subject)
-        if len(names) != 1 or not add_value(names[0], value_terms(names[0], complement)):
+        if len(names) != 1:
+            return None
+        (name,) = names
+        rate = _counted_units(complement, *count_rates[name]) if name in count_rates else None
+        if rate is not None:
+            count, terms = rate
+            if not add_value(name, (count,)):
+                return None
+            covered.update(terms)
+        elif not add_value(name, value_terms(name, complement)):
             return None
         covered.update(word.i for word in _role_words(subject))
         cover_article(subject)
         cover_article(complement)
+    elif root.lemma_ == getattr(form, "literal_measure_predicate", None):
+        subjects = [word for word in root.children if word.dep_ == "nsubj" and word.lemma_ == "it"
+                    and word.pos_ == "PRON" and not tuple(word.children)]
+        modal = [word for word in root.children if word.dep_ == "aux" and word.lemma_ == "should"]
+        if len(subjects) != 1 or len(modal) != 1:
+            return None
+        units = [(group, word) for group, unit, _ in getattr(form, "literal_product_units", ())
+                 for word in root.subtree if word.i > root.i and word.pos_ == "NOUN" and word.lemma_ == unit]
+        if len(units) != 1:
+            return None
+        (group, unit), = units
+        notation = tuple(document[root.i + 1:unit.i])
+        if not notation:
+            return None
+        begin, end = source_span(notation)
+        product = declared_product(form, said[begin:end], begin, group=group)
+        if not product or not product.keys() <= permitted:
+            return None
+        supplied.update({name: Held(value, "number", "measured property", "what was said", (begin, end))
+                         for name, value in product.items()})
+        covered.update((subjects[0].i, unit.i, *(word.i for word in notation)))
     elif requested_predicates(document) != {root.i}:
         return None
     elif root.lemma_ == "use":
         assignments = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
+        if len(assignments) == 2 and same_artifact:
+            role, value = assignments
+            names = fields_for(role)
+            index = positions.get(value.idx - ahead)
+            if len(names) != 1 or index is None or written[index][0] != "quoted words":
+                return None
+            if not add_value(names[0], (value,)):
+                return None
+            covered.update(word.i for word in _role_words(role))
+            cover_article(role)
+            cover_article(value)
+            return supplied if all(word.i in covered or word.is_punct or word.is_space
+                                   for word in document if word.idx >= ahead) else None
         if len(assignments) != 1:
             return None
         value, = assignments

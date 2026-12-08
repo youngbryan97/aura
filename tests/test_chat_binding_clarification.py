@@ -621,6 +621,10 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
         HttpRequestInput, "Send a HEAD request to the collection proxy.", eligible={"head"},
     )
     assert pending is not None and pending.observed == {"method": "HEAD"} and pending.missing == {"url"}
+    pending = unresolved_named_endpoint_request(
+        HttpRequestInput, "Check the document proxy with a HEAD request.", eligible={"head"},
+    )
+    assert pending is not None and pending.operation == "head" and pending.observed == {"method": "HEAD"}
     body = '{"radii":[10,20]}'
     request = f"Use PATCH on {endpoint} with JSON body {body}."
     proof, _ = bind_exact_operation_request(HttpRequestInput, request, eligible={"patch"})
@@ -628,6 +632,11 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
     assert proof.given == {"method": "PATCH", "url": endpoint, "json_body": {"radii": [10, 20]}}
     begin, end = proof.came_from["json_body"].at
     assert request[begin:end] == body
+    request = f'Send POST to {endpoint} with JSON body {{"radii":[10,20],"metric":true}}.'
+    proof, _ = bind_exact_operation_request(HttpRequestInput, request, eligible={"post"})
+    assert proof is not None and proof.given == {
+        "method": "POST", "url": endpoint, "json_body": {"radii": [10, 20], "metric": True},
+    }
     for malformed in ('{"same":1,"same":2}', body + " if the survey finishes"):
         assert bind_exact_operation_request(
             HttpRequestInput, f"Use PATCH on {endpoint} with JSON body {malformed}", eligible={"patch"},
@@ -642,7 +651,9 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
     for request, expected in (
         (f"Read only lines 3 through 5 of `{path}`.", {"action": "read", "start_line": 3, "end_line": 5}),
         (f"Does anything exist at `{path}`?", {"action": "exists"}),
+        (f"Is there a file at `{path}`?", {"action": "exists"}),
         (f"At the end of `{path}`, append 'Proofs delivered'.", {"action": "append", "content": "Proofs delivered"}),
+        (f"Append 'The doors are open' to `{path}`.", {"action": "append", "content": "The doors are open"}),
     ):
         bound, _ = bind_exact_operation_request(FileOpInput, request, eligible={expected["action"]})
         assert bound is not None and bound.given == expected | {"path": path}
@@ -1090,6 +1101,9 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
         NotifyUserInput, "Show a notification titled 'Survey' that reads 'The route is open'.",
     ) == ({"title": "Survey", "message": "The route is open"}, "show", "")
     assert bind_exact_literal_action(
+        NotifyUserInput, "Show a notification that reads 'The route is open'. Use 'Survey' as its title.",
+    ) == ({"title": "Survey", "message": "The route is open"}, "show", "")
+    assert bind_exact_literal_action(
         NotifyUserInput, "Give me a notification with the Basso sound saying 'The route is open'.",
     ) == ({"sound": "Basso", "message": "The route is open"}, "give", "")
     assert bind_exact_literal_action(NotifyUserInput, "Give Alice a notification saying 'Test'.")[0] is None
@@ -1106,6 +1120,9 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         SpeakInput, "Read out 'The tide is rising' slowly, at rate 260.",
     )[0] is None
+    assert bind_exact_literal_action(
+        SpeakInput, "Speak 'The rain has passed'. Its rate should be 151 words per minute.",
+    ) == ({"text": "The rain has passed", "rate": 151}, "speak", "")
 
 
 def test_located_literal_effects_keep_their_recipient_and_execution_context():
@@ -1159,6 +1176,7 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
     for instruction in (
         "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready'.",
         "Send an email to lin@example.org saying 'The tables are ready' with subject 'Shared notes'.",
+        "Send an email to lin@example.org. Use the subject 'Shared notes'. The body is 'The tables are ready'.",
     ):
         assert bind_exact_literal_action(EmailInput, instruction)[0] == expected
 
@@ -1171,9 +1189,30 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
         assert bind_exact_literal_action(form, instruction)[0] is None
 
 
+def test_mail_draft_keeps_its_subject_and_has_only_the_local_rendering_scope():
+    from core.skills.email_adapter import EmailAdapterSkill, EmailInput
+    from interface.routes.chat_bound_operation import _read_operations
+
+    registration = _registration(EmailAdapterSkill, "external_io")
+    said = "Draft an email to cara@example.org saying 'The exhibits are ready', with the subject 'Opening'."
+    (reading,) = _read_operations(said, {registration.name: registration})
+    assert reading.operation == "draft" and reading.effect_scope == "pure_compute"
+    expected = {"to": "cara@example.org", "body": "The exhibits are ready", "subject": "Opening", "mode": "draft"}
+    assert reading.arguments is not None and expected.items() <= reading.arguments.items()
+    rendered = EmailAdapterSkill._render_draft(EmailInput(**reading.arguments))
+    assert rendered == {
+        "ok": True, "effect_verified": True,
+        "message": "Email draft\nTo: cara@example.org\nSubject: Opening\n\nThe exhibits are ready",
+    }
+
+
 @pytest.mark.parametrize(("instruction", "expected"), [
     ("Generate an image of a ruined stone pier at 640 by 768 pixels.",
      {"prompt": "a ruined stone pier", "width": 640, "height": 768}),
+    ("Generate an image of 'a painted sail at sunset' at 640 by 768 pixels.",
+     {"prompt": "a painted sail at sunset", "width": 640, "height": 768}),
+    ("Create an image of 'a stack of yellow books'. It should measure 768 by 640 pixels.",
+     {"prompt": "a stack of yellow books", "width": 768, "height": 640}),
     ("Make an image of 'a red roof in snowfall'.", {"prompt": "a red roof in snowfall"}),
     ("Draw an image of a malachite beetle.", {"prompt": "a malachite beetle"}),
     ("Create an image of a lark at sunset in a garden.", {"prompt": "a lark at sunset in a garden"}),
@@ -1190,6 +1229,17 @@ def test_artifact_subject_and_measured_options_have_separate_original_spans(inst
         assert len(pending) == 1 and pending[0].missing == {"prompt"}
     else:
         assert not pending
+
+
+def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.image_gen import ImageGenInput
+
+    for said in (
+        "Draw an image of 'a silver anchor' at 99999 by 768 pixels.",
+        "Draw an image of 'a silver anchor' for the shipwright.",
+    ):
+        assert bind_exact_literal_action(ImageGenInput, said)[0] is None
 
 
 @pytest.mark.asyncio
@@ -1355,12 +1405,16 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
     )
     for said in ("Get the plotkit package set up.", "Set up the plotkit package for Python.", "Set up plotkit for Python."):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
+    assert bind_registered_command(
+        registration, "Please run `pip install plotkit` to install the distribution.",
+    ) == ({"package_name": "plotkit"}, "install", "")
     for said in (
         "Get the plotkit package set up and send it to me.",
         "Get the plotkit package set up on the remote host.",
         "Set up the plotkit package for Java.",
         "Set up plotkit for Java.",
         "Set up plotkit.",
+        "Run `pip install plotkit` if the remote machine is ready.",
     ):
         assert bind_registered_command(registration, said)[0] is None
 

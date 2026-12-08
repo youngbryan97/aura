@@ -201,7 +201,18 @@ def read_artifact_description(
     def bounds(token: Any) -> tuple[int, int]:
         return (_back(written, token.idx - ahead), _back(written, token.idx + len(token.text) - ahead))
 
-    covered = {root.i}
+    covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})}
+    for word in root.children:
+        if word.dep_ not in {"dative", "prep"}:
+            continue
+        if word.dep_ == "dative" and word.pos_ == "PRON" and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number"):
+            covered.add(word.i)
+        elif word.lemma_ == "for":
+            recipients = tuple(word.children)
+            if (len(recipients) == 1 and recipients[0].dep_ == "pobj" and recipients[0].pos_ == "PRON"
+                    and "1" in recipients[0].morph.get("Person") and "Sing" in recipients[0].morph.get("Number")
+                    and not tuple(recipients[0].children)):
+                covered.update((word.i, recipients[0].i))
     arguments = dict(bound.given)
     option_terms: set[int] = set()
     if action.object_kind:
@@ -222,6 +233,13 @@ def read_artifact_description(
                         or edge.head != root and edge.head not in artifact.subtree):
                     continue
                 terms = tuple(edge.subtree)
+                if terms and terms[-1].lemma_ != unit and edge.right_edge.i + 1 < root.sent.end:
+                    # The parser can read the product separator as a sibling
+                    # preposition. The declared product grammar still has to
+                    # account for every token of the combined quantity.
+                    tail = document[edge.right_edge.i + 1]
+                    if tail.dep_ == "prep" and tail.head == edge.head:
+                        terms += tuple(tail.subtree)
                 if not terms or terms[0] != edge or terms[-1].lemma_ != unit:
                     continue
                 notation, noun = terms[1:-1], terms[-1]
@@ -273,8 +291,6 @@ def read_artifact_description(
         artifact_terms = {artifact.i, *(word.i for word in artifact.children
                                         if word.dep_ == "det" and "Art" in word.morph.get("PronType"))}
         covered.update(artifact_terms)
-        covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"}
-                       or (word.dep_ == "dative" and "1" in word.morph.get("Person")))
         if not locators and on_pending is not None and all(
                 word.i in covered or word.i in option_terms or word.is_punct or word.is_space
                 for word in root.sent if word.idx >= ahead):
@@ -290,20 +306,25 @@ def read_artifact_description(
         first = subject.left_edge.i
         covered.add(locator.i)
     else:
+        subject = artifact
         first = artifact.left_edge.i
 
-    end = min((index for index in option_terms if index > first), default=root.sent.end)
-    scene = [word for word in document[first:end] if not word.is_punct and not word.is_space]
-    if not scene:
-        return None, operation, "What should the artifact depict?"
-    start, stop = bounds(scene[0])[0], bounds(scene[-1])[1]
-    value = next((text for sort, text, begin, end in written
-                  if sort == "quoted words" and (begin, end) == (start, stop)), said[start:stop])
+    start = bounds(subject)[0]
+    literal = next(((text, begin, end) for sort, text, begin, end in written
+                    if sort == "quoted words" and begin == start), None)
+    if literal is not None:
+        value, start, stop = literal
+        scene = [word for word in document[first:root.sent.end] if start <= bounds(word)[0] < stop]
+    else:
+        end = min((index for index in option_terms if index > first), default=root.sent.end)
+        scene = [word for word in document[first:end] if not word.is_punct and not word.is_space]
+        if not scene:
+            return None, operation, "What should the artifact depict?"
+        start, stop = bounds(scene[0])[0], bounds(scene[-1])[1]
+        value = said[start:stop]
     if not value.strip() or any(word.i in option_terms for word in scene):
         return None, operation, "The subject conflicts with an artifact setting."
     covered.update((*(word.i for word in scene), *option_terms))
-    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"}
-                   or (word.dep_ == "dative" and "1" in word.morph.get("Person")))
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request has an unaccounted qualifier."

@@ -84,7 +84,8 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
                 continue
             scope = effect_scope_of(name, registration)
             if arguments is not None:
-                scope = declared_action_scopes(resolve_skill_target(registration)).get(operation, scope)
+                target = resolve_skill_target(registration)
+                scope = declared_action_scopes(target).get(declared_action_name(target, arguments), scope)
         readings.append(_OperationReading(
             name, registration, operation, scope, arguments, gap, pending[0] if len(pending) == 1 else None,
         ))

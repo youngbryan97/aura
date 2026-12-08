@@ -36,7 +36,7 @@ import logging
 import re
 import smtplib
 import time
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
@@ -190,7 +190,7 @@ class EmailInput(BaseModel):
     literal_property_clauses: ClassVar[bool] = True
     literal_composition_requires_located_pending: ClassVar[bool] = True
 
-    mode: str = Field("check", description="Mode: 'send', 'check', 'read', 'reply', 'search'")
+    mode: Literal["send", "check", "read", "reply", "search", "draft"] = Field("check")
     to: Annotated[
         str | None, ArgumentType.MAILBOX_ADDRESS, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("to"),
         LocatedAction("send", "to", "email", "send", ArgumentType.MAILBOX_ADDRESS,
@@ -199,6 +199,9 @@ class EmailInput(BaseModel):
         LocatedAction("write", "to", "email", "draft", ArgumentType.MAILBOX_ADDRESS,
                       locator_is_value=True, missing=("body",),
                       question="What should the email draft say?"),
+        LocatedAction("draft", "to", "email", "draft", ArgumentType.MAILBOX_ADDRESS,
+                      locator_is_value=True, missing=("subject", "body"),
+                      question="What subject and message should Aura put in the draft?"),
     ] = Field(None, description="Recipient email address (for 'send' mode)")
     subject: Annotated[
         str | None, ArgumentRole("subject line", designation="subject"), QuotedProperty("use"),
@@ -208,6 +211,7 @@ class EmailInput(BaseModel):
         ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND,
         LiteralAction("send", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
         LiteralAction("email", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
+        LiteralAction("draft", requires_option="to", fixed_input=("mode", "draft"), required_inputs=("subject", "body")),
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
     query: str | None = Field(None, description="IMAP search query (for 'search' mode)")
@@ -217,8 +221,9 @@ class EmailInput(BaseModel):
 
     @classmethod
     def literal_action_gap(cls, arguments: dict[str, Any]) -> str:
-        absent = [role for role in ("to", "subject", "body") if not str(arguments.get(role) or "").strip()]
-        return "This email needs " + ", ".join(absent) + " before it can be sent." if absent else ""
+        required = ("to", "body") if arguments.get("mode") == "draft" else ("to", "subject", "body")
+        absent = [role for role in required if not str(arguments.get(role) or "").strip()]
+        return "This email needs " + ", ".join(absent) + "." if absent else ""
 
 
 class EmailAdapterSkill(BaseSkill):
@@ -235,6 +240,10 @@ class EmailAdapterSkill(BaseSkill):
 
 
     name = "email_adapter"
+    ACTION_EFFECT_SCOPES = {
+        "send": "external_io", "reply": "external_io", "check": "read_only", "read": "read_only",
+        "search": "read_only", "draft": "pure_compute",
+    }
     own_words = frozenset({"subject", "body"})
     retry_safe = False  # external send/act — never double-fire on retry
     description = (
@@ -389,6 +398,19 @@ class EmailAdapterSkill(BaseSkill):
                 "authority_finalization_error": str(finalize_error),
             }
 
+    @staticmethod
+    def _render_draft(params: EmailInput) -> dict[str, Any]:
+        detail = EmailInput.literal_action_gap(params.model_dump())
+        if detail:
+            return {"ok": False, "error": detail}
+        if any(character in (params.to or "") + (params.subject or "") for character in "\r\n"):
+            return {"ok": False, "error": "Draft headers must each occupy a single line."}
+        headings = ["Email draft", f"To: {params.to}"]
+        if params.subject:
+            headings.append(f"Subject: {params.subject}")
+        text = "\n".join(headings) + "\n\n" + str(params.body)
+        return {"ok": True, "effect_verified": True, "message": text}
+
     async def execute(self, params: EmailInput, context: dict[str, Any]) -> dict[str, Any]:
         """Unified entry point for all email operations."""
         if isinstance(params, dict):
@@ -432,6 +454,8 @@ class EmailAdapterSkill(BaseSkill):
             welfare_tx = self._begin_welfare_transaction(params, auth)
             if params.mode == "send":
                 result = await self._handle_send(params)
+            elif params.mode == "draft":
+                result = self._render_draft(params)
             elif params.mode == "check":
                 result = await self._handle_check(params)
             elif params.mode == "read":

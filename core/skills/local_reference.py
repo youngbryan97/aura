@@ -79,7 +79,7 @@ class LocalReferenceSearchSkill(BaseSkill):
         populated, collections = get_local_corpus_store().inquiry_catalog()
         library = InquirySource(
             "local_corpus", "Local Reference Library", "local_corpus:documents",
-            available=populated, aliases=("Local Reference Corpus",),
+            available=populated, aliases=("Local Reference Corpus", "Saved Library"),
         )
         return (library, *(InquirySource("local_corpus", collection, "local_corpus:collection_metadata",
                                         (("collection", collection),)) for collection in collections))

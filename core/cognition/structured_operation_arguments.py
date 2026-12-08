@@ -84,7 +84,11 @@ def bind_written_payload(
 
     markers = [({word.i}, True) for word in root.children if word.dep_ in {"dobj", "obj"}
                and word.text.upper() == rule.notation]
-    for owner in owners:
+    literal_endpoints = tuple(
+        operand for governing in owners for prep in governing.children if prep.dep_ == "prep"
+        for operand in prep.children if operand.dep_ == "pobj" and operand.idx - ahead in positions
+    )
+    for owner in (*owners, *literal_endpoints):
         for relation in owner.children:
             if relation.dep_ != "prep" or relation.lemma_ != "with":
                 continue

@@ -1110,6 +1110,9 @@ def _source_qualified_inquiry(
             fronted = end < predicate.i and doc[end].text == ","
             for topic in topics:
                 boundary = topic.right_edge.i + 1
+                while (boundary < locator.left_edge.i and doc[boundary].dep_ == "prt"
+                       and doc[boundary].head == predicate):
+                    boundary += 1
                 trailing = (admits_relation is not None and boundary == locator.left_edge.i) or (
                     boundary == locator.left_edge.i - 1 and doc[boundary].text == ","
                 )
@@ -1438,7 +1441,9 @@ def _direct_operand(said: str, written: Sequence[tuple[str, str, int, int]]) -> 
     return begin, end, observed
 
 
-def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
+def literal_existence_question(
+    said: str, kind: ArgumentType, *, observed_kinds: Collection[str] = (),
+) -> Held | None:
     """Read a closed polar presence question about an exact written operand."""
     from core.language.search_request import asks_to_check
 
@@ -1461,6 +1466,18 @@ def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
     subject, = markers
     copula = subject.head
     extra = set()
+    if subject.dep_ == "pobj" and copula.dep_ == "prep" and copula.lemma_ == "at" and observed_kinds:
+        locator, verb = copula, copula.head
+        descriptions = [word for word in verb.children if word.dep_ == "attr" and word.lemma_ in observed_kinds]
+        there = [word for word in verb.children if word.dep_ == "expl" and word.tag_ == "EX"]
+        if (verb.dep_ == "ROOT" and verb.lemma_ == "be" and "Pres" in verb.morph.get("Tense")
+                and len(descriptions) == 1 and len(there) == 1 and said.rstrip().endswith("?")):
+            description, = descriptions
+            covered = {verb.i, subject.i, locator.i, description.i, there[0].i}
+            covered.update(word.i for noun in (description, subject) for word in noun.children
+                           if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            if all(word.i in covered or word.is_space or word.is_punct for word in doc if word.idx >= ahead):
+                return probe
     if (subject.dep_ == "pobj" and copula.dep_ == "prep" and copula.lemma_ == "at"
             and copula.head.lemma_ == "exist"):
         locator, copula = copula, copula.head
@@ -2316,6 +2333,54 @@ def _instrumented_command(
     return reading, True
 
 
+def _wrapped_command(said: str, command: CommandOperand, role: ArgumentRole) -> Held | None:
+    """Authorize a quoted command only through its declared subcommand grammar."""
+    written = _written_in(said)
+    if len(written) != 1 or written[0][0] != "quoted words":
+        return None
+    _, literal, begin, end = written[0]
+    switches = tuple(re.finditer(r"\S+", literal))[:len(command.introducer)]
+    if tuple(term[0].casefold() for term in switches) != command.introducer:
+        return None
+    plain, positions = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    sentences = tuple(doc.sents) if doc is not None else ()
+    if len(sentences) != 1:
+        return None
+    root = sentences[0].root
+    if (root.lemma_ not in {"run", "use"} or requested_predicates(doc) != {root.i}
+            or the_verbs_asked_of_her(doc.text) != [root.lemma_]):
+        return None
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.idx - ahead in positions]
+    if len(objects) != 1:
+        return None
+    quoted, = objects
+    covered = {root.i, quoted.i, *(word.i for word in quoted.children if word.dep_ == "det")}
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    purposes = [word for word in (*root.children, *quoted.children)
+                if (word.dep_ == "xcomp" and word.head == root or word.dep_ == "relcl" and word.head == quoted)
+                and word.lemma_ == command.introducer[-1]]
+    if len(purposes) == 1:
+        (purpose,) = purposes
+        particles = [word for word in purpose.children if word.tag_ == "TO" and word.i + 1 == purpose.i]
+        resources = [word for word in purpose.children if word.dep_ in {"dobj", "obj"}
+                     and word.lemma_ in {role.label, role.designation}]
+        if len(particles) != 1 or len(resources) != 1:
+            return None
+        (resource,) = resources
+        covered.update((purpose.i, particles[0].i, resource.i))
+        covered.update(word.i for word in resource.children if word.dep_ == "det" and "Def" in word.morph.get("Definite"))
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in doc if word.idx >= ahead):
+        return None
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    candidates = _command_operand(literal, switches[-1].start(), (), digest)
+    if len(candidates) != 1 or candidates[0].at is None or len(said[begin:end]) != len(literal) + 2:
+        return None
+    (operand,) = candidates
+    left, right = operand.at
+    return replace(operand, at=(left + begin + 1, right + begin + 1))
+
+
 def _declared_resource_operand(
     said: str, operation: str, role: ArgumentRole, info: Any,
 ) -> tuple[Held | None, bool]:
@@ -2376,6 +2441,8 @@ def bind_named_command(
     if kind is None or len(roles) != 1:
         return None, "", ""
     result = _named_command_outcome(said, info, roles[0])
+    if result is None:
+        result = _wrapped_command(said, command, roles[0])
     instrumented = False
     if result is None:
         result, instrumented = _instrumented_command(said, command, roles[0], kind)
@@ -4050,7 +4117,10 @@ def bind_exact_literal_action(
     if missing and not other_gaps and inputs.assignment_complete:
         question = f"The request still needs {', '.join(name.replace('_', ' ') for name in sorted(missing))}."
         if on_pending is not None:
-            on_pending(PendingArguments(operation, given, frozenset(missing), question))
+            observed = dict(given)
+            if action.fixed_input is not None and observed.get(action.fixed_input[0]) == action.fixed_input[1]:
+                observed.pop(action.fixed_input[0])
+            on_pending(PendingArguments(operation, observed, frozenset(missing), question))
         return None, operation, question
     covered = {root.i, *(word.i for word in forms)}
     for child in root.children:
@@ -4388,7 +4458,42 @@ def unresolved_named_endpoint_request(
             return unresolved_named_endpoint_request(form, said[:sentences[0].end_char - ahead], eligible=eligible)
     reading = _operation_carrier(form, selector, operations, document, said)
     if reading is None:
-        return None
+        instrument = getattr(form, "operation_endpoint_instrument", None)
+        if not instrument or document is None or len(tuple(document.sents)) != 1:
+            return None
+        root = next(document.sents).root
+        if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
+            return None
+        governing, relation = instrument
+        if root.lemma_ != governing:
+            return None
+        nominals = {atom.label for atom in _argument_metadata(form.model_fields[selector])
+                    if isinstance(atom, ArgumentRole)}
+        methods = {name.casefold(): name for name in operations if name.casefold() in eligible}
+        roles = [
+            (edge, noun, word) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == relation
+            for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ in nominals
+            for word in noun.children if word.dep_ in {"compound", "amod"} and word.text.casefold() in methods
+        ]
+        objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
+        if len(roles) != 1 or len(objects) != 1:
+            return None
+        (edge, noun, word), = roles
+        entity, = objects
+        covered = {root.i, edge.i, noun.i, word.i, entity.i}
+        covered.update(token.i for token in root.children if token.dep_ in {"nsubj", "aux", "intj"})
+        covered.update(token.i for token in entity.children if token.dep_ in {"det", "amod", "compound"})
+        covered.update(token.i for token in noun.children if token.dep_ == "det" and "Art" in token.morph.get("PronType"))
+        if any(token.i not in covered and not (token.is_punct or token.is_space)
+               for token in document if token.idx >= ahead):
+            return None
+        operation = methods[word.text.casefold()]
+        candidates = {name for name, _, _ in endpoints if name in operations[operation].required}
+        if len(candidates) != 1:
+            return None
+        (field,) = candidates
+        return PendingArguments(operation.casefold(), {selector: operation}, frozenset({field}),
+                                f"Which {field.upper()} should Aura use for the {operation} request?")
     root, noun, operator, operation = reading
     if operation.casefold() not in eligible:
         return None

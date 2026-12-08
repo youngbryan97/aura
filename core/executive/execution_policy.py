@@ -477,6 +477,8 @@ def resolve_execution_effect_scope(
         return "read_only"
     elif name == "email_adapter":
         mode = str(arguments.get("mode") or "check").strip().lower()
+        if mode == "draft":
+            return "pure_compute"
         if mode in {"check", "read", "search"}:
             return "read_only"
     elif name == "messages":
