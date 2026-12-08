@@ -102,15 +102,18 @@ def a_game(family: Family, position: Position, earlier: Sequence[Position], *, h
 
 
 def paired_games(family: Family, openings: Sequence[int], ways: Mapping[str, HerWay], player: Callable[[], Any],
-                 setting: float, *, threads: int = 1,
-                 plies_at_most: int = GAME_PLIES_AT_MOST) -> list[tuple[int, dict[str, float]]]:
+                 setting: float, *, threads: int = 1, plies_at_most: int = GAME_PLIES_AT_MOST,
+                 met: dict[tuple[int, str], list[Position]] | None = None) -> list[tuple[int, dict[str, float]]]:
     """Each opening, by its seed, played once with each of her ``ways`` against ``player`` at ``setting``, she the
     first side in openings of an even seed and the second in odd ones, from as many threads as ``threads``. For each
     opening whose every game was played, its seed and her points with each way. ``player`` gives, for each game, a
     hold on one copy of the player and with it its way of choosing: from a place, the moves offered as (start, end,
-    becomes) and the setting, the place in the list of the move it plays."""
+    becomes) and the setting, the place in the list of the move it plays. Where ``met`` is given, each game played
+    adds there, under its opening's seed and its way's name, every position a move was asked for in it, whether or
+    not its opening is counted."""
     begun = {seed: an_opening(family, seed) for seed in openings}
     games = [(seed, name) for seed in openings if begun[seed] is not None for name in ways]
+    seen: dict[tuple[int, str], list[Position]] = {game: [] for game in games}
 
     def played(game: tuple[int, str]) -> float | None:
         seed, name = game
@@ -122,10 +125,13 @@ def paired_games(family: Family, openings: Sequence[int], ways: Mapping[str, Her
                 return None if chosen is None else legal[chosen]
 
             return a_game(family, position, earlier, hers=FIRST if int(seed) % 2 == 0 else SECOND,
-                          her_way=ways[name], their_way=theirs, plies_at_most=plies_at_most)
+                          her_way=ways[name], their_way=theirs, plies_at_most=plies_at_most,
+                          met=seen[game] if met is not None else None)
 
     with ThreadPoolExecutor(max_workers=max(1, int(threads))) as pool:
         points = dict(zip(games, pool.map(played, games), strict=True))
+    if met is not None:
+        met.update({game: positions for game, positions in seen.items() if positions})
     paired = []
     for seed in openings:
         if begun[seed] is None:

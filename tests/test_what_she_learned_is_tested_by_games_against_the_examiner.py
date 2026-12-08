@@ -168,6 +168,60 @@ def test_each_opening_is_played_with_every_way_of_hers_from_one_side_or_the_othe
     assert turns[("one", plies)] == 0 and turns[("one", plies + 1)] == 1
 
 
+def test_each_game_played_gives_every_position_a_move_was_asked_for_under_its_opening_and_way():
+    from contextlib import contextmanager
+
+    asked: dict[str, int] = {"one": 0, "other": 0}
+
+    def way(name):
+        def move(position, earlier):
+            asked[name] += 1
+            return moves(CHESS, position)[0]
+        return move
+
+    @contextmanager
+    def player():
+        yield lambda _place, offered, _setting: 0
+
+    met: dict = {}
+    paired = paired_games(CHESS, [4, 5], {"one": way("one"), "other": way("other")}, player, 3, threads=2,
+                          plies_at_most=10, met=met)
+    assert [seed for seed, _points in paired] == [4, 5]
+    assert set(met) == {(4, "one"), (4, "other"), (5, "one"), (5, "other")}
+    assert all(len(positions) == 10 for positions in met.values())
+    # Hers and the player's: she was asked for half of them.
+    assert sum(1 for (_seed, name), positions in met.items() for _p in positions if name == "one") == 20
+    assert asked == {"one": 10, "other": 10}
+    assert met[(4, "one")][0].cells == an_opening(CHESS, 4)[0].cells
+
+
+def test_a_test_by_games_gives_every_position_its_games_came_to_once_numbered_by_the_first_game_there(monkeypatch):
+    start = an_opening(CHESS, 4)[0]
+    later = an_opening(CHESS, 5)[0]
+
+    def stand_in(_family, openings, ways, _player, setting, *, threads, met=None):
+        for seed in openings:
+            for name in ways:
+                # Every way's game from an opening passes its first position; only one goes on to another.
+                met[(seed, name)] = [start, *([later] if name == board._KEPT and seed == openings[0] else [])]
+        return [(seed, {name: float(seed % 2) for name in ways}) for seed in openings]
+
+    monkeypatch.setattr(board, "paired_games", stand_in)
+    monkeypatch.setattr(board, "_afforded_and_paces", lambda _f, _w, on_test, _first: (100, {j: 1.0 for j in on_test}))
+    better = _on_test()
+    better.against = [(5.0, 1.0), (5.0, 0.0)]
+    calls = {"n": 0}
+
+    def away() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 2
+
+    met: list = []
+    board._test_by_games(better, CHESS, first_weights(CHESS), "outside", object(), threads=2, seconds=1e6, seed=1,
+                         called_away=away, met=met)
+    assert [(game, position.key()) for game, position in met] == [(0, start.key()), (1, later.key())]
+
+
 def test_a_test_by_games_is_looked_at_as_its_looks_say():
     learning = LearningFromABetterOne()
     learning.to_be_tested({"taught": {"hidden": 8}})

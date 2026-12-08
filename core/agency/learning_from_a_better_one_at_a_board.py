@@ -276,8 +276,8 @@ def _afforded_and_paces(family: Family, weights: Any, on_test: Mapping[str, Any]
 
 
 def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: str, player: Callable[[], Any], *,
-                   threads: int, seconds: float, seed: int,
-                   called_away: Callable[[], bool] | None = None) -> str | None:
+                   threads: int, seconds: float, seed: int, called_away: Callable[[], bool] | None = None,
+                   met: list[tuple[int, Position]] | None = None) -> str | None:
     """Openings played against the examiner with the judgement she has and with each one on test, as the test of the
     judgements on test, for as many as ``seconds`` allows: her points with each, opening by opening.
 
@@ -287,7 +287,8 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
     sides of even, she plays it with the judgement she keeps alone, a step stronger or weaker after each batch, and no
     pair is counted. Each opening is new to the test: its seed is the round's times the most parts, and its own
     number. Where ``called_away`` says she is wanted elsewhere, every game stops at her next move and none of the
-    batch is counted."""
+    batch is counted. Where ``met`` is given, every position a move was asked for in its games is added there once,
+    with the number of the first game of the test that came to it."""
     learning = better.learning
     if learning.testing is None:
         return None
@@ -313,7 +314,7 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
     every_way = {_KEPT: her_way(weights, afforded)}
     for judge, with_it in on_test.items():
         every_way[judge] = her_way(with_it, max(1, round(afforded * paces[judge])))
-    played = 0
+    played, games_met, keys_met = 0, 0, set()
     while time.monotonic() - began <= seconds and not (called_away is not None and called_away()):
         ladder = Ladder()
         for setting, points in better.against:
@@ -325,7 +326,15 @@ def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: s
         # longest game, so a long game holds up fewer others than with one game to a thread.
         openings = [seed * PARTS_AT_MOST + played + n for n in range(max(1, int(threads)))]
         played += len(openings)
-        batch = paired_games(family, openings, ways, player, setting, threads=threads)
+        seen: dict[tuple[int, str], list[Position]] = {}
+        batch = paired_games(family, openings, ways, player, setting, threads=threads,
+                             **({"met": seen} if met is not None else {}))
+        for game in sorted(seen):
+            for position in seen[game]:
+                if position.key() not in keys_met:
+                    keys_met.add(position.key())
+                    met.append((games_met, position))
+            games_met += 1
         if called_away is not None and called_away():
             break
         for _opening, points in batch:
@@ -484,20 +493,57 @@ def _met_against(engine: Any, family: Family, weights: Any, player: Callable[[],
 
     with ThreadPoolExecutor(max_workers=max(1, int(threads))) as pool:
         games = list(pool.map(one, openings))
-    positions = [position for met in games for position in met]
-    if not positions:
+    return _as_practice_reads(engine, family, weights, [(game, position) for game, met in enumerate(games)
+                                                        for position in met])
+
+
+def _as_practice_reads(engine: Any, family: Family, weights: Any, met: list[tuple[int, Position]]) -> dict[str, Any]:
+    """Positions of games, each with its game's number, read as her practice reads the positions it keeps, under the
+    same names as a round's practice games give them (see _kept_from). Nothing where none was met."""
+    if not met:
         return {}
+    positions = [position for _game, position in met]
     order, rows = engine.seen_as_practice_sees(described(family), [placed(p) for p in positions], weights.as_json())
     return {"kind_order": list(order), "sample_cells": [list(row[0]) for row in rows],
             "sample_static": [int(row[1]) for row in rows], "sample_quiet": [bool(row[2]) for row in rows],
-            "sample_places": [_place(p) for p in positions],
-            "sample_games": [game for game, met in enumerate(games) for _ in met]}
+            "sample_places": [_place(p) for p in positions], "sample_games": [int(game) for game, _p in met]}
+
+
+def _taught_by_the_test(engine: Any, family: Family, weights: Any, better: ABetterOne,
+                        judges: Mapping[str, Callable[[Any], float | None]], teachers: Collection[str],
+                        met: list[tuple[int, Position]], *, first_game: int, threads: int) -> tuple[int, dict[str, int]]:
+    """The quiet positions of the test's games, each asked of every teacher outside her and kept with what each said,
+    as a lesson's are. They are hers against the examiner, where her lessons teach her most (JUDGED_WHERE_SHE_PLAYS),
+    and the test has played them already. How many positions were kept, and how many each teacher was told about."""
+    asking = [teacher for teacher in teachers if judges.get(teacher) is not None]
+    if not met or not asking or not hasattr(engine, "seen_as_practice_sees"):
+        return 0, {}
+    played = _as_practice_reads(engine, family, weights, met)
+    places, quiet = list(played.get("sample_places") or []), list(played.get("sample_quiet") or [])
+    games_of = list(played.get("sample_games") or [])
+    asked = [i for i in range(len(places)) if i < len(quiet) and quiet[i]]
+    said: dict[str, list[float | None]] = {}
+    with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
+        for teacher in asking:
+            said[teacher] = list(pool.map(judges[teacher], [places[i] for i in asked]))
+    squares, columns = family.rows * family.columns, family.columns
+    kept, told = 0, dict.fromkeys(asking, 0)
+    for n, i in enumerate(asked):
+        heard = {teacher: values[n] for teacher, values in said.items() if values[n] is not None}
+        if not heard:
+            continue
+        _kept_from(better, played, i, heard, first_game + int(games_of[i]), better.rounds, squares, columns)
+        kept += 1
+        for teacher in heard:
+            told[teacher] += 1
+    return kept, told
 
 
 def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
              judges: Mapping[str, Callable[[Any], float | None]], teachers: Collection[str], took: Mapping[str, float],
              *, seed: int, threads: int, called_away: Callable[[], bool] | None = None,
-             player: Callable[[], Any] | None = None, setting: float | None = None) -> dict[str, int]:
+             player: Callable[[], Any] | None = None, setting: float | None = None,
+             first_batch: int = 1) -> dict[str, int]:
     """Lessons from each teacher outside her: every judge of a round is given as long as the slowest of them took, her
     longer look's positions counted as its time, and a teacher that took less is asked about the positions of more
     games, played with no longer look, for the rest of that time. A judge that answers in a tenth of the time is told
@@ -510,11 +556,12 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
     The positions it is told about are kept with what it said alone, so that each teacher is fitted on every position it
     judged; her record of judges is kept of the round's own positions only, where every judge was asked of the same
     ones. A lesson stops where ``called_away`` says she is wanted elsewhere, and before its seeds or the numbers of its
-    games would run into another round's (PARTS_AT_MOST, _GAMES_NUMBERED_A_ROUND)."""
+    games would run into another round's (PARTS_AT_MOST, _GAMES_NUMBERED_A_ROUND). Its games are numbered from
+    ``first_batch``, after those of the round that came before it."""
     given = max(took.values(), default=0.0)
     squares, columns = family.rows * family.columns, family.columns
     parts = _parts(GAMES_A_ROUND, threads)
-    batch, told = 1, {}
+    batch, told = max(1, int(first_batch)), {}
     batches_at_most = min(PARTS_AT_MOST // parts, _GAMES_NUMBERED_A_ROUND // GAMES_A_ROUND)
     for teacher in teachers:
         ask = judges.get(teacher)
@@ -609,12 +656,13 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         did["given way"] = [entry["teacher"] for entry in learning.tried[-on_test_before:]]
         logger.info("a test of what was learned from %d situations gives way to a fit on %d: %s",
                     learning.tried[-1]["situations"], learning.asked, learning.tried[-on_test_before:])
+    met_in_the_test: list[tuple[int, Position]] = []
     if learning.testing is not None and examiner is not None:
         on_test = len(learning.testing)
         player = (players or {}).get(examiner)
         if player is not None:
             verdict = _test_by_games(better, family, weights, examiner, player, threads=threads, seconds=seconds,
-                                     seed=better.rounds + 1, called_away=called_away)
+                                     seed=better.rounds + 1, called_away=called_away, met=met_in_the_test)
             did["examined by"] = "games"
         else:
             verdict = _test_some(better, family, weights, places, examiner, judges[examiner], threads=threads,
@@ -644,6 +692,17 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         _kept_from(better, played, i, said, (better.rounds + 1) * _GAMES_NUMBERED_A_ROUND + int(games_of[i]),
                    better.rounds, squares, columns)
         told += 1
+    # The test's games, numbered after the round's practice games, and the lessons' after them.
+    test_games = 1 + max((game for game, _position in met_in_the_test), default=-1)
+    if met_in_the_test and not (called_away is not None and called_away()):
+        # The positions her test games against the examiner came to are hers against it, as her lessons' games
+        # against it are: each is taught too, where before only the games' points were kept.
+        kept, by_the_test = _taught_by_the_test(
+            engine, family, weights, better, judges, teachers, met_in_the_test,
+            first_game=(better.rounds + 1) * _GAMES_NUMBERED_A_ROUND + GAMES_A_ROUND, threads=threads)
+        if kept:
+            did["taught by the test"] = by_the_test
+            told += kept
     if not (called_away is not None and called_away()):
         # Her lessons come also from her games against the examiner where it can be played, at the setting of its
         # strength where her results against it vary, as its test by games plays it.
@@ -652,7 +711,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
             ladder.came(setting, points)
         lessons = _lessons(engine, family, weights, better, judges, teachers, took, seed=seed, threads=threads,
                            called_away=called_away, player=(players or {}).get(examiner) if examiner else None,
-                           setting=ladder.next_setting(LOWEST))
+                           setting=ladder.next_setting(LOWEST), first_batch=1 + -(-test_games // GAMES_A_ROUND))
         if lessons:
             did["lessons"] = lessons
             told += sum(lessons.values())

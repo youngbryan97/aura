@@ -395,6 +395,44 @@ def test_where_the_examiner_can_be_played_what_she_learned_is_tested_by_games_ag
     assert examined[-1] == "by positions" and "examined by" not in did
 
 
+def test_the_positions_her_test_games_came_to_are_taught_by_each_teacher_outside_her(practice, monkeypatch):
+    """Her test games against the examiner come to positions hers against it, as her lessons' games against it do.
+    Each is asked of every teacher outside her and kept with what each said, numbered by its game after the round's
+    practice games; her longer look, which did not look at them, says nothing of them."""
+    from core.agency.games_against_another_player import an_opening
+
+    _reading_what_she_met(practice, monkeypatch)
+    judges = {"quick": _answering_anything(practice), "slow": _answering_anything(practice)}
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    for seed in range(6):
+        a_round(CHESS, rehearsal, better, judges, seed=seed)
+    teachers = [HER_LONGER_LOOK, "quick", "slow"]
+    better.learning.teachers = teachers
+    monkeypatch.setattr(type(better.learning), "choose", lambda self, _hers, _askable: list(self.teachers))
+    better.learning.to_be_tested({teacher: {"hidden": 8} for teacher in teachers})
+    positions = [an_opening(CHESS, seed)[0] for seed in (20, 21, 22)]
+
+    def the_test(*_a, met, **_o):
+        met.extend([(0, positions[0]), (0, positions[1]), (2, positions[2])])
+        return None
+
+    monkeypatch.setattr(board, "_test_by_games", the_test)
+    rows_before, asked_before = len(better.taught.parts), better.learning.asked
+    did = a_round(CHESS, rehearsal, better, judges, seed=6, players={"quick": object(), "slow": object()})
+    assert did["taught by the test"] == {"quick": 3, "slow": 3}
+    from_the_test = [i for i in range(rows_before, len(better.taught.parts)) if better.taught.glance[i] == 7]
+    assert len(from_the_test) == 3 and better.learning.asked == asked_before + did["told"]
+    assert all(better.said["quick"][i] == better.said["slow"][i] == 100.0 for i in from_the_test)
+    assert all(math.isnan(better.taught.slow[i]) for i in from_the_test)
+    first = 7 * board._GAMES_NUMBERED_A_ROUND + board.GAMES_A_ROUND
+    assert [better.taught.game[i] for i in from_the_test] == [first, first, first + 2]
+    # Called away, nothing the test met is taught.
+    better.learning.to_be_tested({teacher: {"hidden": 8} for teacher in teachers})
+    did = a_round(CHESS, rehearsal, better, judges, seed=7, players={"quick": object(), "slow": object()},
+                  called_away=lambda: True)
+    assert "taught by the test" not in did
+
+
 def test_a_test_of_what_was_fitted_on_half_of_what_she_knows_gives_way_and_the_round_fits_instead(practice,
                                                                                                     monkeypatch):
     """Where what is on test was fitted on half of the positions she has been told about or less, the round plays no
