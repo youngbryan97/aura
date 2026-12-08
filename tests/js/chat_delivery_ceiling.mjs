@@ -26,6 +26,7 @@ const constants = extract(
 const resolver = extract("async function resolveChatDelivery(", "\n}\n");
 const request = extract("async function runChatRequest(", "\n};\n");
 const drain = extract("function drainQueuedChatMessages()", "\n}\n");
+const discardStream = extract("function discardChatStream(", "\n}\n");
 
 const harness = `
 ${constants}
@@ -149,6 +150,10 @@ function check(label, condition) {
     const $ = () => null;
     const appendMsg = () => {};
     const discardChatDraft = () => {};
+    let activeStreamContentRaw = 'provisional';
+    const preview = { removed: false, remove() { this.removed = true; } };
+    let activeStreamDiv = preview;
+    ${discardStream}
     const persistChatHandoff = () => {};
     const updateChatStopControl = () => {};
     const publishSurfaceWorkload = () => {};
@@ -163,12 +168,15 @@ function check(label, condition) {
     };
     ${drain}
     ${request}
-    export { state, calls, drainQueuedChatMessages, runChatRequest };
+    export { state, calls, drainQueuedChatMessages, runChatRequest, preview, activeStreamDiv, activeStreamContentRaw };
   `;
   const controller = await import("data:text/javascript;base64," + Buffer.from(moduleSource).toString("base64"));
-  const original = { message: 'original', idempotencyKey: 'first-id', handoffScope: 'owner', rendered: true };
+  const original = { message: 'original', idempotencyKey: 'first-id', handoffScope: 'owner', rendered: true,
+    streamDiv: controller.preview };
   controller.state.chatSendQueue.push({ message: 'later', idempotencyKey: 'second-id', rendered: true });
   await controller.runChatRequest(original, { messageAlreadyRendered: true });
+  check('the unreachable runtime clears only the provisional stream', original.streamDiv === null &&
+    controller.preview.removed && controller.activeStreamDiv === null && controller.activeStreamContentRaw === '');
   controller.drainQueuedChatMessages();
   check('the unresolved turn holds its place while the runtime is unavailable',
     controller.calls.length === 1 && controller.state.chatSendQueue[0] === original);
