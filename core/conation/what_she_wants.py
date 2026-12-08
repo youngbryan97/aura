@@ -563,10 +563,15 @@ class WhatSheWants(_WantReadouts):
         """
         if not key or not item:
             return
+        location = where[:500]
         with self._lock:
+            current = self._things.get(key)
+            if (current is not None and current.reachable and item in current.under_way
+                    and (not label or current.label) and (not location or current.where == location)):
+                return
             thing = _touch(self, key, label, True)
-            if where:
-                thing.where = where[:500]
+            if location:
+                thing.where = location
             thing.under_way.setdefault(item, self._turns)
             held = _held(self)
         _save(self, held)

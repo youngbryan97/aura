@@ -144,6 +144,30 @@ def test_a_conversation_is_under_way_between_its_messages_and_over_when_she_is_f
     assert all(want.kind != "finish" for want in record.wants())
 
 
+def test_an_open_activity_is_only_saved_when_its_state_changes(record, monkeypatch):
+    writes = []
+    monkeypatch.setattr(what_she_wants, "_save", lambda owner, payload: writes.append(payload))
+    key = "work:survey"
+    record.started(key, "collect")
+    record.started(key, "collect")
+    assert len(writes) == 1
+
+    record.started(key, "collect", label="Survey", where="Archive A")
+    opened_at = record.thing(key).under_way["collect"]
+    record.started(key, "collect", label="Another label", where="Archive A")
+    assert len(writes) == 2
+    assert record.thing(key).label == "Survey"
+
+    record.started(key, "collect", where="Archive B")
+    assert len(writes) == 3
+    assert record.thing(key).where == "Archive B"
+    assert record.thing(key).under_way == {"collect": opened_at}
+
+    record.started(key, "verify")
+    assert len(writes) == 4
+    assert record.thing(key).under_way.keys() == {"collect", "verify"}
+
+
 def test_a_game_is_gone_back_to_by_its_address(record):
     from core.initiative_synthesis import InitiativeSynthesizer
 
