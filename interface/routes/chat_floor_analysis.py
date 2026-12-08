@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -17,6 +17,9 @@ from core.cognition.floor_source import (
     has_floor_problem_syntax,
 )
 from core.runtime.executors import run_interactive_cpu
+
+if TYPE_CHECKING:
+    from core.cognition.floor_problem import FloorGameProblem
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +42,32 @@ class FloorAnswer:
     receipt: dict[str, Any] | None = None
 
 
+def _summarize_game_result(problem: FloorGameProblem, receipt: dict[str, Any]) -> str:
+    remaining = problem.decisions[len(problem.observed_prefix):]
+    value = receipt["value"]
+    if not remaining:
+        return f"With all choices fixed, the exact value is {value}."
+
+    next_action = receipt["next_action"]
+    if len({decision.objective for decision in remaining}) == 1:
+        objective = "maximum" if remaining[0].objective == "max" else "minimum"
+        scope = " with the observed choices fixed" if problem.observed_prefix else ""
+        summary = f"The exact {objective}{scope} is {value}."
+        if next_action is not None:
+            name, choice = next_action
+            if len(remaining) == 1:
+                return f"{summary} It occurs at {name} = {choice}."
+            return f"{summary} An optimal first choice is {name} = {choice}."
+        return summary
+
+    position = " at the observed position" if problem.observed_prefix else ""
+    summary = f"The exact minimax value{position} is {value}."
+    if next_action is not None:
+        name, choice = next_action
+        summary += f" The policy chooses {choice} for {name} at the supplied position."
+    return summary
+
+
 async def work_out_floor_problem(
     message: str, admitted: FloorTurnInput, *, task: str, origin: str,
 ) -> FloorAnswer | None:
@@ -46,7 +75,7 @@ async def work_out_floor_problem(
     if admitted.source_sha256 != hashlib.sha256(message.encode()).hexdigest():
         return None
 
-    from core.cognition.floor_problem import FloorProblemRequest, seal_floor_result
+    from core.cognition.floor_problem import FloorGameProblem, FloorProblemRequest, seal_floor_result
     from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
     from core.cognition.her_ways_of_thinking import integer_decision_proof
     from core.cognition.invoking_herself import Concern, record_closed_invocation
@@ -87,12 +116,8 @@ async def work_out_floor_problem(
     except (OSError, ValueError, RuntimeError) as exc:
         record_degradation("floor_proof_outcome", exc, severity="warning",
                            action="kept the proof result and reported that its activity could not be recorded")
-    if receipt["kind"] == "minimax" and status == "proved":
-        position = " at the observed position" if receipt.get("observed_prefix") else ""
-        summary = f"The exact minimax value{position} is {receipt['value']}."
-        if receipt["next_action"] is not None:
-            name, value = receipt["next_action"]
-            summary += f" The policy chooses {value} for {name} at the supplied position."
+    if isinstance(request.problem, FloorGameProblem) and status == "proved":
+        summary = _summarize_game_result(request.problem, receipt)
     elif receipt["kind"] == "transition" and status == "proved":
         count = receipt["retained_count"]
         summary = (f"The transition and supplied observations leave {count} distinct possible states."

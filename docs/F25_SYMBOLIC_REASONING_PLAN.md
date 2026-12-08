@@ -162,6 +162,30 @@ congruence outside the supported fragment leaves an unresolved answer. The durab
 
 This work shares the existing F25 docket with reply availability, source integrity, and real actions from ordinary language. The plan does not mark those tracks done. Worst-case tightly coupled inputs may still require many splits, discovered predicates can be true without being inductive, and a sound proof remains conditional on the specified world.
 
+## Signed-app evidence, 7 December 2026
+
+The signed runtime verified revision `30412e45b8f72fffcf6bdd713c4da074427863d4` and reached
+chat readiness. A live device forecast error won the workspace. The pump reported two rechecks
+at the time of inspection. The latest was acquired 0.70 seconds after the nominal reading
+named in the recheck. Paired tests exercise the same pump with and without the broadcast,
+including a win followed immediately by a scheduled acquisition. Only a separate
+off-cadence acquisition counts as a recheck.
+
+The native chat window delivered a checked maximum of 49 at `d = 7` for
+`max d in [0, 14]: d * (14 - d)`. A specialist outcome from that turn won the workspace.
+The controlled comparison tests separately verify a change in the real recurrent substrate
+when the checked specialist result is broadcast. That comparison covers the Floor path.
+The native calculation exposed game terminology in a single-objective answer. The
+renderer now describes the extremum and its witness using the typed decision objectives.
+
+The signed chat handler answered the compound question about ability, software architecture,
+and labels in 3.83 seconds with operational-state authority and no model generation.
+It replayed an identical proof request and returned HTTP 409 for either a changed attachment
+ID list or changed pasted-text ranges under the original idempotency key. The native Work
+panel displayed short source labels and separate durations on the reported glacier inquiry.
+The earlier Chromium and WebKit tests also covered the narrow layout. These results establish
+the tested paths and leave the sealed binding gate and broader specialist coverage open.
+
 ## Coverage of the symbolic architecture
 
 | Phase | Exercised capability | Work still open |

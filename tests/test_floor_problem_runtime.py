@@ -342,7 +342,10 @@ async def test_native_chat_answers_a_complete_quantified_math_exercise():
     assert await _read_native_chat_answer("max x in [0, 4]: x + undeclared", None, floor_only=True) is None
     bounded = await _read_native_chat_answer("max x ∈ {0 ≤ x ≤ 4 ∧ x ≠ 4}: x", None, floor_only=True)
     assert bounded is not None and bounded.status == "floor_proved"
-    assert "exact minimax value is 3" in bounded.text
+    assert bounded.text == "The exact maximum is 3. It occurs at x = 3."
+    minimum = await _read_native_chat_answer("min x in [0, 4]: x", None, floor_only=True)
+    assert minimum is not None and minimum.status == "floor_proved"
+    assert minimum.text == "The exact minimum is 0. It occurs at x = 0."
 
 
 async def test_whole_value_question_reaches_the_exact_chat_owner():
@@ -408,7 +411,7 @@ async def test_parsed_floor_request_cannot_be_applied_to_another_turn_message():
     assert packet is not None
     assert await read_explicit_floor_problem("max x in [0, 10]: x", packet) is None
     reply, status = await read_explicit_floor_problem(text, packet)
-    assert status == "floor_proved" and "exact minimax value is 4" in reply
+    assert status == "floor_proved" and reply == "The exact maximum is 4. It occurs at x = 4."
 
 
 
@@ -434,7 +437,7 @@ async def test_own_time_routes_and_settles_an_exact_problem_without_language_mod
     assert checked.got == 1.0 and inquiry.is_done
     answer = Inquiry.of(inquiry.kept()).questions[0].evidence
     assert answer is not None and answer.matches(text)
-    assert "exact minimax value is 19" in answer.answer
+    assert answer.answer == "The exact maximum is 19. It occurs at x = 19."
     [witness] = answer.readings
     assert witness.address == "program:floor/" + witness.digest
     assert witness.artifact["value"] == 19
