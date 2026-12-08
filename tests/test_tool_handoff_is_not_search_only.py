@@ -99,3 +99,21 @@ def test_a_provisional_working_set_is_not_a_required_capability(monkeypatch):
     monkeypatch.setattr(response_contract, "derive_capability_set", lambda text: ["one"])
     assert response_contract.derive_required_skill("Could you find out why this is happening?") is None
     assert response_contract.derive_required_skill('“Print a calendar.”') is None
+
+
+def test_a_reader_diagnostic_cannot_create_a_required_handoff(monkeypatch):
+    from core.cognition import invoking_herself
+    from core.intent import capability_selection
+    from core.phases import response_contract
+    from core.runtime.pending_arguments import PendingArguments
+
+    registration = object()
+    request = "Check the result."
+    monkeypatch.setattr(response_contract, "derive_capability_set", lambda _: ["check"])
+    monkeypatch.setattr(capability_selection, "the_one_asked_for", lambda *_: "check")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda **_: {"check": registration})
+    monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_: (None, "Coverage incomplete"))
+    assert response_contract.derive_required_skill(request) is None
+    pending = PendingArguments("check", {}, frozenset({"target"}), "Which result should Aura check?")
+    monkeypatch.setattr(invoking_herself, "observe_read_arguments", lambda *_: (None, pending))
+    assert response_contract.derive_required_skill(request) == "check"

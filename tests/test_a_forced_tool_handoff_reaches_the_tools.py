@@ -182,6 +182,31 @@ async def test_an_unbound_tool_request_owns_its_actual_status(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("number_of_readers", [1, 2])
+async def test_reader_diagnostics_leave_conversation_available(monkeypatch, number_of_readers):
+    from core.brain.inference_gate import InferenceGate
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    registrations = {f"reader_{index}": object() for index in range(number_of_readers)}
+    monkeypatch.setattr("core.cognition.invoking_herself.discoverable_skills", lambda **_: registrations)
+    monkeypatch.setattr(
+        "core.cognition.invoking_herself.observe_read_arguments",
+        lambda *_: (None, "The read contract does not cover this clause."),
+    )
+    prepare = Mock()
+    monkeypatch.setattr("core.phases.response_contract.requested_effect_ceiling", prepare)
+    with bind_turn(TurnOutcome()) as turn:
+        result = await InferenceGate.dispatch_foreground_capability(
+            None, visible="What happens when you don't know which source fits?", timeout_s=5,
+        )
+        assert result.notice is None and not result.calls
+        (held,) = [row["payload"] for row in turn.receipts() if row["kind"] == "capability_not_dispatched"]
+    assert held["reason"] == "unproven_capability_request"
+    assert held["candidates"] == sorted(registrations)
+    prepare.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_foreground_preparation_times_out_without_blocking_chat_or_dispatching(monkeypatch):
     import threading
 

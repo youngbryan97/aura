@@ -27,6 +27,7 @@ from core.verify.turn_receipt import timed_as
 
 if TYPE_CHECKING:
     from core.cognition.what_each_input_is import InquiryScopeGap
+    from core.runtime.pending_arguments import PendingArguments
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,11 @@ class _ReadBinding:
     arguments: dict[str, Any] | None
     detail: str
     inquiry_scope: InquiryScopeGap | None = None
+    pending: PendingArguments | None = None
+
+    @property
+    def has_request_evidence(self) -> bool:
+        return self.arguments is not None or self.inquiry_scope is not None or self.pending is not None
 
 
 async def _call_the_one(
@@ -150,7 +156,7 @@ def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[
             if bound is not None or gap:
                 plausible.append(_ReadBinding(name, registration, bound, gap))
         elif isinstance(gap, PendingArguments):
-            plausible.append(_ReadBinding(name, registration, None, gap.question))
+            plausible.append(_ReadBinding(name, registration, None, gap.question, pending=gap))
         else:
             plausible.append(_ReadBinding(name, registration, bound, gap.question, gap))
     # An unresolved native rival cannot be displaced by the candidate that
@@ -414,7 +420,12 @@ class _BuildsTheLivingContext:
             required, native_reads = await asyncio.wait_for(
                 asyncio.to_thread(_foreground_capabilities, text, required_skill), timeout=timeout_s,
             )
-            action_required = action_required or bool(native_reads)
+            action_required = action_required or any(binding.has_request_evidence for binding in native_reads)
+            if native_reads and not action_required:
+                return cls._foreground_not_dispatched({
+                    "reason": "unproven_capability_request", "candidates": sorted(required),
+                    "detail": "The capability readers could not establish an action.",
+                }, action_required=False)
             pending = remaining_capabilities(required, completed_capability_evidence)
             if required and not pending:
                 logger.info(

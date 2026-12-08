@@ -1300,7 +1300,7 @@ def derive_required_skill(objective: str) -> str | None:
     if registration is None:
         return None
     bound, gap = observe_read_arguments(registration, objective)
-    return name if bound is not None or gap else None
+    return name if bound is not None or not isinstance(gap, str) else None
 
 
 #: How many capabilities one turn may be handed at once.
