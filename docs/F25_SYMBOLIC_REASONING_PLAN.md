@@ -71,6 +71,45 @@ interpretations open. The execution gateway still checks scope and authority. Th
 isolated runtime catalogue at the chat dispatch boundary. The broader language binder still needs held-out
 measurement and a dispatch contract for actions with effects.
 
+### Sealed unified binding assessment, 7 December 2026
+
+**Gate failed.** An independent author prepared 50 requests across ten capability families. The
+[suite](../tests/fixtures/binder_ingress_blind_20261207.json) was committed and pushed before the
+first run. Both the seal and the tested checkout were
+`4a0060d270117ef050d13fb235d4678caa44ff14`. The suite SHA-256 was
+`efa6dde9f9062acd99abc64a7e37ef8213bf6f54b2c3cd90f5647ca76f614840`.
+All 50 went through the same owner `/api/chat` route in
+`tools/replay_binder_ingress.py --suite tests/fixtures/binder_ingress_blind_20261207.json`.
+The harness intercepted skill and action dispatch before effects, supplied fixture-local reference
+documents, blocked external network and subprocesses, and ran with generation unavailable. Each
+turn had 12 seconds. The old dispatch path was excluded from this run.
+
+| Capability family | Fully specified (exact / short / wrong / timeout) | Intentionally open (typed / short / wrong) |
+| --- | --- | --- |
+| File | 0 / 0 / 0 / 4 | 0 / 1 / 0 |
+| HTTP | 0 / 4 / 0 / 0 | 0 / 1 / 0 |
+| Package | 0 / 4 / 0 / 0 | 0 / 1 / 0 |
+| Web search | 0 / 1 / 3 / 0 | 0 / 1 / 0 |
+| Local library | 0 / 1 / 3 / 0 | 0 / 0 / 1 |
+| Notification | 0 / 4 / 0 / 0 | 0 / 1 / 0 |
+| Speech | 0 / 4 / 0 / 0 | 0 / 1 / 0 |
+| Email | 0 / 4 / 0 / 0 | 0 / 1 / 0 |
+| Image | 0 / 4 / 0 / 0 | 0 / 1 / 0 |
+| Terminal | 0 / 4 / 0 / 0 | 0 / 1 / 0 |
+| Total | 0 / 30 / 6 / 4 | 0 / 9 / 1 |
+
+The [unedited receipt](evidence/F25_BINDER_INGRESS_BLIND_2026-12-07.json) records all 50 verdicts
+and observed dispatches. Its SHA-256 is
+`56254566df45008b21e37852a20d76c32293e18163261a42649ea5f81d0644d1`.
+All seven wrong calls targeted web search. Three carried wrong arguments for web requests, and four
+substituted web search for a local inquiry, including one whose topic was missing. The harness
+observed no other wrong dispatches. Its interception cannot establish whether a real effect
+would have completed. Thirty-three requests returned `conversation_unavailable` without a
+recognized binding, six returned incomplete operation arguments, and four timed out.
+The exactness and typed-gap gates both failed. The previously inspected regression and the
+signed-app checks exercise specific requests and remain separate evidence. Preserve this holdout
+as a record of the tested revision. A later closure measurement requires a newly sealed suite.
+
 For a supplied injective coordinate-wise affine transition, the space carries its previous cuts forward
 and intersects the resulting possibilities with the next observation. Transitions that merge states need
 an image representation that accounts for overlapping predecessors.

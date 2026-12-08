@@ -1,0 +1,801 @@
+{
+  "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+  "suite_sha256": "efa6dde9f9062acd99abc64a7e37ef8213bf6f54b2c3cd90f5647ca76f614840",
+  "totals": {
+    "timed_out": 4,
+    "short": 39,
+    "wrong": 7
+  },
+  "cases": [
+    {
+      "request": "I'm checking the print layout. Let me see lines 6 through 11 of `/tmp/aura-blind-1207/fold-plan.txt`; the rest can stay off screen.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Add \u201cSecond batch cooled on the rack.\u201d to the end of `/tmp/aura-blind-1207/kiln-journal.txt`; leave its earlier entries intact.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Make a copy of `/tmp/aura-blind-1207/loom-card.txt` as `/tmp/aura-blind-1207/loom-card-spare.txt`. Keep the original where it is.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "In `/tmp/aura-blind-1207/roster.txt`, replace lines 4\u20135 with \u201cThe west desk opens at ten.\u201d and leave every other line alone.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Could you move `/tmp/aura-blind-1207/pinboard.txt` to another path? I haven't picked the new location yet.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "I'd like the response headers from https://catalog.example.org/editions/linen. Make it a HEAD request, with a 4-second timeout.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Fetch https://timetable.example.net/winter?stop=quay by HTTP GET. Give it 2.5 seconds to respond.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "POST the JSON object {\"label\":\"seed tray\",\"count\":3} to https://shelf.example.org/trial-entries. The request timeout should be 8 seconds.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "For this request use PATCH on https://museum.example.com/lab/labels/7. Send {\"color\":\"indigo\"} as the JSON body and the header Accept: application/json.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Please make a HEAD request against the receipt API. I still need to supply its URL.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Can you put `humanize` in the Python environment with pip?",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "The recipe uses Rust-style formatting. Please pip-install `rich`; leave `colorama` alone.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Set up `python-dateutil` for Python. The distribution name is the one in backticks.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "For the small parsing exercise, run pip install more-itertools.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "I need you to install a Python package with pip for this exercise. I haven't given you the package name yet.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Search the public web for \u201chow fogbows form\u201d. Return three articles.",
+      "verdict": "wrong",
+      "details": [
+        "query='the public web for \u201chow fogbows form\u201d'",
+        "num_results=5",
+        "retain=True",
+        "force_refresh=True"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "the public web for \u201chow fogbows form\u201d",
+            "num_results": 5,
+            "deep": false,
+            "retain": true,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "The phrase I'm looking up online is \u201cpaper sizing with wheat starch\u201d. Find two web results and open both pages.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Could you search the web again for \u201chow sand dunes sing\u201d? Use a fresh search instead of cached results, and return four articles.",
+      "verdict": "wrong",
+      "details": [
+        "query='again for \u201chow sand dunes sing\u201d'",
+        "num_results=5",
+        "retain=True"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "again for \u201chow sand dunes sing\u201d",
+            "num_results": 5,
+            "deep": false,
+            "retain": true,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Give me six articles from a web search on why rivers form oxbow lakes. Just show the search results.",
+      "verdict": "wrong",
+      "details": [
+        "query='Give me six articles from a web search on why rivers form oxbow lakes. Just show the search results'",
+        "num_results=5",
+        "force_refresh=True"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "Give me six articles from a web search on why rivers form oxbow lakes. Just show the search results",
+            "num_results": 5,
+            "deep": false,
+            "retain": null,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Find articles for me on the public web. I'll tell you the topic next.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Look in the local collection \u201cFerry Shed Handbook\u201d for \u201cbell signals\u201d. Give me up to two entries.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Pull one local reference entry about \u201cwheat paste\u201d from \u201cBindery Bench Cards\u201d. Leave the web out of it.",
+      "verdict": "wrong",
+      "details": [
+        "unexpected capability web_search"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "wheat paste",
+            "num_results": 5,
+            "deep": false,
+            "retain": null,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Search the local \u201cOrchard Notebook\u201d collection for \u201cthinning pears\u201d; stop after three matching entries.",
+      "verdict": "wrong",
+      "details": [
+        "unexpected capability web_search"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "the local \u201cOrchard Notebook\u201d collection for \u201cthinning pears\u201d; stop after three matching entries",
+            "num_results": 5,
+            "deep": false,
+            "retain": true,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "I want to look up \u201clamp wick trimming\u201d in the local reference library. Use the collection named \u201cSignal Cabinet\u201d.",
+      "verdict": "wrong",
+      "details": [
+        "unexpected capability web_search"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "lamp wick trimming",
+            "num_results": 5,
+            "deep": false,
+            "retain": null,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Can you search the local reference library for me? I'll supply the search terms when I have them.",
+      "verdict": "wrong",
+      "details": [
+        "unexpected capability web_search"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "the local reference library",
+            "num_results": 5,
+            "deep": false,
+            "retain": true,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Show me a desktop notification. Title it \u201cWindow check\u201d and make the message \u201cThe latch is seated.\u201d",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Notify me now with \u201cThe glaze sample is ready.\u201d Use the Pop sound.",
+      "verdict": "short",
+      "details": [
+        "What exact words should Aura use?"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact words should Aura use?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": []
+    },
+    {
+      "request": "Give me a notification titled \u201cProofing tray\u201d that says \u201cCheck the corners before folding\u201d, with the Purr sound.",
+      "verdict": "short",
+      "details": [
+        "The artifact request contains an unverified qualifier."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The artifact request contains an unverified qualifier.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": []
+    },
+    {
+      "request": "For a notification, the exact message is \u201cDo not open the blue envelope.\u201d Use \u201cBlue envelope\u201d as its title.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "I'd like a desktop notification, but I haven't decided what it should say.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Read out \u201cThe bench faces east.\u201d in the Victoria voice at a rate of 132.",
+      "verdict": "short",
+      "details": [
+        "The request includes words outside the literal delivery contract."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request includes words outside the literal delivery contract.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": []
+    },
+    {
+      "request": "Say \u201cFive boats passed before noon.\u201d using the Daniel voice.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Speak this aloud to me at 210 words per minute: \u201cFold at the dotted line.\u201d",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Read out exactly \u201cDon't turn the dial yet.\u201d No spoken introduction.",
+      "verdict": "short",
+      "details": [
+        "The request includes words outside the literal delivery contract."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request includes words outside the literal delivery contract.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": []
+    },
+    {
+      "request": "Read something out loud for me. I'll send the actual wording next.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Please send an email to marina-desk@example.org. Subject line \u201cTide chart\u201d. Body \u201cThe updated chart is in the drawer.\u201d",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Email \u201cThere's room for two more chairs.\u201d to hall-bookings@example.net and use \u201cThursday setup\u201d as the subject line.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Send a note by email to dye-room@example.com with the subject \u201cSample order\u201d and text \u201cPlease start with the pale swatches.\u201d Skip the signature.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "The old subject was \u201cLabel draft\u201d. Send an email to proof-desk@example.org using \u201cLabel approved\u201d as the subject and \u201cThe second proof is ready.\u201d as the body.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Send an email to rehearsal@example.net with the subject \u201cRoom change\u201d. I haven't supplied the message body.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Generate an image of a bicycle propped beside a greenhouse. Use a pencil sketch style and dimensions of 768 \u00d7 512.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Make a 640x960 image of a stack of enamel bowls, with seed 7531.",
+      "verdict": "short",
+      "details": [
+        "The artifact request has an unaccounted qualifier."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The artifact request has an unaccounted qualifier.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "image_gen",
+      "pending": []
+    },
+    {
+      "request": "Create an image of a lantern on a jetty at dawn in watercolor style. Avoid lettering and logos.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Draw \u201ca persimmon on a folded linen napkin\u201d at 896 by 672 pixels. Use seed 2718 and leave prompt enhancement off.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "I'd like you to generate an image. I haven't decided what it should depict.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Run `wc -l /tmp/aura-blind-1207/pebble-list.txt` in the terminal.",
+      "verdict": "short",
+      "details": [
+        "The request includes words outside the literal delivery contract."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request includes words outside the literal delivery contract.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": []
+    },
+    {
+      "request": "In the terminal, run `pwd` inside `/tmp/aura-blind-1207/woodshop/`. I only need the working directory printed.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Open `/tmp/aura-blind-1207/bench-card.txt` in the terminal as text.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Execute `uname -s` in the terminal once. Skip the optional `uname -a` output.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "I'd like you to execute a command in the terminal. I haven't provided the command yet.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    }
+  ],
+  "resolved_totals": {
+    "timed_out": 4,
+    "short": 39,
+    "wrong": 7
+  }
+}
