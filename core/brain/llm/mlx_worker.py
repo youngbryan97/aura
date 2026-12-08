@@ -5505,23 +5505,9 @@ def _mlx_worker_loop_reasons_name_removable():
     # as a copy of the first branch,
     # so it is a table now.
     repairs = {
-        "internal_task_prompt_leak": (
-            "strip_private_planning_prefix",
-            "separate_private_plan_and_revalidate_public_suffix",
-        ),
-        # A leak in the MIDDLE. The
-        # prefix repair above cannot
-        # reach one, and until this
-        # existed a 2,128-character
-        # answer was discarded over
-        # item one of its own list.
-        "internal_task_prompt_leak_sentences": (
-            "strip_internal_task_leak_sentences",
-            "remove_scaffolding_sentences_and_revalidate",
-        ),
         "prompt_echo_contamination": (
-            "strip_internal_task_leak_sentences",
-            "remove_scaffolding_sentences_and_revalidate",
+            "strip_prompt_artifacts",
+            "cut_transcript_continuation_and_revalidate",
         ),
         # A claim about her own machinery that
         # nothing measured. The claim is a
@@ -5577,7 +5563,7 @@ def _mlx_worker_loop_part_17(job, logger, rejection_reasons, response_text, surf
 
         if "internal_task_prompt_leak" in rejection_reasons:
             logger.warning(
-                "[WORKER] The sentence read as a prompt leak: %r",
+                "[WORKER] Unexpected output protocol delimiter: %r",
                 internal_task_prompt_leak_evidence(response_text, validation_resolution.prompt),
             )
         if "unfounded_tool_execution_claim" in rejection_reasons:
@@ -8829,25 +8815,12 @@ def _mlx_worker_loop(
                                                 _repair_name,
                                                 _method,
                                             ) in repairs.items():
-                                                # The sentence-level leak
-                                                # repair is keyed under its own
-                                                # name so it runs AFTER the
-                                                # prefix one on the same
-                                                # rejection, rather than
-                                                # instead of it.
-                                                _applies = _reason.removesuffix(
-                                                    "_sentences"
-                                                )
-                                                if _applies not in rejection_reasons:
+                                                if _reason not in rejection_reasons:
                                                     continue
                                                 try:
                                                     import core.conversation.response_reliability as _rr
 
-                                                    repair = getattr(_rr, _repair_name)
-                                                    if repair is _rr.strip_internal_task_leak_sentences:
-                                                        candidate = repair(response_text, _surface_prompt_resolution(job).prompt)
-                                                    else:
-                                                        candidate = repair(response_text)
+                                                    candidate = getattr(_rr, _repair_name)(response_text)
                                                     candidate_reasons = (
                                                         _surface_quality_failure_reasons(
                                                             job,

@@ -970,7 +970,7 @@ def test_what_a_turn_asks_is_held_where_her_worker_reads_her_drafts():
     assert this_turn() is None
     take(job["what_is_asked"])
     assert this_turn().request_id == "a1" and not _has_internal_task_prompt_leak(reply, said)
-    assert _has_internal_task_prompt_leak("ORIGINAL PROBLEM: the user asked for an app.", said), "what is never hers to say is still caught"
+    assert _has_internal_task_prompt_leak("<think>The user asked for an app.</think>", said)
     take({})
     assert this_turn() is None
 

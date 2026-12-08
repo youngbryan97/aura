@@ -693,6 +693,7 @@ CLAIM_VERDICT_REASONS: frozenset[str] = frozenset(
 
 ADVISORY_ONLY_REASONS: frozenset[str] = frozenset(
     {
+        "possible_internal_task_commentary",
         "borrowed_owner_first_person_speech",
         "reply_abandons_thread",
         # Asked how she feels from -1 to 1, she sometimes answers "I feel clear
@@ -774,10 +775,7 @@ UNSPEAKABLE_REASONS: frozenset[str] = frozenset(
         # judged: the person said "answer exactly: yes" and the reply is
         # something else. Identification, not estimate.
         "missing_requested_exact_reply",
-        # Internal task assignments and protocol tags spoken as though they
-        # were speech: "<answer>…", "[SWARM PROTOCOL…", "To deconstruct and
-        # comprehensively research the user preference…". Literal fragments of
-        # the runtime's own machinery, not a judgement about quality.
+        # Unquoted control delimiters from the rendering protocol.
         "internal_task_prompt_leak",
         # Engineering diagnostics spoken as an answer: "fix the live parity
         # harness first", "headless test is exercising the generator in

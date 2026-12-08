@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from core.conversation.response_reliability import (
-    assess_user_facing_reply,
-    strip_private_planning_prefix,
-)
+from core.conversation.response_reliability import assess_user_facing_reply
 from core.language.answer_surface import split_private_planning_prefix
 
 PRIVATE_PLAN = (
@@ -27,15 +24,15 @@ def test_repeated_composition_plan_is_separated_from_exact_public_suffix() -> No
     assert split.separated
     assert split.planning_units >= 2
     assert split.public_answer == PUBLIC_ANSWER
-    assert strip_private_planning_prefix(generated) == PUBLIC_ANSWER
 
 
-def test_private_plan_is_an_internal_surface_leak_before_separation() -> None:
+def test_inferred_private_plan_is_an_advisory_finding() -> None:
     generated = f"{PRIVATE_PLAN}\n\n{PUBLIC_ANSWER}"
 
     assessment = assess_user_facing_reply("Explain Dijkstra.", generated)
 
-    assert "internal_task_prompt_leak" in assessment.reasons
+    assert "possible_internal_task_commentary" in assessment.advisory_reasons
+    assert "internal_task_prompt_leak" not in assessment.reasons
 
 
 def test_orphan_native_thinking_close_is_never_public_speech() -> None:
@@ -57,7 +54,6 @@ def test_one_public_metalinguistic_statement_is_not_cut() -> None:
     )
 
     assert not split_private_planning_prefix(public).separated
-    assert strip_private_planning_prefix(public) == public
 
 
 def test_plan_without_an_authored_answer_is_not_misrepresented_as_an_answer() -> None:
@@ -66,11 +62,10 @@ def test_plan_without_an_authored_answer_is_not_misrepresented_as_an_answer() ->
     assert split.planning_units >= 2
     assert not split.separated
     assert split.public_answer == ""
-    assert strip_private_planning_prefix(PRIVATE_PLAN) == PRIVATE_PLAN
 
 
 def test_code_and_math_answer_bytes_are_preserved() -> None:
     answer = "### Result\n\n```python\ndist[u] = 0\n```\n\nThe cost is $O(E \\log V)$."
     generated = f"{PRIVATE_PLAN}\n\n{answer}"
 
-    assert strip_private_planning_prefix(generated) == answer
+    assert split_private_planning_prefix(generated).public_answer == answer

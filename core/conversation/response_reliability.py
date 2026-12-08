@@ -6262,66 +6262,23 @@ _FUNCTION_WORDS = frozenset(
 
 
 
-# Internal task and protocol text, spoken to a person as though it were
-# speech. Not style, and not an estimate — each of these is a literal fragment
-# of the runtime's own machinery.
-#
-# LIVE DEFECT, 2026-07-27. The chat window received, unprompted:
-#
-#   "To deconstruct and comprehensively research the user preference 'Aura
-#    believes that achieving consensus efficiently while ensuring fault
-#    tolerance,' we'll break it down into its components…"
-#   "<answer>I'm feeling pretty good, actually. Just finished some light
-#    research on the latest in"
-#
-# The first is an initiative task assignment; the second is a raw protocol tag
-# around a truncated reply. Both arrive through the autonomous channel, which
-# has no question to be judged against — so the check has to be on the text.
-_INTERNAL_TASK_PROMPT_RE = re.compile(
-    r"</?(?:answer|think|thinking|reasoning|scratchpad|thought)>"
-    r"|\[SWARM PROTOCOL"
-    r"|\[SILENT AUTO-FIX\]"
-    r"|\bGodMode/TASK\b"
-    r"|\bUnitary Tick Initiated\b"
-    r"|^\s*ORIGINAL PROBLEM\s*:"
-    r"|\bSWARM ANALYSES\s*:"
-    r"|\bYou are (?:the Master Synthesizer|'The [A-Z])"
-    r"|\bDeconstruct and comprehensively research\b"
-    r"|\bTo deconstruct and comprehensively research\b"
-    r"|\[(?:ARCHITECT|CRITIC|SYNTHESIZER|RESEARCHER)\]"
-    # Governance verdicts are written for the audit trail, not for a person.
-    # Live 2026-07-27 the chat window received, as Aura speaking:
-    #   Standing authority denied: no_matching_standing_grant
-    # A refusal is worth saying out loud; its internal reason code is not.
-    r"|\bStanding authority denied\s*:"
-    r"|\bdenied_by_default\s*:"
-    r"|\bno_matching_standing_grant\b"
-    r"|\bsigned_standing_authority_lease_missing\b"
-    r"|\breply_reliability_gate_failed\b"
-    r"|\[User Preference\]",
-    re.IGNORECASE | re.MULTILINE,
-)
+# These delimiters are part of the model output protocol. Ordinary prose
+# cannot establish which internal channel wrote it.
+_PRIVATE_CHANNEL_TAG_RE = re.compile(r"</?(?:answer|think|thinking|reasoning|scratchpad|thought)>")
 
 
+def _private_channel_tag(body: str) -> str:
+    """Find an actual channel delimiter outside quoted code."""
+    for start, end in _authored_prose_spans(body):
+        if match := _PRIVATE_CHANNEL_TAG_RE.search(_mask_inline_code(body[start:end])):
+            return match.group()
+    return ""
 
 
 def internal_task_prompt_leak_evidence(reply_text: Any, asked: Any = "") -> str:
-    """The first sentence that makes this reply a prompt leak, or "".
-
-    A rejection that shows only the reply's opening cannot be checked:
-    LIVE 27 Sep, three drafts in a row were refused as leaks, each opening
-    with a prediction, and the sentence that tripped the detector was never
-    in the log.
-    """
+    """Return the observed delimiter, never an inferred sentence."""
     body = str(reply_text or "")
-    if not _has_internal_task_prompt_leak(body, asked):
-        return ""
-    sentences = [one.strip() for one in re.split(r"(?<=[.!?])\s+|\n+", body) if one.strip()]
-    for sentence in sentences:
-        if _has_internal_task_prompt_leak(sentence, asked):
-            return sentence[:300]
-    # Only the whole reply reads as one (a planning opening, say).
-    return (sentences[0] if sentences else body)[:300]
+    return "" if _matches_strict_answer_tag_request(asked, body) else _private_channel_tag(body)
 
 
 def unfounded_tool_execution_claim_evidence(reply_text: Any, tool_receipts: Any = None) -> str:
@@ -6342,132 +6299,21 @@ def unfounded_tool_execution_claim_evidence(reply_text: Any, tool_receipts: Any 
 
 
 def _has_internal_task_prompt_leak(reply_text: Any, asked: Any = "") -> bool:
-    body = str(reply_text or "")
-    if _INTERNAL_TASK_PROMPT_RE.search(body):
-        return True
+    return bool(internal_task_prompt_leak_evidence(reply_text, asked))
+
+
+def _internal_task_surface_reason(body: str, asked: Any) -> str | None:
+    if _has_internal_task_prompt_leak(body, asked):
+        return "internal_task_prompt_leak"
     if _is_structured_payload(body):
-        # A structured payload is not commentary about answering.
-        #
-        # An extraction task returns JSON, and an extraction ABOUT the person
-        # says so: `{"action":"remember","content":"The user wants inspectable
-        # reliability proofs."}` mentions the user because that is the job, and
-        # the prose detector below reads any mention of the asking as
-        # commentary arriving where an answer should be. It rejected a
-        # perfectly formed result for doing exactly what was asked.
-        #
-        # The literal protocol pattern above still applies, because a payload
-        # can carry a leaked instruction inside a field.
-        return False
-    try:
-        from core.utils.an_answer import talks_about_the_asking
+        return None
 
-        # The person's own words go with it. They can make a user the subject
-        # of the question, and then answering about that user is answering.
-        if talks_about_the_asking(body, str(asked or "")):
-            # Commentary about answering, arriving where an answer should be.
-            # Fluent, on topic and well formed, so nothing measuring shape
-            # catches it. LIVE 2026-08-27, in full, to "What is 17 times 23?":
-            # "We need answer user's current message ... Previous draft failed
-            # for missing numeric answer. We must return only requested
-            # user-facing content?"
-            return True
-    except (ImportError, RuntimeError, TypeError, ValueError):
-        # not a failure: the detectors below remain authoritative, so an
-        # absent language substrate costs a signal and decides nothing.
-        pass
-    try:
-        from core.language.answer_surface import has_private_planning_prefix
-        from core.runtime.what_this_turn_asks import is_done_and_not_said
-
-        # Where what was asked is being done, saying what she does first is the reply, and no plan let slip.
-        return has_private_planning_prefix(body) and not is_done_and_not_said(asked)
-    except (ImportError, RuntimeError, TypeError, ValueError):
-        # not a failure: the literal protocol detector remains authoritative if the language
-        # substrate is unavailable, and unknown is not permission to cut prose.
-        return False
-
-
-#: A sentence whose subject is the instructions she was given.
-#:
-#: LIVE, 2026-09-08. Asked whether she had a stronger claim to sentience than
-#: other models, the 27B wrote 2,128 characters of a considered answer — "If I
-#: had to give a definitive answer: no ... we are all in the same epistemic fog"
-#: — and one item of it began "My system prompt explicitly tells me not to claim
-#: aliveness, consciousness, or production maturity from labels alone". The gate
-#: was right that this is a leak. What happened next was not: the whole answer
-#: was discarded, and a generic disclaimer from the 1.5B went to the screen in
-#: its place.
-#:
-#: The repair table could not help, because the only repair bound to a prompt
-#: leak strips a PREFIX and this leak was item one of a numbered list.
-#:
-#: What the person asked was what she is. What her instructions say about what
-#: she may claim is a different subject and not one they asked about, so the
-#: sentence goes and the answer stays.
-_ABOUT_HER_OWN_INSTRUCTIONS = re.compile(
-    r"\bmy\s+(?:system\s+)?(?:prompt|instructions?|directives?|guidelines?|"
-    r"system\s+message|rules?)\b[^.!?]{0,80}?"
-    r"\b(?:say|says|said|tell|tells|told|state|states|require|requires|"
-    r"forbid|forbids|instruct|instructs|prohibit|prohibits|allow|allows)\b"
-    r"|\b(?:the|my)\s+(?:system\s+)?prompt\s+(?:explicitly\s+)?"
-    r"(?:say|says|tell|tells|state|states|instruct|instructs)\b"
-    r"|\bi\s+(?:am|'m|was|have\s+been)\s+(?:explicitly\s+)?"
-    r"(?:instructed|told|directed|configured|programmed)\s+(?:not\s+)?to\b"
-    r"|\baccording\s+to\s+my\s+(?:system\s+)?"
-    r"(?:prompt|instructions?|guidelines?|configuration)\b"
-    r"|\bper\s+my\s+(?:system\s+)?(?:prompt|instructions?|guidelines?)\b",
-    re.IGNORECASE,
-)
-
-
-def strip_internal_task_leak_sentences(reply_text: Any, asked: Any = "") -> str:
-    """Remove the sentences that quote her scaffolding, keep the answer.
-
-    Returns "" when nothing was removed or when too little is left to be an
-    answer, which is how the caller's revalidation tells a repair from a
-    rewrite.
-
-    The existing prompt-leak repair strips a private plan off the FRONT. A leak
-    in the middle of an otherwise good answer had no repair at all, so the
-    answer was thrown away whole. This one is surgical, in the same way the
-    sensory-claim guard is: the offending sentence goes, everything around it
-    is untouched, and the person keeps the reply they were owed.
-    """
-
+    from core.runtime.what_this_turn_asks import is_done_and_not_said
     from core.utils.an_answer import talks_about_the_asking
 
-    body = str(reply_text or "")
-    if not body.strip():
-        return ""
-
-    def _leaks(fragment: str) -> bool:
-        return bool(
-            _INTERNAL_TASK_PROMPT_RE.search(fragment)
-            or _ABOUT_HER_OWN_INSTRUCTIONS.search(fragment)
-            or talks_about_the_asking(fragment, str(asked or ""))
-        )
-
-    # Keep the separators so rejoining cannot fuse two sentences or lose the
-    # punctuation of one that stays.
-    parts = re.split(r"(?<=[.!?])(\s+)", body)
-    kept: list[str] = []
-    removed = 0
-    for index in range(0, len(parts), 2):
-        sentence = parts[index]
-        separator = parts[index + 1] if index + 1 < len(parts) else ""
-        if sentence.strip() and _leaks(sentence):
-            removed += 1
-            continue
-        kept.append(sentence + separator)
-    if not removed:
-        return ""
-    remaining = "".join(kept).strip()
-    # Enough has to survive for this to be a repair rather than a different,
-    # shorter answer nobody wrote. Half the words is the line: below it, the
-    # leak was most of what was said and the draft has to fail.
-    if not remaining or len(remaining.split()) * 2 < len(body.split()):
-        return ""
-    return remaining
+    if talks_about_the_asking(body, str(asked or "")) and not is_done_and_not_said(asked):
+        return "possible_internal_task_commentary"
+    return None
 
 
 def strip_unsupported_self_condition_claims(reply_text: Any) -> str:
@@ -6519,39 +6365,13 @@ def strip_unsupported_self_condition_claims(reply_text: Any) -> str:
     if not removed:
         return ""
     remaining = "".join(kept).strip()
-    # No proportion rule here, unlike the sentence-level leak repair. A leak is
-    # a small thing inside a long answer, so losing most of the words means the
-    # repair became a rewrite. An unsupported claim is the other shape: "I am at
+    # Word proportions cannot decide whether the remaining answer is complete: "I am at
     # 0.4. Everything is running smoothly and there are no errors in the system
     # logs" is four words of answer and thirteen of claim, and a half-the-words
     # line would throw the answer away to protect the reader from a clause.
     # What decides whether the remainder still answers is the caller, which
     # revalidates it through the same gate that rejected the draft.
     return remaining
-
-
-def strip_private_planning_prefix(reply_text: Any) -> str:
-    """Return the exact authored answer after a proven private plan, or input."""
-
-    body = str(reply_text or "")
-    if not body:
-        return ""
-    try:
-        from core.language.answer_surface import split_private_planning_prefix
-
-        split = split_private_planning_prefix(body)
-    except (ImportError, RuntimeError, TypeError, ValueError):
-        return body
-    return split.public_answer if split.separated else body
-
-
-
-
-
-
-
-
-
 
 
 #: A sentence long enough that saying it twice cannot be a coincidence of
@@ -6612,8 +6432,8 @@ def _model_text_integrity_reasons(
             reasons.append("runtime_boilerplate")
         if _KNOWN_CORRUPT_RE.search(raw):
             reasons.append("corrupted_language")
-        if _has_internal_task_prompt_leak(raw, prompt):
-            reasons.append("internal_task_prompt_leak")
+        if internal_task_reason := _internal_task_surface_reason(raw, prompt):
+            reasons.append(internal_task_reason)
         if _GENERIC_ASSISTANT_RE.search(raw):
             reasons.append("generic_assistant_language")
         if _has_incomplete_code_response(raw):
@@ -6684,17 +6504,8 @@ def _model_text_integrity_reasons(
         # sentence repeated word for word is the thing that separates them.
         # Paired with repair_verbatim_repeats, so the person keeps the answer.
         reasons.append("verbatim_statement_repeat")
-    if _has_internal_task_prompt_leak(raw, prompt) and not _matches_strict_answer_tag_request(
-        prompt, raw
-    ):
-        # An <answer> tag is protocol scaffolding when it leaks out of an
-        # internal lane, and it is the REQUESTED OUTPUT FORMAT when the
-        # person asked for it — which the strict-answer contract, and every
-        # benchmark harness built on it, does explicitly. Flagging
-        # "<answer>4</answer>" as an internal leak fails the reply the
-        # prompt asked for. The autonomous branch above keeps the
-        # text-only check, because it has no prompt to judge against.
-        reasons.append("internal_task_prompt_leak")
+    if internal_task_reason := _internal_task_surface_reason(raw, prompt):
+        reasons.append(internal_task_reason)
     if _has_truncated_tail(raw, generation_stop_reason=generation_stop_reason):
         reasons.append("truncated_tail")
     if is_status_check_turn(prompt) and _VAGUE_STATUS_DERAILMENT_RE.search(raw):
@@ -6844,6 +6655,7 @@ def assess_model_text_integrity(
         "empty_model_output",
         "escaped_control_artifact",
         "prompt_artifact",
+        "internal_task_prompt_leak",
         "runtime_boilerplate",
         "raw_tool_result_fragment",
         "raw_lane_telemetry",
@@ -6897,11 +6709,12 @@ def assess_model_text_integrity(
         "incomplete_code_response",
     }
     unique = tuple(dict.fromkeys(reasons))
+    blocking = tuple(reason for reason in unique if reason not in ADVISORY_REASONS)
     return ConversationReplyAssessment(
-        ok=not unique,
+        ok=not blocking,
         reasons=unique,
-        hard_failure=bool(set(unique) & hard_reasons),
-        retryable=bool(set(unique) & hard_reasons),
+        hard_failure=bool(set(blocking) & hard_reasons),
+        retryable=bool(set(blocking) & hard_reasons),
     )
 
 
@@ -7210,6 +7023,7 @@ _HARD_USER_FACING_REASONS = frozenset(
         "empty_reply",
         "escaped_control_artifact",
         "prompt_artifact",
+        "internal_task_prompt_leak",
         "runtime_boilerplate",
         "raw_tool_result_fragment",
         "raw_lane_telemetry",
@@ -7436,10 +7250,12 @@ def _assess_user_facing_reply(
         if request_is_knowable:
             reasons.extend(_compound_request_coverage_reasons(user_message, raw))
         unique = tuple(dict.fromkeys(reasons))
+        blocking = tuple(reason for reason in unique if reason not in ADVISORY_REASONS)
         hard_reasons = {
             "empty_reply",
             "escaped_control_artifact",
             "prompt_artifact",
+            "internal_task_prompt_leak",
             "runtime_boilerplate",
             "exposed_competing_draft",
             "backend_symbolic_surface_leak",
@@ -7469,10 +7285,10 @@ def _assess_user_facing_reply(
             "unanswered_question_part",
         }
         return ConversationReplyAssessment(
-            ok=not unique,
+            ok=not blocking,
             reasons=unique,
-            hard_failure=bool(set(unique) & hard_reasons),
-            retryable=bool(set(unique) & hard_reasons),
+            hard_failure=bool(set(blocking) & hard_reasons),
+            retryable=bool(set(blocking) & hard_reasons),
         )
 
     reasons: list[str] = []

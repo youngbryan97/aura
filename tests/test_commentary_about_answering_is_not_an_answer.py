@@ -39,8 +39,12 @@ def test_the_reply_that_reached_a_person():
     assert talks_about_the_asking(LEAKED) is True
 
 
-def test_and_it_is_treated_as_an_internal_leak():
-    assert "internal_task_prompt_leak" in internal_leak_reasons(LEAKED)
+def test_commentary_alone_does_not_establish_private_channel_origin():
+    from core.conversation.response_reliability import assess_user_facing_reply
+
+    assessment = assess_user_facing_reply("What is 17 times 23?", LEAKED)
+    assert "possible_internal_task_commentary" in assessment.advisory_reasons
+    assert "internal_task_prompt_leak" not in assessment.reasons
 
 
 # ── what marks it ────────────────────────────────────────────────────────

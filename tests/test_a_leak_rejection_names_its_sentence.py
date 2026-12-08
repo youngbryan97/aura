@@ -10,15 +10,14 @@ from __future__ import annotations
 from core.conversation.response_reliability import internal_task_prompt_leak_evidence
 
 
-def test_the_sentence_that_leaked_is_the_one_named():
-    said = "My prediction is INTP. We need answer user question about the test. Then I start."
-    assert internal_task_prompt_leak_evidence(said, "take the test") == (
-        "We need answer user question about the test."
-    )
+def test_the_unquoted_delimiter_that_leaked_is_the_one_named():
+    said = "My prediction is INTP. </think> Then I start."
+    assert internal_task_prompt_leak_evidence(said, "take the test") == "</think>"
 
 
 def test_a_reply_that_is_not_a_leak_names_nothing():
     assert internal_task_prompt_leak_evidence("My prediction is INTP. I plan ahead.", "take the test") == ""
+    assert internal_task_prompt_leak_evidence("I checked the earlier draft again.", "take the test") == ""
 
 
 def test_an_unfounded_tool_claim_names_its_sentence():
