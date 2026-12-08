@@ -86,21 +86,21 @@ def test_a_dimension_the_frame_says_nothing_about_keeps_its_value(substrate) -> 
     assert substrate.x[untouched] == pytest.approx(0.5)
 
 
-def test_an_empty_frame_leaves_everything_outside_the_bands(substrate) -> None:
-    """A frame that says nothing still addresses its bands, and nothing else.
-
-    Absent readings default to zero, so the bands move toward zero — which is
-    the frame reporting silence. What must not happen is the rest of the state
-    moving with them.
-    """
+def test_an_empty_frame_leaves_the_state_unchanged(substrate) -> None:
+    """Absent sensor measurements leave their dimensions alone."""
     with substrate.sync_lock:
         substrate.x[:] = 0.3
     before = substrate.x.copy()
     substrate.inject_perceptual_frame({})
-    moved = set(np.flatnonzero(np.abs(substrate.x - before) > 1e-12).tolist())
-    bands = _bands(substrate)
-    assert moved <= bands, sorted(moved - bands)
-    assert substrate.x[100:] == pytest.approx(before[100:])
+    assert substrate.x == pytest.approx(before)
+
+
+def test_a_device_reading_preserves_the_ambient_and_intention_bands(substrate) -> None:
+    with substrate.sync_lock:
+        substrate.x[:] = 0.3
+    before = substrate.x.copy()
+    substrate.inject_perceptual_frame({"cpu_percent": 90.0, "memory_percent": 80.0})
+    assert set(np.flatnonzero(substrate.x != before)) == {8, 10, 11, 12}
 
 
 def test_the_frame_still_reaches_the_substrate(substrate) -> None:

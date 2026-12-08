@@ -280,6 +280,16 @@ class BootSensoryMixin:
             )
 
     async def _start_sensory_systems(self):
+        async def _start_perceptual_pump() -> None:
+            pump = ServiceContainer.get("perceptual_pump", default=None)
+            if pump is None:
+                raise RuntimeError("perceptual pump service is unavailable")
+            await pump.start()
+            self.perceptual_pump = pump
+
+        await self._run_sensory_lane(
+            "perceptual_pump", "Continuous perception could not start", _start_perceptual_pump, severity="warning",
+        )
         if not (hasattr(self, "reasoning_queue") and self.reasoning_queue):
             self._sensory_boot_report()["scheduled"].append("reasoning_queue_skipped")
             return

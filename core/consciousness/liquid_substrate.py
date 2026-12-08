@@ -1286,8 +1286,8 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
         delta = np.zeros(n, dtype=np.float64)
         written = np.zeros(n, dtype=bool)
 
-        def put(index: int, value: float) -> None:
-            if 0 <= index < n:
+        def put(index: int, value: float, *observations: str) -> None:
+            if 0 <= index < n and all(field in frame_data for field in observations):
                 delta[index] = value
                 written[index] = True
 
@@ -1296,43 +1296,43 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
         mem = float(frame_data.get("memory_percent", 0)) / 100.0
         thermal = float(frame_data.get("thermal", 0))
         base = self._TELEMETRY_BASE
-        put(base + 0, cpu * 0.3)
-        put(base + 1, thermal * 0.4)
-        put(base + 2, mem * 0.25)
-        put(base + 3, max(0.0, cpu - 0.7) * 0.5)
-        put(base + 4, min(1.0, cpu + mem) * 0.2)
-        put(base + 5, -thermal * 0.1)
+        put(base + 0, cpu * 0.3, "cpu_percent")
+        put(base + 1, thermal * 0.4, "thermal")
+        put(base + 2, mem * 0.25, "memory_percent")
+        put(base + 3, max(0.0, cpu - 0.7) * 0.5, "cpu_percent")
+        put(base + 4, min(1.0, cpu + mem) * 0.2, "cpu_percent", "memory_percent")
+        put(base + 5, -thermal * 0.1, "thermal")
 
         # ── User state → dims 16-31 ──
         user_presence = float(frame_data.get("user_presence", 0.5))
         voice_active = float(frame_data.get("voice_activity", False))
-        put(16, user_presence * 0.35)
-        put(17, voice_active * 0.5)
-        put(18, max(0.0, 0.5 - user_presence) * 0.2)
-        put(19, min(1.0, user_presence + voice_active) * 0.15)
+        put(16, user_presence * 0.35, "user_presence")
+        put(17, voice_active * 0.5, "voice_activity")
+        put(18, max(0.0, 0.5 - user_presence) * 0.2, "user_presence")
+        put(19, min(1.0, user_presence + voice_active) * 0.15, "user_presence", "voice_activity")
 
         # ── Screen/visual state → dims 32-47 ──
         screen_changed = float(frame_data.get("screen_changed", False))
         novelty = float(frame_data.get("novelty", 0))
         valence = float(frame_data.get("valence", 0))
         arousal = float(frame_data.get("arousal", 0))
-        put(32, screen_changed * 0.3)
-        put(33, novelty * 0.25)
-        put(34, valence * 0.2)
-        put(35, arousal * 0.3)
+        put(32, screen_changed * 0.3, "screen_changed")
+        put(33, novelty * 0.25, "novelty")
+        put(34, valence * 0.2, "valence")
+        put(35, arousal * 0.3, "arousal")
 
         # ── Audio state → dims 48-63 ──
         social_signal = float(frame_data.get("social", 0))
         threat_signal = float(frame_data.get("threat", 0))
-        put(48, social_signal * 0.35)
-        put(49, voice_active * 0.4)
-        put(50, threat_signal * 0.3)
-        put(51, -threat_signal * 0.15)
+        put(48, social_signal * 0.35, "social")
+        put(49, voice_active * 0.4, "voice_activity")
+        put(50, threat_signal * 0.3, "threat")
+        put(51, -threat_signal * 0.15, "threat")
 
         # ── Cross-modal interaction terms → dims 64+ ──
-        put(64, screen_changed * voice_active * 0.3)
-        put(65, thermal * user_presence * 0.2)
-        put(66, novelty * max(0.0, 1.0 - cpu) * 0.15)
+        put(64, screen_changed * voice_active * 0.3, "screen_changed", "voice_activity")
+        put(65, thermal * user_presence * 0.2, "thermal", "user_presence")
+        put(66, novelty * max(0.0, 1.0 - cpu) * 0.15, "novelty", "cpu_percent")
 
         # ── What she means to do, and how settled she is → its own band ──
         #
@@ -1344,9 +1344,9 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
         urgency = float(frame_data.get("intent_urgency", 0.0))
         settled = float(frame_data.get("self_stability", 0.0))
         base = self._INTENTION_BASE
-        put(base + 0, urgency * 0.3)
-        put(base + 1, settled * 0.3)
-        put(base + 2, urgency * max(0.0, 1.0 - settled) * 0.25)
+        put(base + 0, urgency * 0.3, "intent_urgency")
+        put(base + 1, settled * 0.3, "self_stability")
+        put(base + 2, urgency * max(0.0, 1.0 - settled) * 0.25, "intent_urgency", "self_stability")
 
         if not written.any():
             return

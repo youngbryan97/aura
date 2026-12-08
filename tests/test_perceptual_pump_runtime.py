@@ -264,6 +264,38 @@ def test_perceptual_pump_tick_fuses_modalities_and_publishes_reconciled_beliefs(
         ServiceContainer.clear()
 
 
+def test_resident_pump_delivers_new_device_readings_without_sampling_the_desk(monkeypatch):
+    from core.perception import perceptual_pump as module
+
+    pump = module.PerceptualPump(collect_ambient=False)
+    projections = []
+    services = {
+        "conscious_substrate": SimpleNamespace(inject_perceptual_frame=projections.append),
+        "world_state": SimpleNamespace(active_foreground_app="Existing app", thermal_pressure=0.7),
+    }
+
+    def no_new_sensor(*args):
+        raise AssertionError("resident pump must use producers that already own their sensors")
+
+    monkeypatch.setattr(module.ServiceContainer, "get", lambda name, default=None: services.get(name, default))
+    monkeypatch.setattr(module, "_collect_screen_state", no_new_sensor)
+    monkeypatch.setattr(module, "_collect_audio_state", no_new_sensor)
+    monkeypatch.setattr(module, "_collect_user_state", no_new_sensor)
+    monkeypatch.setattr(module, "_collect_system_state", lambda: module.SystemState(
+        cpu_percent=31, memory_percent=47, available=True, missing_reason=None, confidence=0.98,
+    ))
+
+    async def tick():
+        for _ in range(6):
+            await pump._tick()
+
+    asyncio.run(tick())
+    assert projections == [{"cpu_percent": 31, "memory_percent": 47}]
+    assert services["world_state"].active_foreground_app == "Existing app"
+    assert services["world_state"].thermal_pressure == 0.7
+    assert services["world_state"].memory_percent == 47
+
+
 def test_screen_probe_timeout_does_not_propagate_and_sets_backoff(monkeypatch) -> None:
     import subprocess
 

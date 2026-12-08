@@ -51,7 +51,9 @@ def register_sensory_services(container):
 
     def create_perceptual_pump():
         from core.perception.perceptual_pump import PerceptualPump
-        return PerceptualPump()
+        # Existing governed sensory producers can submit to its synchronizer.
+        # The resident pump itself samples only device telemetry.
+        return PerceptualPump(collect_ambient=False)
     container.register('perceptual_pump', create_perceptual_pump, lifetime=SERVICE_LIFETIME_SINGLETON, required=False)
 
     def create_general_terminal_parser():

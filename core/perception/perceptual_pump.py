@@ -190,8 +190,10 @@ class SystemState:
     cpu_percent: float = 0.0
     memory_percent: float = 0.0
     thermal_pressure: float = 0.0   # 0-1
+    thermal_observed: bool = False
     battery_percent: float = 100.0
     battery_charging: bool = True
+    battery_observed: bool = False
     disk_io_pressure: float = 0.0   # 0-1
     timestamp: float = field(default_factory=lambda: time.time())
     monotonic_ns: int = field(default_factory=time.monotonic_ns)
@@ -422,6 +424,7 @@ def _collect_system_state() -> SystemState:
         if battery:
             state.battery_percent = battery.percent
             state.battery_charging = battery.power_plugged or False
+            state.battery_observed = True
 
         # Thermal
         try:
@@ -435,12 +438,14 @@ def _collect_system_state() -> SystemState:
                 default=0.0,
             )
             state.thermal_pressure = min(1.0, max(0.0, (max_temp - 60) / 40))
+            state.thermal_observed = True
         else:
             # macOS fallback via SubstrateMonitor
             try:
                 from core.resilience.substrate_monitor import SubstrateMonitor
-                _level, pressure, _source = SubstrateMonitor().thermal()
+                _level, pressure, source = SubstrateMonitor().thermal()
                 state.thermal_pressure = pressure
+                state.thermal_observed = bool(source and source != "blind")
             except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug(
                     "thermal pressure is unreadable and reads as zero (%s: %s)",
@@ -616,8 +621,9 @@ class PerceptualPump:
     #: freshness gates downstream begin reading stale.
     SUBSTRATE_OVERRUNS_BEFORE_A_WARNING = 3
 
-    def __init__(self) -> None:
+    def __init__(self, *, collect_ambient: bool = True) -> None:
         self.running = False
+        self._collect_ambient = collect_ambient
         self._task: asyncio.Task | None = None
         self._frame_count: int = 0
         self._last_screen_hash: str = ""
@@ -626,6 +632,7 @@ class PerceptualPump:
         self._synchronizer = MultimodalSynchronizer()
         self._sensor_sequences: dict[str, int] = {}
         self._last_world_event_ids: dict[Modality, str] = {}
+        self._last_device_injection = 0
         self._substrate_executor: ThreadPoolExecutor | None = None
         self._substrate_worker_active: bool = False
         self._substrate_worker_thread: str | None = None
@@ -657,7 +664,8 @@ class PerceptualPump:
             )
         self.running = True
         self._started_at = time.time()
-        ServiceContainer.register_instance("perceptual_pump", self, required=False)
+        if ServiceContainer.get("perceptual_pump", default=None) is not self:
+            ServiceContainer.register_instance("perceptual_pump", self, required=False)
         ServiceContainer.register_instance(
             "multimodal_synchronizer",
             self._synchronizer,
@@ -703,9 +711,14 @@ class PerceptualPump:
         synchronizer_status = dict(self._synchronizer.get_status())
         synchronizer_status.pop("latest", None)
         return {
-            "running": self.running,
+            "running": self.running and self._task is not None and not self._task.done(),
+            "direct_ambient_collection": self._collect_ambient,
             "frames_produced": self._frames_produced,
             "substrate_injections": self._substrate_injections,
+            "device_injection_age_s": (
+                round(max(0.0, (time.monotonic_ns() - self._last_device_injection) / 1e9), 3)
+                if self._last_device_injection else None
+            ),
             "errors": self._errors,
             "uptime_s": round(time.time() - self._started_at, 1) if self._started_at else 0,
             "latest_frame": {
@@ -979,12 +992,15 @@ class PerceptualPump:
 
     def _ingest_system_state(self, state: SystemState) -> None:
         missing = state.missing_reason if not state.available else None
-        device_claims = (
+        device_claims = [
             PerceptualClaim("device.cpu_percent", round(state.cpu_percent, 4), 0.98),
             PerceptualClaim("device.memory_percent", round(state.memory_percent, 4), 0.98),
-            PerceptualClaim("device.battery_percent", round(state.battery_percent, 4), 0.95),
-            PerceptualClaim("device.battery_charging", state.battery_charging, 0.95),
-        )
+        ]
+        if self._collect_ambient or state.battery_observed:
+            device_claims.extend((
+                PerceptualClaim("device.battery_percent", round(state.battery_percent, 4), 0.95),
+                PerceptualClaim("device.battery_charging", state.battery_charging, 0.95),
+            ))
         self._ingest_event(
             modality=Modality.DEVICE,
             source=state.source,
@@ -992,7 +1008,7 @@ class PerceptualPump:
             observed_monotonic_ns=state.monotonic_ns,
             summary="device telemetry observed" if state.available else "device telemetry unavailable",
             confidence=state.confidence,
-            claims=device_claims,
+            claims=tuple(device_claims),
             missing_reason=missing,
             calibration_status="valid" if state.available else "unknown",
             calibration_reliability=0.98,
@@ -1003,11 +1019,12 @@ class PerceptualPump:
             ),
             provenance=("perceptual_pump.device", state.source),
         )
-        body_claims = (
+        body_claims = [
             PerceptualClaim("body.compute_pressure", round(state.cpu_percent / 100.0, 6), 0.95),
             PerceptualClaim("body.memory_pressure", round(state.memory_percent / 100.0, 6), 0.95),
-            PerceptualClaim("body.thermal_pressure", round(state.thermal_pressure, 6), 0.80),
-        )
+        ]
+        if self._collect_ambient or state.thermal_observed:
+            body_claims.append(PerceptualClaim("body.thermal_pressure", round(state.thermal_pressure, 6), 0.80))
         self._ingest_event(
             modality=Modality.BODY,
             source=f"{state.source}:interoception",
@@ -1015,7 +1032,7 @@ class PerceptualPump:
             observed_monotonic_ns=state.monotonic_ns,
             summary="runtime body telemetry observed" if state.available else "runtime body telemetry unavailable",
             confidence=state.confidence,
-            claims=body_claims,
+            claims=tuple(body_claims),
             missing_reason=missing,
             calibration_status="valid" if state.available else "unknown",
             calibration_reliability=0.95,
@@ -1032,12 +1049,12 @@ class PerceptualPump:
         self._frame_count += 1
         n = self._frame_count
 
-        throttled = self._cognitive_load_throttle_active()
+        throttled = self._collect_ambient and self._cognitive_load_throttle_active()
         screen_every = self.SCREEN_EVERY_N * (self.THROTTLED_MULTIPLIER if throttled else 1)
         user_every = self.USER_EVERY_N * (self.THROTTLED_MULTIPLIER if throttled else 1)
         # Collect from each modality at its configured rate
         # These run in a thread to avoid blocking the event loop
-        if n % screen_every == 0:
+        if self._collect_ambient and n % screen_every == 0:
             previous_screen = self._screen
             self._screen = await asyncio.to_thread(
                 _collect_screen_state, self._last_screen_hash
@@ -1055,15 +1072,15 @@ class PerceptualPump:
             self._last_screen_hash = self._screen.content_hash or self._last_screen_hash
             self._ingest_screen_state(self._screen)
 
-        if n % self.AUDIO_EVERY_N == 0:
+        if self._collect_ambient and n % self.AUDIO_EVERY_N == 0:
             self._audio = await asyncio.to_thread(_collect_audio_state)
             self._ingest_audio_state(self._audio)
 
-        if n % self.SYSTEM_EVERY_N == 0:
+        if n == 1 or n % self.SYSTEM_EVERY_N == 0:
             self._system = await asyncio.to_thread(_collect_system_state)
             self._ingest_system_state(self._system)
 
-        if n % user_every == 0:
+        if self._collect_ambient and n % user_every == 0:
             self._user = await asyncio.to_thread(_collect_user_state)
 
         # Build the frame
@@ -1089,7 +1106,12 @@ class PerceptualPump:
         self._frames_produced += 1
 
         # Inject into substrate at its configured rate
-        if n % self.SUBSTRATE_INJECT_EVERY_N == 0:
+        if n % self.SUBSTRATE_INJECT_EVERY_N == 0 and (
+            self._collect_ambient or (
+                frame.system.available and fusion.has_usable(Modality.DEVICE)
+                and frame.system.monotonic_ns > self._last_device_injection
+            )
+        ):
             await self._inject_into_substrate(frame)
 
         # Update WorldState with perceptual data (every tick)
@@ -1130,6 +1152,17 @@ class PerceptualPump:
         self._substrate_worker_active = True
         self._substrate_worker_thread = threading.current_thread().name
         try:
+            if not self._collect_ambient:
+                substrate = ServiceContainer.get("conscious_substrate", default=None)
+                if substrate and hasattr(substrate, "inject_perceptual_frame") and frame.system.available:
+                    substrate.inject_perceptual_frame({
+                        "cpu_percent": frame.system.cpu_percent,
+                        "memory_percent": frame.system.memory_percent,
+                        **({"thermal": frame.system.thermal_pressure} if frame.system.thermal_observed else {}),
+                    })
+                    self._last_device_injection = frame.system.monotonic_ns
+                    self._substrate_injections += 1
+                return
             body = frame_to_runtime_body(frame)
             fusion = frame.fusion
             fusion_confidence = fusion.confidence if fusion is not None else 0.0
@@ -1275,9 +1308,13 @@ class PerceptualPump:
             if not ws:
                 return
             fusion = frame.fusion
-            vision_current = fusion is None or fusion.has_usable(Modality.VISION)
-            audio_current = fusion is None or fusion.has_usable(Modality.AUDIO)
-            speech_current = fusion is None or fusion.has_usable(Modality.SPEECH)
+            vision_current = (self._collect_ambient or frame.screen.available) and (
+                fusion is None or fusion.has_usable(Modality.VISION)
+            )
+            audio_current = (self._collect_ambient or frame.audio.available) and (
+                fusion is None or fusion.has_usable(Modality.AUDIO)
+            )
+            speech_current = audio_current and (fusion is None or fusion.has_usable(Modality.SPEECH))
             device_current = fusion is None or fusion.has_usable(Modality.DEVICE)
 
             # Freshness gates prevent a cached sensor value from being rewritten
@@ -1323,9 +1360,11 @@ class PerceptualPump:
             if device_current:
                 ws.cpu_percent = frame.system.cpu_percent
                 ws.memory_percent = frame.system.memory_percent
-                ws.thermal_pressure = frame.system.thermal_pressure
-                ws.battery_percent = frame.system.battery_percent
-                ws.battery_charging = frame.system.battery_charging
+                if self._collect_ambient or frame.system.thermal_observed:
+                    ws.thermal_pressure = frame.system.thermal_pressure
+                if self._collect_ambient or frame.system.battery_observed:
+                    ws.battery_percent = frame.system.battery_percent
+                    ws.battery_charging = frame.system.battery_charging
 
             if fusion is not None and hasattr(ws, "set_belief"):
                 ws.set_belief(
@@ -1416,6 +1455,9 @@ _pump_instance: PerceptualPump | None = None
 def get_perceptual_pump() -> PerceptualPump:
     """Get or create the global PerceptualPump."""
     global _pump_instance
+    registered = ServiceContainer.get("perceptual_pump", default=None)
+    if isinstance(registered, PerceptualPump):
+        return registered
     if _pump_instance is None:
         _pump_instance = PerceptualPump()
     return _pump_instance

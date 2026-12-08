@@ -227,6 +227,13 @@ async def _orchestrator_shutdown_impl(orch: RobustOrchestrator) -> None:
     state_vault_stop_requested = False
 
     # 1. Stop high-priority substrate loops
+    if (pump := getattr(orch, "perceptual_pump", None)) is not None:
+        try:
+            await asyncio.wait_for(pump.stop(), timeout=5.0)
+        except (TimeoutError, RuntimeError, AttributeError) as exc:
+            _record_shutdown_degradation(
+                exc, action="continued shutdown after perceptual pump stop failed", severity="degraded",
+            )
     if hasattr(orch, "substrate"):
         try:
             await asyncio.wait_for(orch.substrate.stop(), timeout=5.0)
