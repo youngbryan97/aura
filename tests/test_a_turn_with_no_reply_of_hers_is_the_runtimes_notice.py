@@ -236,6 +236,53 @@ async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch):
     assert "notice" not in out
 
 
+@pytest.mark.parametrize("recovered", [True, False])
+async def test_unanswered_tool_observations_leave_local_language_recovery_available(monkeypatch, recovered):
+    from interface.routes import chat, chat_no_reply, chat_preflight
+
+    question = "How would you describe what you can do in your own terms?"
+    outside = "An unsolicited opinion about this software."
+    calls = []
+
+    async def ladder(message, *, reason, budget_s=None):
+        calls.append((message, budget_s))
+        return "I can describe the capabilities I have evidence for." if recovered else ""
+
+    async def record(*args, **kwargs):
+        return "committed"
+
+    monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
+    monkeypatch.setattr(chat, "_is_simple_affect_check_request", lambda _: False)
+    monkeypatch.setattr(chat._chat_conversation_repair, "_self_health_answer_or_empty", lambda _: "")
+    monkeypatch.setattr(chat, "_answer_from_fallback_ladder", ladder)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", record)
+    monkeypatch.setattr(chat_no_reply, "close_unanswered", record)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", record)
+    monkeypatch.setattr(
+        "core.conversation.surface_disposition.turn_tool_receipts",
+        lambda: ({"tool": "web_search", "ok": True,
+                  "observed_content": f"<UNTRUSTED id=123abc label='source'>{outside}"},),
+    )
+
+    response = await chat_no_reply.what_a_turn_with_no_reply_returns(
+        semantic_message=question, original_message=question, session_id="s",
+        pending_exchange_id=None, status="desktop_cognitive_engine_unavailable", reason="engine",
+        lane={}, reply_source="engine", is_benchmark=False, budget_s=1.0,
+        live_turn_contract=lambda **kwargs: kwargs,
+    )
+
+    result = json.loads(response.body)
+    assert calls == [(question, 1.0)]
+    assert outside not in str(result)
+    assert "UNTRUSTED" not in str(result)
+    if recovered:
+        assert result["response_confidence"] == "fallback"
+        assert result["response"] and "notice" not in result
+    else:
+        assert result["said_by"] == "runtime" and not result["response"]
+        assert "returned source material" in result["notice"]
+
+
 def test_no_exit_of_the_chat_route_writes_the_old_sentences():
     """The sentences are gone from every module that serves a turn."""
     from pathlib import Path

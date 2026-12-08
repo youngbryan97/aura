@@ -165,7 +165,9 @@ def no_reply_payload(
     return JSONResponse({**fields, "status": status, **notice}, status_code=status_code, headers=headers)
 
 
-def what_the_runtime_held(message: str, *, session_id: Any = None) -> str:
+def what_the_runtime_held(
+    message: str, *, session_id: Any = None, include_tool_observations: bool = True,
+) -> str:
     """What the runtime already holds for this message without her model, or "".
 
     In order: an exact computed answer, her condition when that is what was
@@ -197,7 +199,9 @@ def what_the_runtime_held(message: str, *, session_id: Any = None) -> str:
             detail = payload.get("detail")
             if payload.get("reason") == "unresolved_capability_inputs" and isinstance(detail, str):
                 return detail
-    return held or _chat._what_the_tools_found()
+    if held or not include_tool_observations:
+        return held
+    return _chat._what_the_tools_found()
 
 
 async def what_a_turn_with_no_reply_returns(
@@ -217,10 +221,10 @@ async def what_a_turn_with_no_reply_returns(
 ) -> JSONResponse:
     """The end of a turn her cognitive engine could not serve.
 
-    What the runtime holds goes in the notice. With nothing held the smaller
-    model is asked, and what it writes is served as an answer marked
-    "fallback", which the page tags as the smaller model's. With neither, the
-    notice says no reply formed.
+    A grounded answer or an unresolved action stays in the runtime notice.
+    A raw tool observation leaves the local language recovery available.
+    Its answer is marked "fallback". If recovery cannot answer, the notice
+    can still describe what the tools returned.
     """
     from core.runtime.turn_outcome import current_turn
 
@@ -235,12 +239,16 @@ async def what_a_turn_with_no_reply_returns(
     if interrupted:
         reason = "memory_pressure_during_generation"
         why = "Aura stopped generating this reply because available memory was too low. Send it again to retry."
-    held = what_the_runtime_held(semantic_message, session_id=session_id)
+    held = what_the_runtime_held(
+        semantic_message, session_id=session_id, include_tool_observations=False,
+    )
     said = "" if held or interrupted else await _chat._anything_better_than_giving_up(
         semantic_message, reason="the cognitive engine could not serve this turn", already="", budget_s=budget_s,
     )
     status_code = 503 if is_benchmark else 200
     if not said:
+        if not held:
+            held = _chat._what_the_tools_found()
         return await no_reply_response(
             why=why, held=held, status=status, user_message=semantic_message if pending_exchange_id else original_message,
             pending_exchange_id=pending_exchange_id, status_code=status_code, reason=reason, path=receipt_path or reply_source,

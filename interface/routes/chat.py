@@ -8782,9 +8782,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     "rejected_reply_len": len(str(rejected_reply or "")),
                 }
             )
-            # No reply of hers formed. What the runtime holds goes in the
-            # notice, the smaller model is asked when it holds nothing, and
-            # nothing is written in her voice (chat_no_reply.py).
+            # Give local language recovery a chance when only observations
+            # remain. The runtime notice carries any unresolved evidence.
             exchange_id, pending_exchange_id = pending_exchange_id, None
             return await _chat_no_reply.what_a_turn_with_no_reply_returns(
                 semantic_message=_semantic_user_message,
