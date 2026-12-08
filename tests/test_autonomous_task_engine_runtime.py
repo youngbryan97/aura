@@ -297,10 +297,14 @@ async def test_native_chain_compiles_the_declared_port_and_refuses_ambiguous_dep
     reading = ports.pop("source_text")
     ports["material"] = reading
     ports["count"] = ResultPort(int, lambda result: len(result["sources"]))
+    ports["synopsis"] = ResultPort(str, lambda result: result["summary"])
     goal = "Search the web for field experiments and save the result to report.md."
 
     plan = await engine._decompose_goal(goal, "declared", None)
     assert plan.steps[1].result_bindings == {"content": ResultBinding("declared_s0", "material")}
+    plan.steps[1].result_bindings["content"] = ResultBinding("declared_s0", "synopsis")
+    with pytest.raises(ValueError, match="compatible declared output"):
+        engine._resolve_step_args(plan.steps[1].args, plan, plan.steps[1], preflight=True)
 
     ports["another_material"] = reading
     result = await engine.execute_goal(goal)

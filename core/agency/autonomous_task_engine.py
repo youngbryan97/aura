@@ -16,7 +16,9 @@ from typing import Any
 
 from core.agency.capability_system import get_capability_manager
 from core.agency.safety_registry import get_safety_registry
-from core.agency.task_result_bindings import ResultBinding, ResultPort, output_digest, search_source_text
+from core.agency.task_result_bindings import (
+    AttributedSourceText, ResultBinding, ResultPort, output_digest, search_source_text,
+)
 from core.config import config
 from core.conversation.word_markers import names_any
 from core.runtime.atomic_writer import atomic_write_text
@@ -2512,12 +2514,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return {"ok": False, "error": "Knowledge graph unavailable"}
 
         _web_search.effect_scope = "read_only"
-        _web_search.result_ports = {"source_text": ResultPort(str, search_source_text)}
+        _web_search.result_ports = {"source_text": ResultPort(AttributedSourceText, search_source_text)}
         _read_file.effect_scope = "read_only"
         _write_file.step_output_fields = frozenset({"content"})
         _remember.step_output_fields = frozenset({"content"})
-        _write_file.result_input_types = {"content": str}
-        _remember.result_input_types = {"content": str}
+        _write_file.result_input_types = {"content": AttributedSourceText}
+        _remember.result_input_types = {"content": AttributedSourceText}
         self._tool_registry["think"] = _think
         self._tool_registry["web_search"] = _web_search
         self._tool_registry["run_python"] = _run_python

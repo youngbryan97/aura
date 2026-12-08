@@ -6,9 +6,11 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NewType
 
 from pydantic import TypeAdapter
+
+AttributedSourceText = NewType("AttributedSourceText", str)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +66,7 @@ def output_digest(plan_id: str, step_id: str, tool: str, outputs: Mapping[str, A
     return hashlib.sha256(encoded).hexdigest()
 
 
-def search_source_text(result: Any) -> str:
+def search_source_text(result: Any) -> AttributedSourceText:
     """Retain the attributable readings supplied by the search capability."""
     if not isinstance(result, Mapping) or result.get("ok") is not True:
         raise ValueError("the search did not return a successful source reading")
@@ -81,4 +83,4 @@ def search_source_text(result: Any) -> str:
             material.append(f"{address.strip()}\n{words.strip()}")
     if not material:
         raise ValueError("the search returned no attributable text")
-    return "\n\n".join(material)
+    return AttributedSourceText("\n\n".join(material))
