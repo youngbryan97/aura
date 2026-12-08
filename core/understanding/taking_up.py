@@ -8,13 +8,21 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from core.runtime.what_this_turn_asks import Asked
 from core.understanding.effects import ABOUT_WORK_ASKED_FOR, TALK
-from core.understanding.requests_of_her import MET, SET_ASIDE, UNFINISHED, WORKING, Request, RequestsOfHer
+from core.understanding.requests_of_her import (
+    MET,
+    SET_ASIDE,
+    UNFINISHED,
+    WORKING,
+    Request,
+    RequestsOfHer,
+)
 from core.understanding.what_is_asked import decide
 
-__all__ = ["Settled", "left_since", "settle"]
+__all__ = ["Settled", "asks_for_a_new_thing", "left_since", "settle"]
 
 
 @dataclass(frozen=True)
@@ -99,9 +107,12 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
     if asked.effect == "program_changed":
         made = next((r for r in named if r.made.get("page")), None)
         return Settled(asked, made, "on_with" if made is not None else "unbound_change")
-    # Asked for the kind of thing that was asked for just before, and not yet had: more of the same request.
+    # Asked for the kind of thing that was asked for just before, and not yet had: more of the same request, unless it asks for
+    # a new thing of its own. LIVE 7 December 2026 "Could you make me an app to keep track of my houseplants" just after "Make
+    # me a game where a little hedgehog runs through a garden" was taken as more for the hedgehog game, and no app was begun.
     if (unfinished is not None and unfinished.effect == asked.effect and asked.effect not in ABOUT_WORK_ASKED_FOR
-            and any(_same(unfinished.said, words) or _same((unfinished.added or [""])[-1], words) for words in before)):
+            and any(_same(unfinished.said, words) or _same((unfinished.added or [""])[-1], words) for words in before)
+            and not asks_for_a_new_thing(asked.said)):
         return Settled(asked, unfinished, "told_more" if unfinished.stands == WORKING else "on_with")
     return Settled(asked, None, "new")
 
@@ -148,6 +159,62 @@ def left_since(said: str, since: float, words_since: Sequence[str], held: Sequen
 def _touched(request: Request) -> float:
     """When a request was last changed: asked for, tried, told of or given more."""
     return max(request.changed_at, request.opened_at)
+
+
+def asks_for_a_new_thing(said: str) -> bool:
+    """Whether a turn's own words ask for a thing not met before, read from its grammar (core/language/english_grammar.py):
+    what is asked for by one of those speaking ("could you make me", "I want", or asked with no one named) is a noun with an
+    indefinite article or a plural with none, or an indefinite pronoun ("an app to keep track of my houseplants", "something
+    to track my runs"). A turn that names nothing ("remote, and near the coast"), refers back ("make the slugs slower", "make
+    it two players", "give it a darker background") or is said of something else ("it needs a dark mode") asks for no new
+    thing, and adds to what was asked.
+
+    MEASURED 7 December 2026 on 24 turns it was written on, 21 right, and on 16 written before it was run on them, 14 right.
+    Where it does no better: "some" and "another" carry no mark of being indefinite in the parse, and "Make me another game"
+    is read as more; a thing asked for with no verb ("and a calculator for splitting the bill") or as the person's own ("track
+    my sleep too, in a separate app") is read as more; and "add a high score" as a new thing, which is why it is asked only
+    of a turn her reading takes to ask for the very kind of thing asked for just before. Where the turn cannot be parsed, it
+    asks for nothing new."""
+    from core.language.english_grammar import parse
+
+    doc = parse(str(said or ""))
+    if doc is None:
+        return False
+    for verb in (t for t in doc if t.dep_ == "ROOT" and t.pos_ in {"VERB", "AUX"}):
+        subject = next((c for c in verb.children if c.dep_ in {"nsubj", "nsubjpass"}), None)
+        if subject is not None and not _a_party(subject):
+            continue
+        if any(c.dep_ == "dative" and not _a_party(c) for c in verb.children):
+            continue  # given to something already there ("give it a darker background")
+        for what in verb.children:
+            # The parser takes "make me a game" for a clause of "me" being "a game": the game is what is asked for all the same.
+            if not (what.dep_ == "dobj" or (what.dep_ in {"ccomp", "oprd"} and what.pos_ not in {"VERB", "AUX"})):
+                continue
+            of = next((c for c in what.children if c.dep_ == "nsubj"), None)
+            if of is not None and not _a_party(of):
+                continue
+            if _not_met_before(what):
+                return True
+    return False
+
+
+def _a_party(token: Any) -> bool:
+    """One of those speaking: I, we, you."""
+    return token.pos_ == "PRON" and bool({"1", "2"} & set(token.morph.get("Person")))
+
+
+def _not_met_before(token: Any) -> bool:
+    """A thing not met before: a noun with an indefinite determiner or a plural with none, or an indefinite pronoun."""
+    if token.pos_ == "PRON":
+        return "Ind" in token.morph.get("PronType")
+    # The determiner may be hung on a word said of the noun ("a little drawing app": "a" on "little").
+    said_of = [token, *(c for c in token.children if c.dep_ in {"amod", "compound", "nummod"})]
+    marks = [c for word in said_of for c in word.children if c.dep_ in {"det", "poss"}]
+    if any(c.dep_ == "poss" or "Def" in c.morph.get("Definite") or {"Dem", "Prs"} & set(c.morph.get("PronType")) for c in marks):
+        return False
+    if any("Ind" in c.morph.get("Definite") or "Ind" in c.morph.get("PronType") for c in marks):
+        return True
+    return not marks and "Plur" in token.morph.get("Number")
 
 
 def _same(one: str, other: str) -> bool:

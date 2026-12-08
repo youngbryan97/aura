@@ -644,6 +644,22 @@ def test_more_of_the_same_request_is_the_same_request(tmp_path):
     assert other.request is None and other.what == "new"
 
 
+
+def test_a_new_thing_asked_for_just_after_another_is_a_request_of_its_own(tmp_path):
+    """LIVE 7 December 2026 an app for houseplants asked for just after a hedgehog game was taken as more for the game."""
+    ledger = RequestsOfHer(tmp_path / "r.json")
+    game = ledger.asked("Make me a game where a little hedgehog runs through a garden collecting strawberries and dodging the slugs.",
+                        effect="program", conversation="c")
+    game.stands = WORKING
+    plants = Asked(said="Could you make me an app to keep track of my houseplants: each plant with where it sits, when I last "
+                        "watered it, and whether it needs repotting?", effect="program", decision="act", by_effect=_p(program=0.99, talk=0.01))
+    settled = settle(plants, ledger, conversation="c", before=[game.said])
+    assert settled.request is None and settled.what == "new"
+    for more in ("With a pond in the middle.", "Make the slugs a bit slower.", "It should also keep a high score."):
+        asked = Asked(said=more, effect="program", decision="act", by_effect=_p(program=0.99, talk=0.01))
+        assert settle(asked, ledger, conversation="c", before=[game.said]).request is game, more
+
+
 # ── carried out until a check says so ────────────────────────────────
 
 def _carried(tmp_path, carrier, said="Make it."):
