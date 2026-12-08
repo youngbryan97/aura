@@ -27,7 +27,7 @@ def test_a_pages_own_content_is_read_without_its_menus_banner_sidebar_and_footer
     text, marked = the_page_text(_GUIDE)
     assert marked
     lines = text.splitlines()
-    assert lines == ["Planning a route", "Open the chart view.", "1. Click Route.", "2. Pick two ports.",
+    assert lines == ["# Planning a route", "Open the chart view.", "1. Click Route.", "2. Pick two ports.",
                      "3. Press Save.", "Updated in March."]
     for around in ("Skip to content", "Sign up", "Documentation", "Privacy", "Related"):
         assert around not in text
@@ -39,7 +39,8 @@ def test_a_short_step_is_kept_where_the_page_marked_its_content():
 
     text, _ = the_page_text(_GUIDE)
     assert "Press Save." in text
-    assert "Press Save." not in prose_of(text)
+    # Its lines as they read without the marks that say which is a heading.
+    assert "Press Save." not in prose_of("\n".join(line.lstrip("# ") for line in text.splitlines()))
 
 
 def test_a_page_that_marks_nothing_is_read_whole():
@@ -83,4 +84,4 @@ def test_a_pages_title_is_shown_in_its_tab_not_on_it():
     assert "About" in text
     # Where the page holds its title as its heading as well, the heading stays.
     text, _ = the_page_text(_GUIDE)
-    assert text.splitlines()[0] == "Planning a route" and "Tidewater Charts" not in text
+    assert text.splitlines()[0] == "# Planning a route" and "Tidewater Charts" not in text

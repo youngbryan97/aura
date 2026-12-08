@@ -801,3 +801,19 @@ def test_steps_kept_from_a_time_they_worked_are_not_taken_again_once_passed_over
     how.found_out_how(keep, "export a chart")["from"] = "web: https://one"
     assert asyncio.run(how.read_another(keep, "export a chart", "tide-charts"))
     assert how.found_out_how(keep, "export a chart")["steps"] == ["press the share button"]
+
+
+def test_a_heading_over_steps_names_them_and_is_no_step_of_its_own(the_parse):
+    """A heading marked as text marks one names what its section's steps do; read as a line like any other, a heading
+    such as "Configure engines" was taken for a step of its own. Where nothing under it gives a step, it is read as any
+    other line."""
+    page = ("# Setting up the loom\n## Thread the warp\n1. Open the back beam.\n2. Pull each thread through a heddle.\n"
+            "## Save your pattern\nThe pattern is kept between sessions.")
+    assert steps_in(page) == ["Open the back beam", "Pull each thread through a heddle", "Save your pattern"]
+
+
+def test_a_bracket_closed_within_a_step_is_part_of_it(the_parse):
+    """A step that says what a control looks like in brackets keeps the bracket that closes it; a bracket left open by
+    its own words reads as a slip of the page, and a step wholly in brackets is read without them."""
+    assert steps_in("Tap the Send button (the paper plane).") == ["Tap the Send button (the paper plane)"]
+    assert steps_in("(Close the lid.)") == ["Close the lid"]

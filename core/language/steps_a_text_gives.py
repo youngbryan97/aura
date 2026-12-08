@@ -17,6 +17,10 @@ A step is its verb and what it acts on, in the text's own words: without who is 
 "please"), when ("then", "first"), the other steps, or a clause of when, why or what comes of it hanging from it.
 What it acts on keeps the words that say which one ("the card that says Play Chess").
 
+A heading names what the steps of its section do, as text marks it ("## Configure engines", core/search/page_text.py):
+where the section under it gives steps, its own words are no step of their own. A heading with no steps under it is
+read as any other line.
+
 A path through menus ("open Start > Settings > Devices") stands for one thing however many words it has. Parsed as it
 is written, each ">" ends a sentence, and its items are read as steps of their own ("Display Show grid") or as none. So
 the parse is given each path as "it", one word that stands for one thing, and the step is given back in the text's own
@@ -53,6 +57,8 @@ _BESIDE_IT = frozenset({"advcl", "parataxis", "discourse", "vocative", "list"})
 _SAID_BEFORE_IT = frozenset({"nsubj", "aux", "advmod", "cc", "mark", "punct", "discourse", "expl"})
 #: The brackets that set what is in them beside what is said.
 _OPENS, _CLOSES = frozenset("([{"), frozenset(")]}")
+#: How plain text marks a heading and its level: as many "#" as the level, and a space.
+_A_HEADING = re.compile(r"^(#{1,6}) (?=\S)")
 #: The coordinator that offers what it joins as a choice, one of them to be taken, where "and" and "then" add one to
 #: another.
 _ONE_OF = frozenset({"or"})
@@ -194,7 +200,10 @@ def _step_text(sentence: _Sentence, verb: Any, steps: set[int], text: str, back:
     kept = [w for w in sentence.subtree(verb) if int(w.id) not in skip]
     while kept and kept[0].upos == "PUNCT":
         kept.pop(0)
-    while kept and kept[-1].upos == "PUNCT":
+    # A bracket closing one opened within the step is part of it ("add an engine (like the one you use)").
+    while kept and kept[-1].upos == "PUNCT" and not (
+            kept[-1].text in _CLOSES
+            and sum(w.text in _OPENS for w in kept) >= sum(w.text in _CLOSES for w in kept)):
         kept.pop()
     said = ""
     for before, word in zip([None, *kept[:-1]], kept, strict=True):
@@ -356,9 +365,11 @@ def steps_in(text: str, toward: str = "") -> list[str]:
     is taken, where it is given and her sense of what words mean can be had; else each is given in turn."""
     found: list[tuple[str, int | None]] = []
     offered: list[list[int]] = []
-    for line in str(text or "").splitlines():
-        if not line.strip():
-            continue
+    lines = [line for line in str(text or "").splitlines() if line.strip()]
+    levels = [len(heading.group(1)) if (heading := _A_HEADING.match(line)) else 0 for line in lines]
+    from_line: list[int] = []
+    for at_line, line in enumerate(lines):
+        line = _A_HEADING.sub("", line, count=1)
         held, back = _paths_held(line)
         for parsed in parse(held):
             sentence = _Sentence(parsed)
@@ -370,6 +381,7 @@ def steps_in(text: str, toward: str = "") -> list[str]:
             alone = _a_path_alone(sentence, line, back)
             if alone and not steps:
                 found.append((alone, None))
+                from_line.append(at_line)
             for verb in steps:
                 step = _step_text(sentence, verb, at, line, back)
                 if not step:
@@ -377,14 +389,32 @@ def steps_in(text: str, toward: str = "") -> list[str]:
                 subject = sentence.subject(verb)
                 if subject is not None and sentence.set_off(subject, verb) and _a_path(subject, line, back):
                     found.append((_a_path(subject, line, back), None))
+                    from_line.append(at_line)
                 among = next((first + n for n, one in enumerate(choices) if int(verb.id) in one), None)
                 if among is not None:
                     offered[among].append(len(found))
                 found.append((step, among))
+                from_line.append(at_line)
+    named = _headings_of_steps(levels, from_line)
     taken = _taken_of(toward, [[found[i][0] for i in one] for one in offered])
     return [press for at, (step, among) in enumerate(found)
-            if among is None or taken.get(among) is None or offered[among][taken[among]] == at
+            if from_line[at] not in named
+            and (among is None or taken.get(among) is None or offered[among][taken[among]] == at)
             for press in _one_press_each(step)]
+
+
+def _headings_of_steps(levels: list[int], from_line: list[int]) -> set[int]:
+    """The lines that head a section giving steps of its own: a heading's section runs to the next heading of its level
+    or above."""
+    giving = set(from_line)
+    named = set()
+    for at, level in enumerate(levels):
+        if not level:
+            continue
+        end = next((n for n in range(at + 1, len(levels)) if 0 < levels[n] <= level), len(levels))
+        if giving & set(range(at + 1, end)):
+            named.add(at)
+    return named
 
 
 def _a_path(word: Any, line: str, back: Any) -> str:

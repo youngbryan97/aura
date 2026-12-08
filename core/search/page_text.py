@@ -57,6 +57,22 @@ def _numbered_as_shown(root: Any) -> bool:
     return numbered
 
 
+def _headed_as_shown(root: Any) -> bool:
+    """Each heading under ``root`` begun with as many "#" as its level ("## Restore a file"), as plain text marks one.
+    Whether any was. Markup says which lines name a section; read as text, a heading was a line like any others, and
+    one that names what its section's steps do ("Configure Engines") was taken for a step of its own."""
+    from bs4 import NavigableString
+
+    headed = False
+    for heading in root.find_all(re.compile(r"^h[1-6]$")):
+        first = next((text for text in heading.find_all(string=True)
+                      if type(text) is NavigableString and text.strip()), None)
+        if first is not None:
+            first.replace_with(f"{'#' * int(heading.name[1])} {first.lstrip()}")
+            headed = True
+    return headed
+
+
 def the_page_text(raw_html: str) -> tuple[str, bool]:
     """The text of a page's own content, and whether its markup said which part that is.
 
@@ -90,8 +106,10 @@ def the_page_text(raw_html: str) -> tuple[str, bool]:
     for tag in around:
         tag.decompose()
     if root is soup and not around:
-        return (_html_to_text(str(soup)) if _numbered_as_shown(soup) else _html_to_text(raw_html)), False
+        numbered, headed = _numbered_as_shown(soup), _headed_as_shown(soup)
+        return (_html_to_text(str(soup)) if numbered or headed else _html_to_text(raw_html)), False
     _numbered_as_shown(root)
+    _headed_as_shown(root)
     return _html_to_text(str(root)), True
 
 
