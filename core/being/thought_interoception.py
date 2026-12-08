@@ -460,11 +460,7 @@ class ThoughtInteroceptionEngine:
         self._offer_epistemic_reach(felt)
 
     def _offer_epistemic_reach(self, felt: FeltThought) -> None:
-        """Hand contested foreground thoughts to the external-verification organ.
-
-        The reach organ applies its own thresholds, budgets, and the operator's
-        deny-by-default host allowlist; this is only the sensory hand-off.
-        """
+        """Offer contested foreground thoughts for bounded local verification."""
         if not felt.foreground:
             return
         try:

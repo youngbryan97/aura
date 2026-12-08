@@ -26,7 +26,7 @@ class _Source:
 
 
 def test_two_independent_sources_verify_a_claim_and_it_is_not_fetched_again():
-    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine
+    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine, check_asked
     from core.epistemics.what_she_has_verified import VERIFIED, her_verified_facts
 
     sources = [_Source("wikipedia", "https://en.wikipedia.org/wiki/Eiffel_Tower",
@@ -35,35 +35,36 @@ def test_two_independent_sources_verify_a_claim_and_it_is_not_fetched_again():
                        "In Paris the Eiffel Tower opened to the public in 1889.")]
     gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
     engine = EpistemicReachEngine(gateway=gateway, sources=sources)
-    felt = SimpleNamespace(fingerprint="f1", spikes=[])
-
-    first = asyncio.run(engine._verify_async(CLAIM, felt))
-    assert first.verdict == VERDICT_SUPPORTED and [s.asked for s in sources] == [1, 1]  # both read, not only the first
+    first = check_asked(CLAIM, timeout_s=5, reach=engine)
+    assert [reading.verdict for reading in first] == [VERDICT_SUPPORTED, VERDICT_SUPPORTED]
+    assert [s.asked for s in sources] == [1, 1]
     kept = her_verified_facts().get(CLAIM)
     assert kept.status == VERIFIED and {a.publisher for a in kept.attestations} == {"wikimedia", "culture.gouv.fr"}
 
-    again = asyncio.run(engine._verify_async(CLAIM, felt))
-    assert again.verdict == VERDICT_SUPPORTED and "verified before" in again.reason
+    again, = check_asked(CLAIM, timeout_s=5, reach=engine)
+    assert again.verdict == VERDICT_SUPPORTED and again.from_retained_readings
     assert [s.asked for s in sources] == [1, 1]  # answered from what she kept: nothing fetched
 
 
 def test_one_source_alone_is_kept_and_not_verified():
-    from core.epistemics.epistemic_reach import VERDICT_INCONCLUSIVE, EpistemicReachEngine
+    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine, check_asked
     from core.epistemics.what_she_has_verified import SINGLE_SOURCE, her_verified_facts
 
     source = _Source("wikipedia", "https://en.wikipedia.org/wiki/Eiffel_Tower",
                      "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889.")
     gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
     engine = EpistemicReachEngine(gateway=gateway, sources=[source])
-    verdict = asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
-    assert verdict.verdict == VERDICT_INCONCLUSIVE and not verdict.basis
+    reading, = check_asked(CLAIM, timeout_s=5, reach=engine)
+    assert reading.verdict == VERDICT_SUPPORTED and not reading.basis
     assert her_verified_facts().get(CLAIM).status == SINGLE_SOURCE
-    asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
+    check_asked(CLAIM, timeout_s=5, reach=engine)
     assert source.asked == 2  # a single source settles nothing, so it is read again
 
 
 def test_background_verdict_uses_the_deciding_evidence_even_when_the_first_source_disagrees(monkeypatch):
-    from core.epistemics.epistemic_reach import VERDICT_CONTRADICTED, VERDICT_SUPPORTED, EpistemicReachEngine, ReachVerdict
+    from core.epistemics.epistemic_reach import (
+        VERDICT_CONTRADICTED, VERDICT_SUPPORTED, EpistemicReachEngine, ReachVerdict, check_asked,
+    )
 
     contrary = _Source("news", "https://www.reuters.com/eiffel", "Report with an incorrect date")
     first = _Source("wiki", "https://en.wikipedia.org/wiki/Eiffel_Tower", "First independent account")
@@ -77,11 +78,12 @@ def test_background_verdict_uses_the_deciding_evidence_even_when_the_first_sourc
     gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
     engine = EpistemicReachEngine(gateway=gateway, sources=[contrary, first, second])
     felt = SimpleNamespace(fingerprint="f1", spikes=[])
-    result = asyncio.run(engine._verify_async(CLAIM, felt))
-    assert result.verdict == VERDICT_SUPPORTED and not result.from_retained_readings
-    assert [reading.url for reading in result.basis] == [first.url, second.url]
+    assert asyncio.run(engine._verify_async(CLAIM, felt)) is None
+    assert not any(source.asked for source in (contrary, first, second))
+    assert len(check_asked(CLAIM, timeout_s=5, reach=engine)) == 3
     retained = asyncio.run(engine._verify_async(CLAIM, felt))
-    assert retained.from_retained_readings and retained.basis == result.basis
+    assert retained.verdict == VERDICT_SUPPORTED and retained.from_retained_readings
+    assert [reading.url for reading in retained.basis] == [first.url, second.url]
     assert [source.asked for source in (contrary, first, second)] == [1, 1, 1]
 
 
@@ -149,7 +151,7 @@ def test_claim_readers_identify_retrieved_material_before_selecting_passage():
 def test_a_reputable_site_on_the_allowlist_is_a_second_publisher_and_a_claim_is_verified():
     import json
 
-    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine
+    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine, check_asked
     from core.epistemics.searched_sources import searched_sources
     from core.epistemics.what_she_has_verified import VERIFIED, her_verified_facts
 
@@ -167,8 +169,8 @@ def test_a_reputable_site_on_the_allowlist_is_a_second_publisher_and_a_claim_is_
     assert [s.NAME for s in searched_sources(gateway.policy)] == ["searched:open"]
 
     engine = EpistemicReachEngine(gateway=gateway)
-    verdict = asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
-    assert verdict.verdict == VERDICT_SUPPORTED
+    verdicts = check_asked(CLAIM, timeout_s=5, reach=engine)
+    assert any(verdict.verdict == VERDICT_SUPPORTED for verdict in verdicts)
     kept = her_verified_facts().get(CLAIM)
     assert kept.status == VERIFIED and {a.publisher for a in kept.attestations} == {"wikimedia", "britannica.com"}
     from urllib.parse import urlparse
@@ -197,8 +199,8 @@ def test_the_operators_reputable_list_admits_its_hosts_and_what_is_under_them_fo
     assert not ReachPolicy().reads("www.cdc.gov"), "without @reputable the list is not read"
 
 
-def test_a_search_is_read_until_what_was_read_settles_the_claim():
-    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine
+def test_an_explicit_check_reads_past_duplicate_sources():
+    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, EpistemicReachEngine, check_asked
     from core.epistemics.what_she_has_verified import VERIFIED, her_verified_facts
 
     found = ["https://www.britannica.com/topic/Eiffel-Tower", "https://www.culture.gouv.fr/eiffel",
@@ -210,10 +212,10 @@ def test_a_search_is_read_until_what_was_read_settles_the_claim():
     gateway = _AllowlistGateway({"html.duckduckgo.com", "www.britannica.com", "www.culture.gouv.fr",
                                  "www.nationalgeographic.com", "www.reuters.com"}, pages)
     engine = EpistemicReachEngine(gateway=gateway)
-    verdict = asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
-    assert verdict.verdict == VERDICT_SUPPORTED and her_verified_facts().get(CLAIM).status == VERIFIED
+    verdicts = check_asked(CLAIM, timeout_s=5, reach=engine)
+    assert any(verdict.verdict == VERDICT_SUPPORTED for verdict in verdicts)
+    assert her_verified_facts().get(CLAIM).status == VERIFIED
     assert any("nationalgeographic" in u for u in gateway.asked), "the second page was a copy"
-    assert not any("reuters" in u for u in gateway.asked), "settled after two independent readings"
 
 
 def test_a_passage_with_every_word_of_a_claim_that_does_not_state_it_does_not_support_it():

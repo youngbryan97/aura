@@ -3,9 +3,9 @@
 The thought-interoception organ can now *measure* when an answer felt
 contested as it formed (low felt confidence, surprisal spikes on specific
 words). This module is the outward half of that sense: when a foreground
-reply felt shaky, Aura reaches beyond her own runtime — through the governed
-reach gateway — checks the shakiest claim against an external reference
-source, and acts on the verdict:
+reply felt shaky, Aura checks a claim against exact computation and retained
+verification. A separate, explicit request to check a claim may consult the
+governed reach gateway. Both paths record where their verdicts came from:
 
 * **SUPPORTED / CONTRADICTED** verdicts become ground-truth pairs in the
   interoception organ (:meth:`record_ground_truth`), so "does felt confidence
@@ -19,8 +19,8 @@ Governance, inherited and added — this organ cannot exceed the operator:
 
 * All network egress goes through :class:`core.skills.reach_gateway.ReachGateway`
   — deny-by-default; a host reachable only if the *operator* allowlisted it in
-  ``AURA_REACH_READ_HOSTS``. No allowlisted reference host ⇒ the organ is
-  dormant (and says so in ``stats()``), never an error.
+  ``AURA_REACH_READ_HOSTS``. With no permitted host, local verification still
+  runs and the explicit check cannot read a new source.
 * GET-only. This organ performs no mutating reach, ever.
 * Hard budgets: at most one claim per reply, ``AURA_EPISTEMIC_REACH_PER_HOUR``
   verifications per rolling hour (default 6), a bounded work queue that drops
@@ -447,7 +447,7 @@ def check_arithmetic_claim(claim: str, fingerprint: str = "") -> ReachVerdict | 
 
 
 class EpistemicReachEngine:
-    """Turns measured felt doubt into governed, budgeted external verification."""
+    """Check felt doubt locally and handle explicit requests for governed research."""
 
     SERVICE_NAME = "epistemic_reach"
 
@@ -524,11 +524,6 @@ class EpistemicReachEngine:
         """Why the organ would not act right now ('' means it can act)."""
         if not self.enabled():
             return "disabled by AURA_EPISTEMIC_REACH"
-        if not self._permitted_sources():
-            return (
-                "no reference source host on the operator read allowlist "
-                "(AURA_REACH_READ_HOSTS) — deny-by-default, organ dormant"
-            )
         return ""
 
     def _budget_available(self) -> bool:
@@ -561,8 +556,6 @@ class EpistemicReachEngine:
             if not str(getattr(felt, "text_excerpt", "") or "").strip():
                 return False
             fingerprint = str(getattr(felt, "fingerprint", "") or "").strip()
-            if not self._permitted_sources():
-                return False
             with self._lock:
                 duplicate_cutoff = time.time() - 3600.0
                 self._recent_fingerprints = {
@@ -734,11 +727,7 @@ class EpistemicReachEngine:
 
     # ── the verification cycle ───────────────────────────────────────────────
     def process_one(self, felt: Any) -> ReachVerdict | None:
-        """Run one full felt-trace → claim → external check → effects cycle.
-
-        Synchronous (the worker thread owns it); tests call it directly with an
-        injected gateway. Returns the verdict, or None when nothing was checkable.
-        """
+        """Run one local check of a felt trace, with effects only on a grounded verdict."""
         return self._process_one(felt, budget_reserved=False)
 
     def _process_one(self, felt: Any, *, budget_reserved: bool) -> ReachVerdict | None:
@@ -855,25 +844,9 @@ class EpistemicReachEngine:
         computed = await asyncio.to_thread(check_arithmetic_claim, claim, fingerprint)
         if computed is not None:
             return computed
-        settled = _settled_verdict(claim, fingerprint, retained=True)
-        if settled is not None:
-            return settled
-        gateway = self._resolve_gateway()
-        if gateway is None:
-            return None
-        read = False
-        async for _verdict in _readings(self, gateway, claim, felt, fingerprint):
-            read = True
-            settled = _settled_verdict(claim, fingerprint, retained=False)
-            if settled is not None:
-                # What was read settles it: the rest of what a search found is not fetched.
-                return settled
-        return ReachVerdict(
-            verdict=VERDICT_INCONCLUSIVE,
-            claim=claim,
-            fingerprint=fingerprint,
-            reason="source readings did not settle the claim" if read else "no reference source returned evidence",
-        )
+        # Model surprise has no authority to disclose a draft or any of its
+        # source material. A new external reading requires a separate request.
+        return await asyncio.to_thread(_settled_verdict, claim, fingerprint, retained=True)
 
     def _judged_and_kept(self, claim: str, reading: SourceReading, fingerprint: str, source: Any) -> ReachVerdict | None:
         """A source's verdict on the claim, kept; None when its text is refused as untrusted."""
