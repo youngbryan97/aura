@@ -210,11 +210,12 @@ async def read_named_work_record(said: str, *, session_id: str) -> str:
 
 
 async def take_up_what_is_asked(
-    said: str, *, session_id: str, attachments: Sequence[str] = (), typed: str = "",
+    said: str, *, session_id: str, typed: str, attachments: Sequence[str] = (),
     on_admitted: Callable[[str], None] | None = None,
 ) -> bool:
-    """Take up what this turn was read as asking for; whether her turn is now about work of hers. ``typed`` is what was typed
-    of it (``typed_by_them``)."""
+    """Take up work only where the current turn contains words supplied as the speaker's own."""
+    if not typed.strip():
+        return False
     asked = this_turn()
     if asked is None or asked.said != said:
         return False
@@ -459,11 +460,10 @@ async def ask_them(request: Request, ask: Ask) -> None:
 
 
 def typed_by_them(body: Any) -> str:
-    """The part of a message that was typed, with what was pasted or quoted in it left out. Where its surface does not say
-    what was pasted, or names a part the message does not have, what is quoted is all that can be told from it."""
+    """Project the speaker's own text using the reported paste spans and blockquotes."""
     message, pasted = str(body.message or ""), body.pasted or ()
     if any(not 0 <= start < end <= len(message) for start, end in pasted):
-        pasted = ()
+        return ""
     typed = list(message)
     for start, end in pasted:
         typed[start:end] = " " * (end - start)

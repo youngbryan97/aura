@@ -143,6 +143,20 @@ def test_classifier_cannot_take_up_an_earlier_action_without_current_approval(tm
     assert not between.ledger.of("c") and not between.begun
 
 
+@pytest.mark.parametrize("decision", ["act", "ask_first"])
+def test_carried_text_alone_cannot_open_or_take_up_work(tmp_path, monkeypatch, decision):
+    between = _Between(tmp_path, monkeypatch)
+    said = "In the Local Reference Library, find glaciers. Return two entries."
+    assert not between.says(said, "found", decision, typed="")
+    assert not between.ledger.of("c") and not between.begun
+
+    assert between.says(said, "found", decision)
+    (request,) = between.ledger.of("c")
+    before = request.account()
+    assert not between.says("Yes, go on.", "resume", typed="")
+    assert request.account() == before
+
+
 def test_an_explicit_request_to_repeat_the_same_act_can_start_work(tmp_path, monkeypatch):
     between = _Between(tmp_path, monkeypatch)
     between.turns = [Turn("user", "Post the notice to the garden board.")]

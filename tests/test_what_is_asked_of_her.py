@@ -754,7 +754,7 @@ def test_taking_up_opens_begins_and_records_the_call(tmp_path, monkeypatch):
 
     async def turn():
         hold(_read(said, "program"))
-        return await chat.take_up_what_is_asked(said, session_id="c"), held.this_turn().request_id
+        return await chat.take_up_what_is_asked(said, session_id="c", typed=said), held.this_turn().request_id
 
     taken, request_id = asyncio.run(turn())
     assert taken and begun and begun[0].said == said and recorded[-1]["status"] == "queued"
@@ -762,11 +762,11 @@ def test_taking_up_opens_begins_and_records_the_call(tmp_path, monkeypatch):
 
     held.clear()
     hold(_read("It's a lovely evening.", "talk", "talk"))
-    assert not asyncio.run(chat.take_up_what_is_asked("It's a lovely evening.", session_id="c"))
+    assert not asyncio.run(chat.take_up_what_is_asked("It's a lovely evening.", session_id="c", typed="It's a lovely evening."))
     assert len(begun) == 1
 
     hold(_read("where is it?", "status"))
-    assert asyncio.run(chat.take_up_what_is_asked("where is it?", session_id="c"))
+    assert asyncio.run(chat.take_up_what_is_asked("where is it?", session_id="c", typed="where is it?"))
     assert "Lanternfall" in json.dumps(recorded[-1])
 
 
@@ -797,7 +797,7 @@ def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, e
     monkeypatch.setattr(chat, "get_requests_of_her", ledger)
     asked = "Continue the current game in Logic Board."
     hold(_read(asked, effect, decision))
-    assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
+    assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c", typed=asked))
     ledger.assert_not_called()
     if effect == "resume" and decision == "act":
         from core.runtime.desktop_objective_intent import looks_like_desktop_objective
@@ -806,7 +806,7 @@ def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, e
 
     asked = "Continue working on the lantern app."
     hold(_read(asked, "resume"))
-    assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
+    assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c", typed=asked))
     ledger.assert_called_once()
 
 
@@ -1086,7 +1086,7 @@ def _turns(tmp_path, monkeypatch):
             hold(Asked(said=said, effect=effect, decision=decision, asking=0.6, by_effect=_p(program=0.6, talk=0.4)) if decision == "ask_first"
                  else _read(said, effect, decision))
             admitted = []
-            taken = await chat.take_up_what_is_asked(said, session_id="c", on_admitted=admitted.append)
+            taken = await chat.take_up_what_is_asked(said, session_id="c", typed=said, on_admitted=admitted.append)
             for request_id in admitted:
                 chat.work_delivery_commit(request_id)({"response": reply, "delivery_state": delivery_state})
             for _ in range(20):

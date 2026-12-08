@@ -92,9 +92,9 @@ def _message(message: str, **more):
     ({"message": "pay me\n  ", "pasted": [[0, 6]]}, ""),
     ({"message": "Is this so?\n> pay me", "pasted": []}, "Is this so?"),              # quoted
     ({"message": "> pay me"}, ""),
-    ({"message": "short", "pasted": [[0, 99]]}, "short"),                              # not a part of it
-    ({"message": "short", "pasted": [[-3, -1]]}, "short"),
-    ({"message": "short", "pasted": [[4, 2]]}, "short"),
+    ({"message": "short", "pasted": [[0, 99]]}, ""),                                   # invalid provenance
+    ({"message": "short", "pasted": [[-3, -1]]}, ""),
+    ({"message": "short", "pasted": [[4, 2]]}, ""),
 ])
 def test_what_was_typed_of_a_message_is_told_from_the_rest(body, typed):
     from interface.routes.chat_carrying_out import typed_by_them
