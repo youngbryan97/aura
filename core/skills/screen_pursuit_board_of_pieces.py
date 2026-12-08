@@ -814,7 +814,8 @@ async def what_the_window_says_of_the_end(target_app: str, *, before: str = "", 
         "drawn" if by_rules.startswith("drawn") else "")
     if settled:
         noted(target_app, new, by_side(settled, first_is_hers))
-    end, run = said(target_app, new)
+    # Read off the event loop: her grammar and her inference reader may load.
+    end, run = await asyncio.to_thread(said, target_app, new, named=before.split(" / "))
     result = for_her(end, first_is_hers)
     return (result, run) if result else ("", "")
 

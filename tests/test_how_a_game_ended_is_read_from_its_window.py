@@ -68,10 +68,16 @@ def test_what_the_window_showed_at_endings_her_rules_settled_says_how_one_ended_
     assert _read(first_is_hers=False)[0] == "won"
 
 
-def test_endings_of_one_kind_alone_tell_nothing_apart(window) -> None:
+def test_endings_of_one_kind_alone_leave_words_that_name_no_side_unread(window) -> None:
     _read(by_rules="won:1", first_is_hers=True)
     _read(by_rules="won:1", first_is_hers=True)
+    # A button that came up at every ending she has seen says nothing of this one.
+    window[:] = ["Aura vs. Stockfish", "New Game", "Analyze"]
     assert _read() == ("", "")
+    # What the window says of a side it named is read. LIVE 7 December 2026 every ending her rules had settled was a
+    # loss, and "0-1" and "Black wins" went unread after another.
+    window[:] = AFTER_THE_GAME
+    assert _read() == ("lost", "Black wins")
 
 
 def test_words_seen_at_endings_of_both_kinds_say_neither(window) -> None:
