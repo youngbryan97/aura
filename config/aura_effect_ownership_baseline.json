@@ -5489,6 +5489,22 @@
       "scope": "<module>._CarriesTheBubble.persist_bubble_position"
     },
     {
+      "callee": "<file_write_gateway>.ensure_directory",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/perception/kinds_named_by_drawn_symbols.py",
+      "scope": "<module>.drawn_symbols"
+    },
+    {
+      "callee": "<file_write_gateway>.write_bytes",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/perception/kinds_named_by_drawn_symbols.py",
+      "scope": "<module>.drawn_symbols"
+    },
+    {
       "callee": "<file_write_gateway>.append_text_async",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17674,6 +17690,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "ae9880f3412eed2dbb6711d2ff7d372d4570125bb94f7b3f4815c19cebaa2202",
+  "inventory_sha256": "e01ca0cb7e2bd525f2f93f0a21e32d2dd86a6fe407a06f24c8dd05ed25c71f1f",
   "schema_version": 1
 }
