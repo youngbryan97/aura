@@ -103,6 +103,19 @@ def test_a_slate_uses_the_same_regard_as_individual_options(record):
     assert record.regards_for_texts(options) == [record.regard_for_text(option) for option in options]
 
 
+def test_regard_requires_the_named_subject_of_the_record(record):
+    institute = "topic:tide pools research institute"
+    record.met([institute], -0.8, reachable=[institute], labels={institute: "Tide Pools Research Institute"})
+    assert record.regard_for_text("Read about Tide Pools Research Institute") == 0.0
+    assert record.regard_for_text("Read about tide poolside access") == 0.0
+    assert record.regard_for_text("Read about tide pools") > 0.3
+
+    other_ines = "person:other-ines"
+    record.met([other_ines], -0.8, reachable=[other_ines], labels={other_ines: "Ines"})
+    assert record.regard_for_text("Write to Ines") == 0.0
+    assert record.regard_for_text("Send this to Marekian") == 0.0
+
+
 @pytest.mark.asyncio
 async def test_arbiter_reads_a_whole_slate_off_the_event_loop(record, monkeypatch):
     import threading

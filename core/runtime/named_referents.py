@@ -29,7 +29,8 @@ def named_referents[T](text: str, labels: Mapping[T, Iterable[str]]) -> tuple[T,
     mentions = []
     for identity, names in labels.items():
         for name in {name_key(name) for name in names if name} - {""}:
-            mentions.extend((*match.span(), identity) for match in re.finditer(_name_pattern(name), words))
+            if name in words:
+                mentions.extend((*match.span(), identity) for match in re.finditer(_name_pattern(name), words))
 
     winners = {}
     furthest_end = -1

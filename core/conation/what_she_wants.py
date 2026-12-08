@@ -86,6 +86,7 @@ from core.conation.what_her_talk_is_about import WhatHerTalkIsAbout, terms_of
 from core.conation.what_she_cares_about import WhatSheCaresAbout
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+from core.runtime.named_referents import name_key, named_referents
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.Conation.Wants")
@@ -844,24 +845,31 @@ class WhatSheWants(_WantReadouts):
 
     def regards_for_texts(self, texts: Iterable[str]) -> list[float]:
         """Read an option slate against one snapshot of what she has met."""
-        lowered = [" ".join(str(text or "").lower().split()) for text in texts]
-        strongest = [0.0] * len(lowered)
-        if not any(lowered):
-            return strongest
+        slate = tuple(str(text or "").strip() for text in texts)
+        if not any(slate):
+            return [0.0] * len(slate)
         with self._lock:
             things = [(thing.label, thing.liking, thing.good, thing.contacts) for thing in self._things.values()]
             good_turns, turns = self._good_turns, self._turns
+        records: dict[str, list[tuple[float, int, int]]] = {}
         for label, liking, good, contacts in things:
             # A thing read from her library is called by its name without its sense: "Parameter" of
             # "Parameter (computer programming)".
-            name = name_of(label).lower()
-            if len(name) <= 2:
-                continue
-            named = [index for index, text in enumerate(lowered)
-                     if abs(liking) > abs(strongest[index]) and name in text]
-            if named and _verdict(good, contacts, good_turns, turns) is not None:
-                for index in named:
-                    strongest[index] = liking
+            name = name_key(name_of(label))
+            if len(name) > 2:
+                records.setdefault(name, []).append((liking, good, contacts))
+        labels = {name: (name,) for name in records}
+        strongest = []
+        for text in slate:
+            witnessed = []
+            for name in named_referents(text, labels):
+                subjects = records[name]
+                if len(subjects) != 1:
+                    continue
+                (liking, good, contacts), = subjects
+                if _verdict(good, contacts, good_turns, turns) is not None:
+                    witnessed.append(liking)
+            strongest.append(max(witnessed, key=abs, default=0.0))
         return strongest
 
     # ── what she wants ───────────────────────────────────────────────────
