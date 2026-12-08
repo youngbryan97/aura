@@ -545,7 +545,6 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         return "", None, raw
 
     @staticmethod
-    @staticmethod
     def candidate_pool(limit: int) -> int:
         """How many candidates to fetch when something downstream will choose among them.
 
@@ -557,7 +556,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         return min(100, max(limit, limit * 6, 32))
 
     def _search_gateway_records_sync(
-        self, query: str, limit: int = 5, *,
+        self, query: str | None, limit: int = 5, *,
         admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
     ) -> list[dict[str, Any]]:
         """Search gateway records via the shared in-memory index.
@@ -567,8 +566,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         tool execution, and the original read-and-parse-2000-JSON-files
         implementation produced multi-second live event-loop stalls.
         """
-        query_text = str(query or "").strip()
-        if not query_text:
+        if (query is None and admits is None) or (query is not None and not query.strip()):
             return []
 
         try:
@@ -579,12 +577,19 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             root = state_root() / "memory"
         from core.memory.gateway_record_index import get_gateway_record_index
 
+        index = get_gateway_record_index(root)
+        if query is None and admits is not None:
+            matches = ((None, entry) for entry in index.recent_matching(limit, admits=admits))
+        else:
+            matches = index.search(query or "", limit=limit, admits=admits)
         results: list[dict[str, Any]] = []
-        for score, entry in get_gateway_record_index(root).search(query_text, limit=limit, admits=admits):
+        for score, entry in matches:
+            metadata = self._safe_metadata(entry.metadata)
+            metadata.setdefault("timestamp", entry.written_at)
             results.append(
                 self._normalize_memory_result(
                     content=entry.content,
-                    metadata=self._safe_metadata(entry.metadata),
+                    metadata=metadata,
                     memory_id=entry.memory_id,
                     score=score,
                 )
@@ -592,7 +597,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         return results
 
     async def _search_gateway_records(
-        self, query: str, limit: int = 5, *,
+        self, query: str | None, limit: int = 5, *,
         admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
     ) -> list[dict[str, Any]]:
         """Search strict-runtime MemoryWriteGateway records.
@@ -616,6 +621,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         filter_key: str,
         filter_value: str | None,
         limit: int,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
     ) -> list[dict[str, Any]]:
         normalized: list[dict[str, Any]] = []
         if not records:
@@ -627,6 +633,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 if str(metadata.get(filter_key, "")).strip() != filter_value:
                     continue
             content = str(record.get("content") or record.get("text") or "")
+            if admits is not None and not admits(content, metadata):
+                continue
             normalized.append(
                 self._normalize_memory_result(
                     content=content,
@@ -637,7 +645,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             )
 
         normalized.sort(
-            key=lambda item: float(item["metadata"].get("timestamp", 0.0) or 0.0),
+            key=lambda item: self._interaction_time(item["metadata"]),
             reverse=True,
         )
         return normalized[:limit]
@@ -649,6 +657,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         filter_key: str,
         filter_value: str | None,
         limit: int,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
     ) -> list[dict[str, Any]]:
         if not self.vector:
             return []
@@ -659,6 +668,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 filter_key=filter_key,
                 filter_value=filter_value,
                 limit=limit,
+                admits=admits,
             )
 
         if filter_key and hasattr(self.vector, "_collection"):
@@ -680,15 +690,17 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     filter_key=filter_key,
                     filter_value=filter_value,
                     limit=limit,
+                    admits=admits,
                 )
             except (OSError, ConnectionError, TimeoutError) as e:
                 record_degradation('memory_facade', e)
                 logger.debug("Vector collection metadata query failed: %s", e)
 
+        candidate_limit = self.candidate_pool(limit) if admits is not None else limit
         if hasattr(self.vector, "search_similar"):
-            results = self.vector.search_similar(query or filter_value or "", limit=limit)
+            results = self.vector.search_similar(query or filter_value or "", limit=candidate_limit)
         elif hasattr(self.vector, "search"):
-            results = self.vector.search(query or filter_value or "", limit=limit)
+            results = self.vector.search(query or filter_value or "", limit=candidate_limit)
         else:
             return []
 
@@ -697,6 +709,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             filter_key=filter_key,
             filter_value=filter_value,
             limit=limit,
+            admits=admits,
         )
 
     async def search_by_entity_mention(self, entity_name: str, limit: int = 5) -> list[dict[str, Any]]:
@@ -1209,7 +1222,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 break
         return episodes
 
-    def _hot_memory_visible(self, metadata: dict[str, Any]) -> bool:
+    def _hot_memory_visible(self, metadata: Mapping[str, Any]) -> bool:
         scope = current_shared_past_scope()
         if scope is None or not scope.principal_id or not scope.principal_surface:
             return self._memory_visible_to_principal(metadata, principal_id="", principal_surface="", shared_only=True)
@@ -1779,8 +1792,27 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         return await self.add_memory(content, payload)
 
     async def query_memory(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        """Compatibility API for legacy narrative/semantic recall callers."""
+        """Read committed and legacy memories within the current recall scope."""
+        if limit <= 0:
+            return []
         filter_key, filter_value, semantic_query = self._parse_memory_query(query)
+
+        def admitted(content: str, metadata: Mapping[str, Any]) -> bool:
+            return (
+                self._hot_memory_visible(metadata)
+                and not _probe_harness_reason(content, metadata)
+                and (not filter_key or str(metadata.get(filter_key, "")).strip() == filter_value)
+            )
+
+        committed = await self._search_gateway_records(None if filter_key else semantic_query, limit, admits=admitted)
+
+        def combine(legacy: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            candidates = {(str(item.get("id") or ""), str(item.get("content") or item.get("text") or "")): item
+                          for item in (*legacy, *committed)}
+            return self._filter_vector_records(
+                list(candidates.values()), filter_key=filter_key, filter_value=filter_value, limit=limit,
+                admits=admitted,
+            )
 
         if self.vector:
             try:
@@ -1790,9 +1822,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     filter_key=filter_key,
                     filter_value=filter_value,
                     limit=limit,
+                    admits=admitted,
                 )
                 if results:
-                    return results
+                    return combine(results)
             except (RuntimeError, AttributeError, TypeError, ValueError) as e:
                 record_degradation('memory_facade', e)
                 logger.error("MemoryFacade.query_memory via vector failed: %s", e)
@@ -1802,22 +1835,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 raw_results = await asyncio.to_thread(
                     self.semantic.search_memories,
                     semantic_query or query,
-                    limit,
+                    self.candidate_pool(limit),
                 )
-                return self._filter_vector_records(
-                    [
-                        {
-                            "id": str(item.get("id", "") or ""),
-                            "content": str(item.get("content") or item.get("text") or ""),
-                            "metadata": self._safe_metadata(item.get("metadata")),
-                            "score": item.get("score"),
-                        }
-                        for item in list(raw_results or [])
-                    ],
-                    filter_key=filter_key,
-                    filter_value=filter_value,
-                    limit=limit,
-                )
+                return combine(list(raw_results or []))
             except (OSError, ConnectionError, TimeoutError) as e:
                 record_degradation('memory_facade', e)
                 logger.error("MemoryFacade.query_memory via semantic failed: %s", e)
@@ -1827,19 +1847,14 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 raw_results = await asyncio.to_thread(
                     self.cold.search,
                     semantic_query or query,
-                    limit,
+                    self.candidate_pool(limit),
                 )
-                return self._filter_vector_records(
-                    list(raw_results or []),
-                    filter_key=filter_key,
-                    filter_value=filter_value,
-                    limit=limit,
-                )
+                return combine(list(raw_results or []))
             except (OSError, RuntimeError, TypeError, ValueError) as e:
                 record_degradation("memory_facade", e)
                 logger.error("MemoryFacade.query_memory via cold store failed: %s", e)
 
-        return []
+        return combine([])
 
     def log_event(self, event: Any) -> bool:
         """Lightweight event logger (Sync wrapper for fire-and-forget)."""

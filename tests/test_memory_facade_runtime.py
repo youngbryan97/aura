@@ -1064,6 +1064,45 @@ async def test_recent_interactions_read_canonical_receipts_inside_the_admitted_t
 
 
 @pytest.mark.asyncio
+async def test_legacy_query_reads_committed_records_with_exact_metadata_and_custody(tmp_path, monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.memory import gateway_record_index as index_module
+    from core.memory.memory_write_gateway import ConcreteMemoryWriteGateway
+
+    gateway = ConcreteMemoryWriteGateway(
+        root=tmp_path, governance_decide=lambda **_: {"approved": True, "receipt_id": "journal-consent"},
+    )
+    monkeypatch.setattr(index_module, "_INDEX", None)
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway", lambda: gateway)
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(approve_memory_write=AsyncCallFixture((True, "ok"))),
+    )
+    scope = SharedPastScope("garden-chat", "owner", "owner")
+    own = {"type": "narrative_journal", "conversation_turn": True, "session_id": scope.session_id,
+           "principal_id": scope.principal_id, "principal_surface": scope.principal_surface}
+    facade = MemoryFacade()
+    facade._vector = SimpleNamespace(_store=[
+        {"id": "legacy", "text": "The fern grew a new leaf.", "metadata": {**own, "timestamp": 5.0}},
+        {"id": "unrelated", "text": "Different chat.", "metadata": {**own, "session_id": "other", "timestamp": 40.0}},
+    ])
+    with bind_shared_past_scope(scope):
+        assert await facade.add_memory("Watered the fern.", {**own, "record_id": "kept", "timestamp": 10.0})
+        assert await facade.add_memory(
+            "Foreign fern entry.", {**own, "record_id": "foreign", "principal_id": "guest", "timestamp": 30.0},
+        )
+        assert await facade.add_memory(
+            "Narrative journal is mentioned here.", {
+                **own, "record_id": "wrong-type", "type": "narrative_journal_note", "timestamp": 20.0,
+            },
+        )
+        assert [row["id"] for row in await facade.query_memory("type:narrative_journal", limit=1)] == ["kept"]
+        assert [row["id"] for row in await facade.query_memory("type:narrative_journal", limit=5)] == ["kept", "legacy"]
+        assert [row["id"] for row in await facade.query_memory("watered the fern", limit=5)] == ["kept"]
+    assert await facade.query_memory("type:narrative_journal", limit=5) == []
+
+
+@pytest.mark.asyncio
 async def test_facade_does_not_deliver_episode_text_from_its_stale_vector_copy(monkeypatch):
     facade = MemoryFacade()
     stale = {"id": "old-vector", "content": "Superseded answer",

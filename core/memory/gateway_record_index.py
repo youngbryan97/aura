@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from heapq import nlargest
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -391,6 +392,18 @@ class GatewayRecordIndex:
         snapshot = self._entries
         self._kick_refresh()
         return [entry.detached() for entry in snapshot.values() if entry.metadata.get(key)]
+
+    def recent_matching(
+        self, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool],
+    ) -> list[GatewayRecordEntry]:
+        """Return the newest admitted records without using their text as a query."""
+        snapshot = self._entries
+        self._kick_refresh()
+        found = nlargest(
+            limit, (entry for entry in snapshot.values() if admits(entry.content, MappingProxyType(entry.metadata))),
+            key=lambda entry: (entry.written_at, entry.memory_id),
+        )
+        return [entry.detached() for entry in found]
 
     def search(
         self, query: str, limit: int = 5, *,
