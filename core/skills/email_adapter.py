@@ -44,7 +44,13 @@ from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
 from core.being.welfare_transaction import WelfareTransaction
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty,
+    ArgumentRole,
+    ArgumentType,
+    ClauseContent,
+    LiteralAction,
+    LocatedAction,
+    PrepositionalOperand,
+    QuotedProperty,
 )
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.skills.base_skill import BaseSkill

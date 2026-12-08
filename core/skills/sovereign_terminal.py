@@ -10,9 +10,14 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentType, ClauseContent, LiteralAction, LocatedAction, PrepositionalOperand
-
 from core.config import config
+from core.runtime.argument_types import (
+    ArgumentType,
+    ClauseContent,
+    LiteralAction,
+    LocatedAction,
+    PrepositionalOperand,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 from core.security.execution_authority import (

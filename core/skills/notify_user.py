@@ -5,7 +5,13 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, BaseModel, Field
 
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty,
+    ArgumentRole,
+    ArgumentType,
+    ClauseContent,
+    LiteralAction,
+    LocatedAction,
+    PrepositionalOperand,
+    QuotedProperty,
 )
 from core.runtime.skill_contract import SkillStatus
 from core.senses import notifications
