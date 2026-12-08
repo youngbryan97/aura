@@ -134,14 +134,9 @@ class DreamerV2:
             from core.brain.cognitive.memory_management import MemoryConsolidator
             consolidator = MemoryConsolidator(vector_memory=self.vector_memory)
             results["consolidation"] = await consolidator.consolidate()
-            
-            # --- EXPERIENCE DISTILLATION ---
-            from core.container import ServiceContainer
-            learning_engine = ServiceContainer.get("learning_engine", default=None)
-            if learning_engine:
-                logger.info("Distilling high-level patterns from experiences...")
-                results["experience_distillation"] = await learning_engine.consolidate_experiences()
-            
+            # Her model distilled "learning patterns" from her exchanges here until 7 December 2026, with a confidence it
+            # gave itself, and none was ever kept (core/learning/continuous_learning.py says what is not built yet).
+
             if emitter:
                 emitter.emit("Consolidation", str(results["consolidation"]), level="info")
         except (ImportError, AttributeError, RuntimeError) as e:

@@ -45,7 +45,6 @@
   "core/guardians/threat_watch.py:ThreatWatch.deep_scan": 1,
   "core/intent/intent_gate.py:IntentClassifierQueue._classify_via_llm": 1,
   "core/introspection/inner_monologue.py:InnerMonologue._deepen_with_api": 1,
-  "core/learning/continuous_learning.py:ContinuousLearningEngine.consolidate_experiences": 1,
   "core/memory/sovereign_pruner.py:SovereignPruner._consolidate": 2,
   "core/morality/aggregate_harm.py:AggregateHarmEvaluator.deep_estimate": 1,
   "core/morality/honesty_governor.py:HonestyGovernor.vet_output_deep": 1,
