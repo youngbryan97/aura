@@ -159,6 +159,29 @@ async def test_named_collection_reads_only_its_current_source_and_needs_turn_sco
     assert [row["title"] for row in result["results"]] == ["Glaciers A"]
 
 
+def test_the_same_source_reference_is_parsed_once_for_the_entire_catalog(monkeypatch):
+    from core.cognition import inquiry_sources
+    from core.runtime.inquiry_source_contract import InquirySource
+
+    parsed = []
+    parse = inquiry_sources.parse
+
+    def observe(text):
+        parsed.append(text)
+        return parse(text)
+
+    monkeypatch.setattr(inquiry_sources, "parse", observe)
+    catalog = [InquirySource("local_corpus", f"Shelf {index}", "local_corpus:collection_metadata",
+                             (("collection", f"Shelf {index}"),)) for index in range(512)]
+    wanted = InquirySource("local_corpus", "Watershed Atlas", "local_corpus:collection_metadata",
+                           (("collection", "Watershed Atlas"),))
+    competing = InquirySource("local_corpus", "Watershed Atlas collection", "local_corpus:documents", available=False)
+    catalog.extend((wanted, competing))
+
+    assert inquiry_sources._matching_sources("Watershed Atlas collection", catalog) == {wanted, competing}
+    assert len(parsed) == 2
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("source", "asked", "query"), [
     ("Reference Books", "In your reference books, look up the melting point of gold", "the melting point of gold"),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -97,12 +97,13 @@ def _owned_source_description(mention: str) -> _OwnedSourceDescription | None:
     return _OwnedSourceDescription(name, head.lemma_.casefold(), expressed)
 
 
-def _source_name_matches(mention: str, owned: _OwnedSourceDescription | None, label: str) -> bool:
-    if name_key(mention) == name_key(label):
+def _source_name_matches(mention_key: str, owned: _OwnedSourceDescription | None, label: str) -> bool:
+    label_key = name_key(label)
+    if mention_key == label_key:
         return True
     if owned is None:
         return False
-    if name_key(owned.name) == name_key(label):
+    if name_key(owned.name) == label_key:
         return True
     # Keep every restriction of a possessive source description when matching
     # it against the resource owner's catalog.
@@ -117,24 +118,34 @@ def _source_name_matches(mention: str, owned: _OwnedSourceDescription | None, la
     return owned.modifiers <= observed
 
 
-def _names_source(mention: str, source: InquirySource) -> bool:
-    owned = _owned_source_description(mention)
-    if any(_source_name_matches(mention, owned, label) for label in (source.label, *source.aliases)):
-        return True
-    parameters = dict(source.parameters)
-    if not parameters:
-        return False
+def _source_parameter(mention: str) -> tuple[str, str] | None:
     phrase = parse("in " + mention)
     if phrase is None:
-        return False
+        return None
     arguments = [word for word in phrase[0].children if word.dep_ == "pobj"]
     if len(arguments) != 1:
-        return False
+        return None
     kind, = arguments
-    if kind.lemma_ not in parameters or kind.i != len(phrase) - 1:
-        return False
+    if kind.i != len(phrase) - 1:
+        return None
     name = " ".join(word.text for word in kind.subtree if word != kind and word.dep_ != "det")
-    return name_key(name) == name_key(parameters[kind.lemma_])
+    return kind.lemma_, name_key(name)
+
+
+def _matching_sources(mention: str, sources: Iterable[InquirySource]) -> set[InquirySource]:
+    """Read the reference once before comparing it to the current holdings."""
+    candidates = tuple(sources)
+    if not candidates:
+        return set()
+    key = name_key(mention)
+    owned = _owned_source_description(mention)
+    parameter = _source_parameter(mention) if any(source.parameters for source in candidates) else None
+    return {
+        source for source in candidates
+        if any(_source_name_matches(key, owned, label) for label in (source.label, *source.aliases))
+        or (parameter is not None and any(field == parameter[0] and name_key(value) == parameter[1]
+                                          for field, value in source.parameters))
+    }
 
 
 def _active_scope() -> SharedPastScope | None:
@@ -201,8 +212,7 @@ def _other_source_named(mention: str, chosen: InquirySource) -> bool:
     candidates = set()
     for registration in discoverable_skills().values():
         if getattr(registration, "enabled", True):
-            candidates.update(source for source in registered_inquiry_sources(resolve_skill_target(registration))
-                              if _names_source(mention, source))
+            candidates.update(_matching_sources(mention, registered_inquiry_sources(resolve_skill_target(registration))))
     return len(candidates) == 1 and next(iter(candidates)) != chosen
 
 
@@ -273,7 +283,7 @@ def _read_direct_source(
                 mention = " ".join(text(*span(word, word)) for word in noun.subtree
                                    if word not in excluded and (word.dep_ != "det" or word.head != noun)
                                    and (not nominal or word != noun))
-                matches = {source for source in sources if _names_source(mention, source)}
+                matches = _matching_sources(mention, sources)
                 if matches:
                     readings.append((predicate, noun, locator, matches))
     if not readings:
@@ -397,12 +407,8 @@ def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
                 mentions.append(mention)
     if not mentions:
         return False
-    return any(
-        _names_source(mention, source)
-        for source in registered_inquiry_sources(owner)
-        if source.identity == identity
-        for mention in mentions
-    )
+    sources = tuple(source for source in registered_inquiry_sources(owner) if source.identity == identity)
+    return any(_matching_sources(mention, sources) for mention in mentions)
 
 
 def points_back_to_an_inquiry(request: str) -> bool:
@@ -736,8 +742,8 @@ def _read_delimited_counted_inquiry(
     (locator, noun), = locators
     mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
     identity = contract.source_identity or contract.qualified_source_identity
-    matches = {source for source in registered_inquiry_sources(owner)
-               if source.identity == identity and _names_source(mention, source)}
+    matches = _matching_sources(mention, (source for source in registered_inquiry_sources(owner)
+                                         if source.identity == identity))
     if len(matches) != 1:
         return None, ""
     covered.update((marker.i, topic.i, *(word.i for word in locator.subtree)))
@@ -821,7 +827,7 @@ def bind_registered_inquiry_arguments(
 
     owned = _owned_source_description(mention)
     sources = registered_inquiry_sources(owner)
-    matched = {item for item in sources if _names_source(mention, item)}
+    matched = _matching_sources(mention, sources)
     if not matched:
         return None, "The named source could not be identified in Aura’s catalog. Which source should Aura use?" if owned else ""
     if len(matched) != 1:

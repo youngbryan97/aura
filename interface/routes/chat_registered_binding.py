@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 from fastapi.responses import JSONResponse
 
@@ -10,6 +11,7 @@ from core.cognition.invoking_herself import share_registered_argument_schemas
 from core.cognition.what_each_input_is import InquiryScopeGap, pending_argument_clause
 from core.runtime.pending_arguments import PendingArguments
 from core.skills.file_operation import FileOperationSkill
+from core.verify.turn_receipt import record_latency
 from interface.routes.chat_bound_operation import (
     _OperationReading,
     _read_operations,
@@ -70,8 +72,12 @@ def _read(said: str) -> tuple[list[_OperationReading], FileReading | None, list[
 async def run_registered_binding(said: str) -> JSONResponse | None:
     if not _active_owner(said):
         return None
-    with share_registered_argument_schemas(), share_inquiry_sources():
-        operations, file, inquiries, clarifications = await asyncio.to_thread(_read, said)
+    began = time.monotonic()
+    try:
+        with share_registered_argument_schemas(), share_inquiry_sources():
+            operations, file, inquiries, clarifications = await asyncio.to_thread(_read, said)
+    finally:
+        record_latency("binding", time.monotonic() - began)
     clarified_capabilities = {choice.capability for choice in clarifications}
     # A proved restatement can explain an open reading of the same capability.
     # Keep every complete reading and every other capability's typed gap.
