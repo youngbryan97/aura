@@ -597,8 +597,42 @@ async def test_literal_delivery_selects_its_capability_without_composing_content
         await chat_bound_operation.run_bound_operation("Notify me: 'The meeting moved'.")
     with _owned_turn("speech"), bind_turn(TurnOutcome()):
         await chat_bound_operation.run_bound_operation("Say 'The meeting moved' with Alex’s voice at rate 95.")
+    with _owned_turn("speech-counted-rate"), bind_turn(TurnOutcome()):
+        await chat_bound_operation.run_bound_operation(
+            'Please read out "The pier is open." at a rate of 145 words per minute.',
+        )
     assert originated[0][0] == "notify_user" and originated[0][1]["message"] == "The meeting moved"
     assert originated[1] == ("speak", {"text": "The meeting moved", "voice": "Alex", "rate": 95})
+    assert originated[2] == ("speak", {"text": "The pier is open.", "voice": None, "rate": 145})
+
+
+def test_count_rates_use_the_schema_units_and_require_one_observed_value():
+    from typing import Annotated, ClassVar
+
+    from pydantic import BaseModel, Field
+
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand
+
+    class PreviewInput(BaseModel):
+        literal_count_rates: ClassVar[dict[str, tuple[str, str]]] = {"cadence": ("frame", "second")}
+        title: Annotated[str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, LiteralAction("render")]
+        cadence: Annotated[
+            float, ArgumentRole("cadence"), PrepositionalOperand("at", anchor="title"),
+        ] = Field(24.0, ge=1, le=120)
+
+    assert bind_exact_literal_action(
+        PreviewInput, 'Render "Ferry crossing" at a cadence of 48 frames per second.',
+    )[0] == {"title": "Ferry crossing", "cadence": 48.0}
+    assert bind_exact_literal_action(
+        PreviewInput, 'Render "Ferry crossing" at 29.97 frames per second.',
+    )[0] == {"title": "Ferry crossing", "cadence": 29.97}
+    for invalid in (
+        'Render "Ferry crossing" at a cadence of 48 frames per minute.',
+        'Render "Ferry crossing" at a cadence of 48 frames per second, at 60 frames per second.',
+        'Render "Ferry crossing" at a cadence of 160 frames per second.',
+    ):
+        assert bind_exact_literal_action(PreviewInput, invalid)[0] is None
 
 
 @pytest.mark.asyncio

@@ -3820,14 +3820,16 @@ def bind_exact_literal_action(
     if getattr(form, "literal_count_rates", None):
         from core.cognition.artifact_property_clauses import declared_count_rates
 
-        rates, rate_terms = declared_count_rates(form, doc, root, source, written, ahead)
-        if rates.keys() & inputs.given.keys():
-            return None, operation, "More than one expression supplies the same rate."
-        covered.update(rate_terms)
+        for field, (reading, rate_terms) in declared_count_rates(form, doc, root, source, written, ahead).items():
+            prior = inputs.came_from.get(field)
+            if prior is not None and (prior.at != reading.at or inputs.given[field] != reading.value):
+                return None, operation, "More than one expression supplies the same rate."
+            rates[field] = reading.value
+            covered.update(rate_terms)
     spans = [source.construction_span if isinstance(source.clause_content, PrepositionalOperand)
              and source.construction_span else source.at]
     for field, part in inputs.came_from.items():
-        if field == content:
+        if field == content or field in rates:
             continue
         if action.fixed_input == (field, inputs.given[field]) and part.at is None:
             continue

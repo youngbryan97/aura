@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 from core.cognition.what_each_input_is import (
@@ -63,15 +64,16 @@ def declared_product(form: type, words: str, begin: int, *, group: str | None = 
 def declared_count_rates(
     form: type, document: Any, root: Any, source: Held,
     written: Sequence[tuple[str, str, int, int]], ahead: int,
-) -> tuple[dict[str, int], set[int]]:
+) -> dict[str, tuple[Held, set[int]]]:
     """Bind an exact rate in the counted unit that the field declares."""
-    observed: dict[str, int] = {}
-    covered: set[int] = set()
+    observed: dict[str, tuple[Held, set[int]]] = {}
     assert source.at is not None
     start, end = source.at
     for name, (numerator, denominator) in getattr(form, "literal_count_rates", {}).items():
         info = form.model_fields[name]
-        locators = {rule.preposition for rule in _argument_metadata(info) if isinstance(rule, PrepositionalOperand)}
+        metadata = _argument_metadata(info)
+        locators = {rule.preposition for rule in metadata if isinstance(rule, PrepositionalOperand)}
+        labels = {rule.label for rule in metadata if isinstance(rule, ArgumentRole)}
         candidates = []
         for relation in document:
             anchor = _back(written, relation.head.idx - ahead)
@@ -79,10 +81,23 @@ def declared_count_rates(
                 relation.head != root and not start <= anchor < end
             ):
                 continue
-            nouns = [word for word in relation.children if word.dep_ == "pobj" and word.lemma_ == numerator]
-            if len(nouns) != 1:
+            complements = [word for word in relation.children if word.dep_ == "pobj"]
+            if len(complements) != 1:
                 continue
-            noun, = nouns
+            noun, = complements
+            terms = {relation.i}
+            if noun.lemma_ != numerator and _role_label(noun) in labels:
+                named = noun
+                genitives = [(edge, value) for edge in named.children if edge.dep_ == "prep" and edge.lemma_ == "of"
+                             for value in edge.children if value.dep_ == "pobj"]
+                if len(genitives) != 1:
+                    continue
+                (genitive, noun), = genitives
+                terms.update((named.i, genitive.i))
+                terms.update(word.i for word in named.children
+                             if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            if noun.lemma_ != numerator:
+                continue
             counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
             divisors = [word for word in noun.children if word.dep_ == "prep" and word.lemma_ == "per"]
             if len(counts) != 1 or len(divisors) != 1:
@@ -92,18 +107,17 @@ def declared_count_rates(
             units = [word for word in divisor.children if word.dep_ == "pobj" and word.lemma_ == denominator]
             if len(units) != 1:
                 continue
-            terms = {word.i for word in (relation, noun, count, divisor, units[0])}
+            terms.update(word.i for word in (noun, count, divisor, units[0]))
             if terms != {word.i for word in relation.subtree if not word.is_punct}:
                 continue
             at = _back(written, count.idx - ahead)
             held = Held(count.text, "number", "count per declared unit", "what was said", (at, at + len(count.text)))
             valid, value = _could_be(held, info)
-            if valid and type(value) is int:
-                candidates.append((value, terms))
+            if valid and type(value) in {int, float}:
+                candidates.append((replace(held, value=value), terms))
         if len(candidates) == 1:
-            observed[name], terms = candidates[0]
-            covered.update(terms)
-    return observed, covered
+            observed[name] = candidates[0]
+    return observed
 
 
 def compose_artifact_request(
