@@ -74,6 +74,18 @@
   const SORTS = { carry_on: 'Going on with what was asked', find_out: 'Finding things out', look_up: 'Looking into what she set herself', goal: 'Working on what she set herself', tell: 'Telling what she found', make: 'Making something' };
   const signed = (v) => (v == null ? '' : `<span class="${v < 0 ? 'minus' : 'plus'}">${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}</span>`);
   const site = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+  function sourceStepLabel(title) {
+    const prefix = 'Reading ';
+    if (typeof title !== 'string' || !title.startsWith(prefix)) return title;
+    try {
+      const address = new URL(title.slice(prefix.length));
+      const host = address.hostname.replace(/^www\./, '');
+      if (!['https:', 'http:'].includes(address.protocol) || !host) return title;
+      return prefix + host + (address.pathname === '/' ? '' : address.pathname);
+    } catch (_) {
+      return title;
+    }
+  }
   const asked = (q) => `<li class="${{ answered: 'ok', partly: 'ok part' }[q.stands] || (q.stands === 'let go' ? 'no' : 'open')}">${icon({ answered: 'ok', partly: 'ok', 'let go': 'no' }[q.stands] || 'asks')}<span>${esc(q.question)}${q.answer ? `<div class="wb-answer">${esc(q.answer)}${/^https?:/.test(q.where || '') ? ` <a href="${esc(q.where)}" target="_blank" rel="noopener noreferrer">${esc(site(q.where))}</a>` : ''}</div>` : q.stands === 'let go' ? '<div class="wb-why">Nothing she read says.</div>' : ''}</span></li>`;
   // What she does is said as she would begin a sentence of it.
   const up = (t) => { t = String(t || ''); return t ? t[0].toUpperCase() + t.slice(1) : t; };
@@ -201,7 +213,13 @@
     function begun(title, at) {
       if (group) { group.el.classList.remove('now'); group.el.classList.add('was'); group.icon.innerHTML = icon('done'); group.time.textContent = lasted(at - group.at); }
       const box = el('div', 'wb-step now'); const head = el('button', 'wb-step-head'); head.type = 'button';
-      const mark = el('span', 'wb-mark', '<span class="wb-spin"></span>'), name = el('span', 'wb-step-name'), time = el('span', 'wb-when'); name.textContent = title;
+      const mark = el('span', 'wb-mark', '<span class="wb-spin"></span>'), name = el('span', 'wb-step-name'), time = el('span', 'wb-when');
+      const label = sourceStepLabel(title);
+      name.textContent = label;
+      if (label !== title) {
+        name.classList.add('wb-step-source');
+        name.title = label;
+      }
       const inner = el('div', 'wb-step-in'); head.append(mark, name, time); box.append(head, inner); log.appendChild(box);
       head.onclick = () => box.classList.toggle('shut');
       group = { el: box, icon: mark, time, in: inner, at, title };

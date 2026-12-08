@@ -29,9 +29,10 @@
 .wb-top > .wb-quiet { width: 32px; height: 32px; justify-content: center; }
 .wb-state.going i { background: var(--aura-ok); animation: wb-beat 1.6s ease-in-out infinite; } .wb-state.held i { background: var(--aura-warn); } .wb-state.stopped i { background: var(--aura-error); }
 .wb-session { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; } .wb-log { max-width: 780px; margin: 0 auto; padding: 20px 18px 28px; display: flex; flex-direction: column; gap: 4px; }
-.wb-step { animation: wb-in .18s ease-out; } .wb-step-head { width: 100%; text-align: left; padding: 6px 8px; margin: 0 -8px; gap: 10px; border-radius: 8px; } .wb-step-head:hover { background: var(--wb-hover); }
+.wb-step { animation: wb-in .18s ease-out; } .wb .wb-step-head { display: grid; grid-template-columns: 16px minmax(0, 1fr) max-content; align-items: start; width: 100%; text-align: left; padding: 6px 8px; gap: 10px; border-radius: 8px; } .wb-step-head:hover { background: var(--wb-hover); }
 .wb-mark { width: 16px; height: 16px; display: grid; place-items: center; color: var(--aura-ok); flex: none; }
-.wb-step-name { font-weight: 550; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wb-step-name { font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
+.wb-step-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-step.was .wb-step-name { color: var(--aura-fg-dim); font-weight: 500; }
 .wb-when { color: var(--aura-fg-mute); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; white-space: nowrap; }
 .wb-step-in { margin: 2px 0 8px 7px; padding: 0 0 2px 18px; border-left: 1.5px solid var(--wb-line); display: flex; flex-direction: column; gap: 7px; } .wb-step-in:empty { display: none; } .wb-step.shut .wb-step-in { display: none; } .wb-step.now > .wb-step-in { border-left-color: var(--aura-accent); }
