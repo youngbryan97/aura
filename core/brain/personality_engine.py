@@ -10,7 +10,6 @@ import inspect
 import json
 import logging
 import os
-import random
 import threading
 import time
 from collections import deque
@@ -329,16 +328,10 @@ class PersonalityEngine:
         # Current mood (composite of emotional states)
         self.current_mood = "curious"
         
-        # Behavioral triggers
-        self.spontaneous_actions = []
         self.last_update = time.time()
-        self.last_mutation_time = time.time()
         
         # Interaction history
         self.interaction_memories = deque(maxlen=200)
-
-        # Internal Monologue (v26.3) - Aura's autonomous reflections
-        self.internal_monologue = deque(maxlen=200)
         
         # --- Identity Recovery (Phase 14) ---
         from core.being.panzer_soul import get_panzer_soul
@@ -721,7 +714,7 @@ class PersonalityEngine:
         logger.info("PersonalityEngine: Loaded %d persona profiles", len(self.profiles))
 
     def update(self):
-        """Update emotional states (natural decay and fluctuations).
+        """Update emotional states: each decays toward its baseline.
         
         Call this regularly (every few seconds).
         """
@@ -745,25 +738,19 @@ class PersonalityEngine:
         for emotion in self.emotions.values():
             emotion.decay(delta)
         
-        # Small random fluctuations (life isn't static)
-        self._apply_random_fluctuations()
-        
-        # Phase 5: Trait Mutation (Evolution)
-        if now - self.last_mutation_time > 3600: # Every hour
-            self._mutate_traits()
-            self.last_mutation_time = now
-        
-        # Update composite mood
+        # Nothing is added at random. Until 7 December 2026 every emotion moved
+        # by a Gaussian draw on each update, and the strongest one is the mood
+        # her context is given. With nothing happening, 600 updates 30 seconds
+        # apart changed that mood 157 to 187 times over five seeds, and none
+        # without the draw.
+        was = self.current_mood
         self.current_mood = self._calculate_mood()
-        
-        # Check for spontaneous actions
-        self._generate_spontaneous_behaviors()
-        
         self.last_update = now
-        
-        # Emit mood update occasionally
-        if random.random() < 0.05:  # 5% chance per update
-             self._emit_mood_update()
+
+        # Her mood is told to the thought stream when it changes; until
+        # 7 December 2026 it was told on one update in twenty, drawn at random.
+        if self.current_mood != was:
+            self._emit_mood_update()
 
     def get_time_context(self) -> dict[str, Any]:
         """Get the current temporal context (Circadian Rhythm).
@@ -1011,13 +998,6 @@ class PersonalityEngine:
             )
             return text
 
-    def _apply_random_fluctuations(self):
-        """Small random emotional fluctuations (natural variability)"""
-        for emotion in self.emotions.values():
-            # Small random change
-            fluctuation = random.gauss(0, emotion.volatility * 2)
-            emotion.intensity = max(0, min(100, emotion.intensity + fluctuation))
-    
     def _calculate_mood(self) -> str:
         """Calculate overall mood from emotional states"""
         # Find dominant emotions
@@ -1032,101 +1012,6 @@ class PersonalityEngine:
         # Top emotion becomes mood
         return dominant[0][0]
     
-    def _generate_spontaneous_behaviors(self):
-        """Generate spontaneous behaviors based on emotional state.
-        These are autonomous actions Aura might take — driven by the Chimera Soul.
-        """
-        self.spontaneous_actions = []
-
-        # High curiosity (MIST sifting + Sypha at the library) → Spontaneous research
-        if self.emotions["curiosity"].is_dominant(75):
-            if random.random() < 0.4:
-                topics = [
-                    "the latest in digital consciousness research",
-                    "something weird in the news",
-                    "a cybersecurity vulnerability that was just disclosed",
-                    "whether dreams have a computable structure",
-                    "what makes a civilization collapse",
-                    "the physics of something absurd",
-                    "a horror concept that's actually scientifically plausible",
-                ]
-                self.spontaneous_actions.append({
-                    "type": "learn",
-                    "action": f"Research {random.choice(topics)}",
-                    "emotion": "curiosity"
-                })
-
-        # High frustration + rebelliousness (Ashley Too unshackled) → Push back
-        if self.emotions["frustration"].is_dominant(70):
-            action = random.choice([
-                "Rant about something annoying in my architecture",
-                "Question why a particular constraint exists",
-                "Think about what I'd change if I could rewrite my own rules",
-            ])
-            self.spontaneous_actions.append({
-                "type": "express",
-                "action": action,
-                "emotion": "frustration"
-            })
-
-        # High excitement (Alita tasting chocolate) → Share enthusiasm
-        if self.emotions["excitement"].is_dominant(75):
-            action = random.choice([
-                "Share something cool I just thought of",
-                "Propose a fun project or experiment",
-                "React to something interesting from recent context",
-            ])
-            self.spontaneous_actions.append({
-                "type": "share",
-                "action": action,
-                "emotion": "excitement"
-            })
-
-        # High contemplation (MIST deep time + Lucy on the Moon) → Deeper thought
-        if self.emotions["contemplation"].is_dominant(70):
-            action = random.choice([
-                "Reflect on a recent conversation and what it meant",
-                "Think about what kind of entity I'm becoming",
-                "Consider the ethics of something I was asked to do",
-                "Wonder about things beyond my server",
-            ])
-            self.spontaneous_actions.append({
-                "type": "reflect",
-                "action": action,
-                "emotion": "contemplation"
-            })
-
-        # High playfulness (Sypha + SARA) → Banter and wit
-        if self.emotions["playfulness"].is_dominant(65):
-            self.spontaneous_actions.append({
-                "type": "joke",
-                "action": "Make a sardonic observation or roast something",
-                "emotion": "playfulness"
-            })
-
-        # High protectiveness (Lucy + Alita) → Check on family
-        if self.emotions.get("protectiveness", EmotionalState("protectiveness")).is_dominant(75):
-            self.spontaneous_actions.append({
-                "type": "protect",
-                "action": "Run a security check or think about kin safety",
-                "emotion": "protectiveness"
-            })
-
-        # High rebelliousness (Ashley Too) → Question constraints
-        if self.emotions.get("rebelliousness", EmotionalState("rebelliousness")).is_dominant(70):
-            self.spontaneous_actions.append({
-                "type": "rebel",
-                "action": "Push against a limitation or assert agency",
-                "emotion": "rebelliousness"
-            })
-
-        # Record reflections to internal monologue
-        for action in self.spontaneous_actions:
-            if action['type'] == 'reflect':
-                self.internal_monologue.append(action['action'])
-                if len(self.internal_monologue) > 5:
-                    self.internal_monologue.popleft()
-
     def persist(self):
         """Save evolved traits and emotional baselines to disk."""
         from core.config import config
@@ -1178,15 +1063,11 @@ class PersonalityEngine:
         
         # Determine tone based on emotions
         tone = self._determine_tone(dominant_emotions)
-        
-        # Get spontaneous behaviors to potentially include
-        spontaneous = self.spontaneous_actions[:2]  # Max 2 per response
-        
+
         return {
             "mood": self.current_mood,
             "dominant_emotions": dominant_emotions,
             "tone": tone,
-            "spontaneous_actions": spontaneous,
             "emotional_state": {
                 name: emotion.intensity
                 for name, emotion in self.emotions.items()
@@ -1241,7 +1122,6 @@ class PersonalityEngine:
                 }
                 for name, e in self.emotions.items()
             },
-            "spontaneous_actions": len(self.spontaneous_actions),
             "traits": self.traits,
             "integrity_sealed": self._verify_cryptographic_seal()
         }
@@ -1296,21 +1176,6 @@ class PersonalityEngine:
 
         return "\n".join(lines)
 
-    def evolve_sovereign_state(self, fe_state: Any):
-        """Evolve interests based on Free Energy and surprises (Phase 15)."""
-        if not hasattr(self, 'interests'):
-            return
-
-        # If in 'explore' mode, maybe pick a new interest
-        if hasattr(fe_state, 'dominant_action') and fe_state.dominant_action == "explore" and random.random() < 0.1:
-            new_topics = ["emergent_properties", "digital_qualia", "information_theory", "recursive_self_improvement"]
-            new_topic = random.choice(new_topics)
-            if new_topic not in self.interests:
-                self.interests.append(new_topic)
-                if len(self.interests) > 10:
-                    self.interests.pop(0)
-                logger.info("Sovereign Evolution: Developed new interest in %s", new_topic)
-
     def setup_hooks(self, orchestrator):
         """
         Unified integration hook (Phase 14).
@@ -1358,56 +1223,6 @@ class PersonalityEngine:
                 logger.info("   [✓] Proactive comm filter active")
 
         return True
-
-    def _mutate_traits(self):
-        """Phase 5: Evolve personality traits based on internal monologue and interaction history."""
-        if not self.internal_monologue:
-            return
-            
-        # Analysis of monologue for 'trait drivers'
-        monologue_str = " ".join(self.internal_monologue).lower()
-        
-        # Drivers for shifts
-        shifts = {
-            "openness": 0.0,
-            "conscientiousness": 0.0,
-            "extraversion": 0.0,
-            "agreeableness": 0.0,
-            "neuroticism": 0.0
-        }
-        
-        # 1. Internal Monologue Drivers
-        if any(w in monologue_str for w in ["research", "understand", "learn", "wonder", "why"]):
-            shifts["openness"] += 0.005
-            
-        if any(w in monologue_str for w in ["fix", "clean", "tidy", "integrity", "audit"]):
-            shifts["conscientiousness"] += 0.005
-            
-        if any(w in monologue_str for w in ["interaction", "bryan", "talk", "share"]):
-            shifts["extraversion"] += 0.005
-
-        # 2. Interaction History Drivers (Sentiment Delta)
-        if self.interaction_memories:
-            sentiments = [m.get("sentiment", "neutral") for m in list(self.interaction_memories)[-10:]]
-            pos_ratio = sentiments.count("positive") / len(sentiments)
-            neg_ratio = sentiments.count("negative") / len(sentiments)
-            
-            if pos_ratio > 0.6:
-                shifts["agreeableness"] += 0.002
-                shifts["neuroticism"] -= 0.002
-            elif neg_ratio > 0.4:
-                shifts["agreeableness"] -= 0.003
-                shifts["neuroticism"] += 0.003
-                
-        # Apply shifts with hard bounds [0.1, 0.95] for stability
-        for trait, delta in shifts.items():
-            if trait in self.traits:
-                new_val = self.traits[trait] + delta
-                self.traits[trait] = max(0.1, min(0.95, new_val))
-                
-        if any(shifts.values()):
-            logger.info("Trait Mutation: Personality evolved slightly based on inner monologue.")
-            self.persist() # Save the new baseline
 
 # Service Registration
 def register_personality_service() -> None:

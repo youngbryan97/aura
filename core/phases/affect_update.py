@@ -3,7 +3,6 @@ from __future__ import annotations
 import inspect
 import logging
 import math
-import random
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -1143,8 +1142,6 @@ class AffectUpdatePhase(Phase):
 
     def _apply_decay(self, affect: AffectVector, state: Any = None):
         """Momentum-based decay towards learned baselines."""
-        # Use a small non-deterministic drift (thermal noise)
-        drift = random.gauss(0, 0.001)
         _momentum_seen[0] = float(affect.momentum)
         
         for emotion in list(affect.emotions.keys()):
@@ -1180,7 +1177,7 @@ class AffectUpdatePhase(Phase):
             
             # Momentum-weighted decay (Issue 83)
             decayed = (current_val * affect.momentum) + (baseline * (1 - affect.momentum))
-            affect.emotions[emotion] = float(max(0.0, min(1.0, decayed + drift)))
+            affect.emotions[emotion] = float(max(0.0, min(1.0, decayed)))
 
         # Adrenaline on the same clock. The despair surge below is its only
         # writer and nothing brought it back, so one spiral left every reading

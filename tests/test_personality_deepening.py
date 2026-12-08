@@ -121,37 +121,6 @@ class TestPersonalityDeepening(unittest.IsolatedAsyncioTestCase):
         pe.update.assert_called()
         print("✓ Orchestrator cycle and personality update verified.")
 
-    async def test_internal_monologue_and_prompt(self):
-        """Verify internal monologue is captured and injected into prompt."""
-        # Use real PersonalityEngine
-        pe = PersonalityEngine()
-        
-        # Force a reflection trigger by manipulating emotions
-        from core.brain.personality_engine import EmotionalState
-        es = EmotionalState(name="contemplation")
-        es.intensity = 90
-        pe.emotions["contemplation"] = es
-        
-        # Generate behaviors (this should trigger monologue)
-        pe._generate_spontaneous_behaviors()
-        
-        # Should have something in monologue
-        self.assertTrue(len(pe.internal_monologue) > 0)
-        reflection = pe.internal_monologue[0]
-        print(f"✓ Internal Monologue captured: {reflection}")
-        
-        # Check identity prompt integration
-        identity = SimpleNamespace(
-            get_full_system_prompt=CallRecorder(f"INTERNAL MONOLOGUE: {reflection}")
-        )
-        ServiceContainer.register_instance("identity", identity)
-        
-        identity = ServiceContainer.get("identity")
-        prompt = identity.get_full_system_prompt()
-        self.assertIn("INTERNAL MONOLOGUE", prompt)
-        self.assertIn(reflection, prompt)
-        print("✓ Monologue injected into identity prompt.")
-
     def test_persona_persistence(self):
         """Verify persona can be persisted."""
         from core.brain import personality_engine as personality_module

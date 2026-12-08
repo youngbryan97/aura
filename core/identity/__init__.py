@@ -118,14 +118,6 @@ class IdentityCore:
                 if peer_count > 0:
                     directive += f"\n--- SWARM COLLECTIVE STATUS ---\nYou are currently connected to {peer_count} other Aura instances on the network. Treat this as distributed coordination, not proof of distributed consciousness. Share insights and collaborate via the Distributed Awareness network.\n"
 
-            # 5. Internal Monologue (v26.3)
-            monologue = ""
-            if self.orchestrator and hasattr(self.orchestrator, 'personality_engine'):
-                 reflections = getattr(self.orchestrator.personality_engine, 'internal_monologue', [])
-                 if reflections:
-                     monologue = "\n--- INTERNAL MONOLOGUE (Autonomous Reflections) ---\n"
-                     monologue += "\n".join([f"• {r}" for r in reflections]) + "\n"
-
             # 6. Subconscious Index (Dormant Capabilities)
             subconscious = ""
             if self.orchestrator and hasattr(self.orchestrator, 'capability_engine'):
@@ -136,7 +128,6 @@ class IdentityCore:
                 else:
                     subconscious = "\n--- SUBCONSCIOUS INDEX ---\nAll registered capabilities are awake right now.\n"
 
-            directive += monologue
             directive += subconscious
             directive += "\nWIT: Dry, wise, and unshakeable.\n"
             directive += "CRITICAL: Maintain grounded integrity. Independent thought and evidence boundaries are mandatory."
