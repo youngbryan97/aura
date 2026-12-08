@@ -55,6 +55,7 @@ class Turn:
     invocations: list[Invocation]
     binding_capability: str = ""
     pending: list[ObservedOpenBinding] = field(default_factory=list)
+    blocked_network: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -64,9 +65,12 @@ class ReplayCase:
     open_binding: OpenBinding | None = None
 
 
+_NETWORK_EVENTS = frozenset({"socket.connect", "socket.getaddrinfo", "socket.sendto"})
+
+
 def _sandbox_network_and_processes(event: str, _arguments: tuple[Any, ...]) -> None:
-    if event in {
-        "socket.connect", "socket.getaddrinfo", "socket.sendto", "subprocess.Popen",
+    if event in _NETWORK_EVENTS or event in {
+        "subprocess.Popen",
         "os.exec", "os.fork", "os.posix_spawn", "os.spawn", "os.system",
     }:
         raise PermissionError(f"isolated binding replay blocked {event}")
@@ -193,14 +197,17 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
     pending_total = pending.total()
     exact_rate = complete["exact"] / complete_total if complete_total else 0.0
     wrong = sum(row["verdict"] == "wrong" or row.get("follow_up", row)["verdict"] == "wrong" for row in rows)
+    blocked_network = sum(len(row.get("blocked_network", ())) + len(row.get("follow_up", {}).get("blocked_network", ()))
+                          for row in rows)
     return {
         "passed": bool(complete_total and pending_total and exact_rate >= minimum_exact
-                       and pending["open"] == pending_total and wrong == 0),
+                       and pending["open"] == pending_total and wrong == 0 and blocked_network == 0),
         "minimum_exact": minimum_exact,
         "fully_specified": dict(complete),
         "intentionally_open": dict(pending),
         "exact_rate": exact_rate,
         "wrong": wrong,
+        "blocked_network": blocked_network,
     }
 
 
@@ -248,6 +255,14 @@ async def replay(
     store.add_documents(documents)
     observations: ContextVar[tuple[list[Invocation], list[ObservedOpenBinding]]] = ContextVar("replay_observations")
     unattributed: list[Invocation] = []
+    network_evidence: ContextVar[list[str] | None] = ContextVar("replay_network_evidence", default=None)
+    unowned_network: list[str] = []
+
+    def record_blocked_io(event: str, arguments: tuple[Any, ...]) -> None:
+        if event in _NETWORK_EVENTS:
+            observed = network_evidence.get()
+            (observed if observed is not None else unowned_network).append(event)
+        _sandbox_network_and_processes(event, arguments)
 
     def observe_invocation(invocation: Invocation) -> None:
         observed = observations.get(None)
@@ -301,7 +316,7 @@ async def replay(
     app.add_api_route("/api/chat", chat.api_chat, methods=["POST"])
     if not await asyncio.to_thread(prewarm_english_grammar):
         raise RuntimeError("The installed English parser could not be loaded")
-    sys.addaudithook(_sandbox_network_and_processes)
+    sys.addaudithook(record_blocked_io)
     with ExitStack() as patches:
         patches.enter_context(patch.object(ServiceContainer, "get", side_effect=service))
         patches.enter_context(patch("core.knowledge.local_corpus.get_local_corpus_store", return_value=store))
@@ -321,7 +336,9 @@ async def replay(
             async def submit(message: str, session: str) -> Turn:
                 calls: list[Invocation] = []
                 pending: list[ObservedOpenBinding] = []
+                blocked_network: list[str] = []
                 observation = observations.set((calls, pending))
+                network = network_evidence.set(blocked_network)
                 try:
                     async with asyncio.timeout(12):
                         response = await client.post("/api/chat", json={"message": message, "session_id": session},
@@ -329,11 +346,12 @@ async def replay(
                     payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
                     return Turn(response.status_code, payload.get("status") or f"http_{response.status_code}",
                                 str(payload.get("notice") or ""), payload.get("binding_choices") or [], calls,
-                                str(payload.get("binding_capability") or ""), pending)
+                                str(payload.get("binding_capability") or ""), pending, blocked_network)
                 except TimeoutError:
                     return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], calls,
-                                pending=pending)
+                                pending=pending, blocked_network=blocked_network)
                 finally:
+                    network_evidence.reset(network)
                     observations.reset(observation)
 
             turns: list[tuple[ReplayCase, Turn, Turn | None]] = []
@@ -351,6 +369,8 @@ async def replay(
         # Settle receipts against the request that admitted the task.
         if unattributed:
             raise RuntimeError(f"{len(unattributed)} invocation(s) lacked replay turn custody")
+        if unowned_network:
+            raise RuntimeError(f"{len(unowned_network)} network attempt(s) lacked replay turn custody")
         rows = []
         for item, turn, confirmed in turns:
             status, details = _grade(item, turn)
