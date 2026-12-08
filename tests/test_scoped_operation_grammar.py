@@ -17,6 +17,7 @@ from core.skills.install_package import InstallPackageParams
     "Please pip install attrs.",
     "Could you install attrs with pip?",
     "Please use pip to install `attrs`.",
+    "I need you to install attrs with pip.",
 ])
 def test_an_explicit_command_instrument_retains_the_observed_distribution(said):
     calls = []
@@ -36,6 +37,9 @@ def test_an_explicit_command_instrument_retains_the_observed_distribution(said):
     "Please use pip to not install attrs.",
     "Use gcc to install attrs.",
     "Use pip to install attrs tomorrow.",
+    "I told you to install attrs with pip.",
+    "I will tell you to install attrs with pip.",
+    "I need you to install attrs with pip tomorrow.",
 ])
 def test_a_command_instrument_keeps_scope_on_the_affirmative_act(said):
     def no_inventory(*_):
@@ -44,9 +48,13 @@ def test_a_command_instrument_keeps_scope_on_the_affirmative_act(said):
     assert bind_named_command(InstallPackageParams, said, no_inventory)[0] is None
 
 
-def test_command_instrument_keeps_the_operation_and_requests_an_exact_name():
+@pytest.mark.parametrize("said", [
+    "Use pip to install an extra package.",
+    "I need you to install a Python package with pip.",
+])
+def test_command_instrument_keeps_the_operation_and_requests_an_exact_name(said):
     resolved, operation, _ = bind_named_command(
-        InstallPackageParams, "Use pip to install an extra package.", lambda *_: None,
+        InstallPackageParams, said, lambda *_: pytest.fail("A description cannot name a distribution"),
         on_pending=(pending := []).append,
     )
     assert resolved is None and operation == "install"

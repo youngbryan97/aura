@@ -2208,14 +2208,27 @@ def _instrumented_command(
     if document is None or len(tuple(document.sents)) != 1:
         return None, False
     root = next(document.sents).root
-    if (requested_predicates(document) != {root.i}
-            or the_verbs_asked_of_her(document.text) != [root.lemma_.casefold()]):
+    requested = requested_predicates(document)
+    if len(requested) != 1:
+        return None, False
+    position, = requested
+    directed = document[position]
+    if the_verbs_asked_of_her(document.text) != [directed.lemma_.casefold()]:
         return None, False
 
     def named_instrument(token: Any) -> bool:
         return token.text.casefold() == executable and not tuple(token.children)
 
-    covered = {root.i, *(child.i for child in root.children if child.dep_ in {"aux", "nsubj", "intj"})}
+    covered = set()
+    if directed != root:
+        if (directed.head != root or "Pres" not in root.morph.get("Tense")
+                or any(child.dep_ in {"aux", "auxpass", "neg"} for child in root.children)):
+            return None, False
+        covered.add(root.i)
+        covered.update(child.i for child in root.children if child.dep_ in {"nsubj", "intj"}
+                       or (child.dep_ in {"dobj", "obj"} and "2" in child.morph.get("Person")))
+        root = directed
+    covered.update((root.i, *(child.i for child in root.children if child.dep_ in {"aux", "nsubj", "intj"})))
     attached_instrument = None
     if root.lemma_ == operation:
         objects = [child for child in root.children if child.dep_ in {"dobj", "obj"}]
