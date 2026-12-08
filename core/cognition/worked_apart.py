@@ -16,6 +16,7 @@ Nothing here asks a model. A problem an engine cannot take is none of its kind, 
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import time
@@ -384,7 +385,7 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
     from core.runtime.service_access import optional_service
     from core.runtime.turn_outcome import current_turn
 
-    if engine not in ENGINES or within_s <= 0.0:
+    if engine not in ENGINES or not math.isfinite(within_s) or within_s <= 0.0:
         return None
     admission = optional_service("resource_admission")
     if admission is None:
@@ -497,14 +498,21 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
 def _hold_it(within_s: float) -> None:
     """Ends this process where it takes more time or memory than it may, whether or not anything waits for it."""
     import logging
-    import math
     import resource
+    import signal
     import threading
 
     from core.runtime.resource_observation import self_peak_rss_bytes
 
+    if not math.isfinite(within_s) or within_s <= 0.0:
+        raise ValueError("exact worker needs a finite positive deadline")
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.setitimer(signal.ITIMER_REAL, within_s)
     cpu = max(1, math.ceil(within_s))
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
+    inherited_soft, inherited_hard = resource.getrlimit(resource.RLIMIT_CPU)
+    hard = cpu + 1 if inherited_hard == resource.RLIM_INFINITY else min(cpu + 1, inherited_hard)
+    soft = min(cpu, hard) if inherited_soft == resource.RLIM_INFINITY else min(cpu, hard, inherited_soft)
+    resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
     logger = logging.getLogger("Aura.Cognition.WorkedApart")
 
     def under_limit() -> bool:

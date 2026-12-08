@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import subprocess
 import sys
 from copy import deepcopy
@@ -42,6 +43,23 @@ worked_apart._hold_it(2.0)
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert child.returncode == 3, child.stderr
+
+
+def test_exact_worker_uses_wall_time_even_when_no_cpu_is_running():
+    child = subprocess.run(
+        [sys.executable, "-c", """
+import time
+
+from core.cognition.worked_apart import _hold_it
+
+_hold_it(0.2)
+print('worker armed', flush=True)
+time.sleep(20)
+"""],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert child.stdout.strip() == "worker armed", child.stderr
+    assert child.returncode == -signal.SIGALRM
 
 
 def _regime() -> dict:
