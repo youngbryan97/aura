@@ -832,6 +832,37 @@ async def test_route_same_key_different_message_returns_409_without_side_effect(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("first", "second"), [
+    ({"attachments": ["document-a"]}, {"attachments": ["document-b"]}),
+    ({"pasted": []}, {"pasted": [(0, 4)]}),
+    ({}, {"pasted": []}),
+])
+async def test_retry_key_covers_observed_request_material(monkeypatch, journal, first, second):
+    from interface.routes import chat as chat_mod
+
+    _patch_route_identity(monkeypatch, journal)
+    calls = []
+
+    @chat_mod._paired_chat_response_boundary
+    async def handler(*, body, request):
+        calls.append(body)
+        return JSONResponse({"response": "Read the request.", "status": "ok"})
+
+    request = _request("material-mismatch")
+    base = {"message": "Read this.", "session_id": "session-1"}
+    original = chat_mod.ChatRequest(**base, **first)
+    changed = chat_mod.ChatRequest(**base, **second)
+
+    assert (await handler(body=original, request=request)).status_code == 200
+    replay = await handler(body=original.model_copy(), request=request)
+    assert _payload(replay)["delivery_replayed"] is True
+    mismatch = await handler(body=changed, request=request)
+    assert mismatch.status_code == 409
+    assert _payload(mismatch)["status"] == "idempotency_payload_mismatch"
+    assert calls == [original]
+
+
+@pytest.mark.asyncio
 async def test_route_delivers_unusable_output_shape_in_band_for_real_chat(
     monkeypatch: pytest.MonkeyPatch,
     journal: ChatDeliveryJournal,

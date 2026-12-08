@@ -254,6 +254,15 @@ def _chat_delivery_request_contract(
     )
     profile = request_access_profile(request)
     headers = getattr(request, "headers", {}) if request is not None else {}
+    attachment_ids = list(getattr(body, "attachments", ()) or ())
+    pasted = getattr(body, "pasted", None)
+    # Keep the legacy digest for requests that carried only text. An
+    # explicitly empty paste map and an unobserved one have different custody.
+    material: dict[str, Any] = {}
+    if attachment_ids:
+        material["attachments"] = attachment_ids
+    if pasted is not None:
+        material["pasted"] = pasted
     request_hash = canonical_request_hash(
         {
             "schema": "aura.chat.delivery.request.v1",
@@ -263,6 +272,7 @@ def _chat_delivery_request_contract(
             "session_id": session_key,
             "surface": str(profile.get("surface") or "internal"),
             "conversation_only": bool(profile.get("conversation_only", False)),
+            **material,
             "behavior_headers": {
                 "benchmark": str(headers.get("X-Aura-Benchmark") or "").casefold() == "true",
                 "require_cognitive_engine": str(
