@@ -64,13 +64,13 @@ _VENDOR_PARTS = frozenset({".venv", "venv", "site-packages", "dist-packages", "n
 
 def _process_started_at() -> float | None:
     """When this process began, by the operating system's account; None where it cannot be read."""
-    try:
-        import psutil
+    from core.runtime.resource_observation import get_resource_observer
 
-        return float(psutil.Process(os.getpid()).create_time())
-    except (ImportError, OSError, ValueError, AttributeError) as exc:
-        logger.info("Source drift is judged by caches alone: this process's start could not be read (%s).", exc)
-        return None
+    observed = get_resource_observer().process(os.getpid())
+    if observed is not None and observed.create_time > 0:
+        return observed.create_time
+    logger.info("Source drift is judged by caches alone because the process start could not be read.")
+    return None
 
 
 #: A file last written before this process began cannot differ from what this process compiled from it: every import

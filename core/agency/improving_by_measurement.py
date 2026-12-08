@@ -345,13 +345,14 @@ async def _judge(record: Any, now: float) -> dict[str, Any] | None:
     return {"slug": record.slug, "status": "taken back" if taken_back.get("ok") else "not taken back", "why": said}
 
 
-def _her_start() -> float:
+def _her_start() -> float | None:
     """When the process she is running started: her collector timing measures from about then."""
     import os
 
-    import psutil
+    from core.runtime.resource_observation import get_resource_observer
 
-    return float(psutil.Process(os.getpid()).create_time())
+    observed = get_resource_observer().process(os.getpid())
+    return observed.create_time if observed is not None and observed.create_time > 0 else None
 
 
 async def improve_by_measurement(*, since: float | None = None, now: float | None = None) -> list[dict[str, Any]]:
@@ -360,7 +361,6 @@ async def improve_by_measurement(*, since: float | None = None, now: float | Non
     from core.agency import her_goal_at_work as goals
 
     now = time.time() if now is None else now
-    since = _her_start() if since is None else since
     try:
         for record in goals.all_records():
             offer = record.offer or {}
@@ -368,6 +368,9 @@ async def improve_by_measurement(*, since: float | None = None, now: float | Non
                     and not offer.get("reverted")):
                 outcome = await _judge(record, now)
                 return [outcome] if outcome else []
+        since = await asyncio.to_thread(_her_start) if since is None else since
+        if since is None:
+            return []
         cost = the_costliest_asked_for_collection(since, now)
         if cost is None:
             return []
