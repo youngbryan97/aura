@@ -78,6 +78,19 @@ def test_it_says_it_is_a_record_rather_than_an_answer(
     assert "125.0" in told
 
 
+def test_a_truncated_prompt_source_is_never_rendered_as_a_tool_finding(monkeypatch):
+    monkeypatch.setattr(
+        "core.conversation.surface_disposition.turn_tool_receipts",
+        lambda: ({
+            "tool": "web_search", "ok": True,
+            "evidence": "<UNTRUSTED id=d3ae8ddae6af label='source 1'> External advert beginning with",
+        },),
+    )
+    told = _what_the_tools_found()
+    assert "web_search returned source material" in told
+    assert "UNTRUSTED" not in told and "External advert" not in told
+
+
 def test_the_receipt_records_what_came_back_not_only_that_it_ran() -> None:
     """A receipt holding the arguments and no result supports no answer.
 

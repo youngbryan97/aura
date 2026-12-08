@@ -20,6 +20,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from enum import StrEnum
 from itertools import zip_longest
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +28,95 @@ if TYPE_CHECKING:
     from core.cognition.what_she_can_do import Can
 
 logger = logging.getLogger("Aura.ChatPreflight")
+
+
+class SelfQuestion(StrEnum):
+    IDENTITY = "identity"
+    STATE = "state"
+
+
+def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
+    """Read questions whose grammatical subject and evidence owner are Aura."""
+    from core.conversation.what_the_world_says import links_in
+    from core.language.english_grammar import parse
+
+    if not objective or len(objective) > 4096 or links_in(objective):
+        return ()
+    document = parse(objective)
+    if document is None:
+        return ()
+    readings = []
+    for sentence in document.sents:
+        root = sentence.root
+        subject = [word for word in root.children if word.dep_ == "nsubj"]
+        if len(subject) != 1 or any(word.dep_ in {"ccomp", "advcl", "parataxis", "conj"} and word.pos_ in {"VERB", "AUX"}
+                                    for word in root.children):
+            return ()
+        subject, = subject
+        addressed = "2" in subject.morph.get("Person")
+        owned = any(word.dep_ == "poss" and "2" in word.morph.get("Person") for word in subject.children)
+        inverted = any(word.i < subject.i and word.dep_ == "aux" for word in root.children)
+        if not (addressed or owned) or not (sentence.text.rstrip().endswith("?") or inverted or root.i < subject.i):
+            return ()
+        if root.lemma_ == "be":
+            nominal = any(word.dep_ == "attr" and word.pos_ in {"NOUN", "PROPN", "PRON"} for word in root.children)
+            readings.append(SelfQuestion.IDENTITY if addressed and nominal else SelfQuestion.STATE)
+            continue
+        if not addressed:
+            return ()
+        complements = tuple(word for word in root.children if word.dep_ in {"dobj", "obj", "prep"})
+        named_as = any(word.dep_ == "prep" and word.lemma_ == "as"
+                       and any(noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"} for noun in word.children)
+                       for word in complements)
+        direct_self = any(word.dep_ in {"dobj", "obj"} and "Yes" in word.morph.get("Reflex") for word in complements)
+        named_label = any(word.dep_ in {"dobj", "obj"} and any(part.tag_ == "WDT" for part in word.children)
+                          for word in complements)
+        self_recipient = any(
+            word.dep_ == "prep" and word.lemma_ == "to"
+            and any(noun.dep_ == "pobj" and "Yes" in noun.morph.get("Reflex") for noun in word.children)
+            for word in complements
+        )
+        if inverted and ((direct_self and named_as) or (named_label and self_recipient)):
+            readings.append(SelfQuestion.IDENTITY)
+        else:
+            return ()
+    return tuple(readings)
+
+
+def operational_identity() -> str:
+    """Render self-description from the architecture declaration and live capability records."""
+    from core.cognition.what_she_can_do import FACULTY, what_she_can_do
+
+    architecture = (
+        "As software, I’m a persistent cognitive architecture. I can also operate as an agent when I take on a goal "
+        "and coordinate work toward it.",
+        "Perception feeds an ongoing state that includes what I observe, remember, and attend to. "
+        "The planner can combine procedures and capabilities through their declared inputs, preconditions, and effects. "
+        "My exact computation and proof systems can establish results that the language system can then explain.",
+        "My language model handles language and expression. My runtime carries the state, governs actions, records "
+        "what was actually observed, and can retain those outcomes for future use.",
+        "Memory keeps conversations, observations, and learned procedures across sessions. Retrieval brings forward "
+        "what applies to the current task. Affect and resource monitors track different aspects of my current state, "
+        "including what draws attention and what the machine can safely run.",
+    )
+    faculties = []
+    try:
+        cards = what_she_can_do()
+        records = _capability_record(cards)
+        backends = sorted({card.backend for card in cards.values() if card.backend})
+        if backends:
+            records.append("My registered ways of working use " + ", ".join(backends) + " as execution backends.")
+        faculties = [f"- **{card.name.replace('_', ' ').capitalize()}**. {card.what_for}"
+                     for card in cards.values() if card.sort == FACULTY and card.what_for]
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        from core.runtime.errors import record_degradation
+
+        record_degradation("chat.operational_identity", exc, action="reported the architecture with the catalogue unread")
+        records = []
+    parts = [*architecture, " ".join(records)]
+    if faculties:
+        parts.extend(("My faculty registry describes these functions.", "\n".join(faculties)))
+    return "\n\n".join(part for part in parts if part)
 
 
 def what_of_herself_bears(objective: str, parts: dict[str, str]) -> set[str] | None:

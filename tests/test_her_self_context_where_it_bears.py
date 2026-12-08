@@ -6,13 +6,54 @@ Live: asked "Hey Aura, can you hear me okay?" in voice mode she answered with he
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
+
+import pytest
 
 from core.conversation import her_operational_self as her
 
 
 def _verdict(relevant: bool, measured: bool = True):
     return SimpleNamespace(relevant=relevant, measured=measured)
+
+
+@pytest.mark.asyncio
+async def test_a_software_identity_question_is_answered_by_its_own_runtime(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.conversation import what_the_world_says
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_bound_self, chat_desktop_evidence, chat_preflight
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("the identity request reached a public source")
+
+    async def log_exchange(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(what_the_world_says, "gather_world_evidence", forbidden)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
+    question = "Are you an agent, a language model, a cognitive architecture, or a digital mind?"
+    with (bind_shared_past_scope(SharedPastScope("session", "principal", "owner")),
+          bind_turn_evidence_custody(session_id="session", turn_id="identity"),
+          bind_turn(TurnOutcome()) as turn):
+        reply = await chat_bound_self.run_bound_self_description(question)
+        assert await chat_desktop_evidence._what_the_world_says_for_the_turn(
+            question, question, session_id="session",
+        ) == (None, question)
+        assert any(item["kind"] == "operational_self_description" for item in turn.receipts())
+    assert reply is not None
+    body = json.loads(reply.body)
+    assert body["status"] == "operational_identity_observed"
+    assert body["live_turn_contract"]["model_generation_used"] is False
+    assert "persistent cognitive architecture" in body["response"]
+    assert "language model handles language" in body["response"]
+
+
+def test_a_self_question_does_not_take_custody_of_a_separate_external_question():
+    assert her.operational_self_questions("Who are you, and what is OpenAI?") == ()
+    assert her.operational_self_questions("How would you define yourself as software?") == (her.SelfQuestion.IDENTITY,)
 
 
 def test_no_message_or_no_judgement_means_the_whole_block(monkeypatch):

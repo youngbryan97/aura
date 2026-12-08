@@ -494,6 +494,7 @@ async def gather_world_evidence(
     previous_reply: str = "",
     render: Fetch | None = None,
     now_wanted: bool = False,
+    progress: WorldEvidence | None = None,
 ) -> WorldEvidence:
     """Read what the request names, from the page sent, a search asked for, or the offline corpus.
 
@@ -510,7 +511,7 @@ async def gather_world_evidence(
     answered from a stored page with a game from 6 October, and nothing was searched).
     """
     started = time.monotonic()
-    evidence = WorldEvidence()
+    evidence = WorldEvidence() if progress is None else progress
     question = URL_RE.sub(" ", str(request or "")).strip()
     terms = [word for phrase in referent_phrases(question) for word in phrase.split()]
     if store is None:
@@ -567,7 +568,8 @@ async def gather_world_evidence(
         if points_back(question):
             carried = referent_phrases(previous_request)
     phrases = [*carried, *(phrase for phrase in referent_phrases(asked_for or question) if phrase not in carried)]
-    local = _judge(
+    local = await asyncio.to_thread(
+        _judge,
         f"{previous_request}\n{question}" if carried else question,
         await asyncio.to_thread(_from_corpus, phrases, terms, store=store, read_since=read_since),
         solicited=asked_for is not None,
@@ -605,7 +607,7 @@ async def gather_world_evidence(
                 if result.get("text"):
                     evidence.read.append(url)
                 candidates.append(WorldSource("web", str(result.get("title") or url), url, passage_of(text, terms), full_text=text))
-            judged.append(_judge(query, candidates, solicited=True)[:_PAGES_PER_SEARCH])
+            judged.append((await asyncio.to_thread(_judge, query, candidates, solicited=True))[:_PAGES_PER_SEARCH])
         # The best page of each search first, then the next of each: what the evidence budget keeps covers every
         # thing the request named, not only the first.
         for rank in range(_PAGES_PER_SEARCH):

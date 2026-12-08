@@ -182,16 +182,22 @@ def what_the_runtime_held(message: str, *, session_id: Any = None) -> str:
         held = _chat._build_grounded_self_condition_reply(message, session_id=session_id)
     if not held:
         held = _chat._chat_conversation_repair._self_health_answer_or_empty(message)
-    held = held or _chat._what_the_tools_found()
     if not held and (turn := current_turn()) is not None:
+        from hashlib import sha256
+
+        digest = sha256(message.encode()).hexdigest()
         for receipt in reversed(turn.receipts()):
+            if receipt["kind"] == "operational_self_description":
+                payload = receipt["payload"]
+                if digest == payload.get("utterance_digest") and isinstance(payload.get("description"), str):
+                    return payload["description"]
             if receipt["kind"] != "capability_not_dispatched":
                 continue
             payload = receipt["payload"]
             detail = payload.get("detail")
             if payload.get("reason") == "unresolved_capability_inputs" and isinstance(detail, str):
                 return detail
-    return held
+    return held or _chat._what_the_tools_found()
 
 
 async def what_a_turn_with_no_reply_returns(

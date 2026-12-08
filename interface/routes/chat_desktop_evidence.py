@@ -752,7 +752,7 @@ async def _collect_desktop_required_search_evidence(
             ok=bool(result.get("ok")),
             effect_observed=bool(result.get("ok")),
             verification="result_received" if result.get("ok") else "failed",
-            evidence=evidence_text,
+            evidence=_source_retrieval_receipt(len(_search_result_entries(result))),
         )
     except Exception as exc:  # bookkeeping must never break a collected search
         # `pass` here meant a receipt path broken forever looked exactly like
@@ -1182,10 +1182,12 @@ async def _what_the_world_says_for_the_turn(
     """
     from core.conversation.answer_provenance import select_prior_delivered_answer
     from core.conversation.what_the_world_says import (
+        LOOKING_UP_S,
         WorldEvidence,
         answer_from_earlier_reading,
         explicit_arithmetic_read,
         gather_world_evidence,
+        links_in,
     )
     from core.verify.turn_receipt import current_receipt, record_latency
 
@@ -1199,6 +1201,11 @@ async def _what_the_world_says_for_the_turn(
         # pages beside it. LIVE 11 November 2026, r/nosleep read, this search fetched r/nosleep_gonewild into her turn.
         return None, effective_user_message
     if is_done_and_not_said(user_message):
+        return None, effective_user_message
+    from core.conversation.asks_about_the_world import asks_for_sources
+    from core.conversation.her_operational_self import operational_self_questions
+
+    if not asks_for_sources(user_message) and await asyncio.to_thread(operational_self_questions, user_message):
         return None, effective_user_message
     from core.cognition.invoking_herself import has_registered_source_inquiry
 
@@ -1229,7 +1236,6 @@ async def _what_the_world_says_for_the_turn(
     # Her view is not research (core/language/her_view.py): the contract's
     # search stands down unless sources were asked for. Something current
     # still reaches outside below, and so does an instruction to look.
-    from core.conversation.asks_about_the_world import asks_for_sources
     from core.language.her_view import asks_for_her_view
 
     if should_collect and asks_for_her_view(user_message) is True and not asks_for_sources(user_message):
@@ -1296,67 +1302,82 @@ async def _what_the_world_says_for_the_turn(
         or (asked.decided_by == "learned" and asked.about_the_world)
         or bool(previous_reply and asks_about_grounds(user_message) is True)
     )
-    contracted = (
-        await _collect_desktop_required_search_evidence(user_message, session_id=session_id, recent_days=7 if current else 0)
-        if should_collect and not instructed else None
-    )
-    # Looking something up for the person comes on top of the time her answer needs, not out of it: the turn asks
-    # its clock for both. LIVE 17 November 2026, typed into her window, four searches and the reading of their
-    # pages left 59.8 s of a turn whose answer needs 60 s held for it, so her model was never asked and a smaller
-    # model's line that it could not answer went to the person.
-    try:
-        from core.conversation.what_the_world_says import LOOKING_UP_S
-        from core.runtime.the_turn_clock import the_turn_clock
+    from core.runtime.the_turn_clock import the_turn_clock
 
-        from .chat import _DESKTOP_COGNITIVE_MIN_REQUIRED_BUDGET_S
-        from .chat_desktop_mode import _DESKTOP_COGNITIVE_RESPONSE_RESERVE_S
+    from .chat import _DESKTOP_COGNITIVE_MIN_REQUIRED_BUDGET_S
+    from .chat_desktop_mode import _DESKTOP_COGNITIVE_RESPONSE_RESERVE_S
 
-        clock = the_turn_clock()
-        if clock is not None:
-            clock.ask_for(
-                time.monotonic() - clock.started_at + LOOKING_UP_S
-                + _DESKTOP_COGNITIVE_MIN_REQUIRED_BUDGET_S + _DESKTOP_COGNITIVE_RESPONSE_RESERVE_S,
-                "looking up what the request names, and her answer from what was read",
-            )
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat.world_evidence", exc, severity="debug", action="looked up within the turn's own clock")
+    clock = the_turn_clock()
+    reserve = _DESKTOP_COGNITIVE_MIN_REQUIRED_BUDGET_S + _DESKTOP_COGNITIVE_RESPONSE_RESERVE_S
+    if clock is not None and (
+        instructed or bool(contract) or asks_for_sources(user_message) or links_in(user_message)
+    ):
+        clock.ask_for(time.monotonic() - clock.started_at + LOOKING_UP_S + reserve,
+                      "the requested source read and the answer each need time")
+    span = LOOKING_UP_S if clock is None else min(LOOKING_UP_S, clock.remaining(reserve=reserve))
+    evidence_deadline = time.monotonic() + span
+
+    def evidence_room() -> float:
+        return max(0.0, evidence_deadline - time.monotonic())
+
+    contracted = None
+    if should_collect and not instructed and (room := evidence_room()) > 0:
+        try:
+            async with asyncio.timeout(room):
+                contracted = await _collect_desktop_required_search_evidence(
+                    user_message, session_id=session_id, recent_days=7 if current else 0,
+                )
+        except TimeoutError:
+            logger.info("Search evidence reached its deadline; preserved the reply budget.")
     # Her own files are read on her disk, and the web is searched for them only when she is told to search. LIVE 20
     # November 2026, typed into her window, "Find the two largest Python files under core/brain by line count, ..."
     # was searched on the web whole, and nothing it found bore on her files.
     on_her_disk = not instructed and await asyncio.to_thread(_its_evidence_is_on_her_disk, user_message)
+    if (room := evidence_room()) <= 0:
+        return contracted, effective_user_message
+    progress = WorldEvidence()
     try:
-        evidence = await gather_world_evidence(
-            user_message, previous_request=previous, fetch=_read_a_page,
-            search=None if contracted or on_her_disk else search, outside_wanted=outside, read_since=turn_began,
-            # Something as it is now: its pages fill their values in with scripts, so they are read as shown.
-            render=_read_a_page_as_shown if current else None, now_wanted=current,
-            previous_reply=previous_reply,
-        )
+        async with asyncio.timeout(room):
+            evidence = await gather_world_evidence(
+                user_message, previous_request=previous, fetch=_read_a_page,
+                search=None if contracted or on_her_disk else search, outside_wanted=outside, read_since=turn_began,
+                render=_read_a_page_as_shown if current else None, now_wanted=current,
+                previous_reply=previous_reply, deadline_s=room, progress=progress,
+            )
+    except TimeoutError:
+        logger.info("Source evidence reached its deadline; preserved the reply budget.")
+        evidence = progress
+        evidence.seconds = time.monotonic() - looking_began
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="warning", action="answered without looking anything up")
         return contracted, effective_user_message
-    try:
-        from core.conversation.what_the_world_says import her_check_reads
+    if (room := evidence_room()) > 0:
+        try:
+            from core.conversation.what_the_world_says import her_check_reads
 
-        # Asked to check a claim: her check reads it before she answers, and keeps what it read (L10).
-        evidence.sources = [*await her_check_reads(user_message, previous_reply), *evidence.sources]
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat.world_evidence", exc, severity="warning", action="answered without the check she was asked for")
+            async with asyncio.timeout(room):
+                evidence.sources = [*await her_check_reads(user_message, previous_reply), *evidence.sources]
+        except TimeoutError:
+            logger.info("The source check reached its deadline; retained the completed readings.")
+        except _CHAT_RECOVERABLE_ERRORS as exc:
+            record_degradation("chat.world_evidence", exc, severity="warning", action="answered without the check she was asked for")
     if contracted:
         from core.conversation.what_the_world_says import (
-            LOOKING_UP_S,
             WorldSource,
             passage_of,
             read_as_shown,
         )
 
         found = _pages_from_search(contracted.get("result"))
-        if current:
+        if current and (room := evidence_room()) > 0:
             # The search contract's pages are the chunks its skill matched, kept from when it ran: LIVE 12 November
             # 2026 "What's the score of the latest Lakers game?" got schedules and standings this way, and before
             # that a game from 6 October. Something as it is now is read from the pages as they show it.
-            await read_as_shown(found, _read_a_page_as_shown,
-                                lambda: max(1.0, LOOKING_UP_S - (time.monotonic() - looking_began)))
+            try:
+                async with asyncio.timeout(room):
+                    await read_as_shown(found, _read_a_page_as_shown, evidence_room)
+            except TimeoutError:
+                logger.info("Page rendering reached its deadline; retained its original readings.")
         evidence.sources = [
             WorldSource("web", str(page.get("title") or page.get("url")), str(page.get("url") or ""),
                         passage_of(str(page.get("text") or page.get("snippet") or "")),
@@ -1389,7 +1410,7 @@ async def _what_the_world_says_for_the_turn(
             record_tool_receipt(
                 "web_search", action="web_search", object_ref=ran["query"], ok=bool(result.get("ok")),
                 effect_observed=bool(result.get("ok")), verification="result_received" if result.get("ok") else "failed",
-                evidence=rendered,
+                evidence=_source_retrieval_receipt(len(evidence.sources)),
             )
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat.world_evidence", exc, severity="warning", action="kept the search without its receipt")
@@ -1399,6 +1420,12 @@ async def _what_the_world_says_for_the_turn(
         )
     _beside_the_turn(rendered)
     return completed, effective_user_message
+
+
+def _source_retrieval_receipt(passages: int) -> str:
+    if passages:
+        return f"Retrieved {passages} source {'passage' if passages == 1 else 'passages'} for review."
+    return "The search returned no usable passages."
 
 
 def _beside_the_turn(rendered: str) -> None:

@@ -81,3 +81,21 @@ async def test_the_turns_reading_of_the_world_asks_for_this_weeks_pages_when_it_
     monkeypatch.setattr(chat_desktop_evidence, "_about_the_world_now", lambda message, seeks: recent > 0)
     await chat_desktop_evidence._what_the_world_says_for_the_turn(asked, asked, session_id="")
     assert sent and sent[0]["recent_days"] == recent
+
+
+@pytest.mark.asyncio
+async def test_timed_out_web_work_preserves_the_completed_local_read(monkeypatch):
+    from core.conversation import what_the_world_says as world
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
+    from interface.routes import chat_desktop_evidence as route
+
+    async def gather(*args, progress, **kwargs):
+        progress.sources.append(world.WorldSource("offline library", "Saffron", "local:1", "A local passage."))
+        raise TimeoutError
+
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (False, "", None))
+    question = "How do saffron plants grow?"
+    with bind_turn_evidence_custody(session_id="scope", turn_id="local-evidence"):
+        await route._what_the_world_says_for_the_turn(question, question, session_id="scope")
+        assert [source["location"] for source in turn_world_sources()] == ["local:1"]
