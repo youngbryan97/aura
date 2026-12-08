@@ -9941,6 +9941,7 @@ needs her 27B free (her app down, or her app's own influence trials).
   - Replayed the guide filters against the 90 saved guides. Stances moved from 38 correct and 27 incorrect to 35
     correct and 17 incorrect. The broader guide rewrite remains off the serving path pending a better comparison.
   - The [second sealed unified binding assessment](F25_SYMBOLIC_REASONING_PLAN.md#second-sealed-unified-binding-assessment-7-december-2026) failed its closure gate. Its suite, tested revision and raw receipt are retained there.
+  - The [8 December prospective assessment](F25_SYMBOLIC_REASONING_PLAN.md#prospective-unified-binding-assessment-8-december-2026) also failed the closure gate. Fix the image subject and size handoff, the remaining typed gaps, and attempts that escape the bound path before sealing a further assessment.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
     structural read when the registered operation contract accounts for the whole request. Foreground chat carries
     the original binding to the gateway and requires the same registration. The tests cover successful binding,

@@ -141,6 +141,27 @@ that discarded an explicit email subject. The replay intercepted effects, and ca
 certify that a real effect would have completed. Keep this suite and receipt sealed as
 evidence of the tested revision.
 
+### Prospective unified binding assessment, 8 December 2026
+
+The [prospective suite](../tests/fixtures/binder_ingress_prospective_20261208.json)
+was authored by the binder maintainer and pushed before its first run at
+`6fb053c411a32a5134fa90ec22dff21658fd234d`. Its SHA-256 is
+`db090b2d4779a74310f4a489398bbbd57b88cfa7d77ed51fe25834c0d7aa5851`.
+All ten capability families used the owner `/api/chat` ingress under the
+same replay rules. Tested external effects were intercepted. The sandbox
+blocked a network attempt outside the intercepted handoffs.
+
+The [raw receipt](evidence/F25_BINDER_INGRESS_PROSPECTIVE_2026-12-08.json)
+has SHA-256 `b20c35a22f9cabf870b139163e26222d6610b57a33980d401bd7fe70abf93724`.
+The gate failed. Among 40 fully specified requests, 29 were exact, eight
+were short, two timed out, and one dispatched incorrect image arguments.
+Of the ten intentionally open requests, seven gave the expected typed
+clarification and three fell short. The wrong handoff assigned the image
+dimensions to its quoted subject and used the schema's default dimensions.
+The incomplete results included source and referent scope, artifact property
+composition, and action operands that reached the unavailable conversation
+path. This suite and its receipt remain evidence of the sealed run.
+
 ### Signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
