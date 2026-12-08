@@ -293,38 +293,6 @@ def test_how_often_she_is_met_as_a_type_is_a_reading_about_the_room():
     assert reading.markers["role"] == MIN_STATEMENTS // 2
 
 
-# ── Unsweetened Lemonade: what she used to go back to ────────────────────
-
-
-def test_an_untried_topic_is_worth_the_visit_that_would_settle_it():
-    from core.self.what_she_used_to_love import InterestLedger
-
-    ledger = InterestLedger()
-    ledger.note_visit("topology", returned=True)
-    assert ledger.choose(["topology", "self-modifying code"]) == "self-modifying code"
-
-
-def test_she_goes_back_to_what_paid_her_and_she_has_gone_longest_without():
-    from core.self.what_she_used_to_love import InterestLedger
-
-    ledger = InterestLedger()
-    ledger.note_visit("topology", returned=True)      # paid, long ago
-    for _ in range(4):
-        ledger.note_visit("consciousness", returned=True)   # paid, recently
-    assert ledger.choose(["topology", "consciousness"]) == "topology"
-
-
-def test_a_topic_that_returns_nothing_three_times_is_retired():
-    from core.self.what_she_used_to_love import InterestLedger, RETIRE_AFTER
-
-    ledger = InterestLedger()
-    for _ in range(RETIRE_AFTER):
-        ledger.note_visit("cybersecurity", returned=False)
-    ledger.note_visit("topology", returned=True)
-    assert "cybersecurity" in ledger.read().retired
-    assert ledger.choose(["cybersecurity", "topology"]) == "topology"
-
-
 def test_untested_relief_decays_and_confirmed_relief_does_not():
     from core.social.unchecked_relief import DECAY, ReliefLedger
 

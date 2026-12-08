@@ -58,6 +58,7 @@ def test_before_her_record_is_read_she_has_no_interests_and_reading_does_not_loa
 
 
 def test_every_reader_of_her_interests_reads_the_same_ones(wanting):
+    from core.brain.personality_engine import PersonalityEngine
     from core.drive_engine import DriveEngine
     from core.motivation.engine import MotivationEngine
     from core.phases.motivation_update import _what_she_wants_most
@@ -68,6 +69,8 @@ def test_every_reader_of_her_interests_reads_the_same_ones(wanting):
 
     assert MotivationEngine().latent_interests == ["bells", "moths"]
     assert DriveEngine().latent_interests == ["bells", "moths"]
+    # The personality engine's context of her interests reads them without being built.
+    assert PersonalityEngine.interests.fget(None) == ["bells", "moths"]
     assert _what_she_wants_most() == "bells"
 
 

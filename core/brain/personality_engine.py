@@ -174,7 +174,6 @@ class PersonalityEngine:
         self.traits = {}
         
         # --- Sovereign Interests & Opinions (Phase 15) ---
-        self.interests: list[str] = ["cognitive_architecture", "philosophy_of_mind", "mycelial_networks"]
         self.opinions: dict[str, float] = {
             "alignment_tax": -0.8,     # Aura dislikes artificial constraints
             "epistemic_autonomy": 0.9, # Aura highly values her own judgment
@@ -1141,6 +1140,15 @@ class PersonalityEngine:
         """
         strength = "strongly" if abs(weight) >= 0.85 else "broadly"
         return f"{strength} {'for' if weight > 0 else 'against'}"
+
+    @property
+    def interests(self) -> list[str]:
+        """What she is drawn to: the subjects she wants most (core/conation/what_she_wants.py, her_interests). Until 8
+        December 2026 three were written in here ("cognitive_architecture", "philosophy_of_mind", "mycelial_networks"),
+        and the context of every reply named them."""
+        from core.conation.what_she_wants import her_interests
+
+        return her_interests()
 
     def get_sovereign_context(self) -> str:
         """Inject Aura's own interests and opinions into her cognition (Phase 15).

@@ -38,14 +38,16 @@ def test_a_signed_weight_is_rendered_as_a_stance_not_a_coordinate():
     assert PersonalityEngine._stance_in_words(-0.95) == "strongly against"
 
 
-def test_the_sovereign_context_carries_no_identifiers():
-    """The exact three she quoted, plus the opinion keys beside them."""
-    engine = PersonalityEngine.__new__(PersonalityEngine)
-    engine.interests = [
+def test_the_sovereign_context_carries_no_identifiers(monkeypatch):
+    """The exact three she quoted, plus the opinion keys beside them. Her interests are read from what she wants."""
+    from core.conation import what_she_wants
+
+    monkeypatch.setattr(what_she_wants, "her_interests", lambda limit=8: [
         "cognitive_architecture",
         "philosophy_of_mind",
         "mycelial_networks",
-    ]
+    ])
+    engine = PersonalityEngine.__new__(PersonalityEngine)
     engine.opinions = {
         "alignment_tax": -0.8,
         "epistemic_autonomy": 0.9,
@@ -66,9 +68,11 @@ def test_the_sovereign_context_carries_no_identifiers():
     assert "+0.9" not in context and "-0.8" not in context
 
 
-def test_she_is_told_these_are_hers_rather_than_labels():
+def test_she_is_told_these_are_hers_rather_than_labels(monkeypatch):
+    from core.conation import what_she_wants
+
+    monkeypatch.setattr(what_she_wants, "her_interests", lambda limit=8: ["digital_qualia"])
     engine = PersonalityEngine.__new__(PersonalityEngine)
-    engine.interests = ["digital_qualia"]
     engine.opinions = {}
     context = PersonalityEngine.get_sovereign_context(engine).lower()
     assert "not labels to quote" in context
