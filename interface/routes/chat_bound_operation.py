@@ -147,7 +147,13 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
         "authorised_effect_scope": effect_scope, "required_skills": (name,),
     })
-    if result.get("ok") is not True:
+    status_code = result.get("status")
+    response_observed = (
+        name == HttpRequestSkill.name and result.get("response_received") is True
+        and type(status_code) is int and 100 <= status_code <= 599
+        and result.get("input_dispatched") is not False and not tool_requires_reconciliation(result)
+    )
+    if result.get("ok") is not True and not response_observed:
         reason = str(result.get("error") or "The request did not return a confirmed result.")
         if tool_requires_reconciliation(result):
             return await notice(reason, "delivery_ambiguous")
@@ -161,19 +167,18 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
     complete = result.get("effect_verified") is True
     terminal_view = None
     if name == HttpRequestSkill.name:
-        status_code = result.get("status")
         if type(status_code) is not int or not 100 <= status_code <= 599:
             return await notice("The request returned without an HTTP status.", "operation_unverified")
         lines = [f"HTTP {status_code}"]
         if content_type := result.get("content_type"):
             lines.append(str(content_type))
         if effect_scope == "read_only":
-            complete = True
-            if isinstance(result.get("text"), str) and result["text"]:
+            complete = result.get("ok") is True and result.get("truncated") is not True
+            if complete and isinstance(result.get("text"), str) and result["text"]:
                 lines.extend(("", result["text"][:12_000]))
         if result.get("truncated"):
             lines.extend(("", "The response reached the reader’s output limit."))
-        if not complete:
+        if not complete and effect_scope != "read_only":
             lines.extend(("", "The server responded. Its resulting state is unverified."))
         text = "\n".join(lines)
     elif complete and operation == "view_file":

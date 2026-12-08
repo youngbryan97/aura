@@ -281,13 +281,15 @@ class HttpRequestSkill(BaseSkill):
         }
         content_type = response_headers.get("content-type", "").casefold()
         text = body.decode("utf-8", errors="replace")
-        status = int(response.get("status_code") or 0)
+        status_code = response.get("status_code")
+        status = status_code if type(status_code) is int and 100 <= status_code <= 599 else 0
         final_url = str(response.get("url") or url)
         bounded = response.get("response_body_limit_exceeded") is True
         result: dict[str, Any] = {
             "ok": bool(response.get("ok")) and 100 <= status < 400 and not bounded,
             "url": final_url,
             "status": status,
+            "response_received": status != 0,
             "content_type": content_type,
             "bytes": len(body),
             "truncated": bounded,
