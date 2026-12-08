@@ -69,7 +69,8 @@ def test_the_winner_reaches_the_substrate_with_its_own_priority_as_the_weight():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("broadcast", [False, True])
-async def test_attention_to_a_device_error_advances_the_next_acquisition(monkeypatch, broadcast):
+@pytest.mark.parametrize("nominal_due", [False, True])
+async def test_attention_to_a_device_error_advances_the_next_acquisition(monkeypatch, broadcast, nominal_due):
     from core.consciousness import heartbeat as heart
     from core.perception import perceptual_pump as perception
     from core.world_model.unified_world_model import UnifiedWorldModel
@@ -82,7 +83,7 @@ async def test_attention_to_a_device_error_advances_the_next_acquisition(monkeyp
     monkeypatch.setattr(perception.ServiceContainer, "peek", lambda name, default=None: services.get(name, default))
     beat = heart.CognitiveHeartbeat(None, None, workspace, None, None, None)
 
-    readings = iter([20, 80, 20, 80, 20, 80, 20, 20, 21])
+    readings = iter([20, 80, 20, 80, 20, 80, 20, 20, 21, 22])
     acquisitions = []
 
     def sample():
@@ -108,17 +109,26 @@ async def test_attention_to_a_device_error_advances_the_next_acquisition(monkeyp
         await pump._tick()
     await beat._offer_device_prediction_error()
     assert len(bids) == 1
+    departed_sample = acquisitions[-1].monotonic_ns
     if broadcast:
         await workspace.broadcast(bids[0])
+    if nominal_due:
+        pump._frame_count = 79
+        await pump._tick()
+        nominal = pump.get_status()["device_confirmation"]
+        assert nominal["count"] == 0
+        assert nominal["pending_sample_ns"] == (departed_sample if broadcast else None)
     await pump._tick()
 
-    assert len(acquisitions) == 8 + int(broadcast)
-    assert model.device_dynamics.status()["samples"] == 8
+    nominal_samples = 8 + int(nominal_due)
+    assert len(acquisitions) == nominal_samples + int(broadcast)
+    assert model.device_dynamics.status()["samples"] == nominal_samples
     result = pump.get_status()["device_confirmation"]
     assert result["count"] == int(broadcast)
     if broadcast:
-        assert result["last_observation"]["readings"]["cpu_percent"] == 21
-        assert result["last_observation"]["rechecked_sample_ns"] == acquisitions[-2].monotonic_ns
+        assert result["last_observation"]["readings"]["cpu_percent"] == 21 + int(nominal_due)
+        assert result["last_observation"]["rechecked_sample_ns"] == departed_sample
+        assert result["last_observation"]["observed_sample_ns"] == acquisitions[-1].monotonic_ns
 
 
 @pytest.mark.asyncio

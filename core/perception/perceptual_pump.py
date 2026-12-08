@@ -1102,9 +1102,12 @@ class PerceptualPump:
             self._ingest_audio_state(self._audio)
 
         regular_device_sample = n == 1 or n % self.SYSTEM_EVERY_N == 0
-        if regular_device_sample or self._device_confirmation_pending:
+        # A nominal acquisition is due regardless of workspace attention.
+        # Hold the request for an off-cadence acquisition, and bind that
+        # acquisition to the request that was present before it started.
+        confirming = 0 if regular_device_sample else self._device_confirmation_pending
+        if regular_device_sample or confirming:
             sample = await asyncio.to_thread(_collect_system_state)
-            confirming = self._device_confirmation_pending
             self._system = sample
             self._ingest_system_state(self._system)
             if confirming:
