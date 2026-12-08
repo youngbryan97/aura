@@ -15,10 +15,6 @@ from collections import deque
 
 from core.config import config
 from core.container import ServiceContainer
-from core.executive.standing_authority import (
-    BACKGROUND_REFLECTION_MAX_ACTIONS,
-    BACKGROUND_REFLECTION_WINDOW_SECONDS,
-)
 from core.memory.retention_policy import working_history_retention_policy
 from core.runtime.background_policy import (
     IDLE_COGNITION_BACKGROUND_POLICY,  # noqa: F401  (read at call time by the lifted module)
@@ -45,7 +41,6 @@ _METABOLIC_BOUNDARY_ERRORS = (
 )
 _BOOT_WARMUP_CYCLES = 5
 _BCI_EVENT_POLL_SECONDS = 1.0
-_AUTONOMOUS_REFLECTION_TIMEOUT_SECONDS = 120.0
 #: How often the continuity record is rewritten while the session runs.
 #: Five minutes, which is the interval `ContinuityEngine.save` has named
 #: in its own contract since it was written.
@@ -57,12 +52,6 @@ _CONTINUITY_CHECKPOINT_SECONDS = 300.0
 #: and the behaviour cannot disagree.
 _DORMANT_ENERGY = 0.1
 
-_AUTONOMOUS_REFLECTION_INTERVAL_SECONDS = 1800.0
-_AUTONOMOUS_REFLECTION_FAILURE_BACKOFF_SECONDS = 300.0
-_AUTONOMOUS_REFLECTION_MIN_INTERVAL_SECONDS = (
-    BACKGROUND_REFLECTION_WINDOW_SECONDS
-    / max(1, BACKGROUND_REFLECTION_MAX_ACTIONS - 1)
-)
 _RECOVERY_RESTART_PAUSE_SECONDS = 2.0
 _MAX_RECOVERY_DROPPED_MESSAGES = working_history_retention_policy(
     "AURA_METABOLIC_RECOVERY_DROPPED_MAX"
@@ -146,40 +135,6 @@ class MetabolicCoordinator(_TriggersTheImpulses):
         self._bg_llm_semaphore = asyncio.Semaphore(1) # Guard background LLM slots
         self._last_gc_time = 0
         self._is_processing = False  # Re-entry Guard
-        from core.runtime.flags import FlagKind, declare
-
-        self._autonomous_reflection_interval_s = max(
-            _AUTONOMOUS_REFLECTION_MIN_INTERVAL_SECONDS,
-            float(
-                declare(
-                    "AURA_AUTONOMOUS_REFLECTION_INTERVAL_S",
-                    kind=FlagKind.FLOAT,
-                    default=_AUTONOMOUS_REFLECTION_INTERVAL_SECONDS,
-                    description=(
-                        "Seconds between autonomous reflection passes; clamped to the "
-                        "signed standing-authority budget"
-                    ),
-                    owner="core.coordinators.metabolic_coordinator",
-                ).value()
-            ),
-        )
-        self._autonomous_reflection_failure_backoff_s = max(
-            30.0,
-            float(
-                declare(
-                    "AURA_AUTONOMOUS_REFLECTION_FAILURE_BACKOFF_S",
-                    kind=FlagKind.FLOAT,
-                    default=_AUTONOMOUS_REFLECTION_FAILURE_BACKOFF_SECONDS,
-                    description="Backoff after a failed reflection pass (floor 30)",
-                    owner="core.coordinators.metabolic_coordinator",
-                ).value()
-            ),
-        )
-        self._autonomous_reflection_last_attempt_at = 0.0
-        self._autonomous_reflection_last_completed_at = 0.0
-        self._autonomous_reflection_next_eligible_at = 0.0
-        self._autonomous_reflection_failure_count = 0
-        self._autonomous_reflection_last_outcome = "never_run"
 
         # Proactive Cleanup
         self._cleanup_stale_locks()
@@ -220,214 +175,6 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             return None
         data = payload.get("data")
         return data if data is not None else payload
-
-    @staticmethod
-    def _reflection_topic_for_status(status) -> str:
-        """Build a bounded reflection prompt from the canonical runtime status."""
-        if status is None:
-            return "Self-reflection on current runtime status: unavailable"
-
-        legacy_state = getattr(status, "state", None)
-        if legacy_state:
-            return f"Self-reflection on current state: {str(legacy_state)[:160]}"
-
-        message = getattr(status, "message", None)
-        fields = []
-        for name in (
-            "running",
-            "healthy",
-            "is_processing",
-            "is_throttled",
-            "cycle_count",
-            "uptime",
-        ):
-            if hasattr(status, name):
-                fields.append(f"{name}={getattr(status, name)}")
-
-        details = ", ".join(fields) if fields else "no structured status fields"
-        if message:
-            return f"Self-reflection on current runtime status: {str(message)[:120]} ({details})"
-        return f"Self-reflection on current runtime status: {details[:200]}"
-
-    @staticmethod
-    def _autonomous_reflection_result_ok(result) -> bool:
-        """Require a successful tool envelope with a non-empty swarm result."""
-        if not isinstance(result, dict) or result.get("ok") is not True:
-            return False
-        output = result.get("output")
-        if output is None:
-            return False
-        if isinstance(output, (dict, list, tuple, set)):
-            return bool(output)
-        text = str(output).strip()
-        if not text:
-            return False
-        lowered = text.casefold()
-        return not any(
-            marker in lowered
-            for marker in (
-                "swarm capacity reached",
-                "swarm failed to produce",
-                "debate cancelled",
-                "execution failure",
-            )
-        )
-
-    def autonomous_reflection_status(self) -> dict[str, object]:
-        now = time.time()
-        return {
-            "last_attempt_at": self._autonomous_reflection_last_attempt_at or None,
-            "last_completed_at": self._autonomous_reflection_last_completed_at or None,
-            "next_eligible_at": self._autonomous_reflection_next_eligible_at or None,
-            "next_eligible_in_s": round(
-                max(0.0, self._autonomous_reflection_next_eligible_at - now),
-                3,
-            ),
-            "interval_s": self._autonomous_reflection_interval_s,
-            "failure_count": self._autonomous_reflection_failure_count,
-            "last_outcome": self._autonomous_reflection_last_outcome,
-        }
-
-    async def _run_autonomous_reflection(
-        self,
-        *,
-        topic: str | None = None,
-        roles: list[str] | None = None,
-        reason: str = "metabolic_idle_reflection",
-        objective: str = "bounded autonomous runtime reflection",
-    ) -> None:
-        orch = self.orch
-        if orch is None:
-            self._record_autonomous_reflection_failure("orchestrator_unavailable")
-            return
-        try:
-            payload: dict[str, object] = {
-                "topic": topic or self._reflection_topic_for_status(
-                    getattr(orch, "status", None)
-                )
-            }
-            if roles:
-                payload["roles"] = list(roles)
-            result = await asyncio.wait_for(
-                orch.execute_tool(
-                    "swarm_debate",
-                    payload,
-                    is_background=True,
-                    origin="background_reflection",
-                    payload_context={
-                        "objective": objective,
-                        "reason": reason,
-                    },
-                ),
-                timeout=_AUTONOMOUS_REFLECTION_TIMEOUT_SECONDS,
-            )
-        except asyncio.CancelledError:
-            raise
-        # not a failure: the wait ran out, which is what the timeout was set to decide.
-        except TimeoutError:
-            self._record_autonomous_reflection_failure("timeout")
-            return
-        except _METABOLIC_BOUNDARY_ERRORS as exc:
-            _record_metabolic_degradation(exc, action="autonomous reflection failed")
-            self._record_autonomous_reflection_failure(type(exc).__name__)
-            return
-
-        completed_at = time.time()
-        self._autonomous_reflection_last_completed_at = completed_at
-        if not self._autonomous_reflection_result_ok(result):
-            reason = "non_meaningful_result"
-            if isinstance(result, dict):
-                reason = str(result.get("error") or result.get("output") or reason)[:160]
-            self._record_autonomous_reflection_failure(reason, now=completed_at)
-            return
-        self._autonomous_reflection_failure_count = 0
-        self._autonomous_reflection_last_outcome = "completed"
-        self._autonomous_reflection_next_eligible_at = (
-            completed_at + self._autonomous_reflection_interval_s
-        )
-
-    def _record_autonomous_reflection_failure(
-        self,
-        reason: str,
-        *,
-        now: float | None = None,
-    ) -> None:
-        completed_at = float(now if now is not None else time.time())
-        self._autonomous_reflection_last_completed_at = completed_at
-        self._autonomous_reflection_failure_count += 1
-        backoff = max(
-            _AUTONOMOUS_REFLECTION_MIN_INTERVAL_SECONDS,
-            min(
-                self._autonomous_reflection_interval_s,
-                self._autonomous_reflection_failure_backoff_s
-                * (2 ** min(8, max(0, self._autonomous_reflection_failure_count - 1))),
-            ),
-        )
-        self._autonomous_reflection_next_eligible_at = completed_at + backoff
-        self._autonomous_reflection_last_outcome = f"failed:{str(reason)[:160]}"
-        logger.warning(
-            "Autonomous reflection failed (%s); retry eligible in %.0fs.",
-            reason,
-            backoff,
-        )
-
-    def _maybe_schedule_autonomous_reflection(
-        self,
-        *,
-        idle_time: float,
-        now: float,
-        topic: str | None = None,
-        roles: list[str] | None = None,
-        reason: str = "metabolic_idle_reflection",
-        objective: str = "bounded autonomous runtime reflection",
-        task_name: str = "metabolic.autonomous_reflection",
-    ) -> bool:
-        orch = self.orch
-        if (
-            orch is None
-            or idle_time <= 300.0
-            or bool(getattr(orch, "is_busy", False))
-            or now < self._autonomous_reflection_next_eligible_at
-        ):
-            return False
-        policy_reason = background_activity_reason(
-            orch,
-            profile=IDLE_COGNITION_BACKGROUND_POLICY,
-            max_failure_pressure=0.20,
-        )
-        if policy_reason:
-            self._autonomous_reflection_last_outcome = f"deferred:{policy_reason}"
-            return False
-        if self._allostasis_defers():
-            # A reflection debate is heavy LLM work and deferrable by
-            # definition; the body has asked for headroom it can see it
-            # will need. Expected backpressure — outcome note, not degradation.
-            self._autonomous_reflection_last_outcome = "deferred:allostasis"
-            return False
-
-        self._autonomous_reflection_last_attempt_at = now
-        self._autonomous_reflection_last_outcome = "running"
-        # Reserve the cadence slot before task creation so a subsequent
-        # metabolic pulse cannot race a second debate into the same lane.
-        self._autonomous_reflection_next_eligible_at = (
-            now + self._autonomous_reflection_interval_s
-        )
-        task = self.track_metabolic_task(
-            task_name,
-            self._run_autonomous_reflection(
-                topic=topic,
-                roles=roles,
-                reason=reason,
-                objective=objective,
-            ),
-        )
-        if task is None:
-            self._autonomous_reflection_last_outcome = "deferred:scheduler_unavailable"
-            self._autonomous_reflection_next_eligible_at = (
-                now + self._autonomous_reflection_failure_backoff_s
-            )
-            return False
-        return True
 
     # ------------------------------------------------------------------
     # Main Tick
@@ -765,20 +512,7 @@ class MetabolicCoordinator(_TriggersTheImpulses):
         self._last_energy_refill = now
         self._name_the_resting_mode()
 
-        # [UNITY] Calculate idle time for autonomous triggers
         orch = self.orch
-        last_user_interaction = (
-            _coerce_float(
-                getattr(orch.status, "last_user_interaction_time", 0.0)
-                or getattr(orch, "_last_user_interaction_time", 0.0)
-                or 0.0,
-                0.0,
-                minimum=0.0,
-            )
-            if orch
-            else 0.0
-        )
-        idle_time = (now - last_user_interaction) if last_user_interaction > 0.0 else 0.0
 
         # Boot Warmup Grace Period
         # Prevent heavy MLX/GPU tasks from starving the system during initial boot.
@@ -900,37 +634,6 @@ class MetabolicCoordinator(_TriggersTheImpulses):
                 except TypeError as _e:
                     logger.debug('Ignored TypeError in metabolic_coordinator.py: %s', _e)
 
-            # 4. Trigger Autonomous Reflection if idle. This is a tracked job,
-            # not inline heartbeat work, and has explicit cadence/backoff.
-            cycle_count = int(getattr(orch.status, "cycle_count", 0) or 0)
-            narrative_due = bool(
-                cycle_count > 0
-                and cycle_count % 25000 == 0
-                and getattr(orch, "swarm", None)
-            )
-            if narrative_due:
-                scheduled = self._maybe_schedule_autonomous_reflection(
-                    idle_time=idle_time,
-                    now=now,
-                    topic=(
-                        "Aura's current persona stability and transcendental evolution "
-                        "path. Assessment of current objective: "
-                        f"{str(getattr(orch, '_current_objective', '') or '')[:1000]}"
-                    ),
-                    roles=["philosopher", "critic", "architect"],
-                    reason="metabolic_narrative_reflection",
-                    objective="bounded recursive narrative reflection",
-                    task_name="metabolic.narrative_reflection",
-                )
-                if scheduled:
-                    orch._emit_thought_stream(
-                        "Initiating Recursive Narrative Reflection..."
-                    )
-            else:
-                self._maybe_schedule_autonomous_reflection(
-                    idle_time=idle_time,
-                    now=now,
-                )
             # Grounded Introspection — Latent Core Heartbeat
             if hasattr(orch, 'latent_core') and orch.latent_core:
                 try:

@@ -124,3 +124,17 @@ def test_the_drive_controller_still_keeps_her_state_moving():
     controller = DriveController(SimpleNamespace(liquid_state=None))
     assert controller.get_status()["mood"] == "STABLE"
     controller.update()  # no liquid state: nothing to do, and nothing raised
+
+
+def test_her_idle_moments_start_no_debate_on_a_status_line():
+    """Live, 5 December 23:00 to 7 December 2026: 20 idle debates, every one on "Self-reflection on current runtime status:
+    Standby", two perspectives and a synthesis each, and the coordinator only checked that something came back. Nothing
+    kept or read what was said. Her own time has the idle moment."""
+    from core.coordinators.metabolic_coordinator import MetabolicCoordinator
+
+    for name in ("_maybe_schedule_autonomous_reflection", "_run_autonomous_reflection", "_reflection_topic_for_status"):
+        assert not hasattr(MetabolicCoordinator, name), f"MetabolicCoordinator.{name} is back"
+    for path in (ROOT / "core").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "Self-reflection on current runtime status" not in text, path
+        assert "transcendental evolution path" not in text, path

@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from core.coordinators.metabolic_coordinator import MetabolicCoordinator
-from core.orchestrator.orchestrator_types import SystemStatus
 
 
 class _Tracker:
@@ -19,22 +18,6 @@ class _Tracker:
         return task
 
     track = create_task
-
-
-def test_autonomous_reflection_interval_is_clamped_to_authority_budget(monkeypatch):
-    import core.coordinators.metabolic_coordinator as metabolic_module
-    import core.runtime.flags as flags_module
-
-    def _declare(name, **_kwargs):
-        value = 60.0 if name == "AURA_AUTONOMOUS_REFLECTION_INTERVAL_S" else 300.0
-        return SimpleNamespace(value=lambda: value)
-
-    monkeypatch.setattr(flags_module, "declare", _declare)
-    coord = MetabolicCoordinator(orch=SimpleNamespace())
-
-    assert coord._autonomous_reflection_interval_s == (
-        metabolic_module._AUTONOMOUS_REFLECTION_MIN_INTERVAL_SECONDS
-    )
 
 
 def _orch_for_cycle():
@@ -148,45 +131,6 @@ def test_lockdown_resource_constraint_ignores_cpu_only_spikes(monkeypatch):
     assert MetabolicCoordinator(orch=SimpleNamespace())._is_resource_constrained() is False
 
 
-def test_reflection_topic_accepts_canonical_system_status_without_legacy_state():
-    status = SystemStatus(
-        running=True,
-        healthy=True,
-        is_processing=False,
-        is_throttled=False,
-        cycle_count=42,
-        uptime=12.5,
-        message="Proof baseline active",
-    )
-
-    topic = MetabolicCoordinator._reflection_topic_for_status(status)
-
-    assert "Self-reflection on current runtime status" in topic
-    assert "Proof baseline active" in topic
-    assert "running=True" in topic
-    assert "healthy=True" in topic
-    assert "cycle_count=42" in topic
-
-
-def test_reflection_topic_prefers_legacy_state_when_present():
-    topic = MetabolicCoordinator._reflection_topic_for_status(
-        SimpleNamespace(state="legacy-idle", message="ignored")
-    )
-
-    assert topic == "Self-reflection on current state: legacy-idle"
-
-
-def test_reflection_topic_has_safe_fallback_for_missing_status_shape():
-    assert (
-        MetabolicCoordinator._reflection_topic_for_status(None)
-        == "Self-reflection on current runtime status: unavailable"
-    )
-    assert (
-        MetabolicCoordinator._reflection_topic_for_status(object())
-        == "Self-reflection on current runtime status: no structured status fields"
-    )
-
-
 @pytest.mark.asyncio
 async def test_track_metabolic_task_creates_active_set_and_cleans_finished_task(monkeypatch):
     import core.coordinators.metabolic_coordinator as metabolic_module
@@ -239,112 +183,3 @@ async def test_autonomous_thought_uses_safe_interval_when_runtime_value_is_inval
     assert tracker.tasks[0][0] == "metabolic.autonomous_thought"
 
 
-@pytest.mark.asyncio
-async def test_autonomous_reflection_is_cadenced_and_requires_meaningful_result(monkeypatch):
-    import core.coordinators.metabolic_coordinator as metabolic_module
-
-    tracker = _Tracker()
-    calls = []
-
-    async def _execute_tool(name, payload, **kwargs):
-        calls.append((name, payload, kwargs))
-        return {"ok": True, "output": "A grounded internal consensus."}
-
-    orch = SimpleNamespace(
-        is_busy=False,
-        status=SimpleNamespace(state="idle"),
-        execute_tool=_execute_tool,
-    )
-    coord = MetabolicCoordinator(orch=orch)
-    coord._autonomous_reflection_interval_s = 3600.0
-    monkeypatch.setattr(metabolic_module, "get_task_tracker", lambda: tracker)
-    monkeypatch.setattr(
-        metabolic_module,
-        "background_activity_reason",
-        lambda *_args, **_kwargs: "",
-    )
-    now = time.time()
-
-    assert coord._maybe_schedule_autonomous_reflection(idle_time=600.0, now=now)
-    task = tracker.tasks[-1][1]
-    await task
-    await asyncio.sleep(0)
-
-    assert len(calls) == 1
-    assert calls[0][2] == {
-        "is_background": True,
-        "origin": "background_reflection",
-        "payload_context": {
-            "objective": "bounded autonomous runtime reflection",
-            "reason": "metabolic_idle_reflection",
-        },
-    }
-    assert coord.autonomous_reflection_status()["last_outcome"] == "completed"
-    assert not coord._maybe_schedule_autonomous_reflection(
-        idle_time=600.0,
-        now=now + 1.0,
-    )
-    assert len(calls) == 1
-
-    assert coord._maybe_schedule_autonomous_reflection(
-        idle_time=600.0,
-        now=now + 3601.0,
-        topic="Bounded narrative reflection",
-        roles=["philosopher", "critic", "architect"],
-        reason="metabolic_narrative_reflection",
-        objective="bounded recursive narrative reflection",
-        task_name="metabolic.narrative_reflection",
-    )
-    await tracker.tasks[-1][1]
-
-    assert tracker.tasks[-1][0] == "metabolic.narrative_reflection"
-    assert calls[-1][1] == {
-        "topic": "Bounded narrative reflection",
-        "roles": ["philosopher", "critic", "architect"],
-    }
-    assert calls[-1][2]["payload_context"] == {
-        "objective": "bounded recursive narrative reflection",
-        "reason": "metabolic_narrative_reflection",
-    }
-
-
-@pytest.mark.asyncio
-async def test_autonomous_reflection_failure_uses_exponential_retry_backoff(monkeypatch):
-    import core.coordinators.metabolic_coordinator as metabolic_module
-
-    tracker = _Tracker()
-
-    async def _execute_tool(_name, _payload, **kwargs):
-        assert kwargs["is_background"] is True
-        assert kwargs["origin"] == "background_reflection"
-        return {
-            "ok": True,
-            "output": "Swarm failed to produce a consensus (timeout or execution failure).",
-        }
-
-    coord = MetabolicCoordinator(
-        orch=SimpleNamespace(
-            is_busy=False,
-            status=SimpleNamespace(state="idle"),
-            execute_tool=_execute_tool,
-        )
-    )
-    coord._autonomous_reflection_interval_s = 3600.0
-    coord._autonomous_reflection_failure_backoff_s = 300.0
-    monkeypatch.setattr(metabolic_module, "get_task_tracker", lambda: tracker)
-    monkeypatch.setattr(
-        metabolic_module,
-        "background_activity_reason",
-        lambda *_args, **_kwargs: "",
-    )
-    now = time.time()
-
-    assert coord._maybe_schedule_autonomous_reflection(idle_time=600.0, now=now)
-    await tracker.tasks[-1][1]
-    status = coord.autonomous_reflection_status()
-
-    assert status["failure_count"] == 1
-    assert str(status["last_outcome"]).startswith("failed:")
-    assert coord._autonomous_reflection_next_eligible_at >= (
-        now + metabolic_module._AUTONOMOUS_REFLECTION_MIN_INTERVAL_SECONDS - 1.0
-    )
