@@ -665,6 +665,12 @@ def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, 
     if ambient_presence.the_screen_is_locked():
         _waits("the screen is locked")
         return None
+    # Nor is a screen she may not read for anything else that passes on its own. LIVE 8 December 2026 four practice
+    # games overnight each waited their 14 minutes to look while something private was on the screen, and came to
+    # nothing; the rounds that need no screen went on between them.
+    if why := ambient_presence.why_the_screen_cannot_be_read():
+        _waits(f"the screen may not be read ({why})")
+        return None
     name, written = board
     if _held(name, written) is None:
         return None

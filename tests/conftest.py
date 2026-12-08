@@ -2197,6 +2197,9 @@ def _a_test_does_not_see_the_real_lock_screen(request, monkeypatch):
     monkeypatch.setattr(
         "core.perception.ambient_presence.the_screen_is_locked", lambda: False
     )
+    monkeypatch.setattr(
+        "core.perception.ambient_presence.why_the_screen_cannot_be_read", lambda: ""
+    )
 
 
 @pytest.fixture(autouse=True)

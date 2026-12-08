@@ -271,6 +271,18 @@ def the_screen_is_locked() -> bool:
     return bool(session.get("CGSSessionScreenIsLocked", False))
 
 
+def why_the_screen_cannot_be_read() -> str:
+    """Why her screen may not be read now, as the capture policy gives it (core/security/screen_capture_policy.py), or
+    "" where it may. It names no window and nothing on one. Blocks; run it off the loop."""
+    try:
+        from core.security.screen_capture_policy import evaluate_screen_capture_admission
+
+        admission = evaluate_screen_capture_admission()
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        return f"the screen could not be checked ({type(exc).__name__})"
+    return "" if admission.allowed else str(admission.reason.value)
+
+
 #: Skips that mean the organ is broken rather than behaving. PRIVATE_WINDOW,
 #: UNCHANGED, HIDDEN and SUPPRESSED are all the design working — they must
 #: never raise an alarm, or the alarm becomes noise and stops being read.

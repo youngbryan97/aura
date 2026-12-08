@@ -176,6 +176,44 @@ def test_a_practice_game_waits_while_the_screen_is_locked(monkeypatch) -> None:
     assert practice._a_practice_game_due(("a-board", (1, 1))) == ("a-board", "A Board App", 1)
 
 
+def test_a_practice_game_waits_while_the_screen_may_not_be_read(monkeypatch) -> None:
+    """LIVE 8 December 2026 four practice games overnight each waited their 14 minutes to look while something private
+    was on the screen, and came to nothing. A screen she may not read, for whatever reason the capture policy gives,
+    has no game on it to play."""
+    import core.agency.practising_between_games as practice
+    import core.capabilities.window_server as window_server
+    import core.perception.ambient_presence as ambient_presence
+    import core.runtime.proof_policy as proof_policy
+
+    rehearsal = _a_rehearsal()
+    rehearsal.rounds = 3
+    monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
+    monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
+    monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
+    monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
+    asked_for_a_grant = []
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: asked_for_a_grant.append(app) or True)
+    monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)
+    monkeypatch.setattr(practice, "_WAITING", "")
+    monkeypatch.setattr(ambient_presence, "why_the_screen_cannot_be_read", lambda: "private_visible")
+    assert practice._a_practice_game_due(("a-board", (1, 1))) is None and asked_for_a_grant == []
+    assert "private_visible" in practice._WAITING
+    monkeypatch.setattr(ambient_presence, "why_the_screen_cannot_be_read", lambda: "")
+    assert practice._a_practice_game_due(("a-board", (1, 1))) == ("a-board", "A Board App", 1)
+
+
+@pytest.mark.host_observation
+def test_why_the_screen_cannot_be_read_is_the_capture_policy_s_reason(monkeypatch) -> None:
+    import core.perception.ambient_presence as ambient_presence
+    import core.security.screen_capture_policy as policy
+
+    refused = policy.ScreenCaptureAdmission(allowed=False, reason=policy.ScreenCaptureDenial.PRIVATE_VISIBLE)
+    monkeypatch.setattr(policy, "evaluate_screen_capture_admission", lambda: refused)
+    assert ambient_presence.why_the_screen_cannot_be_read() == "private_visible"
+    monkeypatch.setattr(policy, "evaluate_screen_capture_admission", lambda: policy.ScreenCaptureAdmission(allowed=True))
+    assert ambient_presence.why_the_screen_cannot_be_read() == ""
+
+
 def test_a_practice_game_s_points_are_kept_at_the_setting_it_was_played_at(monkeypatch) -> None:
     import json
 
