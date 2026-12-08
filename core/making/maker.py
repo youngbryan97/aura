@@ -1028,6 +1028,10 @@ class _Maker:
         self.trial = await self.tried()
         if failing := self.trial.failing():
             self.work.trouble("Not so of it as the kit wrote it: " + "; ".join(r.name for r in failing)[:600] + ".")
+            # Made again from what was asked, it is read the same and written the same, and fails the same: it is as far as it
+            # goes until the kit or the reading is mended. LIVE 7 December 2026 a hedgehog game read with nothing to collect was
+            # made twice over, in 74 seconds where one making took 61, and could be scored in neither time.
+            self.at_its_end = True
         await self.kept()
         return True
 
