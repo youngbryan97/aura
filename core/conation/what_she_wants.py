@@ -93,6 +93,7 @@ logger = logging.getLogger("Aura.Conation.Wants")
 __all__ = [
     "FIND_OUT",
     "PLAY",
+    "her_interests",
     "REACHABLE_KINDS",
     "read_turn",
     "Thing",
@@ -1304,6 +1305,25 @@ def get_what_she_wants() -> WhatSheWants:
             if _RECORD is None:
                 _RECORD = WhatSheWants()
     return _RECORD
+
+
+def her_interests(limit: int = 8) -> list[str]:
+    """The subjects she is drawn to, most wanted first: the topics among what she wanted when it was last asked.
+
+    Until 8 December 2026 her prompt, her motivation engine, her curiosity skill and her spontaneous thoughts each read
+    a list of subjects written into the code as hers, from "Post-Quantum Cryptography" to "Slime mold (Physarum)
+    pathfinding algorithms", and her motivation engine drew from it at random. These are the subjects her own turns
+    have shown she wants to find out about or wants more of. The list is empty while her record is not yet read or
+    names no subject, and nothing is put in their place. Reading it never loads the record, so it costs the event loop
+    nothing."""
+    record = _RECORD
+    if record is None:
+        return []
+    named: list[str] = []
+    for want in record.standing():
+        if want.thing.startswith("topic:") and want.label and want.label not in named:
+            named.append(want.label)
+    return named[: max(0, limit)]
 
 
 async def load_what_she_wants() -> WhatSheWants:

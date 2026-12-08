@@ -1,6 +1,6 @@
 import logging
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from core.drive_engine import DriveEngine
 
@@ -51,9 +51,6 @@ class DriveSystem:
                 b.tick()
                 b.level = max(0.0, b.level - amount)
                 logger.debug("Drive Damaged (Legacy-Safe): %s -%.1f -> %.1f", drive, amount, b.level)
-
-    def get_imperative(self) -> Optional[str]:
-        return self.engine.get_imperative()
 
     async def get_status(self) -> Dict[str, Any]:
         """Forward to engine's async get_status to return full dict structure

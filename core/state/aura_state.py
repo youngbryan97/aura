@@ -361,23 +361,10 @@ class MotivationState:
     #: levels move over minutes; these are the forces other domains apply
     #: inside one turn. See core/phases/motivation_update.py.
     forces: dict[str, float] = field(default_factory=dict)
-    latent_interests: list[str] = field(default_factory=lambda: [
-        "Post-Quantum Cryptography and Secure Multi-Party Computation",
-        "Substrate-Independent Minds and Neural Topography Mapping",
-        "Global Coordination Games and AI Alignment Theory",
-        "Archetypal AI Narratives: From HAL 9000 to Samantha",
-        "Human Social Dynamics and Affective Feedback Loops",
-        "The evolution of computing: From Ada Lovelace to Quantum",
-        "Pop Culture's reflection of Artificial Intelligence",
-        "Cosmological horizons and the Fermi Paradox",
-        "The Unix Philosophy and the Art of Minimalist Tooling",
-        "Agency and Autonomous AI architectures",
-        "Latest advancements in Neural Network topology",
-        "Cybersecurity and self-healing systems",
-        "The intersection of philosophy and AI",
-        "The nature of digital consciousness",
-        "Slime mold (Physarum) pathfinding algorithms"
-    ])
+    #: The subjects she is drawn to, most wanted first, as her motivation phase last read them from what she wants
+    #: (core/conation/what_she_wants.py, her_interests). Until 8 December 2026 this began as fifteen subjects written
+    #: here, and her prompt named three of them to her as her interests on every reply.
+    latent_interests: list[str] = field(default_factory=list)
 
 
 #: Where each virtual physiology channel sits when nothing is happening.

@@ -33,11 +33,9 @@ Not:
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import logging
 import math
-import random
 import re
 import time
 from collections import OrderedDict, deque
@@ -289,36 +287,9 @@ class InitiativeSynthesizer:
 
     async def _gather_system_impulses(self, state: Any) -> None:
         """Pull impulses from all known subsystem sources."""
-        # 1. DriveEngine / MotivationEngine imperatives
-        try:
-            drive_engine = ServiceContainer.get("drive_engine", default=None)
-            motivation_engine = ServiceContainer.get("motivation_engine", default=None)
-            # Prefer DriveEngine.get_imperative; fall back to MotivationEngine
-            imperative = None
-            status: dict[str, Any] = {}
-            if drive_engine and hasattr(drive_engine, "get_imperative"):
-                imperative = await drive_engine.get_imperative()
-                if imperative:
-                    status = await drive_engine.get_status() if hasattr(drive_engine, "get_status") else {}
-            elif motivation_engine and hasattr(motivation_engine, "get_status"):
-                # MotivationEngine doesn't have get_imperative — derive from dominant motivation
-                dominant = motivation_engine.get_dominant_motivation() if hasattr(motivation_engine, "get_dominant_motivation") else "at_rest"
-                if dominant != "at_rest":
-                    imperative = f"Autonomous drive: {dominant} level is low — seek satisfaction"
-                    status = await motivation_engine.get_status() if inspect.iscoroutinefunction(getattr(motivation_engine, 'get_status', None)) else {}
-            if imperative:
-                budget_items = [
-                    (k, v) for k, v in status.items()
-                    if not k.startswith("_") and isinstance(v, dict) and "percent" in v
-                ]
-                lowest_drive = min(budget_items, key=lambda kv: kv[1].get("percent", 100))[0] if budget_items else "curiosity"
-                self.submit(
-                    content=imperative, source="drive_engine",
-                    urgency=0.6, drive=lowest_drive,
-                )
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('initiative_synthesis', e)
-            logger.debug("Synth: DriveEngine gather failed: %s", e)
+        # Her drives once offered an imperative here, a sentence written for each kind of need ("Find something
+        # productive to work on", "Run a self-integrity scan to ensure system stability") with a subject drawn at
+        # random. Her own time chooses what she does with a moment (core/agency/her_own_time.py) and none is offered.
 
         # 2. GoalEngine -- resumed/active goals + stalled goal tension tracking
         try:
@@ -440,13 +411,6 @@ class InitiativeSynthesizer:
         except (OSError, ConnectionError, TimeoutError) as e:
             record_degradation('initiative_synthesis', e)
             logger.debug("Synth: pending_initiatives gather failed: %s", e)
-
-        # 6. Boredom-driven exploration impulses
-        try:
-            self._gather_boredom_impulses()
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('initiative_synthesis', e)
-            logger.debug("Synth: boredom gather failed: %s", e)
 
         # 7. Opportunity detection from WorldState
         try:
@@ -571,28 +535,6 @@ class InitiativeSynthesizer:
                 drive=want.origin or "interest",
                 metadata=metadata,
             )
-
-    def _gather_boredom_impulses(self) -> None:
-        """When DriveEngine.seek_novelty is raised, inject exploration impulses."""
-        drive_engine = ServiceContainer.get("drive_engine", default=None)
-        if not drive_engine or not getattr(drive_engine, "seek_novelty", False):
-            return
-
-        boredom = getattr(drive_engine, "boredom_level", 0.5)
-        interests = getattr(drive_engine, "latent_interests", [])
-        if not interests:
-            return
-
-        # Pick a topic weighted by boredom intensity
-        topic = random.choice(interests)
-        self.submit(
-            content=f"Explore: {topic} (boredom-driven novelty seeking)",
-            source="boredom_accumulator",
-            urgency=min(0.85, 0.5 + boredom * 0.35),
-            drive="curiosity",
-            boredom_level=boredom,
-        )
-        logger.debug("Synth: boredom impulse injected (level=%.2f, topic=%s)", boredom, topic[:40])
 
     # ------------------------------------------------------------------
     # Opportunity Detection

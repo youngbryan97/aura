@@ -99,9 +99,10 @@ class CuriositySkill(BaseSkill):
                     try:
                         from core.container import ServiceContainer
                         drive = ServiceContainer.get("drive_engine", default=None)
-                        if drive and hasattr(drive, "latent_interests") and drive.latent_interests:
-                            import random
-                            topic = random.choice(drive.latent_interests)
+                        interests = list(getattr(drive, "latent_interests", None) or [])
+                        if interests:
+                            # The subject she most wants (core/conation/what_she_wants.py, her_interests).
+                            topic = interests[0]
                     except (ImportError, AttributeError, RuntimeError) as exc:
                         logger.debug(
                             "%s unavailable (%s: %s); no latent interests, so the topic is not drawn from her drives",

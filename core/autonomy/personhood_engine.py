@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -121,7 +120,8 @@ class PersonhoodEngine:
         if not interests:
             return []
 
-        topic = random.choice(interests)
+        # The subject she most wants, not a draw from a list (core/conation/what_she_wants.py, her_interests).
+        topic = interests[0]
         thought = await self._generate_thought(
             state,
             f"Curious about {topic}. Express a thought or question.",

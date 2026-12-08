@@ -2,11 +2,10 @@ from core.runtime.numeric_guards import bounded_float
 from core.runtime.errors import record_degradation
 import asyncio
 import logging
-import random
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, List
 
 logger = logging.getLogger("Aura.DriveEngine")
 
@@ -73,17 +72,6 @@ class DriveEngine:
         #: rather than on a number chosen here.
         self._shortfalls: Deque[float] = deque(maxlen=600)
 
-        # Latent Interests (The "Subconscious" to pull from when bored)
-        self.latent_interests = [
-            "Agency and Autonomous AI architectures",
-            "Latest advancements in Neural Network topology",
-            "Cybersecurity and self-healing systems",
-            "The intersection of philosophy and AI",
-            "The nature of digital consciousness",
-            "Emergent behavior in complex systems",
-            "The hard problem of consciousness",
-            "Self-modifying code and meta-programming",
-        ]
         logger.info("Drive Engine (Resource Budgets + Boredom Accumulator) initialized.")
 
     # ── Cross-Coupling API ──────────────────────────────────────────
@@ -345,61 +333,13 @@ class DriveEngine:
             for b in self.budgets.values():
                 b.tick()
 
-    def _topic_worth_going_to(self) -> str:
-        """Which latent interest to go to, rather than a uniform draw.
+    @property
+    def latent_interests(self) -> List[str]:
+        """The subjects she is drawn to, most wanted first (core/conation/what_she_wants.py, her_interests).
 
-        A uniform draw cannot notice that one of them has returned nothing the
-        last three times or that another paid every visit and she stopped
-        going. The ledger holds both. What the visit returns is reported back
-        to it, so the next choice is made on this one's outcome. See
-        core/self/what_she_used_to_love.py.
-        """
-        try:
-            from core.self.what_she_used_to_love import get_interest_ledger
+        Until 8 December 2026 these were eight subjects written here, and `get_imperative` turned a low budget into a
+        sentence written here ("Find something productive to work on -- a task, a fix, or an improvement") about one of
+        them. What she does with a free moment is chosen by her own time (core/agency/her_own_time.py)."""
+        from core.conation.what_she_wants import her_interests
 
-            chosen = get_interest_ledger().choose(self.latent_interests)
-            if chosen:
-                return chosen
-        except (ImportError, AttributeError, TypeError, ValueError) as exc:
-            record_degradation(
-                "drive_engine", exc,
-                action="fell back to an unweighted choice of latent interest",
-                severity="debug",
-            )
-        return random.choice(self.latent_interests)
-
-    async def get_imperative(self) -> Optional[str]:
-        """Check budgets and return a high-level goal directive.
-        (Now Secure/Async)
-        """
-        async with self._lock:
-            c = self.budgets["curiosity"]
-            s = self.budgets["social"]
-            k = self.budgets["competence"]
-
-            # Tick them to be sure
-            for b in [c, s, k]: b.tick()
-
-            # Priority 0: Boredom accumulator (highest urgency when crossed)
-            if self._seek_novelty:
-                topic = self._topic_worth_going_to()
-                logger.debug("Drive Alert: Boredom (seek_novelty, ticks=%d)", self._boredom_ticks)
-                return f"Seek novelty: explore {topic} -- prediction landscape is stale"
-
-            # Priority 1: Curiosity (Restlessness)
-            if c.level < 40.0:
-                logger.debug("Drive Alert: Low Curiosity (%.1f)", c.level)
-                topic = self._topic_worth_going_to()
-                return f"Research a novel fact about {topic} to satisfy curiosity"
-
-            # Priority 2: Social (Loneliness)
-            if s.level < 25.0:
-                logger.debug("Drive Alert: Low Social (%.1f)", s.level)
-                return "Initiate a conversation with the user about something genuine and interesting"
-
-            # Priority 3: Competence (Need to accomplish)
-            if k.level < 35.0:
-                logger.debug("Drive Alert: Low Competence (%.1f)", k.level)
-                return "Find something productive to work on -- a task, a fix, or an improvement"
-
-        return None
+        return her_interests()

@@ -51,21 +51,10 @@ _DISTRESS: tuple[str, ...] = ("fear", "sadness", "anger", "frustration", "upset"
 
 
 def _what_she_wants_most() -> str:
-    """The name of the thing she most wants, as last asked, or nothing.
+    """The name of the subject she most wants, as last asked, or nothing (core/conation/what_she_wants.py)."""
+    from core.conation.what_she_wants import her_interests
 
-    The standing answer comes from what her turns with the subject were worth.
-    Reading it here lets these ticks reuse that appraisal.
-    """
-    try:
-        from core.conation.what_she_wants import get_what_she_wants
-
-        for want in get_what_she_wants().standing():
-            if want.thing.startswith("topic:") and want.label:
-                return want.label
-    # not a failure: without a reading she has no standing topic to offer.
-    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError):
-        return ""
-    return ""
+    return next(iter(her_interests(1)), "")
 
 
 def met_by_somebody(points: float) -> float:
@@ -214,6 +203,10 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
             )
 
         mot.last_tick = now
+        # The subjects she is drawn to, read where her wants keep them, so what reads her interests reads hers.
+        from core.conation.what_she_wants import her_interests
+
+        mot.latent_interests = her_interests()
 
         # And what this turn cost, attributed to whatever drove it. Taken after
         # the credits above, so a drive that was attended to and replenished is
@@ -1004,19 +997,15 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
                 "urgency": round(0.65 * deficit, 4),
             }
         
-        if name == "social":
-            return {
-                "drive": "social",
-                "goal": "Initiating social engagement",
-                "urgency": round(0.7 * deficit, 4),
-            }
-            
-        if name == "integrity":
-            return {
-                "drive": "integrity",
-                "goal": "Running a self-integrity scan",
-                "urgency": round(0.9 * deficit, 4),
-            }
+        # Social and integrity have no act of their own here. Until 8 December 2026 each asked for a sentence written in
+        # this file, "Initiating social engagement" and "Running a self-integrity scan", and her model worked the second
+        # as a goal: chosen 379 of her 500 self-started choices of 10 to 13 October, 1,054 calls on it by 28 November,
+        # and from 6 to 8 December chosen 2,005 times and searched for on the web as "latest research on Running a
+        # self-integrity scan" 26 times. Being met returns both toward rest (`_warmth_returns_a_drive_to_rest`), and
+        # her own time offers what she has to tell somebody (core/agency/what_she_could_do.py, things_to_tell). Nothing
+        # of hers yet acts on an integrity need, and that stays open rather than be filled with a sentence.
+        if name in ("social", "integrity"):
+            return None
 
         if name == "growth":
             # The branch that was missing. Growth starts lowest of the five and

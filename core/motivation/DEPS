@@ -15,8 +15,8 @@ include_rules = [
 
     # What this package reaches for today.
     "+core.brain",
+    "+core.conation",
     "+core.config",
-    "+core.consciousness",
     "+core.constitution",
     "+core.container",
     "+core.drive_engine",

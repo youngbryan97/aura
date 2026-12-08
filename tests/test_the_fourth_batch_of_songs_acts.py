@@ -325,28 +325,6 @@ def test_a_topic_that_returns_nothing_three_times_is_retired():
     assert ledger.choose(["cybersecurity", "topology"]) == "topology"
 
 
-def test_the_drive_engine_asks_the_ledger_which_topic_to_go_to():
-    """The actuator: the boredom topic is chosen, not drawn."""
-    from core.drive_engine import DriveEngine
-    from core.self.what_she_used_to_love import get_interest_ledger, reset_for_test
-
-    reset_for_test()
-    engine = DriveEngine()
-    ledger = get_interest_ledger()
-    for topic in engine.latent_interests:
-        ledger.note_visit(topic, returned=False)
-    paid = engine.latent_interests[3]
-    ledger.note_visit(paid, returned=True)
-    ledger.note_visit(paid, returned=True)
-    for _ in range(6):
-        ledger.note_visit(engine.latent_interests[0], returned=False)
-    assert engine._topic_worth_going_to() == paid
-    reset_for_test()
-
-
-# ── People Watching: relief whose ground was never tested ────────────────
-
-
 def test_untested_relief_decays_and_confirmed_relief_does_not():
     from core.social.unchecked_relief import DECAY, ReliefLedger
 

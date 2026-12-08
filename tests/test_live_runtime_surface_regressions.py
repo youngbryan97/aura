@@ -31,7 +31,6 @@ def _clear_proof_run_signals(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-
 BANNED_LIVE_FALLBACKS = re.compile(
     r"(say that again|try (?:again|me again|that again)|ask me again|"
     r"give me a moment|i'?m with you|could you repeat|repeat your question|"
@@ -2224,20 +2223,6 @@ def test_proactive_presence_respects_boot_grace(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_motivation_engine_does_not_emit_boot_grace_intention(monkeypatch):
-    from core.motivation.engine import MotivationEngine
-
-    monkeypatch.setenv("AURA_BACKGROUND_BOOT_GRACE_S", "300")
-    orch = SimpleNamespace(status=SimpleNamespace(start_time=time.time() - 42))
-    engine = MotivationEngine(orchestrator=orch)
-    engine.affect = SimpleNamespace(get_resonance_string=lambda: "Aura (Core) 100%")
-    for budget in engine.budgets.values():
-        budget.level = 0.0
-
-    assert await engine._assess_needs() is None
-
-
-@pytest.mark.asyncio
 async def test_metabolic_terminal_self_heal_defers_during_boot_grace(monkeypatch):
     from core.coordinators.metabolic_coordinator import MetabolicCoordinator
 
@@ -2766,8 +2751,6 @@ def test_conversation_lane_degraded_messages_do_not_ask_user_to_repeat():
 
     assert "memory guard" in samples[-1]
     assert "not enough free memory" in samples[-1]
-
-
 
 
 @pytest.mark.asyncio

@@ -52,8 +52,10 @@ def _background_work(monkeypatch: pytest.MonkeyPatch, allowed: bool) -> None:
     monkeypatch.setattr(motivation, "_background_curiosity_allowed", lambda: allowed)
 
 
-def test_every_drive_the_state_carries_can_produce_an_intention(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A drive with no branch is a need that can never be acted on."""
+def test_a_drive_produces_an_intention_where_something_of_hers_acts_on_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Curiosity asks to look into what she wants and growth to work on what is worst. Social and integrity asked for
+    a sentence written in the phase until 8 December 2026 and now ask for nothing
+    (tests/test_her_interests_and_goals_are_her_own.py)."""
     _background_work(monkeypatch, True)
     phase = _phase()
     for name in AuraState.default().motivation.budgets:
@@ -62,9 +64,9 @@ def test_every_drive_the_state_carries_can_produce_an_intention(monkeypatch: pyt
         for other, budget in state.motivation.budgets.items():
             budget["level"] = 5.0 if other == name else 95.0
         intention = phase._assess_needs(state)
-        if name == "energy":
-            # Energy is the threshold's own input rather than a need with a
-            # goal of its own; it has never had a branch and does not need one.
+        if name in ("energy", "social", "integrity"):
+            # Energy is the threshold's own input rather than a need with a goal of its own.
+            assert intention is None, f"{name} asked for {intention}"
             continue
         assert intention is not None, f"{name} is depleted and asks for nothing"
         assert intention["drive"] == name
@@ -88,7 +90,8 @@ def test_a_blocked_reserve_leaves_the_next_measured_need_available(monkeypatch) 
 
     intention = _phase()._assess_needs(state)
 
-    assert intention["drive"] == "integrity"
+    # Curiosity waits, social and integrity have no act, and growth (half full by default) is next.
+    assert intention["drive"] == "growth"
     assert intention["reserve_threshold_percent"] == 65.0
     assert state.motivation.budgets["curiosity"]["level"] == 0.0
 
@@ -102,7 +105,7 @@ def test_curiosity_waits_for_a_subject_even_when_background_work_is_available(mo
     for name, budget in state.motivation.budgets.items():
         budget["level"] = 5.0 if name == "curiosity" else 95.0
 
-    assert state.motivation.latent_interests
+    assert state.motivation.latent_interests == []
     assert _phase()._assess_needs(state) is None
     state.cognition.discourse_topic = "how crystals grow"
     assert _phase()._assess_needs(state)["goal"].endswith("how crystals grow")

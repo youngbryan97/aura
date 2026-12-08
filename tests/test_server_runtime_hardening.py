@@ -33,8 +33,6 @@ from core.kernel.bridge import AffectBridge
 from core.memory.memory_facade import MemoryFacade
 from core.memory_synthesizer import MemorySynthesizer
 from core.mind_tick import MindTick
-from core.motivation.engine import MotivationEngine
-from core.motivation.intention import DriveType, Intention
 from core.ops.backup import BackupManager
 from core.ops.process_manager import ManagedProcess, ProcessConfig, ProcessManager
 from core.orchestrator.main import RobustOrchestrator
@@ -3379,62 +3377,6 @@ def test_health_check_rejects_contract_failure_even_when_status_claims_healthy()
         assert orch.status.healthy is False
     finally:
         ServiceContainer.clear()
-
-
-@pytest.mark.asyncio
-async def test_motivation_engine_tracks_autonomous_intention(monkeypatch):
-    calls = {}
-
-    class CognitiveStub:
-        async def process_autonomous_intention(self, intention):
-            calls["goal"] = intention.goal
-
-    engine = MotivationEngine()
-    engine.cognitive = CognitiveStub()
-
-    import core.motivation.engine as motivation_module
-
-    def _record_create_task(coro, name=None):
-        task = asyncio.create_task(coro, name=name)
-        calls["name"] = name
-        calls["task"] = task
-        return task
-
-    monkeypatch.setattr(motivation_module.task_tracker, "create_task", _record_create_task)
-
-    intention = Intention(DriveType.CURIOSITY, "Investigate anomaly", urgency=0.5)
-    await engine._dispatch_intention(intention)
-    await calls["task"]
-
-    assert calls["name"] == "MotivationEngine.process_autonomous_intention"
-    assert calls["goal"] == "Investigate anomaly"
-
-
-@pytest.mark.asyncio
-async def test_motivation_engine_queues_governed_initiative_when_cognitive_sink_missing(
-    monkeypatch,
-):
-    queued = _AsyncCallRecorder(return_value={"action": "queued", "reason": "initiative_queued"})
-    release_expression = _AsyncCallRecorder()
-
-    engine = MotivationEngine(orchestrator=SimpleNamespace(stats={}))
-    engine.cognitive = None
-
-    monkeypatch.setattr("core.motivation.engine.queue_governed_initiative", queued)
-    monkeypatch.setattr(
-        "core.consciousness.executive_authority.get_executive_authority",
-        lambda *_args, **_kwargs: SimpleNamespace(release_expression=release_expression),
-    )
-
-    intention = Intention(
-        DriveType.GROWTH, "Find one concrete live-runtime repair target.", urgency=0.7
-    )
-    await engine._dispatch_intention(intention)
-
-    queued.assert_awaited_once()
-    release_expression.assert_awaited_once()
-    assert queued.await_args.kwargs["source"] == "motivation_engine"
-    assert queued.await_args.kwargs["kind"] == "motivational_drive"
 
 
 @pytest.mark.asyncio

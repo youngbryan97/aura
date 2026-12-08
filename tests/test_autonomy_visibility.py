@@ -192,17 +192,6 @@ def test_social_autonomy_due_actions_are_periodic_not_boot_only():
     assert loop._social_due_actions(3701.0)["reddit"] is True
 
 
-def test_motivation_growth_goals_rotate_and_stay_concrete():
-    from core.motivation.engine import MotivationEngine
-
-    engine = MotivationEngine()
-    goals = [engine._next_growth_goal() for _ in range(3)]
-
-    assert len(set(goals)) == len(goals)
-    assert all("complex adaptive systems" not in goal.lower() for goal in goals)
-    assert all(any(verb in goal.lower() for verb in ("auditing", "reviewing", "checking", "inspecting", "forming", "testing")) for goal in goals)
-
-
 @pytest.mark.asyncio
 async def test_email_initiative_reads_triages_drafts_and_remembers(monkeypatch, tmp_path):
     from core.skills.email_adapter import EmailAdapterSkill

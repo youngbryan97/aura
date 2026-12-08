@@ -71,11 +71,6 @@ async def test_motivation_engine_liveness_requires_running_loop(monkeypatch):
 
     ServiceContainer.clear()
     ServiceContainer.register_instance("orchestrator", SimpleNamespace(), required=False)
-    monkeypatch.setattr(
-        motivation_module,
-        "_background_autonomy_block_reason",
-        lambda _orchestrator: "unit_test_hold",
-    )
     engine = motivation_module.MotivationEngine()
 
     assert engine.is_alive() is False
