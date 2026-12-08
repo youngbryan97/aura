@@ -89,7 +89,52 @@ def test_response_limit_refuses_declared_body_before_read(
     assert result["ok"] is False
     assert result["content"] == b""
     assert result["error"] == "response_too_large:declared=1000:limit=32"
+    assert result["response_body_limit_exceeded"] is True
     assert response.reads == 0
+
+
+@pytest.mark.parametrize(("method", "status"), [("HEAD", 200), ("HEAD", 404), ("GET", 304)])
+def test_bodyless_responses_keep_their_representation_length(monkeypatch, method, status):
+    class MetadataOnly(_FakeResponse):
+        closed = False
+
+        def info(self):
+            return {"content-length": "1000"}
+
+        def read(self, size=-1):
+            pytest.fail("The protocol forbids a body on this response")
+
+        def close(self):
+            self.closed = True
+
+        def __exit__(self, *args):
+            self.close()
+
+    response = MetadataOnly()
+    response.status = status
+    response.headers = response.info()
+
+    def open_request(*args, **kwargs):
+        if status >= 400:
+            raise urllib.error.HTTPError(response.url, status, "Missing", response.headers, response)
+        return response
+
+    monkeypatch.setattr("core.runtime.network_gateway.governance_runtime_active", lambda: False)
+    monkeypatch.setattr("core.runtime.network_gateway.urllib.request.urlopen", open_request)
+    provenance = []
+    monkeypatch.setattr("core.runtime.network_gateway._record_web_provenance", provenance.append)
+
+    result = NetworkGateway().request(
+        method, response.url, read_only=True, max_response_bytes=32,
+    )
+
+    assert result["ok"] == (status < 400)
+    assert result["status_code"] == status
+    assert result["headers"] == {"content-length": "1000"}
+    assert result["content"] == b""
+    assert "response_body_limit_exceeded" not in result
+    assert provenance == [response.url]
+    assert response.closed
 
 
 def test_response_limit_refuses_chunked_body_after_limit_plus_one(

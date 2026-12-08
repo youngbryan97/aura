@@ -312,9 +312,12 @@ class NetworkGateway:
                 # and the persuaded party looks entirely legitimate at the gate.
                 _record_web_provenance(response.url or url_text)
                 response_headers = dict(response.info())
-                heard_from(url_text, int(response.status or 0), response_headers)
+                status = int(response.status or 0)
+                heard_from(url_text, status, response_headers)
                 content, limit_error = _read_bounded_http_body(
                     response,
+                    method=method_text,
+                    status=status,
                     headers=response_headers,
                     max_response_bytes=response_limit,
                 )
@@ -329,15 +332,21 @@ class NetworkGateway:
                     result["response_limit_bytes"] = response_limit
                 if limit_error is not None:
                     result["error"] = limit_error
+                    result["response_body_limit_exceeded"] = True
                 return result
         except urllib.error.HTTPError as exc:
+            _record_web_provenance(exc.geturl() or url_text)
             response_headers = dict(exc.headers or {})
-            heard_from(url_text, int(exc.code or 0), response_headers)
-            content, limit_error = _read_bounded_http_body(
-                exc,
-                headers=response_headers,
-                max_response_bytes=response_limit,
-            )
+            status = int(exc.code or 0)
+            heard_from(url_text, status, response_headers)
+            with exc:
+                content, limit_error = _read_bounded_http_body(
+                    exc,
+                    method=method_text,
+                    status=status,
+                    headers=response_headers,
+                    max_response_bytes=response_limit,
+                )
             result = {
                 "status_code": exc.code,
                 "headers": response_headers,
@@ -347,6 +356,8 @@ class NetworkGateway:
             }
             if response_limit is not None:
                 result["response_limit_bytes"] = response_limit
+            if limit_error is not None:
+                result["response_body_limit_exceeded"] = True
             return result
         except _NETWORK_RECOVERABLE_ERRORS as exc:
             if suppress_degradation:
@@ -795,11 +806,17 @@ def _coerce_positive_int(value: int, *, name: str, maximum: int) -> int:
 def _read_bounded_http_body(
     response: Any,
     *,
+    method: str,
+    status: int,
     headers: dict[str, Any],
     max_response_bytes: int | None,
 ) -> tuple[bytes, str | None]:
     """Read one HTTP body without allocating beyond a caller-owned bound."""
 
+    # HEAD and 304 may describe the size of a representation transferred on
+    # a different request. Their Content-Length cannot spend a body budget.
+    if method == "HEAD" or 100 <= status < 200 or status in {204, 205, 304}:
+        return b"", None
     if max_response_bytes is None:
         return bytes(response.read()), None
 

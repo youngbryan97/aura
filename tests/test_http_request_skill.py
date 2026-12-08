@@ -106,7 +106,8 @@ async def test_response_limit_failure_is_reported_as_partial_not_complete(
             "url": "https://example.com/large",
             "headers": {"content-type": "text/plain"},
             "content": b"bounded prefix",
-            "error": "response_body_exceeds_limit",
+            "error": "response_too_large:declared=600000:limit=524288",
+            "response_body_limit_exceeded": True,
         }
 
     monkeypatch.setattr(module, "request_public_http", transport)
@@ -117,7 +118,7 @@ async def test_response_limit_failure_is_reported_as_partial_not_complete(
 
     assert result["ok"] is False
     assert result["truncated"] is True
-    assert result["error"] == "response_body_exceeds_limit"
+    assert result["error"] == "response_too_large:declared=600000:limit=524288"
     assert result["text"] == "bounded prefix"
 
 

@@ -266,7 +266,7 @@ class HttpRequestSkill(BaseSkill):
         text = body.decode("utf-8", errors="replace")
         status = int(response.get("status_code") or 0)
         final_url = str(response.get("url") or url)
-        bounded = str(response.get("error") or "").startswith("response_body_exceeds")
+        bounded = response.get("response_body_limit_exceeded") is True
         result: dict[str, Any] = {
             "ok": bool(response.get("ok")) and status < 400,
             "url": final_url,
