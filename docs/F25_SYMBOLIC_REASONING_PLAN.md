@@ -229,6 +229,67 @@ The subsequent turn-ledger repair classifies the failed effect and validates
 the exact report at the response boundary. Its native replay is pending.
 The previously held Work item retained 207 events across this launch.
 
+### Outside-author binding assessment, 8 December 2026
+
+A second model, Claude Opus 5.5, checked the passing assessment above. The
+check had two parts.
+
+First, the sealed suite was replayed at `7b0eb345bc3f3be4c81e3cac41ab6b70abd90e94`,
+the revision that recorded its receipt. The new receipt is byte-identical to
+the recorded one: SHA-256 `05be0465…8eece` both times. At
+`7ab30862f66b4b3bf07a05d370c950cf2324aa7d` the same suite gave 39 exact,
+10 open and one timeout. Repairs made after the seal were aimed at its failures,
+so that later figure is not blind.
+
+Second, the outside model wrote a [new suite](../tests/fixtures/binder_ingress_outside_author_20261208.json)
+and pushed it at `fab67e340521aeb79273c2e5697f304432b205a7` before its first run.
+Its SHA-256 is `f85a90ab34c6df47f975d4a4473fec0448f6eb0ec4ce9c82610b361e7c3c2f8e`.
+The author read the case format, the input forms and the grader. The author did
+not read the binder or the cases of the earlier suites. Each of the ten
+capability families has four fully specified requests and one open request.
+
+The gate failed. Of 40 fully specified requests, 12 were exact (30%). Twenty
+were short, five were wrong and three timed out. Six of the ten open requests
+kept the expected missing input with no dispatch; one dispatched and three were
+short. There were zero blocked network attempts. A second run at the same
+revision wrote a byte-identical [receipt](evidence/F25_BINDER_INGRESS_OUTSIDE_AUTHOR_2026-12-08.json),
+SHA-256 `1d1872896de5e38ab851413fb74a5a19a98b13d5981ace731fbb6f38ddf8f79c`.
+
+After the run the author checked every expected value against the skill
+schemas. Each argument name and value form exists there: a copy's
+`destination_mode` of `exact` follows the maintainer's own suites, HTTP uses
+`timeout_seconds` and an inbox check uses `limit`. The operation labels of the
+open cases were guesses, and grading those cases by capability and missing
+input alone gives the same six. No expected value was changed after the run.
+
+The failures, by kind:
+
+- Twelve requests bound nothing and fell to the conversation path, which the
+  replay serves without a model. Ten were fully specified: two spoken lines,
+  two notifications, two package installs in plain sentences, two images with
+  a size or a seed, an inbox check and a request to open an application. The
+  other two were the open HTTP and terminal cases.
+- Three requests about the local reference library went to public web search.
+  One of them was the open case, sent as a search for its own unresolved
+  words. The replay intercepted every effect, so nothing left the machine. In
+  a live turn these searches would leave it.
+- Three requests dispatched with stated values lost. A deep search for eight
+  results ran shallow with five, and its query kept the instruction words. An
+  image of 1920 by 1080 kept the default size and carried the size words in its
+  prompt. A copy left its destination mode empty.
+- Ten more requests stopped short where every value was stated. Three asked
+  for a topic that was given and one for a package name that was given.
+  One rejected a package name its inventory did not hold. The rest refused a
+  JSON body, a voice name, a sixty-second timeout, a notification after a
+  colon, and an email subject and body as outside the contract.
+- Three requests ran out of replay time: a directory listing, an appended
+  line and a fetch with a twenty-second limit.
+
+The binder binds the constructions its maintainer's suites use and misses
+many ordinary paraphrases of them. The 90% result holds for the suite it was
+measured on. Repairs aimed at these cases would make this suite non-blind as
+well, so a later blind measure needs another newly sealed suite.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
