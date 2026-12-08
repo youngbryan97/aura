@@ -1,10 +1,10 @@
 {
-  "total_patterns": 185,
-  "total_lines": 9391,
+  "total_patterns": 184,
+  "total_lines": 9210,
   "by_file": {
     "core/conversation/response_reliability.py": {
-      "compiled_patterns": 158,
-      "lines": 8126
+      "compiled_patterns": 157,
+      "lines": 7945
     },
     "core/conversation/ontology_grounding.py": {
       "compiled_patterns": 12,
