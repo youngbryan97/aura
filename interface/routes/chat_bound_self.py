@@ -1,7 +1,6 @@
 """Deliver the runtime's own architectural evidence through owner chat."""
 from __future__ import annotations
 
-import asyncio
 from hashlib import sha256
 
 from fastapi.responses import JSONResponse
@@ -9,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 async def run_bound_self_description(said: str) -> JSONResponse | None:
     from core.conversation.asks_about_the_world import asks_for_sources
-    from core.conversation.her_operational_self import read_operational_identity
+    from core.conversation.her_operational_self import read_turn_operational_identity
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody, record_turn_grounding
     from core.runtime.turn_outcome import current_turn
@@ -20,16 +19,14 @@ async def run_bound_self_description(said: str) -> JSONResponse | None:
     if (scope is None or custody is None or turn is None or scope.principal_surface != "owner" or not scope.principal_id
             or scope.session_id != custody.session_id or not custody.admits_current_execution()):
         return None
-    if asks_for_sources(said):
-        return None
-    answer, complete = await asyncio.to_thread(read_operational_identity, said)
+    answer, complete = await read_turn_operational_identity(said)
     if not answer:
         return None
     turn.record_receipt("operational_self_description", {
         "utterance_digest": sha256(said.encode()).hexdigest(),
         "description": answer,
     }, once=True)
-    if not complete:
+    if not complete or asks_for_sources(said):
         record_turn_grounding("Operational identity observed on this turn\n\n" + answer)
         return None
     status = "operational_identity_observed"

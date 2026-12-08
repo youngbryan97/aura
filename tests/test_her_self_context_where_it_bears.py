@@ -58,6 +58,31 @@ def test_a_self_question_does_not_take_custody_of_a_separate_external_question()
     assert her.operational_self_questions("How would you define yourself as software?") == (her.SelfQuestion.IDENTITY,)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other_clause", ("Who founded Nintendo?", "Please include sources."))
+async def test_a_compound_turn_retains_its_architectural_evidence(monkeypatch, other_clause):
+    from core.cognition import evidence_relevance
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_grounding_evidence
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_bound_self import run_bound_self_description
+
+    def no_model_read(*_):
+        pytest.fail("the partial architectural answer waited on a relevance model")
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", no_model_read)
+    question = f"How capable are you? How would you define yourself as software? {other_clause}"
+    assert her.operational_self_questions(question) == ()
+    with (bind_shared_past_scope(SharedPastScope("session", "principal", "owner")),
+          bind_turn_evidence_custody(session_id="session", turn_id="mixed-identity"),
+          bind_turn(TurnOutcome()) as turn):
+        assert await run_bound_self_description(question) is None
+        (evidence,) = turn_grounding_evidence()
+        assert "persistent cognitive architecture" in evidence
+        (record,) = [item for item in turn.receipts() if item["kind"] == "operational_self_description"]
+        assert record["payload"]["description"] in evidence
+
+
 def test_compound_identity_is_complete_only_if_every_clause_has_owned_evidence(monkeypatch):
     from core.cognition import evidence_relevance
 

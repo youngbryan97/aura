@@ -68,32 +68,36 @@ class SelfQuestion(StrEnum):
 
 
 def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
-    return tuple(kind for kind, _ in _self_question_clauses(objective))
+    clauses, complete = _self_question_clauses(objective)
+    return tuple(kind for kind, _ in clauses) if complete else ()
 
 
-def _self_question_clauses(objective: str) -> tuple[tuple[SelfQuestion, str], ...]:
+def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, str], ...], bool]:
     """Read questions whose grammatical subject and evidence owner are Aura."""
     from core.conversation.what_the_world_says import links_in
     from core.language.english_grammar import parse
 
-    if not objective or len(objective) > 4096 or links_in(objective):
-        return ()
+    if not objective or len(objective) > 4096:
+        return (), False
     document = parse(objective)
     if document is None:
-        return ()
+        return (), False
+    sentences = tuple(document.sents)
     readings = []
-    for sentence in document.sents:
+    for sentence in sentences:
+        if links_in(sentence.text):
+            continue
         root = sentence.root
         subject = [word for word in root.children if word.dep_ == "nsubj"]
         if len(subject) != 1 or any(word.dep_ in {"ccomp", "xcomp", "advcl", "parataxis", "conj"}
                                     and word.pos_ in {"VERB", "AUX"} for word in root.children):
-            return ()
+            continue
         subject, = subject
         addressed = "2" in subject.morph.get("Person")
         owned = any(word.dep_ == "poss" and "2" in word.morph.get("Person") for word in subject.children)
         inverted = any(word.i < subject.i and word.dep_ == "aux" for word in root.children)
         if not (addressed or owned) or not (sentence.text.rstrip().endswith("?") or inverted or root.i < subject.i):
-            return ()
+            continue
         if root.lemma_ == "be":
             nominal = any(word.dep_ == "attr" and word.pos_ in {"NOUN", "PROPN", "PRON"} for word in root.children)
             outside_complement = any(
@@ -105,11 +109,11 @@ def _self_question_clauses(objective: str) -> tuple[tuple[SelfQuestion, str], ..
                 for adjective in root.children if adjective.dep_ == "acomp" for adjunct in adjective.children
             )
             if outside_complement:
-                return ()
+                continue
             readings.append((SelfQuestion.IDENTITY if addressed and nominal else SelfQuestion.STATE, sentence.text))
             continue
         if not addressed:
-            return ()
+            continue
         complements = tuple(word for word in root.children if word.dep_ in {"dobj", "obj", "prep"})
         named_as = any(word.dep_ == "prep" and word.lemma_ == "as"
                        and any(noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"} for noun in word.children)
@@ -124,20 +128,20 @@ def _self_question_clauses(objective: str) -> tuple[tuple[SelfQuestion, str], ..
         )
         if inverted and ((direct_self and named_as) or (named_label and self_recipient)):
             readings.append((SelfQuestion.IDENTITY, sentence.text))
-        else:
-            return ()
-    return tuple(readings)
+    return tuple(readings), bool(readings) and len(readings) == len(sentences)
 
 
 def read_operational_identity(objective: str) -> tuple[str, bool]:
     """Return the architectural answer and whether it covers every requested part."""
     from core.cognition.evidence_relevance import assess_evidence_cohort
 
-    clauses = _self_question_clauses(objective)
+    clauses, complete = _self_question_clauses(objective)
     if not any(kind is SelfQuestion.IDENTITY for kind, _ in clauses):
         return "", False
 
     remaining = [clause for kind, clause in clauses if kind is SelfQuestion.STATE]
+    if not complete:
+        return operational_identity(), False
     if not remaining:
         return operational_identity(), True
     purposes = (
@@ -153,6 +157,16 @@ def read_operational_identity(objective: str) -> tuple[str, bool]:
         for row in readings
     )
     return operational_identity(assess_capability=covers), covers
+
+
+async def read_turn_operational_identity(objective: str) -> tuple[str, bool]:
+    """Bound the optional architectural read before the ordinary reply path."""
+    deadline = time.monotonic() + _SELF_EVIDENCE_BUDGET_S
+    try:
+        return await _read_self_evidence(lambda: read_operational_identity(objective), deadline)
+    except TimeoutError:
+        logger.info("The turn continued after the architectural read reached its budget.")
+        return "", False
 
 
 def operational_identity(*, assess_capability: bool = False) -> str:
