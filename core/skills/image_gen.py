@@ -142,6 +142,10 @@ class ImageGenInput(BaseModel):
         le=1.0,
         description="How much to transform source image (0=none, 1=full).",
     )
+    prepare: bool = Field(
+        False,
+        description="Only make ready to paint: load the model, and paint nothing.",
+    )
 
 
 class ImageGenSkill(BaseSkill):
@@ -447,6 +451,16 @@ class ImageGenSkill(BaseSkill):
 
         if (context or {}).get("route") == "chat.bound_operation":
             params = params.model_copy(update={"enhance": False})
+        # Made ready ahead of what is painted: the model takes most of half a minute to load and a picture about a second
+        # and a half once it has. LIVE 7 December 2026 the first of a film app's icons came 29 s after it was asked for.
+        if params.prepare:
+            async with self._generation_lock:
+                try:
+                    ready = await self._ensure_pipeline(img2img=False)
+                finally:
+                    self._last_used_at = monotonic_time()
+            return {"ok": ready, "ready": ready} if ready else {"ok": False, "error": "Image generation model failed to load."}
+
         prompt = params.prompt.strip()
         if not prompt:
             return {"ok": False, "error": "No prompt provided."}

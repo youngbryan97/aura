@@ -277,6 +277,15 @@ def _one(t: Any) -> str:
     return (inflector.singular_noun(lemma) or lemma) if inflector is not None else lemma
 
 
+def one_said(word: str) -> str:
+    """One of a thing, said with its article as English says it ("a film", "an owl", "a goose" for "geese")."""
+    inflector = _inflector()
+    if inflector is None:
+        return word
+    one = inflector.singular_noun(word) or word
+    return inflector.a(one)
+
+
 @functools.cache
 def _inflector() -> Any:
     """The English inflector, which knows the one and the many of a noun; None where it is not installed, and the parse's

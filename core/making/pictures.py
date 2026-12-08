@@ -147,6 +147,29 @@ async def by_her(seen: str, width: int, height: int, seed: int) -> Path | None:
     return path
 
 
+async def ready(paints: Paints | None) -> None:
+    """Her painter made ready ahead of the first picture, and nothing painted. Her image model takes most of half a minute to
+    load and a picture about a second and a half once it has: LIVE 7 December 2026 a film app's first icon came 29 s after it
+    was asked for, and the next two in 1.4 s and 1.3 s, while the build waited 37 s on its pictures alone. Only her own
+    painter is made ready; what paints in a test paints at once."""
+    if paints is not by_her:
+        return
+    from core.capability_engine import live_capability_engine
+
+    engine = live_capability_engine()
+    if engine is None:
+        return
+    result = await engine.execute(
+        "image_gen", {"prompt": "ready to paint", "prepare": True},
+        context={"origin": "work_asked_for", "source": "making.pictures", "route": "making.pictures",
+                 "objective": "Make her painter ready for the program they asked her to make",
+                 "desktop_execution_contract": True, "foreground_request": True, "user_requested_action": True,
+                 "user_explicit_action_request": True, "user_explicitly_authorized": True, "local_desktop_action": True,
+                 "predicted_outcome": "Her image model is loaded, and nothing is painted."})
+    if not (isinstance(result, dict) and result.get("ok")):
+        logger.info("Her painter was not made ready: %s", (result or {}).get("error") if isinstance(result, dict) else result)
+
+
 async def paint(design: Design, folder: Path, work: Work, *, paints: Paints = by_her, others: Iterable[Path] = (), known_by: KnownBy | None = None) -> list[str]:
     """Paint what the design has pictures of, into its folder; the names of those there are now.
 

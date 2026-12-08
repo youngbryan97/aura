@@ -9416,6 +9416,15 @@ needs her 27B free (her app down, or her app's own influence trials).
         beaten by it and what moves of itself are not tried; where nothing the player does matters it is said and not
         designed again; a picture that could not be painted fails its check and is not drawn with the pen; her fence run
         was read with "Game" and "Squirrel" among what harms.
+      - Her film app, built live in 70.2 seconds and all 36 of its checks holding, was then used as a person uses it (7
+        December). It said "Add a people", whether a film was watched could be changed only in its form, and Undo after a
+        removal went back to the tab last left. One and many of a thing kept are now as English says them, a yes or no
+        said as something done to each is ticked on its row, and Undo steps back through what is kept and never through
+        where one is looking. Its time went to her painter loading (29 seconds for the first icon, 1.3 for the next) and
+        to its page used in Chromium and then WebKit (17.3 seconds, a median of six): her painter is made ready while it
+        is designed, and both engines are used at once (9.8 seconds, the same findings). On a kit, what its icon shows is
+        what it is made of, in the order it was said, and her model is not asked. Open: a hand-made program's icon is
+        still her model's choice; a kind kept that is no thing to see ("a ride") is painted as said.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

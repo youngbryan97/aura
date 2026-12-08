@@ -353,12 +353,28 @@ def test_an_app_her_kit_holds_is_designed_with_no_design_of_her_models(tmp_path,
             return Named(name="Plant Care", about="Keeps my plants and when each was watered.")
         raise AssertionError(f"her model is asked for {shape.__name__}")
 
+    from core.making import pictures
+
+    readied: list = []
+
+    async def ready(paints):
+        readied.append(paints)
+
+    monkeypatch.setattr(pictures, "ready", ready)
+
+    async def paints(*_args):
+        return None
+
     async def run(browser):
         made = maker._Maker("an app for my plants and when each was watered", ask=ask, write=None, work=Work("w", "plants"),
                             folder=tmp_path, browser=browser)
-        return made, await made.designed()
+        made.paints = paints
+        design = await made.designed()
+        await made.readying
+        return made, design
 
     made, design = _in_a_browser(run)
+    assert readied == [paints], "her painter is made ready while an app is designed, ahead of its icon"
     assert heard_with == [None], "her mind is asked which kit before anything is designed, and hears no design"
     assert asked_of_her_model == [Named]
     assert design is made.design and design.name == "Plant Care" and design.pieces == ["records"]

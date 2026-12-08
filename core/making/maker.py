@@ -269,6 +269,8 @@ class _Maker:
         self.consulted: Any = None
         self._consulted_on: dict[str, str] = {}
         self.painting: asyncio.Task[list[str]] | None = None
+        #: Her painter made ready while it is designed, ahead of its first picture.
+        self.readying: asyncio.Task[None] | None = None
         #: Her eyes, where she is to look at what she made herself (core/making/her_view.py); and whether she has, this time.
         self.eyes: Any = None
         self.viewed = False
@@ -326,6 +328,9 @@ class _Maker:
         kind: str | None = None
         if before is None:
             kind = (await which_kind(self.asked, options=tuple(k for k in KINDS if not (self.preview_only and k == "tool")))).chosen
+        if kind in {"app", "game"} and self.paints is not None and self.readying is None:
+            # Every app and game has an icon: her painter is made ready while it is designed (pictures.ready).
+            self.readying = asyncio.create_task(self._painter_ready())
         if (at_once := await self._made_at_once(kind, before)) is not None:
             return self._settled(at_once, before)
         got_asks = await self.ask(f"Somebody said:\n{self.asked}\n\nWhat do they ask the program to be and do, and where do they want it put?", Asked, 600)
@@ -793,9 +798,25 @@ class _Maker:
         others = [p for p in self.folder.parent.glob("*/icon.png") if p.parent != self.folder]
         self.painting = asyncio.create_task(paint(self.design, self.folder, self.work, paints=self.paints, others=others, known_by=self._known_by))
 
+    async def _painter_ready(self) -> None:
+        from core.making.pictures import ready
+
+        try:
+            await ready(self.paints)
+        except (OSError, RuntimeError, TimeoutError, ValueError) as why:
+            logger.info("Her painter was not made ready: %s", why)
+
     async def _known_by(self, tried: list[str]) -> str:
-        """The one thing it would be known by, other than what was tried."""
+        """The one thing it would be known by, other than what was tried. On a kit it is what the program is made of, in the
+        order it was said (_made_of_things), and nothing where all of that was tried: her model is asked only of a program
+        made by hand, a gap left open. LIVE 7 December 2026 a film app on the records kit was painted as her model's "a movie
+        ticket stub"; it keeps films."""
         from core.making.design import KnownBy
+
+        if self.design is not None and self._on_a_kit_of_its_own() is not None:
+            from core.making.what_an_app_keeps import one_said
+
+            return next((one for thing in _made_of_things(self.design) if (one := one_said(thing)) not in tried), "")
 
         told = f"{self.design.name}: {self.design.about}" if self.design is not None else ""
         said = await self.ask(f"{told}\n\n" + (f"Painted as its icon, and it could not be told what it was: {'; '.join(tried)}\n\n" if tried else "") + "What one thing would it be known by?", KnownBy, 200)
@@ -2994,6 +3015,18 @@ async def _its_best_put_back(maker: _Maker) -> None:
         await maker.put_back_its_best()
     except (OSError, RuntimeError, TimeoutError, ValueError) as why:
         record_degradation("making", why, severity="warning", action="the program was left as it stood, not put back at its best")
+
+
+def _made_of_things(design: Design) -> list[str]:
+    """What a program on a kit is made of that can be painted, in the order it was said: who is played in a game of figures
+    and things, then what it meets; the things an app keeps."""
+    course = design.course or {}
+    if design.kind == "game":
+        player = str((course.get("player") or {}).get("picture") or "")
+        said = ([player] if player != "player" else []) + [str(t.get("name") or "") for t in course.get("things") or []]
+    else:
+        said = [str(k.get("name") or "") for k in course.get("kinds") or []]
+    return list(dict.fromkeys(word.strip().lower() for word in said if word.strip()))
 
 
 def maker_again(maker: _Maker) -> Callable[[], Awaitable[None]]:

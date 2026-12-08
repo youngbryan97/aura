@@ -173,3 +173,37 @@ async def test_parallel_pipeline_requests_do_not_double_load(
     assert load_calls == 1
     await skill.on_stop_async()
     assert lease.released is True
+
+
+@pytest.mark.asyncio
+async def test_made_ready_the_model_is_loaded_once_and_nothing_is_painted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """LIVE 7 December 2026 a film app's first icon came 29 s after it was asked for, all of it the model loading; the
+    maker now has the model loaded while it designs, and what loads it paints nothing."""
+    from core.runtime import model_lane_control
+
+    monkeypatch.setenv("AURA_LANE_BUDGET_GB", "46")
+    controller = ModelLaneController(
+        state_path=tmp_path / "model_lanes.json",
+        receipt_store=ReceiptStore(tmp_path / "receipts"),
+        process_discovery=None,
+    )
+    monkeypatch.setattr(model_lane_control, "get_model_lane_controller", lambda: controller)
+    skill = ImageGenSkill()
+    loads = 0
+
+    def _load(img2img: bool = False) -> bool:
+        nonlocal loads
+        loads += 1
+        # A pipeline that fails if anything is painted with it.
+        skill._pipeline = lambda **_kwargs: (_ for _ in ()).throw(AssertionError("nothing is painted where it is made ready"))
+        return True
+
+    monkeypatch.setattr(skill, "_load_pipeline", _load)
+    first = await skill.execute(ImageGenInput(prompt="ready to paint", prepare=True), {})
+    again = await skill.execute(ImageGenInput(prompt="ready to paint", prepare=True), {})
+    assert first == {"ok": True, "ready": True} and again == {"ok": True, "ready": True}
+    assert loads == 1, "made ready twice, it is loaded once"
+    await skill._unload_pipelines(reason="test_done")

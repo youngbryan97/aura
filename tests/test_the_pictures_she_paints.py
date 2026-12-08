@@ -313,3 +313,55 @@ def test_she_paints_through_her_capability_engine_and_not_where_it_refuses(tmp_p
     assert asyncio.run(pictures.by_her("a moth", 512, 512, 7)) is None, "what her will refuses is not painted"
     _engine(monkeypatch, None)
     assert asyncio.run(pictures.by_her("a moth", 512, 512, 7)) is None, "with no engine, nothing is painted"
+
+
+@pytest.mark.asyncio
+async def test_only_her_own_painter_is_made_ready_and_nothing_is_painted(monkeypatch):
+    """Her painter is made ready through her capability engine as any act of hers is, asking only that the model be loaded."""
+    from core import capability_engine
+    from core.making import pictures
+
+    asked: list[tuple[str, dict]] = []
+
+    class _Engine:
+        async def execute(self, name, args, context=None):
+            asked.append((name, dict(args)))
+            return {"ok": True, "ready": True}
+
+    monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: _Engine())
+
+    async def _paints(seen, width, height, seed):
+        raise AssertionError("what paints in a test is never made ready")
+
+    await pictures.ready(_paints)
+    await pictures.ready(None)
+    assert asked == []
+    await pictures.ready(pictures.by_her)
+    assert asked == [("image_gen", {"prompt": "ready to paint", "prepare": True})]
+
+
+def test_on_a_kit_what_its_icon_shows_is_what_it_is_made_of_and_her_model_is_not_asked(tmp_path):
+    """LIVE 7 December 2026 a film app on the records kit was painted as her model's "a movie ticket stub". On a kit, what a
+    program is made of says what it is known by, in the order it was said, and her model is not asked."""
+    from core.making.kits import KITS
+
+    async def never(*_args, **_kwargs):
+        raise AssertionError("her model is not asked what a program on a kit is known by")
+
+    app = maker._Maker("films", ask=never, write=None, work=Work("w", "Films"), folder=tmp_path, browser=None)
+    app.design = Design(kind="app", name="Films", about="Films people tell me to watch.", pieces=["records"],
+                        course={"kinds": [{"name": "Film", "many": "Films", "fields": []}, {"name": "Person", "many": "People", "fields": []}]})
+    played = next(name for name, kit in KITS.items() if kit.name == "world")
+    game = maker._Maker("fox", ask=never, write=None, work=Work("w", "Fox"), folder=tmp_path, browser=None)
+    game.design = Design(kind="game", name="Fox Run", about="A fox runs for acorns.", pieces=["world"], played=played,
+                         course={"player": {"picture": "fox"}, "things": [{"name": "acorns"}, {"name": "owl"}]})
+
+    async def run(made):
+        tried, out = [], []
+        while thing := await made._known_by(tried):
+            tried.append(thing)
+            out.append(thing)
+        return out
+
+    assert asyncio.run(run(app)) == ["a film", "a person"]
+    assert asyncio.run(run(game)) == ["a fox", "an acorn", "an owl"]
