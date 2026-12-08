@@ -82,8 +82,8 @@ async def work_out_floor_problem(
     from core.runtime.errors import record_degradation
 
     try:
-        await asyncio.to_thread(record_closed_invocation, concern, FLOOR_WAY, receipt, time.monotonic() - began,
-                                verified=status in {"proved", "refuted"})
+        await record_closed_invocation(concern, FLOOR_WAY, receipt, time.monotonic() - began,
+                                       verified=status in {"proved", "refuted"})
     except (OSError, ValueError, RuntimeError) as exc:
         record_degradation("floor_proof_outcome", exc, severity="warning",
                            action="kept the proof result and reported that its activity could not be recorded")

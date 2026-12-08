@@ -355,6 +355,21 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
                 "content": str(winner.content)[:512],
                 "priority": max(0.0, min(1.0, float(winner.effective_priority))),
             }
+            metadata = getattr(winner, "metadata", {})
+            if isinstance(metadata, dict) and "device_prediction_errors" in metadata:
+                from core.container import ServiceContainer
+
+                model = ServiceContainer.peek("unified_world_model", default=None)
+                pump = ServiceContainer.peek("perceptual_pump", default=None)
+                dynamics = getattr(model, "device_dynamics", None)
+                if dynamics is not None and pump is not None:
+                    samples = [item.get("sampled_ns") for item in metadata["device_prediction_errors"]
+                               if isinstance(item, dict) and type(item.get("sampled_ns")) is int]
+                    if samples and len(set(samples)) == 1:
+                        sampled_ns = samples[0]
+                        errors = dynamics.latest_errors(after_ns=sampled_ns - 1)
+                        if errors and errors[0].sampled_ns == sampled_ns:
+                            pump.request_device_confirmation(sampled_ns)
             _wrote()
         except (AttributeError, TypeError, ValueError) as exc:
             record_degradation("broadcast_consumers", exc, severity="debug",

@@ -642,6 +642,11 @@ class PerceptualPump:
         self._sensor_sequences: dict[str, int] = {}
         self._last_world_event_ids: dict[Modality, str] = {}
         self._last_device_injection = 0
+        self._regular_device_sample_ns = 0
+        self._device_confirmation_pending = 0
+        self._device_confirmation_attempted_ns = 0
+        self._last_device_confirmation: dict[str, Any] | None = None
+        self._device_confirmations = 0
         self._substrate_executor: ThreadPoolExecutor | None = None
         self._substrate_worker_active: bool = False
         self._substrate_worker_thread: str | None = None
@@ -697,6 +702,8 @@ class PerceptualPump:
         if self._task and not self._task.done():
             await cancel_and_join(self._task, owner="core.perception.perceptual_pump")
         self._task = None
+        self._regular_device_sample_ns = 0
+        self._device_confirmation_pending = 0
         executor = self._substrate_executor
         self._substrate_executor = None
         if executor is not None:
@@ -747,6 +754,11 @@ class PerceptualPump:
             ),
             "synchronizer": synchronizer_status,
             "device_prediction": device,
+            "device_confirmation": {
+                "count": self._device_confirmations,
+                "pending_sample_ns": self._device_confirmation_pending or None,
+                "last_observation": self._last_device_confirmation,
+            },
             "causal_consumers": [
                 "phenomenal_engine",
                 "conscious_substrate",
@@ -1089,10 +1101,24 @@ class PerceptualPump:
             self._audio = await asyncio.to_thread(_collect_audio_state)
             self._ingest_audio_state(self._audio)
 
-        if n == 1 or n % self.SYSTEM_EVERY_N == 0:
-            self._system = await asyncio.to_thread(_collect_system_state)
+        regular_device_sample = n == 1 or n % self.SYSTEM_EVERY_N == 0
+        if regular_device_sample or self._device_confirmation_pending:
+            sample = await asyncio.to_thread(_collect_system_state)
+            confirming = self._device_confirmation_pending
+            self._system = sample
             self._ingest_system_state(self._system)
-            self._observe_device_dynamics(self._system)
+            if confirming:
+                self._device_confirmation_pending = 0
+                self._device_confirmation_attempted_ns = confirming
+                if sample.available and sample.monotonic_ns > confirming:
+                    self._device_confirmations += 1
+                    self._last_device_confirmation = {
+                        "rechecked_sample_ns": confirming, "observed_sample_ns": sample.monotonic_ns,
+                        "source": sample.source, "readings": sample.observed_channels(),
+                    }
+            if regular_device_sample:
+                self._regular_device_sample_ns = sample.monotonic_ns
+                self._observe_device_dynamics(sample)
 
         if self._collect_ambient and n % user_every == 0:
             self._user = await asyncio.to_thread(_collect_user_state)
@@ -1315,6 +1341,14 @@ class PerceptualPump:
             else:
                 self._substrate_injection_overrun_streak = 0
             self._substrate_worker_active = False
+
+    def request_device_confirmation(self, sampled_ns: int) -> bool:
+        """Reacquire the device reading that just earned workspace attention."""
+        if (not self.running or sampled_ns != self._regular_device_sample_ns or not sampled_ns
+                or self._device_confirmation_pending or sampled_ns <= self._device_confirmation_attempted_ns):
+            return False
+        self._device_confirmation_pending = sampled_ns
+        return True
 
     def _observe_device_dynamics(self, sample: SystemState) -> None:
         try:

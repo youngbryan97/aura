@@ -969,12 +969,13 @@ def came_of(invocation: Invoked | None, good: bool) -> None:
     came_of_it(invocation.heard, invocation.way, good)
 
 
-def record_closed_invocation(concern: Concern, way: str, found: Any, elapsed: float, *, verified: bool) -> None:
+async def record_closed_invocation(concern: Concern, way: str, found: Any, elapsed: float, *, verified: bool) -> None:
     """Record a complete input's native execution in the shared activity and outcome channels."""
-    _note_took(way, elapsed, done=True)
-    _publish(concern, way, found)
+    # Publish from the resident loop even when the historical ledger is slow.
+    _publish(concern, way, found, verified=verified)
+    await asyncio.to_thread(_note_took, way, elapsed, done=True)
     if verified:
-        came_of(Invoked(concern, way, found, elapsed, heard=None), True)
+        await asyncio.to_thread(came_of, Invoked(concern, way, found, elapsed, heard=None), True)
 
 
 #: Where what each of her ways came to is kept, by the task she turned to it in.
@@ -1014,14 +1015,20 @@ def came_to_before(task: str) -> dict[str, tuple[int, int]]:
     return {str(way): (sum(int(x) for x in marks), len(marks)) for way, marks in held.items() if marks}
 
 
-def _publish(concern: Concern, way: str, found: Any) -> None:
+def _publish(concern: Concern, way: str, found: Any, *, verified: bool | None = None) -> None:
     from core.cognition.a_decision_asked_of_her_mind import _publish as into_the_stream
 
-    into_the_stream("invoking_herself", {"schema": "aura.invoked_herself.v1", "task": concern.task,
-                                         "concern": concern.kind, "way": way,
-                                         # What she found of somebody's words can carry them.
-                                         **({} if concern.private else {"what": concern.what[:300], "found": str(found)[:400]})},
-                    f"turned to {way}")
+    packet = {"schema": "aura.invoked_herself.v1", "task": concern.task, "concern": concern.kind, "way": way,
+              **({} if concern.private else {"what": concern.what[:300], "found": str(found)[:400]})}
+    if verified is not None:
+        packet["verified"] = verified
+        if isinstance(found, Mapping):
+            if isinstance(digest := found.get("receipt_sha256"), str):
+                packet["receipt_sha256"] = digest
+            if isinstance(status := found.get("status"), str):
+                packet["outcome"] = status
+    summary = f"Obtained a checked result from {way}" if verified else f"turned to {way}"
+    into_the_stream("invoking_herself", packet, summary)
 
 
 # ── how her whole mind weighs her ways ──────────────────────────────────────────────────────────────────────────────

@@ -67,6 +67,91 @@ def test_the_winner_reaches_the_substrate_with_its_own_priority_as_the_weight():
     assert substrate.injected == [(8, pytest.approx(0.42))]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broadcast", [False, True])
+async def test_attention_to_a_device_error_advances_the_next_acquisition(monkeypatch, broadcast):
+    from core.consciousness import heartbeat as heart
+    from core.perception import perceptual_pump as perception
+    from core.world_model.unified_world_model import UnifiedWorldModel
+
+    model = UnifiedWorldModel()
+    pump = perception.PerceptualPump(collect_ambient=False)
+    workspace = _Workspace()
+    services = {"unified_world_model": model, "perceptual_pump": pump}
+    monkeypatch.setattr(perception.ServiceContainer, "get", lambda name, default=None: services.get(name, default))
+    monkeypatch.setattr(perception.ServiceContainer, "peek", lambda name, default=None: services.get(name, default))
+    beat = heart.CognitiveHeartbeat(None, None, workspace, None, None, None)
+
+    readings = iter([20, 80, 20, 80, 20, 80, 20, 20, 21])
+    acquisitions = []
+
+    def sample():
+        value = next(readings)
+        acquired = perception.SystemState(cpu_percent=value, memory_percent=50, source="sensor",
+                                          available=True, confidence=1, missing_reason=None)
+        acquisitions.append(acquired)
+        return acquired
+
+    bids = []
+
+    async def submit(candidate):
+        bids.append(candidate)
+        return True
+
+    monkeypatch.setattr(perception, "_collect_system_state", sample)
+    workspace.submit = submit
+    register_broadcast_consumers(workspace)
+    pump.running = True
+    # Use the actual scheduled sampling path, then examine the intervening tick.
+    for count in (0, 9, 19, 29, 39, 49, 59, 69):
+        pump._frame_count = count
+        await pump._tick()
+    await beat._offer_device_prediction_error()
+    assert len(bids) == 1
+    if broadcast:
+        await workspace.broadcast(bids[0])
+    await pump._tick()
+
+    assert len(acquisitions) == 8 + int(broadcast)
+    assert model.device_dynamics.status()["samples"] == 8
+    result = pump.get_status()["device_confirmation"]
+    assert result["count"] == int(broadcast)
+    if broadcast:
+        assert result["last_observation"]["readings"]["cpu_percent"] == 21
+        assert result["last_observation"]["rechecked_sample_ns"] == acquisitions[-2].monotonic_ns
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broadcast", [False, True])
+async def test_checked_specialist_output_changes_recurrent_state_only_through_the_workspace(monkeypatch, tmp_path, broadcast):
+    from core.cognition import a_decision_asked_of_her_mind as decisions
+    from core.cognition import invoking_herself as invoking
+    from core.consciousness.liquid_substrate import LiquidSubstrate, SubstrateConfig
+
+    substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / "substrate.npz"))
+    initial = substrate.x.copy()
+    workspace = _Workspace()
+    register_broadcast_consumers(workspace, substrate=substrate)
+    bids = []
+
+    def publish(source, payload, reason):
+        bids.append((source, payload, reason))
+
+    monkeypatch.setattr(decisions, "_publish", publish)
+    monkeypatch.setattr(invoking, "_note_took", lambda *args, **kwargs: None)
+    monkeypatch.setattr(invoking, "came_of", lambda *args, **kwargs: None)
+    problem = invoking.Concern("private input", "integer decision proof", "conversation", private=True)
+    await invoking.record_closed_invocation(problem, "integer Floor", {
+        "status": "proved", "receipt_sha256": "checked-digest",
+    }, 0.2, verified=True)
+    (source, payload, reason), = bids
+    assert payload["verified"] is True and payload["outcome"] == "proved"
+    assert "private input" not in str(payload)
+    if broadcast:
+        await workspace.broadcast(SimpleNamespace(source=source, content=reason, effective_priority=0.5))
+    assert (not np.array_equal(initial, substrate.x)) == broadcast
+
+
 def test_the_winner_lands_where_memory_actually_looks():
     """Not in a trace on the workspace, which nothing read.
 
