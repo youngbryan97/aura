@@ -127,7 +127,7 @@ def _requested_result_count(
     name, info, rule = fields[0]
     noun, = nouns
     quantity = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
-    if noun.lemma_ != rule.unit or not quantity:
+    if not rule.names_unit(noun.lemma_) or not quantity:
         return None
     if len(quantity) != 1:
         return "The source needs one unambiguous result count."
@@ -143,6 +143,36 @@ def _requested_result_count(
     return name, value, tokens
 
 
+def _other_source_named(mention: str, chosen: InquirySource) -> bool:
+    """An exclusion needs a different observed source in the current catalog."""
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.skills.action_scope import resolve_skill_target
+
+    candidates = set()
+    for registration in discoverable_skills().values():
+        provider = getattr(resolve_skill_target(registration), "inquiry_sources", None)
+        if callable(provider):
+            candidates.update(source for source in provider()
+                              if isinstance(source, InquirySource) and _names_source(mention, source))
+    return len(candidates) == 1 and next(iter(candidates)) != chosen
+
+
+def _source_exclusion(topic: Any, source: InquirySource) -> tuple[Any, ...] | None:
+    """Read a contrasted source beside a topic from its complete syntax."""
+    rivals = [word for word in topic.children if word.dep_ == "appos" and word.i > topic.i]
+    for rival in rivals:
+        begin = rival.left_edge.i
+        lead = topic.doc[topic.i + 1:begin]
+        negatives = [word for word in lead if word.dep_ == "neg" and word.head == topic]
+        if len(negatives) != 1 or any(not word.is_punct and word != negatives[0] for word in lead):
+            continue
+        mention = " ".join(word.text for word in rival.subtree if word.dep_ != "det" or word.head != rival)
+        if rival.right_edge != topic.right_edge or not _other_source_named(mention, source):
+            return None
+        return (*lead, *rival.subtree)
+    return ()
+
+
 def _read_direct_source(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None,
@@ -154,9 +184,12 @@ def _read_direct_source(
     written = _written_in(request)
     plain, _ = _in_plain_words(request, written)
     document, ahead = _read_as_asked(plain)
-    acts = the_verbs_asked_of_her(plain)
+    if document is None:
+        return None, ""
+    acts = the_verbs_asked_of_her(document.text)
     carriers = getattr(owner, "inquiry_operation_carriers", frozenset())
-    if document is None or not acts or not ({operation} | carriers).intersection(acts):
+    selection = getattr(owner, "inquiry_source_selection", None)
+    if not acts or not ({operation, selection} | carriers).intersection(acts):
         return None, ""
     requested = requested_predicates(document)
     sources = None
@@ -172,7 +205,7 @@ def _read_direct_source(
     for position in requested:
         predicate = document[position]
         governing_act = predicate.lemma_.casefold()
-        if governing_act != operation and governing_act not in carriers:
+        if governing_act not in {operation, selection} and governing_act not in carriers:
             continue
         for noun in predicate.children:
             if noun.dep_ not in {"dobj", "obj"} or noun.pos_ not in {"NOUN", "PROPN"}:
@@ -181,8 +214,8 @@ def _read_direct_source(
                 identity = contract.source_identity or contract.qualified_source_identity
                 sources = tuple(source for source in owner.inquiry_sources()
                                 if isinstance(source, InquirySource) and source.identity == identity)
-            nominal = governing_act != operation
-            if nominal and noun.lemma_.casefold() != operation:
+            nominal = governing_act != operation and noun.lemma_.casefold() == operation
+            if governing_act in carriers and not nominal:
                 continue
             attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ == "for")
             if len(attached) > 1:
@@ -216,7 +249,10 @@ def _read_direct_source(
     beneficiaries = {(edge, person) for edge, person in complements if edge.head == predicate
                      and person.pos_ == "PRON" and "1" in person.morph.get("Person")
                      and "Sing" in person.morph.get("Number") and not tuple(person.children)}
-    topics = [pair for pair in complements if pair[0].dep_ == "prep" and pair not in beneficiaries]
+    settings = {(edge, value) for edge, value in complements
+                if predicate.lemma_ == selection and value.lemma_ == operation
+                and all(word == value or word.dep_ == "det" and word.head == value for word in value.subtree)}
+    topics = [pair for pair in complements if pair[0].dep_ == "prep" and pair not in beneficiaries | settings]
     fixed = dict(source.parameters)
     remaining = requested - {predicate.i}
     if remaining or acts.count(predicate.lemma_.casefold()) != 1:
@@ -230,6 +266,7 @@ def _read_direct_source(
         return None, "More information is needed to bind the topic to that source."
     covered = {predicate.i, *(word.i for word in noun.subtree)}
     covered.update(word.i for pair in beneficiaries for word in pair)
+    covered.update(word.i for edge, _ in settings for word in edge.subtree)
     if topics:
         covered.update(word.i for word in topics[0][0].subtree)
     inspected = document if topics else predicate.sent
@@ -243,8 +280,14 @@ def _read_direct_source(
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What should Aura look up in that source?")
     _, topic = topics[0]
+    exclusions = _source_exclusion(topic, source)
+    if exclusions is None:
+        return None, "The request contrasts the topic with a source that could not be excluded."
+    topic_words = tuple(word for word in topic.subtree if word not in exclusions)
+    if not topic_words:
+        return None, "The topic could not be separated from its source."
     observations = held_in(request)
-    topic_span = span(topic.left_edge, topic.right_edge)
+    topic_span = span(topic_words[0], topic_words[-1])
     value = text(*topic_span)
     observation = next((item for item in observations if item.at == topic_span and item.value == value
                         and not (item.reference or item.asks or item.outside)), None)
@@ -407,9 +450,9 @@ def _counted_inquiry(
             continue
         numeral, = counts
         for name, rule in declared:
-            if noun.lemma_.casefold() != rule.unit:
+            if not rule.names_unit(noun.lemma_.casefold()):
                 continue
-            qualifiers = [word for word in noun.children if word.dep_ == "prep" and word.lemma_ == rule.topic_relation]
+            qualifiers = [word for word in noun.children if word.dep_ == "prep" and rule.marks_topic(word.lemma_)]
             if len(qualifiers) != 1:
                 return None, "The counted source request needs one clearly attached topic."
             qualifier, = qualifiers
@@ -495,6 +538,118 @@ def _inquiry_delivery_setting(
     return anchor, (name, value)
 
 
+def _read_adverbial_inquiry(
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
+) -> tuple[dict[str, Any] | None, str | PendingArguments]:
+    """Read an act's registered medium from a complete grammatical attachment."""
+    written = _written_in(request)
+    doc, ahead = _read_as_asked(_in_plain_words(request, written)[0])
+    sentences = tuple(doc.sents) if doc is not None else ()
+    if len(sentences) != 1:
+        return None, ""
+    root = sentences[0].root
+    if (root.lemma_ not in getattr(owner, "inquiry_locator_predicates", ())
+            or requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(doc.text) != [root.lemma_]):
+        return None, ""
+    adverbs = [word for word in root.children if word.dep_ == "advmod" and not tuple(word.children)]
+    if not adverbs:
+        return None, ""
+    identity = contract.source_identity or contract.qualified_source_identity
+    choices = {(source, adverb) for source in owner.inquiry_sources() if isinstance(source, InquirySource)
+               and source.identity == identity for adverb in adverbs
+               if any(name_key(adverb.text) == name_key(label) for label in source.adverbial_labels)}
+    if len(choices) != 1:
+        return None, ""
+    source, marker = next(iter(choices))
+    scope = scope or _active_scope()
+    if scope is None or not scope.principal_id or not scope.session_id or not source.available:
+        return None, "The selected source is unavailable for this turn."
+    topics = [(None, word) for word in root.children if word.dep_ in {"dobj", "obj"}]
+    topics.extend((edge, noun) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "for"
+                  for noun in edge.children if noun.dep_ in {"pobj", "pcomp"})
+    if len(topics) != 1:
+        return None, "The requested medium is clear. Which topic should Aura look up?"
+    relation, topic = topics[0]
+    covered = {root.i, marker.i, *(word.i for word in topic.subtree)}
+    covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj", "prt"})
+    if relation is not None:
+        covered.add(relation.i)
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in doc if word.idx >= ahead):
+        observations = held_in(request)
+        complete_topic = _instruction_topic(request, observations)
+        if complete_topic and not source.parameters:
+            return _counted_inquiry(form, field, request, complete_topic, observations)
+        return None, "The selected medium has an unresolved search qualifier."
+    span = (_back(written, topic.left_edge.idx - ahead),
+            _back(written, topic.right_edge.idx + len(topic.right_edge.text) - ahead))
+    observations = [item for item in held_in(request) if item.at == span
+                    and not (item.asks or item.outside or item.reference)]
+    if not observations or len({item.value for item in observations}) != 1:
+        return None, PendingArguments(getattr(owner, "inquiry_object_operation"), dict(source.parameters),
+                                      frozenset({field}), "What should Aura look up in that source?")
+    valid, value = _could_be(observations[0], form.model_fields[field])
+    if not valid or field in dict(source.parameters):
+        return None, "The topic does not fit the selected source's input contract."
+    return dict(source.parameters) | {field: value}, ""
+
+
+def _inquiry_with_separate_source(
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str, scope: SharedPastScope | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Compose a counted topic and a separately addressed source selection."""
+    selection = getattr(owner, "inquiry_source_selection", None)
+    if selection is None:
+        return None, ""
+    written = _written_in(request)
+    doc, ahead = _read_as_asked(_in_plain_words(request, written)[0])
+    sentences = tuple(doc.sents) if doc is not None else ()
+    if len(sentences) != 2 or {sentence.root.i for sentence in sentences} != requested_predicates(doc):
+        return None, ""
+    selections = [sentence for sentence in sentences if sentence.root.lemma_ == selection]
+    if len(selections) != 1:
+        return None, ""
+    selected, = selections
+    topic_clause, = [sentence for sentence in sentences if sentence != selected]
+    begin = _back(written, selected.start_char - ahead)
+    end = _back(written, selected.end_char - ahead)
+    _, gap = _read_direct_source(owner, form, field, contract, request[begin:end], scope)
+    if not isinstance(gap, PendingArguments) or gap.missing != {field}:
+        return None, ""
+    root = topic_clause.root
+    setting = _requested_result_count(form, root, delivery=True)
+    if isinstance(setting, str):
+        return None, setting
+    if setting is None:
+        return None, ""
+    name, count, covered = setting
+    matches = []
+    for term in root.children:
+        if term.i not in covered or term.dep_ not in {"dobj", "obj"}:
+            continue
+        for relation in term.children:
+            if relation.dep_ != "prep" or not any(
+                isinstance(rule, InquiryResultCount) and rule.marks_topic(relation.lemma_)
+                for rule in form.model_fields[name].metadata
+            ):
+                continue
+            matches.extend((relation, word) for word in relation.children if word.dep_ in {"pobj", "pcomp"})
+    if len(matches) != 1:
+        return None, ""
+    relation, subject = matches[0]
+    covered.update(word.i for word in relation.subtree)
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in topic_clause):
+        return None, ""
+    subject_span = (_back(written, subject.left_edge.idx - ahead),
+                    _back(written, subject.right_edge.idx + len(subject.right_edge.text) - ahead))
+    values = {item.value for item in held_in(request) if item.at == subject_span
+              and not (item.reference or item.asks or item.outside)}
+    if len(values) != 1 or gap.observed.keys() & {name, field}:
+        return None, ""
+    value, = values
+    valid, query = _could_be(Held(value, "words", "requested topic", "what was said", subject_span), form.model_fields[field])
+    return (dict(gap.observed) | {field: query, name: count}, "") if valid else (None, "")
+
+
 def bind_registered_inquiry_arguments(
     owner: Any, form: type, request: str, *, scope: SharedPastScope | None = None,
     allow_default_source: bool = True,
@@ -513,6 +668,9 @@ def bind_registered_inquiry_arguments(
     if len(contracts) != 1:
         return None, ""
     (field, contract), = contracts
+    combined, problem = _inquiry_with_separate_source(owner, form, field, contract, request, scope)
+    if combined is not None or problem:
+        return combined, problem
     if delivery := _inquiry_delivery_setting(form, request):
         anchor, setting = delivery
         arguments, gap = bind_registered_inquiry_arguments(
@@ -530,9 +688,10 @@ def bind_registered_inquiry_arguments(
             return supplied | {name: value}, ""
         if gap:
             return None, gap
-    direct, problem = _read_direct_source(owner, form, field, contract, request, scope)
-    if direct is not None or problem:
-        return direct, problem
+    for reader in (_read_direct_source, _read_adverbial_inquiry):
+        direct, problem = reader(owner, form, field, contract, request, scope)
+        if direct is not None or problem:
+            return direct, problem
     observations = held_in(request)
     reading = _source_qualified_inquiry(
         request, observations, hashlib.sha256(request.encode()).hexdigest(),

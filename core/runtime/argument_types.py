@@ -91,11 +91,21 @@ class InquiryResultCount:
     unit: str
     topic_relation: str
     delivery: str | None = None
+    unit_aliases: frozenset[str] = frozenset()
+    topic_aliases: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        names = (self.unit, self.topic_relation) if self.delivery is None else (self.unit, self.topic_relation, self.delivery)
+        names = (self.unit, self.topic_relation, *self.unit_aliases, *self.topic_aliases)
+        if self.delivery is not None:
+            names += (self.delivery,)
         if any(not term.isalpha() or term != term.casefold() for term in names):
             raise ValueError("a result limit needs an exact unit and topic relation")
+
+    def names_unit(self, word: str) -> bool:
+        return word == self.unit or word in self.unit_aliases
+
+    def marks_topic(self, word: str) -> bool:
+        return word == self.topic_relation or word in self.topic_aliases
 
 
 @dataclass(frozen=True, slots=True)

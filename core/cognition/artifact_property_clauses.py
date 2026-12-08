@@ -183,6 +183,15 @@ def attached_property_spans(
 def read_attached_property(form: type, clause: str) -> dict[str, Held] | None:
     """Read one nominal label and one quoted value in an attached property."""
     written = _written_in(clause)
+    if len(written) == 1 and written[0][2] == 0 and written[0][3] < len(clause.rstrip(" .!?")):
+        # An explicit role after the literal uses the same as-complement
+        # contract as an independently stated property.
+        prefix = "Use "
+        readings = read_property_clause(form, prefix + clause)
+        if readings:
+            return {name: replace(held, at=(held.at[0] - len(prefix), held.at[1] - len(prefix)))
+                    for name, held in readings.items() if held.at is not None}
+        return None
     if len(written) != 1 or written[0][0] != "quoted words":
         return None
     _, value, start, end = written[0]
@@ -265,7 +274,7 @@ def compose_artifact_request(
             supplied[selector[0]] = selector[1]
         return supplied, operation, ""
     question = pending[0].question if missing == pending[0].missing else (
-        "What should Aura use for " + ", ".join(name.replace("_", " ") for name in sorted(missing)) + "?"
+        "The request still needs " + ", ".join(name.replace("_", " ") for name in sorted(missing)) + "."
     )
     if on_pending is not None:
         on_pending(PendingArguments(operation, supplied, missing, question))
@@ -472,7 +481,7 @@ def read_property_clause(
             excluded = {word.i for word in relation.subtree}
             if len(names) != 1 or not add_value(names[0], value_terms(names[0], value, outside=excluded)):
                 return None
-            covered.update((relation.i, target.i))
+            covered.update((relation.i, *(word.i for word in _role_words(target))))
             cover_article(target)
             cover_article(value)
         elif not relations:

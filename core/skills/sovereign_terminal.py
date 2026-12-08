@@ -6,12 +6,13 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
 from core.config import config
 from core.runtime.argument_types import (
+    ArgumentRole,
     ArgumentType,
     ClauseContent,
     LiteralAction,
@@ -42,6 +43,8 @@ def _resolve_allowed_root() -> Path:
 
 
 class TerminalInput(BaseModel):
+    literal_property_clauses: ClassVar[bool] = True
+
     action: Literal["execute", "open_app", "open_file", "view_file", "cd"] = Field(
         "execute", description="Run a command, open an app or file, view a text file in the terminal pane, or change directory.",
     )
@@ -61,7 +64,7 @@ class TerminalInput(BaseModel):
                                   result_format="text"),
     ] = Field(None, description="App name or file path (for 'open' actions).")
     cwd: Annotated[
-        str | None, ArgumentType.FILESYSTEM_PATH,
+        str | None, ArgumentType.FILESYSTEM_PATH, ArgumentRole("working directory"),
         PrepositionalOperand("inside", anchor="command"), PrepositionalOperand("in", anchor="command"),
     ] = Field(None, description="Current working directory for execution or 'cd'.")
     timeout: int = Field(15, description="Timeout in seconds for execution.")

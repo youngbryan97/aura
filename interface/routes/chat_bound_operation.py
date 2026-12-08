@@ -75,7 +75,7 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
                 arguments, operation, gap = bind_registered_literal_action(registration, said, on_pending=pending.append)
             if not operation or (arguments is None and not pending):
                 located, located_operation, open_request = bind_registered_located_action(registration, said)
-                if located_operation and (not operation or located is not None):
+                if located_operation and (not operation or located is not None or open_request is not None):
                     arguments, operation, gap = located, located_operation, ""
                     if open_request is not None:
                         pending.append(open_request)

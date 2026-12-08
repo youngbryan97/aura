@@ -5,6 +5,7 @@ from typing import Any
 
 from core.cognition.what_each_input_is import (
     _argument_metadata,
+    _back,
     _could_be,
     _in_plain_words,
     _literal_option_tokens,
@@ -16,8 +17,100 @@ from core.cognition.what_each_input_is import (
     the_verbs_asked_of_her,
     what_each_input_is,
 )
-from core.runtime.argument_types import ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, QuotedProperty
+from core.runtime.argument_types import (
+    ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty,
+)
 from core.runtime.pending_arguments import PendingArguments
+
+
+def _instrumental_literal_action(
+    form: Any, said: str, root: Any, ahead: int, written: list[tuple[str, str, int, int]],
+    declarations: list[tuple[str, Any, LocatedAction]],
+) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
+    """An explicit instrument can own the action in its infinitival complement."""
+    if root.lemma_ != "use" or requested_predicates(root.doc) != {root.i}:
+        return None, "", None
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+
+    instruments = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
+    actions = [word for word in root.children if word.dep_ == "xcomp" and word.pos_ == "VERB"]
+    if len(instruments) != 1 or len(actions) != 1:
+        return None, "", None
+    instrument, = instruments
+    action, = actions
+    infinitives = [word for word in action.children if word.tag_ == "TO" and word.i + 1 == action.i]
+    if len(infinitives) != 1 or any(
+        word != instrument and (word.dep_ != "det" or "Art" not in word.morph.get("PronType"))
+        for word in instrument.subtree
+    ):
+        return None, "", None
+    applicable = [(info, contract) for _, info, contract in declarations
+                  if contract.nominal == instrument.lemma_ and contract.predicate == action.lemma_
+                  and not (contract.missing or contract.caller or contract.locator_is_value)]
+    if len(applicable) != 1:
+        return None, "", None
+    info, contract = applicable[0]
+    selectors = {entry.fixed_input for entry in _argument_metadata(info) if isinstance(entry, LiteralAction)
+                 and entry.predicate == action.lemma_ and entry.fixed_input and entry.fixed_input[1] == contract.operation}
+    if len(selectors) != 1:
+        return None, "", None
+    selector, = selectors
+    terms = {root.i, infinitives[0].i, *(word.i for word in instrument.subtree)}
+    terms.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word.i not in terms and not (word.is_space or word.is_punct) for word in root.sent if word.i < action.i):
+        return None, "", None
+    begin = _back(written, action.idx - ahead)
+    bound, _, _ = bind_exact_literal_action(form, said[begin:])
+    validate = getattr(form, "literal_action_gap", None)
+    if bound is None or bound.get(selector[0]) != selector[1] or not callable(validate) or validate(bound):
+        return None, "", None
+    return {name: value for name, value in bound.items() if name != selector[0]}, contract.operation, None
+
+
+def _unresolved_located_literal(
+    form: Any, said: str, root: Any, ahead: int, written: list[tuple[str, str, int, int]],
+    begins: dict[int, int], declarations: list[tuple[str, Any, LocatedAction]],
+) -> PendingArguments | None:
+    """Keep the exact settings when the requested action names its operand only by type."""
+    kinds = [(field, spec) for field, _, spec in declarations
+             if spec.predicate == root.lemma_ and spec.unresolved_nominal and spec.missing == (field,)]
+    if len(kinds) != 1:
+        return None
+    field, spec = kinds[0]
+    operands = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ == spec.unresolved_nominal]
+    if len(operands) != 1:
+        return None
+    operand, = operands
+    modifiers = [word for word in operand.children if word.dep_ in {"amod", "compound", "det"}]
+    covered = {root.i, operand.i, *(word.i for word in modifiers)}
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    observed = held_in(said)
+    arguments = {}
+    for locator in root.children:
+        if locator.dep_ != "prep":
+            continue
+        fields = [name for name, info in form.model_fields.items() if any(
+            isinstance(rule, PrepositionalOperand) and rule.anchor == field and rule.preposition == locator.lemma_
+            for rule in _argument_metadata(info)
+        )]
+        values = [(word, written[index]) for word in locator.children
+                  if word.dep_ == "pobj" and (index := begins.get(word.idx - ahead)) is not None]
+        if len(fields) != 1 or len(values) != 1:
+            continue
+        name, = fields
+        word, (_, literal, start, end) = values[0]
+        info = form.model_fields[name]
+        readings = [_could_be(item, info, _semantic_type(info)) for item in observed
+                    if item.at == (start, end) and item.value == literal and not item.outside]
+        valid = [value for fits, value in readings if fits]
+        if not valid or any(value != valid[0] for value in valid) or name in arguments:
+            return None
+        arguments[name] = valid[0]
+        covered.update((locator.i, word.i, *(child.i for child in word.children if child.dep_ == "det")))
+    if not arguments or any(word.i not in covered and not (word.is_space or word.is_punct)
+                            for word in root.sent if word.idx >= ahead):
+        return None
+    return PendingArguments(spec.operation, arguments, frozenset({field}), spec.question)
 
 
 def read_located_action(
@@ -38,6 +131,8 @@ def read_located_action(
     root = next(document.sents).root
     if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
         return None, "", None
+    if root.lemma_ == "use":
+        return _instrumental_literal_action(form, said, root, ahead, written, declarations)
     observed = held_in(said)
     readings = []
     for field, info, contract in declarations:
@@ -126,20 +221,48 @@ def read_located_action(
                 if len(fixed) != 1 or not callable(check) or check(args | dict(fixed)):
                     continue
             readings.append((args, contract.operation, None))
-    return readings[0] if len(readings) == 1 else (None, "", None)
+    if len(readings) == 1:
+        return readings[0]
+    if not readings:
+        open_operand = _unresolved_located_literal(form, said, root, ahead, written, begins, declarations)
+        if open_operand is not None:
+            return None, open_operand.operation, open_operand
+    return None, "", None
+
 
 def read_audience_gap(form: Any, said: str) -> PendingArguments | None:
     """Detect a coordinated speech act when its audience has no scoped recipient."""
     contracts = [rule for info in form.model_fields.values() for rule in _argument_metadata(info)
                  if isinstance(rule, DeliveryAudience)]
-    written = _written_in(said)
-    if not contracts or written:
+    if not contracts:
         return None
-    doc, _ = _read_as_asked(said)
+    written = _written_in(said)
+    doc, ahead = _read_as_asked(_in_plain_words(said, written)[0])
     if doc is None or len(tuple(doc.sents)) != 1:
         return None
     root = next(doc.sents).root
     requested = requested_predicates(doc)
+    if written and requested == {root.i} and any(root.lemma_ == contract.delivery for contract in contracts):
+        from core.cognition.what_each_input_is import bind_exact_literal_action
+
+        recipients = [
+            edge for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "to"
+            and len(tuple(edge.children)) == 1
+            and all(word.dep_ == "pobj" and word.pos_ == "PRON" and "Ind" in word.morph.get("PronType")
+                    and not tuple(word.children) for word in edge.children)
+        ]
+        if len(recipients) == 1:
+            edge, = recipients
+            start = _back(written, edge.idx - ahead)
+            stop = _back(written, edge.right_edge.idx + len(edge.right_edge.text) - ahead)
+            if not said[stop:].strip(" .!?"):
+                observed, operation, _ = bind_exact_literal_action(form, said[:start].rstrip())
+                if observed is not None:
+                    return PendingArguments(operation, observed, frozenset({"audience"}),
+                                            "Who should hear it? Aura can speak here if that’s what you mean.")
+        return None
+    if written:
+        return None
     addresses = [
         (contract, word) for contract in contracts if root.lemma_ == contract.delivery
         for word in root.children if word.dep_ == "conj" and word.lemma_ == contract.address

@@ -516,6 +516,35 @@ async def test_an_addressed_catalog_source_never_substitutes_a_public_search(ins
         dispatch.assert_not_awaited()
 
 
+def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clause(monkeypatch, tmp_path):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.conversation.our_shared_past import SharedPastScope
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from core.skills.web_search import WebSearchInput
+
+    store = LocalCorpusStore(tmp_path / "library.sqlite3")
+    store.add_documents([("River sediments", "Survey notes from the river.", "Survey Cabinet")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    _registry(monkeypatch, _registration(LocalReferenceSearchSkill), _registration(EnhancedWebSearchSkill))
+    scope = SharedPastScope("scope-for-query", "owner-id", "owner")
+
+    def bind(instruction):
+        return bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, instruction, scope=scope)
+
+    assert bind("Return three articles on `pollen records`. Use the web for the search.")[0] == {
+        "query": "pollen records", "num_results": 3,
+    }
+    assert bind("Use web search for `river sediments`.")[0] == {"query": "river sediments"}
+    assert bind("Look up `copper patina` online.")[0] == {"query": "copper patina"}
+    unresolved, gap = bind("Search for it online.")
+    assert unresolved is None and gap.missing == {"query"}
+    assert bind("Use web search for `river sediments`, not the Survey Cabinet.")[0] == {"query": "river sediments"}
+    assert bind("Use web search for `river sediments`, not the internet.")[0] is None
+    unresolved, gap = bind("Could you look up the one I remember on the internet?")
+    assert unresolved is None and gap
+
+
 def test_the_same_document_only_counts_once_and_stays_with_its_collection():
     entry = {"title": "Glacier", "source": "Watershed Atlas", "provenance": "local_corpus", "doc_id": 12}
     rows = [entry, {**entry, "title": "Alternate title"}, {**entry, "source": "Other Shelf", "doc_id": 13}]
@@ -1017,6 +1046,35 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         SpeakInput, "Read out 'The tide is rising' slowly, at rate 260.",
     )[0] is None
+
+
+def test_located_literal_effects_keep_their_recipient_and_execution_context():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.sovereign_terminal import SovereignTerminalSkill
+    from core.skills.speak import SpeakSkill
+    from interface.routes.chat_bound_operation import _read_operations
+
+    terminal = _registration(SovereignTerminalSkill, "privileged_mutation")
+    speech = _registration(SpeakSkill, "external_io")
+    catalog = {registration.name: registration for registration in (terminal, speech)}
+    path = "/tmp/studio/prints"
+    command = "printf proofs"
+    for request in (
+        f"Run `{command}` with `{path}` as the working directory.",
+        f"Use the terminal to execute `{command}` inside `{path}`.",
+    ):
+        (binding,) = _read_operations(request, catalog)
+        assert binding.registration is terminal and binding.arguments is not None
+        assert {"cwd": path, "action": "execute", "command": command}.items() <= binding.arguments.items()
+
+    (binding,) = _read_operations(f"Run the shell command in `{path}`.", catalog)
+    assert binding.arguments is None and binding.pending is not None
+    assert binding.pending.observed == {"cwd": path} and binding.pending.missing == {"command"}
+
+    (binding,) = _read_operations("Speak 'The archive is open' to everyone.", catalog)
+    assert binding.registration is speech and binding.arguments is None and binding.pending is not None
+    assert binding.pending.observed == {"text": "The archive is open"} and binding.pending.missing == {"audience"}
+    assert bind_exact_literal_action(terminal.input_model, "Run `printf proofs` if the file is ready.")[0] is None
 
 
 def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fields():
