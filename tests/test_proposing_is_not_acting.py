@@ -232,7 +232,7 @@ def test_the_internet_pulse_waits_for_the_research_to_win():
     might not even win. The network's picture of reachability was a record of
     how often Aura felt like looking."""
     marker = SOURCE.index("def _pathway_world_monitor")
-    block = SOURCE[marker : SOURCE.index("def _pathway_self_development")]
+    block = SOURCE[marker : SOURCE.index("def _pathway_social_reflection")]
 
     assert "world_monitor.pulse" in block
     assert "_deferred_effects" in block

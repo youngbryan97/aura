@@ -575,9 +575,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
             ServiceContainer.register_instance("autonomous_initiative_loop", None, required=False)
             ServiceContainer.register_instance("subconscious_loop", None, required=False)
             ServiceContainer.register_instance("abstract_thought_layer", None, required=False)
-            ServiceContainer.register_instance(
-                "conversational_momentum_engine", None, required=False
-            )
             self.proactive_comm = None
             self.research_cycle = None
             return
@@ -708,27 +705,18 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
             logger.info("Sensory-Motor Integration disabled for foreground/proof boot.")
             ServiceContainer.register_instance("sensory_motor_cortex", None, required=False)
             ServiceContainer.register_instance("autonomous_initiative_loop", None, required=False)
-            ServiceContainer.register_instance(
-                "conversational_momentum_engine", None, required=False
-            )
             return
         try:
             from core.autonomy.autonomous_initiative_loop import AutonomousInitiativeLoop
-            from core.conversation.conversational_momentum_engine import (
-                ConversationalMomentumEngine,
-            )
             from core.somatic.sensory_motor_cortex import SensoryMotorCortex
 
             smc = SensoryMotorCortex(self)
             ail = AutonomousInitiativeLoop(self)
-            cme = ConversationalMomentumEngine(self)
-            ServiceContainer.register_instance("conversational_momentum_engine", cme)
             ServiceContainer.register_instance("sensory_motor_cortex", smc)
             ServiceContainer.register_instance("autonomous_initiative_loop", ail)
 
             tracker.create_task(smc.start(), name="smc")
             tracker.create_task(ail.start(), name="ail")
-            tracker.create_task(cme.start(), name="cme")
         except _BOOT_AUTONOMY_BOUNDARY_ERRORS as e:
             _record_boot_autonomy_degradation(
                 e, "Boot autonomy optional subsystem failed; continuing degraded boot: %s"
@@ -736,9 +724,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
             logger.error("Sensory-Motor Integration failed: %s", e)
             ServiceContainer.register_instance("sensory_motor_cortex", None, required=False)
             ServiceContainer.register_instance("autonomous_initiative_loop", None, required=False)
-            ServiceContainer.register_instance(
-                "conversational_momentum_engine", None, required=False
-            )
 
     async def _init_skill_system(self):
         """Initialize unified capability engine."""

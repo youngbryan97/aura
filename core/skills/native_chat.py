@@ -307,26 +307,6 @@ class NativeChatSkill(BaseSkill):
         msg_str = str(msg)
         logger.info("Processing chat message (Type: %s): %s...", type(msg_str), msg_str[:50])
 
-        try:
-            from core.container import ServiceContainer
-
-            cme = ServiceContainer.get("conversational_momentum_engine", default=None)
-            if cme:
-                scheduled = _schedule_background_task(
-                    cme.on_new_user_message(msg_str),
-                    name="native_chat.momentum",
-                )
-                if not scheduled:
-                    degraded_stages.append("momentum")
-        except _NATIVE_CHAT_RECOVERABLE_ERRORS as exc:
-            degraded_stages.append("momentum")
-            _record_native_degradation(
-                exc,
-                stage="conversational_momentum",
-                action="continued chat turn without momentum update",
-            )
-            logger.debug("NativeChat momentum update failed: %s", exc)
-
         intent_context: dict[str, Any] = {}
         tom = context_data.get("theory_of_mind")
         if tom:

@@ -392,7 +392,6 @@ class OrchestratorServicesMixin:
             "lazarus": "lazarus",
             "persona_evolver": "persona_evolver",
             "belief_sync": "belief_sync",
-            "momentum": "conversational_momentum_engine",
             "substrate": "liquid_substrate",
             "liquid_substrate": "liquid_substrate",
             "lnn": "liquid_substrate",

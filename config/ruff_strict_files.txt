@@ -520,7 +520,6 @@ core/conversation/computation_receipts.py
 core/conversation/continuation.py
 core/conversation/conversation_loop.py
 core/conversation/conversation_shape.py
-core/conversation/conversational_momentum_engine.py
 core/conversation/delivered_history.py
 core/conversation/demo_support.py
 core/conversation/durable_turns.py
@@ -2272,7 +2271,6 @@ tests/test_conversation_shape_is_measured.py
 tests/test_conversation_support_runtime.py
 tests/test_conversational_amplifier.py
 tests/test_conversational_dynamics_phase.py
-tests/test_conversational_momentum_origin.py
 tests/test_conversational_profile_authority.py
 tests/test_core_affect_models.py
 tests/test_core_consolidation_ratchet.py

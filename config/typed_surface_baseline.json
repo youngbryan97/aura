@@ -345,7 +345,6 @@
   "core/conversation/chat_preflight.py",
   "core/conversation/conversation_loop.py",
   "core/conversation/conversation_reflector.py",
-  "core/conversation/conversational_momentum_engine.py",
   "core/conversation/engine.py",
   "core/conversation/external_chat.py",
   "core/conversation/hierarchical_memory_orchestrator.py",

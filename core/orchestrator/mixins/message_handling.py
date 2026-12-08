@@ -851,7 +851,6 @@ class MessageHandlingMixin:
         return verdict
 
     def _process_user_input_core_current_task(self, message, origin):
-        from ...container import ServiceContainer
         current_task = asyncio.current_task()
         self._current_thought_task = current_task
         self._current_origin = origin
@@ -861,22 +860,6 @@ class MessageHandlingMixin:
         self._extend_foreground_quiet_window(5.0)
         self._publish_telemetry({"event": "thinking", "origin": origin, "interim": True})
         self._publish_telemetry({"type": "status", "is_processing": True, "is_idle": False})
-
-        # Notify ConversationalMomentumEngine of new user turn (fire-and-forget)
-        try:
-            cme = ServiceContainer.get("conversational_momentum_engine", default=None)
-            if cme:
-                from core.utils.task_tracker import get_task_tracker
-
-                get_task_tracker().track(
-                    cme.on_new_user_message(message), name="on_new_user_message"
-                )
-        except _MESSAGE_HANDLING_RECOVERABLE_ERRORS as _exc:
-            _record_message_degradation(
-                _exc,
-                action="continued user turn after conversational momentum notification failed",
-            )
-            logger.debug("Conversational momentum notification skipped: %s", _exc)
         return current_task
 
     async def _process_user_input_core_response(self, _brief_text, history, message, origin):

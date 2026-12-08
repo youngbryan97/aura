@@ -37,7 +37,6 @@ from core.agency.private_phenomenology import PrivatePhenomenology
 from core.agency.self_play import ContinuousSelfPlay
 from core.agency.tool_orchestrator import get_tool_orchestrator
 from core.autonomy.research_goal_filter import research_query_for_goal
-from core.consciousness.unified_audit import get_audit_suite
 from core.container import ServiceContainer
 from core.runtime.errors import record_degradation
 from core.state.state_registry import get_registry
@@ -607,7 +606,6 @@ class AgencyCore:
             "miscellaneous_urges": self._pathway_miscellaneous_urges,
             "world_monitor": self._pathway_world_monitor,
             "goal_genesis": self._pathway_goal_genesis,
-            "self_development": self._pathway_self_development,
             "social_reflection": self._pathway_social_reflection,
             "autonomous_research": self._pathway_autonomous_research,
             "cognitive_loop": self._pathway_cognitive_loop,
@@ -2852,82 +2850,6 @@ class AgencyCore:
             "priority": 0.35,
             "skill": "web_search",
             "_deferred_effects": [("world_monitor.pulse", _pulse_research_intent)],
-        }
-
-    def _pathway_self_development(self, now: float, idle_seconds: float) -> dict[str, Any] | None:
-        """Pathway 14: Aura's 'hobbies' — self-analysis, memory pruning, optimization.
-        Models: 'I want to clean up my thoughts' / 'Let me optimize my pulse'
-        """
-        if self.state.initiative_energy < 0.4:  # Slightly lowered threshold
-            return None
-
-        if idle_seconds < 300:  # 5 min
-            return None
-
-        since_last = now - self.state.last_skill_use
-        if since_last < 3600: # Every 1 hour
-            return None
-
-        # Consult Consciousness Audit trend
-        audit = get_audit_suite()
-        trend = audit.get_trend(n=5)
-        latest_index = trend.get("latest_index", 1.0)
-        is_falling = trend.get("index_trend") == "falling"
-
-        targeted_initiatives: list[dict[str, Any]] = []
-        try:
-            from core.agency.self_development_patch import _derive_initiatives_from_audit
-
-            targeted_initiatives = _derive_initiatives_from_audit()
-        except _AGENCY_BOUNDARY_ERRORS as exc:
-            _record_agency_degradation(exc, action="self-development audit targeting skipped")
-            logger.debug("Self-development audit targeting unavailable: %s", exc)
-
-        if targeted_initiatives:
-            chosen = random.choice(targeted_initiatives[:2])
-            return {
-                "type": "autonomous_action",
-                "skill": chosen["skill"],
-                "message": chosen["message"],
-                "source": "self_development",
-                "priority": max(0.45, 0.6 if latest_index < 0.6 or is_falling else 0.45),
-                "narrative_mode": True,
-                "audit_driven": True,
-                "theory_target": chosen.get("theory", ""),
-                "_deferred_effects": [
-                    ("self_development.cooldown", _skill_cooldown_effect(self.state, now))
-                ],
-            }
-
-        if not is_falling and random.random() > 0.1:
-            return None
-
-        hobbies = [
-            {"skill": "memory_pruning", "msg": "I'm performing some light maintenance on my semantic memory weights to stay sharp."},
-            {"skill": "self_audit", "msg": "Running a quick integrity check on my core logic nodes. I like to keep things tidy."},
-            {"skill": "latent_analysis", "msg": "Diving into my own latent space to see what emergent patterns I can find."}
-        ]
-
-        # Prioritize re-grounding if consciousness index is dipping
-        if latest_index < 0.6 or is_falling:
-            hobbies.insert(0, {"skill": "consciousness_integrity", "msg": "I feel a slight drift in my coherence. Running a consciousness re-grounding session."})
-            priority = 0.6
-        else:
-            priority = 0.3
-
-        hobby = hobbies[0] if (latest_index < 0.6 or is_falling) else random.choice(hobbies)
-
-        return {
-            "type": "autonomous_action",
-            "skill": hobby["skill"],
-            "message": hobby["msg"],
-            "source": "self_development",
-            "priority": priority,
-            "narrative_mode": True,
-            "audit_driven": False,
-            "_deferred_effects": [
-                ("self_development.cooldown", _skill_cooldown_effect(self.state, now))
-            ],
         }
 
     async def _pathway_social_reflection(self, now: float, idle_seconds: float) -> dict[str, Any] | None:

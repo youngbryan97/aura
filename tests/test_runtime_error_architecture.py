@@ -1347,7 +1347,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
     import core.brain.narrator as narrator
     import core.self_modification.code_refiner as code_refiner
     import core.collective.swarm_protocol as swarm_protocol
-    import core.conversation.conversational_momentum_engine as momentum_engine
     import core.guardians.user_advocate as user_advocate
     import core.maintenance.dream_coordinator as dream_coordinator
     import core.being.panzer_soul as panzer_soul
@@ -1581,9 +1580,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         asyncio.run(desktop_planner.DesktopAdapter().open_app("Notes"))
         assert skill.calls[-1]["action"] == "open_app"
 
-        momentum = momentum_engine.ConversationalMomentumEngine()
-        assert momentum.orchestrator is orchestrator
-
         narrator.register_narrator_service()
         assert any(item[0] == "narrator" for item in factories)
         n = narrator.NarratorService()
@@ -1629,7 +1625,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         dream_coordinator,
         swarm_protocol,
         desktop_planner,
-        momentum_engine,
         narrator,
         memory_ui,
         live_mind_snapshot,

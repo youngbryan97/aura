@@ -138,3 +138,30 @@ def test_her_idle_moments_start_no_debate_on_a_status_line():
         text = path.read_text(encoding="utf-8")
         assert "Self-reflection on current runtime status" not in text, path
         assert "transcendental evolution path" not in text, path
+
+
+def test_no_engine_of_hers_says_it_has_been_pondering_a_fixed_topic():
+    """Until 8 December 2026 a "conversational momentum" engine started with every boot of hers held five topics
+    ("AI sovereignty", "macOS performance", "cyberpunk aesthetics", "local agent evolution", "mycelial networks"),
+    marked a message as about one of them if it shared a word of four letters or more, and when a thread went quiet
+    sent the person "Speaking of which, I've been pondering {topic} lately." or asked her model to "Continue the
+    conversation naturally". It never fired in three weeks of her logs. What she found and has not told anybody is told
+    by her own time (core/agency/what_she_could_do.py, things_to_tell)."""
+    import importlib.util
+
+    assert importlib.util.find_spec("core.conversation.conversational_momentum_engine") is None
+    for path in (ROOT / "core").rglob("*.py"):
+        assert "conversational_momentum_engine" not in path.read_text(encoding="utf-8"), path
+
+
+def test_her_agency_proposes_no_maintenance_she_does_not_do():
+    """Until 8 December 2026 a self-development pathway of her agency proposed one of ten acts, none of which exists
+    as a skill of hers ("memory_pruning", "latent_analysis", "attention_deepening", ...), each with a fixed sentence
+    ("I'm performing some light maintenance on my semantic memory weights to stay sharp.") that her narrator turned
+    into speech, and which one was drawn at random. Nothing was pruned or analysed, so what she said was false."""
+    import importlib.util
+
+    from core.agency_core import AgencyCore
+
+    assert not hasattr(AgencyCore, "_pathway_self_development")
+    assert importlib.util.find_spec("core.agency.self_development_patch") is None

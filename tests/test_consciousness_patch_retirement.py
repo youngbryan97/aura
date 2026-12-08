@@ -6,7 +6,6 @@ from collections import deque
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 
-from core.agency_core import AgencyCore
 from core.consciousness.apply_patches import apply_consciousness_patches
 from core.consciousness.phenomenological_experiencer import PhenomenologicalExperiencer
 
@@ -48,14 +47,12 @@ def test_apply_consciousness_patches_is_native_compatibility_hook(monkeypatch):
 
     save_fn = PhenomenologicalExperiencer._save_phenomenal_memory
     load_fn = PhenomenologicalExperiencer._load_phenomenal_memory
-    pathway_fn = AgencyCore._pathway_self_development
 
     orchestrator = SimpleNamespace()
     apply_consciousness_patches(orchestrator)
 
     assert PhenomenologicalExperiencer._save_phenomenal_memory is save_fn
     assert PhenomenologicalExperiencer._load_phenomenal_memory is load_fn
-    assert AgencyCore._pathway_self_development is pathway_fn
     assert orchestrator.loop_monitor is monitor
     assert monitor.started is True
 
@@ -115,48 +112,3 @@ def test_load_phenomenal_memory_restores_waking_thread_and_moment_tail(tmp_path:
     assert len(experiencer.continuity._moments) == 1
     assert "Returning after" in experiencer.continuity.current_thread
     assert "deeply following a proof" in experiencer.continuity.current_thread
-
-
-def test_agency_core_self_development_prefers_native_audit_targeting(monkeypatch):
-    import core.agency.self_development_patch as self_dev_patch_module
-    import core.agency_core as agency_core_module
-
-    monkeypatch.setattr(
-        self_dev_patch_module,
-        "_derive_initiatives_from_audit",
-        lambda: [
-            {
-                "skill": "attention_deepening",
-                "message": "Follow the strongest thread until it fully ignites.",
-                "theory": "GWT",
-            }
-        ],
-    )
-    monkeypatch.setattr(
-        agency_core_module,
-        "get_audit_suite",
-        lambda: SimpleNamespace(get_trend=lambda n=5: {"latest_index": 0.72, "index_trend": "stable"}),
-    )
-
-    agency = SimpleNamespace(
-        state=SimpleNamespace(
-            initiative_energy=0.8,
-            last_skill_use=0.0,
-        )
-    )
-
-    action = AgencyCore._pathway_self_development(agency, now=8000.0, idle_seconds=1200.0)
-
-    assert action is not None
-    assert action["skill"] == "attention_deepening"
-    assert action["audit_driven"] is True
-    assert action["theory_target"] == "GWT"
-
-    # Proposing is not acting. Every pathway runs on every pulse, so spending
-    # the shared cooldown here meant a proposal that lost arbitration — or that
-    # the action gate blocked — suppressed the winner for the next half hour.
-    assert agency.state.last_skill_use == 0.0
-    effects = dict(action["_deferred_effects"])
-    assert "self_development.cooldown" in effects
-    effects["self_development.cooldown"]()
-    assert agency.state.last_skill_use == 8000.0
