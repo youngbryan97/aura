@@ -287,6 +287,22 @@ def test_a_longitudinal_measurement_request_is_answered_with_recorded_values(mon
     assert her.longitudinal_self_report(question + " | What changed in the browser?") == ""
 
 
+
+def test_a_relevant_self_record_cannot_answer_a_hypothetical_or_another_persons_history(monkeypatch):
+    import core.cognition.evidence_relevance as relevance
+
+    def unexpected_read(*_args):
+        pytest.fail("A thematic match cannot authorize a retrospective report")
+
+    monkeypatch.setattr(relevance, "assess_evidence_alignments", unexpected_read)
+    for question in (
+        "What would make you trust one of your own self-reports more than another?",
+        "How often have my self-reports contradicted each other?",
+        "Has your perspective changed since I asked you to reconsider that project?",
+    ):
+        assert her.longitudinal_self_report(question) == ""
+
+
 def test_operational_reads_do_not_hold_the_event_loop(monkeypatch):
     import threading
 

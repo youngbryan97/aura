@@ -9285,13 +9285,13 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
 
         if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
-            from core.conversation.her_operational_self import longitudinal_self_report
+            from core.conversation.her_operational_self import read_longitudinal_self_report
             from core.runtime.what_this_turn_asks import this_turn
 
             reading = this_turn()
             if reading is not None and reading.effect in {"talk", "status"}:
                 try:
-                    self_report = await asyncio.to_thread(longitudinal_self_report, _semantic_user_message)
+                    self_report = await read_longitudinal_self_report(_semantic_user_message)
                 except _CHAT_RECOVERABLE_ERRORS as exc:
                     record_degradation("chat.longitudinal_self_report", exc)
                 else:

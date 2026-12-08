@@ -248,6 +248,46 @@ _LONGITUDINAL_READINGS = {
 }
 
 
+def _asks_for_past_self_observations(question: str) -> bool:
+    """Read a finite historical question within the addressee's evidence scope."""
+    from core.language.english_grammar import parse
+
+    document = parse(question)
+    if document is None:
+        return False
+    sentences = tuple(document.sents)
+    if len(sentences) != 1:
+        return False
+    root = sentences[0].root
+    if ("Past" not in root.morph.get("Tense") or any(word.tag_ == "MD" for word in document)
+            or any(word.dep_ in {"advcl", "ccomp", "xcomp", "parataxis", "conj"}
+                   and word.pos_ in {"VERB", "AUX"} for word in root.children)):
+        return False
+    subjects = [word for word in root.children if word.dep_ in {"nsubj", "nsubjpass"}]
+    if len(subjects) != 1:
+        return False
+    subject, = subjects
+    return "2" in subject.morph.get("Person") or any(
+        word.dep_ == "poss" and "2" in word.morph.get("Person") for word in subject.children
+    )
+
+
+async def read_longitudinal_self_report(question: str) -> str:
+    """Give an optional record answer bounded access to its readers."""
+    from core.verify.turn_receipt import record_latency
+
+    started = time.time()
+    try:
+        return await _read_self_evidence(lambda: longitudinal_self_report(question),
+                                         time.monotonic() + _SELF_EVIDENCE_BUDGET_S)
+    except TimeoutError:
+        logger.info("Longitudinal self evidence did not finish within the response budget.")
+        return ""
+    finally:
+        ended = time.time()
+        record_latency("retrieval", ended - started, ended_at=ended)
+
+
 def longitudinal_self_report(question: str) -> str:
     """Answer a bounded request for measured longitudinal evidence directly from its owners."""
     from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_alignments
@@ -260,7 +300,7 @@ def longitudinal_self_report(question: str) -> str:
     if the_acts_asked_of_her(question) != []:
         return ""
     asked = the_questions_put_to_her(question)
-    if not asked or len(asked) > 3:
+    if not asked or len(asked) > 3 or not all(_asks_for_past_self_observations(part) for part in asked):
         return ""
     matched = set()
     for part in asked:
@@ -273,10 +313,10 @@ def longitudinal_self_report(question: str) -> str:
         matched.update(relevant)
     sections = []
     if "perspective" in matched:
-        held = said_of_how_she_has_held("Has my perspective and what I say about myself held across conversations?")
-        sections.append("**My recorded perspective**\n" + "\n".join(held or [
-            "I could not measure how my past answers on this subject agree with one another.",
-        ]))
+        held = said_of_how_she_has_held(question)
+        if not held:
+            return ""
+        sections.append("**My recorded perspective**\n" + "\n".join(held))
     if "development" in matched:
         sections.append("**Developmental history**\n" + "\n".join([_RETENTION_FACT, *_development_evidence()]))
     if "forecasts" in matched:
