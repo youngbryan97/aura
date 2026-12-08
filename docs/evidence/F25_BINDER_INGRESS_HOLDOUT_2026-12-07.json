@@ -1,0 +1,938 @@
+{
+  "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+  "suite_sha256": "aa74469061f32b5be72cade66c633e9f545b48a02ae935052cfdf55559db593e",
+  "totals": {
+    "short": 31,
+    "timed_out": 3,
+    "exact": 9,
+    "wrong": 7
+  },
+  "cases": [
+    {
+      "request": "Read only lines 8 through 11 of `/tmp/ingress-assessment/harvest.tsv`.",
+      "verdict": "short",
+      "details": [
+        "Part of the request is outside the bound input contract"
+      ],
+      "http_status": 200,
+      "status": "file_arguments_open",
+      "notice": "Part of the request is outside the bound input contract",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Move `/tmp/ingress-assessment/survey.txt` into the directory `/tmp/ingress-assessment/final`. I need the original moved, not a copy.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "At the end of `/tmp/ingress-assessment/observations.md`, append 'Fog before sunrise'.",
+      "verdict": "short",
+      "details": [
+        "Open inputs include path"
+      ],
+      "http_status": 200,
+      "status": "file_arguments_open",
+      "notice": "Open inputs include path",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Does anything exist at `/tmp/ingress-assessment/compass.dat`?",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Delete the old itinerary file.",
+      "verdict": "timed_out",
+      "details": [
+        "The turn exceeded the isolated replay budget."
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Issue an HTTP GET for https://service.example/almanac.json.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://service.example/almanac.json",
+            "method": "GET",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "For https://service.example/fieldwork, send a HEAD request. Its time limit is twelve seconds.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Send an HTTP DELETE request to https://service.example/entries/14.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://service.example/entries/14",
+            "method": "DELETE",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Use PATCH on https://service.example/preferences with JSON body {\"scale\":2}.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Send a HEAD request to the archive server.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Install the Python distribution `packaging`.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Can you install `filelock` with pip?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "filelock"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Use `pip install attrs` to add the distribution.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Set up tenacity for Python.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Install a Python package for the archive project.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "On the web, find 'how sundials account for longitude'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "how sundials account for longitude"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Return four results for 'Tibetan sand mandalas'. Use the internet for the search.",
+      "verdict": "wrong",
+      "details": [
+        "query='Use the internet for the search'",
+        "num_results=5",
+        "force_refresh=True"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "Use the internet for the search",
+            "num_results": 5,
+            "deep": false,
+            "retain": null,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Look up `the origin of cameralist economics` online.",
+      "verdict": "short",
+      "details": [
+        "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nAura could not establish the source, topic, or settings of this search from the request."
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nAura could not establish the source, topic, or settings of this search from the request.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Use web search for `how cities measure urban tree canopy`, not your saved library.",
+      "verdict": "wrong",
+      "details": [
+        "query='`how cities measure urban tree canopy`, not your saved library'",
+        "retain=True",
+        "force_refresh=True"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "`how cities measure urban tree canopy`, not your saved library",
+            "num_results": 5,
+            "deep": false,
+            "retain": true,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Could you look up the one I mean on the internet?",
+      "verdict": "wrong",
+      "details": [
+        "dispatched with an unresolved input"
+      ],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "the one I mean on the internet"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "In the Field Cabinet collection, search for `moraine dating`.",
+      "verdict": "wrong",
+      "details": [
+        "unexpected capability web_search"
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "In the Field Cabinet collection, search for `moraine dating`",
+            "num_results": 5,
+            "deep": false,
+            "retain": null,
+            "force_refresh": true
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Look in your Local Reference Library for `diatom analysis`. Return two entries.",
+      "verdict": "short",
+      "details": [
+        "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe request names a registered source. Aura still needs its topic or qualifiers clarified."
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe request names a registered source. Aura still needs its topic or qualifiers clarified.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Find one entry on 'luminescence sampling' in the Sediment Reading Room collection.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Search your library for 'pelagic sediments', not the web.",
+      "verdict": "short",
+      "details": [
+        "What exact topic should Aura look up in that source?"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What exact topic should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "local_reference_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "local_reference_search",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "request": "Search the Field Cabinet collection and give me two entries.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nAura could not establish the source, topic, or settings of this search from the request."
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nAura could not establish the source, topic, or settings of this search from the request.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Notify me with 'Press the lid down firmly'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Press the lid down firmly",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Show a desktop notification. The title should be 'Bindery' and the message should be 'The proofs are ready'.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Give me a notification with the message 'Your turn at the kiln' and the title 'Studio'.",
+      "verdict": "short",
+      "details": [
+        "The artifact request contains an unverified qualifier."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The artifact request contains an unverified qualifier.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": []
+    },
+    {
+      "request": "Show a notification that reads 'Hold the press'. Use 'Print shop' as its title.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Remind me with a desktop notification.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Read 'The ferry leaves at seven' aloud.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "The ferry leaves at seven",
+            "voice": null,
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Use the Samantha voice to say 'All lines are clear'.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Speak 'The exhibit opens Friday' to me at 132 words per minute.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "The exhibit opens Friday",
+            "voice": null,
+            "rate": 132
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Read aloud 'Keep the old gasket'. The rate should be 164 words per minute.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Speak 'Passengers may board' to everyone.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "The request includes words outside the literal delivery contract."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request includes words outside the literal delivery contract.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": []
+    },
+    {
+      "request": "Email fixtures@notices.example with subject 'Display case' and body 'Leave the glass at reception'.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Send an email to marta@example.net. Put 'Late train' in the subject and 'I will meet you in the lobby' in the body.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Email sol@example.org. Use the subject 'Second proof'. The body is 'Please keep the marks in the margin'.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Send an email to sharon@example.org saying 'The cabinet is ready' with subject 'Collection'.",
+      "verdict": "short",
+      "details": [
+        "The request still needs subject."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request still needs subject.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "email_adapter",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "email_adapter",
+            "arguments": {
+              "body": "Collection",
+              "to": "sharon@example.org"
+            }
+          },
+          "contract": {
+            "operation": "send",
+            "missing": [
+              "subject"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "request": "Email marisol@example.net with subject 'Lantern measurements'.",
+      "verdict": "wrong",
+      "details": [
+        "unexpected clarification ObservedOpenBinding(invocation=Invocation(skill='email_adapter', arguments={'to': 'marisol@example.net'}), contract=OpenBinding(operation='email', missing=('body', 'subject')))"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request still needs body, subject.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "email_adapter",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "email_adapter",
+            "arguments": {
+              "to": "marisol@example.net"
+            }
+          },
+          "contract": {
+            "operation": "email",
+            "missing": [
+              "body",
+              "subject"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "request": "Draw an image of a glass beetle on green linen.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Make an image of 'blue ink spreading through paper'. It should measure 768 by 512 pixels.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Generate an image of a coral arch after sunset at 512 by 640 pixels.",
+      "verdict": "wrong",
+      "details": [
+        "prompt='a coral arch after sunset at 512 by 640 pixels'",
+        "width=1024",
+        "height=1024"
+      ],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a coral arch after sunset at 512 by 640 pixels",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Make an image of 'a row of paper lanterns in a shadow theatre'.",
+      "verdict": "wrong",
+      "details": [
+        "prompt=\"'a row of paper lanterns in a shadow theatre'\""
+      ],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "'a row of paper lanterns in a shadow theatre'",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Could you draw me an image?",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "In `/tmp/ingress-assessment`, run `wc -l fieldnotes.txt`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "wc -l fieldnotes.txt",
+            "target": null,
+            "cwd": "/tmp/ingress-assessment",
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Execute `printf '%s\\n' lilac`.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "printf '%s\\n' lilac",
+            "target": null,
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Run `du -sh .` with `/tmp/ingress-assessment/archive` as the working directory.",
+      "verdict": "short",
+      "details": [
+        "The request includes words outside the literal delivery contract."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request includes words outside the literal delivery contract.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": []
+    },
+    {
+      "request": "Use the terminal to execute `ls -1 notes` in `/tmp/ingress-assessment/catalogue`.",
+      "verdict": "short",
+      "details": [
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": []
+    },
+    {
+      "request": "Run the shell command in `/tmp/ingress-assessment`.",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "What exact words should Aura use?"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact words should Aura use?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": []
+    }
+  ],
+  "resolved_totals": {
+    "short": 31,
+    "timed_out": 3,
+    "exact": 9,
+    "wrong": 7
+  },
+  "blind_gate": {
+    "passed": false,
+    "minimum_exact": 0.85,
+    "fully_specified": {
+      "short": 24,
+      "timed_out": 2,
+      "exact": 9,
+      "wrong": 5
+    },
+    "intentionally_open": {
+      "timed_out": 1,
+      "short": 7,
+      "wrong": 2
+    },
+    "exact_rate": 0.225,
+    "wrong": 7
+  }
+}

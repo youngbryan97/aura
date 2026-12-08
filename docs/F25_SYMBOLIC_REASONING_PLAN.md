@@ -110,6 +110,37 @@ The exactness and typed-gap gates both failed. The previously inspected regressi
 signed-app checks exercise specific requests and remain separate evidence. Preserve this holdout
 as a record of the tested revision. A later closure measurement requires a newly sealed suite.
 
+### Second sealed unified binding assessment, 7 December 2026
+
+The [suite](../tests/fixtures/binder_ingress_holdout_20261207.json) was authored by the
+same maintainer as this repair pass and pushed before its first run. The test used commit
+`23bbcaf7aa8512a9918efdec2f47ed6445243855` and suite SHA-256
+`aa74469061f32b5be72cade66c633e9f545b48a02ae935052cfdf55559db593e`. Every case used the same owner HTTP ingress with
+external effects intercepted. The approved threshold was 85% exact among fully specified
+requests, all expected typed gaps preserved, and zero wrong handoffs. The gate failed.
+The [unedited receipt](evidence/F25_BINDER_INGRESS_HOLDOUT_2026-12-07.json) has SHA-256
+`f76c74c008e5af55fe3c34416fabe6ad056bf11f2aabd15a3623846c7bbbeb7d`.
+
+| Capability | Fully specified (exact / short / wrong / timeout) | Intentionally open (typed / short / wrong / timeout) |
+| --- | --- | --- |
+| file | 0 / 2 / 0 / 2 | 0 / 0 / 0 / 1 |
+| http | 2 / 2 / 0 / 0 | 0 / 1 / 0 / 0 |
+| package | 1 / 3 / 0 / 0 | 0 / 1 / 0 / 0 |
+| search | 1 / 1 / 2 / 0 | 0 / 0 / 1 / 0 |
+| library | 0 / 3 / 1 / 0 | 0 / 1 / 0 / 0 |
+| notify | 1 / 3 / 0 / 0 | 0 / 1 / 0 / 0 |
+| speak | 2 / 2 / 0 / 0 | 0 / 1 / 0 / 0 |
+| email | 0 / 4 / 0 / 0 | 0 / 0 / 1 / 0 |
+| image | 0 / 2 / 2 / 0 | 0 / 1 / 0 / 0 |
+| terminal | 2 / 2 / 0 / 0 | 0 / 1 / 0 / 0 |
+| Total | 9 / 24 / 5 / 2 | 0 / 7 / 2 / 1 |
+
+One public search substituted for the explicitly requested local collection. Other wrong
+verdicts involved public query scope, picture subject or dimensions, and one clarification
+that discarded an explicit email subject. The replay intercepted effects, and cannot
+certify that a real effect would have completed. Keep this suite and receipt sealed as
+evidence of the tested revision.
+
 ### Binding repairs from the next development pass
 
 The foreground reader now keeps a named source's scope while it asks for a missing topic.
