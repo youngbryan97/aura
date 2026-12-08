@@ -382,24 +382,25 @@ def has_argument_literal(said: str, kind: ArgumentType) -> bool:
                for sort, value, _, _ in _written_in(said))
 
 
-def denies_using_literal(said: str, literal: str) -> bool:
-    """Find a literal governed by a denied act in the user's own request."""
+def literals_under_denial(said: str) -> frozenset[str]:
+    """Find literals governed by a denied act in the user's own request."""
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
     if document is None:
-        return False
+        return frozenset()
     denied = denied_predicates(document)
     if not denied:
-        return False
+        return frozenset()
+    excluded = set()
     for token in document:
         index = begins.get(token.idx - ahead)
-        if index is None or written[index][1] != literal:
+        if index is None:
             continue
         owner = next((word for word in token.ancestors if word.pos_ in {"VERB", "AUX"}), None)
         if owner is not None and owner.i in denied:
-            return True
-    return False
+            excluded.add(written[index][1])
+    return frozenset(excluded)
 
 
 def pending_argument_clause(said: str) -> str | None:

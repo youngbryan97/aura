@@ -128,6 +128,24 @@ def test_a_link_is_read_and_a_wikipedia_link_survives_the_network(judge) -> None
     assert gone.unreadable == ["https://example.com/nothing"] and "COULD NOT READ" in gone.render()
 
 
+def test_denied_document_is_skipped_before_its_network_and_offline_read(judge):
+    corpus = _Corpus()
+    excluded = "https://en.wikipedia.org/wiki/Bam_Adebayo%27s_83-point_game"
+    admitted = "https://example.org/report"
+    fetched = []
+
+    async def fetch(url):
+        fetched.append(url)
+        return {"title": "Report", "url": url, "text": "A documented observation."}
+
+    evidence = asyncio.run(gather_world_evidence(
+        f"Read {admitted}. Do not consult {excluded}.", store=corpus, fetch=fetch,
+    ))
+    assert fetched == [admitted]
+    assert [source.location for source in evidence.sources] == [admitted]
+    assert not evidence.unreadable
+
+
 def test_google_it_searches_for_what_it_points_at(judge) -> None:
     corpus = _Corpus()
     asked: list[str] = []

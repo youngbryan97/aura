@@ -522,8 +522,14 @@ async def gather_world_evidence(
     def remaining() -> float:
         return max(1.0, deadline_s - (time.monotonic() - started))
 
-    # A link is a document handed over: read it whatever else the request says.
-    for url in links_in(request)[:3]:
+    urls = links_in(request)
+    excluded: frozenset[str] = frozenset()
+    if urls:
+        from core.cognition.what_each_input_is import literals_under_denial
+
+        excluded = await asyncio.to_thread(literals_under_denial, request)
+    # A supplied document is available for reading within the caller's scope.
+    for url in [url for url in urls if url not in excluded][:3]:
         page = None
         if fetch is not None:
             try:
@@ -596,6 +602,7 @@ async def gather_world_evidence(
         judged: list[list[WorldSource]] = []
         for query, results in zip(queries, found, strict=True):
             evidence.searched.append(query)
+            results = [result for result in results if result.get("url") not in excluded]
             if render is not None:
                 await read_as_shown(results, render, remaining)
             candidates = []

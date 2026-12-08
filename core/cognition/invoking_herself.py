@@ -385,13 +385,13 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
     from core.cognition.what_each_input_is import (
         _operation_mentions,
         bind_exact_operation_request,
-        denies_using_literal,
         held_in,
+        literals_under_denial,
     )
     from core.runtime.argument_types import ArgumentRole, operation_argument_contracts
     from core.skills.http_request import HttpRequestInput
 
-    if denies_using_literal(utterance, address):
+    if address in literals_under_denial(utterance):
         return None
     operations = operation_argument_contracts(HttpRequestInput, "method")
     mentioned = _operation_mentions(utterance, HttpRequestInput.model_fields["method"], operations)
