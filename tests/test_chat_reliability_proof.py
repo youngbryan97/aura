@@ -1168,22 +1168,6 @@ def test_quoted_exact_reply_example_does_not_hijack_deterministic_floor():
     assert deterministic_user_facing_floor(prompt) != "live parity holds"
 
 
-def test_short_exact_reply_leak_is_rejected_for_substantive_prompt():
-    from core.conversation.response_reliability import assess_user_facing_reply
-
-    assessment = assess_user_facing_reply(
-        "A small Python function returns None when the input list is empty. What would you check first before patching it?",
-        "live parity holds",
-    )
-
-    assert assessment.retryable
-    # The word-count floors this used to name were removed on 2026-08-10:
-    # they destroyed "50847899", a correct answer, for being one word. The
-    # case is still a non-answer, and it is now rejected on the property
-    # that was actually wrong with it rather than on its length.
-    assert "stale_diagnostic_floor_leak" in assessment.reasons
-
-
 def test_explicit_brevity_request_allows_short_direct_reply():
     from core.conversation.response_reliability import assess_user_facing_reply
 
@@ -1778,26 +1762,6 @@ def test_operational_answer_path_failure_is_treated_as_failed_repair_floor():
     assert "friendly_failure_floor" in assessment.reasons
 
 
-def test_reliability_diagnostic_floor_reuse_is_rejected_for_unrelated_turn():
-    from core.conversation.response_reliability import assess_user_facing_reply
-
-    assessment = assess_user_facing_reply(
-        "Suppose I ask you to autonomously check email and Reddit. What does robust follow-through actually mean?",
-        (
-            "I should not call that a clean turn. The likely break is between the backend "
-            "generator and the live surface: routing, foreground locks, context trimming, "
-            "model warmup, retry behavior, and the final quality gate can diverge from a "
-            "headless test. The right check is to replay the same prompt through the live "
-            "chat API and fail the run if a filler reply, raw tool result, stale answer, or "
-            "generic fallback reaches the UI."
-        ),
-    )
-
-    assert assessment.retryable
-    assert assessment.hard_failure
-    assert "stale_diagnostic_floor_leak" in assessment.reasons
-
-
 def test_dangling_article_tail_is_rejected_as_truncated_user_reply():
     from core.conversation.response_reliability import assess_user_facing_reply
 
@@ -2153,26 +2117,6 @@ def test_live_conversation_lane_diagnostic_reply_requires_concrete_path_markers(
 
     assert assessment.retryable
     assert "reliability_diagnostic_too_thin" in assessment.reasons
-
-
-def test_user_facing_gate_rejects_stale_live_diagnostic_floor_on_unrelated_turn():
-    from core.conversation.response_reliability import assess_user_facing_reply
-
-    stale = (
-        "Most likely, the headless test is exercising the generator in isolation while "
-        "the live chat path adds routing, skill preflight, context trimming, foreground locks, "
-        "model warmup, retry logic, memory injection, and final response repair."
-    )
-
-    assessment = assess_user_facing_reply(
-        "What do you actually think makes a friendship real when things are messy?",
-        stale,
-    )
-
-    assert assessment.retryable
-    assert assessment.hard_failure
-    assert "stale_diagnostic_floor_leak" in assessment.reasons
-
 
 
 def test_live_chat_diagnostic_floor_ignores_structured_learning_bundle():

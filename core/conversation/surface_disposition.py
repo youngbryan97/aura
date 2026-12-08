@@ -777,18 +777,6 @@ UNSPEAKABLE_REASONS: frozenset[str] = frozenset(
         "missing_requested_exact_reply",
         # Unquoted control delimiters from the rendering protocol.
         "internal_task_prompt_leak",
-        # Engineering diagnostics spoken as an answer: "fix the live parity
-        # harness first", "headless test is exercising the generator in
-        # isolation". Literal strings from this runtime's own debugging, not a
-        # judgement about quality.
-        #
-        # This defaulted to REPAIR, which is servable — and the last-resort
-        # site serves the draft AS-IS precisely because repair could not run.
-        # So the one path where the text is guaranteed unrepaired was the one
-        # that would hand Bryan "fix the live parity harness first" as the
-        # answer to his question. Every other *_leak reason the assessor emits
-        # was already unspeakable; this one was missed.
-        "stale_diagnostic_floor_leak",
         # An earlier reply of hers, said again word for word to a later turn that did not ask for it: an answer to
         # what was the case then (core/brain/llm/mlx_worker_surface_quality.repeats_an_earlier_reply). Checked by
         # comparing the words, not judged.

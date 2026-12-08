@@ -238,16 +238,6 @@ class TestFallbacksDoNotClaimWhatTheyLack:
         a repair. Whatever the floor says, it has to be servable — ASKED THE
         QUESTION THAT WOULD EMIT IT.
 
-        This probed every floor with "Are you with me?". Three of the five are
-        engineering diagnostics ("the headless test is exercising the generator
-        in isolation", "fix the live parity harness first"), and answering
-        "Are you with me?" with those is not a floor doing its job — it is the
-        stale-diagnostic leak that stale_diagnostic_floor_leak exists to catch,
-        and that reason is now unspeakable.
-
-        So the pairing is the thing under test. A diagnostic floor is servable
-        for a diagnostic question and must NOT be servable for a personal one;
-        asserting the latter would have required the leak detector to be wrong.
         """
         question = _question_that_emits(floor)
         reasons = assess_user_facing_reply(question, floor).reasons
@@ -256,18 +246,11 @@ class TestFallbacksDoNotClaimWhatTheyLack:
             f"it (question={question!r}): {reasons}"
         )
 
-    def test_a_diagnostic_floor_is_not_servable_for_a_personal_question(self):
-        """The other half of the pairing, so it cannot silently regress.
-
-        If this ever passes, engineering diagnostics have become an acceptable
-        answer to "Are you with me?" again.
-        """
-        diagnostic = next(
-            floor for floor in _RELIABILITY_FLOOR_TEXTS if "headless test" in floor
-        )
-        reasons = assess_user_facing_reply("Are you with me?", diagnostic).reasons
-        assert "stale_diagnostic_floor_leak" in reasons
-        assert disposition_for(reasons) is SurfaceDisposition.DISCARD
+    def test_engineering_terms_do_not_make_ordinary_prose_unservable(self):
+        question = "What did you notice while reading through the bug report?"
+        reply = ("The headless test covers the backend generator. I would also exercise the live chat API, "
+                 "because the UI uses a separate delivery journal.")
+        assert disposition_for(assess_user_facing_reply(question, reply).reasons) is not SurfaceDisposition.DISCARD
 
 
 class TestAnInstructionAboutTheAnswerIsNotASecondQuestion:

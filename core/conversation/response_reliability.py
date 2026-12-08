@@ -6200,42 +6200,6 @@ def _quotes_a_screen_it_did_not_read(prompt: Any, reply_text: Any) -> bool:
     return screen_reading_claim_is_unsupported(prompt, reply_text, evidence)
 
 
-def _has_stale_diagnostic_floor_leak(user_message: Any, reply_text: Any) -> bool:
-    raw_norm = _normalize(reply_text)
-    if not raw_norm:
-        return False
-    diagnostic_signatures = (
-        "headless test is exercising the generator in isolation",
-        "fix the live parity harness first",
-        "likely break is between the backend generator and the live surface",
-        "replay the same prompt through the live chat api",
-    )
-    # Terms of art from Aura's own test harness. Matching whole sentences left
-    # the vocabulary itself unguarded: "live parity holds" is three words of
-    # internal diagnostic language, matches none of the sentences above, and
-    # was served as the answer to a question about patching a Python function.
-    # No reply to a person legitimately contains these, so the term is the
-    # right granularity and the sentence was not.
-    diagnostic_terms = (
-        "live parity",
-        "parity harness",
-        "headless generator",
-        "backend generator",
-    )
-    if not any(signature in raw_norm for signature in diagnostic_signatures) and not any(
-        term in raw_norm for term in diagnostic_terms
-    ):
-        return False
-    from core.conversation.session_scope import is_her_own_turn
-
-    if not is_her_own_turn() and (is_reliability_concern(user_message) or live_chat_diagnostic_floor(user_message)):
-        return False
-    return True
-
-
-
-
-
 _FUNCTION_WORDS = frozenset(
     {
         "a", "an", "the", "and", "or", "but", "nor", "so", "yet", "for", "if",
@@ -6475,8 +6439,6 @@ def _model_text_integrity_reasons(
         reasons.append("detail_request_deflection")
     if user_facing and _quotes_a_screen_it_did_not_read(prompt, raw):
         reasons.append("unsupported_screen_reading_claim")
-    if user_facing and _has_stale_diagnostic_floor_leak(prompt, raw):
-        reasons.append("stale_diagnostic_floor_leak")
     if user_facing and _has_pseudo_commitment_status_leak(prompt, raw):
         reasons.append("pseudo_commitment_status_leak")
     if user_facing and _is_promise_without_answer(prompt, raw):
@@ -6669,7 +6631,6 @@ def assess_model_text_integrity(
         "backend_symbolic_surface_leak",
         "persona_card_deflection",
         "detail_request_deflection",
-        "stale_diagnostic_floor_leak",
         "pseudo_commitment_status_leak",
         "friendly_failure_floor",
         "corrupted_language",
@@ -7037,7 +6998,6 @@ _HARD_USER_FACING_REASONS = frozenset(
         "backend_symbolic_surface_leak",
         "persona_card_deflection",
         "detail_request_deflection",
-        "stale_diagnostic_floor_leak",
         "pseudo_commitment_status_leak",
         "friendly_failure_floor",
         "corrupted_language",
