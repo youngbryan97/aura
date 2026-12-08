@@ -44,10 +44,16 @@ def test_direct_source_object_can_keep_a_collection_even_when_the_topic_is_missi
         assert bound[3:] == ({"collection": "Botany Survey", "query": "sedges near ponds"}, "")
         [counted] = _bound_inquiries(request + " Return two entries.")
         assert counted[3:] == ({"collection": "Botany Survey", "query": "sedges near ponds", "limit": 2}, "")
+        [qualified] = _bound_inquiries("In the Botany Survey, find sedges near ponds. Return two entries.")
+        assert qualified[3:] == counted[3:]
         arguments, pending = observe_read_arguments(registration, "Could you search the Botany Survey?")
         assert arguments is None and isinstance(pending, PendingArguments)
         assert pending.operation == "search" and pending.missing == {"query"}
         assert pending.observed == {"collection": "Botany Survey"}
+        arguments, pending = observe_read_arguments(registration, "Search the Botany Survey. Return two entries.")
+        assert arguments is None and isinstance(pending, PendingArguments)
+        assert pending.observed == {"collection": "Botany Survey", "limit": 2}
+        assert pending.missing == {"query"}
         arguments, pending = observe_read_arguments(
             registration, "Could you search the Botany Survey for me? The topic is still undecided.",
         )
@@ -57,6 +63,10 @@ def test_direct_source_object_can_keep_a_collection_even_when_the_topic_is_missi
         assert forbidden is None and not detail
         arguments, detail = observe_read_arguments(registration, request + " Then read the results aloud.")
         assert arguments is None and detail
+        for tail in ("Return two articles.", "Return two entries from the web.",
+                     "Return 25 entries.", "Return two entries. Return three entries."):
+            arguments, _ = observe_read_arguments(registration, request + " " + tail)
+            assert arguments is None
 
 
 @pytest.mark.asyncio

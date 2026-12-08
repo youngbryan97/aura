@@ -201,21 +201,7 @@ def _read_direct_source(
                      and "Sing" in person.morph.get("Number") and not tuple(person.children)}
     topics = [pair for pair in complements if pair[0].dep_ == "prep" and pair not in beneficiaries]
     fixed = dict(source.parameters)
-    delivery_tokens: set[int] = set()
     remaining = requested - {predicate.i}
-    if len(remaining) == 1:
-        position, = remaining
-        follower = document[position]
-        if follower.i > predicate.i:
-            delivery = _requested_result_count(form, follower, delivery=True)
-            if isinstance(delivery, str):
-                return None, delivery
-            if delivery is not None:
-                name, value, delivery_tokens = delivery
-                if name in fixed:
-                    return None, "The requested count conflicts with the named source's scope."
-                fixed[name] = value
-                remaining = frozenset()
     if remaining or acts.count(predicate.lemma_.casefold()) != 1:
         if not topics and acts == [operation]:
             observations = held_in(request)
@@ -225,13 +211,10 @@ def _read_direct_source(
         return None, "More information is needed to bind the topic to that source."
     if len(topics) > 1:
         return None, "More information is needed to bind the topic to that source."
-    covered = {predicate.i, *delivery_tokens, *(word.i for word in noun.subtree)}
+    covered = {predicate.i, *(word.i for word in noun.subtree)}
     covered.update(word.i for pair in beneficiaries for word in pair)
     if topics:
         covered.update(word.i for word in topics[0][0].subtree)
-    covered.update(word.i for word in predicate.children if word.dep_ == "cc" and (
-        word.lemma_ == "and" and delivery_tokens and predicate.i < word.i < min(delivery_tokens)
-    ))
     inspected = document if topics else predicate.sent
     if any(word.i not in covered and not (word.is_punct or word.is_space
            or (word.head == predicate and word.dep_ in {"nsubj", "aux", "intj"}))
@@ -449,6 +432,42 @@ def _default_inquiry(
     return _counted_inquiry(form, field, request, topic, observations)
 
 
+def _inquiry_delivery_setting(
+    form: type, request: str,
+) -> tuple[str, str | tuple[str, Any]] | None:
+    """Find a complete delivery clause whose count unit is declared by the source."""
+    from core.cognition.artifact_property_clauses import property_clause_spans
+
+    written = _written_in(request)
+    document, ahead = _read_as_asked(_in_plain_words(request, written)[0])
+    if document is None:
+        return None
+    spans = property_clause_spans(request, document, ahead, written)
+    if len(spans) != 2:
+        return None
+    (_, anchor_end), (start, end) = spans
+    if not 0 < anchor_end <= start < end <= len(request):
+        return None
+    clause = request[start:end].strip()
+    parsed, _ = _read_as_asked(clause)
+    sentences = tuple(parsed.sents) if parsed is not None else ()
+    if len(sentences) != 1:
+        return None
+    root = sentences[0].root
+    if requested_predicates(parsed) != {root.i} or the_verbs_asked_of_her(clause) != [root.lemma_.casefold()]:
+        return None
+    count = _requested_result_count(form, root, delivery=True)
+    if count is None:
+        return None
+    anchor = request[:anchor_end]
+    if isinstance(count, str):
+        return anchor, count
+    name, value, covered = count
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in parsed):
+        return None
+    return anchor, (name, value)
+
+
 def bind_registered_inquiry_arguments(
     owner: Any, form: type, request: str, *, scope: SharedPastScope | None = None,
     allow_default_source: bool = True,
@@ -467,6 +486,23 @@ def bind_registered_inquiry_arguments(
     if len(contracts) != 1:
         return None, ""
     (field, contract), = contracts
+    if delivery := _inquiry_delivery_setting(form, request):
+        anchor, setting = delivery
+        arguments, gap = bind_registered_inquiry_arguments(
+            owner, form, anchor, scope=scope, allow_default_source=allow_default_source,
+        )
+        if arguments is not None or isinstance(gap, PendingArguments):
+            if isinstance(setting, str):
+                return None, setting
+            name, value = setting
+            supplied = arguments if arguments is not None else gap.observed
+            if name in supplied or (isinstance(gap, PendingArguments) and name in gap.missing):
+                return None, "The requested count conflicts with another binding."
+            if isinstance(gap, PendingArguments):
+                return None, PendingArguments(gap.operation, supplied | {name: value}, gap.missing, gap.question)
+            return supplied | {name: value}, ""
+        if gap:
+            return None, gap
     direct, problem = _read_direct_source(owner, form, field, contract, request, scope)
     if direct is not None or problem:
         return direct, problem
