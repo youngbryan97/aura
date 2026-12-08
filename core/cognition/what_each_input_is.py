@@ -51,7 +51,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -1767,6 +1767,46 @@ class ResourceRevision:
     destination_mode: Literal["exact", "directory"] | None = None
 
 
+def ambiguous_replica_addresses(said: str, kind: ArgumentType) -> tuple[str, str] | None:
+    """Observe the two addresses when a name may modify either a replica or its source."""
+    written = _written_in(said)
+    if len(written) != 2:
+        return None
+    plain, offsets = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    root = next(doc.sents).root
+    if root.lemma_ != "make" or requested_predicates(doc) != {root.i}:
+        return None
+    copies = [word for word in root.children if word.lemma_ == "copy" and word.dep_ in {"obj", "dobj"}]
+    if len(copies) != 1:
+        return None
+    copy, = copies
+    markers = [word for word in doc if word.idx - ahead in offsets]
+    if len(markers) != 2:
+        return None
+    source, name = markers
+    part, naming = source.head, name.head
+    if (source.dep_ != "pobj" or part.dep_ != "prep" or part.lemma_ != "of" or part.head != copy
+            or naming.lemma_ != "call" or naming.dep_ != "acl" or naming.tag_ != "VBN"
+            or naming.head not in (copy, source) or name.dep_ not in {"obj", "dobj", "oprd"}):
+        return None
+    covered = {root.i, copy.i, source.i, name.i, part.i, naming.i}
+    covered.update(word.i for noun in (copy, source, name) for word in noun.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in doc if word.idx >= ahead):
+        return None
+    source, destination = (
+        value if _has_the_semantic_type(Held(value, sort, "", "what was said", (start, end)), kind) else ""
+        for sort, value, start, end in written
+    )
+    if source and destination and source != destination:
+        return source, destination
+    return None
+
+
 def literal_resource_revision(said: str, kind: ArgumentType) -> ResourceRevision | None:
     """Read a complete resource revision with typed, literal participants.
 
@@ -2700,6 +2740,41 @@ _PRODUCT_NOTATION = re.compile(
     re.IGNORECASE,
 )
 _COMPONENT_LITERAL = re.compile(r"[0-9]+")
+_COMPONENT_PRODUCT = re.compile(r"[0-9]+(?:[ \t]*(?:[x×]|\bby\b)[ \t]*[0-9]+)+", re.IGNORECASE)
+
+
+def _addressed_products(said: str, groups: Collection[str]) -> Iterator[tuple[str, int, int, int]]:
+    """Read a product in a declared option noun attached to the requested verb."""
+    written = _written_in(said)
+    plain, begins = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return
+    root = next(doc.sents).root
+    if requested_predicates(doc) != {root.i}:
+        return
+    for prep in root.children:
+        if prep.dep_ != "prep":
+            continue
+        for noun in prep.children:
+            if noun.dep_ != "pobj":
+                continue
+            names = [group for group in groups if group.casefold() in {noun.lemma_.casefold(), noun.text.casefold()}]
+            if len(names) != 1:
+                continue
+            numbers = [written[begins[token.idx - ahead]] for token in noun.subtree
+                       if token.idx - ahead in begins and written[begins[token.idx - ahead]][0] == "number"]
+            if len(numbers) < 2 or numbers[0][2] <= _back(written, noun.idx - ahead):
+                continue
+            begin, end = numbers[0][2], numbers[-1][3]
+            if _COMPONENT_PRODUCT.fullmatch(said[begin:end]) is None:
+                continue
+            covered = {prep.i, noun.i, *(token.i for token in doc if (
+                begin <= _back(written, token.idx - ahead) < end
+            ))}
+            covered.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            if covered == {token.i for token in prep.subtree if not token.is_punct}:
+                yield names[0], begin, end, _back(written, prep.idx - ahead)
 
 
 def _written_sequences(said: str, has: Sequence[Held], fields: Mapping[str, Any]) -> list[Held]:
@@ -2721,21 +2796,26 @@ def _written_sequences(said: str, has: Sequence[Held], fields: Mapping[str, Any]
     source, = sources
     protected = [(start, end) for sort, _, start, end in _written_in(said) if sort != "number"]
     tuples = []
+    candidates = []
     for notation in _PRODUCT_NOTATION.finditer(said):
         begin, end = notation.span("tuple")
         if (notation["left"] == "(") != (notation["right"] == ")"):
             continue
+        candidates.append((None, begin, end, begin))
+    candidates.extend(_addressed_products(said, product_groups))
+    for group_name, begin, end, address_start in dict.fromkeys(candidates):
         if any(begin < high and low < end for low, high in protected):
             continue
-        numbers = list(_COMPONENT_LITERAL.finditer(notation["tuple"]))
-        matching = [group for group, size in product_groups.items() if size == len(numbers)]
+        numbers = list(_COMPONENT_LITERAL.finditer(said[begin:end]))
+        matching = [group for group, size in product_groups.items()
+                    if size == len(numbers) and (group_name is None or group_name == group)]
         if len(matching) != 1 or any(len(number[0]) > 4096 for number in numbers):
             continue
         spans = tuple((begin + number.start(), begin + number.end()) for number in numbers)
         group, = matching
         tuples.append(Held(tuple(int(number[0]) for number in numbers), "product notation", group,
                            source, (begin, end), utterance_digest=digest,
-                           result_group=group, component_spans=spans))
+                           result_group=group, component_spans=spans, construction_span=(address_start, end)))
     return tuples
 
 
@@ -3292,7 +3372,9 @@ def _operation_with_unresolved_operand(
         name, = options
         (word, index), = operands
         members = {token.i for token in prep.subtree if not token.is_punct}
-        if members != {prep.i, word.i} or name in arguments:
+        articles = {token.i for token in word.children
+                    if token.dep_ == "det" and "Art" in token.morph.get("PronType")}
+        if members != {prep.i, word.i, *articles} or name in arguments:
             continue
         _, value, start, end = written[index]
         info = fields[name]
@@ -3310,6 +3392,7 @@ def _operation_with_unresolved_operand(
 
 def bind_exact_literal_action(
     form: Any, said: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
+    _read_fronted: bool = True,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Resolve literal content and attached options by their declared grammatical address."""
     declarations = [
@@ -3332,6 +3415,15 @@ def bind_exact_literal_action(
         return None, "", ""
     root = next(doc.sents).root
     if requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
+        if _read_fronted and (reordered := _fronted_literal_option(form, said, written, root, ahead)):
+            return bind_exact_literal_action(form, reordered, on_pending=on_pending, _read_fronted=False)
+        if on_pending is not None:
+            from core.cognition.located_arguments import read_coordinated_option
+
+            pending = read_coordinated_option(form, said, doc, ahead, begins, written)
+            if pending is not None:
+                on_pending(pending)
+                return None, pending.operation, pending.question
         return None, "", ""
     particles = [word for word in root.children if word.dep_ == "prt"]
     matches = [
@@ -3426,6 +3518,28 @@ def bind_exact_literal_action(
             return None, operation, "The request has a conflicting action selector."
         arguments[name] = value
     return arguments, operation, ""
+
+
+def _fronted_literal_option(
+    form: Any, said: str, written: Sequence[tuple[str, str, int, int]], root: Any, ahead: int,
+) -> str:
+    """Reparse a fronted declared adjunct without changing its operands."""
+    leading = [word for word in root.sent if word.idx >= ahead and word.i < root.i and not word.is_space]
+    if len(leading) < 3 or leading[-1].text != "," or leading[0].dep_ != "prep" or leading[0].head != root:
+        return ""
+    if any(word.pos_ in {"VERB", "AUX"} for word in leading):
+        return ""
+    if not any(isinstance(rule, PrepositionalOperand) and rule.preposition == leading[0].lemma_
+               for info in form.model_fields.values() for rule in _argument_metadata(info)):
+        return ""
+    cut = _back(written, leading[-1].idx - ahead)
+    start = _back(written, root.idx - ahead)
+    if said[cut:start].strip() != ",":
+        return ""
+    last = list(root.sent)[-1]
+    end = _back(written, last.idx - ahead) if last.is_punct else len(said)
+    prefix = said[:cut].strip()
+    return f"{said[start:end].strip()} {prefix[0].lower()}{prefix[1:]}{said[end:]}"
 
 
 def _literal_option_tokens(

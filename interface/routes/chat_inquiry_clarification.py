@@ -201,10 +201,38 @@ def _display_clarification(said: str) -> BindingClarification | None:
     )
 
 
+def _replica_name_clarification(said: str) -> BindingClarification | None:
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments
+    from core.cognition.what_each_input_is import ambiguous_replica_addresses
+    from core.runtime.argument_types import ArgumentType
+    from core.skills.file_operation import FileOperationSkill
+
+    registration = discoverable_skills().get(FileOperationSkill.name)
+    if registration is None or FileOperationSkill.name in NOT_OFFERED_TO_A_TURN:
+        return None
+    addresses = ambiguous_replica_addresses(said, ArgumentType.FILESYSTEM_PATH)
+    if addresses is None:
+        return None
+    source, destination = addresses
+    quote = next((quote for quote in ("`", '"', "'") if all(quote not in path for path in addresses)), "")
+    if not quote:
+        return None
+    message = f"Duplicate {quote}{source}{quote} as {quote}{destination}{quote}"
+    args, gap = bind_scoped_operation_arguments(registration, message, scopes=frozenset({"state_mutation"}))
+    wanted = {"action": "copy", "path": source, "destination": destination, "destination_mode": "exact"}
+    if gap or args is None or any(args.get(name) != value for name, value in wanted.items()):
+        return None
+    return BindingClarification(
+        "replica_name", f"Should the new copy be called {destination}?",
+        (BindingChoice("destination", "Use this name for the copy", message),),
+    )
+
+
 def build_binding_clarification(said: str) -> BindingClarification | None:
     if not _active_owner(said):
         return None
-    readings = [one for read in (build_inquiry_clarification, _registered_source_clarification, _display_clarification)
+    readings = [one for read in (build_inquiry_clarification, _registered_source_clarification, _display_clarification,
+                                _replica_name_clarification)
                 if (one := read(said)) is not None]
     return readings[0] if len(readings) == 1 else None
 

@@ -43,7 +43,9 @@ from pydantic import BaseModel, Field
 from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
 from core.being.welfare_transaction import WelfareTransaction
-from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent, LiteralAction, LocatedAction, PrepositionalOperand
+from core.runtime.argument_types import (
+    ArgumentRole, ArgumentType, ClauseContent, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty,
+)
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -185,7 +187,9 @@ class EmailInput(BaseModel):
                       locator_is_value=True, missing=("body",),
                       question="What should the email draft say?"),
     ] = Field(None, description="Recipient email address (for 'send' mode)")
-    subject: Annotated[str | None, ArgumentRole("subject line", designation="subject")] = Field(None, description="Email subject (for 'send' mode)")
+    subject: Annotated[
+        str | None, ArgumentRole("subject line", designation="subject"), QuotedProperty("use"),
+    ] = Field(None, description="Email subject (for 'send' mode)")
     body: Annotated[
         str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text"), ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND,
         LiteralAction("send", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),

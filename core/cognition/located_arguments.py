@@ -8,11 +8,12 @@ from core.cognition.what_each_input_is import (
     _could_be,
     _in_plain_words,
     _read_as_asked,
+    _semantic_type,
     _written_in,
     held_in,
     requested_predicates,
 )
-from core.runtime.argument_types import DeliveryAudience, LocatedAction
+from core.runtime.argument_types import ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, QuotedProperty
 from core.runtime.pending_arguments import PendingArguments
 
 
@@ -111,3 +112,65 @@ def read_audience_gap(form: Any, said: str) -> PendingArguments | None:
         return None
     return PendingArguments(contract.delivery, {}, frozenset({"audience"}),
                             "Who should hear it? Aura can speak here if that’s what you mean.")
+
+
+def read_coordinated_option(
+    form: Any, said: str, document: Any, ahead: int, begins: dict[int, int],
+    written: list[tuple[str, str, int, int]],
+) -> PendingArguments | None:
+    """Read a coordinated property assignment inside one incomplete action."""
+    if len(written) != 2:
+        return None
+    root = next(document.sents).root
+    actions = [action for info in form.model_fields.values() for action in _argument_metadata(info)
+               if isinstance(action, LiteralAction) and action.predicate == root.lemma_
+               and not action.particle and action.requires_option]
+    secondary = [word for word in root.children if word.dep_ == "conj"]
+    additive = [word for word in root.children if word.dep_ == "cc" and word.lemma_ == "and"]
+    if len(actions) != 1 or len(secondary) != 1 or len(additive) != 1:
+        return None
+    action, = actions
+    setter, = secondary
+    if requested_predicates(document) != {root.i, setter.i} or not root.i < additive[0].i < setter.i:
+        return None
+    declarations = []
+    for name, info in form.model_fields.items():
+        metadata = _argument_metadata(info)
+        if any(isinstance(rule, QuotedProperty) and rule.predicate == setter.lemma_ for rule in metadata):
+            labels = {label for role in metadata if isinstance(role, ArgumentRole)
+                      for label in (role.label, role.designation) if label}
+            declarations.extend(
+                (name, info, noun) for noun in setter.children if noun.dep_ in {"obj", "dobj"} and noun.lemma_ in labels
+            )
+    if len(declarations) != 1:
+        return None
+    field, info, noun = declarations[0]
+    operands = [word for word in root.children if word.dep_ in {"obj", "dobj"} and begins.get(word.idx - ahead) == 0]
+    properties = [word for word in document[noun.i + 1:] if begins.get(word.idx - ahead) == 1
+                  and word.head in (setter, noun) and word.dep_ in {"obj", "dobj", "appos"}
+                  and all(part.dep_ == "det" and part.head == word for part in document[noun.i + 1:word.i])]
+    if len(operands) != 1 or len(properties) != 1 or written[1][0] != "quoted words":
+        return None
+    target, = operands
+    value, = properties
+    covered = {root.i, setter.i, additive[0].i, target.i, noun.i, value.i}
+    covered.update(word.i for head in (target, noun, value) for word in head.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in document if word.idx >= ahead):
+        return None
+    arguments = {}
+    observations = held_in(said)
+    for literal, name, contract in zip(written, (action.requires_option, field),
+                                      (form.model_fields[action.requires_option], info), strict=True):
+        candidates = [_could_be(item, contract, _semantic_type(contract)) for item in observations
+                      if item.at == literal[2:] and item.value == literal[1] and not item.outside]
+        values = [value for valid, value in candidates if valid]
+        if not values or any(value != values[0] for value in values):
+            return None
+        arguments[name] = values[0]
+    missing = frozenset(action.required_inputs) - arguments.keys()
+    if not missing:
+        return None
+    names = ", ".join(name.replace("_", " ") for name in sorted(missing))
+    return PendingArguments(action.predicate, arguments, missing, f"The request still needs {names}.")

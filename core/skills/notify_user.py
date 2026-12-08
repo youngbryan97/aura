@@ -26,7 +26,9 @@ def _sound_installed(value: str) -> str:
 
 
 class NotifyUserInput(BaseModel):
-    title: Annotated[str, QuotedProperty("title", identifies=True)] = Field(
+    title: Annotated[
+        str, QuotedProperty("title", identifies=True), ArgumentRole("title"), PrepositionalOperand("with"),
+    ] = Field(
         description="The bold title of the notification (default: Aura)", default="Aura",
     )
     message: Annotated[

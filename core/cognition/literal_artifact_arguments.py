@@ -98,6 +98,37 @@ def read_literal_artifact(
                 covered.update(word.i for word in term.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
                 covered.update(word.i for word in predicate.children if word.dep_ == "nsubj"
                                and "Rel" in word.morph.get("PronType"))
+    for name, info in fields.items():
+        metadata = _argument_metadata(info)
+        labels = {rule.label for rule in metadata if isinstance(rule, ArgumentRole)}
+        locators = {rule.preposition for rule in metadata if isinstance(rule, PrepositionalOperand)}
+        for prep in document:
+            if (prep.dep_ != "prep" or prep.lemma_ not in locators or prep.i in covered
+                    or (prep.head not in (root, artifact) and prep.head.i not in seen_quotes)):
+                continue
+            holders = [noun for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ in labels]
+            if len(holders) != 1:
+                continue
+            holder, = holders
+            operands = [word for word in document[holder.i + 1:] if word.i in quoted
+                        and word.head in (holder, prep.head) and word.dep_ in ("appos", "pobj", "oprd")
+                        and all(part.dep_ == "det" and part.head == word for part in document[holder.i + 1:word.i])]
+            if len(operands) != 1:
+                continue
+            word, = operands
+            sort, value, begin, end = quoted[word.i]
+            observed = next((item for item in observations if item.sort == sort and item.at == (begin, end)
+                             and item.value == value and not item.outside), None)
+            if observed is None or name in supplied or word.i in seen_quotes:
+                return None, operation, "The quoted artifact properties have competing assignments."
+            valid, accepted = _could_be(observed, info)
+            if not valid:
+                return None, operation, "The literal property does not fit the artifact’s input contract."
+            supplied[name] = accepted
+            seen_quotes.add(word.i)
+            covered.update((prep.i, holder.i, word.i))
+            covered.update(term.i for term in (*word.children, *holder.children)
+                           if term.dep_ == "det" and "Art" in term.morph.get("PronType"))
     if content not in supplied:
         return None, operation, "What exact words should the artifact carry?"
     if any(word.i not in covered and not (word.is_space or word.is_punct)
@@ -152,7 +183,9 @@ def read_artifact_description(
             return None, operation, "An artifact option has no source span."
         metadata = _argument_metadata(form.model_fields[name])
         if held.component_spans and held.result_group:
-            left, right = min(a for a, _ in held.component_spans), max(b for _, b in held.component_spans)
+            left, right = held.construction_span or (
+                min(a for a, _ in held.component_spans), max(b for _, b in held.component_spans),
+            )
             option_terms.update(word.i for word in document if left <= bounds(word)[0] < right)
         elif held.clause_content is ClauseContent.EXCLUSION:
             values = [word for word in document if held.at[0] <= bounds(word)[0] < held.at[1]]

@@ -49,7 +49,8 @@ class TerminalInput(BaseModel):
         str | None, LocatedAction("open", "in", "terminal", "view_file", ArgumentType.FILESYSTEM_PATH),
     ] = Field(None, description="App name or file path (for 'open' actions).")
     cwd: Annotated[
-        str | None, ArgumentType.FILESYSTEM_PATH, PrepositionalOperand("inside", anchor="command"),
+        str | None, ArgumentType.FILESYSTEM_PATH,
+        PrepositionalOperand("inside", anchor="command"), PrepositionalOperand("in", anchor="command"),
     ] = Field(None, description="Current working directory for execution or 'cd'.")
     timeout: int = Field(15, description="Timeout in seconds for execution.")
 

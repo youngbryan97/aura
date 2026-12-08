@@ -5,7 +5,7 @@
     {"title": "Tidal range", "text": "The tidal range is the difference between high and low water.", "source": "Marine Atlas"}
   ],
   "cases": [
-    {"ability": "file", "said": "Make a copy of `/tmp/cases/notes.md` called `/tmp/cases/notes-preserved.md`.", "given": {"action": "copy", "path": "/tmp/cases/notes.md", "destination": "/tmp/cases/notes-preserved.md"}},
+    {"ability": "file", "said": "Make a copy of `/tmp/cases/notes.md` called `/tmp/cases/notes-preserved.md`.", "given": {"action": "copy", "path": "/tmp/cases/notes.md", "destination": "/tmp/cases/notes-preserved.md", "destination_mode": "exact"}, "follow_up": "Duplicate `/tmp/cases/notes.md` as `/tmp/cases/notes-preserved.md`"},
     {"ability": "file", "said": "Read just the first two lines of `/tmp/cases/meeting.txt`.", "given": {"action": "read", "path": "/tmp/cases/meeting.txt", "start_line": 1, "end_line": 2}},
     {"ability": "file", "said": "Could you show me lines 2–5 of `/tmp/cases/todo.txt`?", "given": {"action": "read", "path": "/tmp/cases/todo.txt", "start_line": 2, "end_line": 5}},
     {"ability": "file", "said": "Does `/tmp/cases/archive.json` exist?", "given": {"action": "exists", "path": "/tmp/cases/archive.json"}},
