@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -127,6 +129,57 @@ def _render(monkeypatch, bears):
 
 def test_a_turn_that_bears_on_nothing_of_her_gets_no_block(monkeypatch):
     assert _render(monkeypatch, set()) == ""
+
+
+@pytest.mark.asyncio
+async def test_slow_relevance_cannot_displace_available_reference_evidence(monkeypatch):
+    from core.conversation import chat_preflight
+
+    stopped = threading.Event()
+    started = threading.Event()
+
+    def read(*_):
+        started.set()
+        stopped.wait(5)
+        return {"state"}
+
+    monkeypatch.setattr(her, "operational_self_questions", lambda _: ())
+    monkeypatch.setattr(her, "what_of_herself_bears", read)
+    monkeypatch.setattr(her, "_SELF_EVIDENCE_BUDGET_S", 0.25)
+    monkeypatch.setattr(chat_preflight, "_reference_corpus_summary", lambda _: ["An available local passage."])
+    # Start the existing worker pool before measuring contention inside it.
+    assert await her._read_self_evidence(lambda: True, time.monotonic() + 5)
+    try:
+        async with asyncio.timeout(2):
+            block = await her.inject_operational_self_context("Explain this phenomenon.")
+        assert started.is_set() and not stopped.is_set()
+        assert "An available local passage." in block
+        assert "Mood:" not in block
+    finally:
+        stopped.set()
+
+
+@pytest.mark.asyncio
+async def test_timed_out_self_evidence_still_occupies_its_worker_slot(monkeypatch):
+    from core.runtime.lockdep import CheckedThreadSemaphore
+
+    stopped = threading.Event()
+    started = threading.Event()
+
+    def read():
+        started.set()
+        stopped.wait(5)
+
+    monkeypatch.setattr(her, "_SELF_EVIDENCE_SLOTS", CheckedThreadSemaphore("test.self_evidence", value=1))
+    assert await her._read_self_evidence(lambda: True, time.monotonic() + 5)
+    try:
+        with pytest.raises(TimeoutError):
+            await her._read_self_evidence(read, time.monotonic() + 0.25)
+        assert started.is_set()
+        with pytest.raises(TimeoutError, match="lane unavailable"):
+            await her._read_self_evidence(lambda: pytest.fail("queued more work"), time.monotonic() + 5)
+    finally:
+        stopped.set()
 
 
 def test_her_internals_go_in_only_when_the_turn_bears_on_how_she_is(monkeypatch):

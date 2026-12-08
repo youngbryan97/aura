@@ -161,7 +161,7 @@ class RecalledMemory:
 
 
 class EmbeddingWorkDeferredError(RuntimeError):
-    """Low-priority embedding yielded before competing with foreground work."""
+    """The caller's encoding budget or a higher-priority caller stopped the work."""
 
 
 #: Set by work nobody waits for, so each encode it makes stops at its next boundary for one somebody waits for. A flag
@@ -169,6 +169,28 @@ class EmbeddingWorkDeferredError(RuntimeError):
 #: through calls that pass none: LIVE 5 December 2026 it held the encoder from 14:36 to 14:44 UTC while her read
 #: of what a screen's controls meant waited behind it.
 _IN_THE_BACKGROUND: contextvars.ContextVar[bool] = contextvars.ContextVar("encoding_in_the_background", default=False)
+_ENCODING_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("encoding_deadline", default=None)
+
+
+@contextlib.contextmanager
+def encoding_until(deadline: float) -> Any:
+    """Bound optional work at lock admission and between model forwards."""
+    current = _ENCODING_DEADLINE.get()
+    token = _ENCODING_DEADLINE.set(deadline if current is None else min(current, deadline))
+    try:
+        yield
+    finally:
+        _ENCODING_DEADLINE.reset(token)
+
+
+def _encoding_time_left() -> float:
+    deadline = _ENCODING_DEADLINE.get()
+    if deadline is None:
+        return -1.0
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise EmbeddingWorkDeferredError("embedding_deadline_expired")
+    return remaining
 
 
 @contextlib.contextmanager
@@ -673,11 +695,16 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
         after the change and recorded a splat. One more in the count is
         cheaper than an order nobody can declare.
         """
+        _encoding_time_left()
         with self._encode_queue_lock:
             self._encode_queue += 1
         try:
-            with self._encode_lock:
+            if not self._encode_lock.acquire(timeout=_encoding_time_left()):
+                raise EmbeddingWorkDeferredError("embedding_deadline_expired")
+            try:
                 yield
+            finally:
+                self._encode_lock.release()
         finally:
             with self._encode_queue_lock:
                 self._encode_queue -= 1
@@ -729,6 +756,7 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
         groups = ([text] for text in payload) if singleton_mps else (payload,)
         encoded_rows: list[Any] = []
         for group in groups:
+            _encoding_time_left()
             if query_task is None:
                 encoded = model.encode(
                     group,
@@ -742,6 +770,7 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
                     group,
                     task=query_task,
                 )
+            _encoding_time_left()
             rows = np.asarray(encoded)
             if rows.ndim == 1:
                 rows = rows.reshape(1, -1)
@@ -770,6 +799,7 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
             flat_views: list[embedding_model.EmbeddingView] = []
             owners: list[int] = []
             for owner, text in enumerate(texts):
+                _encoding_time_left()
                 views = embedding_model.operational_views(
                     str(text or ""),
                     tokenizer,

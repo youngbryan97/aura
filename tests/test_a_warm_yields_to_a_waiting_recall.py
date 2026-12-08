@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-from core.memory.vector_memory_engine import EmbeddingEngine, EmbeddingWorkDeferredError
+from core.memory.vector_memory_engine import EmbeddingEngine, EmbeddingWorkDeferredError, encoding_until
 
 
 @pytest.fixture
@@ -105,6 +105,26 @@ def test_a_raised_body_does_not_leak_a_queue_slot(engine: EmbeddingEngine) -> No
         with subject._encoding():
             raise EmbeddingWorkDeferredError("boom")
 
+    assert subject._encode_queue == 0
+
+
+def test_expired_optional_work_leaves_the_encoder_queue(engine: EmbeddingEngine) -> None:
+    subject = _bare(engine)
+    deferred = threading.Event()
+
+    def read() -> None:
+        try:
+            with encoding_until(time.monotonic() + 0.1), subject._encoding():
+                pass
+        except EmbeddingWorkDeferredError:
+            deferred.set()
+
+    with subject._encoding():
+        contender = threading.Thread(target=read)
+        contender.start()
+        assert deferred.wait(2)
+        assert subject._encode_queue == 1
+    contender.join(2)
     assert subject._encode_queue == 0
 
 

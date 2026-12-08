@@ -16,6 +16,7 @@ call time.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 from collections import Counter
@@ -24,10 +25,41 @@ from enum import StrEnum
 from itertools import zip_longest
 from typing import TYPE_CHECKING, Any
 
+from core.runtime.lockdep import CheckedThreadSemaphore
+
 if TYPE_CHECKING:
     from core.cognition.what_she_can_do import Can
 
 logger = logging.getLogger("Aura.ChatPreflight")
+
+# Optional evidence preparation has a separate wall-clock budget from reply generation.
+_SELF_EVIDENCE_BUDGET_S = 4.0
+_SELF_EVIDENCE_SLOTS = CheckedThreadSemaphore("operational_self.reads", value=2)
+
+
+async def _read_self_evidence[T](read: Callable[[], T], deadline: float) -> T:
+    """Keep admission until the actual worker ends, even if a turn stops waiting."""
+    from core.runtime.executors import submit_blocking_io
+
+    slots = _SELF_EVIDENCE_SLOTS
+    if time.monotonic() >= deadline or not slots.acquire(blocking=False):
+        raise TimeoutError("optional self-evidence lane unavailable within this turn's budget")
+
+    def bounded_read() -> T:
+        from core.memory.vector_memory_engine import encoding_until
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError("self-evidence budget elapsed before worker admission")
+        with encoding_until(deadline):
+            return read()
+
+    try:
+        work = submit_blocking_io(contextvars.copy_context().run, bounded_read, label="operational_self.read")
+    except BaseException:
+        slots.release()
+        raise
+    work.add_done_callback(lambda _: slots.release())
+    return await asyncio.wait_for(asyncio.wrap_future(work), timeout=max(0.0, deadline - time.monotonic()))
 
 
 class SelfQuestion(StrEnum):
@@ -516,12 +548,17 @@ async def inject_operational_self_context(objective: str = "") -> str:
         _reference_corpus_summary,
     )
 
+    deadline = time.monotonic() + _SELF_EVIDENCE_BUDGET_S
     timings: dict[str, float] = {}
+    unavailable: set[str] = set()
 
     async def read_in_worker[T](stage: str, read: Callable[[], T], default: T) -> T:
         start = time.monotonic()
         try:
-            return await asyncio.to_thread(read)
+            return await _read_self_evidence(read, deadline)
+        except TimeoutError:
+            unavailable.add(stage)
+            return default
         except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
             _emit_chat_fault(exc, action="kept the other available self evidence",
                              severity="degraded", stage=f"operational_self_context.{stage}")
@@ -547,12 +584,19 @@ async def inject_operational_self_context(objective: str = "") -> str:
         }
         questions = await read_in_worker("scope", lambda: operational_self_questions(objective), ())
         identity_request = SelfQuestion.IDENTITY in questions
+        reference = await collect(lambda: _reference_corpus_summary(objective), "reference")
         if identity_request:
             bears = {"what_i_am", "capacities"}
             if SelfQuestion.STATE in questions:
                 bears.add("state")
         else:
             bears = await read_in_worker("relevance", lambda: what_of_herself_bears(objective, purposes), None)
+            if "relevance" in unavailable or time.monotonic() >= deadline:
+                # The stable facts remain available without a relevance measurement.
+                # Live state and request-specific capability matching still require evidence.
+                bears = {"retention", "what_i_am"} if questions else set()
+                if SelfQuestion.STATE in questions:
+                    bears.add("state")
         named = await read_in_worker("registered_name", lambda: _named_registered_skills(objective), ()) if "_" in objective else ()
         if named and bears is not None:
             bears = bears | {"what_i_can_do_now"}
@@ -560,7 +604,6 @@ async def inject_operational_self_context(objective: str = "") -> str:
         def wanted(part: str) -> bool:
             return bears is None or part in bears
 
-        reference = await collect(lambda: _reference_corpus_summary(objective), "reference")
         if bears is not None and not bears and not reference:
             return ""
         lines = ["[Operational Self Context]"]
@@ -588,10 +631,13 @@ async def inject_operational_self_context(objective: str = "") -> str:
             elif wanted("what_i_can_do_now"):
                 lines += ["", "No request-specific capability match was measured in the available records."]
         self_state = None
-        if wanted("state") or wanted("what_i_am"):
+        if (wanted("state") or wanted("what_i_am")) and time.monotonic() < deadline:
             start = time.monotonic()
             try:
-                self_state = (await get_unified_self()).get_state()
+                async with asyncio.timeout(deadline - start):
+                    self_state = (await get_unified_self()).get_state()
+            except TimeoutError:
+                unavailable.add("unified_state")
             except _CHAT_PREFLIGHT_RECOVERABLE_ERRORS as exc:
                 _emit_chat_fault(exc, action="kept the other available self evidence",
                                  severity="degraded", stage="operational_self_context.unified_state")
@@ -647,6 +693,8 @@ async def inject_operational_self_context(objective: str = "") -> str:
         return ""
 
     finally:
+        if unavailable:
+            logger.info("Optional self evidence unavailable for this turn: %s", ", ".join(sorted(unavailable)))
         if timings:
             logger.info("Operational self evidence reads (ms): %s", timings)
 
