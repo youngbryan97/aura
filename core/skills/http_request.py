@@ -66,6 +66,7 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 class HttpRequestInput(OperationInput):
     operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send"})
     operation_protocol: ClassVar[str] = "HTTP"
+    operation_property_fields: ClassVar[frozenset[str]] = frozenset({"timeout_seconds"})
 
     @staticmethod
     def excludes_operation_effect(positive: str, denied: str) -> bool:
@@ -104,7 +105,7 @@ class HttpRequestInput(OperationInput):
     timeout_seconds: Annotated[
         float | None, QuantityInput("s"), ArgumentRole("timeout"), PrepositionalOperand("with", anchor="url"),
     ] = Field(
-        None, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
+        None, gt=0, le=MAX_TIMEOUT_SECONDS, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
     )
 
     @model_validator(mode="after")

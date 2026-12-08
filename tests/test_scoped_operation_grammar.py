@@ -98,6 +98,36 @@ def test_named_http_method_covers_its_endpoint_and_attached_options(said, want):
     }
 
 
+@pytest.mark.parametrize(("connector", "setting", "seconds", "literal"), [
+    (". ", "Use a timeout of 8 seconds", 8.0, "8 seconds"),
+    (" and ", "use an 8-second timeout", 8.0, "8-second"),
+    (". ", "The timeout should be 800 ms", 0.8, "800 ms"),
+    (" and ", "use 4 seconds as the timeout", 4.0, "4 seconds"),
+])
+def test_a_separate_setting_binds_to_one_declared_operation(connector, setting, seconds, literal):
+    said = "Make an HTTP HEAD request to https://example.org/field" + connector + setting + "."
+    result, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={"head"})
+    assert not detail and result is not None
+    assert result.given == {"url": "https://example.org/field", "method": "HEAD", "timeout_seconds": seconds}
+    assert said[slice(*result.came_from["timeout_seconds"].at)] == literal
+    assert {part.utterance_digest for part in result.came_from.values()} == {hashlib.sha256(said.encode()).hexdigest()}
+
+
+@pytest.mark.parametrize("tail", [
+    "Use a timeout of 8 metres.",
+    "Use a timeout of 65 seconds.",
+    "Use a timeout of 0 seconds.",
+    "Use a timeout of 8 seconds if needed.",
+    "Use a timeout of 8 seconds. Use a timeout of 9 seconds.",
+    "Use an 8-second timeout. Send a GET to https://example.org/elsewhere.",
+    "Use https://example.org/elsewhere as the request.",
+])
+def test_settings_cannot_widen_the_effect_or_supply_an_unproved_value(tail):
+    said = f"HEAD https://example.org/field. {tail}"
+    result, _ = bind_exact_operation_request(HttpRequestInput, said, eligible={"head", "get"})
+    assert result is None
+
+
 def test_named_http_method_cannot_create_an_unobserved_endpoint():
     request = "Could you make a HEAD request to the census endpoint? I still need its address."
     held = unresolved_named_endpoint_request(HttpRequestInput, request, eligible={"head"})

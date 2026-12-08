@@ -1,7 +1,7 @@
 """Compose one artifact request with independently addressed settings."""
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -17,8 +17,10 @@ from core.cognition.what_each_input_is import (
     _role_label,
     _semantic_type,
     _written_in,
+    _written_measure,
     requested_predicates,
 )
+from core.engineering.units import QuantityInput
 from core.runtime.argument_types import (
     ArgumentRole,
     ClauseContent,
@@ -120,6 +122,30 @@ def declared_count_rates(
     return observed
 
 
+def property_clause_spans(
+    said: str,
+    document: Any,
+    ahead: int,
+    written: Sequence[tuple[str, str, int, int]],
+) -> tuple[tuple[int, int], ...]:
+    """Locate an initial request followed by separately addressed clauses."""
+    sentences = tuple(document.sents)
+    if not sentences:
+        return ()
+    root = sentences[0].root
+    if len(sentences) > 1:
+        boundaries = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:]), len(said)]
+        return tuple(zip(boundaries[:-1], boundaries[1:], strict=True))
+    conjunctions = [token for token in root.children if token.dep_ == "cc" and token.lemma_ == "and"]
+    requested = requested_predicates(document)
+    joined = [token for token in root.children if token.dep_ == "conj" and token.i in requested]
+    if len(conjunctions) != 1 or len(joined) != 1 or conjunctions[0].i + 1 != joined[0].i:
+        return ()
+    start = _back(written, conjunctions[0].idx - ahead)
+    end = _back(written, joined[0].idx - ahead)
+    return ((0, len(said[:start].rstrip(" ,"))), (end, len(said)))
+
+
 def compose_artifact_request(
     form: type,
     said: str,
@@ -130,19 +156,10 @@ def compose_artifact_request(
     on_pending: Callable[[PendingArguments], None] | None,
 ) -> tuple[dict[str, Any] | None, str, str] | None:
     """Join property clauses to the unique artifact already introduced."""
-    sentences = tuple(document.sents)
-    root = sentences[0].root
-    if len(sentences) > 1:
-        boundaries = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:]), len(said)]
-        clauses = [said[start:end].strip() for start, end in zip(boundaries[:-1], boundaries[1:], strict=True)]
-    else:
-        conjunctions = [token for token in root.children if token.dep_ == "cc" and token.lemma_ == "and"]
-        joined = [token for token in root.children if token.dep_ == "conj" and token.i in requested_predicates(document)]
-        if len(conjunctions) != 1 or len(joined) != 1 or conjunctions[0].i + 1 != joined[0].i:
-            return None
-        start = _back(written, conjunctions[0].idx - ahead)
-        end = _back(written, joined[0].idx - ahead)
-        clauses = [said[:start].rstrip(" ,"), said[end:]]
+    spans = property_clause_spans(said, document, ahead, written)
+    if not spans:
+        return None
+    clauses = [said[start:end].strip() for start, end in spans]
 
     pending: list[PendingArguments] = []
     fixed, operation, _ = read_anchor(clauses[0], pending.append)
@@ -162,10 +179,10 @@ def compose_artifact_request(
     selector, = selectors
     supplied = dict(fixed if fixed is not None else pending[0].observed)
     for clause in clauses[1:]:
-        values = _read_property_clause(form, clause)
+        values = read_property_clause(form, clause)
         if values is None or values.keys() & supplied.keys():
             return None
-        supplied.update(values)
+        supplied.update({name: observation.value for name, observation in values.items()})
     if selector is not None and selector[0] in supplied and supplied[selector[0]] != selector[1]:
         return None
     missing = pending[0].missing - supplied.keys() if pending else frozenset()
@@ -181,7 +198,10 @@ def compose_artifact_request(
     return None, operation, question
 
 
-def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
+def read_property_clause(
+    form: type, said: str, *, allowed_fields: Collection[str] | None = None,
+) -> dict[str, Held] | None:
+    """Read an independently addressed setting and preserve its literal source."""
     written = _written_in(said)
     plain, positions = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
@@ -190,7 +210,8 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
     root = next(document.sents).root
     if any(token.dep_ == "neg" for token in root.children):
         return None
-    fields = form.model_fields
+    fields = {name: info for name, info in form.model_fields.items()
+              if allowed_fields is None or name in allowed_fields}
     roles: dict[str, list[str]] = {}
     for name, info in fields.items():
         for role in _argument_metadata(info):
@@ -198,7 +219,7 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
                 for label in {role.label, role.designation} - {None}:
                     roles.setdefault(label, []).append(name)
 
-    supplied: dict[str, Any] = {}
+    supplied: dict[str, Held] = {}
     covered = {root.i}
     covered.update(word.i for word in root.children if word.dep_ in {"aux", "intj"})
 
@@ -212,8 +233,20 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
         ordered = sorted(words, key=lambda word: word.i)
         if len(ordered) != ordered[-1].i - ordered[0].i + 1:
             return False
+        measure = None
         if len(ordered) == 1 and ordered[0].idx - ahead in positions:
             sort, value, start, end = written[positions[ordered[0].idx - ahead]]
+        elif (ordered[0].pos_ == "NUM" and any(isinstance(rule, QuantityInput) for rule in fields[name].metadata)):
+            first, last = ordered[0], ordered[-1]
+            if first.idx - ahead not in positions:
+                return False
+            sort, value, start, _ = written[positions[first.idx - ahead]]
+            if sort != "number":
+                return False
+            measure, end_at = _written_measure(value, first)
+            if measure is None or end_at != last.idx + len(last.text):
+                return False
+            end = _back(written, end_at - ahead)
         else:
             if any(word.pos_ not in {"ADJ", "NOUN", "NUM", "PROPN"}
                    and not (exclusion and (word.dep_ == "det" or word.dep_ == "cc" and word.lemma_ == "and"))
@@ -222,10 +255,10 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
             start, end = source_span(ordered)
             value = said[start:end]
             sort = "number" if len(ordered) == 1 and ordered[0].like_num else "words"
-        held = Held(value, sort, "artifact property", "what was said", (start, end))
+        held = Held(value, sort, "addressed property", "what was said", (start, end), measure=measure)
         valid, typed = _could_be(held, fields[name], _semantic_type(fields[name]))
         if valid:
-            supplied[name] = typed
+            supplied[name] = replace(held, value=typed)
             covered.update(word.i for word in ordered)
         return valid
 
@@ -235,6 +268,15 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
     def cover_article(nominal: Any) -> None:
         covered.update(word.i for word in nominal.children if word.dep_ == "det"
                        and "Art" in word.morph.get("PronType"))
+
+    def has_quantity(name: str) -> bool:
+        return any(isinstance(rule, QuantityInput) for rule in fields[name].metadata)
+
+    def value_terms(name: str, nominal: Any, *, outside: Collection[int] = ()) -> list[Any]:
+        if not has_quantity(name):
+            return [nominal]
+        return [word for word in nominal.subtree if word.i not in outside
+                and not (word.head == nominal and word.dep_ == "det" and "Art" in word.morph.get("PronType"))]
 
     def add_nominal(nominal: Any) -> bool:
         names = fields_for(nominal)
@@ -255,6 +297,17 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
             covered.add(carrier.i)
         words = [part for word in options for part in word.subtree
                  if not (part.dep_ == "det" and "Art" in part.morph.get("PronType"))]
+        if has_quantity(field) and len(options) == 1 and options[0].dep_ == "appos":
+            # An of-complement can attach as an appositive with its marker
+            # on the number. Include the relation without changing the unit.
+            units = options[0]
+            markers = [word for word in words if word.dep_ == "quantmod" and word.lemma_ == "of"
+                       and word.head.dep_ == "nummod" and word.head.head == units
+                       and word.i + 1 == word.head.i and nominal.i + 1 == word.i]
+            if len(markers) == 1:
+                marker, = markers
+                covered.add(marker.i)
+                words.remove(marker)
         if not add_value(field, words):
             return False
         covered.add(nominal.i)
@@ -278,9 +331,10 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
             return False
         begin, end = source_span(items)
         product = declared_product(form, said[begin:end], begin, group=group)
-        if not product or product.keys() & supplied.keys():
+        if not product or not product.keys() <= fields.keys() or product.keys() & supplied.keys():
             return False
-        supplied.update(product)
+        supplied.update({name: Held(value, "number", "product property", "what was said", (begin, end))
+                         for name, value in product.items()})
         covered.update((nominal.i, *(word.i for word in items)))
         if relation is not None:
             covered.add(relation.i)
@@ -296,7 +350,7 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
         subject, = subjects
         complement, = complements
         names = fields_for(subject)
-        if len(names) != 1 or not add_value(names[0], [complement]):
+        if len(names) != 1 or not add_value(names[0], value_terms(names[0], complement)):
             return None
         covered.add(subject.i)
         cover_article(subject)
@@ -317,7 +371,8 @@ def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
                 return None
             target, = targets
             names = fields_for(target)
-            if len(names) != 1 or not add_value(names[0], [value]):
+            excluded = {word.i for word in relation.subtree}
+            if len(names) != 1 or not add_value(names[0], value_terms(names[0], value, outside=excluded)):
                 return None
             covered.update((relation.i, target.i))
             cover_article(target)

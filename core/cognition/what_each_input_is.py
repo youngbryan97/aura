@@ -87,6 +87,7 @@ from core.runtime.argument_types import (
     LiteralAction,
     OperationField,
     OperationPayload,
+    OptionArguments,
     PrepositionalOperand,
     RelativeQuantity,
     SequenceComponent,
@@ -3562,6 +3563,53 @@ def _independent_operation_denial(
     return said[:end].rstrip(" ,"), positive
 
 
+def _compose_operation_properties(
+    form: Any, said: str, *, selector: str, eligible: Collection[str],
+    operations: Mapping[str, OptionArguments], fields: Collection[str],
+) -> Inputs | None:
+    """Apply only independently proved settings to one already bound effect."""
+    from core.cognition.artifact_property_clauses import property_clause_spans, read_property_clause
+
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(_operation_grammar(plain, operations))
+    if doc is None:
+        return None
+    clauses = property_clause_spans(said, doc, ahead, written)
+    if not clauses:
+        return None
+
+    (_, end), *settings = clauses
+    if not 0 < end < len(said):
+        return None
+    anchor, _ = bind_exact_operation_request(form, said[:end], eligible=eligible)
+    if anchor is None or selector not in anchor.given:
+        return None
+    contract = operations[anchor.given[selector]]
+    allowed = contract.optional.intersection(fields)
+    if not allowed:
+        return None
+
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    additions = {}
+    for start, end in settings:
+        clause = said[start:end]
+        first = start + len(clause) - len(clause.lstrip())
+        readings = read_property_clause(form, said[first:end].rstrip(), allowed_fields=allowed)
+        if readings is None or readings.keys() & (anchor.given.keys() | additions.keys()):
+            return None
+        for name, evidence in readings.items():
+            if evidence.at is None:
+                return None
+            low, high = evidence.at
+            additions[name] = replace(evidence, at=(first + low, first + high),
+                                      construction_span=(first, end), utterance_digest=digest)
+
+    return replace(anchor, given=anchor.given | {name: part.value for name, part in additions.items()},
+                   came_from={name: replace(part, utterance_digest=digest) for name, part in anchor.came_from.items()}
+                   | additions)
+
+
 def bind_exact_operation_request(
     form: Any, said: str, *, eligible: Collection[str], admit_declared_default: bool = False,
     on_pending: Callable[[PendingArguments], None] | None = None,
@@ -3601,6 +3649,13 @@ def bind_exact_operation_request(
         return replace(result, came_from={
             name: replace(evidence, utterance_digest=digest) for name, evidence in result.came_from.items()
         }), ""
+    separate_fields = getattr(form, "operation_property_fields", frozenset())
+    if separate_fields:
+        combined = _compose_operation_properties(
+            form, said, selector=selector, eligible=eligible, operations=operations, fields=separate_fields,
+        )
+        if combined is not None:
+            return combined, ""
     effect_reader = getattr(form, "observed_argument_effect", None)
     if callable(effect_reader) and (reading := effect_reader(said)) is not None:
         forecast, observed_operands = reading
