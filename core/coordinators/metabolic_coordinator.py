@@ -25,9 +25,6 @@ from core.runtime.background_policy import (
     background_activity_reason,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.runtime.errors import record_degradation
-from core.runtime.impulse_governance import (
-    run_governed_impulse,  # noqa: F401  (read at call time by the lifted module)
-)
 from core.runtime.safe_mode import (  # noqa: F401  (read at call time by the lifted module)
     runtime_feature_enabled,
     runtime_mode_value,
@@ -1140,16 +1137,6 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             if "affect_decay" not in self._active_task_names(orch):
                 self.track_metabolic_task("affect_decay", orch.affect_engine.decay_tick())
         idle_time = time.time() - orch._last_thought_time
-        curiosity = orch.liquid_state.current.curiosity
-        if orch.homeostasis:
-            curiosity = orch.homeostasis.curiosity
-        if curiosity < 0.2 and idle_time > 60:
-            if time.time() - orch._last_boredom_impulse > 300:
-                self.trigger_boredom_impulse()
-        frustration = orch.liquid_state.current.frustration
-        if frustration > 0.6:
-            if time.time() - orch._last_reflection_impulse > 300:
-                self.trigger_reflection_impulse()
         if time.time() - getattr(orch, "_last_practice_check", 0.0) > 60:
             # Between games she practises the last one she played (core/agency/practising_between_games.py).
             orch._last_practice_check = time.time()

@@ -6,99 +6,11 @@ patches a name on it has to reach the code that reads it.
 """
 from __future__ import annotations
 
-import asyncio
 import time
 
 
 class _TriggersTheImpulses:
     """Lifted whole out of MetabolicCoordinator; see metabolic_coordinator.py."""
-
-    def trigger_boredom_impulse(self) -> None:
-        """Inject a curiosity-driven autonomous goal."""
-        from .metabolic_coordinator import (
-            _record_metabolic_degradation,
-            background_activity_reason,
-            logger,
-            run_governed_impulse,
-        )
-
-        orch = self.orch
-        if not orch:
-            return
-        reason = background_activity_reason(orch, min_idle_seconds=300.0, max_memory_percent=78.0)
-        if reason:
-            logger.debug("Skipping boredom impulse: %s", reason)
-            return
-        logger.info("BOREDOM TRIGGERED: Generating curiosity impulse.")
-        orch._last_boredom_impulse = time.time()
-        try:
-            from core.autonomy.topic_selection import select_autonomous_topic
-
-            state = getattr(getattr(orch, "kernel", None), "state", None)
-            candidate = select_autonomous_topic(orch, state)
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            _record_metabolic_degradation(
-                exc,
-                action="left boredom impulse idle because no grounded topic could be selected",
-            )
-            candidate = None
-        if candidate is None:
-            logger.debug("Boredom impulse found no grounded unresolved topic or interest.")
-            return
-        topic = candidate.text
-        try:
-            asyncio.get_running_loop()
-            self.track_metabolic_task(
-                "metabolic.boredom_impulse",
-                run_governed_impulse(
-                    orch,
-                    source="metabolic_coordinator",
-                    summary=f"metabolic_boredom_impulse:{candidate.source}:{topic}",
-                    message=f"Impulse: I am bored. I want to research {topic}.",
-                    urgency=0.3,
-                    state_cause="metabolic_boredom_shift",
-                    state_update={"delta_curiosity": 0.5},
-                    enqueue_priority=25,
-                ),
-            )
-        except RuntimeError as _e:
-            logger.debug("Boredom impulse deferred outside an event loop: %s", _e)
-
-    def trigger_reflection_impulse(self) -> None:
-        """Inject a self-reflection goal due to frustration."""
-        from .metabolic_coordinator import (
-            IDLE_COGNITION_BACKGROUND_POLICY,
-            background_activity_reason,
-            logger,
-            run_governed_impulse,
-        )
-
-        orch = self.orch
-        if not orch:
-            return
-        reason = background_activity_reason(orch, profile=IDLE_COGNITION_BACKGROUND_POLICY)
-        if reason:
-            logger.debug("Skipping reflection impulse: %s", reason)
-            return
-        logger.info("FRUSTRATION TRIGGERED: Generating reflection impulse.")
-        orch._last_reflection_impulse = time.time()
-        try:
-            asyncio.get_running_loop()
-            self.track_metabolic_task(
-                "metabolic.reflection_impulse",
-                run_governed_impulse(
-                    orch,
-                    source="metabolic_coordinator",
-                    summary="metabolic_reflection_impulse",
-                    message="Impulse: I feel frustrated. I need to reflect on my recent interactions.",
-                    urgency=0.3,
-                    state_cause="metabolic_reflection_shift",
-                    state_update={"delta_frustration": -0.3},
-                    enqueue_priority=15,
-                ),
-            )
-        except RuntimeError as _e:
-            logger.debug("Reflection impulse deferred outside an event loop: %s", _e)
 
     async def trigger_autonomous_thought(self, has_message: bool) -> None:
         """Trigger idle-time search for autonomous goals."""

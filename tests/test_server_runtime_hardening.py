@@ -4665,8 +4665,6 @@ async def test_metabolic_coordinator_update_liquid_pacing_tracks_liquid_state_up
         ),
         _last_thought_time=time.time(),
         homeostasis=None,
-        _last_boredom_impulse=time.time(),
-        _last_reflection_impulse=time.time(),
         _last_pulse=time.time(),
         singularity_monitor=None,
     )
@@ -4730,55 +4728,6 @@ async def test_metabolic_coordinator_emit_telemetry_pulse_tracks_recovery(monkey
 
     assert created["name"] == "metabolic.recover_from_stall"
     coord.recover_from_stall.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_metabolic_coordinator_impulses_are_task_tracked(monkeypatch):
-    import core.coordinators.metabolic_coordinator as metabolic_module
-
-    created = []
-    impulse = _AsyncCallRecorder(return_value=None)
-
-    class _Tracker:
-        def create_task(self, coro, name=None):
-            task = asyncio.create_task(coro, name=name)
-            created.append((name, task))
-            return task
-
-    orch = SimpleNamespace(
-        _last_boredom_impulse=0.0,
-        _last_reflection_impulse=0.0,
-        kernel=SimpleNamespace(
-            state=SimpleNamespace(
-                cognition=SimpleNamespace(working_memory=[], pending_initiatives=[]),
-                motivation=SimpleNamespace(
-                    latent_interests=["distributed cognition in cephalopods"]
-                ),
-            )
-        ),
-    )
-    coord = MetabolicCoordinator(orch=orch)
-
-    monkeypatch.setattr(metabolic_module, "get_task_tracker", lambda: _Tracker())
-    monkeypatch.setattr(
-        metabolic_module, "background_activity_reason", lambda *_args, **_kwargs: None
-    )
-    monkeypatch.setattr(metabolic_module, "run_governed_impulse", impulse)
-    coord.trigger_boredom_impulse()
-    coord.trigger_reflection_impulse()
-
-    for _name, task in created:
-        await task
-
-    assert [name for name, _task in created] == [
-        "metabolic.boredom_impulse",
-        "metabolic.reflection_impulse",
-    ]
-    assert (
-        "distributed cognition in cephalopods"
-        in impulse.await_args_list[0].kwargs["summary"]
-    )
-    assert impulse.await_count == 2
 
 
 @pytest.mark.asyncio

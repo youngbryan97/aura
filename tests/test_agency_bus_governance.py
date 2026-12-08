@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from types import SimpleNamespace
 
 from core.agency.agency_bus import AgencyBus
-from core.orchestrator.mixins.autonomy import AutonomyMixin
 
 
 @dataclass
@@ -107,38 +105,3 @@ def test_agency_bus_rejects_invalid_receipt(monkeypatch):
     assert bus.stats["recent_audit"] == []
 
 
-def test_boredom_gate_reuses_the_receipt_it_already_acquired(monkeypatch):
-    proposals = []
-    scheduled = []
-    decision = _Decision()
-
-    monkeypatch.setattr(
-        "core.will.get_will",
-        lambda: SimpleNamespace(decide=lambda **_kwargs: decision),
-    )
-    monkeypatch.setattr(
-        "core.agency.agency_bus.AgencyBus.get",
-        lambda: SimpleNamespace(submit=lambda proposal: proposals.append(proposal) or True),
-    )
-
-    async def governed_impulse(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(
-        "core.orchestrator.mixins.autonomy.run_governed_impulse",
-        governed_impulse,
-    )
-
-    class Runtime(AutonomyMixin):
-        personality_engine = None
-
-        def _fire_and_forget(self, awaitable, *, name):
-            scheduled.append(name)
-            awaitable.close()
-
-    Runtime()._trigger_boredom_impulse()
-
-    assert len(proposals) == 1
-    assert proposals[0]["will_receipt"] == "receipt-ok"
-    assert proposals[0]["origin"] == "orchestrator_boredom"
-    assert scheduled == ["autonomy.boredom_impulse"]

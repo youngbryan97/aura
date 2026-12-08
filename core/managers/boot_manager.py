@@ -115,8 +115,6 @@ class BootManager:
         # Timing
         now = time.time()
         self.orchestrator._last_thought_time = now
-        self.orchestrator._last_boredom_impulse = now
-        self.orchestrator._last_reflection_impulse = now
         self.orchestrator._last_pulse = now
         self.orchestrator._last_health_check = now
         self.orchestrator._last_volition_poll = 0

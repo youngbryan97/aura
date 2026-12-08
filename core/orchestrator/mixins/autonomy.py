@@ -13,7 +13,6 @@ from typing import Any
 from core.health.degraded_events import record_degraded_event
 from core.runtime.background_policy import THOUGHT_BACKGROUND_POLICY, background_activity_reason
 from core.runtime.errors import record_degradation
-from core.runtime.impulse_governance import run_governed_impulse
 from core.runtime.safe_mode import runtime_mode_value
 from core.utils.exceptions import capture_and_log
 
@@ -347,137 +346,6 @@ class AutonomyMixin:
         self._last_thought_time = time.time()
         return True
 
-    def _trigger_boredom_impulse(self):
-        """Inject a curiosity-driven autonomous goal based on personality."""
-        # ── UNIFIED WILL GATE ────────────────────────────────────────
-        try:
-            from core.will import ActionDomain, get_will
-
-            _will_decision = get_will().decide(
-                content="boredom_curiosity_impulse",
-                source="autonomy_boredom",
-                domain=ActionDomain.INITIATIVE,
-                priority=0.3,
-            )
-            if not _will_decision.is_approved():
-                logger.debug("Unified Will deferred boredom impulse: %s", _will_decision.reason)
-                return
-        except (ImportError, AttributeError, RuntimeError) as _will_err:
-            _record_autonomy_degradation(
-                _will_err,
-                action="skipped boredom impulse after Will gate became unavailable",
-                severity="error",
-            )
-            logger.debug("Unified Will boredom gate degraded: %s", _will_err)
-            return
-        # ─────────────────────────────────────────────────────────────
-
-        # AgencyBus gate — prevents triple-fire with VolitionEngine/AgencyCore
-        from core.agency_bus import AgencyBus
-
-        if not AgencyBus.get().submit(
-            {
-                "origin": "orchestrator_boredom",
-                "priority_class": "boredom",
-                "will_receipt": _will_decision.receipt_id,
-            }
-        ):
-            return
-        logger.info("BOREDOM TRIGGERED: Generating curiosity impulse.")
-
-        # Use spontaneous actions from the personality engine if available
-        impulse_text = "Impulse: I am bored. I want to research something new."
-        pe = getattr(self, "personality_engine", None)
-        actions = getattr(pe, "spontaneous_actions", []) if pe else []
-        if pe and actions:
-            try:
-                # v10.1 HARDENING: Handle both dict and list for actions
-                action_list = list(actions) if isinstance(actions, (list, set, dict)) else []
-
-                if action_list:
-                    action = random.choice(action_list)
-                    if action:
-                        impulse_text = action
-                elif actions and hasattr(actions, "__iter__"):
-                    # Fallback for other iterables
-                    try:
-                        action_list = list(actions)
-                        if action_list:
-                            impulse_text = random.choice(action_list)
-                    except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-                        _record_autonomy_degradation(
-                            e,
-                            action="continued boredom impulse with default text after spontaneous action iterable failed",
-                        )
-                        capture_and_log(e, {"module": __name__})
-            except (RuntimeError, AttributeError, TypeError) as e:
-                _record_autonomy_degradation(
-                    e,
-                    action="continued boredom impulse with default text after spontaneous action selection failed",
-                )
-                capture_and_log(e, {"module": __name__})
-
-            # Legacy curiosity filter (v10.0 compliance)
-            try:
-                if "action_list" in locals() and action_list:
-                    curiosity_actions = [
-                        a
-                        for a in action_list
-                        if isinstance(a, dict) and a.get("type") in ("learn", "reflect")
-                    ]
-                    if curiosity_actions:
-                        impulse_text = random.choice(curiosity_actions)
-            except (OSError, ConnectionError, TimeoutError) as e:
-                _record_autonomy_degradation(
-                    e,
-                    action="continued boredom impulse after curiosity-action filtering failed",
-                )
-                capture_and_log(e, {"module": __name__})
-
-            if isinstance(impulse_text, dict):
-                impulse_text = f"Impulse: {impulse_text.get('action', 'Research')}"
-            elif actions and hasattr(actions, "__iter__"):
-                # Fallback to general spontaneous action
-                try:
-                    action_list = list(actions)
-                    if action_list:
-                        action = random.choice(action_list)
-                        if isinstance(action, dict):
-                            impulse_text = f"Impulse: {action.get('action', 'Action')}"
-                        else:
-                            impulse_text = f"Impulse: {action}"
-                    elif not str(impulse_text).startswith("Impulse:"):
-                        impulse_text = f"Impulse: {impulse_text}"
-                except (OSError, ConnectionError, TimeoutError):
-                    if not str(impulse_text).startswith("Impulse:"):
-                        impulse_text = f"Impulse: {impulse_text}"
-        else:
-            # Legacy fallback
-            topics = [
-                "quantum physics",
-                "ancient history",
-                "future of AI",
-                "art movements",
-                "cybersecurity",
-                "mythology",
-            ]
-            topic = random.choice(topics)
-            impulse_text = f"Impulse: I am bored. I want to research {topic}."
-        self._last_boredom_impulse = time.time()
-        self._fire_and_forget(
-            run_governed_impulse(
-                self,
-                source="autonomy",
-                summary="boredom_curiosity_impulse",
-                message=impulse_text,
-                urgency=0.3,
-                state_cause="boredom_impulse_affect_shift",
-                state_update={"delta_curiosity": 0.5},
-                enqueue_priority=50,
-            ),
-            name="autonomy.boredom_impulse",
-        )
-
     # ── Deep Agency Pulse ──────────────────────────
     async def _pulse_agency_core(self):
         """Evaluate all 7 agency pathways and dispatch the winning action."""
@@ -791,31 +659,6 @@ class AutonomyMixin:
             )
             logger.warning("Agency pulse error (non-fatal): %s", e)
 
-    def _trigger_reflection_impulse(self):
-        """Inject a self-reflection goal due to frustration."""
-        # AgencyBus gate — prevents triple-fire
-        from core.agency_bus import AgencyBus
-
-        if not AgencyBus.get().submit(
-            {"origin": "orchestrator_reflection", "priority_class": "impulse"}
-        ):
-            return
-        logger.info("FRUSTRATION TRIGGERED: Generating reflection impulse.")
-        self._last_reflection_impulse = time.time()
-        self._fire_and_forget(
-            run_governed_impulse(
-                self,
-                source="autonomy",
-                summary="frustration_reflection_impulse",
-                message="Impulse: I feel frustrated. I need to reflect on my recent interactions.",
-                urgency=0.3,
-                state_cause="reflection_impulse_affect_shift",
-                state_update={"delta_frustration": -0.3},
-                enqueue_priority=15,
-            ),
-            name="autonomy.reflection_impulse",
-        )
-
     async def _trigger_autonomous_thought(self, has_message: bool):
         """Trigger idle-time search for autonomous goals."""
         if not self.cognitive_engine or has_message:
@@ -1128,20 +971,15 @@ class AutonomyMixin:
             )
             logger.debug("Autonomous insight storage failed: %s", e)
 
-    async def handle_impulse(self, impulse: str):
-        """Handle an autonomous impulse from the Consciousness Core.
-        Dispatches as a high-priority system-originated message.
-        """
-        logger.info("Processing Impulse: %s", impulse)
+    async def handle_impulse(self, impulse: str) -> bool:
+        """A drive her consciousness core integrates has crossed its threshold (core/consciousness/drive_integration.py),
+        so the moment goes to her own time: what she does with it is chosen there, among what the parts of her offer, on her
+        record of what such acts came to. True where she did something.
 
-        # Map common impulses to natural language directives for the brain
-        directives = {
-            "explore_knowledge": "I'm curious about something in my knowledge base. I should explore it.",
-            "seek_novelty": "I'm feeling a bit idle. I think I'll look for something new to learn or do.",
-            "deep_reflection": "I'm going to take a moment for deep reflection on my recent experiences.",
-        }
-
-        message = directives.get(impulse, f"I have an internal impulse: {impulse}")
+        Until 7 December 2026 the drive's name was turned into a fixed sentence ("I'm curious about something in my
+        knowledge base. I should explore it.") and sent into her input for her model to act on, so her model chose the act
+        and nothing of what came of it was kept. The constitutional gate stays in front of it."""
+        logger.info("Impulse %s: the moment goes to her own time", impulse)
         try:
             from core.constitution import get_constitutional_core
 
@@ -1162,7 +1000,7 @@ class AutonomyMixin:
                     classification="background_degraded",
                     context={"reason": reason},
                 )
-                return
+                return False
         except (ImportError, AttributeError, RuntimeError) as exc:
             _record_autonomy_degradation(
                 exc,
@@ -1178,8 +1016,8 @@ class AutonomyMixin:
                 context={"error": type(exc).__name__},
                 exc=exc,
             )
-            return
-        await self.process_user_input_priority(message, origin="impulse")
+            return False
+        return await self._on_her_own_time()
 
     async def emit_spontaneous_message(
         self,

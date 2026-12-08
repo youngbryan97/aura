@@ -229,8 +229,6 @@ class BootResilienceMixin:
         # Initialize timing attributes
         now_mono = time.monotonic()
         self._last_thought_time = now_mono
-        self._last_boredom_impulse = now_mono
-        self._last_reflection_impulse = now_mono
         self._last_pulse = now_mono
         self._last_health_check = now_mono
         self._last_volition_poll = 0

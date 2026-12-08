@@ -300,8 +300,6 @@ class OrchestratorBootMixin(
     _last_thought_time: float
     _last_pulse: float
     _last_health_check: float
-    _last_boredom_impulse: float
-    _last_reflection_impulse: float
     _last_heartbeat_write: float
     _last_user_interaction_time: float
     _current_thought_task: asyncio.Task | None
@@ -468,8 +466,6 @@ class OrchestratorBootMixin(
         self._last_thought_time = now
         self._last_pulse = now
         self._last_health_check = now
-        self._last_boredom_impulse = now
-        self._last_reflection_impulse = now
         self._last_heartbeat_write = now
         self._last_user_interaction_time = now
         self.conversation_history = []

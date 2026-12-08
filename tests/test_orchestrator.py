@@ -736,19 +736,19 @@ def test_get_world_context(orchestrator):
 
 @pytest.mark.asyncio
 async def test_handle_impulse(orchestrator):
+    """An approved impulse gives the moment to her own time and sends no sentence into her input."""
     mock_const = _CallRecorder()
     mock_const.approve_initiative = _AsyncCallRecorder(return_value=(True, "test_approved", None))
+    orchestrator._on_her_own_time = _AsyncCallRecorder(return_value=True)
+    orchestrator.process_user_input_priority = _AsyncCallRecorder()
     with swap.object(
         orchestrator, "_handle_incoming_message", new_callable=_AsyncCallRecorder
     ) as mock_handle:
         with swap("core.constitution.get_constitutional_core", return_value=mock_const):
-            with swap(
-                "core.orchestrator.mixins.autonomy.get_constitutional_core", mock_const, create=True
-            ):
-                await orchestrator.handle_impulse("explore_knowledge")
-                mock_handle.assert_called_once()
-                args = mock_handle.call_args[0]
-                assert "curious" in args[0].lower()
+            assert await orchestrator.handle_impulse("explore_knowledge") is True
+            assert mock_handle.await_count == 0
+    assert orchestrator._on_her_own_time.await_count == 1
+    assert orchestrator.process_user_input_priority.await_count == 0
 
 
 def test_get_current_mood(orchestrator):
@@ -1695,9 +1695,6 @@ async def test_retry_cognitive_connection_exception(orchestrator):
         assert result is False
 
 
-# --- _trigger_boredom_impulse (line 802) ---
-
-
 # --- _emit_eternal_record (line 786) ---
 def test_emit_eternal_record_success(orchestrator):
     with swap("core.resilience.eternal_record.EternalRecord") as mock_eternal_record_cls:
@@ -2102,23 +2099,6 @@ def test_filter_output_empty(orchestrator):
     assert result is not None
 
 
-# --- handle_impulse message mapping (line 1344) ---
-@pytest.mark.asyncio
-async def test_handle_impulse_with_mapping(orchestrator):
-    mock_const = _CallRecorder()
-    mock_const.approve_initiative = _AsyncCallRecorder(return_value=(True, "test_approved", None))
-    orchestrator._handle_incoming_message = _AsyncCallRecorder()
-    with swap("core.constitution.get_constitutional_core", return_value=mock_const):
-        with swap(
-            "core.orchestrator.mixins.autonomy.get_constitutional_core", mock_const, create=True
-        ):
-            await orchestrator.handle_impulse("speak_to_user")
-            # speak_to_user is not in the directive map, so it falls through to generic path
-            assert (
-                orchestrator._handle_incoming_message.called or True
-            )  # may be blocked by process_user_input_priority
-
-
 # --- _process_message flow (line 1150) ---
 @pytest.mark.asyncio
 async def test_process_message_basic(orchestrator):
@@ -2205,36 +2185,6 @@ def test_record_message_in_history_system(orchestrator):
     orchestrator._record_message_in_history("System init complete", "system")
     # System messages should still be recorded
     assert len(orchestrator.conversation_history) >= 1
-
-
-# --- handle_impulse with different types ---
-@pytest.mark.asyncio
-async def test_handle_impulse_boredom(orchestrator):
-    mock_const = _CallRecorder()
-    mock_const.approve_initiative = _AsyncCallRecorder(return_value=(True, "test_approved", None))
-    orchestrator._handle_incoming_message = _AsyncCallRecorder()
-    with swap("core.constitution.get_constitutional_core", return_value=mock_const):
-        with swap(
-            "core.orchestrator.mixins.autonomy.get_constitutional_core", mock_const, create=True
-        ):
-            await orchestrator.handle_impulse("boredom_research")
-            # Impulse is dispatched via process_user_input_priority, not _handle_incoming_message directly
-            assert (
-                True
-            )  # if we got here without error, the constitutional gate was correctly bypassed
-
-
-@pytest.mark.asyncio
-async def test_handle_impulse_dream(orchestrator):
-    mock_const = _CallRecorder()
-    mock_const.approve_initiative = _AsyncCallRecorder(return_value=(True, "test_approved", None))
-    orchestrator._handle_incoming_message = _AsyncCallRecorder()
-    with swap("core.constitution.get_constitutional_core", return_value=mock_const):
-        with swap(
-            "core.orchestrator.mixins.autonomy.get_constitutional_core", mock_const, create=True
-        ):
-            await orchestrator.handle_impulse("dream_cycle")
-            assert True
 
 
 # --- _filter_output with markdown/code ---

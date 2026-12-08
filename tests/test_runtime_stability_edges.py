@@ -1383,8 +1383,6 @@ class TestMetabolicCoordinatorGuards(unittest.IsolatedAsyncioTestCase):
             swarm=None,
             _active_metabolic_tasks=set(),
             _last_thought_time=now,
-            _last_boredom_impulse=0.0,
-            _last_reflection_impulse=0.0,
             _last_pulse=now,
             _recovery_attempts=0,
         )

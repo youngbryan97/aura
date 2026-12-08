@@ -452,8 +452,6 @@ class RobustOrchestrator(
     boredom: int
     # State & Pacing (Monotonic for stability)
     _last_thought_time: float
-    _last_boredom_impulse: float
-    _last_reflection_impulse: float
     _last_pulse: float
     _last_health_check: float
     _last_user_interaction_time: float = 0.0  # Monotonic tracking

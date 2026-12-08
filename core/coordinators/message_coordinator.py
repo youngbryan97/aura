@@ -426,22 +426,6 @@ class MessageCoordinator:
         _trim_history(self.orch.conversation_history)
 
     # ------------------------------------------------------------------
-    # Impulses
-    # ------------------------------------------------------------------
-
-    async def handle_impulse(self, impulse: str):
-        """Handle an autonomous impulse from the Consciousness Core."""
-        impulse = _safe_text(impulse, max_chars=MAX_MESSAGE_CHARS)
-        logger.info("Processing impulse: %s", impulse)
-        directives = {
-            "explore_knowledge": "I'm curious about something in my knowledge base. I should explore it.",
-            "seek_novelty": "I'm feeling a bit idle. I think I'll look for something new to learn or do.",
-            "deep_reflection": "I'm going to take a moment for deep reflection on my recent experiences.",
-        }
-        message = directives.get(impulse, f"I have an internal impulse: {impulse}")
-        await self.process_user_input(message, origin="impulse")
-
-    # ------------------------------------------------------------------
     # Streaming
     # ------------------------------------------------------------------
 
