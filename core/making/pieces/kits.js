@@ -599,6 +599,8 @@ const records = {
   title: (k) => (k.fields || []).find((f) => f.kind === "words") || (k.fields || [])[0] || { name: "Name", kind: "words" },
   // The least a field holds, where there is one: what its form says, and what saving it holds to.
   least: (f) => (f.kind === "number" || f.kind === "money" ? 0 : null),
+  // What of its state is only where the person is looking: Undo never steps back through it.
+  looking: ["open", "find", "order", "only", "tab", "said"],
   begin: (c) => {
     const s = { next: 1, open: null, find: "", order: {}, only: {}, tab: ((c.kinds || [])[0] || {}).many || "", said: "" };
     for (const k of c.kinds || []) s[records.key(k.many)] = [];

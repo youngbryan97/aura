@@ -537,6 +537,7 @@ def records_program(kept: dict[str, Any]) -> dict[str, str]:
     """The program of an app on the records kit, written whole from what it keeps."""
     return {
         "initial": "initial() { return records.begin(this.kept()); }",
+        "looking": "looking() { return records.looking; }",
         "kept": "kept() {\n    return " + json.dumps(kept, indent=2, ensure_ascii=False).replace("\n", "\n    ") + ";\n  }",
         "update": "update(s, e) { records.step(s, e, this); }",
         "view": "view(s, ui) { return records.view(s, ui, this); }",
@@ -746,6 +747,7 @@ def engine_program(data: dict[str, Any]) -> dict[str, str]:
     """The program of an app on the engine, written whole from what it is made of; it ticks where any rule is done each moment."""
     program = {
         "initial": "initial() { return engine.begin(this.made()); }",
+        "looking": "looking() { return records.looking; }",
         "made": "made() {\n    return " + json.dumps(data, indent=2, ensure_ascii=False).replace("\n", "\n    ") + ";\n  }",
         "update": "update(s, e) { engine.step(s, e, this); }",
         "view": "view(s, ui) { return engine.view(s, ui, this); }",

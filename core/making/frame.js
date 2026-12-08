@@ -193,7 +193,7 @@ const Frame = (() => {
     // Figures stand under each other, and a table with nothing in it says so.
     table: (heads, rows) => { const all = rows || [], figures = (i) => all.length > 0 && all.every((r) => /^[-−+]?\s*[$€£]?\s*[-−]?[\d,. ]*\d\s*%?$/.test(String(r[i] ?? ""))), num = (i) => (figures(i) ? { class: "num" } : {});
       return node("div", { class: "scroll" }, [node("table", {}, [node("thead", {}, [node("tr", {}, (heads || []).map((h, i) => node("th", num(i), [h])))]), node("tbody", {}, all.length ? all.map((r) => node("tr", {}, r.map((c, i) => node("td", num(i), [c])))) : [node("tr", {}, [node("td", { class: "none", colspan: String((heads || []).length || 1) }, ["Nothing yet"])])])])]); },
-    tabs: (names, chosen, name) => node("div", { class: "tabs", role: "tablist" }, (names || []).map((n) => node("button", { type: "button", role: "tab", class: n === chosen ? "on" : "", do: [name, n] }, [n]))),
+    tabs: (names, chosen, name) => node("div", { class: "tabs", role: "tablist" }, (names || []).map((n) => node("button", { type: "button", role: "tab", "aria-selected": n === chosen ? "true" : "false", class: n === chosen ? "on" : "", do: [name, n] }, [n]))),
     progress: (value, of) => node("div", { class: "progress", role: "progressbar" }, [node("div", { style: `width:${Math.max(0, Math.min(100, (100 * value) / (of || 1)))}%` })]),
     bars: (rows) => { const top = Math.max(1e-9, ...(rows || []).map((r) => Number(r.value) || 0)); return node("div", { class: "bars" }, (rows || []).map((r) => node("div", { class: "bar" }, [node("span", { class: "bar-label" }, [r.label]), node("div", { class: "bar-track" }, [node("div", { class: "bar-fill", style: `width:${(100 * (Number(r.value) || 0)) / top}%` })]), node("span", { class: "bar-value" }, [String(typeof r.show === "string" || typeof r.show === "number" ? r.show : r.value)])]))); },
     lines: (points) => { const v = (points || []).map(Number), top = Math.max(1e-9, ...v), low = Math.min(0, ...v), n = Math.max(1, v.length - 1); return node("svg", { viewBox: "0 0 600 180", class: "lines" }, [node("polyline", { points: v.map((y, i) => `${(600 * i) / n},${175 - (170 * (y - low)) / (top - low || 1)}`).join(" "), fill: "none" })]); },
@@ -362,8 +362,12 @@ const Frame = (() => {
     const tools = el("div", "tools"); bar.appendChild(tools);
     const mark = (name) => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path"); svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("class", "ico"); svg.setAttribute("aria-hidden", "true"); path.setAttribute("d", ICONS[name]); svg.appendChild(path); return svg; };
     const tool = (label, hint, act, icon, tone) => { const b = el("button", "tool" + (tone ? " " + tone : "")); b.type = "button"; if (icon) b.appendChild(mark(icon)); b.appendChild(document.createTextNode(label)); b.title = hint; b.onclick = act; tools.appendChild(b); return b; };
-    const past = [];
-    const undo = tool("Undo", "Undo the last change", () => { if (past.length) { state = past.pop(); show(); keep(); } }, "undo");
+    // Undo steps back through what the app keeps, and never through where the person is looking. What a program says is only
+    // looking (looking(): the tab shown, a form open, what is found) is no change of its own, and stays as it is when a change
+    // is undone. LIVE 7 December 2026 in her film app, Undo after a removal and a move to another tab only moved back to the tab.
+    const past = [], looking = () => { try { return new Set((P.looking && P.looking()) || []); } catch (e) { return new Set(); } };
+    const kept_of = (st) => { const l = looking(); return JSON.stringify(st && typeof st === "object" ? Object.fromEntries(Object.entries(st).filter(([k]) => !l.has(k))) : st); };
+    const undo = tool("Undo", "Undo the last change", () => { if (past.length) { const was = past.pop(); for (const k of looking()) if (state && k in state) was[k] = state[k]; state = was; show(); keep(); } }, "undo");
     // What clears everything says so, and asks in the app's own look before it does. LIVE 28 November 2026, looking at an app of hers, she
     // said "Start over" was "a plain white button that looks identical to safe actions".
     tool("Start over", "Put everything back as it began", () => askFirst("Start over?", "Everything in it now will be cleared.", "Clear everything", () => { past.push(state); state = P.initial(); show(); keep(); }), "trash", "danger");
@@ -375,7 +379,7 @@ const Frame = (() => {
     let asked = null;
     const asking = () => { const d = main.querySelector("[role=dialog]"); if (d && d !== asked) { const first = d.querySelector("button, input, select, textarea"); if (first) first.focus(); } asked = d; };
     function show() { undo.disabled = !past.length; try { const v = unsaid(shown(state)); if (!was_shown || was_shown.tag !== v.tag) { main.textContent = ""; top = make(v); main.appendChild(top); } else fit(top, was_shown, v); was_shown = v; asking(); } catch (e) { problem(e); } }
-    function send(event, remember) { try { const before = remember ? JSON.parse(JSON.stringify(state)) : null; state = apply(state, event); if (before && JSON.stringify(before) !== JSON.stringify(state)) { past.push(before); if (past.length > 100) past.shift(); } show(); keep(); } catch (e) { problem(e); } }
+    function send(event, remember) { try { const before = remember ? JSON.parse(JSON.stringify(state)) : null; state = apply(state, event); if (before && kept_of(before) !== kept_of(state)) { past.push(before); if (past.length > 100) past.shift(); } show(); keep(); } catch (e) { problem(e); } }
     const up = (t, what) => { while (t && t !== main && t["__" + what] == null) t = t.parentNode; return t && t !== main ? t : null; };
     main.addEventListener("click", (e) => { const t = up(e.target, "do"); if (t && t.tagName !== "INPUT") send({ type: "do", name: t.__do[0], value: t.__do[1] }, true); });
     main.addEventListener("change", (e) => { const t = e.target; if (t.__do) send({ type: "do", name: t.__do[0], value: t.__do[1] }, true); else if (t.__in && (t.type === "checkbox" || t.tagName === "SELECT")) send({ type: "input", name: t.__in, value: t.type === "checkbox" ? t.checked : t.value }, true); });
@@ -924,7 +928,7 @@ const Frame = (() => {
         // What its pieces call of it is reached as well: LIVE 6 December 2026 a plant keeper's noted and more, which the records
         // piece calls for a row's badges and what stands above the lists, were said to be reached by nothing, which the maker
         // takes out wherever that leaves it no worse.
-        const roots = ["initial", "update", "view", "derived", "draw", "score", "over", "hud", "targets", ...(P.called_by_its_pieces || [])].filter((k) => named.includes(k)), seen = new Set(roots), edge = [...roots];
+        const roots = ["initial", "update", "view", "derived", "looking", "draw", "score", "over", "hud", "targets", ...(P.called_by_its_pieces || [])].filter((k) => named.includes(k)), seen = new Set(roots), edge = [...roots];
         while (edge.length) for (const k of reaches(edge.pop())) if (!seen.has(k)) { seen.add(k); edge.push(k); }
         const unused = named.filter((k) => !seen.has(k));
         must(!unused.length, `${unused.slice(0, 8).join(", ")}: written in it, and nothing it does reaches ${unused.length > 1 ? "them" : "it"}; use ${unused.length > 1 ? "them" : "it"} where meant, or take ${unused.length > 1 ? "them" : "it"} out`); });

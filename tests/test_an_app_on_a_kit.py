@@ -391,3 +391,40 @@ def test_where_her_mind_builds_it_on_no_kit_her_model_designs_it_and_her_mind_he
     assert heard_with[0] is None and len(heard_with) == 2 and isinstance(heard_with[1], Design), \
         "asked before it was designed, and again with her model's design, which it hears and which decides nothing"
     assert Named not in asked_of_her_model and design.name == "Plants" and not design.course
+
+
+def test_undo_steps_back_through_what_is_kept_and_never_through_where_one_is_looking(tmp_path, monkeypatch):
+    """LIVE 7 December 2026 in her film app: a person was removed and the Films tab opened, and Undo only went back to the
+    other tab. Opening a form and moving between tabs are no changes, and a change undone leaves the tab where it is."""
+    from core.making import what_an_app_keeps, what_an_app_works_out
+
+    monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: _Read(_DINNER))
+    monkeypatch.setattr(what_an_app_works_out, "read", lambda asked, kinds: [])
+
+    async def run(browser):
+        made = maker._Maker("dinner", ask=None, write=None, work=Work("w", "Dinner"), folder=tmp_path, browser=browser)
+        about = "The guests, their allergies and the dishes."
+        design = await made._on_a_kit(_app("Dinner Party", about), kit_for(_app("Dinner Party", about)))
+        page = await browser.new_page()
+        try:
+            await page.set_content(page_of(design, maker.assembled(maker.kit_named(design.pieces[0]).written(design.course))))
+            undo = page.locator("header .tool:has-text('Undo')")
+            seen = {"at first": await undo.is_disabled()}
+            await page.click("main button:has-text('Add guest')")
+            seen["a form opened"] = await undo.is_disabled()
+            await page.fill("input[placeholder='What the guest is called']", "Ana")
+            await page.keyboard.press("Enter")
+            await page.click("[role=tab]:has-text('Dishes')")
+            await undo.click()
+            seen["tab after undo"] = await page.locator("[role=tab][aria-selected=true]").inner_text()
+            seen["undone"] = await undo.is_disabled()
+            await page.click("[role=tab]:has-text('Guests')")
+            seen["guests"] = await page.locator("main").inner_text()
+            return seen
+        finally:
+            await page.close()
+
+    seen = _in_a_browser(run)
+    assert seen["at first"] and seen["a form opened"], seen
+    assert "Dishes" in seen["tab after undo"] and seen["undone"], seen
+    assert "No guests yet" in seen["guests"] and "Ana" not in seen["guests"], seen
