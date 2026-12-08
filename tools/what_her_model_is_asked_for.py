@@ -26,10 +26,12 @@ choose, a number scores, and anything else fills.
 
 What this cannot see, it does not say:
 
-- an answer is not followed into another file, into a function whose name two in its file share, or back to what
-  called the function that asked. So ``words`` means that nothing was seen in what was followed. Until 1 December 2026
-  it was not followed out of the function that asked, and a yes or no was missed where it had a name before it was
-  returned: her model's word on whether a step came out, and the whole of a plan it wrote, were down as words;
+- an answer is not followed into another file, or into a function whose name two in its file share. So ``words``
+  means that nothing was seen in what was followed. Until 1 December 2026 it was not followed out of the function that
+  asked, and a yes or no was missed where it had a name before it was returned: her model's word on whether a step came
+  out, and the whole of a plan it wrote, were down as words. Until 7 December 2026 it was not followed back to what
+  called the function that asked, and a helper that returned her model's words hid what its callers did with them: a
+  surprise her model rated, and the beliefs it wrote out of a tool's result, were down as words;
 - an empty answer is no failure to ask, and what is done with one is not found. Nor is whether any ask was made, or
   fell back, while she ran. ``--ran`` sets the map beside her record of that (core/runtime/who_asks_her_model.py);
 - a use is not by itself a fault. Reading words into a form that exact checks then judge is what her model is for. Each
@@ -249,6 +251,8 @@ class _Followed(ast.NodeVisitor):
         self.held: set[str] = set(given)
         #: Those that are a yes or no read out of it.
         self.verdicts: set[str] = set()
+        #: Whether any of it is returned, so that what called this has it too.
+        self.returned = False
         self.uses: set[str] = set()
         self.seen: set[str] = set()
         # An answer is held by a name, and then by whatever is made from that name, until nothing more is.
@@ -343,6 +347,8 @@ class _Followed(ast.NodeVisitor):
         for test in tests:
             if self._carries(test) and not self._only_whether_there_is_one(test):
                 self._found(CHOOSES, test)
+        if isinstance(node, ast.Return) and node.value is not None and self._carries(node.value):
+            self.returned = True
         if isinstance(node, ast.Return) and node.value is not None and (
                 self._returns_a_verdict(node.value)
                 or any(isinstance(one, ast.Name) and one.id in self.verdicts for one in ast.walk(node.value))):
@@ -416,6 +422,35 @@ def _own_calls(scope: ast.AST) -> Iterable[ast.Call]:
         yield from _own_calls(one)
 
 
+class _Returned:
+    """What is done with an answer in the functions of its file that called the one that returned it, and in those that
+    called them where they return it too. Which is called is known only where one function of the file has its name, and
+    only for a call of its own: a plain name, or one on ``self`` or ``cls``."""
+
+    def __init__(self, tree: ast.AST, functions: dict[str, ast.AST]) -> None:
+        self.functions = functions
+        self.callers = [(name, scope, call) for name, scope in _scopes(tree) for call in _own_calls(scope)]
+        self.been: set[int] = set()
+        self.uses: set[str] = set()
+        self.seen: set[str] = set()
+
+    def to(self, scope: ast.AST) -> None:
+        called = getattr(scope, "name", "")
+        if self.functions.get(called) is not scope or id(scope) in self.been:
+            return
+        self.been.add(id(scope))
+        for name, caller, call in self.callers:
+            its_own = isinstance(call.func, ast.Name) or (
+                isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) and call.func.value.id in {"self", "cls"})
+            if _name(call.func) != called or not its_own:
+                continue
+            there = _Followed(call, caller, self.functions)
+            self.uses |= there.uses
+            self.seen |= {f"{use} in {name}, which called {called}" if " in " not in use else use for use in there.seen}
+            if there.returned:
+                self.to(caller)
+
+
 def asks_in(source: str, file: str) -> list[Ask]:
     """Every ask of her model in a module's source."""
     try:
@@ -436,12 +471,15 @@ def asks_in(source: str, file: str) -> list[Ask]:
             if not way:
                 continue
             followed = _Followed(call, scope, functions)
-            uses = set(followed.uses)
+            back = _Returned(tree, functions)
+            if followed.returned:
+                back.to(scope)
+            uses = set(followed.uses) | back.uses
             for one in [*given[1:2], *(k.value for k in call.keywords if k.arg in {"schema", "shape", "response_model"})]:
                 uses |= _fields_choose(one, forms)
             found.append(Ask(file=file, function=name, line=call.lineno, way=way,
                              uses=tuple(sorted(uses)) or (WORDS,), when_it_fails=_when_it_fails(call, scope),
-                             seen=tuple(sorted(followed.seen))))
+                             seen=tuple(sorted(followed.seen | back.seen))))
     return found
 
 

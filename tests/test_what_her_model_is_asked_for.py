@@ -98,6 +98,27 @@ def test_an_answer_is_followed_into_the_functions_of_its_file_that_it_is_given_t
     assert _uses("return self.other.read(1, words=await brain.think(text))\n", reads) == (census.WORDS,)
 
 
+def test_an_answer_returned_is_followed_back_to_what_called_for_it() -> None:
+    """As a surprise was: a helper returned her model's words, and the function that called it read a number out of them
+    (core/world_model/expectation_engine.py, until 7 December 2026)."""
+    helper = "async def asks(self, brain, text):\n    said = await brain.think(text)\n    return str(said or '')\n"
+    surprise = "async def surprise(self, text):\n    return float(await self.asks(None, text))\n"
+    (ask,) = asks_in(helper + surprise, "core/made_up.py")
+    assert ask.uses == (census.SCORES,) and ask.seen == ("scores at 5 in surprise, which called asks",)
+    # Back through one that returns it too, and once only where one calls itself.
+    passes_on = "async def passes_on(self, text):\n    return await self.asks(None, text)\n"
+    tests = "async def tests(self, text):\n    if await passes_on(text) == 'go':\n        self.go()\n"
+    again = "async def again(self, text):\n    await self.again(text)\n    return await self.asks(None, text)\n"
+    assert asks_in(helper + passes_on + tests + again, "core/made_up.py")[0].uses == (census.CHOOSES,)
+    # Not where nothing of it is returned, where two have its name, or where the call is something else's.
+    keeps = "async def asks(self, brain, text):\n    self.kept = await brain.think(text)\n    return None\n"
+    assert asks_in(keeps + surprise, "core/made_up.py")[0].uses == (census.WORDS,)
+    two = helper + surprise + "class Other:\n    async def asks(self, brain, text):\n        return text\n"
+    assert asks_in(two, "core/made_up.py")[0].uses == (census.WORDS,)
+    elsewhere = "async def surprise(self, text):\n    return float(await self.other.asks(None, text))\n"
+    assert asks_in(helper + elsewhere, "core/made_up.py")[0].uses == (census.WORDS,)
+
+
 def test_one_ask_is_not_taken_for_another() -> None:
     source = textwrap.dedent("""
         async def asks(brain, text):
