@@ -114,7 +114,7 @@ def _pre_gate_unavailable_response(gate: str) -> JSONResponse:
     )
 
 
-def _mark_http_turn_served(outcome: Any, response: Any) -> None:
+def _mark_http_turn_served(outcome: Any, response: Any, *, said: str = "") -> None:
     """Record what the person actually received, from the response itself."""
 
     if outcome is None:
@@ -129,6 +129,7 @@ def _mark_http_turn_served(outcome: Any, response: Any) -> None:
                 status = str(data.get("status") or "")
                 live_contract = data.get("live_turn_contract")
                 if isinstance(live_contract, dict):
+                    serialized = bool(said and served and observed_capability_response_matches(said, served, status))
                     outcome.record_receipt(
                         "served_response_authority",
                         {
@@ -149,7 +150,7 @@ def _mark_http_turn_served(outcome: Any, response: Any) -> None:
                             "delivery_verified": live_contract.get(
                                 "answer_delivery_proven"
                             )
-                            is True,
+                            is True or serialized,
                         },
                     )
         if served.strip():

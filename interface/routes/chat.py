@@ -7076,7 +7076,7 @@ async def api_chat(
                     _turn = await _api_chat_turn(body, request)
                 _turn = _chat_delivery._no_empty_answer_leaves_this_boundary(_turn, only_owned_notice=True)
                 _served = await _apply_recorded_answer(visible_user_message, _turn)
-                _mark_http_turn_served(_turn_outcome, _served)
+                _mark_http_turn_served(_turn_outcome, _served, said=visible_user_message)
                 read_ahead_of_the_next_turn(
                     visible_user_message, _served, client=her_client(), good_for_s=_resume_is_good_for_s(),
                 )

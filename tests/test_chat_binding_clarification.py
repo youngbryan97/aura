@@ -810,7 +810,7 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     from core.cognition import invoking_herself
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from core.skills import http_request
-    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_preflight
+    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_http_shapes, chat_preflight
 
     registration = _registration(http_request.HttpRequestSkill, "external_io")
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
@@ -820,7 +820,13 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
                 "content": b"server body", "response_body_limit_exceeded": bounded}
 
     async def dispatch(name, arguments, **kwargs):
-        return await http_request.HttpRequestSkill().execute(arguments)
+        from core.transparency.dev_mode import DevMode
+
+        dev = DevMode()
+        trace = await dev.record_tool_execution(name, arguments)
+        result = await http_request.HttpRequestSkill().execute(arguments)
+        await dev.complete_tool_execution(trace, result)
+        return result
 
     async def log_exchange(*args, **kwargs):
         return None
@@ -828,14 +834,19 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     monkeypatch.setattr(http_request, "request_public_http", transport)
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
     monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
-    with _owned_turn(), bind_turn(TurnOutcome()):
-        result = await chat_bound_operation.run_bound_operation(f"{method} https://example.org/tide")
+    with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
+        said = f"{method} https://example.org/tide"
+        result = await chat_bound_operation.run_bound_operation(said)
+        chat_http_shapes._mark_http_turn_served(outcome, result, said=said)
+        receipt = outcome.finalize(subsystem="chat")
     payload = json.loads(result.body)
     assert payload["status"] == "bound_operation_observed"
     assert payload["response"].startswith(f"HTTP {status}")
     assert ("server body" in payload["response"]) is complete
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
     assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert receipt.status.is_success is complete
+    assert receipt.handled_task_failure is not complete
 
 
 def test_default_inquiry_binds_owned_topic_without_assuming_one_for_other_requests(monkeypatch):

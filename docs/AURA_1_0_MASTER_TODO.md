@@ -9845,6 +9845,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     refutation, invariant discovery and witness policies across the same F25 consumers.
   - [Sealed unified binding assessment](F25_SYMBOLIC_REASONING_PLAN.md#sealed-unified-binding-assessment-7-december-2026)
     failed the held-out gate on 7 December 2026. The plan records the sealed revision, both digests, and all 50 outcomes.
+  - The [December 8 assessment](F25_SYMBOLIC_REASONING_PLAN.md#passing-post-repair-unified-binding-assessment-8-december-2026)
+    passed the agreed gate. The signed desktop returned both HTTP 200 and HTTP 404 with zero model generation.
+    The inspected download and endpoint-status requests still need a typed reply or artifact handoff after acquisition.
   - A part of her proposes where it can set the problem up, or holds something that bears on it, and is silent where it
     cannot. No words are matched, and no table says which part takes which question. What comes of each is kept, and it
     says which parts are worth asking about what, and which tool to use.

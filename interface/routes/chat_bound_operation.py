@@ -169,6 +169,10 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
     if name == HttpRequestSkill.name:
         if type(status_code) is not int or not 100 <= status_code <= 599:
             return await notice("The request returned without an HTTP status.", "operation_unverified")
+        if response_observed and result.get("ok") is not True:
+            turn.record_error(f"HTTP {status_code} response received" + (
+                " with the body limit exceeded" if result.get("truncated") is True else ""
+            ), retryable=effect_scope == "read_only" and (status_code >= 500 or status_code in {408, 429}))
         lines = [f"HTTP {status_code}"]
         if content_type := result.get("content_type"):
             lines.append(str(content_type))
