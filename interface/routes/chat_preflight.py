@@ -1006,7 +1006,9 @@ async def _run_chat_turn_memory_log_item(
 
         stored = str(payload.get("tool_receipts_json") or "")
         receipts = json.loads(stored) if stored else None  # None for an item queued without them: the old reading
-        admission = assess_conversation_learning_admission(user_message, aura_response, tool_receipts=receipts)
+        admission = await asyncio.to_thread(
+            assess_conversation_learning_admission, user_message, aura_response, tool_receipts=receipts,
+        )
         from core.memory.chat_turn_logger import (
             local_chat_turn_learning_rejection_reason,
             log_chat_turn_auto,

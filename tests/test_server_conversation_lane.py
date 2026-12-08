@@ -14211,12 +14211,23 @@ async def test_completed_exchange_delegates_learning_to_durable_outbox(monkeypat
 
 @pytest.mark.asyncio
 async def test_memory_outbox_applies_complete_conversation_experience_once(monkeypatch):
+    import threading
+
+    from core.conversation import response_reliability
     from core.memory import chat_turn_logger
     from core.runtime import conversation_support
     from interface.routes import chat as chat_routes
 
     logged = AsyncCallFixture(return_value=True)
     experience = AsyncCallFixture()
+    loop_thread = threading.get_ident()
+    read_admission = response_reliability.assess_conversation_learning_admission
+
+    def check_admission(*args, **kwargs):
+        assert threading.get_ident() != loop_thread
+        return read_admission(*args, **kwargs)
+
+    monkeypatch.setattr(response_reliability, "assess_conversation_learning_admission", check_admission)
 
     class _Coordinator:
         async def on_chat_turn(self, *_args, **_kwargs):
