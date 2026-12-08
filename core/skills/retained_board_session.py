@@ -43,6 +43,10 @@ class WindowGame:
     session: BoardSession
     opening_words: str = ""
     turn_weights: list[float] = field(default_factory=list)
+    #: What the game was begun for, kept with it: the application it was begun in, whether it was a game of her own
+    #: practice, and the settings set for it. A practice game kept at the end of its time goes on in her next one, and
+    #: what it comes to counts at the settings it was begun at.
+    kept_for: dict[str, Any] = field(default_factory=dict)
 
 
 def _path(app_key: str) -> Path:
@@ -72,6 +76,7 @@ def _record(playing: WindowGame) -> dict[str, Any]:
     return {
         "opening_words": playing.opening_words,
         "turn_weights": getattr(playing, "turn_weights", []),
+        "kept_for": dict(getattr(playing, "kept_for", {}) or {}),
         "lattice": asdict(seat.lattice),
         "side": seat.her_seen_side,
         "looks": seat.looks.as_memory(),
@@ -143,7 +148,8 @@ def _restore(data: dict[str, Any], owner: tuple[int, int]) -> WindowGame | None:
         if move is None or not 0 <= act < len(game.did.acts) or confirmed is not None:
             return None
         session.pending = (move, act)
-    return WindowGame(owner, seat, session, data["opening_words"], list(data.get("turn_weights", [])))
+    return WindowGame(owner, seat, session, data["opening_words"], list(data.get("turn_weights", [])),
+                      dict(data.get("kept_for") or {}))
 
 
 def load(app_key: str, owner: tuple[int, int], process_started: float) -> WindowGame | None:
@@ -177,6 +183,29 @@ def _write(app_key: str, owner: tuple[int, int], process_started: float, playing
     source = "retained_board_session.save"
     with local_internal_governed_scope(source, constraints={"application": app_key}):
         InJson(_path(app_key)).put(AKeptCheckpoint.of(_SCHEMA, payload, trigger=ATrigger.TOOL_RAN))
+
+
+def kept_for(app_key: str) -> tuple[tuple[int, int], dict[str, Any]] | None:
+    """The window the game kept for ``app_key`` was played in, and what it was begun for (``WindowGame.kept_for``),
+    read without that window: None where no game is kept there or it could not be read."""
+    try:
+        path = _path(app_key)
+        if not path.exists():
+            return None
+        held = InJson(path).get(_SCHEMA)
+        if held is None or held.state.get("version") != _VERSION or not isinstance(held.state.get("game"), dict):
+            return None
+        pid, number = held.state["owner"][:2]
+        return (int(pid), int(number)), dict(held.state["game"].get("kept_for") or {})
+    except (AtomicWriteError, WhatCameBackIsNotWhatWentIn, AttributeError, IndexError, KeyError, OSError, TypeError,
+            ValueError) as exc:
+        logger.info("the board session kept for %s was not read: %s", app_key, exc)
+        return None
+
+
+def let_go(app_key: str) -> None:
+    """The game kept for ``app_key`` let go, whatever window it was kept for. Blocks; run it in a thread."""
+    _write(app_key, (0, 0), 0.0, None)
 
 
 async def save(app_key: str, owner: tuple[int, int], process_started: float, playing: WindowGame | None) -> None:

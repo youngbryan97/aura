@@ -489,6 +489,17 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
 
     from .screen_pursuit_a_setting import FOR_HER_PRACTICE
 
+    # What the game was begun for goes with it, so a game of her practice kept at the end of her time is gone on with
+    # in her next, and what it comes to counts at the setting it was begun at.
+    if retained is None:
+        playing.kept_for = {"target_app": target_app, "app_key": app_key, "practice": bool(FOR_HER_PRACTICE.get()),
+                            "settings_set": dict(keep.get("settings_set") or {})}
+    elif retained.kept_for.get("settings_set") and not keep.get("settings_set"):
+        keep["settings_set"] = dict(retained.kept_for["settings_set"])
+    # A game of her practice on a board with no clock is kept at the end of her time to go on from in her next practice
+    # game, at the pace it was begun at; on a clock, the game's own time runs on without her, and it is put away.
+    goes_on_after = bool(FOR_HER_PRACTICE.get())
+
     still_hers = None
     screen_back = None
     their_use = None
@@ -645,9 +656,16 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          endings=kept.get("endings"), read_end=read_end, session=playing.session,
                                          still_hers=still_hers, screen_back=screen_back, goes=goes,
                                          # A game is paced as one pursuit of hers runs, not by the end it may run to.
-                                         paced_s=time_for())
+                                         paced_s=time_for(), goes_on_after=goes_on_after)
         if came.get("ended") == "resume unavailable":
             return came
+        if goes_on_after and came.get("ended") == "out of time" and not came.get("on_a_clock"):
+            # Her count of a clock is kept only once she has read one, which a turn early in a game may not have: the
+            # board is looked at for one before the game is kept as if it had none.
+            try:
+                came["on_a_clock"] = await clock() is not None
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                logger.info("the board was not looked at for a clock as her time ended (%s)", exc)
         if retained is not None:
             came["moves_before_resume"] = moves_before_resume
         came["the_window_when_it_began"] = (await began)[:WORDS_KEPT]
@@ -658,8 +676,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         playing.session.checkpoint = None
         try:
             going.ends()
-            if (came.get("ended") in (*GAME_OVER, "not answered")
-                    or (FOR_HER_PRACTICE.get() and came.get("ended") == "out of time")):
+            if came.get("ended") in (*GAME_OVER, "not answered") or _put_away(came):
                 _SUSPENDED_GAMES.pop(app_key, None)
                 await save(None)
             elif playing.session.in_progress or playing.session.pending is not None:
@@ -737,7 +754,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # open it is what the next practice game finds. LIVE 29 November 2026 a practice game left half played at 13:31
     # was still open at 17:34, its board showing where it began, and the next practice game spent its 14 minutes
     # finding no move on it and no way on to another.
-    put_away = FOR_HER_PRACTICE.get() and came.get("ended") == "out of time"
+    put_away = _put_away(came)
     if put_away:
         _SUSPENDED_GAMES.pop(app_key, None)
     elif came.get("ended") not in GAME_OVER and playing.session.in_progress and not came.get("her_record_put_back"):
@@ -751,6 +768,60 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         if not put_away:
             _tell(f"That's the game. I've closed {target_app}." if came["closed"] else "That's the game.", news=True)
     return came
+
+
+def _put_away(came: dict[str, Any]) -> bool:
+    """Whether a game of her practice that her time ran out on is put away: where the board showed a clock, which runs
+    on without her. With none, it is kept to go on from in her next practice game (``a_practice_game_kept``)."""
+    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
+
+    return bool(FOR_HER_PRACTICE.get() and came.get("ended") == "out of time" and came.get("on_a_clock", True))
+
+
+def a_practice_game_kept(target_app: str) -> dict[str, Any] | None:
+    """What the game of her practice kept in ``target_app`` was begun for, where one is kept there and its window is
+    still open; None otherwise. A kept game whose window has gone is let go here, so her next practice game begins
+    afresh. Blocks; run it in a thread."""
+    from core.capabilities import window_server
+
+    from . import retained_board_session as checkpoints
+
+    kept: tuple[str, tuple[int, int], dict[str, Any]] | None = None
+    for app_key, playing in list(_SUSPENDED_GAMES.items()):
+        if playing.kept_for.get("practice") and playing.kept_for.get("target_app") == target_app:
+            kept = app_key, playing.owner, playing.kept_for
+            break
+    if kept is None:
+        # Kept in hand until she was started again; written under the name of the window it was played in.
+        written = checkpoints.kept_for(target_app.casefold())
+        if written is not None and written[1].get("practice") and written[1].get("target_app") == target_app:
+            kept = target_app.casefold(), written[0], written[1]
+    if kept is None:
+        return None
+    app_key, owner, kept_for = kept
+    window = window_server.window_of(target_app)
+    if window is not None and (window.pid, window.number) == owner:
+        return dict(kept_for)
+    logger.info("the practice game kept in %r is let go: the window it was played in is gone", target_app)
+    let_a_practice_game_go(target_app, app_key)
+    return None
+
+
+def let_a_practice_game_go(target_app: str, app_key: str = "") -> None:
+    """The game of her practice kept in ``target_app`` let go, in hand and as written. Blocks; run it in a thread."""
+    from . import retained_board_session as checkpoints
+
+    for key, playing in list(_SUSPENDED_GAMES.items()):
+        if playing.kept_for.get("practice") and playing.kept_for.get("target_app") == target_app:
+            _SUSPENDED_GAMES.pop(key, None)
+            app_key = app_key or key
+    try:
+        checkpoints.let_go(app_key or target_app.casefold())
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        from core.runtime.errors import record_degradation
+
+        record_degradation("retained_board_session", exc, severity="warning",
+                           action=f"could not let go of the practice game kept in {target_app}")
 
 
 def _counted_where_her_results_vary(rehearsal: Any, ended: Any, played_at: dict[str, str]) -> str | None:

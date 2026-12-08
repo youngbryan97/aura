@@ -604,8 +604,9 @@ _SAID_NO_GRANT: list[bool] = [False]
 PRACTICE_ORIGIN = "her_practice"
 
 
-def _the_call(app: str, setting: int) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The call to her capability engine that plays a practice game in ``app`` at ``setting``, and its context."""
+def _the_call(app: str, setting: int, *, resume: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The call to her capability engine that plays a practice game in ``app`` at ``setting``, and its context; where
+    ``resume``, the game of her practice kept there is gone on with."""
     import json
 
     from core.agency.where_her_results_vary import THEIR_STRENGTH
@@ -613,6 +614,8 @@ def _the_call(app: str, setting: int) -> tuple[dict[str, Any], dict[str, Any]]:
     goal = f"Play a game against the other player, with {THEIR_STRENGTH} set to {setting}."
     target = {"goal": goal, "success_when": "the game has ended", "target_app": app,
               "max_seconds": A_PRACTICE_GAME_S, "narrate": False}
+    if resume:
+        target["resume"] = True
     context = {"origin": PRACTICE_ORIGIN, "source": PRACTICE_ORIGIN,
                "objective": "a practice game against the world's other player where her results vary"}
     return {"action": "pursue_on_screen", "target": json.dumps(target)}, context
@@ -669,10 +672,25 @@ def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, 
     app = str(kept.get("app") or "")
     if not app or int(getattr(rehearsal, "rounds", 0)) <= _GAME_AFTER_ROUND[0]:
         return None
-    setting = the_setting_to_play(rehearsal)
+    setting = _the_kept_games_setting(app)
+    if setting is None:
+        setting = the_setting_to_play(rehearsal)
     if not _a_grant_would_lease(app, setting):
         return None
     return name, app, setting
+
+
+def _the_kept_games_setting(app: str) -> int | None:
+    """The setting of the other player's strength a game of her practice kept in ``app`` was begun at, where one is
+    kept there to go on with; None where none is, or it was begun at none she set."""
+    from core.skills.screen_pursuit_board_of_pieces import a_practice_game_kept
+
+    kept = a_practice_game_kept(app)
+    settings = dict((kept or {}).get("settings_set") or {})
+    try:
+        return int(float(next(iter(settings.values())))) if settings else None
+    except (TypeError, ValueError):
+        return None
 
 
 async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] | None:
@@ -681,11 +699,18 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
     from core.agency.where_her_results_vary import POINTS, came_from_a_game
     from core.container import ServiceContainer
     from core.skills.screen_pursuit_a_setting import FOR_HER_PRACTICE
-    from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
+    from core.skills.screen_pursuit_board_of_pieces import (
+        _keep_what_she_learned,
+        a_practice_game_kept,
+        let_a_practice_game_go,
+    )
 
     rehearsal = _HELD.get("rehearsal")
     _GAME_AFTER_ROUND[0] = int(getattr(rehearsal, "rounds", 0))
-    params, context = _the_call(app, setting)
+    # A game of hers kept in it at the end of her last practice game is gone on with, rather than begun again: it was
+    # kept so as not to be hurried to that end (core/skills/screen_pursuit_board_of_pieces.py).
+    kept = await asyncio.to_thread(a_practice_game_kept, app)
+    params, context = _the_call(app, setting, resume=kept is not None)
     # Her hands on the desktop act through her capability engine, where her will decides on them and they run under
     # its lease, as every other act of hers on the desktop does. LIVE 27 November 2026 the first practice game called
     # the pursuit itself, and its first click was refused as "called outside governed context".
@@ -704,6 +729,15 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
     if "handed_over" not in result and isinstance(result.get("result"), dict):
         result = dict(result["result"])
     played = result.get("handed_over") or {}
+    if kept is not None and played.get("ended") == "resume unavailable":
+        # Nothing of the kept game was there to go on with: it is let go, and her next practice game begins afresh.
+        logger.info("the practice game kept in %s could not be gone on with; it is let go", app)
+        await asyncio.to_thread(let_a_practice_game_go, app)
+        return None
+    if played.get("ended") == "out of time" and not played.get("on_a_clock", True):
+        logger.info("a practice game in %s kept at the end of her time, %s moves in, to go on with in her next", app,
+                    played.get("moves"))
+        return None
     points = POINTS.get(str(played.get("ended") or ""))
     settings = dict(played.get("settings_set") or {})
     if points is None or not settings:

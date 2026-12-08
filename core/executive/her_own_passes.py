@@ -95,7 +95,7 @@ REMINDER_DUE_GRANT = "aura.reminder-due"
 #: and the grant that is Bryan's standing yes to it (27 November 2026, asked and answered: "Yes, add the grant").
 PRACTICE_GAME_TOOLS = frozenset({"computer_use"})
 _PRACTICE_GAME_ARGUMENTS = frozenset({"action", "target"})
-_PRACTICE_GAME_TARGET = frozenset({"goal", "success_when", "target_app", "max_seconds", "narrate"})
+_PRACTICE_GAME_TARGET = frozenset({"goal", "success_when", "target_app", "max_seconds", "narrate", "resume"})
 PRACTICE_GAME_ORIGIN = "her_practice"
 PRACTICE_GAME_GRANT = "aura.practice-games"
 #: Standing access to what she has made, her library and her own source during her own time. Bryan,
@@ -265,6 +265,10 @@ def _a_practice_game_allowed(tool_name: str, arguments: dict[str, Any]) -> tuple
     except ValueError:
         return False, "her_practice_game_target_unreadable"
     if not isinstance(target, dict) or set(target) - _PRACTICE_GAME_TARGET:
+        return False, "her_practice_game_target_unsupported"
+    # A practice game kept at the end of her last one is gone on with in the next, each within its own lease: the
+    # same game, in the same application, for the same goal.
+    if "resume" in target and target["resume"] is not True:
         return False, "her_practice_game_target_unsupported"
     if not re.fullmatch(r"Play a game against the other player, with the other player's strength set to \d+\.",
                         str(target.get("goal") or "")):

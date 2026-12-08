@@ -114,3 +114,24 @@ def test_she_tells_the_time_a_clock_writes_wherever_it_is_shown() -> None:
     shown = clocks_shown([{"text": "2:45", "center_x": 0.9, "center_y": 0.8}, {"text": "Resign", "center_y": 0.5},
                           {"text": "3:00", "center_x": 0.9, "center_y": 0.1}])
     assert shown == [(0.9, 0.8, 165.0), (0.9, 0.1, 180.0)]
+
+
+def test_a_game_kept_to_go_on_with_keeps_its_pace_with_no_end(monkeypatch) -> None:
+    """A game kept to go on with after the end of her time gives that end no say in her turns: they keep the pace the
+    game was begun at. LIVE 7 December 2026 a practice game held to the end of her 14 minutes had her share fall from
+    13 s a move to 0.2 s."""
+    monkeypatch.setattr(playing, "monotonic_time", lambda: 1000.0)
+    game = _game([10.0, 12.0, 11.0])
+    game.handling_s = [4.0, 5.0, 6.0]
+    # 80 plies a game: 40 of hers expected, each costing 16 s besides thinking, in a pursuit paced at 1200 s.
+    share, on_clock = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 0, 4.0, game, paced_s=1200.0))
+    assert on_clock and share == pytest.approx((1200.0 - 40 * 16.0) / 40)
+    # Later in the game, with no end given, the share holds where an end close by would have squeezed it.
+    later, _ = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 36, 4.0, game, paced_s=1200.0))
+    assert later == pytest.approx(share)
+    squeezed, _ = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 36, 4.0, game, ends_at=1000.0 + 600.0,
+                                                       paced_s=1200.0))
+    assert squeezed < share
+    # With neither an end nor a pace, the game keeps their pace, as before.
+    assert asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 10, 4.0, game)) == (
+        playing._their_pace(game, 4.0), False)

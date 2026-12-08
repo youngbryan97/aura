@@ -214,6 +214,65 @@ def test_a_practice_game_s_points_are_kept_at_the_setting_it_was_played_at(monke
     assert rehearsal.results_vary == {"4.0": [1.0]}
 
 
+def test_a_practice_game_kept_at_the_end_of_her_last_is_gone_on_with_at_its_own_setting(monkeypatch) -> None:
+    """A practice game on a board with no clock is kept at the end of her time rather than hurried to it
+    (core/skills/screen_pursuit_board_of_pieces.py): her next practice game goes on with it, at the setting it was
+    begun at, and counts what it comes to there. One that cannot be gone on with is let go."""
+    import json
+
+    import core.agency.practising_between_games as practice
+    import core.capabilities.window_server as window_server
+    import core.runtime.proof_policy as proof_policy
+    import core.skills.screen_pursuit_board_of_pieces as board
+    from core.container import ServiceContainer
+
+    rehearsal = _a_rehearsal()
+    rehearsal.rounds = 3
+    kept = {"target_app": "A Board App", "practice": True, "settings_set": {"the other player's strength": "6"}}
+    held = [dict(kept)]
+    let_go: list[str] = []
+    monkeypatch.setattr(board, "a_practice_game_kept", lambda app: held[0] if app == "A Board App" else None)
+    monkeypatch.setattr(board, "let_a_practice_game_go", lambda app, app_key="": let_go.append(app) or held.clear()
+                        or held.append(None))
+    monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
+    monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App", "looks": None, "rules": None},
+                                            "rehearsal": rehearsal})
+    monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
+    monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: True)
+    monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)
+    # Due at the setting the kept game was begun at, not the one her results would choose now.
+    assert practice._a_practice_game_due(("a-board", (1, 1))) == ("a-board", "A Board App", 6)
+
+    asked: list[dict] = []
+    comes = [{"ended": "out of time", "moves": 30, "on_a_clock": False}]
+
+    class _Engine:
+        async def execute(self, skill, params, context=None):
+            asked.append(json.loads(params["target"]))
+            return {"handed_over": comes[0]}
+
+    real_get = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get",
+                        lambda name, default=None: _Engine() if name == "capability_engine" else real_get(name, default))
+    monkeypatch.setattr(board, "_keep_what_she_learned", lambda *args, **kwargs: None)
+    monkeypatch.setattr(practice, "_written_now", lambda name: (1, 1))
+    monkeypatch.setattr(practice, "_the_board_she_last_played", lambda: ("a-board", (1, 2)))
+    # Kept again at the end of this one: nothing counted yet, and nothing let go.
+    assert asyncio.run(practice._a_practice_game("a-board", "A Board App", 6)) is None
+    assert asked[-1]["resume"] is True and asked[-1]["goal"].endswith("set to 6.") and let_go == []
+    # Ended in the next: counted at the setting it was begun at.
+    comes[0] = {"ended": "won", "moves": 41, "settings_set": {"the other player's strength": "6"}}
+    assert asyncio.run(practice._a_practice_game("a-board", "A Board App", 6)) == {
+        "practice game": 6.0, "points": 1.0, "trial": None}
+    # Nothing there to go on with: let go, so the next practice game begins afresh, and is asked for as a new game.
+    comes[0] = {"ended": "resume unavailable", "moves": 0, "theirs": 0}
+    assert asyncio.run(practice._a_practice_game("a-board", "A Board App", 6)) is None
+    assert let_go == ["A Board App"]
+    asyncio.run(practice._a_practice_game("a-board", "A Board App", 4))
+    assert "resume" not in asked[-1]
+
+
 def test_what_a_form_shows_a_setting_at_is_read_by_the_control_her_memory_knows_sets_it() -> None:
     """LIVE 29 November 2026 she won a game whose strength nothing she did had set: she had typed 24 into her own rating,
     and nothing kept what the game was played at."""

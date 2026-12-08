@@ -877,7 +877,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                               still_hers: Callable[[], bool] | None = None,
                               screen_back: Callable[[], Awaitable[bool]] | None = None,
                               goes: Callable[..., None] | None = None,
-                              paced_s: float | None = None) -> dict[str, Any]:
+                              paced_s: float | None = None, goes_on_after: bool = False) -> dict[str, Any]:
     """Play the game at ``seat`` for ``seconds`` or until it ends, learning its rules as it goes, and what its pieces
     are worth by rehearsing it in her model while the other side thinks. ``clock`` reads the time she has left, where
     the game shows it. Where she has learned nothing of this board, ``borrow`` is asked, once she knows who moves first,
@@ -888,6 +888,8 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     ``goes`` is given each turn as her systems hold it, and how the game ended (core/together/as_it_goes.py).
     Where ``paced_s`` is given, her turns share that much time over the moves she expects the game to take, whatever
     is left of ``seconds``: a game begun within a task's budget may run past it to its own end, at one pace throughout.
+    Where ``goes_on_after``, a game whose board shows no clock is kept at the end of ``seconds`` to go on from later,
+    and that end gives her turns no time of its own: they keep the pace.
     What came of it, with what she learned and the rehearsal, for her to keep."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -921,7 +923,8 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                                the_moves=the_moves, went_wrong=went_wrong, ponder_pool=ponder_pool,
                                they_answered=they_answered, prepared=prepared, held=held, endings=endings,
                                map_pool=map_pool, read_end=read_end, session=session, still_hers=still_hers,
-                               screen_back=screen_back, instance=this, goes=goes, paced_s=paced_s)
+                               screen_back=screen_back, instance=this, goes=goes, paced_s=paced_s,
+                               goes_on_after=goes_on_after)
     finally:
         # Nothing worked out for this game goes on after it, however it ended.
         map_pool.stop()
@@ -1124,7 +1127,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 read_end: EndReading | None = None, session: BoardSession | None = None,
                 still_hers: Callable[[], bool] | None = None,
                 screen_back: Callable[[], Awaitable[bool]] | None = None, instance: str = "",
-                goes: Callable[..., None] | None = None, paced_s: float | None = None) -> dict[str, Any]:
+                goes: Callable[..., None] | None = None, paced_s: float | None = None,
+                goes_on_after: bool = False) -> dict[str, Any]:
     from core.agency.searching_by_kind import Found
     from core.cognition.when_the_situation_decides import nothing_to_decide
 
@@ -1414,8 +1418,17 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         turn_began = monotonic_time()
         # Her clock has run since their move was seen, or since her turn began where nothing of theirs came first.
         clock_began = game.their_move_seen_at if game.theirs else turn_began
+        # A game kept to go on after this end, on a board with no clock, is not hurried to it. LIVE 7 December 2026 a
+        # practice game against Stockfish was held to the 14 minutes of her practice: her share fell from 13 s a move to
+        # 0.2 s, and at move 36, on half a second, she took a pawn that lost the ending. Looked at for 40 s, her own
+        # search keeps the king back instead.
+        hurried_to = None if goes_on_after and game.count.value is None else began + seconds
         share, on_her_clock = await _time_for_a_move(clock, rehearsing, game.made, thinks_s, game, clock_began,
-                                                     ends_at=began + seconds, paced_s=paced_s)
+                                                     ends_at=hurried_to, paced_s=paced_s)
+        if hurried_to is None and began + seconds - monotonic_time() < share + game.finish_s:
+            # Her turn does not fit in what is left before the end: the game is kept here, at her turn, to go on from,
+            # rather than played on less than its share.
+            break
         if on_her_clock:
             game.last_share = share
         elif clock is not None and game.last_share:
@@ -1816,7 +1829,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             continue
         _the_untaken_were_refused(game)
     return {"ended": "out of time", "moves": game.made, "theirs": game.theirs, "learned": game.learned,
-            "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record()}
+            "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record(),
+            "on_a_clock": game.count.value is not None}
 
 
 def _left_to_them(game: _Game, tell: Callable[[str], None]) -> dict:
@@ -2324,7 +2338,7 @@ async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, 
     began, less what waiting and handling have cost a move, and the tighter of that and the rest is kept. The share
     holds steady when the game runs longer than she expected. LIVE 5 December 2026 an untimed game against Stockfish
     was paced against the hour its task had left: her share went from 47 s at move 15 to 0.3 s at move 61, and she
-    played her last forty moves on 0.3 s of thought each.
+    played her last forty moves on 0.3 s of thought each. With no end given, the pace is kept on its own.
 
     The time she has left is her own count of her clock, where she keeps one: the clock is read on her turn only where
     she has no count yet, or her count may be off by more than a turn's share and their answers came too fast to read
@@ -2334,9 +2348,10 @@ async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, 
 
     read = await _time_on_her_clock(clock, rehearsing, made, otherwise, game, clock_began)
     moves_left = rehearsing.moves_left(made)
-    if ends_at is None or game is None or moves_left <= 0:
+    if (ends_at is None and paced_s is None) or game is None or moves_left <= 0:
         return read
-    before_the_end = a_share_of_what_is_left(ends_at - monotonic_time(), moves_left, game.answers_s, game.handling_s)
+    before_the_end = (None if ends_at is None else
+                      a_share_of_what_is_left(ends_at - monotonic_time(), moves_left, game.answers_s, game.handling_s))
     if paced_s is not None:
         if not game.expected_moves:
             game.expected_moves = made + moves_left

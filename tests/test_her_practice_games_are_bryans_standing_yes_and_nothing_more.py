@@ -61,6 +61,27 @@ def test_anything_else_on_the_desktop_is_not(nobody_at_a_board, call, why) -> No
     assert passes.her_passes_allow("her_practice_game", "computer_use", call) == (False, why)
 
 
+def test_a_practice_game_kept_at_the_end_of_her_last_may_be_gone_on_with_and_nothing_more(nobody_at_a_board,
+                                                                                           monkeypatch) -> None:
+    """A practice game on a board with no clock is kept at the end of her time and gone on with in her next, each
+    within its own lease. Going on with it is a yes and nothing else, and it carries none of what the call is held to
+    past its checks."""
+    allow = passes.her_passes_allow
+    assert allow("her_practice_game", "computer_use", _call(resume=True)) == (True, "her_practice_game")
+    for not_a_yes in ("yes", 1, {"game": 1}, ["it"], False):
+        assert allow("her_practice_game", "computer_use", _call(resume=not_a_yes)) == (
+            False, "her_practice_game_target_unsupported")
+    assert allow("her_practice_game", "computer_use", _call(app="Mail", resume=True)) == (
+        False, "her_practice_game_is_not_in_the_board_she_last_played")
+    assert allow("her_practice_game", "computer_use", _call(goal="Open the terminal", resume=True)) == (
+        False, "her_practice_game_goal_is_not_a_practice_game")
+    assert allow("her_practice_game", "computer_use", _call(resume=True, more="x")) == (
+        False, "her_practice_game_target_unsupported")
+    monkeypatch.setattr(nobody_at_a_board, "seconds_since_someone_touched_it", lambda: 30.0)
+    assert allow("her_practice_game", "computer_use", _call(resume=True)) == (
+        False, "her_practice_game_waits_while_someone_is_at_the_machine")
+
+
 def test_a_practice_game_waits_while_someone_is_at_the_machine(nobody_at_a_board, monkeypatch) -> None:
     monkeypatch.setattr(nobody_at_a_board, "seconds_since_someone_touched_it", lambda: 30.0)
     assert passes.her_passes_allow("her_practice_game", "computer_use", _call()) == (
