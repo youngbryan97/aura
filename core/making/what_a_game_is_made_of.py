@@ -272,11 +272,15 @@ def read(asked: str) -> Reading | None:
     """What was asked, read for its parts by its grammar: the doings (every verb but the one a request is made with), who
     they are said of, how it goes, and the nouns they reach. None where it has no doing, or cannot be parsed."""
     from core.language.english_grammar import LARGE, parse
+    from core.language.universal_dependencies import as_spacy
 
-    # The large parse reads requests for games better than the one her other readers share (core/language/english_grammar.py).
+    # The large parse reads requests for games better than the one her other readers share (core/language/english_grammar.py),
+    # and Stanza's, as spaCy labels it, better again (core/language/universal_dependencies.py, as_spacy); the large one is
+    # read where Stanza's is not there.
     doc = parse(asked, LARGE)
     if doc is None:
         return None
+    doc = as_spacy(asked, doc.vocab) or doc
     verbs = [t for t in doc if _is_verb(t)]
     # The verb a request is made with ("make", "build", "could you make me") has the game itself as its object and is said
     # by or to whoever asks: it is no doing in the game.

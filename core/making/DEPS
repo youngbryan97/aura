@@ -31,6 +31,9 @@ include_rules = [
     # Her encoder (learned_matcher.py): which way of moving made of the engine's parts means most nearly what a design
     # says (her_ways.py), as her readings by meaning elsewhere use it, and never her model.
     "+core.language.learned_matcher",
+    # Stanza's parse of English (universal_dependencies.py), labelled as the grammar above labels it: a game asked for
+    # is read from the parse that reads a doing said after where it happens as a doing (what_a_game_is_made_of.py).
+    "+core.language.universal_dependencies",
     # What her encoder is asked as a question (consulting.py): whether a passage of her library answers what she asked it.
     "+core.memory.embedding_model",
     "+core.perception",

@@ -159,3 +159,16 @@ def test_a_game_on_a_board_is_read_by_entailment_and_her_model_fills_in_none_of_
     follows[:] = [("matching pairs", "turns over"), ("farm animals", "show")]
     got, bears = made_of.board_course_of("A memory game where you flip cards to find matching pairs of farm animals")
     assert got.game == "pairs" and got.faces == ["animal"] and max(bears, key=bears.get) == "pairs"
+
+
+def test_a_doing_said_after_where_it_happens_is_read_as_a_doing():
+    """LIVE 7 December 2026 "runs through a garden collecting strawberries" was parsed by spaCy as "a garden collecting
+    strawberries", and the game was made with nothing to collect. Stanza's parse, read as spaCy labels it, reads it right."""
+    from core.language.universal_dependencies import parse
+
+    if not parse("Open it."):
+        pytest.skip("no parse by Universal Dependencies here")
+    reading = made_of.read("Make me a game where a little hedgehog runs through a garden collecting strawberries and dodging the slugs.")
+    assert reading is not None and reading.player == "hedgehog"
+    assert {"strawberries", "slugs"} <= {t.name.lower() for t in reading.things}
+    assert made_of.read("A game where you move a paddle left and right to catch falling eggs").going.endswith("left and right")

@@ -27,7 +27,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.UniversalDependencies")
 
-__all__ = ["held", "models_at", "parse"]
+__all__ = ["as_spacy", "held", "models_at", "parse"]
 
 #: What is run: words and sentences, their parts of speech and forms, their lemmas, and the parse.
 _RUN = "tokenize,mwt,pos,lemma,depparse"
@@ -111,3 +111,74 @@ def parse(text: str) -> tuple[Any, ...]:
     except RuntimeError:
         return _parsed(words)
     return ()
+
+
+#: UD relations by the name spaCy's English parsers give the same relation; what UD hangs a preposition from, spaCy hangs
+#: from the preposition, and ``as_spacy`` turns those round.
+_AS_SPACY = {"nsubj": "nsubj", "nsubj:pass": "nsubjpass", "csubj": "csubj", "obj": "dobj", "iobj": "dative", "obl:npmod": "npadvmod",
+             "obl:tmod": "npadvmod", "nmod:tmod": "npadvmod", "nmod:npmod": "npadvmod", "nmod:poss": "poss", "amod": "amod",
+             "advmod": "advmod", "advcl": "advcl", "acl": "acl", "acl:relcl": "relcl", "conj": "conj", "cc": "cc", "det": "det",
+             "det:predet": "predet", "compound": "compound", "compound:prt": "prt", "flat": "compound", "fixed": "compound",
+             "xcomp": "xcomp", "ccomp": "ccomp", "mark": "mark", "aux": "aux", "aux:pass": "auxpass", "cop": "cop",
+             "root": "ROOT", "punct": "punct", "nummod": "nummod", "appos": "appos", "parataxis": "parataxis", "expl": "expl",
+             "discourse": "intj", "vocative": "npadvmod", "obl": "npadvmod", "nmod": "npadvmod", "case": "case",
+             "cc:preconj": "preconj"}
+
+
+def as_spacy(text: str, vocab: Any) -> Any | None:
+    """``text`` as Stanza parses it, made a spaCy document labelled as spaCy's English parsers label theirs, for a reader
+    written on those labels; None where it is not parsed here (no models, or called on a running event loop).
+
+    MEASURED 7 December 2026 on 28 requests for games written that evening before either was run on them, through her world
+    reading end to end (core/making/what_a_game_is_made_of.py): the games made from this parse held 50 of the 55 things
+    asked for, each rightly to be had or to harm, and those from spaCy's large parse 43. "A little hedgehog runs through a
+    garden collecting strawberries" is "through a garden" and "collecting strawberries" here, and "a garden collecting
+    strawberries" in all three of spaCy's."""
+    from spacy.tokens import Doc
+
+    sentences = parse(text)
+    if not sentences:
+        return None
+    words: list[str] = []
+    spaces: list[bool] = []
+    tags: list[str] = []
+    pos: list[str] = []
+    morphs: list[str] = []
+    lemmas: list[str] = []
+    heads: list[int] = []
+    deps: list[str] = []
+    starts: list[bool] = []
+    for sentence in sentences:
+        base, said = len(words), sentence.words
+        for n, word in enumerate(said):
+            after = said[n + 1] if n + 1 < len(said) else None
+            end, begins = getattr(word, "end_char", None), getattr(after, "start_char", None)
+            words.append(word.text)
+            spaces.append(after is None or (end is not None and begins is not None and begins > end))
+            tags.append(word.xpos or "")
+            pos.append(word.upos or "X")
+            morphs.append(word.feats or "")
+            lemmas.append(word.lemma or word.text)
+            heads.append(base + word.head - 1 if word.head else base + n)
+            deps.append(_AS_SPACY.get(word.deprel, _AS_SPACY.get(word.deprel.split(":")[0], "dep")))
+            starts.append(n == 0)
+    # What is said of what a doing is done to, or of whoever does it, is no clause of its own ("move a paddle left and right",
+    # "left" an xcomp in UD): spaCy has it as an object's predicate, or one of the subject's where there is no object.
+    for i, dep in enumerate(deps):
+        if dep == "xcomp" and pos[i] not in {"VERB", "AUX"}:
+            deps[i] = "oprd" if any(deps[j] == "dobj" and heads[j] == heads[i] for j in range(len(deps))) else "acomp"
+    for i, dep in enumerate(deps):
+        if dep != "case":
+            continue
+        noun = heads[i]
+        if noun != i and deps[noun] == "npadvmod":
+            heads[i], deps[i] = heads[noun], "prep"
+            heads[noun], deps[noun] = i, "pobj"
+        else:
+            deps[i] = "prep" if pos[i] == "ADP" else "case"
+    try:
+        return Doc(vocab, words=words, spaces=spaces, tags=tags, pos=pos, morphs=morphs, lemmas=lemmas, heads=heads, deps=deps,
+                   sent_starts=starts)
+    except (ValueError, KeyError) as why:
+        logger.debug("not made a spaCy document (%s)", type(why).__name__)
+        return None
