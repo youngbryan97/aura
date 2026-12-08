@@ -241,6 +241,6 @@ def test_local_inquiry_projection_uses_the_declared_field_and_keeps_other_scopes
     local = SimpleNamespace(input_model=LocalReferenceInput, effect_scope="read_only")
     remote = SimpleNamespace(input_model=LocalReferenceInput, effect_scope="external_io")
     assert herself._bound_skill("any_local_reference", local, concern) == {
-        "query": concern.inquiry, "limit": 5,
+        "query": concern.inquiry, "limit": 5, "collection": "",
     }
     assert herself._bound_skill("any_remote_reference", remote, concern) is None

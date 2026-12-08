@@ -283,6 +283,39 @@ async def test_cancelled_exact_work_releases_specialist_capacity(monkeypatch, tm
     assert controller.status()["active_leases"] == []
 
 
+@pytest.mark.asyncio
+async def test_a_resource_deferral_does_not_teach_that_a_specialist_succeeded_or_failed(monkeypatch, tmp_path):
+    from core.runtime import service_access
+    from core.runtime.control_plane import PressureSnapshot, ResourceAdmissionController
+    from core.runtime.receipts import ReceiptStore
+
+    controller = ResourceAdmissionController(
+        pressure_provider=lambda: PressureSnapshot(allostatic_deferral="observed resource pressure"),
+        receipt_store=ReceiptStore(tmp_path),
+    )
+    monkeypatch.setattr(service_access, "optional_service", lambda name: controller)
+
+    async def select(concern, *args, **kwargs):
+        way = next(way for way in invoking.her_ways(concern) if way.backend == "quantity")
+        return way, SimpleNamespace(asked=SimpleNamespace(situation={}))
+
+    def was_not_measured(*args, **kwargs):
+        pytest.fail("a deferred invocation furnished no performance evidence")
+
+    monkeypatch.setattr(invoking, "considered", select)
+    monkeypatch.setattr(invoking, "_chance_in_time", lambda *args, **kwargs: 0.8)
+    monkeypatch.setattr(invoking, "_note_timing", was_not_measured)
+    monkeypatch.setattr(invoking, "_note_came", was_not_measured)
+    concern = Concern("convert a physical quantity", "exact reasoning", problems={
+        "quantity": {"value": 90, "unit": "km/h", "to": "m/s"},
+    })
+
+    invocation = await invoking.invoked(concern)
+    assert invocation.found is None
+    assert invocation.deferral["reason"] == "allostatic_conservation"
+    invoking.came_of(invocation, False)
+
+
 def test_they_are_among_her_ways_whatever_she_is_doing(monkeypatch):
     monkeypatch.setattr(invoking, "_engine", lambda: None)
     for task in ("a conversation", "a game", "something nobody has thought of"):

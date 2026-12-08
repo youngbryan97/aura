@@ -31,7 +31,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
@@ -136,6 +136,7 @@ class Invoked:
     heard: Any
     #: Whether what it came to has been told. It is counted once.
     told: bool = field(default=False, repr=False)
+    deferral: Mapping[str, Any] | None = None
 
 
 _WAYS: dict[str, AWay] = {}
@@ -779,6 +780,11 @@ def _note_foretold(chance: float | None, in_time: bool) -> None:
     change(FORETOLD_KEPT, noted)
 
 
+def _note_timing(way: str, seconds: float, chance: float | None, *, done: bool) -> None:
+    _note_took(way, seconds, done=done)
+    _note_foretold(chance, done)
+
+
 def how_far_off_she_tells_time() -> float | None:
     """How far what she took to be the chance of a way being done in time was from whether it was: the mean square (Brier)
     of the last FORETOLD. Saying one in two every time comes to 0.25. None before any was told."""
@@ -903,6 +909,8 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
                   leaving_out: frozenset[str] = frozenset()) -> Invoked | None:
     """``concern`` considered by her whole mind, and the way it turns to used within the time she has: what came of
     it, for the task to take up and to say what it came to. None where she goes on as she is, or nothing came back."""
+    from core.cognition.worked_apart import DeferredWork
+
     began = time.monotonic()
     way, heard = await considered(concern, offered, leaving_out=leaving_out)
     if way is None:
@@ -923,10 +931,9 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
         left = deadline - time.monotonic()
         if left <= 0:
             return None
-        found = await asyncio.wait_for(way.invoke(concern), timeout=left)
+        found = await asyncio.wait_for(way.invoke(replace(concern, has_s=left)), timeout=left)
     except TimeoutError:
-        _note_took(way.name, time.monotonic() - started, done=False)
-        _note_foretold(chance, False)
+        await asyncio.to_thread(_note_timing, way.name, time.monotonic() - started, chance, done=False)
         logger.info("%s did not come back in the %.0f s she had", way.name, left)
         return Invoked(concern, way.name, None, time.monotonic() - started, heard)
     # not a failure: a way that cannot be used now came to nothing, and is told so by what came of it.
@@ -936,8 +943,10 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
         logger.info("%s could not be turned to: %s", way.name, type(why).__name__ if concern.private else str(why)[:200])
         return Invoked(concern, way.name, None, time.monotonic() - started, heard)
     took = time.monotonic() - started
-    _note_took(way.name, took, done=True)
-    _note_foretold(chance, True)
+    if isinstance(found, DeferredWork):
+        return Invoked(concern, way.name, None, took, heard, deferral=found.admission)
+    if found is not None:
+        await asyncio.to_thread(_note_timing, way.name, took, chance, done=True)
     _publish(concern, way.name, found)
     return Invoked(concern, way.name, found, took, heard)
 
@@ -945,7 +954,7 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
 def came_of(invocation: Invoked | None, good: bool) -> None:
     """What turning to that way came to, told by the task that turned to it: to the faculties that chose it, and to
     her record of what each of her ways has come to in that task."""
-    if invocation is None or invocation.told:
+    if invocation is None or invocation.told or invocation.deferral is not None:
         return
     invocation.told = True
     if invocation.concern.instance:

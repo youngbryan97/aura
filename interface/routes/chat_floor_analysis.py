@@ -46,10 +46,11 @@ async def work_out_floor_problem(
     if admitted.source_sha256 != hashlib.sha256(message.encode()).hexdigest():
         return None
 
-    from core.cognition.floor_problem import FloorProblemRequest
+    from core.cognition.floor_problem import FloorProblemRequest, seal_floor_result
     from core.cognition.floor_procedure import FLOOR_PROBLEM, FLOOR_WAY, ObservedFloorProblem
     from core.cognition.her_ways_of_thinking import integer_decision_proof
     from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.cognition.worked_apart import DeferredWork
 
     began = time.monotonic()
     try:
@@ -60,6 +61,12 @@ async def work_out_floor_problem(
         concern = Concern(message, "integer decision proof", task=task, private=True,
                           problems={FLOOR_PROBLEM: {"observation": observation}})
         receipt = await integer_decision_proof(concern)
+        if isinstance(receipt, DeferredWork):
+            reason = "The runtime deferred the proof worker under its resource budget."
+            withheld = seal_floor_result(request, {
+                "status": "unresolved", "reason": reason, "resource_admission": receipt.admission,
+            })
+            return FloorAnswer(reason, "floor_unresolved", withheld)
         if receipt is None:
             return FloorAnswer("The Floor proof did not produce a checked result.", "floor_unresolved")
     except ValidationError as exc:

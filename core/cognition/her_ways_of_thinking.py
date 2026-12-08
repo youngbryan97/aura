@@ -172,12 +172,11 @@ def _problem(engine: str, form: type[Form], concern: Concern) -> dict[str, Any] 
         return None
 
 
-async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | None:
+async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | DeferredWork | None:
     given = await asyncio.to_thread(_problem, engine, form, concern)
     if given is None:
         return None
-    result = await worked_apart(engine, given, within_s=concern.has_s)
-    return None if isinstance(result, DeferredWork) else result
+    return await worked_apart(engine, given, within_s=concern.has_s)
 
 
 def _exact_way(engine: str, form: type[Form], name: str, purpose: str) -> Callable:
@@ -200,8 +199,8 @@ def _floor_problem(concern: Concern) -> ObservedFloorProblem | None:
 @a_way_she_can(FLOOR_WAY, "proves policies, values, and possible outcomes from an observed integer model",
               available=lambda concern: _floor_problem(concern) is not None, exact_input=True,
               input_form=FloorProblemRequest, backend=FLOOR_PROBLEM)
-async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
-    from core.cognition.floor_problem import floor_receipt_matches, seal_floor_result
+async def integer_decision_proof(concern: Concern) -> dict[str, Any] | DeferredWork | None:
+    from core.cognition.floor_problem import floor_receipt_matches
     from core.cognition.floor_procedure import register_floor_analysis
     from core.cognition.procedure import get_procedure_registry
     from core.verify.turn_receipt import record_floor_problem_outcome
@@ -217,11 +216,7 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
     )
     if isinstance(result, DeferredWork):
         record_floor_problem_outcome(kind=request.problem.kind, status="unavailable")
-        return seal_floor_result(request, {
-            "status": "unresolved",
-            "reason": "The runtime deferred the proof worker under its resource budget.",
-            "resource_admission": result.admission,
-        })
+        return result
     if result is None or result.evidence is None or not floor_receipt_matches(result.evidence, request):
         record_floor_problem_outcome(kind=request.problem.kind, status="unavailable")
         return None
@@ -234,55 +229,54 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | None:
 
 @_exact_way("mathematics", _Mathematics, "working out mathematics exactly",
                "works out an expression exactly, solves an equation, simplifies, differentiates, integrates, or finds what a long sum comes to by a formula")
-async def mathematics(concern: Concern) -> Worked | None:
+async def mathematics(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("mathematics", _Mathematics, concern)
 
 
 @_exact_way("inequalities", _Inequalities, "proving an inequality", "proves whether a limit or bound on quantities follows from other limits on them")
-async def inequalities(concern: Concern) -> Worked | None:
+async def inequalities(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("inequalities", _Inequalities, concern)
 
 
 @_exact_way("logic", _Logic, "checking whether it follows",
                "checks whether the conclusion of an argument follows from its reasons, and where it does not, finds a case that shows it")
-async def logic(concern: Concern) -> Worked | None:
+async def logic(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("logic", _Logic, concern)
 
 
 @_exact_way("together", _Together, "checking that claims hold together", "finds whether several claims or beliefs contradict one another")
-async def together(concern: Concern) -> Worked | None:
+async def together(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("together", _Together, concern)
 
 
 @_exact_way("arrangement", _Arrangement, "working out what fits every rule",
                "works out an arrangement, schedule, seating or assignment that keeps a set of rules, and says whether it is the only one or none does")
-async def arrangement(concern: Concern) -> Worked | None:
+async def arrangement(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("arrangement", _Arrangement, concern)
 
 
 @a_way_she_can("filling in a grid puzzle", "solves a number grid with blanks, such as a Sudoku, and says whether its answer is the only one",
                available=_grid_available, exact_input=True)
-async def grid(concern: Concern) -> Worked | None:
+async def grid(concern: Concern) -> Worked | DeferredWork | None:
     if not await asyncio.to_thread(_grid_available, concern):
         return None
-    result = await worked_apart("grid", {"text": concern.what}, within_s=concern.has_s)
-    return None if isinstance(result, DeferredWork) else result
+    return await worked_apart("grid", {"text": concern.what}, within_s=concern.has_s)
 
 
 @_exact_way("how sure", _HowSure, "working out how sure a result is", "works out how uncertain a result is from how uncertain each measurement in it is, and which matters most")
-async def how_sure(concern: Concern) -> Worked | None:
+async def how_sure(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("how sure", _HowSure, concern)
 
 
 @_exact_way("quantity", _Quantity, "converting a quantity", "converts a physical quantity from one unit to another, and says where the two measure different things")
-async def quantity(concern: Concern) -> Worked | None:
+async def quantity(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("quantity", _Quantity, concern)
 
 
 @a_way_she_can("solving a game of moves",
                "works out who wins a game two players take turns at, from its rules, and how, or that neither can force a win",
                available=lambda concern: "game" in concern.problems, exact_input=True)
-async def game(concern: Concern) -> Worked | None:
+async def game(concern: Concern) -> Worked | DeferredWork | None:
     """A game given in the engine's form, worked out; nothing where none is given. Its rules are never written by her
     model: a game she is playing holds its own rules, as she learned them, and its own exact solver for what is small
     enough to work out to the end (core/agency/what_a_small_ending_comes_to.py). LIVE 30 November 2026 a hard decision
@@ -290,25 +284,24 @@ async def game(concern: Concern) -> Worked | None:
     given = concern.problems.get("game")
     if given is None:
         return None
-    result = await worked_apart("game", given, within_s=concern.has_s)
-    return None if isinstance(result, DeferredWork) else result
+    return await worked_apart("game", given, within_s=concern.has_s)
 
 
 @_exact_way("total", _Total, "counting the ways to make a total",
                "counts the ways to make a total from pieces of given sizes, however large it is, without going through them")
-async def total(concern: Concern) -> Worked | None:
+async def total(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("total", _Total, concern)
 
 
 @_exact_way("sequence", _Sequence, "working out a far term of a sequence",
                "works out any term, however far on, or its last digits, where each term follows from the few before it")
-async def sequence(concern: Concern) -> Worked | None:
+async def sequence(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("sequence", _Sequence, concern)
 
 
 @_exact_way("how many", _HowMany, "counting the numbers that fit a rule",
                "counts the whole numbers in a range, however long, that fit a rule, such as being divisible by one number and not by another")
-async def how_many(concern: Concern) -> Worked | None:
+async def how_many(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("how many", _HowMany, concern)
 
 
