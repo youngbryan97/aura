@@ -56,6 +56,23 @@ def test_a_self_question_does_not_take_custody_of_a_separate_external_question()
     assert her.operational_self_questions("How would you define yourself as software?") == (her.SelfQuestion.IDENTITY,)
 
 
+def test_compound_identity_is_complete_only_if_every_clause_has_owned_evidence(monkeypatch):
+    from core.cognition import evidence_relevance
+
+    def evidence(requests, purposes):
+        assert len(requests) == 1 and len(purposes) == 4
+        scores = (0.67, 0.54, 0.49, 0.59) if requests[0].startswith("How intelligent") else (0.51, 0.58, 0.45, 0.50)
+        return [[SimpleNamespace(score=score, measured=True, relevant=score >= 0.5) for score in scores]]
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", evidence)
+    question = "How intelligent and capable are you in totality? How would you define yourself as software?"
+    answer, complete = her.read_operational_identity(question)
+    assert complete and "single overall intelligence score" in answer and "cognitive architecture" in answer
+    partial, complete = her.read_operational_identity("How tired are you? How would you define yourself as software?")
+    assert not complete and "single overall intelligence score" not in partial
+    assert "cognitive architecture" in partial
+
+
 def test_no_message_or_no_judgement_means_the_whole_block(monkeypatch):
     import core.cognition.evidence_relevance as relevance
 

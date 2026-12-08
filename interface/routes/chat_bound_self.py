@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 async def run_bound_self_description(said: str) -> JSONResponse | None:
     from core.conversation.asks_about_the_world import asks_for_sources
-    from core.conversation.her_operational_self import SelfQuestion, operational_identity, operational_self_questions
+    from core.conversation.her_operational_self import read_operational_identity
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody, record_turn_grounding
     from core.runtime.turn_outcome import current_turn
@@ -22,15 +22,14 @@ async def run_bound_self_description(said: str) -> JSONResponse | None:
         return None
     if asks_for_sources(said):
         return None
-    questions = await asyncio.to_thread(operational_self_questions, said)
-    if SelfQuestion.IDENTITY not in questions:
+    answer, complete = await asyncio.to_thread(read_operational_identity, said)
+    if not answer:
         return None
-    answer = await asyncio.to_thread(operational_identity)
     turn.record_receipt("operational_self_description", {
         "utterance_digest": sha256(said.encode()).hexdigest(),
         "description": answer,
     }, once=True)
-    if any(question is not SelfQuestion.IDENTITY for question in questions):
+    if not complete:
         record_turn_grounding("Operational identity observed on this turn\n\n" + answer)
         return None
     status = "operational_identity_observed"

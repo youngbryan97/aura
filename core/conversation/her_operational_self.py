@@ -36,6 +36,10 @@ class SelfQuestion(StrEnum):
 
 
 def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
+    return tuple(kind for kind, _ in _self_question_clauses(objective))
+
+
+def _self_question_clauses(objective: str) -> tuple[tuple[SelfQuestion, str], ...]:
     """Read questions whose grammatical subject and evidence owner are Aura."""
     from core.conversation.what_the_world_says import links_in
     from core.language.english_grammar import parse
@@ -70,7 +74,7 @@ def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
             )
             if outside_complement:
                 return ()
-            readings.append(SelfQuestion.IDENTITY if addressed and nominal else SelfQuestion.STATE)
+            readings.append((SelfQuestion.IDENTITY if addressed and nominal else SelfQuestion.STATE, sentence.text))
             continue
         if not addressed:
             return ()
@@ -87,13 +91,39 @@ def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
             for word in complements
         )
         if inverted and ((direct_self and named_as) or (named_label and self_recipient)):
-            readings.append(SelfQuestion.IDENTITY)
+            readings.append((SelfQuestion.IDENTITY, sentence.text))
         else:
             return ()
     return tuple(readings)
 
 
-def operational_identity() -> str:
+def read_operational_identity(objective: str) -> tuple[str, bool]:
+    """Return the architectural answer and whether it covers every requested part."""
+    from core.cognition.evidence_relevance import assess_evidence_cohort
+
+    clauses = _self_question_clauses(objective)
+    if not any(kind is SelfQuestion.IDENTITY for kind, _ in clauses):
+        return "", False
+
+    remaining = [clause for kind, clause in clauses if kind is SelfQuestion.STATE]
+    if not remaining:
+        return operational_identity(), True
+    purposes = (
+        _CAPABILITY_RECORD,
+        _HER_STATE + " How ready I am in this session, and which parts of me can be reached right now.",
+        "Whether I have subjective experience or consciousness and what would establish that.",
+        "How certain I am of a particular conclusion and what evidence it is based on.",
+    )
+    readings = assess_evidence_cohort(remaining, purposes)
+    covers = len(readings) == len(remaining) and all(
+        len(row) == len(purposes) and all(match.measured and match.score is not None for match in row)
+        and row[0].relevant and all(row[0].score > other.score for other in row[1:])
+        for row in readings
+    )
+    return operational_identity(assess_capability=covers), covers
+
+
+def operational_identity(*, assess_capability: bool = False) -> str:
     """Render self-description from the architecture declaration and live capability records."""
     from core.cognition.what_she_can_do import FACULTY, what_she_can_do
 
@@ -123,7 +153,12 @@ def operational_identity() -> str:
 
         record_degradation("chat.operational_identity", exc, action="reported the architecture with the catalogue unread")
         records = []
-    parts = [*architecture, " ".join(records)]
+    assessment = (
+        "My capabilities span several kinds of work, including exact reasoning, planning, perception, and software "
+        "tasks. I have evidence about how particular capabilities have performed. A single overall intelligence "
+        "score would require a common test across those kinds of work, which my current records do not contain."
+    )
+    parts = [assessment if assess_capability else "", *architecture, " ".join(records)]
     if faculties:
         parts.extend(("My faculty registry describes these functions.", "\n".join(faculties)))
     return "\n\n".join(part for part in parts if part)
