@@ -528,6 +528,8 @@ async def said_to_work(work_id: str, words: str) -> str:
     if work is not None and carrying_out.is_under_way(request):
         work.say(words)
         return "heard"
+    if request.user_held or (work is not None and work.state == "held"):
+        return "kept while held"
     if request.effect == "program" and request.made.get("page") and not request.experiment:
         request.effect = "program_changed"
     bench = get_workbench().begin(request.id, request.said, request.effect)
@@ -549,9 +551,19 @@ async def gone_on_with(work_id: str) -> str:
         return "no such request"
     if carrying_out.is_under_way(request):
         return "under way"
+    if request.user_held or ((work := get_workbench().get(work_id)) is not None and work.state == "held"):
+        return "held"
     bench = get_workbench().begin(request.id, request.said, request.effect)
     bench.happened("said", words="Go on with it, until every check of it holds.")
     return "taken up again" if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them) else "not begun"
+
+
+def resume_held_work(request: Request) -> bool:
+    """Resume the same saved request after the owner releases its hold."""
+    from core.skills.screen_pursuit import _tell
+    from core.understanding import carrying_out
+
+    return carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them)
 
 
 async def tell_what_it_came_to(request: Request) -> None:

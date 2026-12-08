@@ -74,7 +74,8 @@ class Work:
     for_later: bool = False
 
     def __post_init__(self) -> None:
-        self._go.set()
+        if self.state != "held":
+            self._go.set()
 
     # ── what happens ─────────────────────────────────────────────────
 
@@ -180,6 +181,8 @@ class Work:
         return bool(self._said)
 
     def hold(self) -> None:
+        if self.state == "held":
+            return
         self._go.clear()
         self.state = "held"
         self.happened("held")
@@ -283,7 +286,7 @@ class Workbench:
                             began=float(row["began"]), ended=float(row.get("ended") or 0.0))
                 work._happened.extend(row.get("happened") or [])
                 work._n = int(row.get("n") or len(work._happened))
-                if work.state in {"going", "held"}:
+                if work.state == "going":
                     work.state, work.ended = "stopped", self._path.stat().st_mtime
                     work.happened("left off", why="she was closed")
                 self._works.setdefault(work.id, work)

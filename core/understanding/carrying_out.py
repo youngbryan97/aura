@@ -320,10 +320,14 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     from core.utils.task_tracker import get_task_tracker
 
     carrier = carrier or carriers().get(request.effect)
-    if carrier is None or request.removed_at or request.legacy_model_offer or is_under_way(request):
+    if carrier is None or request.removed_at or request.legacy_model_offer or is_under_way(request) or request.user_held:
         return False
 
-    bench = get_workbench().begin(request.id, _title(request), request.effect)
+    workbench = get_workbench()
+    if (request.user_held is None and (previous := workbench.get(request.id)) is not None
+            and previous.state == "held"):
+        return False
+    bench = workbench.begin(request.id, _title(request), request.effect)
     bench.when_asked = lambda words, goes_with: _asked_of_them(request, words, goes_with, asks)
     somebody_waits = request.conversation != HERSELF and (by_them or not told_what_it_came_to(request))
     reply = asyncio.get_running_loop().create_future() if wait_for_reply else None
@@ -352,11 +356,17 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
                 await (ledger or get_requests_of_her()).changed(request, stands=stands, now=held_back)
                 return
             with working_on(bench):
+                await bench.may_go_on()
                 await carry_out(request, carrier, tell=tell, ledger=ledger)
+        except PutDown:
+            await (ledger or get_requests_of_her()).changed(request, stands=SET_ASIDE)
         finally:
             _UNDER_WAY.pop(request.id, None)
             work_somebody_asked_for.ended(request.id)
-            bench.finished("stopped" if held_back or bench.stopped or request.stands in {CUT_SHORT, SET_ASIDE} else "done")
+            if request.user_held and not bench.stopped:
+                bench.hold()
+            else:
+                bench.finished("stopped" if held_back or bench.stopped or request.stands in {CUT_SHORT, SET_ASIDE} else "done")
             keeper.cancel()
             await _bench_kept()
         if request.stands not in {OPEN, SET_ASIDE, CUT_SHORT}:

@@ -132,6 +132,8 @@ class Request:
     removed_with: str = ""
     removal_paths: dict[str, list[int]] = field(default_factory=dict)
     installed_copy_left: bool = False
+    #: None leaves older work records to the saved Work state.
+    user_held: bool | None = None
     sandbox_progress_frontier: dict[str, CheckRun] = field(default_factory=dict)
     now: str = ""
     opened_at: float = 0.0
@@ -292,6 +294,21 @@ class RequestsOfHer:
                 kept = self._snapshot()
             await self._write_snapshot(kept)
 
+    async def keep_work_hold(self, request: Request, *, held: bool, stopped: bool = False) -> None:
+        """Persist the user's instruction independently of the running attempt."""
+        async with self._writing:
+            with self._lock:
+                self._load()
+                if self._held.get(request.id) is not request or request.removed_at:
+                    raise ValueError("work control requires the current request")
+                revision = replace(request, user_held=held, stands=SET_ASIDE if stopped else request.stands)
+                kept = self._snapshot(replacing=revision)
+            await self._write_snapshot(kept)
+            with self._lock:
+                request.user_held = held
+                if stopped:
+                    request.stands = SET_ASIDE
+
     async def keep_project_retention(self, request: Request, *, retained_at: float | None = None,
                                      removal_completed: bool = False) -> None:
         """Publish a retention change only after the ledger snapshot commits."""
@@ -437,7 +454,8 @@ class RequestsOfHer:
 
     def left_off(self) -> list[Request]:
         """What she was in the middle of when she stopped running, the oldest first."""
-        return [r for r in self.all() if not r.removed_at and r.stands == CUT_SHORT and r.tries and r.tries[-1].how == LEFT_OFF]
+        return [r for r in self.all() if not r.removed_at and not r.user_held
+                and r.stands == CUT_SHORT and r.tries and r.tries[-1].how == LEFT_OFF]
 
     def unfinished(self, conversation: str) -> Request | None:
         """The latest request of a conversation that leaves something to do."""

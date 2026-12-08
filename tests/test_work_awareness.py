@@ -14,6 +14,48 @@ from interface.routes import chat, chat_carrying_out
 SESSION = "127.0.0.1:aaaaaaaa:bbbbbbbb"
 
 
+@pytest.mark.asyncio
+async def test_workbench_hold_survives_restart_and_only_go_on_releases_it(monkeypatch, tmp_path):
+    import json
+
+    from core.understanding import carrying_out
+    from core.understanding.requests_of_her import CUT_SHORT, WORKING, RequestsOfHer
+    from core.understanding.workbench import Workbench
+    from interface.routes import chat_carrying_out, work as routes
+
+    path = tmp_path / "requests.json"
+
+    async def save(snapshot):
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+
+    ledger = RequestsOfHer(path)
+    monkeypatch.setattr(ledger, "_write_snapshot", save)
+    request = ledger.asked("Find an entry in the local archive.", effect="found", conversation="owner")
+    request.stands = WORKING
+    bench = Workbench()
+    bench.begin(request.id, request.said, request.effect)
+    monkeypatch.setattr(routes, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(routes, "get_workbench", lambda: bench)
+    held = await routes._control_work(request.id, "hold")
+    assert json.loads(held.body)["state"] == "held"
+
+    # The request was held even if the separate Work log did not have time to flush.
+    ledger = RequestsOfHer(path)
+    monkeypatch.setattr(ledger, "_write_snapshot", save)
+    bench = Workbench()
+    request = ledger.get(request.id)
+    assert request is not None and request.stands == CUT_SHORT and request.user_held
+    assert ledger.left_off() == []
+    assert not carrying_out.begin(request, carrier=lambda *_: None, tell=None, told=None, ledger=ledger)
+    assert routes._the(request.id).state == "held"
+    resumed = []
+    monkeypatch.setattr(chat_carrying_out, "resume_held_work", lambda one: resumed.append(one) or True)
+    continued = await routes._control_work(request.id, "go_on")
+    assert json.loads(continued.body)["state"] == "going"
+    assert resumed == [request] and not request.user_held
+    assert RequestsOfHer(path).get(request.id).user_held is False
+
+
 @pytest.fixture
 def catalogue(tmp_path, monkeypatch):
     ledger = RequestsOfHer(tmp_path / "requests.json")

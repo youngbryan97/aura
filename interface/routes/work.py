@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from pydantic import BaseModel, Field
 
 from core.making.experiment_browser import OFFLINE_CSP
+from core.runtime.lockdep import checked_async_lock
 from core.understanding import project_lifecycle
 from core.understanding.requests_of_her import get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
@@ -28,6 +29,7 @@ from interface.auth import _require_internal, request_access_profile
 
 logger = logging.getLogger("Aura.Server.Work")
 router = APIRouter(tags=["work"])
+_WORK_CONTROL = checked_async_lock("interface.work.control")
 
 __all__ = ["router"]
 
@@ -52,6 +54,8 @@ def _listed(work: Work) -> dict[str, Any]:
     seen["hers"] = request is not None and request.conversation == "herself"
     if request is not None:
         seen["progress"] = request.stands
+        if request.user_held:
+            seen["state"] = "held"
     if request is not None and request.effect in {"program", "program_changed"}:
         seen["project"] = {
             "bytes": project_lifecycle.project_bytes(request),
@@ -88,7 +92,7 @@ async def works(_: None = Depends(_require_internal)) -> JSONResponse:
         for project in reversed(ledger.all()):
             if (
                 project.id not in known and _visible(project)
-                and is_catalogued_program(project)
+                and (project.user_held or is_catalogued_program(project))
             ):
                 works.append(_from_project(project))
         return {"works": [_listed(work) for work in works],
@@ -249,21 +253,50 @@ async def retention(work_id: str, operation: str, request: Request, _: None = De
 @router.post("/work/{work_id}/{what}")
 async def told(work_id: str, what: str, _: None = Depends(_require_internal)) -> JSONResponse:
     """Hold a work, let it go on, or stop it; open what it made; or go on with a work that has ended with some of it failing."""
-    work = _the(work_id)
+    if what == "open":
+        _the(work_id)
+        return JSONResponse({"opened": await asyncio.to_thread(_open, work_id)})
     if what == "again":
         from interface.routes.chat_carrying_out import gone_on_with
 
         return JSONResponse({"what": await gone_on_with(work_id)})
-    if what == "hold":
-        work.hold()
-    elif what == "go_on":
-        work.go_on()
-    elif what == "stop":
-        work.stop()
-    elif what == "open":
-        return JSONResponse({"opened": await asyncio.to_thread(_open, work_id)})
-    else:
+    if what not in {"hold", "go_on", "stop"}:
         raise HTTPException(status_code=404, detail="nothing a work can be told")
+    async with _WORK_CONTROL:
+        return await _control_work(work_id, what)
+
+
+async def _control_work(work_id: str, what: str) -> JSONResponse:
+    from core.understanding.carrying_out import is_under_way
+    from interface.routes.chat_carrying_out import resume_held_work
+
+    work = _the(work_id)
+    ledger = get_requests_of_her()
+    request = ledger.get(work_id)
+    if work.state not in {"going", "held"}:
+        raise HTTPException(status_code=409, detail="The work has already ended.")
+    try:
+        if what == "hold":
+            work.hold()
+            if request is not None:
+                await ledger.keep_work_hold(request, held=True)
+        elif what == "stop":
+            if request is not None:
+                await ledger.keep_work_hold(request, held=False, stopped=True)
+            work.stop()
+            if request is not None and not is_under_way(request):
+                work.finished("stopped")
+        elif work.state == "held":
+            if request is not None:
+                await ledger.keep_work_hold(request, held=False)
+            work.go_on()
+            if request is not None and not is_under_way(request) and not resume_held_work(request):
+                work.hold()
+                await ledger.keep_work_hold(request, held=True)
+                raise HTTPException(status_code=409, detail="This work cannot resume right now.")
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.warning("Work control for %s could not be saved (%s)", work_id, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The work control could not be saved.") from exc
     return JSONResponse({"state": work.state})
 
 
@@ -281,8 +314,8 @@ def _visible(project: Any) -> bool:
 def _from_project(project: Any) -> Work:
     from core.understanding.requests_of_her import CUT_SHORT, SET_ASIDE
 
-    work = Work(project.id, project.said, kind=project.effect)
-    work.state = "stopped" if project.stands in {CUT_SHORT, SET_ASIDE} else "done"
+    state = "held" if project.user_held else ("stopped" if project.stands in {CUT_SHORT, SET_ASIDE} else "done")
+    work = Work(project.id, project.said, kind=project.effect, state=state)
     work.began, work.ended = project.opened_at, project.changed_at
     return work
 
@@ -292,10 +325,12 @@ def _the(work_id: str) -> Work:
     work = get_workbench().get(work_id)
     if project is not None and project.removed_at:
         raise HTTPException(status_code=404, detail="no such work")
-    if work is None and project is not None and (project.experiment or project.made.get("page")):
+    if work is None and project is not None and (project.user_held or project.experiment or project.made.get("page")):
         work = _from_project(project)
     if work is None:
         raise HTTPException(status_code=404, detail="no such work")
+    if project is not None and project.user_held:
+        work.hold()
     return work
 
 
