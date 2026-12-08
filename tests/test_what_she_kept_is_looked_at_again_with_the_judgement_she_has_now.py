@@ -74,3 +74,64 @@ def test_a_position_looked_at_again_is_kept_once_with_what_the_later_look_found(
     again = saved.with_what_was_kept(worth.LookedAtLonger.from_bytes(saved.as_bytes()))
     assert len(saved.parts) == len(again.parts) == 2
     assert again.slow == [55.0, 20.0] and again.rounds_labelled() == [9, 3]
+
+
+@needs_the_compiled_search
+def test_a_round_of_looking_again_stops_once_she_is_called_away() -> None:
+    """LIVE 8 December 2026 a round of looking again went on searching after she had been told to stop, and held her
+    exit 10 s after everything else of hers had ended."""
+    weights = first_weights(CHESS)
+    store = _kept(CHESS, weights)
+    store.labelled = [0] * len(store.parts)
+    asked: list[int] = []
+
+    def away_after_one() -> bool:
+        asked.append(1)
+        return len(asked) > 1
+
+    looked = looked_at_again(store, CHESS, weights, dict(CHESS.start), now=9, seconds=60.0, nodes=300,
+                             called_away=away_after_one)
+    assert looked == 1 and store.labelled.count(9) == 1
+    assert looked_at_again(store, CHESS, weights, dict(CHESS.start), now=10, seconds=60.0, nodes=300,
+                           called_away=lambda: True) == 0
+
+
+def test_her_practice_is_called_away_by_a_game_of_hers_or_by_her_stopping(monkeypatch) -> None:
+    import core.agency.practising_between_games as practice
+    import core.runtime.shutdown_coordinator as stopping
+
+    monkeypatch.setattr(stopping, "is_shutdown_requested", lambda: False)
+    assert not practice._called_away()
+    with practice.at_a_board():
+        assert practice._called_away()
+    assert not practice._called_away()
+    monkeypatch.setattr(stopping, "is_shutdown_requested", lambda: True)
+    assert practice._called_away()
+
+
+def test_a_round_of_looking_again_is_given_the_way_her_practice_is_called_away(monkeypatch) -> None:
+    import core.agency.looking_again_at_what_she_kept as again
+    import core.agency.practising_between_games as practice
+
+    given: dict = {}
+
+    def looked(*args, **options) -> int:
+        given.update(options)
+        return 0
+
+    store = worth.LookedAtLonger(kinds=["a"], squares=64, columns=8, parts=[np.array([1], dtype=np.int16)],
+                                 glance=[0.0], slow=[0.0], game=[1], scales=[200.0], labelled=[0])
+
+    class Rules:
+        start: dict = {}
+
+        def family(self):
+            return CHESS
+
+    monkeypatch.setattr(again, "looked_at_again", looked)
+    monkeypatch.setattr(practice, "_held", lambda name, written: True)
+    monkeypatch.setattr(practice, "_HELD", {"kept": {"rules": Rules(), "looks": None}, "round_s": 5.0,
+                                            "rehearsal": type("R", (), {"looked_at_longer": store, "rounds": 3})()})
+    monkeypatch.setattr("core.agency.playing_pieces_by_kind._Rehearsing.weights_for", lambda self, family: None)
+    assert practice._look_again_some("a board", (0, 0)) == 0
+    assert given["called_away"] is practice._called_away

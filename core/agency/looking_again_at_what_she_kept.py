@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger("Aura.LookingAgain")
@@ -56,9 +57,10 @@ def first_looks_now(store: Any, family: Any, weights: Any, start: dict) -> list[
 
 
 def looked_at_again(store: Any, family: Any, weights: Any, start: dict, *, now: int, seconds: float,
-                    nodes: int, threads: int = 1) -> int:
+                    nodes: int, threads: int = 1, called_away: Callable[[], bool] | None = None) -> int:
     """The kept positions whose longer look is oldest, looked at again for ``nodes`` with ``weights`` for about
-    ``seconds``, each marked as looked at in round ``now``. How many were."""
+    ``seconds``, each marked as looked at in round ``now``, until ``called_away`` says she is wanted elsewhere. How
+    many were."""
     from core.agency.searching_by_kind import search
 
     if not store.parts:
@@ -67,7 +69,11 @@ def looked_at_again(store: Any, family: Any, weights: Any, start: dict, *, now: 
     store.labelled = labelled
     began, done = time.monotonic(), 0
     for index in sorted(range(len(labelled)), key=lambda i: labelled[i]):
-        # One at least, however short the round: a round that looks at nothing is no round.
+        # One at least, however short the round: a round that looks at nothing is no round. But not one more once she
+        # is called away. LIVE 8 December 2026 a round of these looks kept searching after she had been told to stop,
+        # and held her exit 10 s after everything else of hers had ended.
+        if called_away is not None and called_away():
+            break
         if labelled[index] >= now or (done and time.monotonic() - began >= seconds):
             break
         position = a_position_from_its_parts(store.parts[index], store.kinds, store.squares, store.columns, start)

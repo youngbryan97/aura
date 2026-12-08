@@ -72,6 +72,14 @@ def _waits(why: str) -> bool:
     return False
 
 
+def _called_away() -> bool:
+    """Whether her practice is wanted no longer: a game of hers has begun, or she is stopping. A round runs in a thread
+    and is not stopped with the task that began it, so each round asks between the pieces of its work."""
+    from core.runtime.shutdown_coordinator import is_shutdown_requested
+
+    return bool(_PLAYING) or is_shutdown_requested()
+
+
 class at_a_board:  # noqa: N801 - used as a statement: `with at_a_board():`
     """While a game is played, she does not practise."""
 
@@ -324,7 +332,7 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     try:
         did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(rehearsal.better_one.rounds),
                       threads=cores, seconds=float(_HELD.get("round_s") or 120.0), players=players,
-                      called_away=lambda: bool(_PLAYING))
+                      called_away=_called_away)
     finally:
         close()
         close_players()
@@ -390,7 +398,8 @@ def _look_again_some(name: str, written: tuple[int, int]) -> int:
     family = rules.family()
     weights = _Rehearsing(rehearsal).weights_for(family)
     looked = looked_at_again(store, family, weights, dict(rules.start), now=int(rehearsal.rounds),
-                             seconds=float(_HELD["round_s"]), nodes=LONGER_LOOK_NODES, threads=_cores_to_practise_with())
+                             seconds=float(_HELD["round_s"]), nodes=LONGER_LOOK_NODES, threads=_cores_to_practise_with(),
+                             called_away=_called_away)
     if looked and not _PLAYING:
         _keep_what_she_learned(kept.get("app") or name, kept["looks"], rules, rehearsal, kept.get("went_wrong"))
         held = _the_board_she_last_played()
