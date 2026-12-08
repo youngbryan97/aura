@@ -12,6 +12,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from core.runtime.state_membrane import after_phase
+from core.verify.turn_receipt import record_latency, timed_as
 
 logger = logging.getLogger(__name__)
 
@@ -234,15 +235,16 @@ class _RunsTheThinkingLoop:
         """
         from .cognitive_engine import _begin_provenance, _complete_provenance, record_degradation
 
-        wanted = ("ConversationalDynamicsPhase", "AffectUpdatePhase")
+        wanted = (("ConversationalDynamicsPhase", "discourse"), ("AffectUpdatePhase", "affect"))
         by_name = {type(phase).__name__: phase for phase in self._phases}
-        for name in wanted:
+        for name, component in wanted:
             phase = by_name.get(name)
             if phase is None:
                 continue
             # With a receipt, as the pipeline runs every phase: what this lane
             # writes to her person is otherwise a change her lineage finds no
             # measured writer for.
+            started = time.time()
             transformation = _begin_provenance(name, state)
             try:
                 state = await phase.execute(state, objective=objective)
@@ -253,7 +255,11 @@ class _RunsTheThinkingLoop:
                     action=f"answered without {name} reading the turn; her feelings did not take it in",
                 )
                 continue
-            _complete_provenance(transformation, state, objective=objective)
+            else:
+                _complete_provenance(transformation, state, objective=objective)
+            finally:
+                ended = time.time()
+                record_latency(component, ended - started, ended_at=ended)
         return state
 
     def _run_thinking_loop__clock_keeper(
@@ -456,6 +462,7 @@ class _RunsTheThinkingLoop:
             logger.debug("Ignored Exception in cognitive_engine.py: %s", _e)
         return state
 
+    @timed_as("state_commit")
     async def _run_thinking_loop_should_bypass_commit(
         self,
         context: dict[str, Any],

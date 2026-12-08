@@ -14,6 +14,7 @@ from core.runtime.errors import FallbackClassification, Severity, record_degrada
 from core.runtime.runtime_settings import get_runtime_setting
 from core.runtime.service_access import resolve_orchestrator
 from core.state.aura_state import AuraState
+from core.verify.turn_receipt import timed_as
 
 if TYPE_CHECKING:
     from core.kernel.aura_kernel import AuraKernel
@@ -195,6 +196,7 @@ def _how_they_are_reaches_her(who: str) -> None:
         get_what_she_wants().care.fared(who, before - now)
 
 
+@timed_as("turn_learning")
 async def read_what_the_turn_was_worth(state: AuraState, *, person: str = "", sent_from: str = "") -> None:
     """Read the turn that just ended against what she expected, and teach by it.
 

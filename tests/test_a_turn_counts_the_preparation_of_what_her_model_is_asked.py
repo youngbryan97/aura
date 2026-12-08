@@ -29,3 +29,15 @@ def test_preparation_leaves_less_unattributed() -> None:
     with recording_turn("prep-2", phases_available=()) as receipt:
         record_latency("preparation", 0.0)
     assert "preparation" in receipt.latency_s and receipt.unattributed_s is not None
+
+
+def test_post_draft_work_is_measured_without_double_charging_delivery() -> None:
+    work = ("discourse", "affect", "state_commit", "turn_learning")
+    with recording_turn("post-draft", phases_available=()) as receipt:
+        start = time.time()
+        for index, component in enumerate(work, start=1):
+            record_latency(component, 1, ended_at=start + index)
+        record_latency("delivery", 5, ended_at=start + 5)
+    for component in work:
+        assert receipt.latency_s[component] == pytest.approx(1.0)
+    assert receipt.latency_s["delivery"] == pytest.approx(1.0)
