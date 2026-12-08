@@ -62,6 +62,7 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_no_reply, chat_preflight
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+    from interface.routes.chat_http_shapes import observed_capability_response
     from interface.routes.chat_pending_arguments import serve_pending_arguments
 
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
@@ -129,12 +130,4 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
     status = "bound_file_observed" if read_only else "bound_file_effect_verified"
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
-    return JSONResponse({
-        "response": text, "status": status, "response_confidence": "observed",
-        "live_turn_contract": {
-            "response_authority_kind": "verified_action_receipt_serialization",
-            "response_authority_proven": True,
-            "model_generation_used": False,
-            "semantic_completion_satisfied": True,
-        },
-    })
+    return observed_capability_response(said, text, status=status, complete=True)

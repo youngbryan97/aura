@@ -7112,6 +7112,7 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
         && !/```mermaid|^\|.+\|\s*$/m.test(text)
         && text.length > 5
         && !isHtml
+        && !metadata.deliveryTurnId
         && !metadata.historyTurnId
         && !metadata.formed
         && !prefersReducedMotion

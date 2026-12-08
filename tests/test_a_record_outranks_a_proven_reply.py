@@ -102,6 +102,37 @@ async def test_a_competing_record_cannot_replace_a_verified_state_projection(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [None, "turn", "message", "response", "status"])
+async def test_verified_capability_bytes_bypass_prose_repair_only_with_the_matching_receipt(monkeypatch, changed):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes.chat_http_shapes import observed_capability_response
+
+    said = "Find two glacier entries in the local library."
+    text = "1. A verified entry.\n2. Transcribed from the source: 'However'"
+    status = "bound_inquiry_observed"
+    replacement = "The other record has no search results."
+
+    async def correction(_message, _reply):
+        return replacement, True
+
+    patch_chat_lane(monkeypatch, "_recorded_answer_corrections", correction)
+    original_turn = TurnOutcome("library-original", origin="user_chat")
+    with bind_turn(original_turn):
+        serialized = observed_capability_response(said, text, status=status, complete=True)
+    payload = _served(serialized)
+    if changed == "response":
+        payload["response"] += " changed"
+    if changed == "status":
+        payload["status"] = "different_status"
+    delivered_message = said + " elsewhere" if changed == "message" else said
+    delivered_turn = TurnOutcome("library-other", origin="user_chat") if changed == "turn" else original_turn
+
+    with bind_turn(delivered_turn):
+        result = await _apply_recorded_answer(delivered_message, _Response(payload))
+    assert _served(result)["response"] == (replacement if changed else text)
+
+
+@pytest.mark.asyncio
 async def test_a_record_replaces_a_proven_reply_and_is_retyped() -> None:
     original = "I've been running in the background."
     response = await _apply_recorded_answer(

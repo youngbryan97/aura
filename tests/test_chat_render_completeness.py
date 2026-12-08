@@ -53,6 +53,12 @@ def test_typewriter_is_skipped_while_the_document_is_hidden() -> None:
     )
 
 
+def test_a_durable_reply_is_rendered_in_full_when_it_arrives() -> None:
+    body = _append_msg_body(_aura_js())
+    guard = body[body.index("const canTypewriterRender") : body.index("if (canTypewriterRender)")]
+    assert "!metadata.deliveryTurnId" in guard
+
+
 def test_full_text_render_exists_and_is_the_non_animated_path() -> None:
     """One helper renders the complete text, and the else branch uses it."""
     body = _append_msg_body(_aura_js())

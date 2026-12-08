@@ -375,6 +375,7 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
         _append_past_action_record,
         _verified_state_projection_authority,
     )
+    from .chat_http_shapes import observed_capability_response_matches
 
 
     try:
@@ -386,6 +387,8 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
             return response
         reply = data.get("response")
         if not isinstance(reply, str) or not reply.strip():
+            return response
+        if observed_capability_response_matches(str(user_message), reply, data.get("status")):
             return response
         contract = data.get("live_turn_contract")
 

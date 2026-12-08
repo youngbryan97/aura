@@ -358,6 +358,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+    from interface.routes.chat_http_shapes import observed_capability_response
     from interface.routes.chat_pending_arguments import serve_pending_arguments
 
     if not _active_owner(said):
@@ -455,11 +456,4 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     }, once=True)
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
-    return JSONResponse({
-        "response": text, "status": status, "response_confidence": "observed",
-        "live_turn_contract": {
-            "response_authority_kind": "verified_action_receipt_serialization",
-            "response_authority_proven": True, "model_generation_used": False,
-            "semantic_completion_satisfied": complete,
-        },
-    })
+    return observed_capability_response(said, text, status=status, complete=complete)

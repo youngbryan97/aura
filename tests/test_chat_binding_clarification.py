@@ -427,7 +427,7 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.security.defensive_runtime import IngressDecision
     from core.skills.local_reference import LocalReferenceSearchSkill
-    from interface.routes import chat, chat_capability_inventory
+    from interface.routes import chat, chat_capability_inventory, chat_recorded_answers
 
     store = LocalCorpusStore(tmp_path / "library.sqlite3")
     store.add_documents([("Observed Glacier", "Glaciers contain compacted ice.", "Watershed Atlas")])
@@ -439,6 +439,9 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
                         lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(
         side_effect=AssertionError("bound inquiry reached model reading")))
+
+    corrections = AsyncMock(side_effect=AssertionError("capability result reached generic reply repair"))
+    monkeypatch.setattr(chat_recorded_answers, "_recorded_answer_corrections", corrections)
 
     if source == "local_corpus":
         said = "Find 3 entries in your library on glaciers"
@@ -461,6 +464,8 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
     assert expected in payload["response"] and "Unusable source" not in payload["response"]
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
+    assert not payload["live_turn_contract"].get("delivery_payload_mutated_after_proof")
+    corrections.assert_not_awaited()
     if not complete:
         assert "1 of 3 requested entries found" in payload["response"]
     execute.assert_awaited_once()

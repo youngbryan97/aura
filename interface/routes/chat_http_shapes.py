@@ -8,6 +8,7 @@ record that this turn was served.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -23,6 +24,46 @@ from interface.routes.chat_common import (
     _CHAT_RECOVERABLE_ERRORS,
     logger,
 )
+
+
+def observed_capability_response(
+    said: str, text: str, *, status: str, complete: bool, terminal_view: dict[str, Any] | None = None,
+) -> JSONResponse:
+    """Keep the exact reply composed by a governed capability reader."""
+    from core.runtime.turn_outcome import current_turn
+
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("capability_response_serialized", {
+            "utterance_digest": hashlib.sha256(said.encode()).hexdigest(),
+            "response_digest": hashlib.sha256(text.encode()).hexdigest(),
+            "status": status,
+        }, once=True)
+    return JSONResponse({
+        "response": text, "status": status, "response_confidence": "observed",
+        **({"terminal_view": terminal_view} if terminal_view is not None else {}),
+        "live_turn_contract": {
+            "response_authority_kind": "verified_action_receipt_serialization",
+            "response_authority_proven": True,
+            "model_generation_used": False,
+            "semantic_completion_satisfied": complete,
+        },
+    })
+
+
+def observed_capability_response_matches(said: str, text: str, status: Any) -> bool:
+    """Check the governed reader's receipt against the current reply bytes."""
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    if turn is None:
+        return False
+    expected = {
+        "utterance_digest": hashlib.sha256(said.encode()).hexdigest(),
+        "response_digest": hashlib.sha256(text.encode()).hexdigest(),
+        "status": status,
+    }
+    return any(item["kind"] == "capability_response_serialized" and item["payload"] == expected
+               for item in turn.receipts())
 
 
 def _export_json_default(value: Any) -> Any:
