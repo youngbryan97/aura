@@ -272,6 +272,45 @@ def _object_names_on_the_board(window: Any, seat: Any, picture: Any) -> dict:
         window.pid, window.number, window.bounds) else {}
 
 
+def _named_by_their_drawings(seat: Any, picture: Any) -> Any:
+    """Her kinds read as one set of the symbols fonts draw, each kind by every piece of it on the board as it began
+    (core/perception/kinds_named_by_drawn_symbols.py): the Naming, or None where no set has as many members."""
+    from core.perception.kinds_named_by_drawn_symbols import named_apart
+    from core.perception.pieces_by_their_look import drawn_on
+
+    inks: dict[str, list] = {}
+    for square, (_side, kind) in seat.start.items():
+        row, column = seat.seen_square(square)
+        inks.setdefault(kind, []).append(drawn_on(seat.lattice.square(picture, row, column)))
+    return named_apart(inks)
+
+
+async def _names_for_her_kinds(target_app: str, seat: Any, picture: Any, known: set[str], learned: Any) -> None:
+    """Names for her kinds as the game begins, put on the seat for her play to take in. Her kinds' drawings are read
+    first, unless the window or their drawings already named every kind; her eyes then read only the kinds still
+    unnamed.
+
+    Her eyes' readings are not held against the words each font gave a kind its drawings left unnamed. On her En
+    Croissant window on 8 December 2026 the fonts gave her queen "king" and her king "queen", as her eyes do: her eyes
+    read both "king", and that clash kept both unnamed. Throwing out the king's reading as one no font gave would have
+    named her queen "king"."""
+    by = getattr(learned, "named_by", {})
+    if any(by.get(kind) not in ("shown", "drawn like") for _side, kind in seat.start.values()):
+        try:
+            naming = await asyncio.to_thread(_named_by_their_drawings, seat, picture)
+        except (ImportError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            logger.info("her kinds' drawings in %r were not read as a set of symbols: %r", target_app, exc)
+            naming = None
+        if naming is not None:
+            logger.info("her kinds in %r read as the symbols %s, fit %.3f against %.3f: %s", target_app,
+                        " ".join(naming.set_of), naming.fit, naming.bar, naming.names if naming.cleared else "none")
+        if naming is not None and naming.cleared:
+            seat.drawn_opening_labels = {square: naming.names[kind] for square, (_side, kind) in seat.start.items()
+                                         if kind in naming.names}
+            known = known | set(naming.names)
+    seat.visual_opening_labels = await _object_names_from_appearance(seat, picture, known)
+
+
 async def _object_names_from_appearance(seat: Any, picture: Any, known: set[str]) -> dict:
     """Her eyes' readings of two pieces of each kind not in ``known``, each piece shown in the whole window and in a crop
     NAMING_CROP_SQUARES across round it: {square: (whole, crop)}, "" for a way her eyes did not read. They are given as
@@ -638,11 +677,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         from core.runtime.proof_policy import proof_run_active
 
         if not proof_run_active():
-            async def read_visual_names() -> None:
-                named_kinds = set(named) | {seat.start[square][1] for square in seat.opening_labels}
-                seat.visual_opening_labels = await _object_names_from_appearance(seat, picture, named_kinds)
-
-            visual_names = asyncio.create_task(read_visual_names())
+            known = set(named) | {seat.start[square][1] for square in seat.opening_labels}
+            visual_names = asyncio.create_task(_names_for_her_kinds(target_app, seat, picture, known, learned))
 
     async def read_end(by_rules: str = "", first_is_hers: bool = True) -> tuple[str, str]:
         return await what_the_window_says_of_the_end(target_app, before=await began, by_rules=by_rules,

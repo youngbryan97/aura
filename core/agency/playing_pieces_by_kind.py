@@ -115,6 +115,8 @@ class Seat:
     settles: HowLongItSettles = field(default_factory=lambda: HowLongItSettles(STILL_S))
     last_still: str = ""
     opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
+    #: Names her kinds' drawings are read as (core/perception/kinds_named_by_drawn_symbols.py), square by square.
+    drawn_opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
     visual_opening_labels: dict[tuple[int, int], tuple[str, ...]] = field(default_factory=dict)
 
     def rules_square(self, row: int, column: int) -> tuple[int, int]:
@@ -303,6 +305,17 @@ def _owned(what: str, whose: str) -> str:
         noun, _, rest = what.removeprefix("a ").partition(" ")
         return f"a {noun} of {'mine' if whose == 'my' else 'theirs'} {rest}".rstrip()
     return f"{whose} {what}"
+
+
+def _names_read_since(seat: Any, learned: HowThePiecesMove) -> None:
+    """Names read of her kinds since she last looked, taken into her record: first as their drawings are read, which
+    stand over what her eyes said, then as her eyes read what is still unnamed."""
+    if drawn := getattr(seat, "drawn_opening_labels", {}):
+        learned.names_observed_at(seat.start, drawn, preserve_existing=True, by="drawn like", outranks=("seen",))
+        seat.drawn_opening_labels = {}
+    if seen := getattr(seat, "visual_opening_labels", {}):
+        learned.names_observed_at(seat.start, seen, preserve_existing=True, by="seen")
+        seat.visual_opening_labels = {}
 
 
 def said_of_a_move(family: Family, position: Position, move: Move, learned: HowThePiecesMove, first_is_hers: bool,
@@ -1230,9 +1243,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     budget_position = None
     search_deadline = 0.0
     while monotonic_time() - began < seconds:
-        if visual_labels := getattr(seat, "visual_opening_labels", {}):
-            game.learned.names_observed_at(seat.start, visual_labels, preserve_existing=True, by="seen")
-            seat.visual_opening_labels = {}
+        _names_read_since(seat, game.learned)
         if still_hers is not None and not still_hers():
             if screen_back is not None and await screen_back():
                 # They have finished with the machine: the board is read again as it stands, whatever they did to it.

@@ -104,8 +104,9 @@ def _square_along(side: int, start: Square, direction: Direction, times: int) ->
     return start[0] + direction[0] * ahead * times, start[1] + direction[1] * ahead * times
 
 
-#: How a kind's name was come by: the window said it, or her eyes agreed on it.
-_NAMED_BY = ("shown", "seen")
+#: How a kind's name was come by: the window said it, her eyes agreed on it, or it is drawn like a named symbol
+#: (core/perception/kinds_named_by_drawn_symbols.py).
+_NAMED_BY = ("shown", "seen", "drawn like")
 #: The counts of a way kept by distance.
 _COUNTED =("went_at", "took_at", "refused_going_at", "refused_taking_at", "looks_at", "before_looks_at", "jumped_at")
 
@@ -1608,13 +1609,14 @@ class HowThePiecesMove:
         return "the piece that steps one square"
 
     def names_observed_at(self, cells: dict[Square, tuple[int, str]], labels: dict[Square, str | tuple[str, ...]], *,
-                          preserve_existing: bool = False, by: str = "shown") -> None:
+                          preserve_existing: bool = False, by: str = "shown", outranks: tuple[str, ...] = ()) -> None:
         """Name a kind where every reading of two or more of its pieces says the same and no reading of another kind
         says it. A square carries one reading, or several where one piece was shown to her eyes more than one way; a
         way left unread is a reading that does not agree. ``by`` is how the readings came (``_NAMED_BY``).
 
         With ``preserve_existing`` a name the window gave or her eyes agreed on stays, and so does the kind that holds
-        it. A name kept before she said how it came is read again: held where the readings agree on it, replaced where
+        it, unless it came one of the ways in ``outranks``: a name her own reading gives stands over one her eyes gave.
+        A name kept before she said how it came is read again: held where the readings agree on it, replaced where
         they agree on another, and let go where they do not agree. LIVE 7 December 2026 her eyes, shown the whole
         window, read two bishops of En Croissant's as "knight", each beside a knight, and the name was kept; shown a
         crop three squares across as well, they read "bishop" for both."""
@@ -1634,13 +1636,14 @@ class HowThePiecesMove:
             name = readings[0]
             agreed = name if pieces[kind] >= 2 and name and set(readings) == {name} and given[name] == {kind} else ""
             if preserve_existing:
-                if self.named_by.get(kind):
+                if self.named_by.get(kind) and self.named_by[kind] not in outranks:
                     continue
-                if agreed and any(self.named_by.get(other) for other, held in self.names.items()
-                                  if held == agreed and other != kind):
+                if agreed and any(self.named_by.get(other) and self.named_by[other] not in outranks
+                                  for other, held in self.names.items() if held == agreed and other != kind):
                     agreed = ""
                 if not agreed:
                     self.names.pop(kind, None)
+                    self.named_by.pop(kind, None)
                     continue
             elif not agreed:
                 continue

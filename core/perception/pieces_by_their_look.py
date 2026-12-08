@@ -30,7 +30,7 @@ from core.verify import invariant
 
 logger = logging.getLogger("Aura.PiecesByTheirLook")
 
-__all__ = ["Lattice", "Looks", "PiecesSeen", "squares_of_one_ground"]
+__all__ = ["Lattice", "Looks", "PiecesSeen", "drawn_on", "squares_of_one_ground"]
 
 #: The fewest squares a side of a board has, and the most.
 FEWEST, MOST = 3, 19
@@ -238,13 +238,16 @@ def squares_of_one_ground(picture: np.ndarray) -> Lattice | None:
                    width=width * factor, height=height * factor, columns=n_columns, rows=n_rows)
 
 
+def drawn_on(square: np.ndarray) -> np.ndarray:
+    """What is drawn on a square: every pixel unlike its ground, lines and fill alike."""
+    return np.abs(square[..., :3].astype(np.float32) - _ground_of(square)).max(axis=2) > UNLIKE_GROUND
+
+
 def _silhouette(square: np.ndarray) -> np.ndarray | None:
     """What stands on a square, as a filled silhouette, or None where it is empty."""
     from scipy import ndimage
 
-    ground = _ground_of(square)
-    unlike = np.abs(square[..., :3].astype(np.float32) - ground).max(axis=2) > UNLIKE_GROUND
-    filled = ndimage.binary_fill_holes(unlike)
+    filled = ndimage.binary_fill_holes(drawn_on(square))
     labels, count = ndimage.label(filled)
     if not count:
         return None
