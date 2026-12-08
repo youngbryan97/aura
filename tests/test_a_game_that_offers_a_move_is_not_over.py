@@ -103,6 +103,55 @@ def test_her_rules_leaving_her_no_move_never_end_a_game_that_offers_one(monkeypa
     assert any("the game" in turn.get("because", "") and turn["chance_now"] is None for turn in turns)
 
 
+def test_a_turn_with_no_time_left_for_a_look_glances_at_each_move_rather_than_taking_the_first_offered(
+        monkeypatch) -> None:
+    # LIVE 6 December 2026: a look with no time left made the first move the game offered, and she was mated at once.
+    monkeypatch.setattr(playing, "STILL_S", 0.02)
+    monkeypatch.setattr(playing, "OFFERS_SHOW_S", 0.01)
+    monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 0.5)
+    monkeypatch.setattr(playing._Rehearsing, "start", lambda self, pool, family: None)
+    monkeypatch.setattr(playing, "_the_most_a_look_may_take", lambda *args, **kwargs: 0.0)
+    real_search = searching.search
+    glances: list[tuple[float, int]] = []
+
+    def counted(*args, **kwargs):
+        glances.append((kwargs.get("seconds"), kwargs.get("nodes", 0)))
+        return real_search(*args, **kwargs)
+
+    monkeypatch.setattr(searching, "search", counted)
+    app = BoardApplication(NOBODYS_GAME, seed=5)
+    said: list[str] = []
+
+    async def run() -> dict:
+        seat = playing.a_board_of_two_sides_at_its_start(app.draw())
+        stop = asyncio.Event()
+        answering = asyncio.create_task(app.answers(stop))
+        try:
+            return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=4.0, say=said.append,
+                                                     thinks_s=0.1)
+        finally:
+            stop.set()
+            await answering
+
+    came = asyncio.run(run())
+    assert came["moves"] >= 1, said
+    assert glances and all(seconds == 0.0 and nodes >= 1 for seconds, nodes in glances), glances
+    assert not any(line.endswith("the move the game offers me.") for line in said), said
+
+
+def test_a_glance_takes_the_piece_left_to_her_where_the_first_move_offered_does_not() -> None:
+    # Her royal piece on h1 and her rook on b1; theirs a royal piece on h8 and a rook on b2 that attacks hers and is
+    # guarded by nothing. With the capture the last move offered, a glance at each still finds it.
+    position = from_fen("7k/8/8/8/8/8/1r6/1R5K w - -")
+    weights = searching.Weights(worth={"P": 100, "N": 300, "B": 300, "R": 500, "Q": 900, "K": 0})
+    capture = next(m for m in moves(CHESS, position) if m.end == (1, 1))
+    legal = [*(m for m in moves(CHESS, position) if m != capture), capture]
+    found = playing._a_glance_at_each(CHESS, position, legal, [], weights, [])
+    assert found is not None and found.by == "a glance at each move"
+    assert found.move == capture
+    assert playing._a_glance_at_each(CHESS, position, legal, list(legal), weights, []) is None
+
+
 def test_the_small_solver_compares_observed_moves_through_the_reply(monkeypatch) -> None:
     monkeypatch.setattr("core.agency.what_each_area_of_a_board_comes_to._her_judgement", lambda *args: None)
     position = Position(cells={(2, 2): (FIRST, "W"), (2, 1): (SECOND, "S"), (2, 0): (SECOND, "W")}, turn=FIRST)

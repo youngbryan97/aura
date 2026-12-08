@@ -384,6 +384,26 @@ def _the_areas(game: _Game, family: Family, weights: Any) -> Any:
         return None
 
 
+def _a_glance_at_each(family: Family, position: Position, legal: list[Move], set_aside: list[Move], weights: Any,
+                      earlier: list[Position]) -> Any:
+    """Her move where her turn has no time left for a look: her search held to one look at each move her rules leave
+    her, with no time of its own. Her compiled search counts positions in steps of 1,024 and has judged every move by
+    then, in about 10 ms (measured 8 December 2026 on 25 positions of her games against Stockfish). None where her
+    rules leave her no move the game has not refused, and what the game offers decides.
+
+    LIVE 6 December 2026, a look with no time left made the first move the game offered, a pawn's step, and she was
+    mated at once; a glance at each move takes the piece that would have given the mate."""
+    from core.agency.searching_by_kind import search
+
+    aside = set(set_aside)
+    left = [move for move in legal if move not in aside]
+    if not left:
+        return None
+    found = search(family, position, seconds=0.0, nodes=len(left), weights=weights, earlier=earlier,
+                   set_aside=list(set_aside), threads=1, wary=FIRST)
+    return replace(found, by="a glance at each move") if found.move is not None else None
+
+
 def _expected_with_the_areas(game: _Game, areas: Any) -> dict | None:
     """What she expects of them at their turns, for her search to look at first: the moves they have made, as shares of
     all they have made, beside the moves that would cost her most in the areas of the board, as shares of what all
@@ -1554,9 +1574,6 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             # Retries and comparisons spend from the same allowance as the first search.
             most = min(_the_most_a_look_may_take(thinks, on_her_clock, time_left),
                        search_deadline - monotonic_time())
-            if most <= 0:
-                found = None
-                break
             # A move that is the only one is made without weighing (core/cognition/when_the_situation_decides.py).
             only = nothing_to_decide([m for m in legal if m not in set_aside]) if not set_aside else None
             # A situation she worked out ahead, among the choices it offers her now, is answered from what
@@ -1575,6 +1592,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 found = Found(ended, 0, 0, 0, [ended], by="worked out to the end")
             elif ready is not None and ready.by == "worked out ahead":
                 found = ready
+            elif most <= 0:
+                # No time left for a look: a glance at each move her rules leave her, not the first the game offers.
+                found = await asyncio.to_thread(_a_glance_at_each, family, game.believed, legal, set_aside, weights,
+                                                game.earlier)
+                if found is None:
+                    break
             else:
                 search_began = monotonic_time()
                 # The board read area by area: what they could do to her in each fight is what her search looks at
@@ -1586,13 +1609,17 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 # chat delivery, health checks and cancellation.
                 most = min(most, search_deadline - monotonic_time())
                 if most <= 0:
-                    found = None
-                    break
-                found = await asyncio.to_thread(
-                    search, family, game.believed, seconds=most, weights=weights, earlier=game.earlier,
-                    set_aside=set_aside, threads=_cores_free(), wary=FIRST,
-                    soft=thinks if most > thinks else None, expected=expected, endings=endings,
-                )
+                    # Reading the board took what was left: a glance at each move, and what follows a look holds it.
+                    found = await asyncio.to_thread(_a_glance_at_each, family, game.believed, legal, set_aside,
+                                                    weights, game.earlier)
+                    if found is None:
+                        break
+                else:
+                    found = await asyncio.to_thread(
+                        search, family, game.believed, seconds=most, weights=weights, earlier=game.earlier,
+                        set_aside=set_aside, threads=_cores_free(), wary=FIRST,
+                        soft=thinks if most > thinks else None, expected=expected, endings=endings,
+                    )
 
                 def search_only(aside: list[Move]) -> Found:
                     left = min(max(0.2, thinks / 2), search_deadline - monotonic_time())
