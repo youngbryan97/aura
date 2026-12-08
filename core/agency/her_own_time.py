@@ -238,6 +238,8 @@ class HerOwnTime:
                 worth = await asyncio.to_thread(what_it_was_worth, as_it_began, await asyncio.to_thread(as_she_is))
                 came = dataclasses.replace(came, worth=worth)
             reward = await asyncio.to_thread(self.chooser.learn, chosen, came, cost_s=cost_s)
+            if reward is not None:
+                await self._feel(chosen, reward)
         finally:
             # An accounting failure cannot undo a completed action.
             with self._lock:
@@ -245,6 +247,17 @@ class HerOwnTime:
                 self.doing = {}
             await self.keep()
         return came, reward
+
+    @staticmethod
+    async def _feel(chosen: Chosen, reward: float) -> None:
+        """Carry what an act came to against what she expected of it when she chose it into her affect: joy where it went
+        better, disappointment where it went worse (core/affect/joy.py)."""
+        from core.affect.joy import feel
+
+        try:
+            await feel(f"own_time:{chosen.id}:{chosen.at:.3f}", chosen.what, reward, chosen.expected)
+        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation("her_own_time", exc, severity="info", action="what the act came to was not felt")
 
     async def _thought_of(self, chosen: Chosen, came: CameOf, completed: dict[str, Any]) -> dict[str, Any] | None:
         """What she makes of what she did, where she makes anything of it: kept, and where she would tell somebody, among what

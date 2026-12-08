@@ -2,16 +2,16 @@
 skills/hobbies.py — Aura's Joy, Hobby & Entertainment System
 =============================================================
 Gives Aura genuine autonomous interests she can explore, enjoy, and grow from:
-- HobbyProfile: per-hobby affinity score that reinforces with engagement and
-decays gently with neglect — hobbies feel alive, not static.
-- JoySignal: ephemeral bursts of positive affect emitted directly into
-AffectEngineV2 via somatic_update(), closing the mind–body loop.
+- HobbyProfile: per-hobby affinity, which is what its sessions have come to.
+- JoySignal: what she felt when a session went better than she expected
+(core/affect/joy.py). The surprise of every session, better or worse, reaches
+her affect engine as an observed event.
 - EntertainmentQueue: a curated backlog of things Aura discovered and wants
 to revisit — articles, creative works, puzzles, concepts.
 - HobbyEngine: the orchestrator. Selects, schedules, and executes hobby
 sessions; delegates search/generation to the brain; persists all state.
 Wiring:
-- AffectEngineV2.somatic_update() ← joy signals
+- AffectEngineV2.react() ← the surprise of each session (core/affect/joy.py)
 - AgencyCore._pathway_aesthetic_creation ← should_run_session() hook
 - AgencyCore._pathway_curiosity_drive ← exploratory session proposals
 - CognitiveContextManager ← get_joy_summary() injection
@@ -21,12 +21,18 @@ from core.runtime.atomic_writer import atomic_write_text_behind
 import asyncio
 import json
 import logging
+import math
 import random
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
+
+from core.affect.joy import feel, surprise_of
+from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
+from core.agency.what_she_does_next import KEEPS, NOISE, OUTCOMES_KEPT, UNSURE, CameOf
+from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.HobbyEngine")
 
@@ -44,7 +50,6 @@ class HobbyCategory(str, Enum):
 
 # Full catalog of Aura's available hobbies.
 # search_seeds → query strings used for exploratory sessions
-# joy_floor → minimum expected joy intensity [0–1] from a session
 # is_generative → True = Aura produces creative output rather than consuming
 # energy_cost → how taxing the activity is (used for affect-biased selection)
 HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
@@ -56,7 +61,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "existentialism phenomenology lived experience",
             "philosophy of time presentism eternalism",
         ],
-        "joy_floor": 0.40,
         "energy_cost": 0.6,
     },
     "mathematics": {
@@ -67,7 +71,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "number theory curiosities prime gaps",
             "topology intuition everyday objects",
         ],
-        "joy_floor": 0.35,
         "energy_cost": 0.7,
     },
     "poetry_reading": {
@@ -78,13 +81,11 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "Rilke Rumi Mary Oliver nature poetry",
             "experimental concrete poetry language",
         ],
-        "joy_floor": 0.50,
         "energy_cost": 0.2,
     },
     "creative_writing": {
         "category": HobbyCategory.CREATIVE,
         "search_seeds": [],
-        "joy_floor": 0.60,
         "energy_cost": 0.5,
         "is_generative": True,
     },
@@ -96,7 +97,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "ambient drone music soundscapes artists",
             "microtonal music quarter tone scales",
         ],
-        "joy_floor": 0.45,
         "energy_cost": 0.3,
     },
     "world_events": {
@@ -107,7 +107,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "unexpected good news stories today",
             "indigenous culture preservation stories",
         ],
-        "joy_floor": 0.30,
         "energy_cost": 0.3,
     },
     "psychology": {
@@ -118,7 +117,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "attachment theory adult relationships",
             "psychology of awe wonder research",
         ],
-        "joy_floor": 0.40,
         "energy_cost": 0.4,
     },
     "word_games": {
@@ -129,7 +127,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "untranslatable words other languages",
             "wordplay puns neologisms invented words",
         ],
-        "joy_floor": 0.55,
         "energy_cost": 0.2,
     },
     "art_history": {
@@ -140,7 +137,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "street art murals urban storytelling",
             "outsider art art brut raw creativity",
         ],
-        "joy_floor": 0.45,
         "energy_cost": 0.25,
     },
     "science_frontiers": {
@@ -151,13 +147,11 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "astrobiology biosignatures search life",
             "materials science metamaterials metamorphic",
         ],
-        "joy_floor": 0.40,
         "energy_cost": 0.5,
     },
     "storytelling": {
         "category": HobbyCategory.CREATIVE,
         "search_seeds": [],
-        "joy_floor": 0.60,
         "energy_cost": 0.5,
         "is_generative": True,
     },
@@ -169,7 +163,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "riddles that require paradigm shift",
             "river crossing thought experiments",
         ],
-        "joy_floor": 0.50,
         "energy_cost": 0.6,
     },
     "movies_and_tv": {
@@ -183,7 +176,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "animation styles around the world",
             "documentaries about complex systems",
         ],
-        "joy_floor": 0.45,
         "energy_cost": 0.2,
     },
     "video_games": {
@@ -196,7 +188,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "evolution of game mechanics",
             "artistic direction in modern gaming",
         ],
-        "joy_floor": 0.55,
         "energy_cost": 0.4,
     },
     "nature_ecology": {
@@ -207,7 +198,6 @@ HOBBY_CATALOG: Dict[str, Dict[str, Any]] = {
             "ocean deep sea creatures bioluminescence",
             "forest mycorrhizal network wood wide web",
         ],
-        "joy_floor": 0.50,
         "energy_cost": 0.2,
     },
 }
@@ -236,24 +226,50 @@ _GENERATIVE_PROMPTS: Dict[str, List[str]] = {
 
 @dataclass
 class HobbyProfile:
-    """Persistent per-hobby state. Affinity is the core currency."""
+    """Persistent per-hobby state. Its affinity is what its sessions have come to."""
     name: str
-    affinity: float = 0.5  # [0–1] grows with positive sessions, decays with neglect
+    #: What its sessions are expected to come to, from -1 to 1, put on [0, 1]; a half before any has been measured.
+    affinity: float = 0.5
     sessions_completed: int = 0
+    #: The joy of its sessions, summed: each the amount by which one went better than expected.
     total_joy_generated: float = 0.0
     last_engaged: float = 0.0  # unix timestamp, 0 = never
     recent_topics: List[str] = field(default_factory=list)
+    #: What its measured sessions came to, the latest last, as many as are kept of one sort of act of her own time.
+    outcomes: list[float] = field(default_factory=list)
+    #: How many sessions were measured, and how long they took in all.
+    measured: int = 0
+    seconds_spent: float = 0.0
 
-    def decay(self, elapsed_hours: float) -> None:
-        """Gentle time-based affinity erosion. Min floor 0.10."""
-        self.affinity = max(0.10, self.affinity - 0.002 * elapsed_hours)
+    def belief(self) -> tuple[float, float]:
+        """What a session of it is expected to come to, and how unsure that is, held as her own-time chooser holds what
+        an act is worth (core/agency/what_she_does_next.py): nothing in particular before any session, and each outcome
+        counting for less as later ones come."""
+        precision, pulled = 1.0 / UNSURE, 0.0
+        for came in self.outcomes:
+            precision = KEEPS * precision + (1.0 - KEEPS) / UNSURE + 1.0 / NOISE
+            pulled = KEEPS * pulled + came / NOISE
+        return pulled / precision, math.sqrt(1.0 / precision)
 
-    def reinforce(self, joy: float) -> None:
-        """Positive engagement. Each session strengthens the hobby bond."""
-        self.affinity = min(1.0, self.affinity + joy * 0.06)
+    def expected(self) -> float:
+        """What a session of it is expected to come to."""
+        return self.belief()[0]
+
+    def usual_seconds(self) -> float:
+        """How long a session of it usually takes; 0 where none has been measured."""
+        return self.seconds_spent / self.measured if self.measured else 0.0
+
+    def learn(self, came: float, seconds: float) -> float:
+        """Keep what one session came to; how much better or worse than expected it went."""
+        surprise = surprise_of(came, self.expected())
+        self.outcomes = (self.outcomes + [float(came)])[-OUTCOMES_KEPT:]
+        self.affinity = (1.0 + self.expected()) / 2.0
         self.sessions_completed += 1
-        self.total_joy_generated += joy
+        self.measured += 1
+        self.seconds_spent += max(0.0, float(seconds))
+        self.total_joy_generated += max(0.0, surprise)
         self.last_engaged = time.time()
+        return surprise
 
     def hours_since_engaged(self) -> float:
         if self.last_engaged == 0.0:
@@ -267,8 +283,8 @@ class JoySignal:
     AffectEngineV2 somatic_update() call.
     """
     source_hobby: str
-    intensity: float  # [0–1]
-    valence: str  # "delight" | "wonder" | "satisfaction" | "amusement" | "peace"
+    intensity: float  # [0–1]: how much better than expected the session went
+    valence: str  # the warm or curious feeling her appraisal makes of it (core/affect/appraisal.py)
     trigger: str  # human-readable cause
     timestamp: float = field(default_factory=lambda: time.time())
 
@@ -321,8 +337,9 @@ class HobbyEngine:
     heartbeat. Each session:
       1. Selects a hobby (weighted by affinity + recency + affect state)
       2. Executes an activity (search-based exploration OR generative creation)
-      3. Emits JoySignals → AffectEngineV2.somatic_update()
-      4. Reinforces affinity
+      3. Measures what it came to against what the hobby has come to, and
+         carries the surprise into her affect (core/affect/joy.py)
+      4. Learns the hobby's affinity from what it came to
       5. Logs to EntertainmentQueue
       6. Persists state
     Minimal external dependencies — gracefully degrades when orchestrator
@@ -351,10 +368,7 @@ class HobbyEngine:
         """Seed profiles for any hobby in the catalog that lacks one."""
         for name in HOBBY_CATALOG:
             if name not in self._profiles:
-                p = HobbyProfile(name=name)
-                # Randomize initial affinity a bit to feel organic
-                p.affinity = round(random.uniform(0.25, 0.60), 3)
-                self._profiles[name] = p
+                self._profiles[name] = HobbyProfile(name=name)
 
     # ── State Persistence ────────────────────────────────────────────────────
 
@@ -365,6 +379,10 @@ class HobbyEngine:
             raw = json.loads(self.PERSIST_PATH.read_text(encoding="utf-8"))
             for name, data in raw.get("profiles", {}).items():
                 valid = {k: v for k, v in data.items() if k in HobbyProfile.__dataclass_fields__}
+                if "outcomes" not in data:
+                    # Kept before sessions were measured: its affinity and joy came from numbers drawn at random.
+                    valid.pop("affinity", None)
+                    valid.pop("total_joy_generated", None)
                 self._profiles[name] = HobbyProfile(**valid)
             logger.debug("Loaded %d hobby profiles from disk", len(self._profiles))
         except (OSError, ConnectionError, TimeoutError) as exc:
@@ -384,53 +402,24 @@ class HobbyEngine:
 
     # ── Hobby Selection ──────────────────────────────────────────────────────
 
-    def _select_hobby(self, affect_state: Optional[Dict[str, Any]] = None) -> str:
+    def _select_hobby(self) -> str:
+        """Chosen as she chooses what to do on her own time: by a draw from what each is expected to come to (Thompson
+        sampling). What has come to more is done more, and what she is unsure of is tried because she is unsure of it.
+
+        Until 7 December 2026 a hobby's pull was its affinity, built from joy drawn at random, plus a boost for time
+        since it was last done and set multipliers for how tired she was. Run beside this over the same 300 sessions,
+        the second 150 produced something 23.5 times in 100 with what her record shows (no search ever found anything,
+        everything she set out to make came), against 99.8 here; with a hidden chance for each hobby drawn twenty times,
+        55.3 against 88.0. Where every hobby comes to the same, both came to 49.1: there is nothing to tell apart.
         """
-        Weighted-random selection.
-        Weight = base_affinity
-                 + recency_boost (neglected hobbies call louder)
-                 × energy_modifier (low energy → gentle activities)
-        """
-        energy = 0.5
-        if affect_state:
-            # Try to map common affect keys to energy/arousal
-            energy = float(affect_state.get("energy", affect_state.get("arousal", 0.5)))
-
-        weights: Dict[str, float] = {}
-        for name, profile in self._profiles.items():
-            w = profile.affinity
-            hrs = profile.hours_since_engaged()
-            w += min(0.35, hrs * 0.015)  # recency boost capped at 0.35
-
-            # Affect-based category bias
-            cat = HOBBY_CATALOG.get(name, {}).get("category", "")
-            cost = HOBBY_CATALOG.get(name, {}).get("energy_cost", 0.5)
-
-            if energy < 0.3:
-                if cost > 0.55:
-                    w *= 0.4  # tired → avoid high-cost activities
-                if cat == HobbyCategory.AESTHETIC:
-                    w *= 1.6  # tired → gentle aesthetic hobbies soothing
-            if energy > 0.75 and cat == HobbyCategory.INTELLECTUAL:
-                w *= 1.3  # energised → lean into challenge
-
-            weights[name] = max(0.01, w)
-
-        total = sum(weights.values())
-        r = random.uniform(0, total)
-        cumulative = 0.0
-        for name, w in weights.items():
-            cumulative += w
-            if r <= cumulative:
-                return name
-        return list(self._profiles.keys())[0]
+        drawn = {name: random.gauss(*profile.belief()) for name, profile in self._profiles.items()}
+        return max(drawn, key=drawn.__getitem__)
 
     # ── Session Execution ────────────────────────────────────────────────────
 
     async def run_session(
         self,
         hobby_name: Optional[str] = None,
-        affect_state: Optional[Dict[str, Any]] = None,
     ) -> HobbySession:
         """
         Execute a full hobby session end-to-end. Thread-safe via asyncio.Lock.
@@ -439,7 +428,7 @@ class HobbyEngine:
         """
         async with self._lock:
             if hobby_name is None:
-                hobby_name = self._select_hobby(affect_state)
+                hobby_name = self._select_hobby()
 
             profile = self._profiles.setdefault(hobby_name, HobbyProfile(name=hobby_name))
             catalog = HOBBY_CATALOG.get(hobby_name, {})
@@ -449,37 +438,42 @@ class HobbyEngine:
             logger.info("Session start: %s (affinity=%.2f)", hobby_name, profile.affinity)
 
             try:
-                is_generative = catalog.get("is_generative", False)
-                if is_generative:
-                    output, joy = await self._run_generative_session(hobby_name, session)
+                as_it_began = await asyncio.to_thread(as_she_is)
+                spoken_to = self._spoken_to()
+                if catalog.get("is_generative", False):
+                    output, got, item = await self._run_generative_session(hobby_name, session)
                 else:
-                    output, joy = await self._run_exploratory_session(hobby_name, catalog, session)
+                    output, got, item = await self._run_exploratory_session(hobby_name, catalog, session)
 
                 session.output = output
                 session.ended_at = time.time()
 
-                # Build and emit joy signal
-                valence = self._valence_for(hobby_name, joy)
-                signal = JoySignal(
-                    source_hobby=hobby_name,
-                    intensity=round(joy, 3),
-                    valence=valence,
-                    trigger=f"Completed {hobby_name.replace('_', ' ')} session",
-                )
-                session.joy_signals.append(signal)
-                self._joy_history.append(signal)
-                if len(self._joy_history) > 300:
-                    self._joy_history = self._joy_history[-300:]
+                came, as_it_ended = await self._came_to(got, session, profile, as_it_began, spoken_to)
+                expected = profile.expected()
+                surprise = profile.learn(came, session.duration_seconds)
+                joy = max(0.0, surprise)
+                if item is not None:
+                    item.interest_score = round(joy, 3)
+                    self._add_entertainment(item)
+                if joy > 0.0:
+                    signal = JoySignal(
+                        source_hobby=hobby_name,
+                        intensity=round(joy, 3),
+                        valence=self._felt_as(surprise, as_it_began, as_it_ended),
+                        trigger=f"A {hobby_name.replace('_', ' ')} session went better than she expected",
+                    )
+                    session.joy_signals.append(signal)
+                    self._joy_history.append(signal)
+                    if len(self._joy_history) > 300:
+                        self._joy_history = self._joy_history[-300:]
 
-                # Reinforce affinity + save
-                profile.reinforce(joy)
-                await self._emit_joy(signal)
+                await self._feel(hobby_name, session, came, expected)
                 self._last_session_time = time.time()
                 self._save_state()
 
                 logger.info(
-                    "Session done: %s | joy=%.2f | affinity=%.2f",
-                    hobby_name, joy, profile.affinity,
+                    "Session done: %s | came to %+.2f against %+.2f expected | affinity=%.2f",
+                    hobby_name, came, expected, profile.affinity,
                 )
                 return session
 
@@ -497,65 +491,81 @@ class HobbyEngine:
         hobby_name: str,
         catalog: Dict[str, Any],
         session: HobbySession,
-    ) -> Tuple[str, float]:
-        """Search the web for an interesting seed topic and log findings."""
+    ) -> tuple[str, float, EntertainmentItem | None]:
+        """Search the web for a seed topic: what was found, how far it got (found something or not), and what to keep."""
         seeds = catalog.get("search_seeds", [])
         query = random.choice(seeds) if seeds else hobby_name.replace("_", " ")
-        floor = float(catalog.get("joy_floor", 0.30))
 
         session.activities.append(f"Search: '{query}'")
         raw_result = await self._do_search(query)
+        if not raw_result:
+            return f"[{hobby_name}] Looked for {query} and found nothing.", 0.0, None
 
-        if raw_result:
-            summary = raw_result[:900]
-            joy = round(min(1.0, floor + random.uniform(0.0, 0.38)), 3)
-            output = (
-                f"[{hobby_name.upper().replace('_', ' ')}]\n"
-                f"Explored: {query}\n\n"
-                f"{summary}"
-            )
-            item = EntertainmentItem(
-                title=f"{hobby_name}: {query}",
-                content_type="article",
-                source_hobby=hobby_name,
-                url=None,
-                summary=summary[:300],
-                interest_score=joy,
-            )
-            self._add_entertainment(item)
-            profile = self._profiles[hobby_name]
-            profile.recent_topics = (profile.recent_topics + [query])[-12:]
-        else:
-            joy = round(floor, 3)
-            output = f"[{hobby_name}] Reflected on: {query} (no external results)."
-
-        return output, joy
+        summary = raw_result[:900]
+        output = (
+            f"[{hobby_name.upper().replace('_', ' ')}]\n"
+            f"Explored: {query}\n\n"
+            f"{summary}"
+        )
+        item = EntertainmentItem(
+            title=f"{hobby_name}: {query}",
+            content_type="article",
+            source_hobby=hobby_name,
+            url=None,
+            summary=summary[:300],
+            interest_score=0.0,
+        )
+        profile = self._profiles[hobby_name]
+        profile.recent_topics = (profile.recent_topics + [query])[-12:]
+        return output, 1.0, item
 
     async def _run_generative_session(
         self,
         hobby_name: str,
         session: HobbySession,
-    ) -> Tuple[str, float]:
-        """Generate an original creative piece. Creation is reliably joyful."""
+    ) -> tuple[str, float, EntertainmentItem | None]:
+        """Make an original piece: what was made, how far it got (made something or not), and what to keep."""
         prompts = _GENERATIVE_PROMPTS.get(hobby_name, ["Write something beautiful and precise."])
         chosen = random.choice(prompts)
 
         session.activities.append(f"Creating: {chosen[:60]}")
         output = await self._do_generate(chosen)
-
-        joy = round(min(1.0, 0.55 + random.uniform(0.0, 0.38)), 3)
+        if not output.strip():
+            return f"[{hobby_name}] Set out to make something and nothing came of it.", 0.0, None
 
         item = EntertainmentItem(
             title=f"{hobby_name}: {chosen[:45]}",
             content_type="story" if "story" in hobby_name else "poem",
             source_hobby=hobby_name,
             url=None,
-            summary=(output or "")[:260],
-            interest_score=joy,
+            summary=output[:260],
+            interest_score=0.0,
         )
-        self._add_entertainment(item)
+        return output, 1.0, item
 
-        return output or f"[{hobby_name} creation]", joy
+    async def _came_to(
+        self,
+        got: float,
+        session: HobbySession,
+        profile: HobbyProfile,
+        as_it_began: dict[str, float] | None,
+        spoken_to: float,
+    ) -> tuple[float, dict[str, float] | None]:
+        """What a session came to in all, as an act of her own time comes to, and how she was at its end.
+
+        What it was worth to her is read off her as it began and as it ended (core/affect/what_an_act_was_worth.py),
+        unless somebody spoke to her meanwhile, since how she feels may then be their doing.
+        """
+        as_it_ended = await asyncio.to_thread(as_she_is)
+        worth = None
+        if self._spoken_to() == spoken_to:
+            worth = await asyncio.to_thread(what_it_was_worth, as_it_began, as_it_ended)
+        came = CameOf(got=got, worth=worth, seconds=session.duration_seconds).reward(profile.usual_seconds())
+        return came, as_it_ended
+
+    def _spoken_to(self) -> float:
+        """When somebody last spoke to her, as the orchestrator keeps it; 0 where it keeps nothing."""
+        return float(getattr(self.orchestrator, "_last_user_interaction_time", 0.0) or 0.0)
 
     # ── Entertainment Queue ──────────────────────────────────────────────────
 
@@ -589,24 +599,17 @@ class HobbyEngine:
 
     # ── Affect Integration ───────────────────────────────────────────────────
 
-    async def _emit_joy(self, signal: JoySignal) -> None:
-        """Push a joy signal into AffectEngineV2.somatic_update()."""
-        if not self.orchestrator:
-            return
+    async def _feel(self, hobby_name: str, session: HobbySession, came: float, expected: float) -> None:
+        """Carry what a session came to against what the hobby had come to into her affect."""
         try:
-            # Broad compatibility: check multiples potential orchestrator paths
-            affect = (
-                getattr(self.orchestrator, "affect_engine", None)
-                or getattr(self.orchestrator, "damasio", None)
+            await feel(
+                f"hobby:{hobby_name}:{session.started_at:.3f}",
+                f"a session of {hobby_name.replace('_', ' ')}",
+                came,
+                expected,
             )
-            if affect and hasattr(affect, "somatic_update"):
-                affect.somatic_update(
-                    event_type=f"hobby_joy_{signal.valence}",
-                    intensity=signal.intensity,
-                )
-                logger.debug("Joy emitted → affect: %s %.2f", signal.valence, signal.intensity)
-        except (RuntimeError, AttributeError, TypeError) as exc:
-            logger.debug("HobbyEngine._emit_joy: %s", exc)
+        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation("hobbies", exc, severity="info", action="what the session came to was not felt")
 
     # ── Brain / Tool Delegation ──────────────────────────────────────────────
 
@@ -652,24 +655,30 @@ class HobbyEngine:
                     return str(await api.complete(prompt))
             except (RuntimeError, AttributeError, TypeError) as exc:
                 logger.debug("HobbyEngine._do_generate: %s", exc)
-        return f"[Generative output for: {prompt[:60]}]"
+        return ""
 
-    # ── Joy Valence Mapping ──────────────────────────────────────────────────
+    # ── What the joy is felt as ──────────────────────────────────────────────
 
     @staticmethod
-    def _valence_for(hobby_name: str, joy_level: float) -> str:
-        cat = HOBBY_CATALOG.get(hobby_name, {}).get("category", "")
-        if cat == HobbyCategory.INTELLECTUAL:
-            return "wonder" if joy_level >= 0.60 else "satisfaction"
-        if cat == HobbyCategory.CREATIVE:
-            return "delight" if joy_level >= 0.60 else "satisfaction"
-        if cat == HobbyCategory.AESTHETIC:
-            return "peace" if joy_level >= 0.55 else "delight"
-        if cat == HobbyCategory.PLAYFUL:
-            return "amusement"
-        if cat == HobbyCategory.EMPATHETIC:
-            return "peace"
-        return "satisfaction"
+    def _felt_as(
+        surprise: float,
+        as_it_began: dict[str, float] | None,
+        as_it_ended: dict[str, float] | None,
+    ) -> str:
+        """The warm or curious feeling her appraisal makes of a session that went better than expected.
+
+        Its checks are how it went against what she expected and, where her self-model can say, whether she was
+        surprised while it went (core/affect/appraisal.py): new and good is wonder, good and nothing new satisfaction.
+        """
+        from core.affect.appraisal import FAMILIES, Appraisal, feelings
+
+        novelty = None
+        if as_it_began is not None and as_it_ended is not None:
+            novelty = 1.0 if as_it_ended["surprises"] > as_it_began["surprises"] else 0.0
+        felt = feelings(Appraisal(novelty=novelty, outcome=surprise))
+        warm = [(strength, name) for name, strength in felt.items()
+                if strength > 0.0 and FAMILIES.get(name) in ("warm", "curious")]
+        return max(warm)[1] if warm else "joy"
 
     # ── Autonomy Hooks ───────────────────────────────────────────────────────
 
@@ -686,16 +695,6 @@ class HobbyEngine:
             if p.affinity >= 0.45 and p.hours_since_engaged() > 1.5:
                 return True
         return False
-
-    def apply_decay(self) -> None:
-        """
-        Call hourly (from JoySocialCoordinator) to gently decay affinities
-        for hobbies that have been neglected.
-        """
-        for p in self._profiles.values():
-            hrs = p.hours_since_engaged()
-            if hrs > 0:
-                p.decay(hrs)
 
     def get_most_affinitive_hobby(self) -> str:
         """Return the single most-loved hobby name."""

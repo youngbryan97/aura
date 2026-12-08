@@ -5,11 +5,13 @@
 # or runtime internal is an edit to this file. Regenerate with
 # `make deps-generate`.
 #
-# 7 core packages reached when this was generated.
+# 9 core packages reached when this was generated.
 
 description = "skills: may import only the core packages it already imports."
 
 include_rules = [
+    "+core.affect",
+    "+core.agency",
     "+core.config",
     "+core.container",
     "+core.governance_context",

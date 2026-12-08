@@ -88,6 +88,9 @@ _TRUSTED_STIMULUS_SOURCES = frozenset(
         # zeroed valence — the one axis the faculties actually compute — so
         # the whole interior appraisal reached affect as an unsigned nudge.
         "interiority",
+        # core.affect.joy: what an act or a hobby session of hers came to,
+        # against what she expected of it, with both numbers as its evidence.
+        "outcome_against_expectation",
     }
 )
 

@@ -73,7 +73,6 @@ class JoySocialCoordinator:
     # Tick-check intervals (seconds)
     HOBBY_CHECK_INTERVAL = 300.0   # Check whether a session is due every 5 min
     SOCIAL_CHECK_INTERVAL = 600.0  # Check social every 10 min
-    DECAY_INTERVAL = 3600.0        # Apply hobby affinity decay once per hour
     BOOT_GRACE_PERIOD = 900.0      # Give the core cognition 15 minutes before autonomous leisure/social work
     USER_IDLE_REQUIRED = 120.0     # Avoid hobby/social work while the user is actively interacting
     MEMORY_PRESSURE_THRESHOLD = 88.0
@@ -91,7 +90,6 @@ class JoySocialCoordinator:
         self._boot_started_at = now
         self._last_hobby_check = now
         self._last_social_check = now
-        self._last_decay = now
         self._tick_task: asyncio.Task | None = None
 
         logger.info("JoySocialCoordinator initialised")
@@ -133,10 +131,6 @@ class JoySocialCoordinator:
             self._last_social_check = now
             await self._maybe_social_cycle()
 
-        if now - self._last_decay >= self.DECAY_INTERVAL:
-            self._last_decay = now
-            self._hobby_engine.apply_decay()
-
     def start_background_tick(self, interval: float = 30.0) -> None:
         """
         Spawn a background asyncio task that drives tick() independently.
@@ -176,9 +170,8 @@ class JoySocialCoordinator:
             return
         if not self._hobby_engine.should_run_session():
             return
-        affect_state = self._get_affect_state()
         try:
-            session = await self._hobby_engine.run_session(affect_state=affect_state)
+            session = await self._hobby_engine.run_session()
             if session and session.joy_signals:
                 total_joy = session.total_joy()
                 logger.info(
@@ -219,11 +212,8 @@ class JoySocialCoordinator:
           "joy_signals": [{"valence": str, "intensity": float}, ...]
         }
         """
-        affect_state = self._get_affect_state()
         try:
-            session = await self._hobby_engine.run_session(
-                hobby_name=hobby_name, affect_state=affect_state
-            )
+            session = await self._hobby_engine.run_session(hobby_name=hobby_name)
             return {
                 "hobby": session.hobby_name,
                 "duration_sec": round(session.duration_seconds, 1),
