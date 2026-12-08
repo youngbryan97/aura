@@ -206,6 +206,19 @@ four reached the expected handlers with no blocked network attempts. The collect
 search ran against the replay's local corpus. The original sealed receipt retains
 its two timeouts, including the named collection timeout.
 
+The inspected ingress regression subsequently reached the expected GET handoff
+for both a download request and a request for an endpoint's status code. Both
+ran out of replay time after the handoff. The intercepted transport did not
+return a page or status, and the turn reached conversational recovery. These
+cases remain open at the reply boundary.
+
+The HTTP adapter now supplies the transport observation to the turn ledger.
+A real HEAD request at `b5980502f54c512b357c23e7be15e43df55db04e` returned HTTP 200
+and finalized as an observed, confirmed effect in an isolated runtime probe.
+The transport validates and pins the DNS result off the event loop. Supporting
+page reads retain their receipts even when unavailable, so a reply from other
+sources can settle independently. Binding now records its own per-turn duration.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
