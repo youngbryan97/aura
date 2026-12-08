@@ -61,6 +61,36 @@ def _registry(monkeypatch, *registrations):
     return table
 
 
+@pytest.mark.asyncio
+async def test_registered_readers_materialize_a_schema_once_per_pass(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    from interface.routes import chat_registered_binding as binding
+
+    materialized = []
+
+    class RegisteredWeb(SimpleNamespace):
+        @property
+        def schema_def(self):
+            materialized.append(self.input_model)
+            return self.input_model.model_json_schema()
+
+    metadata = vars(_registration(EnhancedWebSearchSkill)).copy()
+    metadata.pop("schema_def")
+    web = RegisteredWeb(**metadata)
+    _registry(monkeypatch, web)
+
+    async def served(choices, *, said):
+        return JSONResponse({"status": choices.kind})
+
+    monkeypatch.setattr(binding, "serve_binding_clarification", served)
+    for turn_id in ("one", "two"):
+        with _owned_turn(turn_id):
+            result = await binding.run_registered_binding(AMBIGUOUS)
+            assert json.loads(result.body)["status"] == "inquiry_scope"
+    assert materialized == [web.input_model, web.input_model]
+
+
 @contextmanager
 def _owned_turn(turn_id="original", *, custody_session="session", surface="owner"):
     with (bind_shared_past_scope(SharedPastScope("session", "principal", surface)),
@@ -141,14 +171,17 @@ async def test_scope_clarification_competes_with_another_proved_capability(monke
      "http_request", "ping", {}, {"url"}),
     ("Send an email to sam@example.com saying 'See you at 3'. I'll give you the subject later.",
      "email_adapter", "send", {"to": "sam@example.com", "body": "See you at 3"}, {"subject"}),
+    ("Could you create an image? I'll tell you what to depict later.",
+     "image_gen", "create", {}, {"prompt"}),
 ])
 def test_trailing_speaker_statement_preserves_the_typed_gap(monkeypatch, said, skill, operation, observed, missing):
     from core.skills.email_adapter import EmailAdapterSkill
     from core.skills.http_request import HttpRequestSkill
+    from core.skills.image_gen import ImageGenSkill
     from interface.routes.chat_registered_binding import _read
 
     _registry(monkeypatch, _registration(EmailAdapterSkill, "external_io"),
-              _registration(HttpRequestSkill, "external_io"))
+              _registration(HttpRequestSkill, "external_io"), _registration(ImageGenSkill, "external_io"))
     with _owned_turn():
         operations, file, inquiries, clarifications = _read(said)
     one, = operations
@@ -274,8 +307,10 @@ def test_unknown_owned_source_offers_only_actual_local_collections(monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_owner_chat_delivers_the_choices_before_entering_cognition(monkeypatch):
+    from core.container import ServiceContainer
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
+    from core.session.session_guardian import SessionGuardian
     from interface.routes import chat
 
     _registry(monkeypatch, _registration(EnhancedWebSearchSkill))
@@ -286,16 +321,25 @@ async def test_owner_chat_delivers_the_choices_before_entering_cognition(monkeyp
                         lambda: SimpleNamespace(evaluate=lambda **_kwargs: allowed))
     monkeypatch.setattr(chat, "_restore_owner_session_from_request",
                         lambda *_args: pytest.fail("chat entered cognition without the user's selected reading"))
+    guardian = SessionGuardian()
+    peek = ServiceContainer.peek
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, *args, **kwargs: (
+        guardian if name == "session_guardian" else peek(name, *args, **kwargs)
+    ))
     request = SimpleNamespace(headers={"X-Idempotency-Key": "inquiry-choice-first"}, client=SimpleNamespace(host="test"))
     response = await chat.api_chat(chat.ChatRequest(message=AMBIGUOUS), request, None, None)
     payload = json.loads(response.body)
     assert response.status_code == 200, payload
     assert payload["status"] == "binding_clarification" and payload["response"] == ""
+    assert payload["delivery_state"] == "completed" and payload["awaiting_input"] is True
+    assert payload["response_confidence"] == "awaiting_input"
+    assert guardian.observe_health().score is None
     assert [item["role"] for item in payload["binding_choices"]] == ["source", "topic"]
     assert payload["turn_id"]
     replay = await chat.api_chat(chat.ChatRequest(message=AMBIGUOUS), request, None, None)
     replay_payload = json.loads(replay.body)
     assert replay_payload["turn_id"] == payload["turn_id"]
+    assert replay_payload["awaiting_input"] is True
     assert replay_payload["binding_choices"] == payload["binding_choices"]
 
 

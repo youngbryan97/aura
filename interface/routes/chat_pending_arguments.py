@@ -25,5 +25,6 @@ async def serve_pending_arguments(
         }, once=True)
     return await chat_no_reply.no_reply_response(
         why=the_runtimes_notice(why=request.question),
-        status=status, user_message=said, binding_capability=skill,
+        status=status, user_message=said, awaiting_input=True, binding_capability=skill,
+        binding_operation=request.operation, binding_missing=sorted(request.missing),
     )

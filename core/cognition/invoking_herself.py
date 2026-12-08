@@ -30,7 +30,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +43,38 @@ if TYPE_CHECKING:
     from core.runtime.pending_arguments import PendingArguments
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
+
+_argument_schema_reads: ContextVar[dict[int, tuple[Any, Any, Any, Any]] | None] = ContextVar(
+    "registered_argument_schema_reads", default=None,
+)
+
+
+@contextmanager
+def share_registered_argument_schemas() -> Iterator[None]:
+    """Share schema materialization during one pass over a user's request."""
+    token = _argument_schema_reads.set({})
+    try:
+        yield
+    finally:
+        _argument_schema_reads.reset(token)
+
+
+def registered_argument_schema(meta: Any) -> Any:
+    reads = _argument_schema_reads.get()
+    if reads is None:
+        return getattr(meta, "schema_def", None)
+    key = id(meta)
+    model = getattr(meta, "input_model", None)
+    override = getattr(meta, "schema_override", None)
+    prior = reads.get(key)
+    if prior is not None:
+        previous_meta, previous_model, previous_override, schema = prior
+        if previous_meta is meta and previous_model is model and previous_override is override:
+            return schema
+    schema = getattr(meta, "schema_def", None)
+    reads[key] = (meta, model, override, schema)
+    return schema
+
 
 __all__ = ["KIND", "AWay", "Concern", "Invoked", "a_way_she_can", "bind_skill_arguments", "came_of", "came_to_before",
            "considered", "her_ways", "invoked"]
@@ -382,7 +416,7 @@ def observe_read_arguments(
 
     if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
         return None, ""
-    schema = getattr(meta, "schema_def", None)
+    schema = registered_argument_schema(meta)
     source_contract = operation_contract = not isinstance(schema, Mapping)
     optional_source_contract = False
     if isinstance(schema, Mapping):
@@ -450,7 +484,7 @@ def bind_registered_command(
 
     if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
         return None, "", ""
-    schema = getattr(meta, "schema_def", None)
+    schema = registered_argument_schema(meta)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping):
         return None, "", ""
@@ -479,7 +513,7 @@ def bind_registered_located_action(
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material
 
-    schema = getattr(meta, "schema_def", None)
+    schema = registered_argument_schema(meta)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping) or not any(
         isinstance(field, Mapping) and ("auraLocatedAction" in field or "auraDeliveryAudience" in field) for field in properties.values()
@@ -514,7 +548,7 @@ def bind_registered_literal_action(
 
     if not request or len(request) > 4096 or not getattr(meta, "enabled", True):
         return None, "", ""
-    schema = getattr(meta, "schema_def", None)
+    schema = registered_argument_schema(meta)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping) or not any(
         isinstance(value, Mapping) and "auraLiteralAction" in value for value in properties.values()

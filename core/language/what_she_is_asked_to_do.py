@@ -76,6 +76,23 @@ def _told_not_to(verb: Any) -> bool:
     return _told_not_to(at)
 
 
+def _requested_complement(verb: Any) -> Any | None:
+    """Read a speaker's directed act without turning an embedded question into one."""
+    if _person(_subject(verb)) != "1":
+        return None
+    recipient = next((word for word in verb.children if word.dep_ in ("dobj", "obj")), None)
+    acts = []
+    for child in verb.children:
+        if child.dep_ not in ("xcomp", "ccomp") or child.pos_ not in ("VERB", "AUX") or child.tag_ != "VB":
+            continue
+        if not _the_addressee(_subject(child) or recipient):
+            continue
+        clause = child.doc[child.left_edge.i:child.right_edge.i + 1]
+        if not _interrogative(clause, child):
+            acts.append(child)
+    return acts[0] if len(acts) == 1 else None
+
+
 def _asks_her(verb: Any) -> bool:
     """Whether this verb's clause puts an act to the person addressed."""
     subject = _subject(verb)
@@ -90,15 +107,7 @@ def _asks_her(verb: Any) -> bool:
         # A modal put to her: "can you", "would you", "you should". "Do you think ..." is a question about her mind,
         # and has "do" for its auxiliary, not a modal.
         return any(a.tag_ == "MD" for a in auxiliaries)
-    if subject is not None and _person(subject) == "1":
-        # What the speaker wants her to do: "I want you to play it", "I need you to look". The act wanted is in its
-        # bare form; "I think you got 2048" reports one, finished.
-        for child in verb.children:
-            if child.dep_ in ("xcomp", "ccomp") and child.pos_ in ("VERB", "AUX") and child.tag_ == "VB":
-                agent = _subject(child) or next((c for c in verb.children if c.dep_ in ("dobj", "obj")), None)
-                if _the_addressee(agent):
-                    return True
-    return False
+    return _requested_complement(verb) is not None
 
 
 #: Clauses that hang off the act asked: what it is said of, when, or what condition ends it. They are not the act;
@@ -158,8 +167,8 @@ def _acts_in(doc: Any) -> Iterator[Any]:
         if not (_asks_her(verb) or (verb is not head and _subject(verb) is None and _asks_her(head))):
             continue
         # "I want you to water it": the act is the one that is wanted, unless that is the one denied.
-        wanted = next((c for c in verb.children if c.dep_ in ("ccomp", "xcomp") and c.tag_ == "VB"), None)
-        act = wanted if wanted is not None and _person(_subject(verb)) == "1" else verb
+        wanted = _requested_complement(verb)
+        act = wanted if wanted is not None else verb
         if not _told_not_to(act):
             yield act
 

@@ -314,6 +314,8 @@ def _chat_delivery_state_for_response(
     if "cancel" in status or status == "delivery_ambiguous":
         return DeliveryState.AMBIGUOUS
     if is_no_reply(payload):
+        if payload.get("awaiting_input") is True and 200 <= status_code < 300:
+            return DeliveryState.COMPLETED
         return DeliveryState.FAILED
     # An answer was served. The ladder's reply and a computed result leave
     # through exits whose status still names what failed first —

@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
-from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
+from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments, registered_argument_schema
 from core.cognition.what_each_input_is import InquiryScopeGap
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -33,7 +33,7 @@ class BindingClarification:
 
 
 def _query_field(registration: Any, annotation: str) -> tuple[str, str] | None:
-    schema = getattr(registration, "schema_def", None)
+    schema = registered_argument_schema(registration)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping):
         return None
@@ -268,6 +268,8 @@ async def serve_binding_clarification(clarification: BindingClarification, *, sa
         why=the_runtimes_notice(why=clarification.question),
         status="binding_clarification",
         user_message=said,
+        awaiting_input=True,
+        binding_capability=clarification.capability,
         binding_choices=[asdict(choice) for choice in clarification.choices],
     )
 

@@ -145,7 +145,7 @@ async def no_reply_response(
     await _emit_chat_output_receipt(
         notice["notice"], cause="runtime_notice", origin="runtime", target="notice",
         metadata={"status": status, "reason": str(fields.get("reason") or ""), "path": path or status,
-                  "response_confidence": "failed"},
+                  "response_confidence": "awaiting_input" if fields.get("awaiting_input") is True else "failed"},
     )
     return response
 
@@ -161,7 +161,11 @@ def no_reply_payload(
 ) -> JSONResponse:
     """The same response for an exit that cannot wait; the delivery boundary closes its exchange."""
     notice = no_reply_fields(why, held=held)
-    logger.warning("No reply of hers formed (%s): %s", status, notice["notice"][:240])
+    if fields.get("awaiting_input") is True:
+        notice["response_confidence"] = "awaiting_input"
+        logger.info("Chat awaiting input (%s): %s", status, notice["notice"][:240])
+    else:
+        logger.warning("No reply of hers formed (%s): %s", status, notice["notice"][:240])
     return JSONResponse({**fields, "status": status, **notice}, status_code=status_code, headers=headers)
 
 
