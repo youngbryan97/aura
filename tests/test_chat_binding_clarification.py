@@ -22,6 +22,37 @@ def _registration(skill, scope="read_only"):
                            skill_class=skill, input_model=form, schema_def=form.model_json_schema())
 
 
+@pytest.mark.asyncio
+async def test_request_observations_share_the_parse_across_workers_and_retain_source_custody(monkeypatch):
+    import asyncio
+    import importlib
+
+    binder = importlib.import_module("core.cognition.what_each_input_is")
+    observed = []
+    ready = False
+
+    def read(text, source):
+        observed.append((text, source))
+        return [binder.Held(text, "words", "direct operand" if ready else "", source, (0, len(text)))]
+
+    monkeypatch.setattr(binder, "grammar_is_loaded", lambda: ready)
+    monkeypatch.setattr(binder, "_held_in", read)
+    text = "Read the inventory."
+    with binder.share_held_observations():
+        assert (await asyncio.to_thread(binder.held_in, text))[0].part == ""
+        ready = True
+        owned = await asyncio.to_thread(binder.held_in, text)
+        outside = await asyncio.to_thread(binder.held_in, text, outside=True)
+        assert owned[0].part == "direct operand" and not owned[0].outside and outside[0].outside
+        assert outside[0].utterance_digest == owned[0].utterance_digest
+        owned.clear()
+        assert binder.held_in(text)[0].part == "direct operand"
+        assert binder.held_in(text, "attached material")[0].source == "attached material"
+        assert observed == [(text, "what was said"), (text, "what was said"), (text, "attached material")]
+    binder.held_in(text)
+    assert len(observed) == 4
+
+
 def _registry(monkeypatch, *registrations):
     table = {registration.name: registration for registration in registrations}
     monkeypatch.setattr(clarification, "discoverable_skills", lambda: table)

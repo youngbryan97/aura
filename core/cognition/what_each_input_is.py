@@ -52,6 +52,8 @@ import math
 import re
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -60,7 +62,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 import numpy as np
 
 from core.engineering.units import QuantityInput, UnitMagnitude
-from core.language.english_grammar import parse
+from core.language.english_grammar import held as grammar_is_loaded, parse
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     requested_predicates,
@@ -631,10 +633,37 @@ def _written_measure(number: str, token: Any) -> tuple[UnitMagnitude | None, int
     return None, 0
 
 
+_REQUEST_OBSERVATIONS: ContextVar[dict[tuple[str, str], tuple[Held, ...]] | None] = ContextVar(
+    "argument_observations_for_request", default=None,
+)
+
+
+@contextmanager
+def share_held_observations() -> Iterator[None]:
+    """Reuse the same observations while one request consults its capability schemas."""
+    observations: dict[tuple[str, str], tuple[Held, ...]] = {}
+    token = _REQUEST_OBSERVATIONS.set(observations)
+    try:
+        yield
+    finally:
+        observations.clear()
+        _REQUEST_OBSERVATIONS.reset(token)
+
+
 def held_in(said: str, source: str = "what was said", *, outside: bool = False) -> list[Held]:
     """What is in ``said`` that an input could be. ``outside`` is that the words are from outside."""
-    digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
-    return [replace(one, outside=outside, utterance_digest=digest) for one in _held_in(said, source)]
+    cache = _REQUEST_OBSERVATIONS.get()
+    key = (said, source)
+    observed = cache.get(key) if cache is not None else None
+    if observed is None:
+        # With the grammar loading, the reader can only see literals. A
+        # later capability can still obtain the complete observations.
+        cacheable = cache is not None and grammar_is_loaded()
+        digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
+        observed = tuple(replace(one, utterance_digest=digest) for one in _held_in(said, source))
+        if cacheable:
+            cache[key] = observed
+    return [replace(one, outside=True) for one in observed] if outside else list(observed)
 
 
 def _is_quotative_complement(
