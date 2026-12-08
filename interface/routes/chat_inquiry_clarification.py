@@ -9,7 +9,11 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
-from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments, registered_argument_schema
+from core.cognition.invoking_herself import (
+    discoverable_skills,
+    observe_read_arguments,
+    registered_argument_schema,
+)
 from core.cognition.what_each_input_is import InquiryScopeGap
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody

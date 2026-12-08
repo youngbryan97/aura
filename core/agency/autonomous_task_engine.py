@@ -17,7 +17,11 @@ from typing import Any
 from core.agency.capability_system import get_capability_manager
 from core.agency.safety_registry import get_safety_registry
 from core.agency.task_result_bindings import (
-    AttributedSourceText, ResultBinding, ResultPort, output_digest, search_source_text,
+    AttributedSourceText,
+    ResultBinding,
+    ResultPort,
+    output_digest,
+    search_source_text,
 )
 from core.config import config
 from core.conversation.word_markers import names_any

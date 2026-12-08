@@ -103,7 +103,8 @@ async def test_capability_readings_compete_before_any_reader_can_dispatch(monkey
     from fastapi.responses import JSONResponse
 
     from core.runtime.pending_arguments import PendingArguments
-    from interface.routes import chat_no_reply, chat_registered_binding as binding
+    from interface.routes import chat_no_reply
+    from interface.routes import chat_registered_binding as binding
     from interface.routes.chat_bound_operation import _OperationReading
     from interface.routes.chat_file_binding import FileReading
 
@@ -142,7 +143,8 @@ async def test_capability_readings_compete_before_any_reader_can_dispatch(monkey
 async def test_scope_clarification_competes_with_another_proved_capability(monkeypatch):
     from fastapi.responses import JSONResponse
 
-    from interface.routes import chat_no_reply, chat_registered_binding as binding
+    from interface.routes import chat_no_reply
+    from interface.routes import chat_registered_binding as binding
     from interface.routes.chat_bound_operation import _OperationReading
 
     web = _registration(EnhancedWebSearchSkill)
@@ -798,7 +800,13 @@ def test_count_rates_use_the_schema_units_and_require_one_observed_value():
     from pydantic import BaseModel, Field
 
     from core.cognition.what_each_input_is import bind_exact_literal_action
-    from core.runtime.argument_types import ArgumentRole, ArgumentType, ClauseContent, LiteralAction, PrepositionalOperand
+    from core.runtime.argument_types import (
+        ArgumentRole,
+        ArgumentType,
+        ClauseContent,
+        LiteralAction,
+        PrepositionalOperand,
+    )
 
     class PreviewInput(BaseModel):
         literal_count_rates: ClassVar[dict[str, tuple[str, str]]] = {"cadence": ("frame", "second")}
@@ -1091,7 +1099,10 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
 
 
 def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
-    from core.cognition.what_each_input_is import addressed_text_request, bind_exact_operation_request
+    from core.cognition.what_each_input_is import (
+        addressed_text_request,
+        bind_exact_operation_request,
+    )
     from core.runtime.argument_types import ArgumentType
     from core.skills.file_operation import FileOpInput
 

@@ -9,11 +9,24 @@ from core.cognition.invoking_herself import share_registered_argument_schemas
 from core.cognition.what_each_input_is import InquiryScopeGap, pending_argument_clause
 from core.runtime.pending_arguments import PendingArguments
 from core.skills.file_operation import FileOperationSkill
-from interface.routes.chat_bound_operation import _OperationReading, _read_operations, run_bound_operation
-from interface.routes.chat_file_binding import FileReading, read_file_operation, run_bound_file_operation
+from interface.routes.chat_bound_operation import (
+    _OperationReading,
+    _read_operations,
+    run_bound_operation,
+)
+from interface.routes.chat_file_binding import (
+    FileReading,
+    read_file_operation,
+    run_bound_file_operation,
+)
 from interface.routes.chat_inquiry_clarification import (
-    BindingClarification, InquiryReading, _active_owner, _bound_inquiries, binding_clarifications,
-    run_bound_inquiry, serve_binding_clarification,
+    BindingClarification,
+    InquiryReading,
+    _active_owner,
+    _bound_inquiries,
+    binding_clarifications,
+    run_bound_inquiry,
+    serve_binding_clarification,
 )
 
 
