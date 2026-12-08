@@ -1221,9 +1221,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if screen_back is not None and await screen_back():
                 # They have finished with the machine: the board is read again as it stands, whatever they did to it.
                 continue
-            tell("Someone is at the machine, so I've stopped playing and left the screen to them.")
-            return {"ended": "someone came to the machine", "moves": game.made, "theirs": game.theirs,
-                    "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record()}
+            return _left_to_them(game, tell)
         looking_since = monotonic_time()
         still = await _seen_still(seat, look)
         if still is None:
@@ -1745,6 +1743,12 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     if _landing(move) not in squares:
                         break
             if not await _send_move(seat, click, picture, move, OFFERS_SHOW_S * (1 + attempt), game, act, session):
+                if still_hers is not None and not still_hers():
+                    # Her press was held back for the person who sat down as she made it, and they had not finished
+                    # with the machine by the end of her time: nothing of hers missed the window. The game is left to
+                    # them, kept to go on from. LIVE 7 December 2026 a practice game 40 moves in, level, was given up
+                    # as "I couldn't send the move to the game window." when Bryan came to the machine.
+                    return _left_to_them(game, tell)
                 # A press that did not reach the window is looked at and made again, as a person whose click missed
                 # tries once more, where the board stands as it did: nothing of the move was taken. LIVE 29 November
                 # 2026 her mating move did not reach the window once, and the game was given up as unconfirmed.
@@ -1813,6 +1817,13 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         _the_untaken_were_refused(game)
     return {"ended": "out of time", "moves": game.made, "theirs": game.theirs, "learned": game.learned,
             "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record()}
+
+
+def _left_to_them(game: _Game, tell: Callable[[str], None]) -> dict:
+    """A game left to the person who has the machine, as it stands: kept to go on from when they are done."""
+    tell("Someone is at the machine, so I've stopped playing and left the screen to them.")
+    return {"ended": "someone came to the machine", "moves": game.made, "theirs": game.theirs,
+            "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record()}
 
 
 def _matches_the_retained_game(seat: Seat, seen: PiecesSeen, game: _Game) -> bool:
