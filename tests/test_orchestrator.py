@@ -3137,7 +3137,7 @@ def test_trigger_background_learning_exception(orchestrator):
 
 
 @pytest.mark.asyncio
-async def test_learn_from_exchange_kg_init(orchestrator, tmp_path):
+async def test_learn_from_exchange_kg_init(orchestrator):
     from core.orchestrator import RobustOrchestrator
 
     with swap.object(
@@ -3147,13 +3147,14 @@ async def test_learn_from_exchange_kg_init(orchestrator, tmp_path):
         return_value=None,
         create=True,
     ):
-        test_config = SimpleNamespace(paths=SimpleNamespace(data_dir=tmp_path))
-        with swap("core.config.config", test_config):
-            with swap(
-                "core.memory.knowledge_graph.PersistentKnowledgeGraph", create=True
-            ) as mock_pkg:
-                mock_pkg.return_value = _CallRecorder()
-                await orchestrator._learn_from_exchange("test user msg", "test aura resp")
+        # The global config is left alone. This test swapped it for a stub until 7 December 2026, and a module first
+        # imported inside the swap (the knowledge graph's, the inquiry engine's) kept the stub as its config for the
+        # rest of the worker: a later knowledge-graph test then failed on a missing path.
+        with swap(
+            "core.memory.knowledge_graph.PersistentKnowledgeGraph", create=True
+        ) as mock_pkg:
+            mock_pkg.return_value = _CallRecorder()
+            await orchestrator._learn_from_exchange("test user msg", "test aura resp")
 
 
 @pytest.mark.asyncio
