@@ -87,7 +87,9 @@ def _owned_source_description(mention: str) -> _OwnedSourceDescription | None:
     head, = nominal
     possessors = [word for word in head.children if word.dep_ == "poss"]
     if (head.pos_ not in {"NOUN", "PROPN"} or len(possessors) != 1 or "2" not in possessors[0].morph.get("Person")
-            or any(word.dep_ == "conj" or word.pos_ in {"VERB", "AUX"} for word in head.subtree)):
+            or any(word.dep_ == "conj" or (word.pos_ in {"VERB", "AUX"}
+                   and not (word.dep_ == "amod" and word.head == head and "Part" in word.morph.get("VerbForm")))
+                   for word in head.subtree)):
         return None
     name_words = [word for word in head.subtree if word not in possessors]
     name = " ".join(word.text for word in name_words)

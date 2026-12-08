@@ -90,7 +90,12 @@ def read_literal_artifact(
             for predicate in document:
                 if predicate.lemma_ != role.predicate or predicate.dep_ not in {"acl", "relcl"}:
                     continue
-                if identification and (predicate.dep_ != "acl" or predicate.tag_ != "VBN"):
+                if identification and (
+                    predicate.dep_ != "acl" or predicate.head != artifact or predicate.i <= artifact.i
+                    or predicate.tag_ not in {"VBD", "VBN"}
+                    or any(word.dep_ in {"nsubj", "nsubjpass", "aux", "auxpass", "mark", "neg"}
+                           for word in predicate.children)
+                ):
                     continue
                 operands = [word for word in predicate.children if word.dep_ in {"obj", "dobj"} and word.i in quoted]
                 if len(operands) != 1:

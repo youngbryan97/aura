@@ -765,19 +765,38 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
 
     for token in doc:
         number = begins.get(token.idx)
+        measure = None
+        unit_end = 0
         if number is None:
-            continue
-        sort, value, start, end = written[number]
+            if token.pos_ != "NUM" or token.dep_ != "nummod" or token.n_lefts or token.n_rights:
+                continue
+            unit, _ = _adjacent_measure_unit(token)
+            if unit != token.head or not in_request(token):
+                continue
+            # Keep unsupported compound magnitudes together.
+            if token.i and (doc[token.i - 1].like_num or doc[token.i - 1].text in {"-", "−", "‐", "‑", "–"}):
+                continue
+            from core.conversation.request_coverage import _count_value
+
+            count = _count_value(token.text)
+            if count is None:
+                continue
+            measure, unit_end = _written_measure(str(count), token)
+            if measure is None:
+                continue
+            sort, value = "number", token.text
+            start = _back(written, token.idx - ahead)
+        else:
+            sort, value, start, end = written[number]
+            if sort == "number" and token.text == value:
+                measure, unit_end = _written_measure(value, token)
+        if measure is not None:
+            end = _back(written, unit_end - ahead)
         if token.i in ends:
             parts = tuple(part.replace("the number", f"the number of the {ends[token.i]}", 1).replace("the thing", f"the {ends[token.i]}", 1)
                           for part in parts_of(token, ""))
         else:
             parts = parts_of(token, sort, _named_by(token))
-        measure = None
-        if sort == "number" and token.text == value:
-            measure, unit_end = _written_measure(value, token)
-            if measure is not None:
-                end = _back(written, unit_end - ahead)
         head = token.head
         role_label = ""
         unit, _ = _adjacent_measure_unit(token) if measure is not None else (None, None)
@@ -4400,6 +4419,13 @@ def _nominal_operation(
                 # Remove only the namespace for parsing. Preserve all offsets.
                 plain = plain[:match.start()] + " " * len(protocol) + plain[match.end():]
     doc, ahead = _read_as_asked(plain)
+    if protocol and protocol_operator_at is None and doc is not None:
+        direct = [
+            word for sentence in doc.sents for word in sentence.root.children
+            if word.dep_ in {"obj", "dobj"} and word.text.isupper() and word.text in operations
+        ]
+        if len(direct) == 1:
+            protocol_operator_at = direct[0].idx - ahead
     reading = _operation_carrier(
         form, selector, operations, doc, said,
         protocol_operator_offset=None if protocol_operator_at is None else protocol_operator_at + ahead,

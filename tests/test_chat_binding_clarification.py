@@ -592,6 +592,9 @@ def test_source_selection_and_result_count_keep_the_topic_out_of_the_source_clau
     unresolved, gap = bind("Search for it online.")
     assert unresolved is None and gap.missing == {"query"}
     assert bind("Use web search for `river sediments`, not the Survey Cabinet.")[0] == {"query": "river sediments"}
+    assert bind("Use web search for `river marker spacing`, not your saved library.")[0] == {
+        "query": "river marker spacing",
+    }
     assert bind("Use web search for `river sediments`, not the internet.")[0] is None
     unresolved, gap = bind("Could you look up the one I remember on the internet?")
     assert unresolved is None and gap
@@ -716,12 +719,13 @@ def test_nominal_operation_retains_its_source_spans_and_requires_full_coverage()
     )[0] is None
 
 
-@pytest.mark.parametrize(("said", "method"), (
-    ("Please do an HTTP GET on https://example.org/tide with a timeout of 8 seconds.", "GET"),
-    ("Issue an HTTP HEAD against https://example.org/tide with a timeout of 8 seconds.", "HEAD"),
-    ("Make an HTTP HEAD request on https://example.org/tide with a timeout of 8 seconds.", "HEAD"),
+@pytest.mark.parametrize(("said", "method", "spelling"), (
+    ("Please do an HTTP GET on https://example.org/tide with a timeout of 8 seconds.", "GET", "8 seconds"),
+    ("Issue an HTTP HEAD against https://example.org/tide with a timeout of 8 seconds.", "HEAD", "8 seconds"),
+    ("Make an HTTP HEAD request on https://example.org/tide with a timeout of 8 seconds.", "HEAD", "8 seconds"),
+    ("Use HEAD on https://example.org/tide with a timeout of eight seconds.", "HEAD", "eight seconds"),
 ))
-def test_a_protocol_qualified_operation_can_name_the_request(said, method):
+def test_a_protocol_qualified_operation_can_name_the_request(said, method, spelling):
     from hashlib import sha256
 
     from core.cognition.what_each_input_is import bind_exact_operation_request
@@ -731,11 +735,11 @@ def test_a_protocol_qualified_operation_can_name_the_request(said, method):
     assert proof is not None, detail
     assert proof.given == {"method": method, "url": "https://example.org/tide", "timeout_seconds": 8.0}
     assert {key: said[slice(*part.at)] for key, part in proof.came_from.items()} == {
-        "method": method, "url": "https://example.org/tide", "timeout_seconds": "8 seconds",
+        "method": method, "url": "https://example.org/tide", "timeout_seconds": spelling,
     }
     assert {part.utterance_digest for part in proof.came_from.values()} == {sha256(said.encode()).hexdigest()}
     other = "HEAD" if method == "GET" else "GET"
-    for invalid in (said.removesuffix(".") + " through a proxy", said.replace(f"HTTP {method}", f"HTTP {method} or {other}"),
+    for invalid in (said.removesuffix(".") + " through a proxy", said.replace(method, f"{method} or {other}", 1),
                     "Do not issue an HTTP HEAD on https://example.org/tide"):
         assert bind_exact_operation_request(HttpRequestInput, invalid, eligible={"head", "get"})[0] is None
 
@@ -1107,6 +1111,9 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         NotifyUserInput, "Show a notification titled 'Survey' that reads 'The route is open'.",
     ) == ({"title": "Survey", "message": "The route is open"}, "show", "")
+    assert bind_exact_literal_action(
+        NotifyUserInput, "Show a desktop notification titled 'Pond level' that reads 'The marker is visible'.",
+    ) == ({"title": "Pond level", "message": "The marker is visible"}, "show", "")
     assert bind_exact_literal_action(
         NotifyUserInput, "Show a notification that reads 'The route is open'. Use 'Survey' as its title.",
     ) == ({"title": "Survey", "message": "The route is open"}, "show", "")
