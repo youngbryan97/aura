@@ -119,6 +119,7 @@ class CognitiveHeartbeat:
         self._consecutive_tick_failures: int = 0
 
         self._last_qualia_norm: float = 0.0
+        self._device_prediction_seen_ns = time.monotonic_ns()
 
         # Phase II: CEL Bridge (lazy-loaded from ServiceContainer)
         self._cel_bridge = None
@@ -861,6 +862,30 @@ class CognitiveHeartbeat:
             )
             return 0.0
 
+    async def _offer_device_prediction_error(self) -> None:
+        model = optional_service("unified_world_model", default=None)
+        dynamics = getattr(model, "device_dynamics", None)
+        if dynamics is None:
+            return
+        errors = dynamics.latest_errors(after_ns=self._device_prediction_seen_ns)
+        if not errors:
+            return
+        self._device_prediction_seen_ns = errors[0].sampled_ns
+        strongest = max(errors, key=lambda error: error.excess)
+        if strongest.excess <= _BID_FLOOR:
+            return
+        await self.workspace.submit(CognitiveCandidate(
+            content="A device reading departed from its recent forecast.",
+            source="device_dynamics",
+            priority=strongest.excess,
+            content_type=ContentType.SOMATIC,
+            metadata={"device_prediction_errors": [
+                {"channel": error.channel, "expected": error.expected, "observed": error.observed,
+                 "typical_error": error.typical_error, "source": error.source, "sampled_ns": error.sampled_ns}
+                for error in errors
+            ]},
+        ))
+
     async def _submit_candidates(self, state: dict[str, Any], tick: int):
         """Every subsystem submits its candidate for the GWT competition.
         This is the moment of competitive tension — each subsystem is
@@ -880,6 +905,11 @@ class CognitiveHeartbeat:
         # Deciding which bids are worth hearing is the competition's job, and
         # it is better at it than a constant. A bid enters when there is
         # something to say and the competition decides.
+
+        try:
+            await self._offer_device_prediction_error()
+        except _RECOVERABLE_HEARTBEAT_ERRORS as exc:
+            _record_heartbeat_degradation(exc, action="continued without the latest device forecast bid")
 
         # The full reserves remain observable. The bid is the unread loss,
         # so a shortage heard once leaves room for what might address it.

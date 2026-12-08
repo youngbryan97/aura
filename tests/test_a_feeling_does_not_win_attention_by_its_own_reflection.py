@@ -11,6 +11,7 @@ read 0.54.
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -80,3 +81,32 @@ def test_a_feeling_that_won_attention_does_not_set_her_arousal() -> None:
 
 def test_other_content_that_wins_still_arouses_her() -> None:
     assert _phase_blend("world_model") == pytest.approx(0.95)
+
+
+@pytest.mark.asyncio
+async def test_new_device_acquisition_can_offer_a_grounded_somatic_bid_once(monkeypatch):
+    from core.consciousness import heartbeat as module
+    from core.world_model.unified_world_model import UnifiedWorldModel
+
+    workspace = _Workspace()
+    heartbeat = CognitiveHeartbeat(None, None, workspace, None, None, None)
+    model = UnifiedWorldModel()
+    monkeypatch.setattr(module, "optional_service", lambda name, default=None: model)
+    start = time.monotonic_ns()
+    for step in range(1, 8):
+        model.observe_device(start + step, "sensor", {"load": 0.2 if step % 2 else 0.8})
+    await heartbeat._offer_device_prediction_error()
+    assert workspace.bids == []
+
+    model.observe_device(start + 8, "sensor", {"load": 0.2})
+    await heartbeat._offer_device_prediction_error()
+    await heartbeat._offer_device_prediction_error()
+    assert len(workspace.bids) == 1
+    bid = workspace.bids[0]
+    assert bid.content_type is ContentType.SOMATIC and bid.priority == pytest.approx(0.6)
+    assert bid.metadata["device_prediction_errors"][0]["expected"] == pytest.approx(0.8)
+    assert bid.metadata["device_prediction_errors"][0]["observed"] == pytest.approx(0.2)
+
+    model.observe_device(start + 9, "sensor", {})
+    await heartbeat._offer_device_prediction_error()
+    assert len(workspace.bids) == 1
