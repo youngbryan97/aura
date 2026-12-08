@@ -32,7 +32,10 @@ __all__ = ["played_a_board_of_pieces"]
 LOOKED_FOR_EVERY_S = 4.0
 #: How long a board that would not take a move is left before it is tried again.
 LEFT_UNTIL_S = 8.0
-VISUAL_NAMING_S = 12.0
+#: A piece is shown to her eyes in the whole window and again in a crop this many squares across round it, and a name
+#: is kept where both agree (HowThePiecesMove.names_observed_at). Measured 7 December 2026 on En Croissant's start, 18
+#: pieces: the whole window read 11 right, a crop three squares across 13, a crop two across 12.
+NAMING_CROP_SQUARES = 3.0
 
 
 # The live module can be replaced while a board is retained. Keep its ownership with the process.
@@ -270,30 +273,40 @@ def _object_names_on_the_board(window: Any, seat: Any, picture: Any) -> dict:
 
 
 async def _object_names_from_appearance(seat: Any, picture: Any, known: set[str]) -> dict:
-    """Consult visual naming for different instances of kinds the window left unnamed."""
-    from core.perception.what_things_look_like import sighting_at
+    """Her eyes' readings of two pieces of each kind not in ``known``, each piece shown in the whole window and in a crop
+    NAMING_CROP_SQUARES across round it: {square: (whole, crop)}, "" for a way her eyes did not read. They are given as
+    long as that many looks take her."""
+    from core.perception.her_eyes import how_long_a_look_takes
+    from core.perception.what_things_look_like import LOOK_TIMEOUT_S, sighting_at
 
     samples: dict[str, list[tuple[int, int]]] = {}
     for square, (_, kind) in seat.start.items():
         if kind not in known:
             samples.setdefault(kind, []).append(square)
-    named = {}
+    asked = [square for squares in samples.values() if len(squares) >= 2 for square in (squares[0], squares[-1])]
+    named: dict[tuple[int, int], tuple[str, ...]] = {}
     lattice = seat.lattice
+    height, width = picture.shape[:2]
+    ways = 2
     try:
-        async with asyncio.timeout(VISUAL_NAMING_S):
-            for squares in samples.values():
-                if len(squares) < 2:
+        async with asyncio.timeout(ways * len(asked) * (how_long_a_look_takes() or LOOK_TIMEOUT_S)):
+            for square in asked:
+                row, column = seat.seen_square(square)
+                x, y = lattice.centre(row, column)
+                half_w, half_h = 0.43 * lattice.width, 0.43 * lattice.height
+                box = (x - half_w, y - half_h, x + half_w, y + half_h)
+                if not (0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height):
                     continue
-                for square in (squares[0], squares[-1]):
-                    row, column = seat.seen_square(square)
-                    x, y = lattice.centre(row, column)
-                    half_w, half_h = 0.43 * lattice.width, 0.43 * lattice.height
-                    box = (x - half_w, y - half_h, x + half_w, y + half_h)
-                    if not (0 <= box[0] < box[2] <= picture.shape[1] and 0 <= box[1] < box[3] <= picture.shape[0]):
-                        continue
-                    sighting = await sighting_at(picture, box)
-                    if sighting is not None:
-                        named[square] = sighting.what
+                reach_w, reach_h = NAMING_CROP_SQUARES * lattice.width / 2, NAMING_CROP_SQUARES * lattice.height / 2
+                left, top = max(0, int(x - reach_w)), max(0, int(y - reach_h))
+                right, bottom = min(width, int(x + reach_w) + 1), min(height, int(y + reach_h) + 1)
+                crop = picture[top:bottom, left:right].copy()
+                readings = []
+                for frame, at in ((picture, box), (crop, (box[0] - left, box[1] - top, box[2] - left, box[3] - top))):
+                    sighting = await sighting_at(frame, at)
+                    readings.append(sighting.what if sighting is not None else "")
+                if any(readings):
+                    named[square] = tuple(readings)
     except (AttributeError, ImportError, OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
         logger.debug("visual object naming ended: %s", type(exc).__name__)
     return named
@@ -459,7 +472,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     if seat is None:
         return None
     input_record = keep["board_input"]
-    named = getattr(learned, "names", {})
+    # Names the window gave or her eyes agreed on. One kept before she said how it came is read again.
+    named = {kind: name for kind, name in getattr(learned, "names", {}).items()
+             if getattr(learned, "named_by", {}).get(kind)}
     if retained is None and not named.keys() >= {kind for _, kind in seat.start.values()}:
         try:
             seat.opening_labels = await asyncio.wait_for(

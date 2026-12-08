@@ -81,14 +81,16 @@ def test_a_learned_piece_name_survives_a_checkpoint_and_is_used_in_speech() -> N
     learned.names_observed_at(start, {(0, 0): "Runner", (3, 3): "runner"})
     saved = learned.as_memory()
     restored = HowThePiecesMove.from_memory(saved)
-    assert restored is not None
+    assert restored is not None and restored.named_by == {"0": "shown"}
     position = Position(cells=start, turn=0)
     assert said_of_a_move(restored.family(), position, Move((0, 0), (1, 0)), restored, True) == "my runner from a1 to a2"
+    saved["named_by"] = {"0": "guessed"}
+    assert HowThePiecesMove.from_memory(saved).named_by == {}
     del saved["names"]
     assert HowThePiecesMove.from_memory(saved).names == {}
 
 
-def test_visual_naming_reads_distinct_instances_and_keeps_established_names(monkeypatch) -> None:
+def test_visual_naming_shows_each_piece_two_ways_and_keeps_established_names(monkeypatch) -> None:
     import asyncio
 
     import numpy as np
@@ -102,23 +104,53 @@ def test_visual_naming_reads_distinct_instances_and_keeps_established_names(monk
     start = {(0, 0): (0, "0"), (3, 3): (1, "0"), (0, 1): (0, "1"), (3, 2): (1, "1")}
     picture = np.zeros((80, 80, 3), dtype=np.uint8)
     seat = Seat(Lattice(0, 0, 20, 20, 4, 4), Looks(), 0, 4, 4, start)
-    looked = []
+    shown = []
 
     async def sighting_at(frame, box):
-        assert frame is picture
-        looked.append(box)
+        shown.append((frame.shape[:2], box))
         return what_things_look_like.Sighting("runner")
 
     monkeypatch.setattr(what_things_look_like, "sighting_at", sighting_at)
     labels = asyncio.run(_object_names_from_appearance(seat, picture, {"1"}))
-    assert set(labels) == {(0, 0), (3, 3)} and len(set(looked)) == 2
+    assert labels == {(0, 0): ("runner", "runner"), (3, 3): ("runner", "runner")}
+    # Each piece in the whole window and in a crop round it, with the box over the piece in both.
+    assert [size for size, _ in shown].count((80, 80)) == 2 and len(shown) == 4
+    assert all(0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height for (height, width), box in shown)
     learned = HowThePiecesMove.from_the_start(4, 4, start)
-    learned.names["1"] = "runner"
-    learned.names_observed_at(start, labels, preserve_existing=True)
+    learned.names["1"], learned.named_by["1"] = "runner", "shown"
+    learned.names_observed_at(start, labels, preserve_existing=True, by="seen")
     assert learned.names == {"1": "runner"}
     learned.names["1"] = "turret"
-    learned.names_observed_at(start, labels, preserve_existing=True)
-    assert learned.names == {"0": "runner", "1": "turret"}
+    learned.names_observed_at(start, labels, preserve_existing=True, by="seen")
+    assert learned.names == {"0": "runner", "1": "turret"} and learned.named_by == {"0": "seen", "1": "shown"}
+
+
+def test_a_name_kept_before_she_said_how_is_let_go_where_her_eyes_disagree_on_it() -> None:
+    """Invented names. The whole window reads both pieces of one kind as "lancer" and crops round them read "mitre",
+    as her eyes read En Croissant's bishops as the knight beside them and then as bishops: the kept name goes. A kept
+    name both ways bear out stays, now as one her eyes agreed on."""
+    from core.agency.how_the_pieces_move import HowThePiecesMove
+
+    start = {(0, 0): (0, "0"), (3, 3): (1, "0"), (0, 1): (0, "1"), (3, 2): (1, "1"),
+             (0, 2): (0, "2"), (3, 1): (1, "2")}
+    learned = HowThePiecesMove.from_the_start(4, 4, start)
+    learned.names.update({"0": "tower", "2": "lancer"})
+    readings = {(0, 0): ("tower", "tower"), (3, 3): ("tower", "tower"),
+                (0, 1): ("steed", "steed"), (3, 2): ("steed", "steed"),
+                (0, 2): ("lancer", "mitre"), (3, 1): ("lancer", "mitre")}
+    learned.names_observed_at(start, readings, preserve_existing=True, by="seen")
+    assert learned.names == {"0": "tower", "1": "steed"}
+    assert learned.named_by == {"0": "seen", "1": "seen"}
+    # Read the old way, the whole window only, the wrong name would have been taken.
+    whole_only = HowThePiecesMove.from_the_start(4, 4, start)
+    whole_only.names_observed_at(start, {square: said[0] for square, said in readings.items()}, by="seen")
+    assert whole_only.names["2"] == "lancer"
+    # A piece her eyes read only one way does not agree with itself.
+    learned.names["2"] = "lancer"
+    learned.names_observed_at(start, {(0, 2): ("lancer", ""), (3, 1): ("lancer", "lancer")}, preserve_existing=True,
+                              by="seen")
+    assert "2" not in learned.names
+
 
 
 def test_looks_kept_that_cannot_be_read_back_are_said(caplog, monkeypatch) -> None:

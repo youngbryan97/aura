@@ -104,8 +104,10 @@ def _square_along(side: int, start: Square, direction: Direction, times: int) ->
     return start[0] + direction[0] * ahead * times, start[1] + direction[1] * ahead * times
 
 
+#: How a kind's name was come by: the window said it, or her eyes agreed on it.
+_NAMED_BY = ("shown", "seen")
 #: The counts of a way kept by distance.
-_COUNTED = ("went_at", "took_at", "refused_going_at", "refused_taking_at", "looks_at", "before_looks_at", "jumped_at")
+_COUNTED =("went_at", "took_at", "refused_going_at", "refused_taking_at", "looks_at", "before_looks_at", "jumped_at")
 
 
 def _summed(one: dict[int, int], other: dict[int, int]) -> dict[int, int]:
@@ -265,6 +267,9 @@ class HowThePiecesMove:
     passes: set[str] = field(default_factory=set)
     takes_passing: set[str] = field(default_factory=set)
     names: dict[str, str] = field(default_factory=dict)
+    #: How each name was come by: "shown" where the window said what the pieces are, "seen" where her eyes agreed on
+    #: it. A name kept before she said how is read again by her eyes, and let go where they do not bear it out.
+    named_by: dict[str, str] = field(default_factory=dict)
     #: Moves the game would not take that the rules she held allowed, and how many of them left each kind of hers where
     #: the other side could take it.
     refusals: int = 0
@@ -1168,7 +1173,7 @@ class HowThePiecesMove:
         return {
             "rows": self.rows, "columns": self.columns,
             "start": {key(sq): [side, kind] for sq, (side, kind) in self.start.items()},
-            "names": dict(self.names),
+            "names": dict(self.names), "named_by": dict(self.named_by),
             "seen": {kind: {f"{d[0]},{d[1]}": way(w) for d, w in ways.items()} for kind, ways in self.seen.items()},
             "kept_off_attacked": dict(self.kept_off_attacked), "went_onto_attacked": dict(self.went_onto_attacked),
             "crosses": dict(self.crosses), "becomes": {k: list(v) for k, v in self.becomes.items()},
@@ -1196,6 +1201,8 @@ class HowThePiecesMove:
                           start={square(k): (int(v[0]), str(v[1])) for k, v in kept["start"].items()},
                           names={k: v for k, v in (kept.get("names") or {}).items()
                                  if isinstance(k, str) and isinstance(v, str) and v.strip()})
+            learned.named_by = {k: v for k, v in (kept.get("named_by") or {}).items()
+                                if k in learned.names and v in _NAMED_BY}
             for kind, ways in kept.get("seen", {}).items():
                 for d, w in ways.items():
                     seen = learned._of(kind, square(d))
@@ -1493,6 +1500,7 @@ class HowThePiecesMove:
             passes={names[k] for k in self.passes if k in names},
             takes_passing={names[k] for k in self.takes_passing if k in names},
             names={names[k]: said for k, said in self.names.items() if k in names},
+            named_by={names[k]: how for k, how in self.named_by.items() if k in names},
             refusals=self.refusals, refused_leaving_open=counts(self.refused_leaving_open),
             taken_and_played_on=counts(self.taken_and_played_on),
             takes_again={names[k] for k in self.takes_again if k in names},
@@ -1599,20 +1607,47 @@ class HowThePiecesMove:
             return "the piece that steps forward"
         return "the piece that steps one square"
 
-    def names_observed_at(self, cells: dict[Square, tuple[int, str]], labels: dict[Square, str], *,
-                          preserve_existing: bool = False) -> None:
-        """Bind object labels only where two visible instances agree and the label identifies one kind."""
-        seen: dict[str, list[str]] = {}
-        for square, label in labels.items():
-            label = " ".join(label.split()).casefold()
-            if square in cells and label and len(label) <= 80:
-                seen.setdefault(cells[square][1], []).append(label)
-        counts = {label: sum(label in names for names in seen.values()) for names in seen.values() for label in names}
-        for kind, names in seen.items():
-            if preserve_existing and (kind in self.names or names[0] in self.names.values()):
+    def names_observed_at(self, cells: dict[Square, tuple[int, str]], labels: dict[Square, str | tuple[str, ...]], *,
+                          preserve_existing: bool = False, by: str = "shown") -> None:
+        """Name a kind where every reading of two or more of its pieces says the same and no reading of another kind
+        says it. A square carries one reading, or several where one piece was shown to her eyes more than one way; a
+        way left unread is a reading that does not agree. ``by`` is how the readings came (``_NAMED_BY``).
+
+        With ``preserve_existing`` a name the window gave or her eyes agreed on stays, and so does the kind that holds
+        it. A name kept before she said how it came is read again: held where the readings agree on it, replaced where
+        they agree on another, and let go where they do not agree. LIVE 7 December 2026 her eyes, shown the whole
+        window, read two bishops of En Croissant's as "knight", each beside a knight, and the name was kept; shown a
+        crop three squares across as well, they read "bishop" for both."""
+        said: dict[str, list[str]] = {}
+        pieces: dict[str, int] = {}
+        for square, read in labels.items():
+            if square not in cells:
                 continue
-            if len(names) >= 2 and len(set(names)) == 1 and counts[names[0]] == 1:
-                self.names[kind] = names[0]
+            kind = cells[square][1]
+            for reading in (read,) if isinstance(read, str) else read:
+                reading = " ".join(str(reading or "").split()).casefold()
+                said.setdefault(kind, []).append(reading if len(reading) <= 80 else "")
+            pieces[kind] = pieces.get(kind, 0) + 1
+        given = {reading: {kind for kind, readings in said.items() if reading in readings}
+                 for readings in said.values() for reading in readings}
+        for kind, readings in said.items():
+            name = readings[0]
+            agreed = name if pieces[kind] >= 2 and name and set(readings) == {name} and given[name] == {kind} else ""
+            if preserve_existing:
+                if self.named_by.get(kind):
+                    continue
+                if agreed and any(self.named_by.get(other) for other, held in self.names.items()
+                                  if held == agreed and other != kind):
+                    agreed = ""
+                if not agreed:
+                    self.names.pop(kind, None)
+                    continue
+            elif not agreed:
+                continue
+            for other in [other for other, held in self.names.items() if held == agreed and other != kind]:
+                del self.names[other]
+                self.named_by.pop(other, None)
+            self.names[kind], self.named_by[kind] = agreed, by
 
 
 def _mirrored(steps: list[Step], ways: dict[Direction, _Seen]) -> list[Step]:

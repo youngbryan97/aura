@@ -115,7 +115,7 @@ class Seat:
     settles: HowLongItSettles = field(default_factory=lambda: HowLongItSettles(STILL_S))
     last_still: str = ""
     opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
-    visual_opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
+    visual_opening_labels: dict[tuple[int, int], tuple[str, ...]] = field(default_factory=dict)
 
     def rules_square(self, row: int, column: int) -> tuple[int, int]:
         """Rows counted from her back row, columns from her left: her side is the rules' first side."""
@@ -575,13 +575,21 @@ async def _offers_for(seat: Seat, look: Look, click: Click, picture: Any, square
         now = await look()
         showing = _marked(seat, picture, now, None) if now is not None and now.shape == picture.shape else set()
         if not showing or not await _put_down(seat, look, click, picture, square, showing, picked=False):
+            # Why a piece was not picked up is said, as what it offered is: LIVE 7 December 2026, her moves refused
+            # in check, she ended the game unconfirmed without once picking up her king, the one piece that could
+            # move, and nothing said why.
+            logger.info("the piece on %s was not picked up: the board is not as it was at the start of her turn, "
+                        "and %s", square, "no square on it is marked" if not showing else
+                        f"the {len(showing)} square(s) marked on it would not clear")
             return None
     if await click(*seat.centre_share(square, picture)) is False:
+        logger.info("the piece on %s was not picked up: the press was not sent", square)
         return None
     await asyncio.sleep(OFFERS_SHOW_S)
     marked_picture = await look()
     if marked_picture is None or marked_picture.shape != picture.shape:
         await _put_down(seat, look, click, picture, square, set())
+        logger.info("the piece on %s was picked up and the board could not be seen after", square)
         return None
     marked = _marked(seat, picture, marked_picture, square)
     for _ in range(READS_TO_SETTLE):
@@ -598,7 +606,11 @@ async def _offers_for(seat: Seat, look: Look, click: Click, picture: Any, square
         await _put_down(seat, look, click, picture, square, marked)
         logger.info("the answer for the piece on %s did not hold still; read as nothing", square)
         return None
-    return marked if await _put_down(seat, look, click, picture, square, marked) else None
+    if await _put_down(seat, look, click, picture, square, marked):
+        return marked
+    logger.info("the piece on %s, picked up (%d square(s) marked), would not go down again; read as nothing", square,
+                len(marked))
+    return None
 
 
 async def _put_down(seat: Seat, look: Look, click: Click, picture: Any, square: tuple[int, int],
@@ -1219,7 +1231,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     search_deadline = 0.0
     while monotonic_time() - began < seconds:
         if visual_labels := getattr(seat, "visual_opening_labels", {}):
-            game.learned.names_observed_at(seat.start, visual_labels, preserve_existing=True)
+            game.learned.names_observed_at(seat.start, visual_labels, preserve_existing=True, by="seen")
             seat.visual_opening_labels = {}
         if still_hers is not None and not still_hers():
             if screen_back is not None and await screen_back():
@@ -2576,11 +2588,15 @@ async def _what_the_game_still_offers(seat: Seat, look: Look, click: Click, pict
     one is enough to know the game goes on, and her clock is running."""
     offered: dict[tuple[int, int], set] = {}
     mine = [square for square, (side, _kind) in position.cells.items() if side == FIRST]
+    asked: list[str] = []
     for square in sorted(mine, key=lambda sq: -_room_around(position, sq)):
         squares = await _offers_for(seat, look, click, picture, square)
+        asked.append(f"{square}: {'unread' if squares is None else len(squares)}")
         if squares and any((square, end) not in (excluding or ()) for end in squares):
             offered[square] = squares
             break
+    if not offered:
+        logger.info("the game, asked piece by piece, offers her nothing more: %s", "; ".join(asked))
     return offered
 
 
