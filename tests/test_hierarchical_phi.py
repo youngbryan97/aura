@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import sys
 import time
+from concurrent.futures import Future
 from pathlib import Path
 
 import numpy as np
@@ -366,7 +367,7 @@ def test_single_job_timeout_is_not_recorded_as_degradation(monkeypatch):
     real_submit = h._executor.submit
     slow_jobs = {"primary_16_affective"}
 
-    class _TimeoutFuture:
+    class _TimeoutFuture(Future):
         def result(self, timeout=None):
             self.result_polls = getattr(self, "result_polls", 0) + 1
             raise TimeoutError("job exceeded slot")
@@ -398,7 +399,7 @@ def test_fully_starved_cycle_records_one_degradation(monkeypatch):
         lambda *a, **k: degradations.append((a, k)),
     )
 
-    class _TimeoutFuture:
+    class _TimeoutFuture(Future):
         def result(self, timeout=None):
             self.result_polls = getattr(self, "result_polls", 0) + 1
             raise TimeoutError("job exceeded slot")
@@ -412,6 +413,41 @@ def test_fully_starved_cycle_records_one_degradation(monkeypatch):
     args, kwargs = degradations[0]
     assert args[0] == "hierarchical_phi"
     assert "starved" in kwargs.get("action", "")
+
+
+def test_slow_subsystems_share_one_deadline_and_cannot_queue_another_batch(monkeypatch):
+    monkeypatch.setattr("core.consciousness.hierarchical_phi.COMPUTE_BATCH_BUDGET_S", 0.01)
+    monkeypatch.setattr("core.consciousness.hierarchical_phi.record_degradation", lambda *a, **k: None)
+    h = HierarchicalPhi()
+    _prime_with_coupled_history(h, n_steps=400)
+    submitted = []
+    remaining = []
+
+    class Pending(Future):
+        def result(self, timeout=None):
+            remaining.append(timeout)
+            return super().result(timeout)
+
+    def submit(*args):
+        future = Pending()
+        if not submitted:
+            assert future.set_running_or_notify_cancel()
+        submitted.append(future)
+        return future
+
+    monkeypatch.setattr(h._executor, "submit", submit)
+    try:
+        h.compute(force=True)
+        assert 0 < remaining[0] <= 0.01 and all(budget == 0 for budget in remaining[1:])
+        assert all(future.cancelled() for future in submitted[1:])
+        first_batch = len(submitted)
+        h.compute(force=True)
+        assert len(submitted) == first_batch
+        submitted[0].set_result(None)
+        h.compute(force=True)
+        assert len(submitted) == 2 * first_batch
+    finally:
+        h.shutdown()
 
 
 # ── Process isolation (GIL-theft fix) ─────────────────────────────────────────

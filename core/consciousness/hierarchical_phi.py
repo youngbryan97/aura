@@ -107,6 +107,7 @@ HISTORY_LEN = 2000
 
 # How often to recompute full hierarchical φ (seconds).
 REFRESH_INTERVAL_S = 12.0
+COMPUTE_BATCH_BUDGET_S = 10.0
 
 # How often to run the null-hypothesis self-check (seconds).
 NULL_CHECK_INTERVAL_S = 120.0
@@ -207,6 +208,7 @@ class HierarchicalPhi:
     def __init__(self):
         self._lock = threading.Lock()
         self._compute_lock = threading.Lock()
+        self._pending_subsystems: list[Future] = []
 
         # Transition history: list of (unified_state_int) integers.
         # Each state encodes PRIMARY_N_NODES bits: [0..15] = cognitive-affective,
@@ -869,7 +871,11 @@ class HierarchicalPhi:
             logger.debug("HierarchicalPhi compute already in flight; returning cached result.")
             return self._last_result
 
+        submitted: list[Future] = []
         try:
+            if any(not future.done() for future in self._pending_subsystems):
+                return self._last_result
+            self._pending_subsystems.clear()
             now = time.time()
             if not force and self._last_result is not None \
                     and (now - self._last_compute_time) < REFRESH_INTERVAL_S:
@@ -896,7 +902,8 @@ class HierarchicalPhi:
             for name, idxs in self._subsystems:
                 jobs.append((name, idxs))
 
-            futures = []
+            deadline = time.monotonic() + COMPUTE_BATCH_BUDGET_S
+            futures = submitted
             try:
                 if self._executor_kind == "process":
                     # A service can outlive the module class it was constructed
@@ -934,7 +941,7 @@ class HierarchicalPhi:
             pool_broke = False
             for f in futures:
                 try:
-                    r = f.result(timeout=10.0)
+                    r = f.result(timeout=max(0.0, deadline - time.monotonic()))
                     if r is not None:
                         results.append(SubsystemResult(**r) if isinstance(r, dict) else r)
                     completed_jobs += 1
@@ -950,7 +957,7 @@ class HierarchicalPhi:
                         completed_jobs = 0
                         for retry in self._run_jobs_inline(jobs, history):
                             try:
-                                retried = retry.result(timeout=10.0)
+                                retried = retry.result()
                             except _HIERARCHICAL_PHI_RECOVERABLE_ERRORS as retry_exc:
                                 record_degradation("hierarchical_phi", retry_exc)
                                 continue
@@ -1045,6 +1052,9 @@ class HierarchicalPhi:
 
             return out
         finally:
+            self._pending_subsystems.extend(
+                future for future in submitted if not future.done() and not future.cancel()
+            )
             self._compute_lock.release()
 
     # ── Null-hypothesis guard ──────────────────────────────────────────────────
