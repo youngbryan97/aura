@@ -499,7 +499,7 @@ async def wait_for_a_screen_to_look_at(ends_at: float, *, app: str = "") -> bool
             action="checked whether she may look before the settings had settled",
         )
 
-    told = ""
+    reported_reasons: set[str] = set()
     # Waiting on a person, she is not working: the foreground this task holds is set aside while she waits, so that
     # what she does by herself goes on meanwhile, and held again when she can look (core/runtime/foreground_guard.py).
     set_aside: list[str] = []
@@ -512,7 +512,7 @@ async def wait_for_a_screen_to_look_at(ends_at: float, *, app: str = "") -> bool
                 return True
             why = str(getattr(admission.reason, "value", admission.reason) or "")
             if admission.allowed:
-                if told:
+                if reported_reasons:
                     logger.info("she can see the screen again; carrying on")
                 _WHY_SHE_CANNOT_LOOK["value"] = ""
                 return True
@@ -526,10 +526,10 @@ async def wait_for_a_screen_to_look_at(ends_at: float, *, app: str = "") -> bool
             if left <= 0.0:
                 logger.info("she could not look for the whole of this task: %s", why)
                 return False
-            if told != why:
+            if not reported_reasons:
+                set_aside = _set_aside_the_foreground()
+            if why not in reported_reasons:
                 logger.info("she cannot look yet (%s); waiting rather than failing", why)
-                if not set_aside:
-                    set_aside = _set_aside_the_foreground()
                 # Say it where the person asked, which is the conversation.
                 #
                 # Waiting in silence for the whole deadline and then explaining is
@@ -542,7 +542,7 @@ async def wait_for_a_screen_to_look_at(ends_at: float, *, app: str = "") -> bool
                     f"{_what_being_refused_a_look_means(why).capitalize()}. "
                     "I will start the moment that changes."
                 )
-                told = why
+                reported_reasons.add(why)
             # Looked again as often as a person unlocks a screen, not as seldom as the task is long: LIVE 20 November
             # 2026 a task given 34,024 s looked every 567 s, and missed an unlock by nine minutes.
             await asyncio.sleep(min(1.0, left))

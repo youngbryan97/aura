@@ -105,6 +105,28 @@ async def test_being_able_to_look_clears_the_reason(monkeypatch):
     assert sp._WHY_SHE_CANNOT_LOOK["value"] == ""
 
 
+@pytest.mark.asyncio
+async def test_one_wait_reports_fluctuating_screen_conditions_once_each(monkeypatch):
+    from core.security import screen_capture_policy
+    from core.skills import screen_pursuit_looking as looking
+
+    reasons = ("foreground_unknown", "private_foreground")
+    observations = iter([*(_Refused(reason) for reason in reasons * 2), _Allowed()])
+    spoken = []
+
+    async def check():
+        return next(observations)
+
+    async def say(line):
+        spoken.append(line)
+
+    monkeypatch.setattr(screen_capture_policy, "evaluate_screen_capture_admission_async", check)
+    monkeypatch.setattr(looking, "_say_line", say)
+    assert await wait_for_a_screen_to_look_at(time.monotonic() + 10.0)
+    assert spoken == [f"{_what_being_refused_a_look_means(reason).capitalize()}. "
+                      "I will start the moment that changes." for reason in reasons]
+
+
 def test_not_knowing_what_is_in_front_is_not_having_no_screen():
     """There is a screen. She cannot tell what is on it, which is hers to fix."""
     assert SOMETHING_ELSE_IS_IN_FRONT <= PASSES_ON_ITS_OWN
