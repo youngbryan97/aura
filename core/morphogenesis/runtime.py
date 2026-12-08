@@ -399,7 +399,7 @@ class MorphogeneticRuntime(_KeepsTheTopology, _BridgesSignalsToImmunity):
         active_signals = self._consume_signals()
         for sig in active_signals:
             self.field.ingest_signal(sig)
-        self.field.diffuse_step()
+        await self.field.diffuse_step_off_loop()
 
         if self.config.adaptive_immunity_bridge:
             await self._bridge_signals_to_immunity(active_signals)

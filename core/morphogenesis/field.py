@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Mapping
 
 from core.runtime.lockdep import checked_lock
@@ -63,29 +64,38 @@ class MorphogenField:
         self.diffusion = clamp01(diffusion)
         self.decay_rate = clamp01(decay)
         self._nodes: Dict[str, TissueNode] = {}
-        self._edges: Dict[str, Dict[str, float]] = defaultdict(dict)
+        self._edges: Dict[str, Dict[str, float]] = {}
+        self._revision = 0
         self._lock = checked_lock("morphogenesis.field", reentrant=True)
 
-    def ensure_node(self, subsystem: str) -> TissueNode:
+    def _ensure_node(self, subsystem: str) -> TissueNode:
         subsystem = str(subsystem or "generic")
         node = self._nodes.get(subsystem)
         if node is None:
             node = TissueNode(subsystem=subsystem)
             self._nodes[subsystem] = node
+            self._revision += 1
         return node
 
     def register_edge(self, a: str, b: str, weight: float = 1.0) -> None:
         a, b = str(a or "generic"), str(b or "generic")
         weight = clamp01(weight)
         with self._lock:
-            self.ensure_node(a)
-            self.ensure_node(b)
-            self._edges[a][b] = max(self._edges[a].get(b, 0.0), weight)
-            self._edges[b][a] = max(self._edges[b].get(a, 0.0), weight)
+            self._ensure_node(a)
+            self._ensure_node(b)
+            neighbours = self._edges.get(a, {})
+            if b not in neighbours or weight > neighbours[b]:
+                self._edges[a] = {**neighbours, b: weight}
+                self._edges[b] = {**self._edges.get(b, {}), a: weight}
+                self._revision += 1
 
     def perturb(self, subsystem: str, field_name: str, amount: float) -> None:
         with self._lock:
-            self.ensure_node(subsystem).perturb(field_name, amount)
+            original = self._ensure_node(subsystem)
+            node = replace(original, values=original.values.copy())
+            node.perturb(field_name, amount)
+            self._nodes[node.subsystem] = node
+            self._revision += 1
 
     def ingest_signal(self, signal: MorphogenSignal) -> None:
         kind = signal.kind.value if isinstance(signal.kind, SignalKind) else str(signal.kind)
@@ -111,53 +121,73 @@ class MorphogenField:
         }
         fields = mapping.get(kind, ("task_pressure",))
         with self._lock:
-            node = self.ensure_node(subsystem)
+            original = self._ensure_node(subsystem)
+            node = replace(original, values=original.values.copy())
             for field_name in fields:
                 node.perturb(field_name, intensity)
             if signal.target_cell_id:
                 node.perturb("task_pressure", min(0.25, intensity * 0.35))
+            self._nodes[node.subsystem] = node
+            self._revision += 1
 
-    def diffuse_step(self) -> None:
-        # Snapshot first; update second to keep diffusion deterministic.
-        #
-        # The accumulation between them is where the time goes — a deep copy
-        # of every node's values, then every edge times every field — and it
-        # needs nothing but the snapshot. Only the read and the write need the
-        # lock, and the write stays one critical section so decay and the
-        # increments land together.
-        #
-        # LIVE, 2026-09-08: 'morphogenesis.field' held 104ms and 67ms on the
-        # event loop in one boot, and the two sites reported were `sample` and
-        # `perturb` — both cheap, both waiting on this. The hold came from the
-        # snapshot below: a deep copy of every node's values while holding the
-        # lock. Values are plain floats, so a shallow dict copy is an exact
-        # snapshot and costs one allocation per node instead of a recursive walk.
+    def _snapshot(self) -> tuple[int, dict[str, TissueNode], dict[str, dict[str, float]]]:
+        # Writers replace published nodes and neighbour tables. A shallow
+        # snapshot therefore owns a stable view without copying every value.
         with self._lock:
-            current = {name: dict(node.values) for name, node in self._nodes.items()}
-            edges = {src: dict(neighbours) for src, neighbours in self._edges.items()}
-            known = set(self._nodes)
+            return self._revision, self._nodes.copy(), self._edges.copy()
 
+    def _prepare_diffusion(self) -> tuple[int, dict[str, TissueNode]]:
+        revision, current, edges = self._snapshot()
         increments: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
         for src, neighbours in edges.items():
-            src_values = current.get(src)
-            if not src_values:
+            src_node = current.get(src)
+            if src_node is None:
                 continue
             for dst, weight in neighbours.items():
-                if dst not in known:
+                if dst not in current:
                     continue
-                for field_name, value in src_values.items():
+                for field_name, value in src_node.values.items():
                     increments[dst][field_name] += value * self.diffusion * weight
 
+        updated = {}
+        for name, original in current.items():
+            node = replace(original, values=original.values.copy())
+            node.decay(self.decay_rate)
+            for field_name, amount in increments.get(name, {}).items():
+                node.perturb(field_name, amount)
+            updated[name] = node
+        return revision, updated
+
+    def _commit_diffusion(self, revision: int, updated: dict[str, TissueNode]) -> bool:
+        # Retry against the new snapshot if a concurrent mutation landed
+        # between observation and publication. Decay and diffusion land together.
         with self._lock:
-            for name, node in self._nodes.items():
-                node.decay(self.decay_rate)
-                for field_name, amount in increments.get(name, {}).items():
-                    node.perturb(field_name, amount)
+            if revision != self._revision:
+                return False
+            # Releasing the old generation drops references to all its nodes.
+            # Keep it alive through the lock release as well.
+            previous, self._nodes = self._nodes, updated
+            self._revision += 1
+        del previous
+        return True
+
+    def diffuse_step(self) -> None:
+        while True:
+            if self._commit_diffusion(*self._prepare_diffusion()):
+                return
+
+    async def diffuse_step_off_loop(self) -> None:
+        while True:
+            # Cancellation can abandon a prepared result. Only the awaiting
+            # tick can publish it, so a stopped tick cannot later decay the field.
+            prepared = await asyncio.to_thread(self._prepare_diffusion)
+            if self._commit_diffusion(*prepared):
+                return
 
     def sample(self, subsystem: str) -> Dict[str, float]:
         with self._lock:
-            node = self.ensure_node(subsystem)
-            return {k: float(v) for k, v in node.values.items()}
+            node = self._ensure_node(subsystem)
+        return node.values.copy()
 
     def need(self, subsystem: str) -> float:
         s = self.sample(subsystem)
@@ -179,13 +209,13 @@ class MorphogenField:
         )
 
     def to_dict(self) -> Dict[str, Any]:
-        with self._lock:
-            return {
-                "diffusion": self.diffusion,
-                "decay": self.decay_rate,
-                "nodes": {name: node.to_dict() for name, node in self._nodes.items()},
-                "edges": {a: dict(b) for a, b in self._edges.items()},
-            }
+        _, nodes, edges = self._snapshot()
+        return {
+            "diffusion": self.diffusion,
+            "decay": self.decay_rate,
+            "nodes": {name: node.to_dict() for name, node in nodes.items()},
+            "edges": {a: dict(b) for a, b in edges.items()},
+        }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "MorphogenField":

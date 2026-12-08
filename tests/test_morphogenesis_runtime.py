@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 import types
 
 import pytest
@@ -171,6 +172,46 @@ def test_field_decay_reduces_values():
     after_decay = field.sample("test_subsystem")["danger"]
     assert after_decay < 1.0, f"Danger should decay; got {after_decay}"
     assert after_decay > 0.0, "One step of 50% decay should not reach zero"
+
+
+@pytest.mark.asyncio
+async def test_tick_diffusion_leaves_the_loop_free_and_rebases_on_new_evidence(tmp_path, monkeypatch):
+    config = MorphogenesisConfig(topology_enabled=False, adaptive_immunity_bridge=False)
+    registry = MorphogenesisRegistry(config=config, root=tmp_path / "morphogenesis")
+    field = MorphogenField(diffusion=0.5, decay=0.5)
+    field.register_edge("source", "target")
+    field.perturb("source", "danger", 0.2)
+    runtime = MorphogeneticRuntime(config=config, registry=registry, field=field)
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    first_prepared = asyncio.Event()
+    permit_publish = threading.Event()
+    prepare_diffusion = field._prepare_diffusion
+    worker_threads = []
+
+    def prepare():
+        prepared = prepare_diffusion()
+        worker_threads.append(threading.get_ident())
+        if len(worker_threads) == 1:
+            loop.call_soon_threadsafe(first_prepared.set)
+            assert permit_publish.wait(5)
+        return prepared
+
+    monkeypatch.setattr(field, "_prepare_diffusion", prepare)
+    tick = asyncio.create_task(runtime.tick())
+    try:
+        await asyncio.wait_for(first_prepared.wait(), timeout=5)
+        assert field.sample("target")["danger"] == 0.0
+        field.perturb("source", "danger", 0.4)
+        assert field.sample("source")["danger"] == pytest.approx(0.6)
+    finally:
+        permit_publish.set()
+        await asyncio.wait_for(tick, timeout=5)
+
+    assert len(worker_threads) == 2
+    assert loop_thread not in worker_threads
+    assert field.sample("source")["danger"] == pytest.approx(0.3)
+    assert field.sample("target")["danger"] == pytest.approx(0.3)
 
 
 def test_field_signal_ingestion_maps_correctly():
