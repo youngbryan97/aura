@@ -97,10 +97,27 @@ REVIEWED: dict[str, tuple[str, str]] = {
         "that writing is the problem asked, and the kind's kept procedure computes the answer.",
         "tests/test_kinds_by_meaning.py",
     ),
+    "core/search/research_pipeline.py:ResearchSearchPipeline._reason": (
+        "The model words an account of the fetched passages, and only its answer field is read. The facts, the "
+        "confidence and the citations are the pipeline's own, from the passages ranked before it is asked; the tests of "
+        "the result that follow are tests of those.",
+        "tests/test_web_search_research_pipeline.py",
+    ),
     "core/learning/selfplay_flywheel.py:SelfPlayFlywheel._run_burst": (
         "The model attempts practice problems. grade_response compares the answer it gives with the answer each task "
         "computed itself, and that decides what counts as right and which attempts become pairs.",
         "tests/test_selfplay_flywheel.py",
+    ),
+    "core/skills/watching_along.py:her_turn": (
+        "The model words her turn while she watches. What is tested after is her own reading of those words: a sentence "
+        "that tells of her in the third person, one that puts words in the person's mouth, or her working out of what "
+        "she was given, each taken out or the turn not said.",
+        "tests/test_she_is_not_told_of_in_the_third_person.py",
+    ),
+    "interface/routes/chat_carrying_out.py:_her_words": (
+        "The model words what a request came to. the_message keeps those words only where _holds_to finds that they name "
+        "no page or place outside what was made, found or done, and says the request's own account where they do.",
+        "tests/test_what_is_asked_of_her.py",
     ),
     "interface/routes/her_own_time.py:_tell": (
         "The model's words are what she says of what she found. Whether they reached chat is her orchestrator's "
