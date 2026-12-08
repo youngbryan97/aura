@@ -272,6 +272,45 @@ def test_what_a_game_is_checked_by_tells_it_from_a_broken_engine(tmp_path, monke
     assert "Taking one of the Apples adds 10 to the score, and it is counted" in {r.name for r in made.trial.failing()}
 
 
+def test_what_is_beaten_by_landing_on_it_is_checked_so_and_a_landing_that_harms_fails(tmp_path, monkeypatch):
+    """Where landing on a beetle takes a life and beats nothing, the check of landing on it fails."""
+    from core.making import trying
+
+    name, about, played, who, course, _controls, _painted = _WORLDS[2]
+    whole = trying.bundle
+    monkeypatch.setattr(trying, "bundle", lambda pieces: whole(pieces).replace(
+        'k.beaten === "by landing on it" && s.seen === "side"', 'false && s.seen === "side"', 1))
+
+    async def run(browser):
+        made = maker._Maker(about, ask=None, write=None, work=Work("w", name), folder=tmp_path, browser=browser)
+        made.design = await made._begun_on(_game(name, about, played, who), KITS[played], KITS[played].taken(course))
+        await made.built()
+        return made
+
+    made = _in_a_browser(run)
+    assert "One of the Beetles is beaten by landing on it, adds 10 to the score, and takes no life" in {
+        r.name for r in made.trial.failing()}
+
+
+def test_what_moves_of_itself_is_checked_to_move_so_and_a_chase_that_runs_away_fails(tmp_path, monkeypatch):
+    """Where what chases runs from the player, the check of how it moves fails."""
+    from core.making import trying
+
+    name, about, played, who, course, _controls, _painted = _WORLDS[1]
+    whole = trying.bundle
+    monkeypatch.setattr(trying, "bundle", lambda pieces: whole(pieces).replace(
+        "tx = (goal.x - o.x) / gd; ty = (goal.y - o.y) / gd;", "tx = (o.x - goal.x) / gd; ty = (o.y - goal.y) / gd;", 1))
+
+    async def run(browser):
+        made = maker._Maker(about, ask=None, write=None, work=Work("w", name), folder=tmp_path, browser=browser)
+        made.design = await made._begun_on(_game(name, about, played, who), KITS[played], KITS[played].taken(course))
+        await made.built()
+        return made
+
+    made = _in_a_browser(run)
+    assert "One of the Dogs moves as it is made to: it chases" in {r.name for r in made.trial.failing()}
+
+
 def test_a_game_the_world_engine_holds_is_made_with_no_design_of_her_models(tmp_path, monkeypatch):
     """Her mind chooses the world engine before anything is designed, her world reading makes the game, and her model is asked
     only what it is called and what it is."""

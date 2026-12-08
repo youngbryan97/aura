@@ -1126,7 +1126,7 @@ const reckon = {
 //    player: { picture, size, moves: "runs onward|runs and jumps|left and right|follows the pointer|any way|steers|flies onward", speed, jump, shoots },
 //    things: [{ name, picture, size, worth, harms, slows, comes: "placed|from above|from ahead|from every side", count, every (seconds between, for what comes), moves: "stays|falls|comes at the player|wanders|chases|flees|rolls|walks|flies to and fro", speed, beaten: "never|by landing on it|by a shot", at: "ground|air" }],
 //    lives, time, goal }
-//  What each promises: what is placed is where the way the player moves reaches it (along the arc of a jump, on a ledge, by the ways between what stands); what falls falls no faster than the player can cross the view under it; what comes at the player leaves room to get by; what chases is slower than the player and finds its way round; what harms is dark at its rim, what is to be had glows; every taking chimes higher as a run goes on and counts for more, every harm is heard, shakes and flashes, and there is a moment after a harm before another.
+//  What each promises: what is placed is where the way the player moves reaches it (along the arc of a jump, on a ledge, by the ways between what stands); what falls falls no faster than the player can cross the view under it; what comes at the player leaves room to get by; what chases is slower than the player and finds its way round; seen from above, what walks or rolls goes about as what wanders does; what harms is dark at its rim, what is to be had glows; every taking chimes higher as a run goes on and counts for more, every harm is heard, shakes and flashes, and there is a moment after a harm before another.
 //  Keys: arrows or WASD move, Space or ArrowUp jumps or flaps, Space shoots where it does not jump and F where it does; the pointer leads where the player follows it.
 //  The program also says where pressing does something, for a game played with the pointer: targets(s) { return world.targets(s); }
 //  Where it happens the program's own collected(s, thing), touched(s, thing) and beaten(s, thing) are called, if it has them; and a way of moving the engine was not built with is the program's own: ways() { return { "zigzags as it falls": (s, o, k, dt) => {...} }; } (core/making/her_ways.py).
@@ -1135,6 +1135,8 @@ const world = {
   BUILT: ["stays", "falls", "comes at the player", "wanders", "chases", "flees", "rolls", "walks", "flies to and fro"],
   G: 2200,
   kind: (s, name) => (s.game.things || []).find((k) => k.name === name) || {},
+  // How a thing placed in a world seen from above goes about in it: what walks or rolls goes about as what wanders does.
+  about: (k) => ["chases", "flees", "wanders"].includes(k.moves) ? k.moves : ["walks", "rolls"].includes(k.moves) ? "wanders" : "stays",
   // The sky as the run goes: on a run onward the day goes on with the player, from its own sky toward the next of the day, as far as
   // the player has gone. Seen from above, a day's light, or space's.
   NEXT: { dawn: "day", day: "dusk", dusk: "night", night: "dawn", desert: "dusk", snow: "dusk" },
@@ -1192,7 +1194,7 @@ const world = {
       cam: { x: W / 2, y: H / 2, shake: 0 }, w: W, h: H, seed, length: seen === "side" && view !== "still" ? Math.max(1500, w.length || 6000) : W };
     // The world it is played in, built by the piece that builds that kind, with what is placed placed where the player can reach it.
     if (seen === "above") {
-      const a = above.begin({ size: { w: view === "still" ? W : w.width || 2400, h: view === "still" ? H : w.height || 1600 }, scenery: w.stands || { kind: "", many: 0 }, seed, player: { size, speed: s.player.speed, steer: moves === "steers" }, things: placed.map((k) => ({ ...k, count: k.count || 8, moves: ["chases", "wanders", "flees"].includes(k.moves) ? k.moves : "stays" })) });
+      const a = above.begin({ size: { w: view === "still" ? W : w.width || 2400, h: view === "still" ? H : w.height || 1600 }, scenery: w.stands || { kind: "", many: 0 }, seed, player: { size, speed: s.player.speed, steer: moves === "steers" }, things: placed.map((k) => ({ ...k, count: k.count || 8, moves: world.about(k) })) });
       Object.assign(s, { map: a.map, from: a.from, stands: a.stands, cell: a.cell, w: a.w, h: a.h, chase: a.from, chaseAt: 0 });
       s.player = { ...s.player, x: a.player.x, y: a.player.y, turn: a.player.turn };
       s.things = a.things.map((o) => ({ ...o, id: s.ids++ }));
@@ -1230,6 +1232,7 @@ const world = {
     const at = world.edge(s, k.comes, k.size || 34), p = s.player, o = { id: s.ids++, name: k.name, x: at.x, y: at.y, size: k.size || 34, vx: 0, vy: 0, face: -1, stride: 0, gone: false, grow: 1, spin: 0 };
     o.home = o.y; o.phase = rnd() * 6.28;
     const how = world.how(k);
+    o.speed = Math.min(k.speed || (how === "chases" ? 150 : 90), (p.speed || 260) * 0.7); o.rest = 0; o.alert = 0;
     if (how === "falls") o.vy = world.fall(s, k);
     if (how === "comes at the player") { const sp = Math.min(k.speed || 200, p.speed * 1.2), d = Math.hypot(p.x - o.x, p.y - o.y) || 1; if (k.comes === "from ahead") o.vx = -sp; else { o.vx = ((p.x - o.x) / d) * sp; o.vy = s.seen === "side" ? 0 : ((p.y - o.y) / d) * sp; } }
     if (k.harms && k.comes === "from ahead" && s.seen === "side") s.lastHarm = { t: s.t, d: o.x - p.x, sp: Math.abs(o.vx) || Math.min(k.speed || 200, p.speed * 1.2) };
@@ -1300,10 +1303,10 @@ const world = {
     const on = s.view === "onward" ? Math.min(1, s.player.x / s.length) : Math.min(1, s.t / 240);
     for (const k of c.things || []) { if (!k.comes || k.comes === "placed") continue; const gap = Math.max(0.25, k.every || 1.5) * (1 - 0.45 * on); s.due[k.name] = (s.due[k.name] ?? gap * 0.6) - dt; const now = s.things.filter((o) => o.name === k.name && !o.gone).length; if (s.due[k.name] <= 0 && now < (k.count || 8) && world.roomFor(s, k)) { s.due[k.name] = gap; world.spawn(s, k); } }
     // ── how each thing moves, and what touches what ──
-    if (s.seen === "above") { const moving = s.things.filter((o) => { const k = world.kind(s, o.name); return ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed"; });
-      const sub = { ...s, things: moving, course: { ...c, things: (c.things || []).map((k) => ({ ...k, moves: ["chases", "wanders", "flees"].includes(k.moves) ? k.moves : "stays" })) } };
+    if (s.seen === "above") { const moving = s.things.filter((o) => { const k = world.kind(s, o.name); return world.about(k) !== "stays" && (k.comes || "placed") === "placed"; });
+      const sub = { ...s, things: moving, course: { ...c, things: (c.things || []).map((k) => ({ ...k, moves: world.about(k) })) } };
       for (const o of moving) { const was = o.gone; above.stepOne(sub, o, dt); o.gone = was; } }
-    for (const o of s.things) if (!o.gone) { const k = world.kind(s, o.name); if (!(s.seen === "above" && ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed")) world.move(s, o, k, dt, program); o.grow = Math.min(1, (o.grow ?? 1) + dt * 3); }
+    for (const o of s.things) if (!o.gone) { const k = world.kind(s, o.name); if (!(s.seen === "above" && world.about(k) !== "stays" && (k.comes || "placed") === "placed")) world.move(s, o, k, dt, program); o.grow = Math.min(1, (o.grow ?? 1) + dt * 3); }
     const pr = p.size * 0.36, py = p.y - (s.seen === "side" ? p.size * 0.5 : 0);
     for (const o of s.things) {
       if (o.gone) continue;
