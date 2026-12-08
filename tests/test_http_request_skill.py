@@ -67,7 +67,10 @@ async def test_request_uses_the_pinned_public_transport_with_query_and_json(
             "content": b'{"accepted":true}',
         }
 
-    monkeypatch.setattr(module, "check_url", lambda url: (url, ""))
+    def unexpected_resolution(_host):
+        pytest.fail("The adapter attempted to resolve the host before handing it to the IO worker.")
+
+    monkeypatch.setattr(module, "_resolved_addresses", unexpected_resolution)
     monkeypatch.setattr(module, "request_public_http", transport)
 
     result = await module.HttpRequestSkill().execute(
@@ -97,8 +100,6 @@ async def test_response_limit_failure_is_reported_as_partial_not_complete(
     monkeypatch,
 ) -> None:
     from core.skills import http_request as module
-
-    monkeypatch.setattr(module, "check_url", lambda url: (url, ""))
 
     async def transport(*_args, **_kwargs):
         return {
@@ -141,8 +142,6 @@ async def test_transport_observation_confirms_the_requested_read_in_the_turn_led
     from core.transparency.dev_mode import DevMode, ToolExecutionTrace
 
     url = "https://example.org/"
-    monkeypatch.setattr(module, "check_url", lambda value: (value, ""))
-
     async def transport(*_args, **_kwargs):
         return {"ok": True, "status_code": status, "url": url, "content": b""}
 

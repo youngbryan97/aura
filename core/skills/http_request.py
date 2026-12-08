@@ -141,17 +141,15 @@ def _address_is_public(address: str) -> bool:
     )
 
 
-def check_url(url: str) -> tuple[str, str]:
-    """The URL to fetch, or the reason it will not be fetched.
-
-    Returns ``(url, "")`` when the request may proceed and ``("", reason)``
-    when it may not. Resolution happens here rather than at request time, so a
-    hostname that points into private space is refused by name.
-    """
+def _parse_web_address(url: str) -> tuple[str, str]:
+    """Validate the literal without consulting the network."""
     text = str(url or "").strip()
     if not text:
         return "", "no URL given"
-    parsed = urlparse(text)
+    try:
+        parsed = urlparse(text)
+    except ValueError as exc:
+        return "", f"invalid web address: {exc}"
     if parsed.scheme not in {"http", "https"}:
         return "", f"only http and https are fetched, not {parsed.scheme or 'a bare path'}"
     host = (parsed.hostname or "").strip().lower()
@@ -159,6 +157,21 @@ def check_url(url: str) -> tuple[str, str]:
         return "", "the URL names no host"
     if host in _METADATA_HOSTS:
         return "", "that address hands out host credentials"
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return text, ""
+    if not _address_is_public(host):
+        return "", f"{host} is inside this machine's own network"
+    return text, ""
+
+
+def check_url(url: str) -> tuple[str, str]:
+    """Diagnose a URL and its current DNS answers without making a request."""
+    text, problem = _parse_web_address(url)
+    if problem:
+        return "", problem
+    host = urlparse(text).hostname or ""
     addresses = _resolved_addresses(host)
     if not addresses:
         return "", f"{host} does not resolve"
@@ -212,7 +225,8 @@ class HttpRequestSkill(BaseSkill):
                 record_degradation("http_request", exc, severity="debug")
                 return {"ok": False, "error": f"Invalid input: {exc}"}
 
-        url, refusal = check_url(params.url)
+        # The public transport resolves and pins every hop in its IO worker.
+        url, refusal = _parse_web_address(params.url)
         if refusal:
             return {"ok": False, "error": refusal, "url": str(params.url or "")}
 
