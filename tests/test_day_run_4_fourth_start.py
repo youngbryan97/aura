@@ -47,12 +47,61 @@ async def test_her_journal_indexes_the_record_without_generation(monkeypatch):
     monkeypatch.setattr(narrative_memory, "get_episodic_memory", lambda: Episodic())
     monkeypatch.setattr(narrative_memory, "get_runtime_service", lambda name, default=None: Memory())
     engine = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=Brain()))
+    async def account_already_kept(*_):
+        return None
+    monkeypatch.setattr(engine, "_record_completed_day", account_already_kept)
     await engine.consolidate_episodes()
 
     assert not asked and not deleted
     assert written and written[0][1]["source_episode_ids"] == ["e1"]
     assert written[0][1]["type"] == "narrative_journal"
     assert written[0][1]["provenance_source"] == "consolidated"
+
+
+@pytest.mark.asyncio
+async def test_completed_day_counts_authoritative_episodes_and_survives_restart(tmp_path, monkeypatch):
+    from datetime import datetime
+    from unittest.mock import AsyncMock
+
+    from core.memory.episodic_memory import EpisodicMemory
+    from core.memory.memory_facade import MemoryFacade
+    from core.memory.memory_write_gateway import ConcreteMemoryWriteGateway
+
+    episodes = EpisodicMemory(db_path=str(tmp_path / "episodes.sqlite3"))
+    start = datetime(2026, 11, 10).timestamp()
+    stop = datetime(2026, 11, 11).timestamp()
+    with episodes._get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO episodes(episode_id, timestamp, action, context, outcome, success, "
+            "source_authoritative, superseded_at) VALUES (?, ?, ?, '', '', ?, ?, ?)",
+            [
+                ("success", start, "read", 1, 1, 0),
+                ("failure", stop - 1, "compute", 0, 1, 0),
+                ("old", start + 5, "read", 0, 0, start + 10),
+                ("superseded", start + 5, "read", 1, 1, start + 10),
+                ("next-day", stop, "write", 1, 1, 0),
+            ],
+        )
+    gateway = ConcreteMemoryWriteGateway(root=tmp_path / "memory", governance_decide=lambda **_: {"approved": True})
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway", lambda: gateway)
+    monkeypatch.setattr("core.constitution.get_constitutional_core", lambda *_args, **_kwargs: SimpleNamespace(
+        approve_memory_write=AsyncMock(return_value=(True, "ok")),
+    ))
+    monkeypatch.setattr(narrative_memory, "get_episodic_memory", lambda: episodes)
+    memory = MemoryFacade()
+    brain = SimpleNamespace(generate=AsyncMock(side_effect=AssertionError("episode counts require no model")))
+    engine = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=brain))
+    await engine._record_completed_day(memory, stop + 4 * 3600)
+    record_id = "narrative-episode-account-2026-11-10"
+    account = await gateway.read_record(family="episodic", record_id=record_id)
+    assert account["metadata"]["episode_window"] == {
+        "start": start, "stop": stop, "recorded": 2, "succeeded": 1, "failed": 1, "distinct_actions": 2,
+    }
+    assert account["metadata"]["provenance_source"] == "consolidated"
+    restarted = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=brain))
+    await restarted._record_completed_day(memory, stop + 5 * 3600)
+    assert await gateway.read_record(family="episodic", record_id=record_id) == account
+    brain.generate.assert_not_awaited()
 
 
 def test_the_brainstem_is_not_loaded_where_the_shed_would_take_it(monkeypatch):

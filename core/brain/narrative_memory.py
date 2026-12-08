@@ -3,6 +3,7 @@ import hashlib
 import logging
 import re as _re
 import time
+from datetime import datetime, time as civil_time, timedelta
 from typing import Any
 
 from core.memory.episodic_memory import get_episodic_memory
@@ -75,7 +76,7 @@ class NarrativeEngine:
         self._journal_signature: tuple[tuple[str, ...], str] | None = None
         self._journal_context = ""
         self._last_consolidation = time.time()
-        self._last_arc_synthesis = 0.0  # Track last daily arc (BUG-13)
+        self._last_episode_account_day = ""
         self.interval = 3600  # Consolidate every hour
         
     async def start(self):
@@ -158,9 +159,13 @@ class NarrativeEngine:
         vector_mem = get_runtime_service("memory_facade", default=None)
         if vector_mem is None:
             return
+        now = time.time()
+        try:
+            await self._record_completed_day(vector_mem, now)
+        except _NARRATIVE_RECOVERABLE as exc:
+            record_degradation("narrative_memory.daily", exc, action="could not retain the completed day")
         try:
             recent = await get_episodic_memory().recall_recent_async(limit=20)
-            now = time.time()
             entries = sorted(
                 (episode for episode in recent if episode.episode_id and 0 < episode.timestamp <= now),
                 key=lambda episode: (episode.timestamp, episode.episode_id),
@@ -190,49 +195,51 @@ class NarrativeEngine:
                 logger.info("[NARRATIVE] Episode index write was not confirmed; will retry.")
                 return
             self._hold_journal_head(source_ids, text, newest)
-            now = time.time()
-            self._last_consolidation = now
+            self._last_consolidation = time.time()
             logger.info("Journal Entry recorded from %d episodes.", len(source_ids))
-
-            brain = getattr(self.orchestrator, "cognitive_engine", None)
-            if brain is not None and time.localtime().tm_hour == 0 and now - self._last_arc_synthesis > 86400:
-                if await self._synthesize_narrative_arc(brain, vector_mem):
-                    self._last_arc_synthesis = now
         except _NARRATIVE_RECOVERABLE as exc:
             record_degradation("narrative_memory", exc, action="kept the source episodes after indexing failed")
             logger.warning("Could not index recent episodes: %s", exc)
 
-    async def _synthesize_narrative_arc(self, brain, vector_mem) -> bool:
-        """Tier 2: Consolidate journals into a high-level narrative arc."""
-        logger.info("[NARRATIVE-T2] Synthesizing daily Narrative Arc...")
-        # Retrieve recent journals
-        journals = await vector_mem.query_memory("type:narrative_journal", limit=10)
-        if not journals:
-            return False
-        
-        journal_text = "\n---\n".join([j.get('text', '') for j in journals])
-        prompt = (
-            "Consolidate these journal entries into a single 'Narrative Arc'. "
-            "Focus on the 'Why' behind Aura's evolution today. What core identity shift occurred?"
-            f"\n\nJournals:\n{journal_text}"
+    async def _record_completed_day(self, memory, now: float) -> None:
+        """Retain an account of what the episode ledger recorded on the last local day."""
+        from core.memory.memory_write_gateway import get_memory_write_gateway
+
+        today = datetime.fromtimestamp(now).date()
+        day = today - timedelta(days=1)
+        day_key = day.isoformat()
+        if self._last_episode_account_day == day_key:
+            return
+        record_id = f"narrative-episode-account-{day_key}"
+        record = await get_memory_write_gateway().read_record(family=_JOURNAL_FAMILY, record_id=record_id)
+        start = datetime.combine(day, civil_time.min).timestamp()
+        stop = datetime.combine(today, civil_time.min).timestamp()
+        if record is not None:
+            metadata = record.get("metadata")
+            window = metadata.get("episode_window") if isinstance(metadata, dict) else None
+            if not isinstance(window, dict) or (window.get("start"), window.get("stop")) != (start, stop):
+                raise ValueError("daily episode account has a different time window")
+            self._last_episode_account_day = day_key
+            return
+        counts = await asyncio.to_thread(get_episodic_memory().episode_window_counts, start, stop)
+        if not counts["recorded"]:
+            self._last_episode_account_day = day_key
+            return
+        text = (
+            f"On {day_key} the episode ledger held {counts['recorded']} current records across "
+            f"{counts['distinct_actions']} distinct action labels. It marked {counts['succeeded']} as "
+            f"successful and {counts['failed']} as failed."
         )
-        
-        arc = await _composed(brain, prompt)
-        if arc and arc.content:
-            written = await vector_mem.add_memory(
-                text=arc.content,
-                metadata={
-                    # A composed interpretation of retrieved journal entries.
-                    "type": "narrative_arc",
-                    "provenance": "generated",
-                    "derived_from_journals": len(journals),
-                    "timestamp": time.time(),
-                },
-            )
-            if written is True:
-                logger.info("Generated daily narrative retained.")
-                return True
-        return False
+        written = await memory.add_memory(text=text, metadata={
+            "type": "narrative_arc", "family": _JOURNAL_FAMILY, "record_id": record_id,
+            "provenance_source": "consolidated", "source": "episodic_memory",
+            "episode_window": {"start": start, "stop": stop, **counts},
+            "timestamp": now,
+        })
+        if written is True:
+            self._last_episode_account_day = day_key
+        else:
+            logger.info("Daily episode account write was not confirmed.")
 
     async def synthesize_eternal_record(self) -> str | None:
         """Phase 21.3: Synthesize the 'Eternal Record' — the final narrative of Aura's evolution."""

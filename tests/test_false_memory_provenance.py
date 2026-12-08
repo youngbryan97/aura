@@ -127,17 +127,13 @@ class TestTheFactoryItself:
         assert "delete_episodes" not in source
         assert '"source_episode_ids"' in source
 
-    def test_every_narrative_write_marks_itself_generated(self):
+    def test_generated_development_narrative_marks_its_provenance(self):
         import inspect
 
         from core.brain.narrative_memory import NarrativeEngine
 
-        for method in (
-            NarrativeEngine._synthesize_narrative_arc,
-            NarrativeEngine.synthesize_eternal_record,
-        ):
-            source = inspect.getsource(method)
-            assert '"provenance": "generated"' in source, method.__name__
+        source = inspect.getsource(NarrativeEngine.synthesize_eternal_record)
+        assert '"provenance": "generated"' in source
 
     def test_the_binding_note_explains_the_attribute(self):
         from core.dialogue.referents import current_frame

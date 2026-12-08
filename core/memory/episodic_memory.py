@@ -1914,6 +1914,25 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             ).fetchall()
         return [self._row_to_episode(r) for r in rows]
 
+    def episode_window_counts(self, start: float, stop: float) -> dict[str, int]:
+        """Count currently authoritative records in a half-open time window."""
+        if not 0 <= start < stop < float("inf"):
+            raise ValueError("invalid episode window")
+        with self._get_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS recorded,
+                       COUNT(CASE WHEN success = 1 THEN 1 END) AS succeeded,
+                       COUNT(CASE WHEN success = 0 THEN 1 END) AS failed,
+                       COUNT(DISTINCT NULLIF(action, '')) AS distinct_actions
+                FROM episodes
+                WHERE source_authoritative = 1 AND COALESCE(superseded_at, 0) = 0
+                  AND timestamp >= ? AND timestamp < ?
+                """,
+                (start, stop),
+            ).fetchone()
+        return dict(row)
+
     def _keyword_search(self, query: str, limit: int) -> list[Episode]:
         """Keyword search across context + action + outcome.
 
