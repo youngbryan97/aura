@@ -395,6 +395,33 @@ def test_where_the_examiner_can_be_played_what_she_learned_is_tested_by_games_ag
     assert examined[-1] == "by positions" and "examined by" not in did
 
 
+def test_a_test_of_what_was_fitted_on_half_of_what_she_knows_gives_way_and_the_round_fits_instead(practice,
+                                                                                                    monkeypatch):
+    """Where what is on test was fitted on half of the positions she has been told about or less, the round plays no
+    test of it: the test gives way, recorded, and the round ends with a fit on all of them."""
+    outside = _judge(practice, 0.05)
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    for seed in range(6):
+        a_round(CHESS, rehearsal, better, {"outside": outside}, seed=seed)
+    teachers = list(better.learning.teachers)
+    assert teachers
+    monkeypatch.setattr(type(better.learning), "choose", lambda self, _hers, _askable: list(self.teachers))
+    examined: list[str] = []
+    monkeypatch.setattr(board, "_test_some", lambda *_a, **_o: examined.append("by positions"))
+    monkeypatch.setattr(board, "_test_by_games", lambda *_a, **_o: examined.append("by games"))
+    fitted_on = better.learning.asked
+    better.learning.to_be_tested({teacher: {"hidden": 8} for teacher in teachers})
+    monkeypatch.setattr(board, "FIT_AT_LEAST", 1)
+    # Told less than as much again since: the test goes on.
+    did = a_round(CHESS, rehearsal, better, {"outside": outside}, seed=6)
+    assert "given way" not in did and examined == ["by positions"] and "fitted" not in did
+    better.learning.told(fitted_on + 1)
+    did = a_round(CHESS, rehearsal, better, {"outside": outside}, seed=7)
+    assert did["given way"] == teachers and examined == ["by positions"] and "tested" not in did
+    assert better.learning.tried[-1]["said"] == "given way" and better.learning.tried[-1]["situations"] == fitted_on
+    assert "fitted" in did and better.learning.fitted_at == better.learning.asked
+
+
 def test_where_no_judge_outside_her_is_better_a_test_under_way_waits(practice, monkeypatch):
     """A test under way when no judge outside her is better than her first look waits: nothing judges it, and what is
     on test stays on test until an examiner is there again."""

@@ -602,6 +602,13 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     examiner = _the_examiner(learning.record, judges)
     did: dict[str, Any] = {"games": games, "positions": len(places), "teachers": teachers, "judges": sorted(judges),
                            "examiner": examiner}
+    # What is on test was fitted on half of what she has been told or less: its test gives way, and this round's end
+    # fits on all of it instead of playing the old ones' test.
+    on_test_before = len(learning.testing or {})
+    if examiner is not None and learning.a_test_given_way(FIT_AT_LEAST):
+        did["given way"] = [entry["teacher"] for entry in learning.tried[-on_test_before:]]
+        logger.info("a test of what was learned from %d situations gives way to a fit on %d: %s",
+                    learning.tried[-1]["situations"], learning.asked, learning.tried[-on_test_before:])
     if learning.testing is not None and examiner is not None:
         on_test = len(learning.testing)
         player = (players or {}).get(examiner)

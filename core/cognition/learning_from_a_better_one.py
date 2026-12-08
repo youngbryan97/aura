@@ -23,7 +23,8 @@ Every step is hers, and none is a model's:
 - What she learns is fitted by her own fitting from the situations she asked about; nothing here fits.
 - She fits again each time the situations she was told about have doubled since the last fit. Measured on the outside
   judge's scores, 2 December 2026, the error of what she learned against situations it had not seen fell by about the
-  same amount at each doubling, from 18,700 to 153,000, and did not level off.
+  same amount at each doubling, from 18,700 to 153,000, and did not level off. A test still under way then gives way
+  to the new fit: what it tests was fitted on half of what she knows or less (LearningFromABetterOne.a_test_given_way).
 - What she learned is kept only where an examiner finds the choices she makes with it better than those she makes
   without it, paired situation by situation: judging the situation each of her choices leads to, or, where the
   examiner can also be played, playing the same openings against her with each (see _test_by_games in
@@ -165,6 +166,28 @@ class LearningFromABetterOne:
         if not self.teachers or self.asked < at_least:
             return False
         return self.fitted_at == 0 or self.asked >= 2 * self.fitted_at
+
+    def a_test_given_way(self, at_least: int) -> bool:
+        """Whether the test of the judgements on test gives way to a fit on all she has been told: they were fitted
+        on half of it or less, and a fit is due. Each is recorded as it stood, given way, and none is kept.
+
+        MEASURED 8 December 2026 on 1,211 positions of 62 of her games against Stockfish that no fit saw: the
+        judgements on test, fitted at 22,485 situations, followed Stockfish's scores with correlations of 0.28 to 0.31
+        and ran 1.19 to 1.43 pawns ahead of them on her side. Fitted by a round at three seeds on the about 40,000 each
+        teacher outside her had judged by then, 0.30 to 0.39 and 0.60 to 0.99; what her longer look taught stayed at
+        0.27. Their test had run 166 openings, four a round, and spent 171 of a round's 213 seconds; it would have run
+        to 240 or 480 before the fit could begin."""
+        if self.testing is None or not self.a_fit_is_due(at_least):
+            return False
+        for judge, choices in self.testing.items():
+            compared = choices.compared()
+            self.tried.append({"teacher": judge, "examiner": choices.by, "situations": self.fitted_at,
+                               "difference": compared.difference,
+                               "error": compared.error if math.isfinite(compared.error) else None,
+                               "judged": len(choices.differences), "alike": choices.alike,
+                               "on_test": len(self.testing), "said": "given way"})
+        self.candidates, self.testing = {}, None
+        return True
 
     def to_be_tested(self, candidates: Mapping[str, Any]) -> None:
         """Judgements fitted on what each teacher told her so far, to be tested on situations they were not fitted on."""
