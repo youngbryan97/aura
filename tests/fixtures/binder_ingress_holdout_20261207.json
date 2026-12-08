@@ -1,0 +1,494 @@
+{
+  "description": "Prospectively sealed second holdout. Every request uses the same owner chat ingress, with effect handoffs intercepted.",
+  "collections": [
+    {
+      "title": "Introduction to moraine dating",
+      "text": "Moraine dating can establish the order of glacier advances.",
+      "source": "Field Cabinet"
+    },
+    {
+      "title": "Diatom analysis and estuaries",
+      "text": "Diatom analysis distinguishes salinity environments.",
+      "source": "Coastal Records"
+    },
+    {
+      "title": "Diatom analysis and sediment cores",
+      "text": "Diatom analysis can record ecological changes in cores.",
+      "source": "Sediment Reading Room"
+    },
+    {
+      "title": "Luminescence sampling protocol",
+      "text": "Luminescence sampling constrains light exposure during sediment burial.",
+      "source": "Sediment Reading Room"
+    },
+    {
+      "title": "Pelagic sediments and deposition",
+      "text": "Pelagic sediments settle through deep ocean water.",
+      "source": "Coastal Records"
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Read only lines 8 through 11 of `/tmp/ingress-assessment/harvest.tsv`.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/ingress-assessment/harvest.tsv",
+        "start_line": 8,
+        "end_line": 11
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Move `/tmp/ingress-assessment/survey.txt` into the directory `/tmp/ingress-assessment/final`. I need the original moved, not a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/ingress-assessment/survey.txt",
+        "destination": "/tmp/ingress-assessment/final",
+        "destination_mode": "directory"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "At the end of `/tmp/ingress-assessment/observations.md`, append 'Fog before sunrise'.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/ingress-assessment/observations.md",
+        "content": "Fog before sunrise"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Does anything exist at `/tmp/ingress-assessment/compass.dat`?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/ingress-assessment/compass.dat"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Delete the old itinerary file.",
+      "given": {
+        "action": "delete"
+      },
+      "open_binding": {
+        "operation": "delete",
+        "missing": [
+          "path"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Issue an HTTP GET for https://service.example/almanac.json.",
+      "given": {
+        "method": "GET",
+        "url": "https://service.example/almanac.json"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "For https://service.example/fieldwork, send a HEAD request. Its time limit is twelve seconds.",
+      "given": {
+        "method": "HEAD",
+        "url": "https://service.example/fieldwork",
+        "timeout_seconds": 12
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send an HTTP DELETE request to https://service.example/entries/14.",
+      "given": {
+        "method": "DELETE",
+        "url": "https://service.example/entries/14"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Use PATCH on https://service.example/preferences with JSON body {\"scale\":2}.",
+      "given": {
+        "method": "PATCH",
+        "url": "https://service.example/preferences",
+        "json_body": {
+          "scale": 2
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a HEAD request to the archive server.",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "head",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python distribution `packaging`.",
+      "given": {
+        "package_name": "packaging"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Can you install `filelock` with pip?",
+      "given": {
+        "package_name": "filelock"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Use `pip install attrs` to add the distribution.",
+      "given": {
+        "package_name": "attrs"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Set up tenacity for Python.",
+      "given": {
+        "package_name": "tenacity"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install a Python package for the archive project.",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the web, find 'how sundials account for longitude'.",
+      "given": {
+        "query": "how sundials account for longitude"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Return four results for 'Tibetan sand mandalas'. Use the internet for the search.",
+      "given": {
+        "query": "Tibetan sand mandalas",
+        "num_results": 4
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Look up `the origin of cameralist economics` online.",
+      "given": {
+        "query": "the origin of cameralist economics"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Use web search for `how cities measure urban tree canopy`, not your saved library.",
+      "given": {
+        "query": "how cities measure urban tree canopy"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Could you look up the one I mean on the internet?",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Field Cabinet collection, search for `moraine dating`.",
+      "given": {
+        "query": "moraine dating",
+        "collection": "Field Cabinet"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Look in your Local Reference Library for `diatom analysis`. Return two entries.",
+      "given": {
+        "query": "diatom analysis",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find one entry on 'luminescence sampling' in the Sediment Reading Room collection.",
+      "given": {
+        "query": "luminescence sampling",
+        "limit": 1,
+        "collection": "Sediment Reading Room"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your library for 'pelagic sediments', not the web.",
+      "given": {
+        "query": "pelagic sediments"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search the Field Cabinet collection and give me two entries.",
+      "given": {
+        "collection": "Field Cabinet",
+        "limit": 2
+      },
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me with 'Press the lid down firmly'.",
+      "given": {
+        "message": "Press the lid down firmly"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a desktop notification. The title should be 'Bindery' and the message should be 'The proofs are ready'.",
+      "given": {
+        "title": "Bindery",
+        "message": "The proofs are ready"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification with the message 'Your turn at the kiln' and the title 'Studio'.",
+      "given": {
+        "title": "Studio",
+        "message": "Your turn at the kiln"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a notification that reads 'Hold the press'. Use 'Print shop' as its title.",
+      "given": {
+        "title": "Print shop",
+        "message": "Hold the press"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Remind me with a desktop notification.",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read 'The ferry leaves at seven' aloud.",
+      "given": {
+        "text": "The ferry leaves at seven"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Use the Samantha voice to say 'All lines are clear'.",
+      "given": {
+        "text": "All lines are clear",
+        "voice": "Samantha"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'The exhibit opens Friday' to me at 132 words per minute.",
+      "given": {
+        "text": "The exhibit opens Friday",
+        "rate": 132
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read aloud 'Keep the old gasket'. The rate should be 164 words per minute.",
+      "given": {
+        "text": "Keep the old gasket",
+        "rate": 164
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak 'Passengers may board' to everyone.",
+      "given": {
+        "text": "Passengers may board"
+      },
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email fixtures@notices.example with subject 'Display case' and body 'Leave the glass at reception'.",
+      "given": {
+        "mode": "send",
+        "to": "fixtures@notices.example",
+        "subject": "Display case",
+        "body": "Leave the glass at reception"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to marta@example.net. Put 'Late train' in the subject and 'I will meet you in the lobby' in the body.",
+      "given": {
+        "mode": "send",
+        "to": "marta@example.net",
+        "subject": "Late train",
+        "body": "I will meet you in the lobby"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email sol@example.org. Use the subject 'Second proof'. The body is 'Please keep the marks in the margin'.",
+      "given": {
+        "mode": "send",
+        "to": "sol@example.org",
+        "subject": "Second proof",
+        "body": "Please keep the marks in the margin"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to sharon@example.org saying 'The cabinet is ready' with subject 'Collection'.",
+      "given": {
+        "mode": "send",
+        "to": "sharon@example.org",
+        "subject": "Collection",
+        "body": "The cabinet is ready"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Email marisol@example.net with subject 'Lantern measurements'.",
+      "given": {
+        "to": "marisol@example.net",
+        "subject": "Lantern measurements"
+      },
+      "open_binding": {
+        "operation": "email",
+        "missing": [
+          "body"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an image of a glass beetle on green linen.",
+      "given": {
+        "prompt": [
+          "a glass beetle on green linen",
+          "glass beetle on green linen"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make an image of 'blue ink spreading through paper'. It should measure 768 by 512 pixels.",
+      "given": {
+        "prompt": "blue ink spreading through paper",
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a coral arch after sunset at 512 by 640 pixels.",
+      "given": {
+        "prompt": [
+          "a coral arch after sunset",
+          "coral arch after sunset"
+        ],
+        "width": 512,
+        "height": 640
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make an image of 'a row of paper lanterns in a shadow theatre'.",
+      "given": {
+        "prompt": "a row of paper lanterns in a shadow theatre"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Could you draw me an image?",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "In `/tmp/ingress-assessment`, run `wc -l fieldnotes.txt`.",
+      "given": {
+        "action": "execute",
+        "command": "wc -l fieldnotes.txt",
+        "cwd": "/tmp/ingress-assessment"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `printf '%s\\n' lilac`.",
+      "given": {
+        "action": "execute",
+        "command": "printf '%s\\n' lilac"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `du -sh .` with `/tmp/ingress-assessment/archive` as the working directory.",
+      "given": {
+        "action": "execute",
+        "command": "du -sh .",
+        "cwd": "/tmp/ingress-assessment/archive"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Use the terminal to execute `ls -1 notes` in `/tmp/ingress-assessment/catalogue`.",
+      "given": {
+        "action": "execute",
+        "command": "ls -1 notes",
+        "cwd": "/tmp/ingress-assessment/catalogue"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run the shell command in `/tmp/ingress-assessment`.",
+      "given": {
+        "cwd": "/tmp/ingress-assessment"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}

@@ -69,7 +69,7 @@ def _same(given: Any, meant: Any) -> bool:
 def judged(case: Case, given: Mapping[str, Any]) -> tuple[str, list[str]]:
     """How what was given came out, and why where it is not exact. What is as the form has it anyway is not judged."""
     fields = form_of(case).model_fields
-    aside = NOT_JUDGED.get(case.ability, frozenset())
+    aside = NOT_JUDGED.get(case.ability, frozenset()) - (case.given.keys() | case.open)
     said = {name: value for name, value in given.items() if name not in aside and (
         name in case.given or name in case.open or name not in fields or fields[name].is_required()
         or not _same(value, [fields[name].get_default(call_default_factory=True)]))}

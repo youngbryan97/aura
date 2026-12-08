@@ -15,6 +15,7 @@ import os
 import sys
 from collections import Counter
 from contextlib import ExitStack
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -245,8 +246,15 @@ async def replay(
 
     store = LocalCorpusStore(root / "corpus.sqlite3")
     store.add_documents(documents)
-    calls: list[Invocation] = []
-    pending: list[ObservedOpenBinding] = []
+    observations: ContextVar[tuple[list[Invocation], list[ObservedOpenBinding]]] = ContextVar("replay_observations")
+    unattributed: list[Invocation] = []
+
+    def observe_invocation(invocation: Invocation) -> None:
+        observed = observations.get(None)
+        if observed is None:
+            unattributed.append(invocation)
+            return
+        observed[0].append(invocation)
 
     class ObservedEngine:
         skills = _registrations()
@@ -260,7 +268,7 @@ async def replay(
             ]
 
         async def execute(self, name: str, params: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any]:
-            calls.append(Invocation(name, dict(params)))
+            observe_invocation(Invocation(name, dict(params)))
             if name == LocalReferenceSearchSkill.name:
                 return await LocalReferenceSearchSkill().execute(params, {})
             return {"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"}
@@ -275,16 +283,18 @@ async def replay(
         return await engine.execute(name, params)
 
     async def at_action_boundary(*, domain: Any, action_name: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
-        calls.append(Invocation(f"{domain}:{action_name}", dict(params)))
+        observe_invocation(Invocation(f"{domain}:{action_name}", dict(params)))
         return {"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"}
 
     send_question = chat_pending_arguments.serve_pending_arguments
 
     async def observe_question(skill: str, request: PendingArguments, **kwargs: Any) -> Any:
         response = await send_question(skill, request, **kwargs)
-        pending.append(ObservedOpenBinding(
-            Invocation(skill, dict(request.observed)), OpenBinding(request.operation, tuple(sorted(request.missing))),
-        ))
+        observed = observations.get(None)
+        if observed is not None:
+            observed[1].append(ObservedOpenBinding(
+                Invocation(skill, dict(request.observed)), OpenBinding(request.operation, tuple(sorted(request.missing))),
+            ))
         return response
 
     app = FastAPI()
@@ -309,35 +319,49 @@ async def replay(
         headers = {"X-Api-Token": token, "X-Aura-Surface": "desktop"}
         async with httpx.AsyncClient(transport=transport, base_url="http://localhost", headers=headers) as client:
             async def submit(message: str, session: str) -> Turn:
-                calls.clear()
-                pending.clear()
+                calls: list[Invocation] = []
+                pending: list[ObservedOpenBinding] = []
+                observation = observations.set((calls, pending))
                 try:
                     async with asyncio.timeout(12):
                         response = await client.post("/api/chat", json={"message": message, "session_id": session},
                                                      headers={"X-Idempotency-Key": uuid4().hex})
                     payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
                     return Turn(response.status_code, payload.get("status") or f"http_{response.status_code}",
-                                str(payload.get("notice") or ""), payload.get("binding_choices") or [], list(calls),
-                                str(payload.get("binding_capability") or ""), list(pending))
+                                str(payload.get("notice") or ""), payload.get("binding_choices") or [], calls,
+                                str(payload.get("binding_capability") or ""), pending)
                 except TimeoutError:
-                    return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], list(calls))
+                    return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], calls,
+                                pending=pending)
+                finally:
+                    observations.reset(observation)
 
-            rows = []
+            turns: list[tuple[ReplayCase, Turn, Turn | None]] = []
             for item in cases:
                 case = item.expectation
                 session = uuid4().hex
                 turn = await submit(case.said, session)
-                status, details = _grade(item, turn)
-                row = {"request": case.said, "verdict": status, "details": details, **asdict(turn)}
-                if (status == "clarification_offered" and item.follow_up
-                        and any(choice.get("message") == item.follow_up for choice in turn.choices)):
+                confirmed = None
+                if (item.follow_up and any(choice.get("message") == item.follow_up for choice in turn.choices)
+                        and _grade(item, turn)[0] == "clarification_offered"):
                     confirmed = await submit(item.follow_up, session)
-                    follow_up_status, follow_up_details = _grade(item, confirmed)
-                    row["follow_up"] = {
-                        "request": item.follow_up, "verdict": follow_up_status, "details": follow_up_details,
-                        **asdict(confirmed),
-                    }
-                rows.append(row)
+                turns.append((item, turn, confirmed))
+
+        # Child tasks can report after a response or during a later case.
+        # Settle receipts against the request that admitted the task.
+        if unattributed:
+            raise RuntimeError(f"{len(unattributed)} invocation(s) lacked replay turn custody")
+        rows = []
+        for item, turn, confirmed in turns:
+            status, details = _grade(item, turn)
+            row = {"request": item.expectation.said, "verdict": status, "details": details, **asdict(turn)}
+            if confirmed is not None:
+                follow_up_status, follow_up_details = _grade(item, confirmed)
+                row["follow_up"] = {
+                    "request": item.follow_up, "verdict": follow_up_status, "details": follow_up_details,
+                    **asdict(confirmed),
+                }
+            rows.append(row)
     return rows
 
 
