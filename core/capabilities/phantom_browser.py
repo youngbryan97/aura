@@ -271,21 +271,12 @@ def _held_by(pid: int | None) -> float | None:
     """The memory a process and everything under it holds, in MB; None where it cannot be read."""
     if not pid:
         return None
-    try:
-        import psutil
+    from core.runtime.resource_observation import get_resource_observer
 
-        root = psutil.Process(int(pid))
-        held = root.memory_info().rss
-        for child in root.children(recursive=True):
-            with contextlib.suppress(psutil.Error):
-                held += child.memory_info().rss
-        return held / (1024 * 1024)
-    except (ImportError, OSError, ValueError) as exc:
-        logger.debug("what a browser holds was not read: %s", exc)
+    tree = get_resource_observer().process_tree(pid)
+    if not tree.available:
         return None
-    except Exception as exc:  # noqa: BLE001 - psutil's own errors: a browser that is gone holds nothing to read
-        logger.debug("what a browser holds was not read: %s", exc)
-        return None
+    return sum(process.rss_bytes for process in tree.processes) / (1024 * 1024)
 
 
 def room_in_her_memory() -> dict[str, Any]:

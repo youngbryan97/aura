@@ -46,6 +46,7 @@ that comments on everything is a companion you turn off.
 
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from collections import deque
@@ -163,14 +164,12 @@ def _her_own_process(pid: int) -> bool | None:
         return False
     if pid == os.getpid():
         return True
-    try:
-        import psutil
-    except ImportError:
+    from core.runtime.resource_observation import get_resource_observer
+
+    observed = get_resource_observer().process(pid)
+    if observed is None or not observed.ancestor_pids:
         return None
-    try:
-        return any(parent.pid == os.getpid() for parent in psutil.Process(pid).parents())
-    except (psutil.Error, OSError, ValueError):
-        return None
+    return os.getpid() in observed.ancestor_pids
 
 
 def _stop_keeping_company() -> None:
@@ -800,7 +799,7 @@ class AmbientPresence(_CarriesTheBubble):
                 detail=f"empty capture from adapter {capture_adapter or 'unknown'!r}",
             )
 
-        ownership = context.drawn_by_her
+        ownership = await asyncio.to_thread(lambda: context.drawn_by_her)
         if ownership is None:
             # The context may no longer identify the window that was read.
             # The next tick starts with a fresh foreground observation.
@@ -1033,8 +1032,6 @@ class AmbientPresence(_CarriesTheBubble):
         moved to a different window, which is the latency the whole organ
         exists to remove.
         """
-        import asyncio
-
         self._running = True
         consecutive_failures = 0
         while self._running:

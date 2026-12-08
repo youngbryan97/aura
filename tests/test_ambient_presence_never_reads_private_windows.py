@@ -272,7 +272,7 @@ def test_successful_observation_retains_end_to_end_capture_provenance(presence):
 
 
 def test_a_window_that_closes_during_capture_does_not_stop_the_next_observation(presence, monkeypatch):
-    import psutil
+    from types import SimpleNamespace
 
     from core.perception.observation_evidence import get_observation_memory
 
@@ -283,10 +283,8 @@ def test_a_window_that_closes_during_capture_does_not_stop_the_next_observation(
 
     def process(pid):
         if pid == 81505:
-            raise psutil.NoSuchProcess(pid)
-        from types import SimpleNamespace
-
-        return SimpleNamespace(parents=lambda: ())
+            return None
+        return SimpleNamespace(ancestor_pids=(1,))
 
     async def context():
         return next(windows)
@@ -301,7 +299,8 @@ def test_a_window_that_closes_during_capture_does_not_stop_the_next_observation(
         second = await presence.tick()
         assert second.observed and second.context.title == "Next"
 
-    monkeypatch.setattr(psutil, "Process", process)
+    monkeypatch.setattr("core.runtime.resource_observation.get_resource_observer",
+                        lambda: SimpleNamespace(process=process))
     presence._current_context = context
     presence._read_screen_text = read
     asyncio.run(tick_twice())

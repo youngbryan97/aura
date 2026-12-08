@@ -47,13 +47,11 @@ def where_her_turns_are_kept() -> Path:
     return state_root() / "her_turns" / "turns.jsonl"
 
 
-def _rss_mb() -> float:
-    try:
-        import psutil
+def _rss_mb() -> float | None:
+    from core.runtime.resource_observation import get_resource_observer
 
-        return float(psutil.Process().memory_info().rss) / (1024 * 1024)
-    except (ImportError, OSError, AttributeError):
-        return 0.0
+    observed = get_resource_observer().process(os.getpid())
+    return observed.rss_bytes / (1024 * 1024) if observed is not None and observed.rss_bytes > 0 else None
 
 
 def _read(path: Path) -> list[dict[str, Any]]:
@@ -87,7 +85,10 @@ def keep_her_recent_turns(*, path: Path | None = None, receipts: list[dict[str, 
              "outside_model": max(0.0, float(one["duration_s"]) - sum(float((one.get("latency_s") or {}).get(name) or 0.0)
                                                                       for name in ("prefill", "decode"))),
              "model": bool(one.get("model_generation")), "running": _THIS_RUNNING} for one in finished]
-    rows.append({"memory_mb": round(_rss_mb(), 1), "at": time.time(), "running": _THIS_RUNNING})
+    if (rss := _rss_mb()) is not None:
+        rows.append({"memory_mb": round(rss, 1), "at": time.time(), "running": _THIS_RUNNING})
+    if not rows:
+        return 0
     with local_internal_governed_scope("her_turns_on_probation.keep", domain="state_mutation",
                                        receipt_prefix="her-turns",
                                        constraints={"artifact": "aura.her_turns.v1", "operation": "append"}):
