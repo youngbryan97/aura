@@ -994,7 +994,12 @@ class _RunsTheThinkingLoop:
             )
         success, temp_state = self._run_thinking_loop_part_3(direct_quick_reply, origin, state, success, temp_state)
         if direct_quick_reply is not None and self._is_user_facing_origin(origin) and not is_background:
-            temp_state = await self._feel_the_quick_turn(temp_state, objective)
+            from core.conversation.user_surface_contract import resolve_user_surface_prompt
+
+            said = resolve_user_surface_prompt(context)
+            if said.valid:
+                temp_state = await self._feel_the_quick_turn(temp_state, said.prompt)
+                state = temp_state
         # A turn of hers that her own lane did not say goes unsaid. Nobody is waiting on an answer to it, and the whole
         # pipeline run again for it is the costliest thing she can do while she watches: LIVE 7 November 2026, dress
         # rehearsal, her word on a video ran on through the phases with a 106,407-character prompt, on two smaller

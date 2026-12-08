@@ -44,6 +44,7 @@ from core.phases.affect_update import AffectUpdatePhase
 from core.phases.cognitive_integration_phase import CognitiveIntegrationPhase
 from core.phases.cognitive_routing import CognitiveRoutingPhase
 from core.phases.consciousness_phase import ConsciousnessPhase
+from core.phases.conversational_dynamics_phase import ConversationalDynamicsPhase
 from core.phases.executive_closure import ExecutiveClosurePhase
 from core.phases.identity_reflection import IdentityReflectionPhase
 from core.phases.initiative_generation import InitiativeGenerationPhase
@@ -68,6 +69,7 @@ _LEGACY_PIPELINE_PREFIX: tuple[PhaseSpec, ...] = (
     PhaseSpec("social_context", "social_context_phase", SocialContextPhase),
     PhaseSpec("sensory_ingestion", "sensory_ingestion_phase", SensoryIngestionPhase),
     PhaseSpec("memory_retrieval", "memory_retrieval_phase", MemoryRetrievalPhase),
+    PhaseSpec("conversational_dynamics", "conversational_dynamics_phase", ConversationalDynamicsPhase),
     PhaseSpec("affect_update", "affect_phase", AffectUpdatePhase),
     PhaseSpec(
         "cognitive_integration",

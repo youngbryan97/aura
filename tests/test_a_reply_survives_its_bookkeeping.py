@@ -107,3 +107,38 @@ def test_the_reply_is_still_extracted_after_an_uncommitted_turn(fail_closed_and_
     assert thought.content == REPLY
     (record,) = _recorded("foreground_turn_uncommitted:commit_timeout")
     assert record.severity == "warning", "the note was escalated into a failure"
+
+
+def test_quick_reply_commits_the_derived_state_and_reads_the_admitted_user_words(monkeypatch):
+    from core.brain.cognitive_engine import CognitiveEngine
+    from core.brain.types import ThinkingMode, Thought
+    from core.state.aura_state import AuraState
+
+    first = AuraState.default()
+    visible = "The shoreline disappeared behind the fog."
+    spoken = []
+    committed = []
+
+    class ConversationalDynamicsPhase:
+        async def execute(self, state, *, objective):
+            spoken.append(objective)
+            derived = state.derive("discourse")
+            derived.cognition.discourse_depth = 4
+            return derived
+
+    async def commit(_context, _deadline, _test, _origin, _pre, state, temp):
+        assert state is temp and state is not first
+        committed.append(state.cognition.discourse_depth)
+        return "bypassed_test_isolation", state
+
+    engine = CognitiveEngine()
+    engine._phases = [ConversationalDynamicsPhase()]
+    monkeypatch.setattr(engine, "_run_thinking_loop_should_bypass_commit", commit)
+    reply = Thought(id="test-quick", content=REPLY, mode=ThinkingMode.FAST, confidence=0.6)
+    thought = asyncio.run(engine._run_thinking_loop(
+        first, "An assembled objective with runtime evidence", ThinkingMode.FAST, "desktop_ui",
+        context={"visible_user_message": visible}, is_background=False, timeout_s=30.0,
+        precomputed_direct_reply=reply,
+    ))
+    assert thought.content == REPLY
+    assert spoken == [visible] and committed == [4]

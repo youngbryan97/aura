@@ -627,13 +627,11 @@ class ConversationalDynamicsPhase(Phase):
         # reset. Her own autonomous turns were also analysed as though the
         # person had spoken them, which set the floor, the speech act and the
         # open question from her own words.
-        from core.kernel.turn_door import USER_ORIGINS
-
-        origin = str(getattr(state.cognition, "current_origin", "") or "").strip().lower()
-        role = "user" if origin in USER_ORIGINS else "assistant"
+        # Only the incoming-user branch calls this method. Her own turns go
+        # through _note_her_own_turn even when the two paths share a state.
         dynamics = engine.update(
             message=objective,
-            role=role,
+            role="user",
             working_memory=state.cognition.working_memory
         )
 
@@ -1208,7 +1206,9 @@ class ConversationalDynamicsPhase(Phase):
         if not engine:
             return state
 
-        origin = kwargs.get("origin", state.cognition.current_origin or "system")
+        from core.goals.objective_lifecycle import is_foreground_objective_origin
+
+        origin = str(kwargs.get("origin", state.cognition.current_origin or "system")).strip().lower()
 
         # Only run full analysis on user-facing messages. Her own turns are
         # still told to the engine, cheaply: it keeps the floor, the silence
@@ -1216,7 +1216,7 @@ class ConversationalDynamicsPhase(Phase):
         # here without saying anything left `turns_since_user_spoke` set to
         # zero on every turn and raised on none. A conversation engine that
         # only ever hears one speaker cannot count the other's silence.
-        if origin not in ("user", "voice", "admin", "web"):
+        if origin != "web" and not is_foreground_objective_origin(origin):
             self._note_her_own_turn(engine, objective, state)
             return state
 
