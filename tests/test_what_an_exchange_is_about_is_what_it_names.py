@@ -114,6 +114,29 @@ def test_a_name_is_meant_only_where_the_exchange_comes_nearer_its_document_than_
     assert "Browser (cat)" not in {subject.title for subject in read}
 
 
+
+def test_comparison_cohorts_share_one_read_and_keep_each_candidate_score(grammar, monkeypatch):
+    reader = _reader(grammar, TIDE)
+    said = ("The tide pool has a sea anemone.", "An anemone keeps its shell in the tide pool.")
+    received = []
+
+    def compared(texts):
+        received.append(tuple(texts))
+        return _vectors(texts)
+
+    monkeypatch.setattr(reader, "_vectors", compared)
+    monkeypatch.setattr(reader, "_company_of", lambda phrase, _doc_id: ["A village", f"A river with {phrase}"])
+    first = reader.read(*said)
+    assert {subject.title for subject in first} >= {"Tide pool", "Anemone"}
+    comparisons = [texts for texts in received if "A village" in texts]
+    assert len(comparisons) == 1 and len(comparisons[0]) >= 3
+    assert comparisons[0].count("A village") == 1
+
+    received.clear()
+    monkeypatch.setattr(reader, "_vectors", lambda texts: [] if tuple(texts) in comparisons else compared(texts))
+    assert reader.read(*said) == first
+    assert len([texts for texts in received if "A village" in texts]) > 1
+
 def test_without_her_librarys_title_index_or_her_encoder_nothing_is_a_subject(grammar, monkeypatch):
     recorded = []
     monkeypatch.setattr(about, "record_degradation", lambda *args, **kwargs: recorded.append(kwargs.get("action")))

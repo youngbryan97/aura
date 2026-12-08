@@ -412,7 +412,7 @@ class WhatItIsAbout:
         # The level is divided among the phrases that could name something: the more there are, the further beyond
         # chance each must come.
         level = WRONG / len(senses)
-        subjects: dict[int, Subject] = {}
+        candidates = []
         for phrase, (primary, held) in senses.items():
             near = [(_cosine(exchange, next(read)), hit) for hit, _opening in held]
             ranked = sorted(near, key=lambda pair: -pair[0])
@@ -430,15 +430,35 @@ class WhatItIsAbout:
             beyond, chance_of_it = _t_beyond(chosen[0], by_chance)
             if chance_of_it >= level:
                 continue
-            company = self._company_of(phrase, chosen[1].doc_id)
+            near_score, hit = chosen
+            company = self._company_of(phrase, hit.doc_id)
+            candidates.append((phrase, near_score, hit, beyond, chance_of_it, company))
+
+        # The comparison documents are independent of each other. Read the
+        # distinct passages in one encoder admission, then give each candidate
+        # the exact cohort it would have compared on its own.
+        passages = list(dict.fromkeys(passage for *_, company in candidates if len(company) > 1 for passage in company))
+        company_vectors = self._vectors(passages) if passages else []
+        company_scores = {
+            passage: _cosine(exchange, vector)
+            for passage, vector in zip(passages, company_vectors, strict=True)
+        } if len(company_vectors) == len(passages) else None
+        subjects: dict[int, Subject] = {}
+        for phrase, near_score, hit, beyond, chance_of_it, company in candidates:
             if len(company) > 1:
-                theirs = self._vectors(company)
-                if len(theirs) == len(company) and chosen[0] <= sum(_cosine(exchange, v) for v in theirs) / len(theirs):
+                if company_scores is None:
+                    # A failed joint read does not discard evidence a smaller
+                    # read can still supply, including independent cohorts.
+                    theirs = self._vectors(company)
+                    scores = [_cosine(exchange, vector) for vector in theirs] if len(theirs) == len(company) else []
+                else:
+                    scores = [company_scores[passage] for passage in company]
+                if scores and near_score <= sum(scores) / len(scores):
                     continue
-            hit, held_before = chosen[1], subjects.get(chosen[1].doc_id)
+            held_before = subjects.get(hit.doc_id)
             said_in = frozenset(named[phrase] | (held_before.named_in if held_before else set()))
-            if held_before is None or chosen[0] > held_before.near:
-                subjects[hit.doc_id] = Subject(hit.title, hit.doc_id, chosen[0], beyond, chance_of_it, phrase, said_in)
+            if held_before is None or near_score > held_before.near:
+                subjects[hit.doc_id] = Subject(hit.title, hit.doc_id, near_score, beyond, chance_of_it, phrase, said_in)
             else:
                 subjects[hit.doc_id] = Subject(held_before.title, held_before.doc_id, held_before.near,
                                                held_before.beyond_chance, held_before.chance, held_before.said_as, said_in)
