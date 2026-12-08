@@ -348,7 +348,9 @@ class WhatSheDoesNext:
 
     def choose(self, options: Iterable[Option], *, can_rest: bool = True) -> tuple[Option, Chosen] | None:
         """Choose among what could be done; what she chose, and the choice with its grounds. None where the best is to rest.
-        Where she cannot rest, as in the middle of something, where going on with it is one of the acts, one is chosen."""
+        Where she cannot rest, as in the middle of something, where going on with it is one of the acts, one is chosen.
+        Where she rests, what each act was expected to be worth and how unsure that was is left in ``rest_passed_over``."""
+        self.rest_passed_over: list[tuple[float, float]] = []
         held = [option for option in options if option.does is not None and option.kind != REST]
         owed = [option for option in held if option.owed]
         held = owed or held
@@ -380,6 +382,7 @@ class WhatSheDoesNext:
         # What has never been done is expected to come to nothing in particular, and is found out by doing it.
         if can_rest and drawn <= 0.0 and expected < 0.0 and not best.owed:
             logger.info("She rests: the best of %d things to do, %s, would come to %+.2f.", len(held), best.what[:80], drawn)
+            self.rest_passed_over = [(expected_of, unsure_of) for _drawn, expected_of, unsure_of, _option in rows]
             return None
         with self._lock:
             self._choices.append(chosen)

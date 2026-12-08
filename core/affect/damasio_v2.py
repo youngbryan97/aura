@@ -371,6 +371,13 @@ class DamasioMarkers:
         arousal = _finite_clamp(scored.get("a", bounded), 0.0, 1.0) * bounded
         engagement = _finite_clamp(scored.get("e", bounded), 0.0, 1.0) * bounded
 
+        if event == "exploring_given_up":
+            # Boredom is how what resting gives up of what trying something could come to is felt (core/affect/joy.py),
+            # and it is felt as boredom alone: there is nothing in it to sadden or rouse her.
+            self._nudge("boredom", -valence)
+            self._recompute_somatic_indices()
+            return
+
         if event in {"interaction", "positive_interaction", "extended_dialogue"}:
             now = time.time()
             delta = max(0.0, now - self.last_interaction_time)
@@ -394,7 +401,8 @@ class DamasioMarkers:
         self._nudge("interest", engagement * 0.3)
         self._nudge("curiosity", engagement * 0.2)
 
-        if event in {"error", "critical_resource_exhaustion", "resource_strain"}:
+        # An expected reward that did not come is frustrating as an error is (Amsel's frustrative nonreward, core/affect/joy.py).
+        if event in {"error", "critical_resource_exhaustion", "resource_strain", "expected_reward_withheld"}:
             self._nudge("frustration", arousal * 0.18)
             self._nudge("confused", engagement * 0.08)
         elif event in {"novel_stimulus", "discovery"}:
@@ -511,8 +519,9 @@ class DamasioMarkers:
         )
         if idle_duration <= 300.0 or cadence <= 0.0:
             return {}
+        # Boredom rose here by the minute after five minutes in which nobody spoke to her, until 8 December 2026. It is now
+        # what resting gives up (core/affect/joy.py), and silence while she is busy with something of her own is not that.
         return {
-            "boredom": 0.003 * cadence,
             "anticipation": -0.002 * cadence,
             "excitement": -0.003 * cadence,
             "interest": -0.002 * cadence,

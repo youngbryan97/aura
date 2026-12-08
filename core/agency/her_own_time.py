@@ -171,6 +171,7 @@ class HerOwnTime:
             options = await self.options()
             picked = await asyncio.to_thread(self.chooser.choose, options)
             if picked is None:
+                await self._feel_resting(list(getattr(self.chooser, "rest_passed_over", None) or []))
                 return None
             option, chosen = picked
             assert option.does is not None
@@ -179,6 +180,9 @@ class HerOwnTime:
                     self.chooser.learn, chosen, CameOf(put_down=True, what="her Will refused it"), cost_s=option.cost_s,
                 )
                 logger.info("Her Will refused it: %s", option.what[:160])
+                # Refused, nothing came of it: where she expected it to be worth something, that is frustrating.
+                if chosen.expected > 0.0:
+                    await self._feel(chosen, 0.0)
                 return None
             why = ("I was already committed to this work." if option.owed else
                    "It ranked first on a draw from my estimates of what the available actions were worth.")
@@ -258,6 +262,18 @@ class HerOwnTime:
             await feel(f"own_time:{chosen.id}:{chosen.at:.3f}", chosen.what, reward, chosen.expected)
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("her_own_time", exc, severity="info", action="what the act came to was not felt")
+
+    @staticmethod
+    async def _feel_resting(passed_over: list[tuple[float, float]]) -> None:
+        """Carry what resting gives up of what trying something could come to into her affect, as boredom (core/affect/joy.py)."""
+        if not passed_over:
+            return
+        from core.affect.joy import feel_resting
+
+        try:
+            await feel_resting(f"own_time:resting:{time.time():.3f}", passed_over)
+        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation("her_own_time", exc, severity="info", action="what resting gave up was not felt")
 
     async def _thought_of(self, chosen: Chosen, came: CameOf, completed: dict[str, Any]) -> dict[str, Any] | None:
         """What she makes of what she did, where she makes anything of it: kept, and where she would tell somebody, among what
