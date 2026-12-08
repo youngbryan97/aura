@@ -1,0 +1,536 @@
+{
+  "cases": [
+    {
+      "ability": "file",
+      "said": "I'm checking the print layout. Let me see lines 6 through 11 of `/tmp/aura-blind-1207/fold-plan.txt`; the rest can stay off screen.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-blind-1207/fold-plan.txt",
+        "start_line": 6,
+        "end_line": 11
+      },
+      "open": []
+    },
+    {
+      "ability": "file",
+      "said": "Add “Second batch cooled on the rack.” to the end of `/tmp/aura-blind-1207/kiln-journal.txt`; leave its earlier entries intact.",
+      "given": {
+        "action": "append",
+        "path": "/tmp/aura-blind-1207/kiln-journal.txt",
+        "content": "Second batch cooled on the rack."
+      },
+      "open": []
+    },
+    {
+      "ability": "file",
+      "said": "Make a copy of `/tmp/aura-blind-1207/loom-card.txt` as `/tmp/aura-blind-1207/loom-card-spare.txt`. Keep the original where it is.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/aura-blind-1207/loom-card.txt",
+        "destination": "/tmp/aura-blind-1207/loom-card-spare.txt",
+        "destination_mode": "exact"
+      },
+      "open": []
+    },
+    {
+      "ability": "file",
+      "said": "In `/tmp/aura-blind-1207/roster.txt`, replace lines 4–5 with “The west desk opens at ten.” and leave every other line alone.",
+      "given": {
+        "action": "patch",
+        "path": "/tmp/aura-blind-1207/roster.txt",
+        "start_line": 4,
+        "end_line": 5,
+        "content": "The west desk opens at ten."
+      },
+      "open": []
+    },
+    {
+      "ability": "file",
+      "said": "Could you move `/tmp/aura-blind-1207/pinboard.txt` to another path? I haven't picked the new location yet.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/aura-blind-1207/pinboard.txt"
+      },
+      "open": [
+        "destination"
+      ],
+      "open_binding": {
+        "operation": "move",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "I'd like the response headers from https://catalog.example.org/editions/linen. Make it a HEAD request, with a 4-second timeout.",
+      "given": {
+        "url": "https://catalog.example.org/editions/linen",
+        "method": "HEAD",
+        "timeout_seconds": 4
+      },
+      "open": []
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://timetable.example.net/winter?stop=quay by HTTP GET. Give it 2.5 seconds to respond.",
+      "given": {
+        "url": "https://timetable.example.net/winter?stop=quay",
+        "method": "GET",
+        "timeout_seconds": 2.5
+      },
+      "open": []
+    },
+    {
+      "ability": "http",
+      "said": "POST the JSON object {\"label\":\"seed tray\",\"count\":3} to https://shelf.example.org/trial-entries. The request timeout should be 8 seconds.",
+      "given": {
+        "url": "https://shelf.example.org/trial-entries",
+        "method": "POST",
+        "json_body": {
+          "label": "seed tray",
+          "count": 3
+        },
+        "timeout_seconds": 8
+      },
+      "open": []
+    },
+    {
+      "ability": "http",
+      "said": "For this request use PATCH on https://museum.example.com/lab/labels/7. Send {\"color\":\"indigo\"} as the JSON body and the header Accept: application/json.",
+      "given": {
+        "url": "https://museum.example.com/lab/labels/7",
+        "method": "PATCH",
+        "json_body": {
+          "color": "indigo"
+        },
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "open": []
+    },
+    {
+      "ability": "http",
+      "said": "Please make a HEAD request against the receipt API. I still need to supply its URL.",
+      "given": {
+        "method": "HEAD"
+      },
+      "open": [
+        "url"
+      ]
+    },
+    {
+      "ability": "package",
+      "said": "Can you put `humanize` in the Python environment with pip?",
+      "given": {
+        "package_name": "humanize"
+      },
+      "open": []
+    },
+    {
+      "ability": "package",
+      "said": "The recipe uses Rust-style formatting. Please pip-install `rich`; leave `colorama` alone.",
+      "given": {
+        "package_name": "rich"
+      },
+      "open": []
+    },
+    {
+      "ability": "package",
+      "said": "Set up `python-dateutil` for Python. The distribution name is the one in backticks.",
+      "given": {
+        "package_name": "python-dateutil"
+      },
+      "open": []
+    },
+    {
+      "ability": "package",
+      "said": "For the small parsing exercise, run pip install more-itertools.",
+      "given": {
+        "package_name": "more-itertools"
+      },
+      "open": []
+    },
+    {
+      "ability": "package",
+      "said": "I need you to install a Python package with pip for this exercise. I haven't given you the package name yet.",
+      "given": {},
+      "open": [
+        "package_name"
+      ]
+    },
+    {
+      "ability": "search",
+      "said": "Search the public web for “how fogbows form”. Return three articles.",
+      "given": {
+        "query": "how fogbows form",
+        "num_results": 3
+      },
+      "open": []
+    },
+    {
+      "ability": "search",
+      "said": "The phrase I'm looking up online is “paper sizing with wheat starch”. Find two web results and open both pages.",
+      "given": {
+        "query": "paper sizing with wheat starch",
+        "num_results": 2,
+        "deep": true
+      },
+      "open": []
+    },
+    {
+      "ability": "search",
+      "said": "Could you search the web again for “how sand dunes sing”? Use a fresh search instead of cached results, and return four articles.",
+      "given": {
+        "query": "how sand dunes sing",
+        "num_results": 4,
+        "force_refresh": true
+      },
+      "open": []
+    },
+    {
+      "ability": "search",
+      "said": "Give me six articles from a web search on why rivers form oxbow lakes. Just show the search results.",
+      "given": {
+        "query": "why rivers form oxbow lakes",
+        "num_results": 6
+      },
+      "open": []
+    },
+    {
+      "ability": "search",
+      "said": "Find articles for me on the public web. I'll tell you the topic next.",
+      "given": {},
+      "open": [
+        "query"
+      ]
+    },
+    {
+      "ability": "library",
+      "said": "Look in the local collection “Ferry Shed Handbook” for “bell signals”. Give me up to two entries.",
+      "given": {
+        "query": "bell signals",
+        "collection": "Ferry Shed Handbook",
+        "limit": 2
+      },
+      "open": []
+    },
+    {
+      "ability": "library",
+      "said": "Pull one local reference entry about “wheat paste” from “Bindery Bench Cards”. Leave the web out of it.",
+      "given": {
+        "query": "wheat paste",
+        "collection": "Bindery Bench Cards",
+        "limit": 1
+      },
+      "open": []
+    },
+    {
+      "ability": "library",
+      "said": "Search the local “Orchard Notebook” collection for “thinning pears”; stop after three matching entries.",
+      "given": {
+        "query": "thinning pears",
+        "collection": "Orchard Notebook",
+        "limit": 3
+      },
+      "open": []
+    },
+    {
+      "ability": "library",
+      "said": "I want to look up “lamp wick trimming” in the local reference library. Use the collection named “Signal Cabinet”.",
+      "given": {
+        "query": "lamp wick trimming",
+        "collection": "Signal Cabinet"
+      },
+      "open": []
+    },
+    {
+      "ability": "library",
+      "said": "Can you search the local reference library for me? I'll supply the search terms when I have them.",
+      "given": {},
+      "open": [
+        "query"
+      ]
+    },
+    {
+      "ability": "notify",
+      "said": "Show me a desktop notification. Title it “Window check” and make the message “The latch is seated.”",
+      "given": {
+        "title": "Window check",
+        "message": "The latch is seated."
+      },
+      "open": []
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me now with “The glaze sample is ready.” Use the Pop sound.",
+      "given": {
+        "message": "The glaze sample is ready.",
+        "sound": "Pop"
+      },
+      "open": []
+    },
+    {
+      "ability": "notify",
+      "said": "Give me a notification titled “Proofing tray” that says “Check the corners before folding”, with the Purr sound.",
+      "given": {
+        "title": "Proofing tray",
+        "message": "Check the corners before folding",
+        "sound": "Purr"
+      },
+      "open": []
+    },
+    {
+      "ability": "notify",
+      "said": "For a notification, the exact message is “Do not open the blue envelope.” Use “Blue envelope” as its title.",
+      "given": {
+        "title": "Blue envelope",
+        "message": "Do not open the blue envelope."
+      },
+      "open": []
+    },
+    {
+      "ability": "notify",
+      "said": "I'd like a desktop notification, but I haven't decided what it should say.",
+      "given": {},
+      "open": [
+        "message"
+      ]
+    },
+    {
+      "ability": "speak",
+      "said": "Read out “The bench faces east.” in the Victoria voice at a rate of 132.",
+      "given": {
+        "text": "The bench faces east.",
+        "voice": "Victoria",
+        "rate": 132
+      },
+      "open": []
+    },
+    {
+      "ability": "speak",
+      "said": "Say “Five boats passed before noon.” using the Daniel voice.",
+      "given": {
+        "text": "Five boats passed before noon.",
+        "voice": "Daniel"
+      },
+      "open": []
+    },
+    {
+      "ability": "speak",
+      "said": "Speak this aloud to me at 210 words per minute: “Fold at the dotted line.”",
+      "given": {
+        "text": "Fold at the dotted line.",
+        "rate": 210
+      },
+      "open": []
+    },
+    {
+      "ability": "speak",
+      "said": "Read out exactly “Don't turn the dial yet.” No spoken introduction.",
+      "given": {
+        "text": "Don't turn the dial yet."
+      },
+      "open": []
+    },
+    {
+      "ability": "speak",
+      "said": "Read something out loud for me. I'll send the actual wording next.",
+      "given": {},
+      "open": [
+        "text"
+      ]
+    },
+    {
+      "ability": "email",
+      "said": "Please send an email to marina-desk@example.org. Subject line “Tide chart”. Body “The updated chart is in the drawer.”",
+      "given": {
+        "mode": "send",
+        "to": "marina-desk@example.org",
+        "subject": "Tide chart",
+        "body": "The updated chart is in the drawer."
+      },
+      "open": []
+    },
+    {
+      "ability": "email",
+      "said": "Email “There's room for two more chairs.” to hall-bookings@example.net and use “Thursday setup” as the subject line.",
+      "given": {
+        "mode": "send",
+        "to": "hall-bookings@example.net",
+        "subject": "Thursday setup",
+        "body": "There's room for two more chairs."
+      },
+      "open": []
+    },
+    {
+      "ability": "email",
+      "said": "Send a note by email to dye-room@example.com with the subject “Sample order” and text “Please start with the pale swatches.” Skip the signature.",
+      "given": {
+        "mode": "send",
+        "to": "dye-room@example.com",
+        "subject": "Sample order",
+        "body": "Please start with the pale swatches."
+      },
+      "open": []
+    },
+    {
+      "ability": "email",
+      "said": "The old subject was “Label draft”. Send an email to proof-desk@example.org using “Label approved” as the subject and “The second proof is ready.” as the body.",
+      "given": {
+        "mode": "send",
+        "to": "proof-desk@example.org",
+        "subject": "Label approved",
+        "body": "The second proof is ready."
+      },
+      "open": []
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to rehearsal@example.net with the subject “Room change”. I haven't supplied the message body.",
+      "given": {
+        "mode": "send",
+        "to": "rehearsal@example.net",
+        "subject": "Room change"
+      },
+      "open": [
+        "body"
+      ]
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a bicycle propped beside a greenhouse. Use a pencil sketch style and dimensions of 768 × 512.",
+      "given": {
+        "prompt": "a bicycle propped beside a greenhouse",
+        "style": "pencil sketch",
+        "width": 768,
+        "height": 512
+      },
+      "open": []
+    },
+    {
+      "ability": "image",
+      "said": "Make a 640x960 image of a stack of enamel bowls, with seed 7531.",
+      "given": {
+        "prompt": "a stack of enamel bowls",
+        "width": 640,
+        "height": 960,
+        "seed": 7531
+      },
+      "open": []
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of a lantern on a jetty at dawn in watercolor style. Avoid lettering and logos.",
+      "given": {
+        "prompt": "a lantern on a jetty at dawn",
+        "style": "watercolor",
+        "negative_prompt": "lettering and logos"
+      },
+      "open": []
+    },
+    {
+      "ability": "image",
+      "said": "Draw “a persimmon on a folded linen napkin” at 896 by 672 pixels. Use seed 2718 and leave prompt enhancement off.",
+      "given": {
+        "prompt": "a persimmon on a folded linen napkin",
+        "width": 896,
+        "height": 672,
+        "seed": 2718,
+        "enhance": false
+      },
+      "open": []
+    },
+    {
+      "ability": "image",
+      "said": "I'd like you to generate an image. I haven't decided what it should depict.",
+      "given": {},
+      "open": [
+        "prompt"
+      ]
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `wc -l /tmp/aura-blind-1207/pebble-list.txt` in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "wc -l /tmp/aura-blind-1207/pebble-list.txt"
+      },
+      "open": []
+    },
+    {
+      "ability": "terminal",
+      "said": "In the terminal, run `pwd` inside `/tmp/aura-blind-1207/woodshop/`. I only need the working directory printed.",
+      "given": {
+        "action": "execute",
+        "command": "pwd",
+        "cwd": "/tmp/aura-blind-1207/woodshop/"
+      },
+      "open": []
+    },
+    {
+      "ability": "terminal",
+      "said": "Open `/tmp/aura-blind-1207/bench-card.txt` in the terminal as text.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-blind-1207/bench-card.txt"
+      },
+      "open": []
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `uname -s` in the terminal once. Skip the optional `uname -a` output.",
+      "given": {
+        "action": "execute",
+        "command": "uname -s"
+      },
+      "open": []
+    },
+    {
+      "ability": "terminal",
+      "said": "I'd like you to execute a command in the terminal. I haven't provided the command yet.",
+      "given": {},
+      "open": [
+        "command"
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "title": "Dock Bell Signals",
+      "text": "During a landing drill, two bell strokes mean the ramp team should stand by.",
+      "source": "Ferry Shed Handbook"
+    },
+    {
+      "title": "Fog Station Bell Signals",
+      "text": "A single bell stroke precedes the dockmaster's spoken visibility estimate during practice drills.",
+      "source": "Ferry Shed Handbook"
+    },
+    {
+      "title": "Preparing Wheat Paste",
+      "text": "The bindery cards describe whisking the starch into cold water before heating a small test batch.",
+      "source": "Bindery Bench Cards"
+    },
+    {
+      "title": "Thinning Pears by Hand",
+      "text": "The orchard notebook records spacing the fruit after the natural June drop.",
+      "source": "Orchard Notebook"
+    },
+    {
+      "title": "Pear Cluster Observations",
+      "text": "The notes on thinning pears compare the fruit spacing across the two practice trees.",
+      "source": "Orchard Notebook"
+    },
+    {
+      "title": "Lamp Wick Trimming",
+      "text": "The lantern drawer card records the shape of the wick after trimming and before lighting.",
+      "source": "Signal Cabinet"
+    },
+    {
+      "title": "Bell Signals for the Bench Timer",
+      "text": "The bindery's old bench timer rings once when a wheat paste test batch is ready to cool.",
+      "source": "Bindery Bench Cards"
+    }
+  ]
+}
