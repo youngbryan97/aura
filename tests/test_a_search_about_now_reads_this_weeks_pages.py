@@ -99,3 +99,31 @@ async def test_timed_out_web_work_preserves_the_completed_local_read(monkeypatch
     with bind_turn_evidence_custody(session_id="scope", turn_id="local-evidence"):
         await route._what_the_world_says_for_the_turn(question, question, session_id="scope")
         assert [source["location"] for source in turn_world_sources()] == ["local:1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_read_ok", [True, False])
+async def test_desktop_evidence_does_not_read_the_same_named_address_twice(monkeypatch, first_read_ok):
+    from core.conversation import what_the_world_says as world
+    from interface.routes import chat_desktop_evidence as route
+
+    first = "https://example.org/schedule"
+    second = "https://example.net/calendar"
+    received = {"ok": first_read_ok, "url": first, "text": "An observed schedule."}
+    addresses = []
+
+    async def read(url):
+        addresses.append(url)
+        return {"url": url, "text": "An observed calendar."}
+
+    async def gather(*args, fetch, **kwargs):
+        assert await fetch(first) == (received if first_read_ok else None)
+        assert (await fetch(second))["url"] == second
+        return world.WorldEvidence()
+
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    monkeypatch.setattr(route, "_read_a_page", read)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (False, "", None))
+    question = f"Compare the dates given by {first} and {second}."
+    await route._what_the_world_says_for_the_turn(question, question, session_id="scope", named_url_evidence=received)
+    assert addresses == [second]

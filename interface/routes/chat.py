@@ -7446,7 +7446,7 @@ def _api_chat_turn_notify_proactive_presence(_semantic_user_message, conversatio
     )
     return allow_chat_fastpaths, allow_memory_state_fastpath
 
-async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_state_serialization_owner, _semantic_user_message, action_episode_evidence, allow_chat_fastpaths, conversation_only_surface, desktop_memory_state_evidence):
+async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_state_serialization_owner, _semantic_user_message, action_episode_evidence, allow_chat_fastpaths, conversation_only_surface, desktop_memory_state_evidence, *, world_evidence_owns_urls=False):
     effective_user_message = _semantic_user_message
     if not conversation_only_surface and not _qualified_state_serialization_owner:
         try:
@@ -7536,7 +7536,7 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
         )
     # The address the person named, read before anything else is decided.
     named_url_evidence = await _collect_named_url_evidence(_semantic_user_message)
-    if named_url_evidence and named_url_evidence.get("ok"):
+    if named_url_evidence and not world_evidence_owns_urls and named_url_evidence.get("ok"):
         effective_user_message = (
             f"{effective_user_message}\n\n"
             "[PAGE THE USER NAMED]\n"
@@ -7547,7 +7547,7 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
             "This is the document they addressed. Answer from it, and say so "
             "plainly if it does not contain what they asked for."
         )
-    elif named_url_evidence:
+    elif named_url_evidence and not world_evidence_owns_urls:
         effective_user_message = (
             f"{effective_user_message}\n\n"
             "[PAGE THE USER NAMED]\n"
@@ -7556,7 +7556,7 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
             "[END PAGE THE USER NAMED]\n"
             "Say that the address could not be read, and what was tried."
         )
-    return effective_user_message, referential_anchor
+    return effective_user_message, referential_anchor, named_url_evidence
 
 def _api_chat_turn_part_7(_owner_evidence, candidate_contract):
     logger.error(
@@ -9714,16 +9714,22 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             record_degradation("chat", exc)
             logger.debug("Demo-support fast paths skipped: %s", exc)
 
-        effective_user_message, referential_anchor = await _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_state_serialization_owner, _semantic_user_message, action_episode_evidence, allow_chat_fastpaths, conversation_only_surface, desktop_memory_state_evidence)
-
-        if (
+        world_evidence_owns_urls = (
             not is_benchmark
             and desktop_requires_cognitive_engine
             and not conversation_only_surface
             and not _qualified_state_serialization_owner
-        ):
+        )
+        effective_user_message, referential_anchor, named_url_evidence = await _api_chat_turn_crash_safe_persistence(
+            _chat_session_id, _qualified_state_serialization_owner, _semantic_user_message, action_episode_evidence,
+            allow_chat_fastpaths, conversation_only_surface, desktop_memory_state_evidence,
+            world_evidence_owns_urls=world_evidence_owns_urls,
+        )
+
+        if world_evidence_owns_urls:
             desktop_required_search_evidence, effective_user_message = await _what_the_world_says_for_the_turn(
                 _semantic_user_message, effective_user_message, session_id=_chat_session_id,
+                named_url_evidence=named_url_evidence,
             )
 
         # A desktop-required turn must not enter CognitiveEngine while its

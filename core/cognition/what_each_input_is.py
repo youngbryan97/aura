@@ -3842,7 +3842,7 @@ def bind_exact_operation_request(
     options = [option for option in operations
                if option.casefold() == requested and requested in eligible]
     using_default = False
-    if not options and admit_declared_default:
+    if not options and (admit_declared_default or requested == getattr(form, "direct_default_predicate", None)):
         info = form.model_fields[selector]
         default = info.default
         if (isinstance(default, str) and default in operations and default.casefold() in eligible

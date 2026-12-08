@@ -64,6 +64,7 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 
 
 class HttpRequestInput(OperationInput):
+    direct_default_predicate: ClassVar[str] = "fetch"
     operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send", "use"})
     operation_protocol: ClassVar[str] = "HTTP"
     operation_endpoint_instrument: ClassVar[tuple[str, str]] = ("check", "with")

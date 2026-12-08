@@ -1169,6 +1169,7 @@ async def _what_the_world_says_for_the_turn(
     effective_user_message: str,
     *,
     session_id: str,
+    named_url_evidence: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """Read what the turn names before she answers; the sources travel beside her message.
 
@@ -1348,10 +1349,16 @@ async def _what_the_world_says_for_the_turn(
     if (room := evidence_room()) <= 0:
         return contracted, effective_user_message
     progress = WorldEvidence()
+
+    async def already_read_or_fetch(url: str) -> dict[str, Any] | None:
+        if named_url_evidence is not None and named_url_evidence.get("url") == url:
+            return named_url_evidence if named_url_evidence.get("ok") is True else None
+        return await _read_a_page(url)
+
     try:
         async with asyncio.timeout(room):
             evidence = await gather_world_evidence(
-                user_message, previous_request=previous, fetch=_read_a_page,
+                user_message, previous_request=previous, fetch=already_read_or_fetch,
                 search=None if contracted or on_her_disk else search, outside_wanted=outside, read_since=turn_began,
                 render=_read_a_page_as_shown if current else None, now_wanted=current,
                 previous_reply=previous_reply, deadline_s=room, progress=progress,

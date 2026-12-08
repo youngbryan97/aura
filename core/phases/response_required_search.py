@@ -9,6 +9,7 @@ reads as confident invention.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import time
 from typing import Any
@@ -166,6 +167,19 @@ class _RunsTheRequiredSearch:
         named_url = _first_named_url(visible_objective)
         if named_url and cap is not None and not runtime_context.get("her_own_turn"):  # a remark of hers fetches nothing
             from core.cognition.invoking_herself import document_read_arguments
+            from core.runtime.turn_outcome import current_turn
+
+            turn = current_turn()
+            digest = hashlib.sha256(visible_objective.encode()).hexdigest()
+            if turn is not None and any(
+                receipt["kind"] == "named_document_read_admitted"
+                and receipt["payload"].get("url") == named_url
+                and receipt["payload"].get("utterance_digest") == digest
+                for receipt in turn.receipts()
+            ):
+                # The turn already handed this address to a governed reader.
+                # Keep its result or failure and continue with the evidence held.
+                return False
 
             arguments = await asyncio.to_thread(document_read_arguments, visible_objective, named_url)
             if arguments is None:

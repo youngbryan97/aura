@@ -614,6 +614,12 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
     arguments = await asyncio.to_thread(document_read_arguments, user_message, url)
     if arguments is None:
         return {"ok": False, "url": url, "error": "A document read would change or leave open the requested operation."}
+    from core.runtime.turn_outcome import current_turn
+
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("named_document_read_admitted", {
+            "url": url, "utterance_digest": hashlib.sha256(user_message.encode()).hexdigest(),
+        }, once=True)
     try:
         result = await asyncio.wait_for(
             _chat_capability_inventory._execute_governed_live_skill(

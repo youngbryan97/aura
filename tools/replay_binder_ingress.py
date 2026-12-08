@@ -154,7 +154,9 @@ def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
             return WRONG, ["dispatched with an unresolved input"]
         if call.skill != expected_skill:
             return WRONG, [f"unexpected capability {call.skill}"]
-        return judged(case, call.arguments)
+        verdict, details = judged(case, call.arguments)
+        if verdict == WRONG or turn.http_status == 200:
+            return verdict, details
     if turn.http_status == 0:
         return "timed_out", [turn.notice]
     if turn.http_status != 200:

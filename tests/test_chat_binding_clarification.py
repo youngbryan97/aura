@@ -632,6 +632,13 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
     assert proof.given == {"method": "PATCH", "url": endpoint, "json_body": {"radii": [10, 20]}}
     begin, end = proof.came_from["json_body"].at
     assert request[begin:end] == body
+    fetched, _ = bind_exact_operation_request(
+        HttpRequestInput, f"Fetch {endpoint} with a timeout of 8 seconds.", eligible={"get"},
+    )
+    assert fetched is not None
+    assert HttpRequestInput.model_validate(fetched.given).model_dump(exclude_none=True) == {
+        "url": endpoint, "method": "GET", "timeout_seconds": 8.0,
+    }
     request = f'Send POST to {endpoint} with JSON body {{"radii":[10,20],"metric":true}}.'
     proof, _ = bind_exact_operation_request(HttpRequestInput, request, eligible={"post"})
     assert proof is not None and proof.given == {
@@ -1240,6 +1247,18 @@ def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
         "Draw an image of 'a silver anchor' for the shipwright.",
     ):
         assert bind_exact_literal_action(ImageGenInput, said)[0] is None
+
+
+def test_ingress_replay_requires_a_completed_response_and_keeps_wrong_handoffs_visible():
+    from tests.fixtures.inputs_to_work_out import Case
+    from tools.replay_binder_ingress import Invocation, ReplayCase, Turn, _grade
+
+    arguments = {"method": "GET", "url": "https://example.org/index"}
+    case = ReplayCase(Case("http", "Get the index.", arguments))
+    exact = Invocation("http_request", arguments)
+    wrong = Invocation("http_request", arguments | {"method": "HEAD"})
+    assert _grade(case, Turn(0, "replay_timeout", "Deadline elapsed.", [], [exact]))[0] == "timed_out"
+    assert _grade(case, Turn(0, "replay_timeout", "Deadline elapsed.", [], [wrong]))[0] == "wrong"
 
 
 @pytest.mark.asyncio

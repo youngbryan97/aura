@@ -240,7 +240,7 @@ async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, mon
         bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
         bind_turn_evidence_custody(session_id=SESSION, turn_id="work-evidence"),
     ):
-        effective, _ = await chat._api_chat_turn_crash_safe_persistence(
+        effective, _, _ = await chat._api_chat_turn_crash_safe_persistence(
             SESSION, False, message, "", False, False, None,
         )
         (work_evidence,) = _bounded_surface_grounding_evidence()
