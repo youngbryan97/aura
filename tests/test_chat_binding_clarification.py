@@ -523,6 +523,76 @@ def test_the_same_document_only_counts_once_and_stays_with_its_collection():
     assert entries == ["**Glacier** · Watershed Atlas"]
 
 
+def test_operation_receipts_preserve_fronted_resources_and_structured_payloads():
+    from core.cognition.what_each_input_is import bind_exact_operation_request, unresolved_named_endpoint_request
+    from core.skills.http_request import HttpRequestInput
+
+    endpoint = "https://service.example/seasons"
+    said = f"For {endpoint}, send a HEAD request. Its time limit is sixteen seconds."
+    bound, _ = bind_exact_operation_request(HttpRequestInput, said, eligible={"head"})
+    assert bound is not None
+    assert bound.given == {"method": "HEAD", "url": endpoint, "timeout_seconds": 16.0}
+    for field, spelling in {"method": "HEAD", "url": endpoint, "timeout_seconds": "sixteen seconds"}.items():
+        start, stop = bound.came_from[field].at
+        assert said[start:stop] == spelling
+
+    pending = unresolved_named_endpoint_request(
+        HttpRequestInput, "Send a HEAD request to the collection proxy.", eligible={"head"},
+    )
+    assert pending is not None and pending.observed == {"method": "HEAD"} and pending.missing == {"url"}
+    body = '{"radii":[10,20]}'
+    request = f"Use PATCH on {endpoint} with JSON body {body}."
+    proof, _ = bind_exact_operation_request(HttpRequestInput, request, eligible={"patch"})
+    assert proof is not None
+    assert proof.given == {"method": "PATCH", "url": endpoint, "json_body": {"radii": [10, 20]}}
+    begin, end = proof.came_from["json_body"].at
+    assert request[begin:end] == body
+    for malformed in ('{"same":1,"same":2}', body + " if the survey finishes"):
+        assert bind_exact_operation_request(
+            HttpRequestInput, f"Use PATCH on {endpoint} with JSON body {malformed}", eligible={"patch"},
+        )[0] is None
+
+
+def test_file_observations_express_range_existence_placement_and_open_identity():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.file_operation import FileOpInput
+
+    path = "/tmp/requests/current-manifest.txt"
+    for request, expected in (
+        (f"Read only lines 3 through 5 of `{path}`.", {"action": "read", "start_line": 3, "end_line": 5}),
+        (f"Does anything exist at `{path}`?", {"action": "exists"}),
+        (f"At the end of `{path}`, append 'Proofs delivered'.", {"action": "append", "content": "Proofs delivered"}),
+    ):
+        bound, _ = bind_exact_operation_request(FileOpInput, request, eligible={expected["action"]})
+        assert bound is not None and bound.given == expected | {"path": path}
+
+    pending = []
+    assert bind_exact_operation_request(
+        FileOpInput, "Delete the archived inventory file.", eligible={"delete"}, on_pending=pending.append,
+    )[0] is None
+    assert len(pending) == 1 and pending[0].observed == {"action": "delete"} and pending[0].missing == {"path"}
+
+
+def test_a_named_command_uses_its_declared_resource_role_and_current_identity():
+    from core.cognition.what_each_input_is import bind_named_command
+    from core.runtime.argument_types import ArgumentType
+    from core.skills.install_package import InstallPackageParams
+
+    def resolve(kind, name):
+        assert kind is ArgumentType.PYTHON_DISTRIBUTION
+        return "Test-Distribution" if name == "test_distribution" else None
+
+    assert bind_named_command(
+        InstallPackageParams, "Install the Python distribution `test_distribution`.", resolve,
+    )[0] == {"package_name": "Test-Distribution"}
+    pending = []
+    assert bind_named_command(
+        InstallPackageParams, "Install a Python package for the transcription project.", resolve,
+        on_pending=pending.append,
+    )[0] is None
+    assert len(pending) == 1 and pending[0].missing == {"package_name"}
+
+
 def test_nominal_operation_retains_its_source_spans_and_requires_full_coverage():
     from hashlib import sha256
 

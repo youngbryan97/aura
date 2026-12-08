@@ -9,10 +9,10 @@ from collections.abc import Collection, Mapping
 from typing import Any
 
 from core.cognition.what_each_input_is import (
-    Held, Inputs, _argument_metadata, _back, _could_be, _in_plain_words, _operation_grammar,
+    Held, Inputs, _argument_metadata, _back, _could_be, _in_plain_words, _operation_carrier, _operation_grammar,
     _read_as_asked, _semantic_type, _written_in, requested_predicates, the_verbs_asked_of_her,
 )
-from core.runtime.argument_types import ClauseContent, OperationPayload
+from core.runtime.argument_types import ClauseContent, OperationPayload, PrepositionalOperand
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -39,13 +39,13 @@ _JSON = json.JSONDecoder(object_pairs_hook=_unique_object, parse_constant=_rejec
 def bind_written_payload(
     form: Any, said: str, *, selector: str, operations: Mapping[str, Any], eligible: Collection[str],
 ) -> tuple[Inputs | None, str] | None:
-    """Require one complete JSON value after a colon in an affirmative request."""
+    """Bind one JSON value attached to an explicitly named operation."""
     fields = form.model_fields
     payloads = [(name, rule) for name, info in fields.items() for rule in _argument_metadata(info)
                 if isinstance(rule, OperationPayload)]
     if len(payloads) != 1:
         return None
-    openings = tuple(re.finditer(r":\s*(?P<payload>[{\[])", said))
+    openings = tuple(re.finditer(r"(?P<separator>:\s*|\s+)(?P<payload>[{\[])", said))
     if not openings:
         return None
     opening = openings[0]
@@ -56,29 +56,69 @@ def bind_written_payload(
     if document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
-    selected = next((name for name in operations if name.casefold() == root.lemma_.casefold()), None)
-    if (selected is None or selected.casefold() not in eligible or requested_predicates(document) != {root.i}
+    if (requested_predicates(document) != {root.i}
             or the_verbs_asked_of_her(document.text) != [root.lemma_]):
         return None
     field, rule = payloads[0]
+    selected = next((name for name in operations if name.casefold() == root.lemma_.casefold()), None)
+    operator = root
+    owners = (root,)
+    covered = {root.i}
+    if selected is None and rule.envelope:
+        modifiers = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.text in operations]
+        nominal_at = modifiers[0].idx if len(modifiers) == 1 else None
+        carrier = _operation_carrier(
+            form, selector, operations, document, prefix, protocol_operator_offset=nominal_at,
+        )
+        if carrier is None:
+            return None
+        _, noun, operator, selected = carrier
+        owners = (root, noun)
+        covered.update((noun.i, operator.i))
+        covered.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if selected is None or selected.casefold() not in eligible:
+        return None
     fields_active = operations[selected]
     if field not in fields_active.required | fields_active.optional:
         return None, "This operation does not accept a structured payload."
 
-    markers = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.text.upper() == rule.notation]
-    destinations = [(preposition, operand) for preposition in root.children
-                    if preposition.dep_ == "prep" and preposition.lemma_ == rule.destination_relation
-                    for operand in preposition.children if operand.dep_ == "pobj" and operand.idx - ahead in positions]
-    if len(markers) != 1 or len(destinations) != 1:
+    markers = [({word.i}, True) for word in root.children if word.dep_ in {"dobj", "obj"}
+               and word.text.upper() == rule.notation]
+    for owner in owners:
+        for relation in owner.children:
+            if relation.dep_ != "prep" or relation.lemma_ != "with":
+                continue
+            for noun in relation.children:
+                if noun.dep_ != "pobj" or noun.lemma_ != rule.envelope:
+                    continue
+                notation = [word for word in noun.children if word.dep_ in {"compound", "amod"}
+                            and word.text.upper() == rule.notation]
+                if len(notation) == 1:
+                    markers.append(({noun.i, relation.i, notation[0].i, *(word.i for word in noun.children
+                                                                     if word.dep_ == "det")}, False))
+    if len(markers) != 1:
         return None
-    marker, = markers
+    marker, colon_required = markers[0]
+    if colon_required and not opening.group("separator").startswith(":"):
+        return None
+    destinations = [(preposition, operand) for owner in owners for preposition in owner.children
+                    if preposition.dep_ == "prep" and preposition.i not in marker
+                    for operand in preposition.children if operand.dep_ == "pobj" and operand.idx - ahead in positions]
+    if len(destinations) != 1:
+        return None
     (preposition, operand), = destinations
     sort, literal, start, end = written[positions[operand.idx - ahead]]
     datum = Held(literal, sort, "structured operation destination", "what was said", (start, end))
     matching = []
     for name, info in fields.items():
         kind = _semantic_type(info)
-        if kind is None or ClauseContent.DIRECT_OPERAND not in _argument_metadata(info):
+        metadata = _argument_metadata(info)
+        if kind is None or ClauseContent.DIRECT_OPERAND not in metadata:
+            continue
+        if preposition.lemma_ != rule.destination_relation and (colon_required or not any(
+            isinstance(option, PrepositionalOperand) and option.anchor is None
+            and option.preposition == preposition.lemma_ for option in metadata
+        )):
             continue
         valid, value = _could_be(datum, info, kind)
         if valid:
@@ -86,10 +126,10 @@ def bind_written_payload(
     if len(matching) != 1:
         return None
     destination, address = matching[0]
-    covered = {root.i, marker.i, preposition.i, operand.i}
+    covered.update((preposition.i, operand.i, *marker))
     covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
-    covered.update(word.i for noun in (marker, operand) for word in noun.children
-                   if word.dep_ == "det" and {"Art", "Dem"}.intersection(word.morph.get("PronType")))
+    covered.update(word.i for word in document if word.head.i in {operand.i, *marker}
+                   and word.dep_ == "det" and {"Art", "Dem"}.intersection(word.morph.get("PronType")))
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, "The structured request still has an unresolved qualifier."
@@ -105,10 +145,10 @@ def bind_written_payload(
     if fields_active.required - arguments.keys():
         return None, "The structured operation needs more required inputs."
     digest = hashlib.sha256(said.encode()).hexdigest()
-    operator = (_back(written, root.idx - ahead),
-                _back(written, root.idx + len(root.text) - ahead))
+    operator_span = (_back(written, operator.idx - ahead),
+                     _back(written, operator.idx + len(operator.text) - ahead))
     sources = {
-        selector: Held(selected, "operation", "requested operation", datum.source, operator, utterance_digest=digest),
+        selector: Held(selected, "operation", "requested operation", datum.source, operator_span, utterance_digest=digest),
         destination: Held(address, sort, datum.part, datum.source, datum.at, utterance_digest=digest),
         field: Held(value, "json", "exact structured payload", datum.source, (first, last), utterance_digest=digest),
     }

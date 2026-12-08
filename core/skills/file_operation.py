@@ -4,7 +4,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Optional
 
 from pydantic import Field, ValidationError, model_validator
 
@@ -78,6 +78,8 @@ def _read_indexed_text(path: str, first: int | None, last: int | None) -> tuple[
 
 
 class FileOpInput(OperationInput):
+    operation_operand_kinds: ClassVar[dict[str, str]] = {"path": "file"}
+
     # An unenumerated required string makes the caller guess. These nine were
     # named only inside a description, so the generated tool schema carried
     # `type: string, enum: None` and the model had to invent an action name.

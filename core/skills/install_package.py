@@ -20,7 +20,7 @@ logger = logging.getLogger("Skills.InstallPackage")
 
 class InstallPackageParams(BaseModel):
     package_name: Annotated[
-        PythonDistribution, ArgumentRole("package", requires_identity=True, direct_operand=True),
+        PythonDistribution, ArgumentRole("package", designation="distribution", requires_identity=True, direct_operand=True),
         CommandOperand(("pip", "install")), CommandOutcome("set", "up", "get", environment=("for", "python")),
     ] = Field(
         ..., description="The name of the Python package to install via pip.",

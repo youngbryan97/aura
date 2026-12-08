@@ -15,6 +15,7 @@ from core.cognition.what_each_input_is import (
     _in_plain_words,
     _read_as_asked,
     _role_label,
+    _role_words,
     _semantic_type,
     _written_in,
     _written_measure,
@@ -311,11 +312,18 @@ def read_property_clause(
             sort, value, start, end = written[positions[ordered[0].idx - ahead]]
         elif (ordered[0].pos_ == "NUM" and any(isinstance(rule, QuantityInput) for rule in fields[name].metadata)):
             first, last = ordered[0], ordered[-1]
-            if first.idx - ahead not in positions:
-                return False
-            sort, value, start, _ = written[positions[first.idx - ahead]]
-            if sort != "number":
-                return False
+            index = positions.get(first.idx - ahead)
+            if index is None:
+                from core.conversation.request_coverage import _count_value
+
+                count = _count_value(first.text)
+                if count is None:
+                    return False
+                sort, value, start = "number", str(count), _back(written, first.idx - ahead)
+            else:
+                sort, value, start, _ = written[index]
+                if sort != "number":
+                    return False
             measure, end_at = _written_measure(value, first)
             if measure is None or end_at != last.idx + len(last.text):
                 return False
@@ -429,14 +437,20 @@ def read_property_clause(
         subjects = [word for word in root.children if word.dep_ == "nsubj"]
         complements = [word for word in root.children if word.dep_ in {"attr", "acomp", "oprd"}]
         modal = tuple(word.lemma_ for word in root.children if word.tag_ == "MD")
-        if len(subjects) != 1 or len(complements) != 1 or modal != ("should",):
+        if len(subjects) != 1 or len(complements) != 1:
             return None
         subject, = subjects
         complement, = complements
+        possessors = [word for word in subject.children if word.dep_ == "poss" and "3" in word.morph.get("Person")
+                      and "Neut" in word.morph.get("Gender") and "Sing" in word.morph.get("Number")
+                      and not tuple(word.children)]
+        if modal != ("should",) and (modal or "Pres" not in root.morph.get("Tense") or len(possessors) != 1):
+            return None
+        covered.update(word.i for word in possessors)
         names = fields_for(subject)
         if len(names) != 1 or not add_value(names[0], value_terms(names[0], complement)):
             return None
-        covered.add(subject.i)
+        covered.update(word.i for word in _role_words(subject))
         cover_article(subject)
         cover_article(complement)
     elif requested_predicates(document) != {root.i}:

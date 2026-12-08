@@ -53,8 +53,10 @@ class ArgumentRole:
             raise ValueError("an argument role needs a label")
         if self.direct_operand and not self.requires_identity:
             raise ValueError("a direct operand role needs an observed identity")
-        if self.designation is not None and (not self.designation.isalpha() or self.designation != self.designation.casefold()):
-            raise ValueError("a designation needs a canonical role noun")
+        if self.designation is not None:
+            terms = self.designation.split(" ")
+            if not all(term.isalpha() and term == term.casefold() for term in terms):
+                raise ValueError("a designation needs a canonical role name")
         object.__setattr__(self, "label", label)
 
 
@@ -332,9 +334,11 @@ class OperationPayload:
 
     notation: Literal["JSON"]
     destination_relation: str
+    envelope: str | None = None
 
     def __post_init__(self) -> None:
-        if self.notation != "JSON" or not self.destination_relation.isalpha():
+        if (self.notation != "JSON" or not self.destination_relation.isalpha()
+                or self.envelope is not None and not self.envelope.isalpha()):
             raise ValueError("a structured operand needs a supported notation and destination relation")
 
 

@@ -64,7 +64,7 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 
 
 class HttpRequestInput(OperationInput):
-    operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send"})
+    operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send", "use"})
     operation_protocol: ClassVar[str] = "HTTP"
     operation_property_fields: ClassVar[frozenset[str]] = frozenset({"timeout_seconds"})
 
@@ -97,13 +97,13 @@ class HttpRequestInput(OperationInput):
     )
     headers: dict[str, str] | None = Field(None, description="Request headers.")
     json_body: Annotated[
-        dict[str, Any] | list[Any] | None, OperationPayload("JSON", "to"),
+        dict[str, Any] | list[Any] | None, OperationPayload("JSON", "to", envelope="body"),
         OperationField("method", frozenset(WRITE_METHODS)),
     ] = Field(
         None, description="JSON request body, for methods that take one."
     )
     timeout_seconds: Annotated[
-        float | None, QuantityInput("s"), ArgumentRole("timeout"), PrepositionalOperand("with", anchor="url"),
+        float | None, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"), PrepositionalOperand("with", anchor="url"),
     ] = Field(
         None, gt=0, le=MAX_TIMEOUT_SECONDS, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
     )

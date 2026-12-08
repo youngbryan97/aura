@@ -1458,12 +1458,21 @@ def literal_existence_question(said: str, kind: ArgumentType) -> Held | None:
         return None
     subject, = markers
     copula = subject.head
-    if subject.dep_ == "nsubj" and copula.lemma_ == "exist" and copula.dep_ == "ROOT":
+    extra = set()
+    if (subject.dep_ == "pobj" and copula.dep_ == "prep" and copula.lemma_ == "at"
+            and copula.head.lemma_ == "exist"):
+        locator, copula = copula, copula.head
+        quantifiers = [word for word in copula.children if word.dep_ == "nsubj" and word.pos_ == "PRON"
+                       and "Ind" in word.morph.get("PronType") and not tuple(word.children)]
+        if len(quantifiers) != 1:
+            return None
+        extra = {locator.i, quantifiers[0].i}
+    if (subject.dep_ == "nsubj" or extra) and copula.lemma_ == "exist" and copula.dep_ == "ROOT":
         auxiliary = [word for word in copula.children if word.dep_ == "aux" and word.lemma_ == "do"
                      and "Pres" in word.morph.get("Tense") and word.i < subject.i]
         if len(auxiliary) != 1 or not said.rstrip().endswith("?"):
             return None
-        terms = {subject.i, copula.i, auxiliary[0].i, *(word.i for word in subject.children if word.dep_ == "det")}
+        terms = {subject.i, copula.i, auxiliary[0].i, *extra, *(word.i for word in subject.children if word.dep_ == "det")}
         covered = {word.i for word in doc if word.idx >= ahead and not (word.is_space or word.is_punct)}
         return probe if covered == terms else None
     if subject.dep_ not in {"nsubj", "attr"} or copula.lemma_ != "be" or "Pres" not in copula.morph.get("Tense"):
@@ -1691,6 +1700,7 @@ def literal_ordered_selection(
     if not _has_the_semantic_type(source, kind):
         return None
     covered = {root.i, axis.i, place.i, place.head.i, *(word.i for word in recipients)}
+    covered.update(word.i for word in axis.lefts if word.dep_ == "advmod" and word.lemma_ in {"just", "only"})
     covered.update(word.i for word in place.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
 
     def raw(word: Any) -> tuple[int, int]:
@@ -1706,9 +1716,8 @@ def literal_ordered_selection(
             return None
         lower, upper = (1, raw(ordinal[0])), (count, raw(extents[0]))
         covered.update((ordinal[0].i, extents[0].i))
-        covered.update(word.i for word in axis.lefts if (
-            word.dep_ == "det" and "Art" in word.morph.get("PronType")
-        ) or (word.dep_ == "advmod" and word.lemma_ in {"just", "only"}))
+        covered.update(word.i for word in axis.lefts if
+                       word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     else:
         last = place.head.head
         interval = re.fullmatch(r"([0-9]{1,12})[-–]([0-9]{1,12})", last.text)
@@ -2078,7 +2087,7 @@ def literal_end_placement(
 ) -> tuple[Held, Held] | None:
     """Read a literal payload placed at the end of an exact ordered resource."""
     written = _written_in(said)
-    if len(written) != 2 or written[0][0] != "quoted words":
+    if len(written) != 2:
         return None
     plain, offsets = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
@@ -2087,7 +2096,13 @@ def literal_end_placement(
     entries = [word for word in doc if word.idx - ahead in offsets]
     if len(entries) != 2:
         return None
-    payload, resource = entries
+    operands = [word for word in entries if word.dep_ in {"dobj", "obj"} and word.head.dep_ == "ROOT"]
+    if len(operands) != 1:
+        return None
+    payload, = operands
+    if written[offsets[payload.idx - ahead]][0] != "quoted words":
+        return None
+    resource, = [word for word in entries if word != payload]
     predicate = payload.head
     belonging, endpoint = resource.head, resource.head.head
     placement = endpoint.head
@@ -2099,7 +2114,7 @@ def literal_end_placement(
     # A directional complement also denotes placement when its governor
     # declares that effect. The preposition alone conveys no write authority.
     anchored_placement = placement.lemma_ == "onto"
-    declared_direction = placement.lemma_ == "to" and predicate.lemma_ == declared_append
+    declared_direction = placement.lemma_ in {"to", "at"} and predicate.lemma_ == declared_append
     if not (anchored_placement or declared_direction):
         return None
     terms = {word.i for word in (predicate, payload, placement, endpoint, belonging, resource)}
@@ -2117,7 +2132,10 @@ def literal_end_placement(
     content, target = (
         Held(value, sort, "literal end placement", "what was said", (start, end), utterance_digest=digest,
              clause_content=role)
-        for (sort, value, start, end), role in zip(written, (ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND), strict=True)
+        for (sort, value, start, end), role in zip(
+            (written[offsets[word.idx - ahead]] for word in (payload, resource)),
+            (ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND), strict=True,
+        )
     )
     return (content, target) if _has_the_semantic_type(target, kind) else None
 
@@ -2296,6 +2314,49 @@ def _instrumented_command(
     return reading, True
 
 
+def _declared_resource_operand(
+    said: str, operation: str, role: ArgumentRole, info: Any,
+) -> tuple[Held | None, bool]:
+    """Read a named typed resource, or retain the requested resource as open."""
+    from core.language.concepts import object_class_of
+
+    written = _written_in(said)
+    plain, begins = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None, False
+    root = next(doc.sents).root
+    if (root.lemma_ != operation or requested_predicates(doc) != {root.i}
+            or the_verbs_asked_of_her(doc.text) != [operation]):
+        return None, False
+    labels = (object_class_of(role.label) or {role.label}) | {role.designation}
+    nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ in labels]
+    if len(nouns) != 1:
+        return None, False
+    noun, = nouns
+    environments = {rule.environment[1] for rule in _argument_metadata(info)
+                    if isinstance(rule, CommandOutcome) and rule.environment}
+    covered = {root.i, noun.i}
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    covered.update(word.i for word in noun.children if word.dep_ == "det"
+                   or (word.dep_ in {"amod", "compound"} and word.lemma_.casefold() in environments))
+    # The exact quoted name may be attached as an appositive or as a second
+    # complement of the action. Accept the latter only at the noun boundary.
+    names = [(word, written[index]) for word in root.sent
+             if (index := begins.get(word.idx - ahead)) is not None and written[index][0] == "quoted words"
+             and word.head in {root, noun} and word.dep_ in {"appos", "dobj", "obj", "oprd"}
+             and word.i > noun.i and all(child.dep_ == "det" and child.head == word for child in doc[noun.i + 1:word.i])]
+    if len(names) != 1:
+        # The resource was specified by type alone. Its identity is still open.
+        return None, True
+    word, (_, value, begin, end) = names[0]
+    covered.update((word.i, *(part.i for part in word.children if part.dep_ == "det")))
+    if any(part.i not in covered and not (part.is_space or part.is_punct) for part in doc if part.idx >= ahead):
+        return None, True
+    return Held(value, "words", "declared resource name", "what was said", (begin, end),
+                utterance_digest=hashlib.sha256(said.encode()).hexdigest()), True
+
+
 def bind_named_command(
     form: Any, said: str, resolve: Callable[[ArgumentType, str], str | None],
     *, on_pending: Callable[[PendingArguments], None] | None = None,
@@ -2330,7 +2391,9 @@ def bind_named_command(
     operation = command.introducer[-1]
     explicit = tuple(token[0].casefold() for token in prefix) == command.introducer
     described_operand = False
-    if result is not None or instrumented:
+    if result is None and not instrumented and not explicit:
+        result, described_operand = _declared_resource_operand(said, operation, roles[0], info)
+    if result is not None or instrumented or described_operand:
         at = None
     elif explicit:
         at = prefix[-1].start()
@@ -3674,6 +3737,10 @@ def bind_exact_operation_request(
                                       order=lambda *_: None, operation_effects=forecast)
         if verified.ready:
             return (verified, "") if verified.given.get(selector) in eligible else (None, "")
+    if "," in said and getattr(form, "operation_protocol", None):
+        fronted = _fronted_nominal_operation(form, selector, operations, said, eligible)
+        if fronted is not None:
+            return fronted, ""
     original = said
     projection = _nominal_operation(form, selector, operations, said)
     if projection is not None:
@@ -3784,12 +3851,25 @@ def _operation_with_unresolved_operand(
         return None
     field, = direct
     references = {item.at for item in observations if item.reference}
-    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "PRON"
-               and (_back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead)) in references]
+    from core.language.concepts import object_class_of
+
+    category = getattr(form, "operation_operand_kinds", {}).get(field)
+    labels = (object_class_of(category) or {category}) if category else set()
+    objects = []
+    for word in root.children:
+        if word.dep_ not in {"dobj", "obj"}:
+            continue
+        span = (_back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead))
+        if word.pos_ == "PRON" and span in references:
+            objects.append({word.i})
+        elif word.lemma_ in labels and all(
+            child.dep_ in {"det", "amod", "compound"} and child.idx - ahead not in begins
+            for child in word.subtree if child != word
+        ):
+            objects.append({part.i for part in word.subtree})
     if len(objects) != 1 or any(word.dep_ == "neg" for word in root.children):
         return None
-    object_, = objects
-    covered = {root.i, object_.i, *(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})}
+    covered = {root.i, *objects[0], *(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})}
     arguments = dict(inputs.given)
     for prep in root.children:
         if prep.dep_ != "prep":
@@ -4140,6 +4220,62 @@ def _operation_carrier(
     return root, noun, operator, mention.choice
 
 
+def _fronted_nominal_operation(
+    form: Any, selector: str, operations: Mapping[str, OptionArguments], said: str, eligible: Collection[str],
+) -> Inputs | None:
+    """Bind a literal locator before the action while keeping its original span."""
+    written = _written_in(said)
+    plain, positions = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    reading = _operation_carrier(form, selector, operations, document, said)
+    if reading is None:
+        return None
+    root, noun, operator, operation = reading
+    if operation.casefold() not in eligible:
+        return None
+    candidates = []
+    for locator in root.children:
+        boundary = locator.right_edge.i + 1
+        if (locator.dep_ != "prep" or locator.left_edge.i != root.sent.start or boundary + 1 != root.i
+                or document[boundary].text != ","):
+            continue
+        found = [(word, written[index]) for word in locator.children if word.dep_ == "pobj"
+                 and (index := positions.get(word.idx - ahead)) is not None]
+        if len(found) != 1:
+            continue
+        operand, (sort, literal, begin, end) = found[0]
+        if any(word not in {locator, operand} and (word.dep_ != "det" or word.head != operand)
+               for word in locator.subtree):
+            continue
+        for field, info in form.model_fields.items():
+            metadata = _argument_metadata(info)
+            if (ClauseContent.DIRECT_OPERAND not in metadata
+                    or not any(isinstance(rule, PrepositionalOperand) and rule.anchor is None
+                               and rule.preposition == locator.lemma_ for rule in metadata)):
+                continue
+            held = Held(literal, sort, "fronted operation operand", "what was said", (begin, end))
+            valid, value = _could_be(held, info, _semantic_type(info))
+            if valid:
+                candidates.append((field, replace(held, value=value), locator))
+    if len(candidates) != 1:
+        return None
+    field, operand, locator = candidates[0]
+    if operations[operation].required - {field}:
+        return None
+    covered = {root.i, noun.i, operator.i, *(word.i for word in locator.subtree)}
+    covered.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in root.sent):
+        return None
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    span = (_back(written, operator.idx - ahead), _back(written, operator.idx + len(operator.text) - ahead))
+    return Inputs({selector: operation, field: operand.value}, {
+        selector: Held(operation, "operation", "requested operation", operand.source, span, utterance_digest=digest),
+        field: replace(operand, utterance_digest=digest),
+    })
+
+
 def _nominal_operation(
     form: Any, selector: str, operations: Collection[str], said: str,
 ) -> tuple[int, int, int] | None:
@@ -4227,13 +4363,12 @@ def unresolved_named_endpoint_request(
     field, = candidates
     locators = {rule.preposition for rule in _argument_metadata(form.model_fields[field])
                 if isinstance(rule, PrepositionalOperand)}
-    resources = {rule.resource for name, _, rule in endpoints if name == field}
     covered = {root.i, noun.i, operator.i}
     covered.update(child.i for child in root.children if child.dep_ in {"nsubj", "aux", "intj"})
     covered.update(child.i for child in noun.children if child.dep_ == "det" and "Art" in child.morph.get("PronType"))
     relations = [
         (prep, entity) for prep in (*root.children, *noun.children) if prep.dep_ == "prep" and prep.lemma_ in locators
-        for entity in prep.children if entity.dep_ == "pobj" and entity.lemma_.casefold() in resources
+        for entity in prep.children if entity.dep_ == "pobj" and entity.pos_ in {"NOUN", "PROPN"}
         and all(word.pos_ not in {"VERB", "AUX"} and word.dep_ not in {"conj", "cc", "neg"}
                 for word in entity.subtree)
     ]
