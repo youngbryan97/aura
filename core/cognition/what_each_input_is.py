@@ -3582,21 +3582,14 @@ def _compose_operation_properties(
     (_, end), *settings = clauses
     if not 0 < end < len(said):
         return None
-    anchor, _ = bind_exact_operation_request(form, said[:end], eligible=eligible)
-    if anchor is None or selector not in anchor.given:
-        return None
-    contract = operations[anchor.given[selector]]
-    allowed = contract.optional.intersection(fields)
-    if not allowed:
-        return None
-
+    anchor_text = said[:end]
     digest = hashlib.sha256(said.encode()).hexdigest()
     additions = {}
     for start, end in settings:
         clause = said[start:end]
         first = start + len(clause) - len(clause.lstrip())
-        readings = read_property_clause(form, said[first:end].rstrip(), allowed_fields=allowed)
-        if readings is None or readings.keys() & (anchor.given.keys() | additions.keys()):
+        readings = read_property_clause(form, said[first:end].rstrip(), allowed_fields=fields)
+        if readings is None or readings.keys() & additions.keys():
             return None
         for name, evidence in readings.items():
             if evidence.at is None:
@@ -3605,6 +3598,11 @@ def _compose_operation_properties(
             additions[name] = replace(evidence, at=(first + low, first + high),
                                       construction_span=(first, end), utterance_digest=digest)
 
+    anchor, _ = bind_exact_operation_request(form, anchor_text, eligible=eligible)
+    if anchor is None or selector not in anchor.given:
+        return None
+    if additions.keys() & anchor.given.keys() or not additions.keys() <= operations[anchor.given[selector]].optional:
+        return None
     return replace(anchor, given=anchor.given | {name: part.value for name, part in additions.items()},
                    came_from={name: replace(part, utterance_digest=digest) for name, part in anchor.came_from.items()}
                    | additions)

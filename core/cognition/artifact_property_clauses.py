@@ -210,8 +210,8 @@ def read_property_clause(
     root = next(document.sents).root
     if any(token.dep_ == "neg" for token in root.children):
         return None
-    fields = {name: info for name, info in form.model_fields.items()
-              if allowed_fields is None or name in allowed_fields}
+    fields = form.model_fields
+    permitted = fields.keys() if allowed_fields is None else frozenset(allowed_fields)
     roles: dict[str, list[str]] = {}
     for name, info in fields.items():
         for role in _argument_metadata(info):
@@ -228,7 +228,7 @@ def read_property_clause(
                 _back(written, words[-1].idx + len(words[-1].text) - ahead))
 
     def add_value(name: str, words: Sequence[Any], *, exclusion: bool = False) -> bool:
-        if name in supplied or not words:
+        if name not in permitted or name in supplied or not words:
             return False
         ordered = sorted(words, key=lambda word: word.i)
         if len(ordered) != ordered[-1].i - ordered[0].i + 1:
@@ -331,7 +331,7 @@ def read_property_clause(
             return False
         begin, end = source_span(items)
         product = declared_product(form, said[begin:end], begin, group=group)
-        if not product or not product.keys() <= fields.keys() or product.keys() & supplied.keys():
+        if not product or not product.keys() <= permitted or product.keys() & supplied.keys():
             return False
         supplied.update({name: Held(value, "number", "product property", "what was said", (begin, end))
                          for name, value in product.items()})

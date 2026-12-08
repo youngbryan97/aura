@@ -1,4 +1,5 @@
 import hashlib
+from typing import Annotated
 
 import pytest
 
@@ -7,7 +8,8 @@ from core.cognition.what_each_input_is import (
     bind_named_command,
     unresolved_named_endpoint_request,
 )
-from core.runtime.argument_types import ArgumentType
+from core.engineering.units import QuantityInput
+from core.runtime.argument_types import ArgumentRole, ArgumentType
 from core.skills.file_operation import FileOpInput
 from core.skills.http_request import HttpRequestInput
 from core.skills.install_package import InstallPackageParams
@@ -125,6 +127,15 @@ def test_a_separate_setting_binds_to_one_declared_operation(connector, setting, 
 def test_settings_cannot_widen_the_effect_or_supply_an_unproved_value(tail):
     said = f"HEAD https://example.org/field. {tail}"
     result, _ = bind_exact_operation_request(HttpRequestInput, said, eligible={"head", "get"})
+    assert result is None
+
+
+def test_independent_settings_keep_a_role_ambiguous_across_the_full_schema():
+    class TwoTimeouts(HttpRequestInput):
+        read_timeout_seconds: Annotated[float | None, ArgumentRole("timeout"), QuantityInput("s")] = None
+
+    said = "HEAD https://example.org/field. Use a timeout of 8 seconds."
+    result, _ = bind_exact_operation_request(TwoTimeouts, said, eligible={"head"})
     assert result is None
 
 
