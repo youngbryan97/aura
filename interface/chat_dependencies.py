@@ -49,6 +49,7 @@ def materialize_foreground_chat_dependencies() -> dict[str, Any]:
         raise RuntimeError("foreground chat capability catalog is empty")
 
     from core.agency.intention_loop import get_intention_loop
+    from core.cognition.what_she_can_do import prepare_faculty_catalogue
     from core.consciousness.temporal_finitude import get_temporal_finitude_model
     from core.conversation.unified_transcript import UnifiedTranscript
     from core.social.social_imagination import get_social_imagination
@@ -57,12 +58,14 @@ def materialize_foreground_chat_dependencies() -> dict[str, Any]:
     temporal_finitude = get_temporal_finitude_model()
     social_imagination = get_social_imagination()
     intention_loop = get_intention_loop()
+    faculty_count = prepare_faculty_catalogue()
     expression_path = _materialize_expression_path()
 
     return {
         "cognitive_engine": type(cognitive_engine).__name__,
         "capability_engine": type(capability_engine).__name__,
         "skill_count": len(skill_names),
+        "faculty_count": faculty_count,
         "transcript": type(transcript).__name__,
         "temporal_finitude": type(temporal_finitude).__name__,
         "social_imagination": type(social_imagination).__name__,

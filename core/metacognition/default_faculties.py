@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 _declared_lock = checked_lock("metacognition.default_faculties", rank=LockRank.REGISTRY, reentrant=True)
-_declared = False
+_declared_registry: FacultyRegistry | None = None
 
 
 # ── probes ────────────────────────────────────────────────────────────────
@@ -383,21 +383,20 @@ def _declare_owned_faculties(registry: FacultyRegistry) -> None:
 
 def ensure_default_faculties() -> FacultyRegistry:
     """Declare the defaults once, on first use of the self-model."""
-    global _declared
+    global _declared_registry
     registry = get_faculty_registry()
     with _declared_lock:
-        if _declared:
-            return registry
-        _declared = True
-    declared = declare_default_faculties(registry)
-    _declare_owned_faculties(declared)
-    return declared
+        if _declared_registry is not registry:
+            declare_default_faculties(registry)
+            _declare_owned_faculties(registry)
+            _declared_registry = registry
+    return registry
 
 
 def reset_default_faculties_for_test() -> None:
-    global _declared
+    global _declared_registry
     with _declared_lock:
-        _declared = False
+        _declared_registry = None
 
 
 __all__ = [

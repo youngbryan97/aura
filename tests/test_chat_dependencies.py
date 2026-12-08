@@ -50,6 +50,7 @@ def test_foreground_chat_dependency_materializer_resolves_complete_read_path(
     receipt = chat_dependencies.materialize_foreground_chat_dependencies()
 
     assert receipt["skill_count"] == 2
+    assert receipt["faculty_count"] > 0
     assert receipt["cognitive_engine"] == "_CognitiveEngine"
     assert receipt["capability_engine"] == "_CapabilityEngine"
     assert receipt["expression_path"]["contract_type"] == "ResponseContract"

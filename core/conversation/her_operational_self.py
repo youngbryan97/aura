@@ -49,8 +49,8 @@ def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
     for sentence in document.sents:
         root = sentence.root
         subject = [word for word in root.children if word.dep_ == "nsubj"]
-        if len(subject) != 1 or any(word.dep_ in {"ccomp", "advcl", "parataxis", "conj"} and word.pos_ in {"VERB", "AUX"}
-                                    for word in root.children):
+        if len(subject) != 1 or any(word.dep_ in {"ccomp", "xcomp", "advcl", "parataxis", "conj"}
+                                    and word.pos_ in {"VERB", "AUX"} for word in root.children):
             return ()
         subject, = subject
         addressed = "2" in subject.morph.get("Person")
@@ -60,6 +60,16 @@ def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
             return ()
         if root.lemma_ == "be":
             nominal = any(word.dep_ == "attr" and word.pos_ in {"NOUN", "PROPN", "PRON"} for word in root.children)
+            outside_complement = any(
+                adjunct.dep_ == "prep" and any(
+                    noun.dep_ == "pobj" and not any(part.dep_ == "poss" and "2" in part.morph.get("Person")
+                                                   for part in noun.children)
+                    for noun in adjunct.children
+                )
+                for adjective in root.children if adjective.dep_ == "acomp" for adjunct in adjective.children
+            )
+            if outside_complement:
+                return ()
             readings.append(SelfQuestion.IDENTITY if addressed and nominal else SelfQuestion.STATE)
             continue
         if not addressed:
@@ -500,7 +510,14 @@ async def inject_operational_self_context(objective: str = "") -> str:
             "what_i_can_do_now": "What I can do right now: the capabilities and tools I have available this turn, "
                                  "and acting with them on what is asked.",
         }
-        bears = await read_in_worker("relevance", lambda: what_of_herself_bears(objective, purposes), None)
+        questions = await read_in_worker("scope", lambda: operational_self_questions(objective), ())
+        identity_request = SelfQuestion.IDENTITY in questions
+        if identity_request:
+            bears = {"what_i_am", "capacities"}
+            if SelfQuestion.STATE in questions:
+                bears.add("state")
+        else:
+            bears = await read_in_worker("relevance", lambda: what_of_herself_bears(objective, purposes), None)
         named = await read_in_worker("registered_name", lambda: _named_registered_skills(objective), ()) if "_" in objective else ()
         if named and bears is not None:
             bears = bears | {"what_i_can_do_now"}
@@ -529,7 +546,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
             summary = await collect(lambda: _capability_record(cards), "capability_summary")
             lines += ["", "Current capability record:",
                       *(f"  • {item}" for item in summary or ["No capability records were available in this reading."])]
-        if wanted("capacities") or wanted("what_i_can_do_now"):
+        if wanted("what_i_can_do_now") or (wanted("capacities") and not identity_request):
             matching = await collect(lambda: _current_capability_evidence(objective, cards), "capability_fit")
             if matching:
                 lines += ["", "Registered capabilities relevant to this request:", *(f"  • {item}" for item in matching)]

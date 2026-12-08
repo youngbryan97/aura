@@ -191,7 +191,12 @@ def _skills(
         usable, why_not = _read("whether it can be used", lambda meta=meta, name=name: _usable(name, meta, read_availability), (None, ()), unread)
         requires = getattr(meta, "requirements", None)
         fields = (given.get("properties") or {}) if isinstance(given, Mapping) else {}
-        owner = ".".join(str(value) for value in (getattr(meta, "module_path", None), getattr(meta, "class_name", None)) if value)
+        implementation = getattr(meta, "skill_class", None)
+        if implementation is None and (instance := getattr(meta, "instance", None)) is not None:
+            implementation = type(instance)
+        module = getattr(meta, "module_path", None) or getattr(implementation, "__module__", None)
+        symbol = getattr(meta, "class_name", None) or getattr(implementation, "__qualname__", None)
+        owner = ".".join(str(value) for value in (module, symbol) if value)
         reaches = _read("what it reaches", lambda name=name, meta=meta: effect_scope_of(str(name), meta), None, unread)
         operations = describe_operations(given) if isinstance(given, Mapping) else {}
         scopes = (
@@ -240,6 +245,8 @@ def _ways(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
             only_for=tuple(sorted(way.in_tasks)) if way.in_tasks is not None else None,
             did=_done(did.get(way.name)), took=tuple(took.get(way.name) or ()), unread=tuple(unread),
             backend=way.backend, exact_input=way.exact_input,
+            source_owner=".".join(value for value in (getattr(way.invoke, "__module__", ""),
+                                                      getattr(way.invoke, "__qualname__", "")) if value),
         ))
     return found
 
@@ -256,6 +263,7 @@ def _faculties(measure: bool) -> list[Can]:
                 r.metric_id: Measured(r.value if r.measured else None, r.unit, "" if r.measured else r.reason or "it cannot be measured")
                 for r in one.assess().readings}, measured, unread)
         found.append(Can(key=f"{FACULTY}:{one.faculty_id}", sort=FACULTY, name=one.faculty_id, what_for=one.description, measured=measured,
+                         source_owner=one.owner,
                          limits=tuple(f"{FACULTY}:{each}" for each in one.gates),
                          rests_on=tuple(f"{FACULTY}:{each.faculty_id}" for each in every if one.faculty_id in each.gates),
                          unread=tuple(unread)))
@@ -288,6 +296,13 @@ def _methods() -> list[Can]:
             ("the calling procedure planner must supply the backend and observe the inputs",),
             did={"everything": Done(int(one.value.successes), int(one.value.uses))} if one.value.uses else {}))
     return found
+
+
+def prepare_faculty_catalogue() -> int:
+    """Materialize the owned faculty declarations before reading the live catalogue."""
+    from core.metacognition.default_faculties import ensure_default_faculties
+
+    return len(ensure_default_faculties().all())
 
 
 def what_she_can_do(*, measure: bool = False, named_skills: Sequence[str] = ()) -> dict[str, Can]:
