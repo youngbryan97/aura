@@ -77,20 +77,25 @@ def test_a_test_of_what_was_fitted_on_half_of_what_she_was_told_gives_way_to_a_f
     # Told less than as much again as it was fitted on: the test goes on.
     learning.told(1000)
     assert not learning.a_test_given_way(1000) and set(learning.testing) == {"outside"}
-    # As much again: the test gives way, recorded as it stood, nothing is kept, and the fit on all of it is due.
+    # As much again, but the test not yet looked at: it goes on to its first look.
     learning.told(100)
-    assert learning.a_test_given_way(1000)
+    assert not learning.a_test_given_way(1000, looks=(4, 8)) and set(learning.testing) == {"outside"}
+    assert not learning.a_test_given_way(1000)
+    # Looked at once and not decided: the test gives way, recorded as it stood, nothing is kept, and the fit on all
+    # of it is due.
+    assert learning.a_test_given_way(1000, looks=(3, 6))
     assert learning.testing is None and learning.candidates == {} and learning.kept() is None
     entry = learning.tried[-1]
     assert (entry["teacher"], entry["said"], entry["situations"], entry["judged"]) == ("outside", "given way", 1100, 3)
     assert entry["difference"] == pytest.approx(-0.1) and learning.a_fit_is_due(1000)
     # What gave way is read back as it was written.
     assert LearningFromABetterOne.from_dict(learning.as_dict()).tried[-1] == entry
-    # With nothing on test, nothing gives way; a test of one or no situations is recorded with no error to give.
-    assert not learning.a_test_given_way(1000)
+    # With nothing on test, nothing gives way; a test of one situation is recorded with no error to give.
+    assert not learning.a_test_given_way(1000, looks=(1, 2))
     learning.to_be_tested({"outside": {"a": "judgement"}})
+    learning.judged({"outside": (0.6, 0.5)}, looks=(5,))
     learning.told(2200)
-    assert learning.a_test_given_way(1000) and learning.tried[-1]["error"] is None
+    assert learning.a_test_given_way(1000, looks=(1, 2)) and learning.tried[-1]["error"] is None
 
 
 def test_a_judge_no_longer_better_teaches_no_more_and_what_it_taught_leaves_the_test():

@@ -58,7 +58,11 @@ from core.agency.what_a_kind_is_worth import (
     calibrated_scale,
 )
 from core.agency.where_her_results_vary import LOWEST, Ladder
-from core.cognition.learning_from_a_better_one import ChoicesJudged, LearningFromABetterOne
+from core.cognition.learning_from_a_better_one import (
+    CHOICES_LOOKED_AT,
+    ChoicesJudged,
+    LearningFromABetterOne,
+)
 from core.cognition.who_judges_better import WhoJudgesBetter
 from core.utils.compressed_arrays import arrays_as_bytes
 
@@ -652,7 +656,8 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     # What is on test was fitted on half of what she has been told or less: its test gives way, and this round's end
     # fits on all of it instead of playing the old ones' test.
     on_test_before = len(learning.testing or {})
-    if examiner is not None and learning.a_test_given_way(FIT_AT_LEAST):
+    looks = GAMES_LOOKED_AT if examiner is not None and (players or {}).get(examiner) is not None else CHOICES_LOOKED_AT
+    if examiner is not None and learning.a_test_given_way(FIT_AT_LEAST, looks):
         did["given way"] = [entry["teacher"] for entry in learning.tried[-on_test_before:]]
         logger.info("a test of what was learned from %d situations gives way to a fit on %d: %s",
                     learning.tried[-1]["situations"], learning.asked, learning.tried[-on_test_before:])

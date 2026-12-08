@@ -24,7 +24,8 @@ Every step is hers, and none is a model's:
 - She fits again each time the situations she was told about have doubled since the last fit. Measured on the outside
   judge's scores, 2 December 2026, the error of what she learned against situations it had not seen fell by about the
   same amount at each doubling, from 18,700 to 153,000, and did not level off. A test still under way then gives way
-  to the new fit: what it tests was fitted on half of what she knows or less (LearningFromABetterOne.a_test_given_way).
+  to the new fit, once it has been looked at and not decided: what it tests was fitted on half of what she knows or
+  less (LearningFromABetterOne.a_test_given_way).
 - What she learned is kept only where an examiner finds the choices she makes with it better than those she makes
   without it, paired situation by situation: judging the situation each of her choices leads to, or, where the
   examiner can also be played, playing the same openings against her with each (see _test_by_games in
@@ -167,9 +168,15 @@ class LearningFromABetterOne:
             return False
         return self.fitted_at == 0 or self.asked >= 2 * self.fitted_at
 
-    def a_test_given_way(self, at_least: int) -> bool:
+    def a_test_given_way(self, at_least: int, looks: Sequence[int] = CHOICES_LOOKED_AT) -> bool:
         """Whether the test of the judgements on test gives way to a fit on all she has been told: they were fitted
-        on half of it or less, and a fit is due. Each is recorded as it stood, given way, and none is kept.
+        on half of it or less, a fit is due, and the test has been looked at once, after the first count of ``looks``,
+        without deciding. Each is recorded as it stood, given way, and none is kept.
+
+        Not before its first look: told about five times as many positions a round once the test's own games taught
+        too (8 December 2026, 868 to 4,697 on a copy of her record), the told doubled in about the rounds the test
+        took to reach its first look, and a test given way before it could never decide. Given way at a look, each
+        test runs about twice as long as the one before, as what it was fitted on doubles, and reaches a look more.
 
         MEASURED 8 December 2026 on 1,211 positions of 62 of her games against Stockfish that no fit saw: the
         judgements on test, fitted at 22,485 situations, followed Stockfish's scores with correlations of 0.28 to 0.31
@@ -177,7 +184,9 @@ class LearningFromABetterOne:
         teacher outside her had judged by then, 0.30 to 0.39 and 0.60 to 0.99; what her longer look taught stayed at
         0.27. Their test had run 166 openings, four a round, and spent 171 of a round's 213 seconds; it would have run
         to 240 or 480 before the fit could begin."""
-        if self.testing is None or not self.a_fit_is_due(at_least):
+        if not self.testing or not self.a_fit_is_due(at_least):
+            return False
+        if len(next(iter(self.testing.values())).differences) < min(looks, default=0):
             return False
         for judge, choices in self.testing.items():
             compared = choices.compared()

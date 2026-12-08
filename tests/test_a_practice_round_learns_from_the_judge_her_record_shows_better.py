@@ -454,9 +454,19 @@ def test_a_test_of_what_was_fitted_on_half_of_what_she_knows_gives_way_and_the_r
     did = a_round(CHESS, rehearsal, better, {"outside": outside}, seed=6)
     assert "given way" not in did and examined == ["by positions"] and "fitted" not in did
     better.learning.told(fitted_on + 1)
+    # As much again, but the test not yet at its first look: it goes on.
     did = a_round(CHESS, rehearsal, better, {"outside": outside}, seed=7)
-    assert did["given way"] == teachers and examined == ["by positions"] and "tested" not in did
+    assert "given way" not in did and examined == ["by positions"] * 2 and "fitted" not in did
+    from core.cognition.learning_from_a_better_one import CHOICES_LOOKED_AT
+
+    for choices in better.learning.testing.values():
+        choices.differences = [0.0] * CHOICES_LOOKED_AT[0]
+    better.learning.told(better.learning.asked)
+    examined.clear()
+    did = a_round(CHESS, rehearsal, better, {"outside": outside}, seed=8)
+    assert did["given way"] == teachers and examined == [] and "tested" not in did
     assert better.learning.tried[-1]["said"] == "given way" and better.learning.tried[-1]["situations"] == fitted_on
+    assert better.learning.tried[-1]["judged"] == CHOICES_LOOKED_AT[0]
     assert "fitted" in did and better.learning.fitted_at == better.learning.asked
 
 
