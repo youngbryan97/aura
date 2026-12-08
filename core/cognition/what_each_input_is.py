@@ -3413,38 +3413,57 @@ def _covered_quantity_clause(
 def _independent_operation_denial(
     form: Any, said: str, operations: Collection[str],
 ) -> tuple[str, str] | None:
-    """Project one affirmative action when its declared effect excludes a denied sibling."""
+    """Project one action whose declared effect excludes all explicit prohibitions."""
     excludes = getattr(form, "excludes_operation_effect", None)
     if not callable(excludes):
         return None
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(_operation_grammar(plain, operations))
-    if doc is None or len(tuple(doc.sents)) != 1:
+    if doc is None:
         return None
-    root = next(doc.sents).root
+    first, *others = doc.sents
+    root = first.root
     declared = {name.casefold(): name for name in operations}
     positive = declared.get(root.lemma_.casefold())
     if (positive is None or requested_predicates(doc) != {root.i}
             or the_verbs_asked_of_her(doc.text) != [root.lemma_.casefold()]):
         return None
+
+    def denies_an_excluded_effect(denied: Any) -> bool:
+        negative = declared.get(denied.lemma_.casefold())
+        return (
+            negative is not None and excludes(positive, negative)
+            and any(word.dep_ == "neg" for word in denied.children)
+            and not any(word.dep_ in {"advcl", "acl", "relcl", "cc", "conj", "xcomp", "ccomp", "mark", "nsubjpass"}
+                        for word in denied.subtree if word != denied)
+        )
+
+    if others:
+        for sentence in others:
+            denied = sentence.root
+            imperative = denied.tag_ == "VB" and not any(
+                word.dep_ == "nsubj" or (word.dep_ == "aux" and word.tag_ != "VB")
+                for word in denied.children
+            )
+            if not imperative or not denies_an_excluded_effect(denied):
+                return None
+        end = _back(written, first.end_char - ahead)
+        return said[:end], positive
+
     siblings = [word for word in root.children if word.dep_ == "conj" and word.pos_ == "VERB"]
     if len(siblings) != 1:
         return None
     denied, = siblings
-    negative = declared.get(denied.lemma_.casefold())
-    if negative is None or not excludes(positive, negative):
+    if not denies_an_excluded_effect(denied):
         return None
     joiners = [word for word in root.children if word.dep_ == "cc"
                and "Cmp" in word.morph.get("ConjType") and root.i < word.i < denied.left_edge.i]
-    if len(joiners) != 1 or not any(word.dep_ == "neg" for word in denied.children):
+    if len(joiners) != 1:
         return None
     joiner, = joiners
     denied_words = {part.i for part in denied.subtree}
     if any(word.i not in denied_words and not (word.is_space or word.is_punct) for word in doc[joiner.i + 1:]):
-        return None
-    if any(word.dep_ in {"advcl", "acl", "relcl", "cc", "conj", "xcomp", "ccomp", "mark", "nsubjpass"}
-           for word in denied.subtree if word != denied):
         return None
     end = _back(written, joiner.idx - ahead)
     return said[:end].rstrip(" ,"), positive

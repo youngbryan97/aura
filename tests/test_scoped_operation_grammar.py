@@ -129,8 +129,17 @@ def test_distinct_named_file_effect_must_exclude_the_denied_effect():
     )
     assert not detail and result is not None
     assert result.given == {"action": "copy", "path": "/tmp/source.txt", "destination": "/tmp/mirror.txt"}
+    result, detail = bind_exact_operation_request(
+        FileOpInput, f"Copy {operands}. Do not delete the original. Do not move the source.", eligible={"copy"},
+    )
+    assert not detail and result is not None
+    assert result.given == {"action": "copy", "path": "/tmp/source.txt", "destination": "/tmp/mirror.txt"}
     for request in (
         f"Copy {operands}, but do not copy the source.",
+        f"Copy {operands}. Do not copy the source.",
+        f"Copy {operands}. I did not move the source.",
+        f"Copy {operands}. Do not move the source unless you first delete the backup.",
+        f"Copy {operands}. Delete the source.",
         f"Move {operands}, but do not delete the source.",
         f"Copy {operands}, then delete the source.",
     ):
