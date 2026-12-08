@@ -373,7 +373,8 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
 
 def observe_read_arguments(
     meta: Any, request: str, *, include_inquiry_defaults: bool = True,
-) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:
+    allow_default_source: bool = True,
+) -> tuple[dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]:
     """Admit a declared read operation whose arguments are all owned by this request."""
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material
@@ -411,7 +412,9 @@ def observe_read_arguments(
         from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
 
         form = form_of(meta)
-        args, detail = bind_registered_inquiry_arguments(target, form, request) if form is not None else (None, "")
+        args, detail = bind_registered_inquiry_arguments(
+            target, form, request, allow_default_source=allow_default_source,
+        ) if form is not None else (None, "")
         if args is not None:
             return _validate_bound_read(meta, args, include_defaults=include_inquiry_defaults)
         if detail:
@@ -517,13 +520,15 @@ def bind_registered_literal_action(
         isinstance(value, Mapping) and "auraLiteralAction" in value for value in properties.values()
     ):
         return None, "", ""
-    requires_quote = not any(isinstance(value, Mapping) and "auraArtifactSubject" in value
-                             for value in properties.values())
-    if ((requires_quote and not has_argument_literal(request, ArgumentType.QUOTED_TEXT))
-            or markdown_fences(request) or extract_supplied_material(request).has_material):
+    if markdown_fences(request) or extract_supplied_material(request).has_material:
         return None, "", ""
     form = form_of(meta)
     if form is None:
+        return None, "", ""
+    accepts_unquoted = getattr(form, "literal_content_question", "") or any(
+        isinstance(value, Mapping) and "auraArtifactSubject" in value for value in properties.values()
+    )
+    if not accepts_unquoted and not has_argument_literal(request, ArgumentType.QUOTED_TEXT):
         return None, "", ""
     arguments, operation, gap = bind_exact_literal_action(form, request, on_pending=on_pending)
     if arguments is None:

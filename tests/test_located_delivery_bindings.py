@@ -1,0 +1,96 @@
+"""Typed delivery clarification uses the capability's observed scope."""
+from types import SimpleNamespace
+
+import pytest
+
+from core.cognition.invoking_herself import bind_registered_literal_action, bind_registered_located_action
+from core.language.english_grammar import prewarm_english_grammar
+from core.skills.email_adapter import EmailAdapterSkill, EmailInput
+from core.skills.sovereign_terminal import SovereignTerminalSkill, TerminalInput
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _load_grammar():
+    assert prewarm_english_grammar()
+
+
+def _registered(form):
+    skill = EmailAdapterSkill if form is EmailInput else SovereignTerminalSkill
+    return SimpleNamespace(enabled=True, name=skill.name, skill_class=skill,
+                           input_model=form, schema_def=form.model_json_schema())
+
+
+def test_email_missing_inputs_keep_the_address_and_body():
+    pending = []
+    arguments, operation, _ = bind_registered_literal_action(
+        _registered(EmailInput), "Send an email to courier@example.net saying 'The forms are ready.'",
+        on_pending=pending.append,
+    )
+    assert arguments is None and operation == "send"
+    gap, = pending
+    assert gap.missing == {"subject"}
+    assert gap.observed == {"to": "courier@example.net", "body": "The forms are ready."}
+
+    pending.clear()
+    arguments, operation, _ = bind_registered_literal_action(
+        _registered(EmailInput), "Email courier@example.net.",
+        on_pending=pending.append,
+    )
+    assert arguments is None and operation == "email"
+    gap, = pending
+    assert gap.missing == {"subject", "body"}
+    assert gap.observed == {"to": "courier@example.net"}
+
+
+def test_separate_email_fields_complete_the_send_selector():
+    request = (
+        "Send an email to courier@example.net. Use 'Collection time' as the subject. "
+        "Use 'Wait beside the side entrance.' as the body."
+    )
+    arguments, operation, gap = bind_registered_literal_action(_registered(EmailInput), request)
+    assert not gap and operation == "send"
+    assert arguments["mode"] == "send"
+    assert arguments["to"] == "courier@example.net"
+    assert arguments["subject"] == "Collection time"
+    assert arguments["body"] == "Wait beside the side entrance."
+
+
+def test_a_send_condition_is_preserved_as_unresolved():
+    request = (
+        "Send an email to courier@example.net after they confirm. Use 'Collection time' as the subject. "
+        "Use 'Wait beside the side entrance.' as the body."
+    )
+    assert bind_registered_literal_action(_registered(EmailInput), request)[0] is None
+
+
+@pytest.mark.parametrize("said", [
+    "Run a command in the terminal.",
+    "Could you execute a command in your terminal?",
+    "In your terminal, execute a command.",
+])
+def test_incomplete_terminal_request_asks_for_the_literal_command(said):
+    arguments, operation, gap = bind_registered_located_action(_registered(TerminalInput), said)
+    assert arguments is None and operation == "execute"
+    assert gap.missing == {"command"}
+    assert not gap.observed
+
+
+@pytest.mark.parametrize("said", [
+    "Run a command.",
+    "Do not run a command in the terminal.",
+    "Did you run a command in the terminal?",
+    "Run a command in Ruth's terminal.",
+    "Run a command in the remote terminal.",
+    "Run a command in the terminal tomorrow.",
+])
+def test_terminal_clarification_requires_an_affirmative_scoped_act(said):
+    assert bind_registered_located_action(_registered(TerminalInput), said) == (None, "", None)
+
+
+def test_open_in_the_addressees_terminal_is_a_file_view():
+    arguments, operation, pending = bind_registered_located_action(
+        _registered(TerminalInput), "Open '/tmp/receiving-list.txt' in your terminal.",
+    )
+    assert pending is None and operation == "view_file"
+    assert arguments["action"] == "view_file"
+    assert arguments["target"] == "/tmp/receiving-list.txt"

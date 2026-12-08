@@ -29,6 +29,7 @@ from core.language.english_grammar import parse
 from core.runtime.argument_types import ArgumentType, InquiryContent, InquiryResultCount
 from core.runtime.inquiry_source_contract import InquirySource
 from core.runtime.named_referents import name_key
+from core.runtime.pending_arguments import PendingArguments
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +91,164 @@ def _active_scope() -> SharedPastScope | None:
     return scope
 
 
+def _requested_result_delivery(form: type, root: Any) -> tuple[str, Any, set[int]] | None:
+    """Bind a following request to return a declared number of results."""
+    from core.conversation.request_coverage import _count_value
+
+    fields = [
+        (name, info, rule) for name, info in form.model_fields.items() for rule in info.metadata
+        if isinstance(rule, InquiryResultCount) and rule.delivery == root.lemma_
+    ]
+    nouns = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "NOUN"]
+    if len(fields) != 1 or len(nouns) != 1:
+        return None
+    name, info, rule = fields[0]
+    noun, = nouns
+    quantity = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
+    if noun.lemma_ != rule.unit or len(quantity) != 1:
+        return None
+    numeral, = quantity
+    count = _count_value(numeral.text)
+    if count is None:
+        return None
+    valid, value = _could_be(Held(count, "number", rule.unit, "what was said"), info)
+    if not valid:
+        return None
+    tokens = {root.i, noun.i, numeral.i}
+    tokens.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    return name, value, tokens
+
+
+def _read_direct_source(
+    owner: Any, form: type, field: str, contract: InquiryContent, request: str,
+    scope: SharedPastScope | None,
+) -> tuple[dict[str, Any] | None, str | PendingArguments]:
+    """Bind a source used as the direct object of its declared inquiry act."""
+    operation = getattr(owner, "inquiry_object_operation", None)
+    if operation is None:
+        return None, ""
+    written = _written_in(request)
+    plain, _ = _in_plain_words(request, written)
+    document, ahead = _read_as_asked(plain)
+    acts = the_verbs_asked_of_her(plain)
+    carriers = getattr(owner, "inquiry_operation_carriers", frozenset())
+    if document is None or not acts or not ({operation} | carriers).intersection(acts):
+        return None, ""
+    requested = requested_predicates(document)
+    sources = None
+    readings = []
+
+    def span(start: Any, end: Any) -> tuple[int, int]:
+        return _back(written, start.idx - ahead), _back(written, end.idx + len(end.text) - ahead)
+
+    def text(begin: int, end: int) -> str:
+        return next((value for _, value, first, last in written if (first, last) == (begin, end)),
+                    request[begin:end])
+
+    for position in requested:
+        predicate = document[position]
+        governing_act = predicate.lemma_.casefold()
+        if governing_act != operation and governing_act not in carriers:
+            continue
+        for noun in predicate.children:
+            if noun.dep_ not in {"dobj", "obj"} or noun.pos_ not in {"NOUN", "PROPN"}:
+                continue
+            if sources is None:
+                identity = contract.source_identity or contract.qualified_source_identity
+                sources = tuple(source for source in owner.inquiry_sources()
+                                if isinstance(source, InquirySource) and source.identity == identity)
+            nominal = governing_act != operation
+            if nominal and noun.lemma_.casefold() != operation:
+                continue
+            attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ == "for")
+            if len(attached) > 1:
+                continue
+            for locator in (None, *attached):
+                excluded = frozenset(locator.subtree) if locator is not None else frozenset()
+                mention = " ".join(text(*span(word, word)) for word in noun.subtree
+                                   if word not in excluded and (word.dep_ != "det" or word.head != noun)
+                                   and (not nominal or word != noun))
+                owned = _owned_source_description(mention)
+                matches = {source for source in sources if any(
+                    _source_name_matches(mention, owned, label) for label in (source.label, *source.aliases)
+                )}
+                if matches:
+                    readings.append((predicate, noun, locator, matches))
+    if not readings:
+        return None, ""
+    if len(readings) != 1 or len(readings[0][3]) != 1:
+        return None, "Which registered source should Aura search?"
+    predicate, noun, attached_locator, matched = readings[0]
+    source, = matched
+    if not source.available:
+        return None, "The named inquiry source is currently unavailable."
+    scope = scope if scope is not None else _active_scope()
+    if scope is None or not scope.principal_id or not scope.session_id:
+        return None, "The named inquiry source needs an authenticated turn scope."
+
+    # The source establishes ownership even when independent clauses or
+    # unresolved qualifiers prevent this reader from establishing the effect.
+    locators = tuple(predicate.children) + ((attached_locator,) if attached_locator is not None else ())
+    complements = [(edge, child) for edge in locators
+                   if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "for"
+                   for child in edge.children if child.dep_ in {"pobj", "pcomp"}]
+    beneficiaries = {(edge, person) for edge, person in complements if edge.head == predicate
+                     and person.pos_ == "PRON" and "1" in person.morph.get("Person")
+                     and "Sing" in person.morph.get("Number") and not tuple(person.children)}
+    topics = [pair for pair in complements if pair[0].dep_ == "prep" and pair not in beneficiaries]
+    fixed = dict(source.parameters)
+    delivery_tokens: set[int] = set()
+    remaining = requested - {predicate.i}
+    if len(remaining) == 1:
+        position, = remaining
+        follower = document[position]
+        if follower.i > predicate.i and (delivery := _requested_result_delivery(form, follower)):
+            name, value, delivery_tokens = delivery
+            if name in fixed:
+                return None, "The requested count conflicts with the named source's scope."
+            fixed[name] = value
+            remaining = frozenset()
+    if remaining or acts.count(predicate.lemma_.casefold()) != 1:
+        if not topics and acts == [operation]:
+            observations = held_in(request)
+            question = _instruction_topic(request, observations)
+            if question and field not in fixed:
+                return fixed | {field: question}, ""
+        return None, "More information is needed to bind the topic to that source."
+    if len(topics) > 1:
+        return None, "More information is needed to bind the topic to that source."
+    covered = {predicate.i, *delivery_tokens, *(word.i for word in noun.subtree)}
+    covered.update(word.i for pair in beneficiaries for word in pair)
+    if topics:
+        covered.update(word.i for word in topics[0][0].subtree)
+    covered.update(word.i for word in predicate.children if word.dep_ == "cc" and (
+        word.lemma_ == "and" and delivery_tokens and predicate.i < word.i < min(delivery_tokens)
+    ))
+    inspected = document if topics else predicate.sent
+    if any(word.i not in covered and not (word.is_punct or word.is_space
+           or (word.head == predicate and word.dep_ in {"nsubj", "aux", "intj"}))
+           for word in inspected if word.idx >= ahead):
+        return None, "The named source owns this search, but part of the requested effect is still open."
+    if field in fixed:
+        return None, "The inquiry conflicts with the named source's scope."
+    if not topics:
+        return None, PendingArguments(operation, fixed, frozenset({field}),
+                                      "What should Aura look up in that source?")
+    _, topic = topics[0]
+    observations = held_in(request)
+    topic_span = span(topic.left_edge, topic.right_edge)
+    value = text(*topic_span)
+    observation = next((item for item in observations if item.at == topic_span and item.value == value
+                        and not (item.reference or item.asks or item.outside)), None)
+    if observation is None:
+        return None, PendingArguments(operation, fixed, frozenset({field}),
+                                      "What exact topic should Aura look up in that source?")
+    valid, query = _could_be(observation, form.model_fields[field])
+    if not valid:
+        return None, "The named source could not accept that topic."
+    return fixed | {field: query}, ""
+
+
 def admits_inquiry_relation(owner: Any, relation: tuple[str, str, str]) -> bool:
     """Use the capability's grammar contract before resolving a source name."""
     _, predicate, preposition = relation
@@ -98,6 +257,43 @@ def admits_inquiry_relation(owner: Any, relation: tuple[str, str, str]) -> bool:
     return (preposition == getattr(owner, "inquiry_locator", None)
             and predicate in getattr(owner, "inquiry_locator_predicates", ()))
 
+
+def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
+    """Recognize ownership when a source attaches to either the act or its topic."""
+    written = _written_in(request)
+    plain, _ = _in_plain_words(request, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None:
+        return False
+    mentions = []
+    for position in requested_predicates(document):
+        predicate = document[position]
+        for locator in predicate.subtree:
+            if locator.dep_ != "prep" or not admits_inquiry_relation(
+                owner, ("", predicate.lemma_.casefold(), locator.lemma_.casefold()),
+            ):
+                continue
+            for argument in locator.children:
+                if argument.dep_ != "pobj" or argument.pos_ not in {"NOUN", "PROPN"}:
+                    continue
+                words = [word for word in argument.subtree
+                         if word.dep_ != "det" or word.head != argument]
+                if not words or any(word.pos_ in {"VERB", "AUX"} for word in words):
+                    continue
+                start = _back(written, words[0].idx - ahead)
+                stop = _back(written, words[-1].idx + len(words[-1].text) - ahead)
+                mention = next((value for _, value, begin, end in written if (begin, end) == (start, stop)),
+                               request[start:stop])
+                mentions.append((mention, _owned_source_description(mention)))
+    if not mentions:
+        return False
+    return any(
+        _source_name_matches(mention, owned, label)
+        for source in owner.inquiry_sources()
+        if isinstance(source, InquirySource) and source.identity == identity
+        for label in (source.label, *source.aliases)
+        for mention, owned in mentions
+    )
 
 
 def points_back_to_an_inquiry(request: str) -> bool:
@@ -247,7 +443,8 @@ def _default_inquiry(
 
 def bind_registered_inquiry_arguments(
     owner: Any, form: type, request: str, *, scope: SharedPastScope | None = None,
-) -> tuple[dict[str, Any] | None, str]:
+    allow_default_source: bool = True,
+) -> tuple[dict[str, Any] | None, str | PendingArguments]:
     """Read from an observed catalog, leaving unmatched source requests open.
 
     The caller checks current capability registration and read scope. The
@@ -262,13 +459,22 @@ def bind_registered_inquiry_arguments(
     if len(contracts) != 1:
         return None, ""
     (field, contract), = contracts
+    direct, problem = _read_direct_source(owner, form, field, contract, request, scope)
+    if direct is not None or problem:
+        return direct, problem
     observations = held_in(request)
     reading = _source_qualified_inquiry(
         request, observations, hashlib.sha256(request.encode()).hexdigest(),
         admits_relation=lambda relation: admits_inquiry_relation(owner, relation),
     )
+    if (reading is None or reading[0] is None) and _unsettled_catalog_locator(
+        owner, request, contract.source_identity or contract.qualified_source_identity,
+    ):
+        return None, "The request names a registered source. Aura still needs its topic or qualifiers clarified."
     if reading is None:
-        return _default_inquiry(owner, form, field, contract, request, observations)
+        if allow_default_source:
+            return _default_inquiry(owner, form, field, contract, request, observations)
+        return None, ""
     relation, topic, _ = reading
     if relation is None or topic is None:
         return None, ""

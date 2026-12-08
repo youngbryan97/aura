@@ -3,7 +3,7 @@ import logging
 import os
 import subprocess
 import sys
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -55,10 +55,15 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
 
 
 class SpeakInput(BaseModel):
+    literal_content_question: ClassVar[str] = "What exact words should Aura speak?"
+    literal_count_rates: ClassVar[dict[str, tuple[str, str]]] = {"rate": ("word", "minute")}
+    literal_property_clauses: ClassVar[bool] = True
+
     text: Annotated[
         str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
         LiteralAction("say", requires_option="voice"), LiteralAction("announce", requires_option="voice"),
-        LiteralAction("read", "out"), DeliveryAudience("speak", "tell"),
+        LiteralAction("read", "out", to_caller=True), LiteralAction("read", "aloud", to_caller=True),
+        LiteralAction("speak", to_caller=True), DeliveryAudience("speak", "tell"),
     ] = Field(..., description="The text to convert to speech.")
     voice: Annotated[
         str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice"),

@@ -135,6 +135,7 @@ def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[
     from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
     from core.intent.asks_for_a_computation import asks_for_a_computation
     from core.phases.response_contract import derive_capability_set
+    from core.runtime.pending_arguments import PendingArguments
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 
     plausible = []
@@ -146,6 +147,8 @@ def _foreground_capabilities(text: str, required_skill: str = "") -> tuple[list[
         if isinstance(gap, str):
             if bound is not None or gap:
                 plausible.append(_ReadBinding(name, registration, bound, gap))
+        elif isinstance(gap, PendingArguments):
+            plausible.append(_ReadBinding(name, registration, None, gap.question))
         else:
             plausible.append(_ReadBinding(name, registration, bound, gap.question, gap))
     # An unresolved native rival cannot be displaced by the candidate that

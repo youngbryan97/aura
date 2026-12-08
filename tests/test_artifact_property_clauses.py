@@ -1,0 +1,96 @@
+"""A native artifact request keeps its contents and settings in their own roles."""
+
+import pytest
+
+from core.cognition.what_each_input_is import bind_exact_literal_action
+from core.skills.image_gen import ImageGenInput
+from core.skills.notify_user import NotifyUserInput
+from core.skills.speak import SpeakInput
+
+
+@pytest.mark.parametrize(
+    ("form", "utterance", "operation", "expected"),
+    [
+        (
+            NotifyUserInput,
+            'Show a desktop notification. Use “After hours” as the title. Use “The gate is closed” as the message.',
+            "show",
+            {"title": "After hours", "message": "The gate is closed"},
+        ),
+        (
+            NotifyUserInput,
+            'Give me a notification. Title it “Coat check”. The message should be “Your ticket is ready”.',
+            "give",
+            {"title": "Coat check", "message": "Your ticket is ready"},
+        ),
+        (
+            SpeakInput,
+            'Read out “The west entrance is closed”. Use the Samantha voice at a rate of 155.',
+            "read out",
+            {"text": "The west entrance is closed", "voice": "Samantha", "rate": 155},
+        ),
+        (
+            SpeakInput,
+            'Read “Be careful on the stairs” aloud to me at 155 words per minute.',
+            "read aloud",
+            {"text": "Be careful on the stairs", "rate": 155},
+        ),
+        (
+            ImageGenInput,
+            'Generate an image of a red wheelbarrow. Use a pastel style and dimensions of 800 by 600.',
+            "generate",
+            {"prompt": "a red wheelbarrow", "style": "pastel", "width": 800, "height": 600},
+        ),
+        (
+            ImageGenInput,
+            'Create a 704×512 image of a gas lamp. Exclude signage and lettering.',
+            "create",
+            {"prompt": "a gas lamp", "width": 704, "height": 512, "negative_prompt": "signage and lettering"},
+        ),
+        (
+            ImageGenInput,
+            'Create an image of a blue teapot at 768 × 512 pixels. Exclude "bright reflections".',
+            "create",
+            {"prompt": "a blue teapot", "width": 768, "height": 512, "negative_prompt": "bright reflections"},
+        ),
+    ],
+)
+def test_properties_join_a_single_owned_action(form, utterance, operation, expected):
+    assert bind_exact_literal_action(form, utterance) == (expected, operation, "")
+
+
+@pytest.mark.parametrize(
+    ("form", "utterance", "operation", "field", "observed"),
+    [
+        (NotifyUserInput, 'Show a desktop notification with the title “Ticket”.', "show", "message",
+         {"title": "Ticket"}),
+        (NotifyUserInput, 'Show a notification. Use “After hours” as the title.', "show", "message",
+         {"title": "After hours"}),
+        (SpeakInput, 'Read something aloud.', "read aloud", "text", {}),
+        (ImageGenInput, 'Create an image. Use a pastel style.', "create", "prompt", {"style": "pastel"}),
+        (ImageGenInput, 'Draw me something', "draw", "prompt", {}),
+    ],
+)
+def test_missing_content_keeps_the_observed_properties(form, utterance, operation, field, observed):
+    pending = []
+    settings, name, detail = bind_exact_literal_action(form, utterance, on_pending=pending.append)
+    assert settings is None and detail and name == operation
+    [claim] = pending
+    assert (claim.operation, claim.missing, claim.observed) == (operation, {field}, observed)
+
+
+@pytest.mark.parametrize(
+    ("form", "utterance"),
+    [
+        (NotifyUserInput, 'Show a notification. Do not use “Now open” as the message.'),
+        (NotifyUserInput, 'Show a notification. Use “Now open” as the message. Click the icon.'),
+        (NotifyUserInput, 'Show a notification. Use “Now open” as the message. Use “Closed” as the message.'),
+        (SpeakInput, 'Read out “Open” to Alice.'),
+        (SpeakInput, 'Read out “Open” if the lights turn green. Use the Samantha voice.'),
+        (ImageGenInput, 'Create an image of a red wheelbarrow. The style might be pastel.'),
+    ],
+)
+def test_conflicting_or_unowned_requirements_never_dispatch(form, utterance):
+    pending = []
+    assert bind_exact_literal_action(form, utterance, on_pending=pending.append)[0] is None
+    assert not pending

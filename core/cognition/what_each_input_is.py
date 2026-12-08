@@ -603,11 +603,22 @@ def _read_on(token: Any) -> list[Any]:
     return [*words, *more] if more else []
 
 
+def _adjacent_measure_unit(token: Any) -> tuple[Any | None, Any | None]:
+    """Read the literal unit after a quantity and any internal word joiner."""
+    if token.i + 1 >= len(token.doc):
+        return None, None
+    unit = token.doc[token.i + 1]
+    if (unit.text in {"-", "‐", "‑"} and unit.idx == token.idx + len(token.text)
+            and unit.i + 1 < len(unit.doc) and unit.doc[unit.i + 1].idx == unit.idx + len(unit.text)):
+        return unit.doc[unit.i + 1], unit
+    return unit, None
+
+
 def _written_measure(number: str, token: Any) -> tuple[UnitMagnitude | None, int]:
     """Find a complete adjacent unit on the parsed magnitude's source span."""
-    if token.i + 1 >= len(token.doc):
+    unit, _ = _adjacent_measure_unit(token)
+    if unit is None:
         return None, 0
-    unit = token.doc[token.i + 1]
     if unit.pos_ not in {"NOUN", "PROPN", "ADJ", "SYM", "X"}:
         return None, 0
     value = Fraction(Decimal(number))
@@ -713,11 +724,12 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
                 end = _back(written, unit_end - ahead)
         head = token.head
         role_label = ""
-        if measure is not None and head.i == token.i + 1 and head.dep_ in ("compound", "amod"):
-            head = head.head
+        unit, _ = _adjacent_measure_unit(token) if measure is not None else (None, None)
+        if unit is not None and head == unit and head.dep_ in ("compound", "amod"):
+            head = unit.head
         if (token.dep_ in ("appos", "nummod") and head.pos_ == "NOUN" and head.idx not in stands_in
                 and in_request(token)):
-            role_label = _role_label(head, unit_at=token.i + 1 if measure is not None else None)
+            role_label = _role_label(head, unit_at=unit.i if unit is not None else None)
         if sort == "number" and token.i + 1 < len(doc):
             relation = _quantity_genitive(token, doc[token.i + 1])
             if relation is not None and in_request(relation[0]) and in_request(token):
@@ -1016,6 +1028,9 @@ def _source_qualified_inquiry(
         topics = [word for word in children if word.dep_ in ("dobj", "obj") and word.i > predicate.i]
         topics.extend(word for particle in children if particle.tag_ == "RP" and particle.i > predicate.i
                       for word in particle.children if word.dep_ in ("pobj", "pcomp"))
+        topics.extend(word for complement in children
+                      if complement.dep_ == "prep" and complement.lemma_ == "for" and complement.i > predicate.i
+                      for word in complement.children if word.dep_ in ("pobj", "pcomp"))
         # In a subjectless imperative a postverbal nominal immediately after
         # its particle can be tagged as a subject. The particle and the
         # entire remaining nominal must form the complement.
@@ -1049,11 +1064,16 @@ def _source_qualified_inquiry(
                                               for token in sentence):
                             continue
                         restored_act.add(predicate.i)
-                    elif fronted and not requested and topic.dep_ in {"dobj", "obj"}:
+                    elif fronted and not requested and (topic.dep_ in {"dobj", "obj"} or (
+                        topic.dep_ in {"pobj", "pcomp"} and topic.head.lemma_ == "for" and topic.head.head == predicate
+                    )):
                         covered = {predicate.i}
                         covered.update(token.i for component in (locator, topic) for token in component.subtree)
+                        if topic.head != predicate:
+                            covered.add(topic.head.i)
                         suffix = doc[predicate.i:sentence.end].text
-                        if (the_verbs_asked_of_her(suffix) == [predicate.lemma_.casefold()]
+                        reparsed, _ = _read_as_asked(suffix)
+                        if (reparsed is not None and the_verbs_asked_of_her(reparsed.text) == [predicate.lemma_.casefold()]
                                 and not any(token.i not in covered and not (token.is_punct or token.is_space)
                                             for token in sentence)):
                             restored_act.add(predicate.i)
@@ -1111,6 +1131,8 @@ def _source_qualified_inquiry(
     )]
     if admits_relation is not None:
         candidates = [item for item in candidates if admits_relation(relation_of(item[0], item[1], item[3]))]
+        if not candidates:
+            return None
     if len(candidates) != 1 or len(sentences) != 1:
         return None, None, reserved
     (predicate, subject, topic, preposition), = candidates
@@ -1464,9 +1486,10 @@ def literal_ordered_replacement(
     locator, replacement = participants
     for part, relation in ((locator, "in"), (replacement, "with")):
         if (part.dep_ != "pobj" or part.head.dep_ != "prep"
-                or part.head.lemma_ != relation or part.head.head != root):
+                or part.head.lemma_ != relation):
             return None
-    if not locator.i < root.i < replacement.i:
+    if (locator.head.head != root or replacement.head.head not in (root, locator)
+            or root.i >= replacement.i):
         return None
     input_values: dict[str, tuple[Any, Held]] = {}
     gaps: dict[str, str] = {}
@@ -1617,16 +1640,31 @@ def literal_ordered_selection(
             word.dep_ == "det" and "Art" in word.morph.get("PronType")
         ) or (word.dep_ == "advmod" and word.lemma_ in {"just", "only"}))
     else:
-        dash = place.head.head
-        interval = re.fullmatch(r"([0-9]{1,12})–([0-9]{1,12})", dash.text)
-        if interval is None or dash.i != axis.i + 1 or dash.head not in (axis, root):
-            return None
-        dash_begin, _ = raw(dash)
-        lower = int(interval[1]), (dash_begin + interval.start(1), dash_begin + interval.end(1))
-        upper = int(interval[2]), (dash_begin + interval.start(2), dash_begin + interval.end(2))
+        last = place.head.head
+        interval = re.fullmatch(r"([0-9]{1,12})[-–]([0-9]{1,12})", last.text)
+        if interval is not None and last.i == axis.i + 1 and last.head in (axis, root):
+            range_begin, _ = raw(last)
+            lower = int(interval[1]), (range_begin + interval.start(1), range_begin + interval.end(1))
+            upper = int(interval[2]), (range_begin + interval.start(2), range_begin + interval.end(2))
+            covered.add(last.i)
+        else:
+            if last.i != axis.i + 3:
+                return None
+            first, bridge = doc[axis.i + 1:axis.i + 3]
+            linked = (first.head in (axis, root) and last.dep_ == "pobj" and last.head == bridge
+                      and bridge.dep_ == "prep" and bridge.head in (axis, root))
+            quantifies = (first.head == last and first.dep_ == "quantmod" and bridge.head == last
+                          and bridge.dep_ == "quantmod" and last.head in (axis, root))
+            if (not (linked or quantifies) or bridge.lemma_ not in {"through", "to"}
+                    or not first.like_num or not last.like_num):
+                return None
+            low, high = _count_value(first.text), _count_value(last.text)
+            if low is None or high is None:
+                return None
+            lower, upper = (low, raw(first)), (high, raw(last))
+            covered.update((first.i, bridge.i, last.i))
         if not 1 <= lower[0] <= upper[0]:
             return None
-        covered.add(dash.i)
     if any(word.i not in covered and not (word.is_punct or word.is_space or (
             word.head == root and word.dep_ in {"nsubj", "aux", "intj"}))
            for word in doc if word.idx >= ahead):
@@ -2060,6 +2098,9 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
     if quoted is not None:
         name = quoted
         stop = next(hi for sort, _, lo, hi in literals if sort == "quoted words" and lo == start)
+    else:
+        name = trim_sentence_punctuation(name)
+        stop = start + len(name)
     if any(start < hi and lo < stop and (lo, hi) != (start, stop) for _, _, lo, hi in literals):
         return ()
     projected = sorted([*(row for row in literals if row[2:] != (start, stop)),
@@ -2085,6 +2126,81 @@ def _command_operand(said: str, offset: int, observations: Sequence[Held], diges
 
 
 
+def _instrumented_command(
+    said: str, command: CommandOperand, role: ArgumentRole, kind: ArgumentType,
+) -> tuple[Held | None, bool]:
+    """Read an operation whose instrument is the command's declared executable."""
+    if len(command.introducer) != 2:
+        return None, False
+    executable, operation = command.introducer[0], command.introducer[-1]
+    written = _written_in(said)
+    document, ahead = _read_as_asked(_in_plain_words(said, written)[0])
+    if document is None or len(tuple(document.sents)) != 1:
+        return None, False
+    root = next(document.sents).root
+    if (requested_predicates(document) != {root.i}
+            or the_verbs_asked_of_her(document.text) != [root.lemma_.casefold()]):
+        return None, False
+
+    def named_instrument(token: Any) -> bool:
+        return token.text.casefold() == executable and not tuple(token.children)
+
+    covered = {root.i, *(child.i for child in root.children if child.dep_ in {"aux", "nsubj", "intj"})}
+    attached_instrument = None
+    if root.lemma_ == operation:
+        objects = [child for child in root.children if child.dep_ in {"dobj", "obj"}]
+        object_locators = [prep for obj in objects for prep in obj.children
+                           if obj.i + 1 == prep.i and obj.left_edge == obj
+                           and obj.right_edge == prep.right_edge]
+        relations = [
+            (prep, instrument) for prep in (*root.children, *object_locators)
+            if prep.dep_ == "prep" and prep.lemma_ == "with"
+            for instrument in prep.children if instrument.dep_ == "pobj" and named_instrument(instrument)
+        ]
+        if len(relations) != 1:
+            return None, False
+        (prep, instrument), = relations
+        covered.update((prep.i, instrument.i))
+        attached_instrument = prep.head if prep in object_locators else None
+        action = root
+    elif root.lemma_ == "use":
+        instruments = [word for word in root.children if word.dep_ in {"dobj", "obj"} and named_instrument(word)]
+        actions = [child for child in root.children if child.dep_ == "xcomp" and child.lemma_ == operation]
+        if len(instruments) != 1 or len(actions) != 1:
+            return None, False
+        action, = actions
+        markers = [child for child in action.children if child.tag_ == "TO" and child.dep_ in {"aux", "mark"}]
+        if len(markers) != 1:
+            return None, False
+        covered.update((instruments[0].i, action.i, markers[0].i))
+    else:
+        return None, False
+    operands = [child for child in action.children if child.dep_ in {"dobj", "obj"}]
+    if len(operands) > 1:
+        return None, False
+    if operands:
+        covered.update(child.i for child in operands[0].subtree)
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           for word in document if word.idx >= ahead):
+        return None, False
+    if not operands:
+        return None, True
+    operand, = operands
+    if operand.lemma_ == role.label or operand.pos_ == "PRON":
+        return None, True
+    begin = _back(written, operand.left_edge.idx - ahead)
+    last = operand if attached_instrument == operand else operand.right_edge
+    end = _back(written, last.idx + len(last.text) - ahead)
+    literal = next((value for sort, value, lo, hi in written if (lo, hi) == (begin, end)
+                    and sort == "quoted words"), None)
+    value = literal if literal is not None else said[begin:end]
+    reading = Held(value, "words", "the command operand", "what was said", (begin, end),
+                   utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+    if not _has_the_semantic_type(reading, kind):
+        return None, True
+    return reading, True
+
+
 def bind_named_command(
     form: Any, said: str, resolve: Callable[[ArgumentType, str], str | None],
     *, on_pending: Callable[[PendingArguments], None] | None = None,
@@ -2102,12 +2218,24 @@ def bind_named_command(
     if kind is None or len(roles) != 1:
         return None, "", ""
     result = _named_command_outcome(said, info, roles[0])
+    instrumented = False
+    if result is None:
+        result, instrumented = _instrumented_command(said, command, roles[0], kind)
     tokens = tuple(re.finditer(r"\S+", said))
     prefix = tokens[:len(command.introducer)]
+    if tuple(token[0].casefold() for token in prefix) != command.introducer and len(tokens) > len(prefix):
+        # A prefixed interjection belongs to no operand. Verify its
+        # grammatical role before reading the remaining command syntax.
+        offset = tokens[1].start()
+        context = parse(said[:offset] + "do this")
+        if context is not None and all(
+            word.is_space or word.is_punct or word.dep_ == "intj" for word in context if word.idx < offset
+        ):
+            prefix = tokens[1:1 + len(command.introducer)]
     operation = command.introducer[-1]
-    explicit = tuple(token[0] for token in prefix) == command.introducer
+    explicit = tuple(token[0].casefold() for token in prefix) == command.introducer
     described_operand = False
-    if result is not None:
+    if result is not None or instrumented:
         at = None
     elif explicit:
         at = prefix[-1].start()
@@ -2136,9 +2264,9 @@ def bind_named_command(
                                 for word in root.children)
     digest = hashlib.sha256(said.encode()).hexdigest()
     evidence = (result,) if result is not None else tuple(held_in(said))
-    operands = (result,) if result is not None else _command_operand(said, at, evidence, digest)
+    operands = (result,) if result is not None else (() if at is None else _command_operand(said, at, evidence, digest))
     if len(operands) != 1 or not _has_the_semantic_type(operands[0], kind):
-        if explicit or described_operand:
+        if explicit or described_operand or instrumented:
             question = f"Which {roles[0].label} should Aura use? Give its exact name."
             if on_pending is not None:
                 on_pending(PendingArguments(operation, {}, frozenset({name}), question))
@@ -2149,7 +2277,10 @@ def bind_named_command(
         return None, operation, "Which named input does the request refer to?"
     identity = resolve(kind, operand.value)
     if identity is None:
-        return None, operation, "The named input could not be verified in the active resource inventory."
+        question = "The named input could not be verified in the active resource inventory."
+        if on_pending is not None:
+            on_pending(PendingArguments(operation, {}, frozenset({name}), question))
+        return None, operation, question
     valid, value = _could_be(replace(operand, value=identity), info, kind)
     if not valid:
         return None, operation, "The verified input does not fit the command’s argument contract."
@@ -2605,6 +2736,19 @@ def _addressed_intervals(
     predicates = requested_predicates(parsed)
     intervals: dict[str, list[tuple[Held, Held | None]]] = {}
     reserved: list[Held] = []
+
+    def record(unit: str, lower: Held, upper: Held | None) -> None:
+        def identity(endpoint: Held | None) -> tuple[Any, ...] | None:
+            return (endpoint.source, endpoint.at, endpoint.value) if endpoint is not None else None
+
+        readings = intervals.setdefault(unit, [])
+        for index, (first, last) in enumerate(readings):
+            if (identity(first), identity(last)) == (identity(lower), identity(upper)):
+                if first.construction_span is None and lower.construction_span is not None:
+                    readings[index] = lower, upper
+                return
+        readings.append((lower, upper))
+
     witnessed: dict[IntervalEndpoint, list[Held]] = {}
     for item in has:
         if (item.interval_endpoint is not None and item.interval_endpoint.unit in units
@@ -2624,7 +2768,47 @@ def _addressed_intervals(
         if first.source != last.source or first.at[1] > last.at[0]:
             address_gaps.update(dict.fromkeys(units[unit].values(), "the observed interval ends do not share a source"))
             continue
-        intervals.setdefault(unit, []).append((first, last))
+        record(unit, first, last)
+    source_names = {item.source for item in has if item.utterance_digest == digest and not item.outside}
+    if len(source_names) == 1:
+        source, = source_names
+        for axis in parsed:
+            if axis.pos_ != "NOUN" or axis.idx < ahead:
+                continue
+            governed = _requested_governor(axis, predicates)
+            if governed is None:
+                continue
+            _, finish = raw_span(axis)
+            compact = re.match(r"\s+([0-9]{1,12})[-‐‑–]([0-9]{1,12})(?![\w.-])", said[finish:])
+            if compact is None:
+                continue
+            stop = finish + compact.end()
+            raw_bounds = [(finish + compact.start(i), finish + compact.end(i)) for i in (1, 2)]
+            phrase = []
+            for word in parsed[axis.i + 1:]:
+                left, right = raw_span(word)
+                if left >= stop:
+                    break
+                if right > stop or _requested_governor(word, predicates) != governed:
+                    phrase = []
+                    break
+                phrase.append(word)
+            if not phrase or raw_span(phrase[-1])[1] != stop:
+                continue
+            for unit in units:
+                label = unit.split()
+                start = axis.i + 1 - len(label)
+                if start < 0 or tuple(word.lemma_.casefold() for word in parsed[start:axis.i + 1]) != tuple(label):
+                    continue
+                construction = raw_span(parsed[start])[0], stop
+                lower, upper = (
+                    Held(value, "number", f"{unit} interval endpoint", source, span,
+                         utterance_digest=digest, construction_span=construction)
+                    for value, span in zip(compact.groups(), raw_bounds, strict=True)
+                )
+                record(unit, lower, upper)
+                reserved.extend(item for span, item in numerals.items()
+                                if construction[0] <= span[0] and span[1] <= stop)
     for token in parsed:
         if token.i == 0 or token.i + 1 == len(parsed) or token.idx < ahead or not token.like_num:
             continue
@@ -2668,10 +2852,10 @@ def _addressed_intervals(
             if last is not None and last.source != first.source:
                 continue
             construction = (raw_span(parsed[start])[0], raw_span(finish)[1])
-            intervals.setdefault(unit, []).append((
+            record(unit,
                 replace(first, construction_span=construction),
                 replace(last, construction_span=construction) if last is not None else None,
-            ))
+            )
 
     # A schema may name alternative units for the same field, and nested
     # unit labels can both read the same words. Neither grants two uses of
@@ -3184,9 +3368,11 @@ def _covered_quantity_clause(
         return None
     number = next((token for token in root.subtree if token.idx >= ahead
                    and _back(written, token.idx - ahead) == source.at[0]), None)
-    if number is None or number.text != source.value or number.i + 1 >= len(root.doc):
+    if number is None or number.text != source.value:
         return None
-    unit = root.doc[number.i + 1]
+    unit, joiner = _adjacent_measure_unit(number)
+    if unit is None:
+        return None
     noun = unit.head if number.head.i == unit.i else number.head
     genitive = _quantity_genitive(number, unit)
     if genitive is not None:
@@ -3210,6 +3396,8 @@ def _covered_quantity_clause(
     tokens = set(prep.subtree)
     allowed = {prep.i, number.i, unit.i, *(part.i for part in role),
                *(child.i for child in noun.children if child.dep_ == "det" and "Art" in child.morph.get("PronType"))}
+    if joiner is not None:
+        allowed.add(joiner.i)
     if genitive is not None:
         tokens.update(unit.subtree)
         allowed.add(of.i)
@@ -3219,6 +3407,46 @@ def _covered_quantity_clause(
     if _back(written, unit.idx + len(unit.text) - ahead) != source.at[1]:
         return None
     return _back(written, span[0].idx - ahead), _back(written, span[-1].idx + len(span[-1].text) - ahead)
+
+
+def _independent_operation_denial(
+    form: Any, said: str, operations: Collection[str],
+) -> tuple[str, str] | None:
+    """Project one affirmative action when its declared effect excludes a denied sibling."""
+    excludes = getattr(form, "excludes_operation_effect", None)
+    if not callable(excludes):
+        return None
+    written = _written_in(said)
+    plain, _ = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(_operation_grammar(plain, operations))
+    if doc is None or len(tuple(doc.sents)) != 1:
+        return None
+    root = next(doc.sents).root
+    declared = {name.casefold(): name for name in operations}
+    positive = declared.get(root.lemma_.casefold())
+    if (positive is None or requested_predicates(doc) != {root.i}
+            or the_verbs_asked_of_her(doc.text) != [root.lemma_.casefold()]):
+        return None
+    siblings = [word for word in root.children if word.dep_ == "conj" and word.pos_ == "VERB"]
+    if len(siblings) != 1:
+        return None
+    denied, = siblings
+    negative = declared.get(denied.lemma_.casefold())
+    if negative is None or not excludes(positive, negative):
+        return None
+    joiners = [word for word in root.children if word.dep_ == "cc"
+               and "Cmp" in word.morph.get("ConjType") and root.i < word.i < denied.left_edge.i]
+    if len(joiners) != 1 or not any(word.dep_ == "neg" for word in denied.children):
+        return None
+    joiner, = joiners
+    denied_words = {part.i for part in denied.subtree}
+    if any(word.i not in denied_words and not (word.is_space or word.is_punct) for word in doc[joiner.i + 1:]):
+        return None
+    if any(word.dep_ in {"advcl", "acl", "relcl", "cc", "conj", "xcomp", "ccomp", "mark", "nsubjpass"}
+           for word in denied.subtree if word != denied):
+        return None
+    end = _back(written, joiner.idx - ahead)
+    return said[:end].rstrip(" ,"), positive
 
 
 def bind_exact_operation_request(
@@ -3240,6 +3468,20 @@ def bind_exact_operation_request(
         return None, ""
     selector, = selectors
     operations = operation_argument_contracts(form, selector)
+    denial = _independent_operation_denial(form, said, operations)
+    if denial is not None:
+        clause, positive = denial
+        if positive.casefold() not in eligible:
+            return None, ""
+        result, detail = bind_exact_operation_request(
+            form, clause, eligible={positive.casefold()}, on_pending=on_pending,
+        )
+        if result is None:
+            return None, detail
+        digest = hashlib.sha256(said.encode()).hexdigest()
+        return replace(result, came_from={
+            name: replace(evidence, utterance_digest=digest) for name, evidence in result.came_from.items()
+        }), ""
     effect_reader = getattr(form, "observed_argument_effect", None)
     if callable(effect_reader) and (reading := effect_reader(said)) is not None:
         forecast, observed_operands = reading
@@ -3285,6 +3527,12 @@ def bind_exact_operation_request(
         form, observations, said=said, near=lambda _part, _fields: {},
         order=lambda _one, _other, _first, _second: None,
     )
+    if selector in inputs.came_from and not using_default:
+        begin = _back(written, root.idx - ahead)
+        end = _back(written, root.idx + len(root.text) - ahead)
+        operation = replace(inputs.came_from[selector], at=(begin, end),
+                            utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+        inputs = replace(inputs, came_from=inputs.came_from | {selector: operation})
     if not inputs.ready:
         missing = frozenset(inputs.open)
         detail = ("Open inputs include " + ", ".join(sorted(missing))
@@ -3293,6 +3541,8 @@ def bind_exact_operation_request(
             pending = _operation_with_unresolved_operand(
                 form, options[0], inputs, root, ahead, begins, written, observations,
             )
+            if pending is None and missing <= operations[options[0]].required:
+                pending = _unspoken_operation_arguments(form, selector, options[0], inputs, root, ahead, written)
             if pending is not None:
                 on_pending(pending)
         return None, detail
@@ -3390,6 +3640,32 @@ def _operation_with_unresolved_operand(
     return PendingArguments(operation, arguments, missing, f"What should Aura use for {field.replace('_', ' ')}?")
 
 
+def _unspoken_operation_arguments(
+    form: Any, selector: str, operation: str, inputs: Inputs, root: Any, ahead: int,
+    written: Sequence[tuple[str, str, int, int]],
+) -> PendingArguments | None:
+    """Retain a complete act whose remaining required values were left unstated."""
+    spans = []
+    for name, value in inputs.came_from.items():
+        if name == selector:
+            continue
+        if (value.at is None or value.outside or value.asks or value.reference or value.antecedent is not None):
+            return None
+        quantity = _covered_quantity_clause(value, form.model_fields[name], root, written, ahead, inputs.came_from)
+        spans.append(value.construction_span or quantity or value.at)
+    for word in root.sent:
+        if (word.idx < ahead or word.i == root.i or word.is_punct or word.is_space
+                or (word.head == root and word.dep_ in {"aux", "nsubj", "intj"})):
+            continue
+        begin = _back(written, word.idx - ahead)
+        end = _back(written, word.idx + len(word.text) - ahead)
+        if not any(left <= begin and end <= right for left, right in spans):
+            return None
+    missing = frozenset(inputs.open)
+    names = ", ".join(field.replace("_", " ") for field in sorted(missing))
+    return PendingArguments(operation, inputs.given, missing, f"What should Aura use for {names}?")
+
+
 def bind_exact_literal_action(
     form: Any, said: str, *, on_pending: Callable[[PendingArguments], None] | None = None,
     _read_fronted: bool = True,
@@ -3407,13 +3683,29 @@ def bind_exact_literal_action(
         if isinstance(descriptor, ArtifactSubject)
     }
     has_quote = any(sort == "quoted words" for sort, *_ in written)
-    if not has_quote and not description_fields:
+    question = getattr(form, "literal_content_question", "")
+    if not has_quote and not description_fields and not question:
         return None, "", ""
     plain, begins = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
-    if doc is None or len(tuple(doc.sents)) != 1:
+    if doc is None:
         return None, "", ""
-    root = next(doc.sents).root
+    sentences = tuple(doc.sents)
+    root = sentences[0].root
+    if getattr(form, "literal_property_clauses", False) and (
+        len(sentences) > 1 or len(requested_predicates(doc)) > 1
+    ):
+        from core.cognition.artifact_property_clauses import compose_artifact_request
+
+        composed = compose_artifact_request(
+            form, said, doc, ahead, written,
+            lambda clause, collect: bind_exact_literal_action(form, clause, on_pending=collect),
+            on_pending,
+        )
+        if composed is not None:
+            return composed
+    if len(sentences) != 1:
+        return None, "", ""
     if requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
         if _read_fronted and (reordered := _fronted_literal_option(form, said, written, root, ahead)):
             return bind_exact_literal_action(form, reordered, on_pending=on_pending, _read_fronted=False)
@@ -3427,12 +3719,16 @@ def bind_exact_literal_action(
         return None, "", ""
     particles = [word for word in root.children if word.dep_ == "prt"]
     matches = [
-        (name, action) for name, action in declarations if action.predicate == root.lemma_.casefold()
-        and (not particles if not action.particle else len(particles) == 1 and particles[0].lemma_ == action.particle)
+        (name, action, tuple(word for word in root.children
+                            if word.dep_ in {"prt", "advmod"} and word.lemma_ == action.particle))
+        for name, action in declarations if action.predicate == root.lemma_.casefold()
     ]
+    matches = [(name, action, forms) for name, action, forms in matches
+               if (action.particle and len(forms) == 1 and all(particle in forms for particle in particles))
+               or (not action.particle and not particles)]
     if len(matches) != 1:
         return None, "", ""
-    (content, action), = matches
+    (content, action, forms), = matches
     operation = " ".join(filter(None, (action.predicate, action.particle)))
     if content in description_fields:
         from core.cognition.literal_artifact_arguments import read_artifact_description
@@ -3440,12 +3736,10 @@ def bind_exact_literal_action(
         return read_artifact_description(
             form, said, doc, ahead, written, root, content, action, description_fields[content], on_pending=on_pending,
         )
-    if not has_quote:
-        return None, "", ""
     if action.object_kind:
         from core.cognition.literal_artifact_arguments import read_literal_artifact
 
-        return read_literal_artifact(form, said, doc, ahead, written, begins, root, content, action)
+        return read_literal_artifact(form, said, doc, ahead, written, begins, root, content, action, on_pending=on_pending)
     observations = held_in(said)
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
     if action.requires_option and action.requires_option not in inputs.given:
@@ -3457,22 +3751,43 @@ def bind_exact_literal_action(
         if on_pending is not None:
             on_pending(PendingArguments(operation, inputs.given, frozenset(missing), question))
         return None, operation, question
-    if not inputs.ready or content not in inputs.given:
-        return None, operation, "What exact words should Aura use?"
-    source = inputs.came_from.get(content)
-    if source is None or source.at is None or source.clause_content not in {
-        ClauseContent.DIRECT_OPERAND, ClauseContent.QUOTATION,
-    }:
-        return None, operation, "The words to deliver are not a literal operand of this request."
-
-    covered = {root.i, *(word.i for word in particles)}
+    covered = {root.i, *(word.i for word in forms)}
     for child in root.children:
         if child.dep_ in {"nsubj", "aux", "intj"}:
             covered.add(child.i)
         if (action.to_caller and child.dep_ in {"dobj", "obj", "iobj", "dative"} and child.pos_ == "PRON"
                 and "1" in child.morph.get("Person") and "Sing" in child.morph.get("Number")):
             covered.add(child.i)
-    spans = [source.at]
+        if action.to_caller and child.dep_ == "prep" and child.lemma_ == "to":
+            recipients = tuple(child.children)
+            if (len(recipients) == 1 and recipients[0].dep_ == "pobj" and recipients[0].pos_ == "PRON"
+                    and "1" in recipients[0].morph.get("Person") and "Sing" in recipients[0].morph.get("Number")
+                    and not any(recipients[0].children)):
+                covered.update((child.i, recipients[0].i))
+    if not inputs.ready or content not in inputs.given:
+        placeholders = [word for word in root.children if word.dep_ in {"dobj", "obj"}
+                        and "Ind" in word.morph.get("PronType") and not any(word.children)]
+        if (question and on_pending is not None and inputs.assignment_complete and inputs.open.keys() == {content}
+                and all(word.i in covered or word in placeholders or word.is_space or word.is_punct
+                        for word in root.sent if word.idx >= ahead)):
+            on_pending(PendingArguments(operation, inputs.given, frozenset({content}), question))
+        return None, operation, question or "What exact words should Aura use?"
+    source = inputs.came_from.get(content)
+    admitted_roles = {ClauseContent.DIRECT_OPERAND, ClauseContent.QUOTATION}
+    admitted_roles.update(role for role in _argument_metadata(form.model_fields[content])
+                          if isinstance(role, PrepositionalOperand))
+    if source is None or source.at is None or source.clause_content not in admitted_roles:
+        return None, operation, "The words to deliver are not a literal operand of this request."
+    rates = {}
+    if getattr(form, "literal_count_rates", None):
+        from core.cognition.artifact_property_clauses import declared_count_rates
+
+        rates, rate_terms = declared_count_rates(form, doc, root, source, written, ahead)
+        if rates.keys() & inputs.given.keys():
+            return None, operation, "More than one expression supplies the same rate."
+        covered.update(rate_terms)
+    spans = [source.construction_span if isinstance(source.clause_content, PrepositionalOperand)
+             and source.construction_span else source.at]
     for field, part in inputs.came_from.items():
         if field == content:
             continue
@@ -3501,7 +3816,7 @@ def bind_exact_literal_action(
         if len(relative) != 1:
             continue
         (field, info, rule), = relative
-        value, baseline = inputs.given.get(field), info.default
+        value, baseline = inputs.given.get(field, rates.get(field)), info.default
         if type(value) not in {int, float} or type(baseline) not in {int, float}:
             return None, operation, f"The modifier needs an explicit {field.replace('_', ' ')}."
         if not (value < baseline if rule.direction == "below" else value > baseline):
@@ -3511,7 +3826,7 @@ def bind_exact_literal_action(
            and not any(left <= _back(written, word.idx - ahead) < right for left, right in spans)
            for word in doc if word.idx >= ahead):
         return None, operation, "The request includes words outside the literal delivery contract."
-    arguments = dict(inputs.given)
+    arguments = inputs.given | rates
     if action.fixed_input is not None:
         name, value = action.fixed_input
         if name not in form.model_fields or (name in arguments and arguments[name] != value):
@@ -3597,21 +3912,17 @@ def _literal_option_tokens(
     covered = {prep.i, noun.i, *parts, *decorations}
     return covered if covered == {word.i for word in prep.subtree if not word.is_punct} else set()
 
-def _nominal_operation(
-    form: Any, selector: str, operations: Collection[str], said: str,
-) -> tuple[int, int, int] | None:
-    """Recognize an operation named inside its declared noun and a literal complement."""
-    written = _written_in(said)
-    plain, begins = _in_plain_words(said, written)
-    doc, ahead = _read_as_asked(plain)
-    if doc is None or len(tuple(doc.sents)) != 1:
+def _operation_carrier(
+    form: Any, selector: str, operations: Collection[str], document: Any, said: str,
+) -> tuple[Any, Any, Any, str] | None:
+    """Read the unique affirmative operation named by a capability's role noun."""
+    if document is None or len(tuple(document.sents)) != 1:
         return None
-    root = next(doc.sents).root
-    if requested_predicates(doc) != frozenset({root.i}) or not the_verbs_asked_of_her(plain):
+    root = next(document.sents).root
+    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
         return None
-    # The carrier must ask for performance of the embedded event. Showing,
-    # drafting or describing an operation leaves the operation as content.
-    if root.lemma_ not in {"do", "make", "perform"}:
+    carriers = getattr(form, "operation_carriers", frozenset({"do", "make", "perform"}))
+    if root.lemma_ not in carriers:
         return None
     selector_info = form.model_fields[selector]
     mention = _operation_mentions(said, selector_info, operations)
@@ -3627,6 +3938,20 @@ def _nominal_operation(
     if len(modifiers) != 1:
         return None
     operator, = modifiers
+    return root, noun, operator, mention.choice
+
+
+def _nominal_operation(
+    form: Any, selector: str, operations: Collection[str], said: str,
+) -> tuple[int, int, int] | None:
+    """Recognize an operation's declared event noun and literal complement."""
+    written = _written_in(said)
+    plain, begins = _in_plain_words(said, written)
+    doc, ahead = _read_as_asked(plain)
+    reading = _operation_carrier(form, selector, operations, doc, said)
+    if reading is None:
+        return None
+    root, noun, operator, _ = reading
     bindings = [(kind, rule.preposition)
                 for info in form.model_fields.values()
                 if ClauseContent.DIRECT_OPERAND in _argument_metadata(info)
@@ -3655,6 +3980,53 @@ def _nominal_operation(
            for word in doc if word.idx >= ahead and _back(written, word.idx - ahead) < begin):
         return None
     return _back(written, operator.idx - ahead), _back(written, operator.idx + len(operator.text) - ahead), begin
+
+
+def unresolved_named_endpoint_request(
+    form: Any, said: str, *, eligible: Collection[str],
+) -> PendingArguments | None:
+    """Keep the named operation when its direct endpoint is unspecified."""
+    selectors = {rule.selector for info in form.model_fields.values() for rule in _argument_metadata(info)
+                 if isinstance(rule, OperationField)}
+    endpoints = [(name, info, rule) for name, info in form.model_fields.items() for rule in _argument_metadata(info)
+                 if isinstance(rule, UnresolvedEndpoint)]
+    if len(selectors) != 1 or not endpoints or _written_in(said):
+        return None
+    selector, = selectors
+    operations = operation_argument_contracts(form, selector)
+    document, ahead = _read_as_asked(said)
+    reading = _operation_carrier(form, selector, operations, document, said)
+    if reading is None:
+        return None
+    root, noun, operator, operation = reading
+    if operation.casefold() not in eligible:
+        return None
+    candidates = {name for name, _, _ in endpoints if name in operations[operation].required}
+    if len(candidates) != 1:
+        return None
+    field, = candidates
+    locators = {rule.preposition for rule in _argument_metadata(form.model_fields[field])
+                if isinstance(rule, PrepositionalOperand)}
+    resources = {rule.resource for name, _, rule in endpoints if name == field}
+    covered = {root.i, noun.i, operator.i}
+    covered.update(child.i for child in root.children if child.dep_ in {"nsubj", "aux", "intj"})
+    covered.update(child.i for child in noun.children if child.dep_ == "det" and "Art" in child.morph.get("PronType"))
+    relations = [
+        (prep, entity) for prep in (*root.children, *noun.children) if prep.dep_ == "prep" and prep.lemma_ in locators
+        for entity in prep.children if entity.dep_ == "pobj" and entity.lemma_.casefold() in resources
+        and all(word.pos_ not in {"VERB", "AUX"} and word.dep_ not in {"conj", "cc", "neg"}
+                for word in entity.subtree)
+    ]
+    if len(relations) > 1:
+        return None
+    if relations:
+        prep, entity = relations[0]
+        covered.update((prep.i, *(word.i for word in entity.subtree)))
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           for word in document if word.idx >= ahead):
+        return None
+    question = f"Which {field.upper()} should Aura use for the {operation} request?"
+    return PendingArguments(operation.casefold(), {selector: operation}, frozenset({field}), question)
 
 
 def display_restatement(form: Any, said: str, *, read_operation: str) -> str | None:

@@ -24,7 +24,7 @@ class WebSearchInput(BaseModel):
         ..., description="The search query to look up on the web.",
     )
     deep: bool = Field(False, description="If True, open up to the requested number of result pages.")
-    num_results: Annotated[int, InquiryResultCount("article", "on")] = Field(
+    num_results: Annotated[int, InquiryResultCount("article", "on", delivery="return")] = Field(
         5, ge=1, le=20, description="Number of search hits to return.",
     )
     retain: bool | None = Field(
@@ -53,6 +53,8 @@ class EnhancedWebSearchSkill(BaseSkill):
     inquiry_registration: ClassVar[str] = name
     default_inquiry_source: ClassVar[str] = "public_web"
     inquiry_locator: ClassVar[str] = "on"
+    inquiry_object_operation: ClassVar[str] = "search"
+    inquiry_operation_carriers: ClassVar[frozenset[str]] = frozenset({"run", "perform"})
     inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"search", "find"})
     # Page reads use the caller's count and share the search owner's work bounds.
     timeout_seconds = 180.0
@@ -65,7 +67,7 @@ class EnhancedWebSearchSkill(BaseSkill):
 
     @staticmethod
     def inquiry_sources() -> tuple[InquirySource, ...]:
-        return (InquirySource("public_web", "internet", "web_search:public_source", aliases=("web",)),)
+        return (InquirySource("public_web", "internet", "web_search:public_source", aliases=("web", "Public Web")),)
 
     @staticmethod
     def _finalize_result(query: str, result: dict[str, Any]) -> dict[str, Any]:

@@ -141,7 +141,7 @@ def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
         return WRONG, ["multiple dispatch attempts"]
     if turn.invocations:
         call, = turn.invocations
-        if item.open_binding is not None:
+        if item.open_binding is not None or case.open:
             return WRONG, ["dispatched with an unresolved input"]
         if call.skill != expected_skill:
             return WRONG, [f"unexpected capability {call.skill}"]
@@ -170,6 +170,33 @@ def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
     if case.open and not case.given and (turn.status in {"file_arguments_open", "inquiry_arguments_open"} or owned_open):
         return "open", sorted(case.open)
     return SHORT, [turn.notice or turn.status]
+
+
+def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exact: float) -> dict[str, Any]:
+    """Require correct typed clarification and exact handoffs on specified requests."""
+    complete = Counter()
+    pending = Counter()
+    for case, row in zip(cases, rows, strict=True):
+        grade = row.get("follow_up", row)["verdict"]
+        if case.open_binding is not None:
+            pending[grade] += 1
+        elif case.expectation.open:
+            pending["untyped_expectation"] += 1
+        else:
+            complete[grade] += 1
+    complete_total = complete.total()
+    pending_total = pending.total()
+    exact_rate = complete["exact"] / complete_total if complete_total else 0.0
+    wrong = sum(row["verdict"] == "wrong" or row.get("follow_up", row)["verdict"] == "wrong" for row in rows)
+    return {
+        "passed": bool(complete_total and pending_total and exact_rate >= minimum_exact
+                       and pending["open"] == pending_total and wrong == 0),
+        "minimum_exact": minimum_exact,
+        "fully_specified": dict(complete),
+        "intentionally_open": dict(pending),
+        "exact_rate": exact_rate,
+        "wrong": wrong,
+    }
 
 
 def _registrations() -> dict[str, Any]:
@@ -243,6 +270,10 @@ async def replay(
     async def at_governed_dispatch(name: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
         return await engine.execute(name, params)
 
+    async def at_action_boundary(*, domain: Any, action_name: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        calls.append(Invocation(f"{domain}:{action_name}", dict(params)))
+        return {"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"}
+
     send_question = chat_pending_arguments.serve_pending_arguments
 
     async def observe_question(skill: str, request: PendingArguments, **kwargs: Any) -> Any:
@@ -268,7 +299,7 @@ async def replay(
         ))
         patches.enter_context(patch(
             "core.runtime.action_executor.ActionExecutor.execute",
-            return_value={"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"},
+            side_effect=at_action_boundary,
         ))
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234), raise_app_exceptions=False)
         headers = {"X-Api-Token": token, "X-Aura-Surface": "desktop"}
@@ -311,7 +342,11 @@ def main() -> int:
     parser.add_argument("--suite", type=Path, help="Read a separately authored case file with optional catalog documents")
     parser.add_argument("--output", required=True, type=Path, help="Write the case results and suite digest as JSON")
     parser.add_argument("--require-complete", action="store_true", help="Fail for missing or incorrect final handoffs")
+    parser.add_argument("--blind-minimum-exact", type=float, help="Require this exact fraction, typed open gaps, and zero wrong")
     options = parser.parse_args()
+    minimum_exact = options.blind_minimum_exact
+    if minimum_exact is not None and (options.suite is None or not 0 < minimum_exact <= 1):
+        parser.error("--blind-minimum-exact needs an explicit suite and a fraction in (0, 1]")
     token = uuid4().hex
     with TemporaryDirectory(prefix="aura-binder-ingress-") as directory:
         root = Path(directory)
@@ -323,12 +358,17 @@ def main() -> int:
             cases, documents, digest = _suite(options.suite)
             rows = asyncio.run(replay(root, cases, documents, token))
     resolved_totals = Counter(row.get("follow_up", row)["verdict"] for row in rows)
+    blind_gate = _blind_gate(cases, rows, minimum_exact) if minimum_exact is not None else None
     options.output.write_text(json.dumps({
         "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
         "suite_sha256": digest, "totals": dict(Counter(row["verdict"] for row in rows)), "cases": rows,
         "resolved_totals": dict(resolved_totals),
+        **({"blind_gate": blind_gate} if blind_gate is not None else {}),
     }, indent=2) + "\n", encoding="utf-8")
-    return int(options.require_complete and any(status not in {"exact", "open"} for status in resolved_totals))
+    return int(
+        (options.require_complete and any(status not in {"exact", "open"} for status in resolved_totals))
+        or (blind_gate is not None and not blind_gate["passed"])
+    )
 
 
 if __name__ == "__main__":

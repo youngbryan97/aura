@@ -209,6 +209,23 @@ class FileOpInput(OperationInput):
                                            observed_arguments=arguments), operands
         return None
 
+    @staticmethod
+    def excludes_operation_effect(positive: str, denied: str) -> bool:
+        """Check the selected effect against the effect the person excluded."""
+        from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS, FileEdit, FileResult
+
+        selected = FILE_OPERATION_CONTRACTS[positive]
+        excluded = FILE_OPERATION_CONTRACTS[denied]
+        if excluded.removed_source:
+            return not selected.removed_source
+        if excluded.transferred_source:
+            return not selected.transferred_source or selected.removed_source
+        if excluded.edit is not FileEdit.NONE:
+            return selected.edit is FileEdit.NONE and not selected.transferred_source
+        if excluded.result is not FileResult.NONE:
+            return selected.result is FileResult.NONE
+        return False
+
     @classmethod
     def bound_execution_arguments(cls, request: str, observed: "Inputs") -> dict[str, Any] | None:
         """Preserve the destination relation proved from the original request."""

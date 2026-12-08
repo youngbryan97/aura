@@ -4,10 +4,22 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from core.cognition.what_each_input_is import Held, _argument_metadata, _back, _could_be, held_in, what_each_input_is
+from core.cognition.what_each_input_is import (
+    Held,
+    _argument_metadata,
+    _back,
+    _could_be,
+    held_in,
+    what_each_input_is,
+)
 from core.language.concepts import object_class_of
 from core.runtime.argument_types import (
-    ArgumentRole, ArtifactSubject, ClauseContent, LiteralAction, PrepositionalOperand, QuotedProperty,
+    ArgumentRole,
+    ArtifactSubject,
+    ClauseContent,
+    LiteralAction,
+    PrepositionalOperand,
+    QuotedProperty,
 )
 from core.runtime.pending_arguments import PendingArguments
 
@@ -15,7 +27,8 @@ from core.runtime.pending_arguments import PendingArguments
 def read_literal_artifact(
     form: Any, said: str, document: Any, ahead: int,
     written: Sequence[tuple[str, str, int, int]], begins: dict[int, int],
-    root: Any, content: str, action: LiteralAction,
+    root: Any, content: str, action: LiteralAction, *,
+    on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Project independent properties while keeping scope on the requested object."""
     artifacts = [word for word in root.children if word.dep_ in {"dobj", "obj"}
@@ -32,6 +45,9 @@ def read_literal_artifact(
     }
     covered = {root.i, artifact.i}
     covered.update(word.i for word in artifact.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    medium = getattr(form, "literal_artifact_medium", None)
+    covered.update(word.i for word in artifact.children if word.dep_ in {"amod", "compound"}
+                   and word.lemma_ == medium and not any(word.children))
     for word in root.children:
         if word.dep_ in {"nsubj", "aux", "intj"}:
             covered.add(word.i)
@@ -46,7 +62,7 @@ def read_literal_artifact(
         locators = {role.preposition for role in metadata if isinstance(role, PrepositionalOperand)}
         if not labels or not locators:
             continue
-        for prep in artifact.children:
+        for prep in (*root.children, *artifact.children):
             if prep.dep_ != "prep" or prep.lemma_ not in locators:
                 continue
             nouns = [word for word in prep.children if word.dep_ == "pobj" and word.lemma_ in labels]
@@ -54,6 +70,8 @@ def read_literal_artifact(
                 continue
             noun, = nouns
             terms = {word.i for word in noun.children if word.dep_ in {"compound", "amod", "poss"}}
+            if not terms:
+                continue
             values = {item.value for item in observations if item.role_label == noun.lemma_ and item.at is not None
                       and set(_within_span(noun, item, written, ahead)) == terms and isinstance(item.value, str)}
             if len(values) != 1 or name in supplied:
@@ -129,11 +147,14 @@ def read_literal_artifact(
             covered.update((prep.i, holder.i, word.i))
             covered.update(term.i for term in (*word.children, *holder.children)
                            if term.dep_ == "det" and "Art" in term.morph.get("PronType"))
-    if content not in supplied:
-        return None, operation, "What exact words should the artifact carry?"
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request contains an unverified qualifier."
+    if content not in supplied:
+        question = getattr(form, "literal_content_question", "What exact words should the artifact carry?")
+        if on_pending is not None:
+            on_pending(PendingArguments(operation, supplied, frozenset({content}), question))
+        return None, operation, question
     return supplied, operation, ""
 
 
@@ -154,8 +175,12 @@ def read_artifact_description(
     objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
     unspecified = any(word.dep_ in {"dobj", "obj"} and "Ind" in word.morph.get("PronType")
                       and not any(not child.is_punct for child in word.children) for word in root.children)
-    if not objects and unspecified and action.requires_option:
-        question = "What should the artifact depict?"
+    question = getattr(form, "literal_content_question", "What should the artifact depict?")
+    if (not objects and unspecified and action.requires_option and all(
+            word == root or word.is_punct or word.is_space
+            or (word.head == root and (word.dep_ in {"nsubj", "aux", "intj", "dobj", "obj"}
+                or word.dep_ == "dative" and "1" in word.morph.get("Person")))
+            for word in root.sent if word.idx >= ahead)):
         if on_pending is not None:
             on_pending(PendingArguments(operation, {}, frozenset({content}), question))
         return None, operation, question
@@ -177,7 +202,36 @@ def read_artifact_description(
         return (_back(written, token.idx - ahead), _back(written, token.idx + len(token.text) - ahead))
 
     covered = {root.i}
+    arguments = dict(bound.given)
     option_terms: set[int] = set()
+    if action.object_kind:
+        from core.cognition.artifact_property_clauses import declared_product
+
+        modifiers = [word for word in artifact.subtree if word.i < artifact.i and word.dep_ != "det"]
+        if modifiers and not any(word.dep_ == "neg" or word.is_punct for word in modifiers):
+            start, stop = bounds(modifiers[0])[0], bounds(modifiers[-1])[1]
+            product = declared_product(form, said[start:stop], start)
+            if product:
+                if product.keys() & arguments.keys():
+                    return None, operation, "More than one expression supplies the same dimensions."
+                arguments.update(product)
+                option_terms.update(word.i for word in modifiers)
+        for group, unit, preposition in getattr(form, "literal_product_units", ()):
+            dimension_terms = [
+                (edge, noun) for edge in root.children
+                if edge.dep_ == "prep" and edge.lemma_ == preposition
+                for noun in edge.children if noun.dep_ == "pobj" and noun.lemma_ == unit
+            ]
+            for edge, noun in dimension_terms:
+                notation = tuple(word for word in noun.subtree if word.i < noun.i)
+                if not notation or noun.right_edge != noun or notation[0].i != edge.i + 1:
+                    return None, operation, "The artifact dimensions need a complete ordered quantity."
+                start, stop = bounds(notation[0])[0], bounds(notation[-1])[1]
+                product = declared_product(form, said[start:stop], start, group=group)
+                if not product or product.keys() & arguments.keys():
+                    return None, operation, "The artifact dimensions could not both be established."
+                arguments.update(product)
+                option_terms.update((edge.i, noun.i, *(word.i for word in notation)))
     for name, held in bound.came_from.items():
         if name == content or held.at is None:
             return None, operation, "An artifact option has no source span."
@@ -214,8 +268,17 @@ def read_artifact_description(
             word for word in document if word.lemma_ == description.relation and word.dep_ == "prep"
             and (word.head == artifact or word.head.i in option_terms)
         ]
+        artifact_terms = {artifact.i, *(word.i for word in artifact.children
+                                        if word.dep_ == "det" and "Art" in word.morph.get("PronType"))}
+        covered.update(artifact_terms)
+        covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"}
+                       or (word.dep_ == "dative" and "1" in word.morph.get("Person")))
+        if not locators and on_pending is not None and all(
+                word.i in covered or word.i in option_terms or word.is_punct or word.is_space
+                for word in root.sent if word.idx >= ahead):
+            on_pending(PendingArguments(operation, arguments, frozenset({content}), question))
         if len(locators) != 1:
-            return None, operation, "What should the artifact depict?"
+            return None, operation, question
         locator, = locators
         subjects = [word for word in locator.children if word.dep_ in {"pobj", "pcomp"}
                     and word.pos_ in {"NOUN", "PROPN"}]
@@ -223,8 +286,7 @@ def read_artifact_description(
             return None, operation, "What should the artifact depict?"
         subject, = subjects
         first = subject.left_edge.i
-        covered.update((artifact.i, locator.i))
-        covered.update(word.i for word in artifact.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+        covered.add(locator.i)
     else:
         first = artifact.left_edge.i
 
@@ -242,4 +304,4 @@ def read_artifact_description(
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request has an unaccounted qualifier."
-    return bound.given | {content: value}, operation, ""
+    return arguments | {content: value}, operation, ""

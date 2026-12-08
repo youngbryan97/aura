@@ -17,7 +17,7 @@ from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentRole, InquiryContent
+from core.runtime.argument_types import ArgumentRole, InquiryContent, InquiryResultCount
 from core.runtime.inquiry_source_contract import InquirySource
 from core.skills.base_skill import BaseSkill
 
@@ -27,7 +27,7 @@ class LocalReferenceInput(BaseModel):
         ..., min_length=1, max_length=500, description="Question or subject to look up in the local reference corpus.",
         json_schema_extra={"aura_evidence": "local_inquiry"},
     )
-    limit: Annotated[int, ArgumentRole("entry")] = Field(
+    limit: Annotated[int, ArgumentRole("entry"), InquiryResultCount("entry", "on", delivery="return")] = Field(
         default=5, ge=1, le=20, description="Maximum number of matching reference entries to return.",
     )
     collection: str = Field(default="", max_length=256, description="An exact named collection in the local corpus.")
@@ -66,7 +66,8 @@ class LocalReferenceSearchSkill(BaseSkill):
     #: Canonical operations the read interface exposes to source-qualified
     #: clauses. The binder will only recognize these in the observed role.
     inquiry_source_predicate: ClassVar[str] = "say"
-    inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"find", "look"})
+    inquiry_object_operation: ClassVar[str] = "search"
+    inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"find", "look", inquiry_object_operation})
     inquiry_locator: ClassVar[str] = "in"
 
     @staticmethod
@@ -75,7 +76,10 @@ class LocalReferenceSearchSkill(BaseSkill):
         from core.knowledge.local_corpus import get_local_corpus_store
 
         populated, collections = get_local_corpus_store().inquiry_catalog()
-        library = InquirySource("local_corpus", "Local Reference Library", "local_corpus:documents", available=populated)
+        library = InquirySource(
+            "local_corpus", "Local Reference Library", "local_corpus:documents",
+            available=populated, aliases=("Local Reference Corpus",),
+        )
         return (library, *(InquirySource("local_corpus", collection, "local_corpus:collection_metadata",
                                         (("collection", collection),)) for collection in collections))
 

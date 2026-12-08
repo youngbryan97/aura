@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import AfterValidator, BaseModel, Field
 
@@ -32,13 +32,18 @@ def _sound_installed(value: str) -> str:
 
 
 class NotifyUserInput(BaseModel):
+    literal_artifact_medium: ClassVar[str] = "desktop"
+    literal_content_question: ClassVar[str] = "What exact text should the notification show?"
+    literal_property_clauses: ClassVar[bool] = True
+
     title: Annotated[
         str, QuotedProperty("title", identifies=True), ArgumentRole("title"), PrepositionalOperand("with"),
     ] = Field(
         description="The bold title of the notification (default: Aura)", default="Aura",
     )
     message: Annotated[
-        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
+        str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("with"),
+        ArgumentRole("message"), ArgumentRole("body"),
         LiteralAction("notify", to_caller=True), LiteralAction("show", object_kind="notification"),
         LiteralAction("give", to_caller=True, object_kind="notification"),
         QuotedProperty("read"), QuotedProperty("say"),

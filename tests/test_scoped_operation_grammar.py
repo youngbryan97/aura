@@ -1,0 +1,124 @@
+import hashlib
+
+import pytest
+
+from core.cognition.what_each_input_is import (
+    bind_exact_operation_request,
+    bind_named_command,
+    unresolved_named_endpoint_request,
+)
+from core.runtime.argument_types import ArgumentType
+from core.skills.file_operation import FileOpInput
+from core.skills.http_request import HttpRequestInput
+from core.skills.install_package import InstallPackageParams
+
+
+@pytest.mark.parametrize("said", [
+    "Please pip install attrs.",
+    "Could you install attrs with pip?",
+    "Please use pip to install `attrs`.",
+])
+def test_an_explicit_command_instrument_retains_the_observed_distribution(said):
+    calls = []
+
+    def resolve(kind, value):
+        calls.append((kind, value))
+        return "attrs"
+
+    assert bind_named_command(InstallPackageParams, said, resolve) == (
+        {"package_name": "attrs"}, "install", "",
+    )
+    assert calls == [(ArgumentType.PYTHON_DISTRIBUTION, "attrs")]
+
+
+@pytest.mark.parametrize("said", [
+    "Do you use pip to install attrs?",
+    "Please use pip to not install attrs.",
+    "Use gcc to install attrs.",
+    "Use pip to install attrs tomorrow.",
+])
+def test_a_command_instrument_keeps_scope_on_the_affirmative_act(said):
+    def no_inventory(*_):
+        pytest.fail("An unbound request reached its distribution inventory")
+
+    assert bind_named_command(InstallPackageParams, said, no_inventory)[0] is None
+
+
+def test_command_instrument_keeps_the_operation_and_requests_an_exact_name():
+    resolved, operation, _ = bind_named_command(
+        InstallPackageParams, "Use pip to install an extra package.", lambda *_: None,
+        on_pending=(pending := []).append,
+    )
+    assert resolved is None and operation == "install"
+    assert len(pending) == 1
+    assert pending[0].operation == operation and pending[0].missing == frozenset({"package_name"})
+
+
+@pytest.mark.parametrize("said,want", [
+    ("Could you issue a HEAD request for https://example.org/notes?", {"method": "HEAD"}),
+    ("Send a GET request to https://example.org/notes.", {"method": "GET"}),
+    ("HEAD https://example.org/notes with a 2-second timeout.", {"method": "HEAD", "timeout_seconds": 2.0}),
+    ("GET https://example.org/notes, but do not POST to it.", {"method": "GET"}),
+])
+def test_named_http_method_covers_its_endpoint_and_attached_options(said, want):
+    result, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={"head", "get"})
+    assert not detail and result is not None
+    assert result.given == {"url": "https://example.org/notes", **want}
+    assert {item.utterance_digest for item in result.came_from.values()} == {
+        hashlib.sha256(said.encode()).hexdigest(),
+    }
+
+
+def test_named_http_method_cannot_create_an_unobserved_endpoint():
+    request = "Could you make a HEAD request to the census endpoint?"
+    held = unresolved_named_endpoint_request(HttpRequestInput, request, eligible={"head"})
+    assert held is not None
+    assert held.operation == "head" and held.observed == {"method": "HEAD"}
+    assert held.missing == frozenset({"url"})
+    assert not unresolved_named_endpoint_request(
+        HttpRequestInput, "Could you make a HEAD request every hour?", eligible={"head"},
+    )
+
+
+@pytest.mark.parametrize("range_text", ["14–16", "14-16", "14 through 16"])
+def test_ordered_file_edit_keeps_the_observed_bounds_with_the_address(range_text):
+    request = f'In /tmp/ledger.txt, replace lines {range_text} with "Day two".'
+    result, detail = bind_exact_operation_request(FileOpInput, request, eligible={"patch"})
+    assert not detail and result is not None
+    assert result.given == {"action": "patch", "start_line": 14, "end_line": 16,
+                            "path": "/tmp/ledger.txt", "content": "Day two"}
+
+
+@pytest.mark.parametrize("range_text", ["14–16", "14 through 16", "14 to 16"])
+def test_ordered_file_read_maps_an_independently_expressed_closed_interval(range_text):
+    request = f"Show me lines {range_text} of /tmp/ledger.txt."
+    result, detail = bind_exact_operation_request(FileOpInput, request, eligible={"read"})
+    assert not detail and result is not None
+    assert result.given == {"action": "read", "start_line": 14, "end_line": 16, "path": "/tmp/ledger.txt"}
+
+
+def test_distinct_named_file_effect_must_exclude_the_denied_effect():
+    operands = "/tmp/source.txt to /tmp/mirror.txt"
+    result, detail = bind_exact_operation_request(
+        FileOpInput, f"Copy {operands}, but do not move the source.", eligible={"copy", "move"},
+    )
+    assert not detail and result is not None
+    assert result.given == {"action": "copy", "path": "/tmp/source.txt", "destination": "/tmp/mirror.txt"}
+    for request in (
+        f"Copy {operands}, but do not copy the source.",
+        f"Move {operands}, but do not delete the source.",
+        f"Copy {operands}, then delete the source.",
+    ):
+        assert bind_exact_operation_request(FileOpInput, request, eligible={"copy", "move", "delete"})[0] is None
+
+
+def test_file_transfer_keeps_the_source_when_its_destination_is_unstated():
+    held = []
+    result, _ = bind_exact_operation_request(
+        FileOpInput, "Move /tmp/receipt.txt.", eligible={"move"}, on_pending=held.append,
+    )
+    assert result is None
+    assert len(held) == 1
+    assert held[0].operation == "move"
+    assert held[0].observed == {"action": "move", "path": "/tmp/receipt.txt"}
+    assert held[0].missing == frozenset({"destination"})

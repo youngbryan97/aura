@@ -25,7 +25,7 @@ import ipaddress
 import json
 import logging
 import socket
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit
 
 from pydantic import Field, ValidationError, model_validator
@@ -63,8 +63,17 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "met
 
 
 class HttpRequestInput(OperationInput):
+    operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send"})
+
+    @staticmethod
+    def excludes_operation_effect(positive: str, denied: str) -> bool:
+        """The bound request sends exactly the selected HTTP method."""
+        return positive != denied
+
     url: Annotated[
-        WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on"), UnresolvedEndpoint("ping", "api"),
+        WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on"), PrepositionalOperand("to"),
+        PrepositionalOperand("against"), PrepositionalOperand("for"),
+        UnresolvedEndpoint("ping", "api"), UnresolvedEndpoint("ping", "endpoint"),
     ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )

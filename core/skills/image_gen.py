@@ -18,7 +18,7 @@ import time
 import uuid
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -70,6 +70,10 @@ def _record_imagegen_degradation(
 
 
 class ImageGenInput(BaseModel):
+    literal_content_question: ClassVar[str] = "What should the image depict?"
+    literal_property_clauses: ClassVar[bool] = True
+    literal_product_units: ClassVar[tuple[tuple[str, str, str], ...]] = (("dimensions", "pixel", "at"),)
+
     prompt: Annotated[
         str, ArtifactSubject("of"),
         LiteralAction("generate", object_kind="image"), LiteralAction("create", object_kind="image"),

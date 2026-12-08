@@ -88,9 +88,11 @@ class InquiryResultCount:
 
     unit: str
     topic_relation: str
+    delivery: str | None = None
 
     def __post_init__(self) -> None:
-        if any(not term.isalpha() or term != term.casefold() for term in (self.unit, self.topic_relation)):
+        names = (self.unit, self.topic_relation) if self.delivery is None else (self.unit, self.topic_relation, self.delivery)
+        if any(not term.isalpha() or term != term.casefold() for term in names):
             raise ValueError("a result limit needs an exact unit and topic relation")
 
 
@@ -186,6 +188,8 @@ class LocatedAction:
     caller: bool = False
     missing: tuple[str, ...] = ()
     question: str = ""
+    unresolved_nominal: str = ""
+    result_format: str = ""
 
     def __post_init__(self) -> None:
         if any(not term.isalpha() or term != term.casefold()
@@ -197,8 +201,18 @@ class LocatedAction:
             raise ValueError("an incomplete located action needs a clarification")
         if self.caller and not self.missing:
             raise ValueError("caller-relative requests need a complete audience and delivery contract")
-        if self.caller == (self.operand_type is not None):
-            raise ValueError("declare either a literal operand type or the caller")
+        if self.unresolved_nominal and (
+            not self.unresolved_nominal.isalpha()
+            or self.unresolved_nominal != self.unresolved_nominal.casefold()
+            or not self.missing
+        ):
+            raise ValueError("an unresolved nominal needs a canonical noun and typed requirements")
+        if sum((self.caller, self.operand_type is not None, bool(self.unresolved_nominal))) != 1:
+            raise ValueError("a located action needs one kind of operand")
+        if self.result_format and (
+            not self.result_format.isalpha() or self.result_format != self.result_format.casefold() or self.missing
+        ):
+            raise ValueError("a located result format describes a complete action")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         return {**handler(schema), "auraLocatedAction": self.operation}

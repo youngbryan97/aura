@@ -7,13 +7,56 @@ import pytest
 from core.cognition.invoking_herself import bind_observed_read_arguments
 from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 from core.knowledge.local_corpus import LocalCorpusStore
+from core.language.english_grammar import prewarm_english_grammar
 from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_the_parser():
+    assert prewarm_english_grammar()
 
 
 def _registration():
     return SimpleNamespace(name=LocalReferenceSearchSkill.name, enabled=True, effect_scope="read_only",
                            skill_class=LocalReferenceSearchSkill, input_model=LocalReferenceInput,
                            schema_def=LocalReferenceInput.model_json_schema())
+
+
+def test_direct_source_object_can_keep_a_collection_even_when_the_topic_is_missing(tmp_path, monkeypatch):
+    from core.cognition.invoking_herself import observe_read_arguments
+    from core.runtime.pending_arguments import PendingArguments
+    from interface.routes.chat_inquiry_clarification import _bound_inquiries
+
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Meadow", "Sedges grow beside ponds.", "Botany Survey")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    monkeypatch.setattr(
+        "core.cognition.inquiry_sources.current_turn_evidence_custody",
+        lambda: SimpleNamespace(session_id="reading", admits_current_execution=lambda: True),
+    )
+    registration = _registration()
+    monkeypatch.setattr("interface.routes.chat_inquiry_clarification.discoverable_skills",
+                        lambda: {registration.name: registration})
+    with bind_shared_past_scope(SharedPastScope("reading", "person", "owner")):
+        request = 'Could you search the Botany Survey for “sedges near ponds”?'
+        [bound] = _bound_inquiries(request)
+        assert bound[0] == registration.name
+        assert bound[3:] == ({"collection": "Botany Survey", "query": "sedges near ponds"}, "")
+        [counted] = _bound_inquiries(request + " Return two entries.")
+        assert counted[3:] == ({"collection": "Botany Survey", "query": "sedges near ponds", "limit": 2}, "")
+        arguments, pending = observe_read_arguments(registration, "Could you search the Botany Survey?")
+        assert arguments is None and isinstance(pending, PendingArguments)
+        assert pending.operation == "search" and pending.missing == {"query"}
+        assert pending.observed == {"collection": "Botany Survey"}
+        arguments, pending = observe_read_arguments(
+            registration, "Could you search the Botany Survey for me? The topic is still undecided.",
+        )
+        assert arguments is None and isinstance(pending, PendingArguments)
+        assert pending.observed == {"collection": "Botany Survey"}
+        forbidden, detail = observe_read_arguments(registration, "Did you search the Botany Survey for sedges?")
+        assert forbidden is None and not detail
+        arguments, detail = observe_read_arguments(registration, request + " Then read the results aloud.")
+        assert arguments is None and detail
 
 
 @pytest.mark.asyncio
@@ -61,6 +104,7 @@ async def test_lookup_registrations_with_the_same_open_input_surface_its_questio
     ("Find 3 entries in your library on glaciers", {"query": "glaciers", "limit": 3, "collection": ""}),
     ("In the Watershed Atlas, look up glaciers", {"query": "glaciers", "collection": "Watershed Atlas"}),
     ("In the Watershed Atlas, look up aquifer recharge.", {"query": "aquifer recharge", "collection": "Watershed Atlas"}),
+    ("In the Watershed Atlas, search for sediment transport.", {"query": "sediment transport", "collection": "Watershed Atlas"}),
     ("In the Watershed Atlas, do not look up aquifer recharge.", None),
     ("Look up the history of glaciers in the Watershed Atlas.", None),
     ("Look up organizations in Finland", None),
@@ -138,6 +182,7 @@ async def test_a_registered_import_can_be_addressed_by_its_owned_name(tmp_path, 
     "In your reference books, look up the melting point of gold",
     "Find the melting point of gold in your reference books.",
     "What does your local encyclopaedia say about Ada Lovelace?",
+    "Look up sediment transport in the local reference library. Don't search the web.",
 ])
 async def test_an_owned_source_request_never_spills_into_web_prefetch(tmp_path, monkeypatch, populated, asked):
     from interface.routes import chat_desktop_evidence as desktop
@@ -205,6 +250,18 @@ async def test_an_unresolved_search_referent_does_not_send_the_instruction(monke
     execute.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_unresolved_addressed_http_method_never_uses_web_prefetch(monkeypatch):
+    from interface.routes import chat_desktop_evidence as desktop
+
+    monkeypatch.setattr(desktop._chat_desktop_objective, "_a_page_she_read_awaits_her_answer", lambda: False)
+    monkeypatch.setattr(desktop, "is_done_and_not_said", lambda _: False)
+    monkeypatch.setattr(desktop, "_should_collect_desktop_required_search_evidence",
+                        lambda _: pytest.fail("an explicit HTTP operation reached web prefetch"))
+    said = "Issue a HEAD request to https://example.org/observations with the settings I mentioned."
+    assert await desktop._what_the_world_says_for_the_turn(said, said, session_id="turn-work") == (None, said)
+
+
 @pytest.mark.parametrize("topic", ["the history of the bicycle", "the history of the bicycle on the internet"])
 def test_an_explicit_public_source_and_quoted_topic_bind_without_assignment_scores(monkeypatch, topic):
     from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
@@ -223,3 +280,5 @@ def test_an_explicit_public_source_and_quoted_topic_bind_without_assignment_scor
         assert bound is not None, detail
         assert bound["query"] == topic and not detail
         assert bind_observed_read_arguments(alias, said) == (None, "")
+        named, detail = bind_observed_read_arguments(canonical, f"Run a web search for `{topic}`.")
+        assert named is not None and named["query"] == topic and not detail

@@ -13,6 +13,7 @@ from core.cognition.invoking_herself import discoverable_skills, observe_read_ar
 from core.cognition.what_each_input_is import InquiryScopeGap
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+from core.runtime.pending_arguments import PendingArguments
 from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
 
 
@@ -258,15 +259,23 @@ async def serve_binding_clarification(clarification: BindingClarification, *, sa
     )
 
 
-def _bound_inquiries(said: str) -> list[tuple[str, Any, str, dict[str, Any] | None, str | InquiryScopeGap]]:
+def _bound_inquiries(said: str) -> list[tuple[str, Any, str, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]]:
     """Hold competing source interpretations until there is exactly one owner."""
-    interpretations = []
-    for annotation in ("auraInquirySource", "auraOptionalInquirySource"):
-        for name, registration, _, identity in _source_registrations(annotation):
-            arguments, gap = observe_read_arguments(registration, said, include_inquiry_defaults=False)
+    registrations = tuple(
+        entry for annotation in ("auraInquirySource", "auraOptionalInquirySource")
+        for entry in _source_registrations(annotation)
+    )
+    for allow_default_source in (False, True):
+        interpretations = []
+        for name, registration, _, identity in registrations:
+            arguments, gap = observe_read_arguments(
+                registration, said, include_inquiry_defaults=False, allow_default_source=allow_default_source,
+            )
             if arguments is not None or gap:
                 interpretations.append((name, registration, identity, arguments, gap))
-    return interpretations
+        if interpretations:
+            return interpretations
+    return []
 
 
 def _observed_entries(
@@ -322,7 +331,7 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
     from core.conversation.runtime_notice import the_runtimes_notice
-    from core.runtime.pending_arguments import PendingArguments
+    from core.language.search_request import read_search_request
     from core.runtime.turn_outcome import current_turn
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
@@ -343,6 +352,12 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
     reference_exchange = ""
     if not bound:
         if not await asyncio.to_thread(points_back_to_an_inquiry, said):
+            instruction = await asyncio.to_thread(read_search_request, said, grammar_only=True)
+            if instruction.decided_by == "instruction" and not instruction.local_place:
+                return await notice(
+                    "Aura could not establish the source, topic, or settings of this search from the request.",
+                    "inquiry_arguments_open",
+                )
             return None
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
@@ -374,6 +389,8 @@ async def run_bound_inquiry(said: str) -> JSONResponse | None:
         return await notice("Which source should Aura search?", "inquiry_arguments_open")
     name, registration, identity, arguments, gap = bound[0]
     if arguments is None:
+        if isinstance(gap, PendingArguments):
+            return await serve_pending_arguments(name, gap, said=said, status="inquiry_arguments_open")
         detail = gap if isinstance(gap, str) else gap.question
         return await notice(detail, "inquiry_arguments_open")
     if discoverable_skills().get(name) is not registration:

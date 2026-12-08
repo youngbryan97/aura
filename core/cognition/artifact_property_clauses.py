@@ -1,0 +1,370 @@
+"""Compose one artifact request with independently addressed settings."""
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from core.cognition.what_each_input_is import (
+    _COMPONENT_LITERAL,
+    _COMPONENT_PRODUCT,
+    Held,
+    _argument_metadata,
+    _back,
+    _could_be,
+    _in_plain_words,
+    _read_as_asked,
+    _role_label,
+    _semantic_type,
+    _written_in,
+    requested_predicates,
+)
+from core.runtime.argument_types import (
+    ArgumentRole,
+    ClauseContent,
+    LiteralAction,
+    PrepositionalOperand,
+    QuotedProperty,
+    SequenceComponent,
+)
+from core.runtime.pending_arguments import PendingArguments
+
+
+def declared_product(form: type, words: str, begin: int, *, group: str | None = None) -> dict[str, int]:
+    """Check a product at an already proved option address against its tuple schema."""
+    if _COMPONENT_PRODUCT.fullmatch(words) is None:
+        return {}
+    parts = tuple(_COMPONENT_LITERAL.finditer(words))
+    groups: dict[str, dict[int, str]] = {}
+    for field, info in form.model_fields.items():
+        for member in _argument_metadata(info):
+            if not isinstance(member, SequenceComponent) or member.written_as != "product":
+                continue
+            indices = groups.setdefault(member.group, {})
+            if member.index in indices:
+                return {}
+            indices[member.index] = field
+    matches = [indices for name, indices in groups.items() if indices.keys() == set(range(len(parts)))
+               and (group is None or group == name)]
+    if len(matches) != 1:
+        return {}
+    indices, = matches
+    result = {}
+    for index, part in enumerate(parts):
+        name = indices[index]
+        observed = Held(part[0], "number", "product option", "what was said",
+                        (begin + part.start(), begin + part.end()))
+        valid, value = _could_be(observed, form.model_fields[name])
+        if not valid or type(value) is not int:
+            return {}
+        result[name] = value
+    return result
+
+
+def declared_count_rates(
+    form: type, document: Any, root: Any, source: Held,
+    written: Sequence[tuple[str, str, int, int]], ahead: int,
+) -> tuple[dict[str, int], set[int]]:
+    """Bind an exact rate in the counted unit that the field declares."""
+    observed: dict[str, int] = {}
+    covered: set[int] = set()
+    assert source.at is not None
+    start, end = source.at
+    for name, (numerator, denominator) in getattr(form, "literal_count_rates", {}).items():
+        info = form.model_fields[name]
+        locators = {rule.preposition for rule in _argument_metadata(info) if isinstance(rule, PrepositionalOperand)}
+        candidates = []
+        for relation in document:
+            anchor = _back(written, relation.head.idx - ahead)
+            if relation.dep_ != "prep" or relation.lemma_ not in locators or (
+                relation.head != root and not start <= anchor < end
+            ):
+                continue
+            nouns = [word for word in relation.children if word.dep_ == "pobj" and word.lemma_ == numerator]
+            if len(nouns) != 1:
+                continue
+            noun, = nouns
+            counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
+            divisors = [word for word in noun.children if word.dep_ == "prep" and word.lemma_ == "per"]
+            if len(counts) != 1 or len(divisors) != 1:
+                continue
+            count, = counts
+            divisor, = divisors
+            units = [word for word in divisor.children if word.dep_ == "pobj" and word.lemma_ == denominator]
+            if len(units) != 1:
+                continue
+            terms = {word.i for word in (relation, noun, count, divisor, units[0])}
+            if terms != {word.i for word in relation.subtree if not word.is_punct}:
+                continue
+            at = _back(written, count.idx - ahead)
+            held = Held(count.text, "number", "count per declared unit", "what was said", (at, at + len(count.text)))
+            valid, value = _could_be(held, info)
+            if valid and type(value) is int:
+                candidates.append((value, terms))
+        if len(candidates) == 1:
+            observed[name], terms = candidates[0]
+            covered.update(terms)
+    return observed, covered
+
+
+def compose_artifact_request(
+    form: type,
+    said: str,
+    document: Any,
+    ahead: int,
+    written: Sequence[tuple[str, str, int, int]],
+    read_anchor: Callable[[str, Callable[[PendingArguments], None]], tuple[dict[str, Any] | None, str, str]],
+    on_pending: Callable[[PendingArguments], None] | None,
+) -> tuple[dict[str, Any] | None, str, str] | None:
+    """Join property clauses to the unique artifact already introduced."""
+    sentences = tuple(document.sents)
+    root = sentences[0].root
+    if len(sentences) > 1:
+        boundaries = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:]), len(said)]
+        clauses = [said[start:end].strip() for start, end in zip(boundaries[:-1], boundaries[1:], strict=True)]
+    else:
+        conjunctions = [token for token in root.children if token.dep_ == "cc" and token.lemma_ == "and"]
+        joined = [token for token in root.children if token.dep_ == "conj" and token.i in requested_predicates(document)]
+        if len(conjunctions) != 1 or len(joined) != 1 or conjunctions[0].i + 1 != joined[0].i:
+            return None
+        start = _back(written, conjunctions[0].idx - ahead)
+        end = _back(written, joined[0].idx - ahead)
+        clauses = [said[:start].rstrip(" ,"), said[end:]]
+
+    pending: list[PendingArguments] = []
+    fixed, operation, _ = read_anchor(clauses[0], pending.append)
+    if fixed is None and getattr(form, "literal_composition_requires_located_pending", False):
+        from core.cognition.located_arguments import read_located_action
+
+        _, operation, located = read_located_action(form, clauses[0])
+        pending = [located] if located is not None else []
+    if not operation or (fixed is None and len(pending) != 1):
+        return None
+    selectors = {
+        action.fixed_input for info in form.model_fields.values() for action in _argument_metadata(info)
+        if isinstance(action, LiteralAction) and " ".join(filter(None, (action.predicate, action.particle))) == operation
+    }
+    if len(selectors) != 1:
+        return None
+    selector, = selectors
+    supplied = dict(fixed if fixed is not None else pending[0].observed)
+    for clause in clauses[1:]:
+        values = _read_property_clause(form, clause)
+        if values is None or values.keys() & supplied.keys():
+            return None
+        supplied.update(values)
+    if selector is not None and selector[0] in supplied and supplied[selector[0]] != selector[1]:
+        return None
+    missing = pending[0].missing - supplied.keys() if pending else frozenset()
+    if not missing:
+        if selector is not None:
+            supplied[selector[0]] = selector[1]
+        return supplied, operation, ""
+    question = pending[0].question if missing == pending[0].missing else (
+        "What should Aura use for " + ", ".join(name.replace("_", " ") for name in sorted(missing)) + "?"
+    )
+    if on_pending is not None:
+        on_pending(PendingArguments(operation, supplied, missing, question))
+    return None, operation, question
+
+
+def _read_property_clause(form: type, said: str) -> dict[str, Any] | None:
+    written = _written_in(said)
+    plain, positions = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    if any(token.dep_ == "neg" for token in root.children):
+        return None
+    fields = form.model_fields
+    roles: dict[str, list[str]] = {}
+    for name, info in fields.items():
+        for role in _argument_metadata(info):
+            if isinstance(role, ArgumentRole):
+                for label in {role.label, role.designation} - {None}:
+                    roles.setdefault(label, []).append(name)
+
+    supplied: dict[str, Any] = {}
+    covered = {root.i}
+    covered.update(word.i for word in root.children if word.dep_ in {"aux", "intj"})
+
+    def source_span(words: Sequence[Any]) -> tuple[int, int]:
+        return (_back(written, words[0].idx - ahead),
+                _back(written, words[-1].idx + len(words[-1].text) - ahead))
+
+    def add_value(name: str, words: Sequence[Any], *, exclusion: bool = False) -> bool:
+        if name in supplied or not words:
+            return False
+        ordered = sorted(words, key=lambda word: word.i)
+        if len(ordered) != ordered[-1].i - ordered[0].i + 1:
+            return False
+        if len(ordered) == 1 and ordered[0].idx - ahead in positions:
+            sort, value, start, end = written[positions[ordered[0].idx - ahead]]
+        else:
+            if any(word.pos_ not in {"ADJ", "NOUN", "NUM", "PROPN"}
+                   and not (exclusion and (word.dep_ == "det" or word.dep_ == "cc" and word.lemma_ == "and"))
+                   for word in ordered):
+                return False
+            start, end = source_span(ordered)
+            value = said[start:end]
+            sort = "number" if len(ordered) == 1 and ordered[0].like_num else "words"
+        held = Held(value, sort, "artifact property", "what was said", (start, end))
+        valid, typed = _could_be(held, fields[name], _semantic_type(fields[name]))
+        if valid:
+            supplied[name] = typed
+            covered.update(word.i for word in ordered)
+        return valid
+
+    def fields_for(nominal: Any) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(roles.get(_role_label(nominal), ())))
+
+    def cover_article(nominal: Any) -> None:
+        covered.update(word.i for word in nominal.children if word.dep_ == "det"
+                       and "Art" in word.morph.get("PronType"))
+
+    def add_nominal(nominal: Any) -> bool:
+        names = fields_for(nominal)
+        if len(names) != 1:
+            # A premodifier can be the value of a declared nominal, such as
+            # a named voice, its literal multiplicity or its visual style.
+            names = tuple(dict.fromkeys(roles.get(nominal.lemma_, ())))
+        if len(names) != 1:
+            return False
+        field, = names
+        options = [word for word in nominal.children if word.dep_ in {"compound", "amod", "nummod", "appos"}]
+        carriers = [word for word in nominal.children if word.dep_ == "prep" and word.lemma_ == "of"]
+        if len(carriers) == 1 and not options:
+            carrier, = carriers
+            options = [word for word in carrier.children if word.dep_ in {"pobj", "pcomp"}]
+            if len(options) != 1:
+                return False
+            covered.add(carrier.i)
+        words = [part for word in options for part in word.subtree
+                 if not (part.dep_ == "det" and "Art" in part.morph.get("PronType"))]
+        if not add_value(field, words):
+            return False
+        covered.add(nominal.i)
+        cover_article(nominal)
+        for word in options:
+            cover_article(word)
+        return True
+
+    def add_product(nominal: Any) -> bool:
+        groups = {member.group for info in fields.values() for member in _argument_metadata(info)
+                  if isinstance(member, SequenceComponent) and member.written_as == "product"
+                  and member.group in {nominal.text.casefold(), nominal.lemma_.casefold()}}
+        if len(groups) != 1:
+            return False
+        group, = groups
+        after = nominal.i + 1
+        relation = document[after] if after < len(document) and document[after].lemma_ == "of" else None
+        items = tuple(word for word in document[after + int(relation is not None):root.sent.end]
+                      if not word.is_punct)
+        if not items:
+            return False
+        begin, end = source_span(items)
+        product = declared_product(form, said[begin:end], begin, group=group)
+        if not product or product.keys() & supplied.keys():
+            return False
+        supplied.update(product)
+        covered.update((nominal.i, *(word.i for word in items)))
+        if relation is not None:
+            covered.add(relation.i)
+        cover_article(nominal)
+        return True
+
+    if root.lemma_ == "be":
+        subjects = [word for word in root.children if word.dep_ == "nsubj"]
+        complements = [word for word in root.children if word.dep_ in {"attr", "acomp", "oprd"}]
+        modal = tuple(word.lemma_ for word in root.children if word.tag_ == "MD")
+        if len(subjects) != 1 or len(complements) != 1 or modal != ("should",):
+            return None
+        subject, = subjects
+        complement, = complements
+        names = fields_for(subject)
+        if len(names) != 1 or not add_value(names[0], [complement]):
+            return None
+        covered.add(subject.i)
+        cover_article(subject)
+        cover_article(complement)
+    elif requested_predicates(document) != {root.i}:
+        return None
+    elif root.lemma_ == "use":
+        assignments = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
+        if len(assignments) != 1:
+            return None
+        value, = assignments
+        relations = [word for word in (*root.children, *value.children)
+                     if word.dep_ == "prep" and word.lemma_ == "as"]
+        if len(relations) == 1:
+            relation, = relations
+            targets = [word for word in relation.children if word.dep_ == "pobj"]
+            if len(targets) != 1:
+                return None
+            target, = targets
+            names = fields_for(target)
+            if len(names) != 1 or not add_value(names[0], [value]):
+                return None
+            covered.update((relation.i, target.i))
+            cover_article(target)
+            cover_article(value)
+        elif not relations:
+            if not add_product(value) and not add_nominal(value):
+                return None
+            joined = [word for word in value.children if word.dep_ == "conj" and word.pos_ == "NOUN"]
+            conjunction = [word for word in value.children if word.dep_ == "cc" and word.lemma_ == "and"]
+            if joined:
+                if len(joined) != 1 or len(conjunction) != 1 or not (
+                    add_product(joined[0]) or add_nominal(joined[0])
+                ):
+                    return None
+                covered.add(conjunction[0].i)
+        else:
+            return None
+        for relation in root.children:
+            if relation.dep_ != "prep" or relation.i in covered:
+                continue
+            objects = [word for word in relation.children if word.dep_ == "pobj"]
+            if len(objects) != 1:
+                return None
+            target, = objects
+            names = fields_for(target)
+            if len(names) != 1 or not any(
+                isinstance(rule, PrepositionalOperand) and rule.preposition == relation.lemma_
+                for rule in _argument_metadata(fields[names[0]])
+            ) or not add_nominal(target):
+                return None
+            covered.add(relation.i)
+    elif root.lemma_ == "exclude":
+        fields_with_exclusion = [name for name, info in fields.items()
+                                 if ClauseContent.EXCLUSION in _argument_metadata(info)]
+        objects = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
+        if len(fields_with_exclusion) != 1 or len(objects) != 1:
+            return None
+        value, = objects
+        terms = tuple(value.subtree)
+        literal = positions.get(value.idx - ahead)
+        if (literal is not None and written[literal][0] == "quoted words"
+                and all(word == value or word.dep_ == "det" and word.head == value for word in terms)):
+            cover_article(value)
+            terms = (value,)
+        if not add_value(fields_with_exclusion[0], terms, exclusion=True):
+            return None
+    else:
+        names = [name for name, info in fields.items() if any(
+            isinstance(rule, QuotedProperty) and rule.predicate == root.lemma_
+            for rule in _argument_metadata(info)
+        )]
+        objects = [word for word in root.children if word.dep_ in {"dobj", "obj", "oprd"}]
+        references = [word for word in objects if word.pos_ == "PRON" and word.lemma_ == "it"]
+        values = [word for word in objects if word not in references]
+        if len(names) != 1 or len(references) != 1 or len(values) != 1 or not add_value(names[0], values):
+            return None
+        covered.add(references[0].i)
+        cover_article(values[0])
+    allowed_subjects = [word for word in root.children if word.dep_ == "nsubj" and "2" in word.morph.get("Person")]
+    covered.update(word.i for word in allowed_subjects)
+    if not supplied or any(word.i not in covered and not word.is_punct and not word.is_space
+                           for word in document if word.idx >= ahead):
+        return None
+    return supplied

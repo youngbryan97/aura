@@ -29,7 +29,9 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
         bind_registered_command, bind_registered_literal_action, bind_registered_located_action,
         bind_scoped_operation_arguments, form_of,
     )
-    from core.cognition.what_each_input_is import has_argument_literal, unresolved_endpoint_request
+    from core.cognition.what_each_input_is import (
+        has_argument_literal, unresolved_endpoint_request, unresolved_named_endpoint_request,
+    )
     from core.runtime.argument_types import ArgumentType
     from core.skills.action_scope import declared_action_name, declared_action_scopes, resolve_skill_target
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
@@ -42,9 +44,18 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
             continue
         pending: list[PendingArguments] = []
         if name == HttpRequestSkill.name:
+            target = resolve_skill_target(registration)
+            scopes = declared_action_scopes(target)
             if not has_web_address:
                 form = form_of(registration)
-                endpoint = unresolved_endpoint_request(form, said) if form is not None else None
+                if form is None:
+                    continue
+                partial = unresolved_named_endpoint_request(form, said, eligible=scopes)
+                if partial is not None:
+                    readings.append(_OperationReading(name, registration, partial.operation, None,
+                                                      None, partial.question, partial))
+                    continue
+                endpoint = unresolved_endpoint_request(form, said)
                 if endpoint:
                     operation, field = endpoint
                     question = f"Which {field.upper()} should Aura check?"
@@ -56,18 +67,19 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
             )
             if arguments is None and not gap:
                 continue
-            target = resolve_skill_target(registration)
             operation = declared_action_name(target, arguments) if arguments else ""
-            scope = declared_action_scopes(target).get(operation)
+            scope = scopes.get(operation)
         else:
             arguments, operation, gap = bind_registered_command(registration, said, on_pending=pending.append)
             if not operation:
                 arguments, operation, gap = bind_registered_literal_action(registration, said, on_pending=pending.append)
-            if not operation:
-                arguments, operation, open_request = bind_registered_located_action(registration, said)
-                if open_request is not None:
-                    pending.append(open_request)
-                    gap = open_request.question
+            if not operation or (arguments is None and not pending):
+                located, located_operation, open_request = bind_registered_located_action(registration, said)
+                if located_operation and (not operation or located is not None):
+                    arguments, operation, gap = located, located_operation, ""
+                    if open_request is not None:
+                        pending.append(open_request)
+                        gap = open_request.question
             if not operation:
                 continue
             scope = effect_scope_of(name, registration)

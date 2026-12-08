@@ -12,6 +12,7 @@ from core.cognition.what_each_input_is import (
     _written_in,
     held_in,
     requested_predicates,
+    the_verbs_asked_of_her,
 )
 from core.runtime.argument_types import ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, QuotedProperty
 from core.runtime.pending_arguments import PendingArguments
@@ -33,7 +34,7 @@ def read_located_action(
     if document is None or len(tuple(document.sents)) != 1:
         return None, "", None
     root = next(document.sents).root
-    if requested_predicates(document) != {root.i} or any(word.dep_ == "neg" for word in root.children):
+    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
         return None, "", None
     observed = held_in(said)
     readings = []
@@ -44,9 +45,17 @@ def read_located_action(
         if len(objects) != 1:
             continue
         object_, = objects
+        formats = [
+            (prep, noun) for owner in (root, object_) for prep in owner.children
+            if contract.result_format and prep.dep_ == "prep" and prep.lemma_ == "as"
+            for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ == contract.result_format
+        ]
+        if len(formats) > 1:
+            continue
+        governors = (root, object_, *(value for _, value in formats))
         locators = [
             (prep, noun)
-            for prep in (*root.children, *object_.children)
+            for governor in governors for prep in governor.children
             if prep.dep_ == "prep" and prep.lemma_ == contract.preposition
             for noun in prep.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
         ]
@@ -61,16 +70,22 @@ def read_located_action(
             if (written or value.pos_ != "PRON" or "1" not in value.morph.get("Person")
                     or "Sing" not in value.morph.get("Number")):
                 continue
+        elif contract.unresolved_nominal:
+            if written or value.pos_ != "NOUN" or value.lemma_ != contract.unresolved_nominal:
+                continue
         elif index is None or len(written) != 1:
             continue
         covered = {root.i, object_.i, prep.i, noun.i}
+        covered.update(word.i for pair in formats for word in pair)
         covered.update(child.i for word in (object_, noun) for child in word.children
                        if child.dep_ == "det" and "Art" in child.morph.get("PronType"))
+        covered.update(child.i for child in descriptor.children if child.dep_ == "poss"
+                       and child.pos_ in {"PRON", "DET"} and "2" in child.morph.get("Person"))
         covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
         if any(word.i not in covered and not (word.is_space or word.is_punct) for word in document if word.idx >= ahead):
             continue
         args = {}
-        if not contract.caller:
+        if not (contract.caller or contract.unresolved_nominal):
             assert index is not None
             literal = written[index]
             candidates = [item for item in observed if item.at == literal[2:] and item.value == literal[1]]
@@ -83,6 +98,15 @@ def read_located_action(
             pending = PendingArguments(contract.operation, args, frozenset(contract.missing), contract.question)
             readings.append((None, contract.operation, pending))
         else:
+            fixed = [
+                rule.fixed_input for rule in _argument_metadata(info)
+                if isinstance(rule, LiteralAction) and rule.predicate == contract.predicate and rule.fixed_input
+                and rule.fixed_input[1] == contract.operation
+            ]
+            if fixed:
+                check = getattr(form, "literal_action_gap", None)
+                if len(fixed) != 1 or not callable(check) or check(args | dict(fixed)):
+                    continue
             readings.append((args, contract.operation, None))
     return readings[0] if len(readings) == 1 else (None, "", None)
 

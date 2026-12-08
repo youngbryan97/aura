@@ -1213,6 +1213,18 @@ async def _what_the_world_says_for_the_turn(
         # The foreground binder owns scoped inquiries and reports unresolved
         # attachments before any external lookup uses those words.
         return None, effective_user_message
+    if links_in(user_message):
+        from core.cognition.what_each_input_is import _operation_mentions
+        from core.runtime.argument_types import operation_argument_contracts
+        from core.skills.http_request import HttpRequestInput
+
+        # A named HTTP method belongs to the endpoint contract. An open
+        # endpoint operation cannot be substituted by a page read or search.
+        method = HttpRequestInput.model_fields["method"]
+        operations = operation_argument_contracts(HttpRequestInput, "method")
+        mentioned = await asyncio.to_thread(_operation_mentions, user_message, method, operations)
+        if mentioned.has_name:
+            return None, effective_user_message
     looking_began = time.monotonic()
     try:
         local_check = await asyncio.to_thread(explicit_arithmetic_read, user_message)

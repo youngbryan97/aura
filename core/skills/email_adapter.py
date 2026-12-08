@@ -36,7 +36,7 @@ import logging
 import re
 import smtplib
 import time
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -186,9 +186,16 @@ def _record_send():
 
 
 class EmailInput(BaseModel):
+    literal_content_question: ClassVar[str] = "What should the email say?"
+    literal_property_clauses: ClassVar[bool] = True
+    literal_composition_requires_located_pending: ClassVar[bool] = True
+
     mode: str = Field("check", description="Mode: 'send', 'check', 'read', 'reply', 'search'")
     to: Annotated[
         str | None, ArgumentType.MAILBOX_ADDRESS, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("to"),
+        LocatedAction("send", "to", "email", "send", ArgumentType.MAILBOX_ADDRESS,
+                      locator_is_value=True, missing=("subject", "body"),
+                      question="What subject and message should Aura use?"),
         LocatedAction("write", "to", "email", "draft", ArgumentType.MAILBOX_ADDRESS,
                       locator_is_value=True, missing=("body",),
                       question="What should the email draft say?"),
@@ -197,7 +204,8 @@ class EmailInput(BaseModel):
         str | None, ArgumentRole("subject line", designation="subject"), QuotedProperty("use"),
     ] = Field(None, description="Email subject (for 'send' mode)")
     body: Annotated[
-        str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text"), ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND,
+        str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text", designation="body"),
+        ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND,
         LiteralAction("send", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
         LiteralAction("email", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
