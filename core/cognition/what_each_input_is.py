@@ -3952,6 +3952,7 @@ def _literal_option_tokens(
 
 def _operation_carrier(
     form: Any, selector: str, operations: Collection[str], document: Any, said: str,
+    *, protocol_operator_offset: int | None = None,
 ) -> tuple[Any, Any, Any, str] | None:
     """Read the unique affirmative operation named by a capability's role noun."""
     if document is None or len(tuple(document.sents)) != 1:
@@ -3963,9 +3964,17 @@ def _operation_carrier(
     if root.lemma_ not in carriers:
         return None
     selector_info = form.model_fields[selector]
-    mention = _operation_mentions(said, selector_info, operations, document=document)
+    # A qualified operation can be the direct object itself. The caller has
+    # located the declared protocol and its exact following operator in the
+    # original text. The parse must still put that operator under this verb.
+    nominal_operator = next((word for word in root.children if word.dep_ in {"obj", "dobj"}
+                             and word.idx == protocol_operator_offset), None)
+    mention = _operation_mentions(said, selector_info, operations, document=document,
+                                  nominal_operator=nominal_operator)
     if mention.conflicted or mention.choice is None:
         return None
+    if nominal_operator is not None:
+        return root, nominal_operator, nominal_operator, mention.choice
     roles = {rule.label for rule in _argument_metadata(selector_info) if isinstance(rule, ArgumentRole)}
     nouns = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ in roles]
     if len(nouns) != 1:
@@ -3986,28 +3995,26 @@ def _nominal_operation(
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
     protocol = getattr(form, "operation_protocol", "")
-    protocol_at = None
+    protocol_operator_at = None
     if protocol:
         operators = "|".join(re.escape(operation) for operation in operations if operation.isupper())
         if operators:
-            labels = [rule.label for rule in _argument_metadata(form.model_fields[selector])
-                      if isinstance(rule, ArgumentRole)]
-            for label in labels:
-                expression = rf"(?<!\w){re.escape(protocol)}(?=\s+(?:{operators})\s+{re.escape(label)}\b)"
-                matches = tuple(re.finditer(expression, plain))
-                if len(matches) == 1:
-                    protocol_at = matches[0].start()
-                    plain = plain[:protocol_at] + " " * len(protocol) + plain[protocol_at + len(protocol):]
-                    break
+            expression = rf"(?<!\w){re.escape(protocol)}(?=[^\S\r\n]+(?P<operator>{operators})(?!\w))"
+            matches = tuple(re.finditer(expression, plain))
+            if len(matches) == 1:
+                match, = matches
+                protocol_operator_at = match.start("operator")
+                # Remove only the namespace for parsing. Preserve all offsets.
+                plain = plain[:match.start()] + " " * len(protocol) + plain[match.end():]
     doc, ahead = _read_as_asked(plain)
-    reading = _operation_carrier(form, selector, operations, doc, said)
+    reading = _operation_carrier(
+        form, selector, operations, doc, said,
+        protocol_operator_offset=None if protocol_operator_at is None else protocol_operator_at + ahead,
+    )
     if reading is None:
         return None
     root, noun, operator, _ = reading
-    if protocol_at is not None and (
-        operator.idx - ahead < protocol_at + len(protocol)
-        or plain[protocol_at + len(protocol):operator.idx - ahead].strip()
-    ):
+    if protocol_operator_at is not None and operator.idx - ahead != protocol_operator_at:
         return None
     bindings = [(kind, rule.preposition)
                 for info in form.model_fields.values()
@@ -4605,7 +4612,7 @@ class _OperationMention:
 
 
 def _operation_mentions(
-    said: str, info: Any, options: Collection[str], *, document: Any = None,
+    said: str, info: Any, options: Collection[str], *, document: Any = None, nominal_operator: Any = None,
 ) -> _OperationMention:
     """Read an operation named as a requested predicate or a declared object modifier."""
     names = {one.casefold().replace("_", " "): one for one in options}
@@ -4626,6 +4633,8 @@ def _operation_mentions(
         for modifier in operand.children
         if modifier.dep_ in ("compound", "amod") and modifier.text.casefold() in names
     })
+    if nominal_operator is not None and nominal_operator.text.casefold() in names:
+        named[nominal_operator.i] = nominal_operator.text.casefold()
     mentions = {token.i for token in doc if token.text.casefold() in names or token.lemma_.casefold() in names}
     choices = set(named.values())
     if not predicates or mentions - named.keys() or len(choices) > 1:

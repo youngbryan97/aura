@@ -311,6 +311,30 @@ def test_nominal_operation_retains_its_source_spans_and_requires_full_coverage()
     )[0] is None
 
 
+@pytest.mark.parametrize(("said", "method"), (
+    ("Please do an HTTP GET on https://example.org/tide with a timeout of 8 seconds.", "GET"),
+    ("Issue an HTTP HEAD against https://example.org/tide with a timeout of 8 seconds.", "HEAD"),
+    ("Make an HTTP HEAD request on https://example.org/tide with a timeout of 8 seconds.", "HEAD"),
+))
+def test_a_protocol_qualified_operation_can_name_the_request(said, method):
+    from hashlib import sha256
+
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.http_request import HttpRequestInput
+
+    proof, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={method.lower()})
+    assert proof is not None, detail
+    assert proof.given == {"method": method, "url": "https://example.org/tide", "timeout_seconds": 8.0}
+    assert {key: said[slice(*part.at)] for key, part in proof.came_from.items()} == {
+        "method": method, "url": "https://example.org/tide", "timeout_seconds": "8 seconds",
+    }
+    assert {part.utterance_digest for part in proof.came_from.values()} == {sha256(said.encode()).hexdigest()}
+    other = "HEAD" if method == "GET" else "GET"
+    for invalid in (said.removesuffix(".") + " through a proxy", said.replace(f"HTTP {method}", f"HTTP {method} or {other}"),
+                    "Do not issue an HTTP HEAD on https://example.org/tide"):
+        assert bind_exact_operation_request(HttpRequestInput, invalid, eligible={"head", "get"})[0] is None
+
+
 @pytest.mark.asyncio
 async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monkeypatch):
     from core.cognition import invoking_herself
@@ -341,6 +365,16 @@ async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monk
     assert name == "http_request" and context["authorised_effect_scope"] == "external_io"
     assert arguments["url"] == "https://example.org/tide" and arguments["method"] == "PUT"
     assert arguments["timeout_seconds"] == 4.0
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        response = await chat_bound_operation.run_bound_operation(
+            "Please do an HTTP GET on https://example.org/tide with a timeout of 8 seconds.",
+        )
+        assert json.loads(response.body)["approval"] == {"id": "turn-approval"}
+    name, arguments, context = calls.pop()
+    assert name == "http_request" and context["authorised_effect_scope"] == "read_only"
+    assert {key: value for key, value in arguments.items() if value is not None} == {
+        "method": "GET", "url": "https://example.org/tide", "timeout_seconds": 8.0,
+    }
     with _owned_turn(), bind_turn(TurnOutcome()):
         response = await chat_bound_operation.run_bound_operation(
             'PATCH this JSON to https://example.org/tide: {"stage":"high"}.',
