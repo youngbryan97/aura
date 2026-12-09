@@ -15,7 +15,7 @@ import textwrap
 import pytest
 
 from core.agency import her_goal_at_work as goals
-from core.agency.mending_a_fault_of_hers import mend, the_lines_it_ran
+from core.agency.mending_a_fault_of_hers import InHerWorkspace, mend, the_lines_it_ran
 from core.runtime import a_call_that_failed
 from core.runtime.a_call_that_failed import the_call_that_failed
 from core.self_modification import faults_she_can_reproduce
@@ -113,6 +113,40 @@ def _fault(call):
         assert not isinstance(kept, str), kept
         return HeardFault(kept, "planted", 0.0, 0.0)
     raise AssertionError("the planted call did not raise")
+
+
+@pytest.mark.asyncio
+async def test_repair_trials_require_a_normal_pass_of_every_pytest_phase(tmp_path):
+    names = ("genuine_pass", "expected_failure", "unexpected_pass", "broken_teardown", "printed_pass")
+    (tmp_path / "test_candidate.py").write_text(textwrap.dedent('''
+        import pytest
+
+        def test_genuine_pass():
+            assert 2 + 2 == 4
+
+        @pytest.mark.xfail(reason="still broken")
+        def test_expected_failure():
+            assert False
+
+        @pytest.mark.xfail(reason="not assessed as a required test")
+        def test_unexpected_pass():
+            assert True
+
+        @pytest.fixture
+        def close():
+            yield
+            raise RuntimeError("cleanup did not complete")
+
+        def test_broken_teardown(close):
+            assert True
+
+        def test_printed_pass():
+            print("PASSED test_candidate.py::test_printed_pass")
+            assert False
+    '''), encoding="utf-8")
+    targets = [f"test_candidate.py::test_{name}" for name in names]
+    verdicts, _ = await InHerWorkspace(tmp_path, {}).run(targets, {})
+    assert verdicts == {target: name == "genuine_pass" for target, name in zip(targets, names, strict=True)}
 
 
 def test_the_lines_ranked_are_the_raise_first_then_its_function():

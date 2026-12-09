@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import sys
+import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
@@ -312,21 +313,44 @@ class InHerWorkspace:
 
             plugin, more = pytest_invocation(forcings)
             env.update(more)
-        await self._write(sources)
+        witness_program = Path(__file__).resolve().parents[2] / "tools" / "aura_repair_fault_witness.py"
+        scratch = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="aura-repair-trial-")
+        receipt = Path(scratch.name) / "verdicts.json"
+        env["AURA_REPAIR_TRIAL_WITNESS"] = str(receipt)
         try:
+            await self._write(sources)
             code, text = await _governed_run(
-                ["nice", "-n", "10", sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", *plugin,
-                 *tests],
-                cwd=self.workspace, env=env, timeout=_RUN_SECONDS, effect="compute")
+                ["nice", "-n", "10", sys.executable, str(witness_program), "-q", "-rA", "-p", "no:cacheprovider",
+                 *plugin, *tests], cwd=self.workspace, env=env, timeout=_RUN_SECONDS, effect="compute")
+            verdicts = await asyncio.to_thread(_trial_verdicts, receipt, code)
         finally:
-            await self._write(self.original)
-        verdicts = {node: word in {"PASSED", "XFAIL"} for word, node in _RESULT.findall(text)}
+            try:
+                await self._write(self.original)
+            finally:
+                await asyncio.to_thread(scratch.cleanup)
         results = {}
         for test in tests:
             inside = [ok for node, ok in verdicts.items() if node == test or node.split("::")[0] == test]
             results[test] = bool(inside) and all(inside)
         failures = text[text.find("= FAILURES ="):] if "= FAILURES =" in text else text[-4000:]
+        if not verdicts and forcings is None:
+            failures = "The repair trial did not return complete pytest evidence.\n" + failures
         return results, failures
+
+
+def _trial_verdicts(receipt: Path, exit_code: int) -> dict[str, bool]:
+    if exit_code not in {0, 1}:
+        return {}
+    try:
+        evidence = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(evidence, dict) or evidence.get("exit_status") != exit_code:
+        return {}
+    results = evidence.get("results")
+    if not isinstance(results, dict) or any(type(value) is not bool for value in results.values()):
+        return {}
+    return results
 
 
 def the_lines_it_ran(source: str, path: str, line: int) -> list[tuple[tuple[str, int], float]]:

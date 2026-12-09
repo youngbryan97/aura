@@ -57,6 +57,28 @@ def pytest_exception_interact(node: Any, call: Any, report: Any) -> None:
         Path(output).write_text(json.dumps(evidence), encoding="utf-8")
 
 
+class TrialWitness:
+    """Capture the phases pytest actually ran in one candidate trial."""
+
+    def __init__(self, output: Path) -> None:
+        self.output = output
+        self.phases: dict[str, dict[str, bool]] = {}
+
+    def pytest_runtest_logreport(self, report: Any) -> None:
+        phases = self.phases.setdefault(report.nodeid, {})
+        # An expected failure or an unexpected pass carries this marker.
+        passed = report.passed and not hasattr(report, "wasxfail")
+        phases[report.when] = phases.get(report.when, True) and passed
+
+    def pytest_sessionfinish(self, session: Any, exitstatus: int) -> None:
+        required = {"setup", "call", "teardown"}
+        results = {}
+        for item in session.items:
+            phases = self.phases.get(item.nodeid, {})
+            results[item.nodeid] = phases.keys() == required and all(phases.values())
+        self.output.write_text(json.dumps({"exit_status": int(exitstatus), "results": results}), encoding="utf-8")
+
+
 if __name__ == "__main__":
     import sys
 
@@ -64,4 +86,7 @@ if __name__ == "__main__":
 
     # Only the subject imports should resolve relative to the workspace.
     sys.path.insert(0, str(Path.cwd()))
-    raise SystemExit(pytest.main(sys.argv[1:], plugins=[sys.modules[__name__]]))
+    plugins = [sys.modules[__name__]]
+    if output := os.environ.get("AURA_REPAIR_TRIAL_WITNESS"):
+        plugins.append(TrialWitness(Path(output)))
+    raise SystemExit(pytest.main(sys.argv[1:], plugins=plugins))
