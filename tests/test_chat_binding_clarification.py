@@ -2317,15 +2317,20 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
     from uuid import uuid4
 
     from core.ethics.conscience import Verdict
+    from core.knowledge.local_corpus import LocalCorpusStore
     from core.security.defensive_runtime import IngressDecision
     from core.skills.file_operation import FileOperationSkill
+    from core.skills.local_reference import LocalReferenceSearchSkill
     from interface.routes import chat, chat_capability_inventory
     from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
 
     notes = tmp_path / "notes.txt"
     notes.write_text("A measurement note.\n")
+    library = LocalCorpusStore(tmp_path / "library.sqlite3")
+    library.add_documents([("Ice in motion", "Glaciers move slowly over the underlying landscape.", "Earth science")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: library)
     _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"),
-              _registration(DeviceEnergy, "pure_compute"))
+              _registration(DeviceEnergy, "pure_compute"), _registration(LocalReferenceSearchSkill))
     monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
     monkeypatch.setattr("core.ethics.conscience.get_conscience",
@@ -2337,21 +2342,26 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
         if name == FileOperationSkill.name:
             assert arguments["action"] == "read"
             return await FileOperationSkill().execute(arguments, extra_context)
+        if name == LocalReferenceSearchSkill.name:
+            assert extra_context["required_inquiry_source"] == "local_corpus"
+            return LocalReferenceSearchSkill._lookup(LocalReferenceSearchSkill.input_model(**arguments))
         return await DeviceEnergy().execute(DeviceEnergy.input_model.model_validate(arguments), extra_context)
 
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("group reached model")))
     req = SimpleNamespace(headers={"X-Idempotency-Key": f"file-compute-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
     action = f"Read `{notes}`" if read_only else f"Append 'new note' to `{notes}`"
-    body = chat.ChatRequest(message=f"{action} and survey 'kiln'.")
+    body = chat.ChatRequest(message=f"{action} and survey 'kiln' and find 1 entry in your library on glaciers.")
     payload = json.loads((await chat.api_chat(body, req, None, None)).body)
     if read_only:
         assert payload["status"] == "bound_operation_group_observed", payload
         assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
         assert "A measurement note." in payload["response"] and '"watts": 1200' in payload["response"]
+        assert "Ice in motion" in payload["response"]
         replay = json.loads((await chat.api_chat(body, req, None, None)).body)
         assert replay["response"] == payload["response"]
-        assert attempted == [(FileOperationSkill.name, "read_only"), (DeviceEnergy.name, "read_only")]
+        assert attempted == [(FileOperationSkill.name, "read_only"), (DeviceEnergy.name, "read_only"),
+                             (LocalReferenceSearchSkill.name, "read_only")]
     else:
         assert payload["status"] == "operation_group_open", payload
         assert not attempted
@@ -2386,17 +2396,26 @@ def test_unconditional_arguments_bind_using_the_registered_action_selector():
 
 
 @pytest.mark.asyncio
-async def test_operation_group_resumes_all_members_across_durable_followups(monkeypatch):
+@pytest.mark.parametrize("with_source", [False, True])
+async def test_operation_group_resumes_all_members_across_durable_followups(monkeypatch, tmp_path, with_source):
     from uuid import uuid4
 
     from core.ethics.conscience import Verdict
+    from core.knowledge.local_corpus import LocalCorpusStore
     from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
     from core.security.defensive_runtime import IngressDecision
+    from core.skills.local_reference import LocalReferenceSearchSkill
     from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
     from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
 
     skills = {skill.name: skill() for skill in (PanelGeometry, DeviceEnergy)}
-    registry = _registry(monkeypatch, *(_registration(skill, "pure_compute") for skill in skills.values()))
+    registrations = [_registration(skill, "pure_compute") for skill in skills.values()]
+    if with_source:
+        store = LocalCorpusStore(tmp_path / "library.sqlite3")
+        store.add_documents([("Ice records", "Glaciers preserve records of atmospheric chemistry.", "Earth science")])
+        monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+        registrations.append(_registration(LocalReferenceSearchSkill))
+    registry = _registry(monkeypatch, *registrations)
     monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: registry)
     monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
@@ -2406,6 +2425,9 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
 
     async def execute(name, arguments, *, objective, extra_context):
         attempted.append((name, arguments, objective))
+        if name == LocalReferenceSearchSkill.name:
+            assert extra_context["required_inquiry_source"] == "local_corpus"
+            return LocalReferenceSearchSkill._lookup(LocalReferenceSearchSkill.input_model(**arguments))
         skill = skills[name]
         return await skill.execute(skill.input_model.model_validate(arguments, strict=True), extra_context)
 
@@ -2422,6 +2444,8 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
         return json.loads(response.body)
 
     said = "Trim 'birch panel' and estimate 'kiln' and measure 'cedar panel'."
+    if with_source:
+        said = said.removesuffix(".") + " and find 1 entry in your library on glaciers."
     initial = await submit(said, first)
     assert initial["status"] == "operation_group_open" and initial["binding_missing"] == ["margin_mm"]
     assert initial["delivery_state"] == "completed" and not attempted
@@ -2434,7 +2458,8 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
     assert second_question["binding_missing"] == ["interval_s"] and not attempted
     assert second_question["binding_continuation"]["original_turn_id"] == initial["turn_id"]
     with monkeypatch.context() as changed:
-        changed.setattr(registry[PanelGeometry.name], "contract_version", "2", raising=False)
+        name = LocalReferenceSearchSkill.name if with_source else PanelGeometry.name
+        changed.setattr(registry[name], "contract_version", "2", raising=False)
         stale = await submit("3 seconds.", f"{session}-stale", reply_to=second)
         assert stale["status"] == "binding_reply_unavailable" and not attempted
 
@@ -2443,9 +2468,13 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
     assert completed["live_turn_contract"]["semantic_completion_satisfied"] is True
     for observation in ('"width_mm": 476', '"joules": 3600.0', '"width_mm": 400'):
         assert observation in completed["response"]
-    assert [name for name, _, _ in attempted] == [PanelGeometry.name, DeviceEnergy.name, PanelGeometry.name]
+    expected = [PanelGeometry.name, DeviceEnergy.name, PanelGeometry.name]
+    if with_source:
+        expected.append(LocalReferenceSearchSkill.name)
+        assert "Ice records" in completed["response"]
+    assert [name for name, _, _ in attempted] == expected
     assert attempted[0][1]["panel"] == "birch panel" and attempted[0][1]["margin_mm"] == 12.0
     assert attempted[1][1] == {"command": "estimate", "device": "kiln", "interval_s": 3.0}
     assert attempted[2][1]["panel"] == "cedar panel"
     replayed = await submit("3 seconds.", final, reply_to=second)
-    assert replayed["turn_id"] == completed["turn_id"] and len(attempted) == 3
+    assert replayed["turn_id"] == completed["turn_id"] and len(attempted) == len(expected)

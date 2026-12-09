@@ -518,11 +518,14 @@ stays inside the code block even when it contains shorter Markdown fences.
 ### Composition and delegation
 
 One owner-chat request can group a distinct file read and registered
-computations. Each member retains its capability contract, exact clause,
+computations with an inquiry tied to an identified source. Each member retains its capability contract, exact clause,
 and effect scope. The runtime reserves the group before running members and
 records each outcome. A group containing a write stays open before any
-member runs. The owner-ingress test uses a temporary file and a registered
-calculation, and retrying the exchange replays the result once.
+member runs. The owner-ingress test uses a temporary file, a local corpus,
+and a registered calculation. Retrying the exchange replays the result
+without rerunning any member. A complete source binding survives another
+member's clarification. On resumption, the runtime checks the original clause,
+source, registration and values before executing any member.
 
 The shared procedure executor also supports a narrower delegation contract
 for dependent chains, now used by Floor. A backend receives only declared

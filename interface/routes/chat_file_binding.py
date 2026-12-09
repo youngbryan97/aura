@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output, tool_requires_reconciliation
-from interface.routes.chat_bound_operation import OperationOutput
+from interface.routes.chat_http_shapes import OperationOutput
 
 
 @dataclass(frozen=True, slots=True)

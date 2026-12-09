@@ -18,7 +18,9 @@ from core.cognition.what_each_input_is import InquiryScopeGap
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.runtime.pending_arguments import PendingArguments
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
+from interface.routes.chat_http_shapes import OperationOutput
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,13 +281,15 @@ async def serve_binding_clarification(clarification: BindingClarification, *, sa
 InquiryReading = tuple[str, Any, str, dict[str, Any] | None, str | InquiryScopeGap | PendingArguments]
 
 
-def _bound_inquiries(said: str, *, catalog: Mapping[str, Any] | None = None) -> list[InquiryReading]:
+def _bound_inquiries(
+    said: str, *, catalog: Mapping[str, Any] | None = None, include_default_source: bool = True,
+) -> list[InquiryReading]:
     """Hold competing source interpretations until there is exactly one owner."""
     registrations = tuple(
         entry for annotation in ("auraInquirySource", "auraOptionalInquirySource")
         for entry in _source_registrations(annotation, catalog=catalog)
     )
-    for allow_default_source in (False, True):
+    for allow_default_source in (False, True) if include_default_source else (False,):
         interpretations = []
         for name, registration, _, identity in registrations:
             arguments, gap = observe_read_arguments(
@@ -349,15 +353,12 @@ def _observed_entries(
 
 async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = None) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
-    from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
-    from core.consciousness.broadcast_consumers import INQUIRY_OBSERVATION_SOURCE, InquiryObservation
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.language.search_request import read_search_request
     from core.runtime.turn_outcome import current_turn
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
-    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
     from interface.routes.chat_http_shapes import observed_capability_response
     from interface.routes.chat_pending_arguments import serve_pending_arguments
 
@@ -422,6 +423,27 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:bound-inquiry"):
         return await notice("This turn already has an inquiry attempt.", "inquiry_attempt_exists")
 
+    output = await execute_bound_inquiry(said, name, identity, arguments, reference_exchange=reference_exchange)
+    if output.status not in {"bound_inquiry_observed", "bound_inquiry_partial"}:
+        return await notice(output.text, output.status)
+    record_response_path(output.status, model_generation=False)
+    await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
+    return observed_capability_response(said, output.text, status=output.status, complete=output.complete)
+
+
+async def execute_bound_inquiry(
+    said: str, name: str, identity: str, arguments: dict[str, Any], *,
+    reference_exchange: str = "", body_limit: int = 12_000,
+) -> OperationOutput:
+    """Run one admitted inquiry without settling its enclosing turn."""
+    from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
+    from core.consciousness.broadcast_consumers import INQUIRY_OBSERVATION_SOURCE, InquiryObservation
+    from core.runtime.turn_outcome import current_turn
+    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+
+    turn = current_turn()
+    if turn is None:
+        raise ValueError("the inquiry requires turn custody")
     turn.record_receipt("inquiry_arguments_bound", {
         "utterance_digest": sha256(said.encode()).hexdigest(), "source": identity,
         "capability": name, "arguments": sorted(arguments),
@@ -435,22 +457,34 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
         "evidence_only": True, "required_inquiry_source": identity,
         "a_person_is_waiting": True, "read_result_pages": require_pages,
     })
+    if tool_requires_reconciliation(result):
+        return OperationOutput("The requested source could not confirm its result.", status="delivery_ambiguous")
     if result.get("ok", result.get("success")) is not True:
-        return await notice(str(result.get("error") or result.get("message") or "The source could not be read."),
-                            str(result.get("status") or "inquiry_unverified"))
+        return OperationOutput(str(result.get("error") or result.get("message") or "The source could not be read."),
+                               status=str(result.get("status") or "inquiry_unverified"))
     if identity == "public_web" and result.get("offline_fallback") is True:
-        return await notice("The web search did not return results from the requested source.", "inquiry_source_unverified")
+        return OperationOutput("The web search did not return results from the requested source.",
+                               status="inquiry_source_unverified")
 
     entries = _observed_entries(result, identity, requested or 5, arguments.get("collection", ""),
                                 require_read_pages=require_pages)
+    displayed = []
+    for entry in entries:
+        body_limit -= len(entry) + 2
+        if body_limit < 0:
+            break
+        displayed.append(entry)
+    truncated = len(displayed) < len(entries)
     observation = InquiryObservation(requested, len(entries))
     heading = "From the web" if identity == "public_web" else "From Aura’s local library"
-    complete = observation.complete
-    if requested is not None and not complete:
+    complete = observation.complete and not truncated
+    if requested is not None and not observation.complete:
         heading = f"{heading} · {len(entries)} of {requested} requested entries found"
-    text = "\n\n".join([heading, *entries]) if entries or requested is not None else (
+    text = "\n\n".join([heading, *displayed]) if entries or requested is not None else (
         "The requested source returned no usable entries."
     )
+    if truncated:
+        text += "\n\nSome observed entries exceed the display budget."
     status = "bound_inquiry_observed" if complete else "bound_inquiry_partial"
     turn.record_receipt("inquiry_result_observed", {
         "capability": name, "source": identity, "requested_count": requested, "observed_count": len(entries),
@@ -458,6 +492,4 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     if observation.observed_count:
         offer_activity(INQUIRY_OBSERVATION_SOURCE, observation.workspace_payload(),
                        "Observed entries from the requested source")
-    record_response_path(status, model_generation=False)
-    await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
-    return observed_capability_response(said, text, status=status, complete=complete)
+    return OperationOutput(text, complete, status=status)

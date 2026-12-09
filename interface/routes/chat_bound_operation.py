@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output
+from interface.routes.chat_http_shapes import OperationOutput
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,15 +24,7 @@ class _OperationReading:
     arguments: dict[str, Any] | None
     gap: str
     pending: PendingArguments | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class OperationOutput:
-    text: str
-    complete: bool = False
-    status: str = "bound_operation_observed"
-    terminal_view: dict[str, Any] | None = None
-    approval: dict[str, Any] | None = None
+    inquiry_source: str = ""
 
 
 def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
@@ -177,6 +170,12 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
     name, operation, effect_scope, arguments = reading.name, reading.operation, reading.effect_scope, reading.arguments
     if effect_scope is None or arguments is None:
         raise ValueError("the operation has no complete execution contract")
+    if reading.inquiry_source:
+        from interface.routes.chat_inquiry_clarification import execute_bound_inquiry
+
+        if effect_scope != "read_only":
+            raise ValueError("an inquiry needs its registered read scope")
+        return await execute_bound_inquiry(said, name, reading.inquiry_source, arguments, body_limit=body_limit)
     if name == FileOperationSkill.name:
         from interface.routes.chat_file_binding import execute_bound_file_operation
 

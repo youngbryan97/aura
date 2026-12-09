@@ -26,6 +26,17 @@ from interface.routes.chat_common import (
 )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class OperationOutput:
+    """The verified delivery surface of one governed operation."""
+
+    text: str
+    complete: bool = False
+    status: str = "bound_operation_observed"
+    terminal_view: dict[str, Any] | None = None
+    approval: dict[str, Any] | None = None
+
+
 def observed_capability_response(
     said: str, text: str, *, status: str, complete: bool, terminal_view: dict[str, Any] | None = None,
     approval: dict[str, Any] | None = None,

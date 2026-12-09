@@ -16,12 +16,12 @@ from core.runtime.tool_result_contracts import literal_tool_output
 from core.skills.file_operation import FileOperationSkill
 from core.verify.turn_receipt import record_latency
 from interface.routes.chat_bound_operation import (
-    OperationOutput,
     _OperationReading,
     _read_operations,
     execute_bound_operation,
     run_bound_operation,
 )
+from interface.routes.chat_http_shapes import OperationOutput
 from interface.routes.chat_file_binding import (
     FileReading,
     read_file_operation,
@@ -99,10 +99,16 @@ def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationR
             scopes = declared_action_scopes(resolve_skill_target(file.registration))
             identified.append(_OperationReading(FileOperationSkill.name, file.registration, action, scopes.get(action),
                                                 file.arguments, file.gap, file.pending))
-        if len(identified) != 1 or any(
-            item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
-            for item in _bound_inquiries(part, catalog=catalog)
-        ):
+        inquiries = _bound_inquiries(part, catalog=catalog, include_default_source=False)
+        for name, registration, source, arguments, gap in inquiries:
+            if arguments is not None or isinstance(gap, PendingArguments):
+                identified.append(_OperationReading(
+                    name, registration, "search", "read_only", arguments, "",
+                    gap if arguments is None else None, inquiry_source=source,
+                ))
+            elif isinstance(gap, InquiryScopeGap):
+                return None
+        if len(identified) != 1:
             return None
         readings.append((part, identified[0]))
     if clauses.denied and readings[0][1].arguments is None:
@@ -195,6 +201,7 @@ async def _execute_operation_group(
         "execution_policy": "independently_bound_reads_and_computations",
         **({"original_turn_id": original_turn_id} if original_turn_id else {}),
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
+                     **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
                      "clause_digest": sha256(clause.encode()).hexdigest()} for clause, reading in members],
     }, once=True)
 

@@ -9,7 +9,9 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
-from core.cognition.invoking_herself import _validated_skill_arguments, discoverable_skills, form_of
+from core.cognition.invoking_herself import (
+    _validated_skill_arguments, discoverable_skills, form_of, registered_argument_schema,
+)
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.runtime_notice import the_runtimes_notice
 from core.conversation.transcript_scope import desktop_transcript_host, is_desktop_epoch
@@ -79,11 +81,31 @@ def continuation_receipt(registration: Any, pending: PendingArguments, session_i
     return _operation_snapshot(registration, dict(pending.observed), pending.operation.casefold(), pending.missing, session_id)
 
 
+def _inquiry_snapshot(reading: _OperationReading, session_id: str) -> dict[str, Any] | None:
+    """Preserve a complete source binding while another member awaits inputs."""
+    schema = registered_argument_schema(reading.registration)
+    if (not schema or not reading.inquiry_source or reading.arguments is None or reading.pending is not None
+            or reading.effect_scope != "read_only" or reading.operation != "search"):
+        return None
+    return {
+        "session": _continuation_scope(session_id), "schema": canonical_request_hash(schema),
+        "contract_version": getattr(reading.registration, "contract_version", "1"),
+        "implementation": getattr(reading.registration, "source_sha256", ""),
+        "inquiry_source": reading.inquiry_source, "observed": reading.arguments,
+    }
+
+
 def _group_snapshot(
     members: tuple[tuple[str, _OperationReading], ...], session_id: str, original_turn_id: str,
 ) -> dict[str, Any] | None:
     rows = []
     for clause, reading in members:
+        if reading.inquiry_source:
+            snapshot = _inquiry_snapshot(reading, session_id)
+            if snapshot is None:
+                return None
+            rows.append({"clause": clause, "capability": reading.name, "binding": snapshot, "question": ""})
+            continue
         pending, arguments = reading.pending, reading.arguments
         if pending is not None:
             snapshot = continuation_receipt(reading.registration, pending, session_id)
@@ -132,6 +154,20 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
         registration = catalog.get(name)
         if name in NOT_OFFERED_TO_A_TURN or registration is None or not getattr(registration, "enabled", True):
             return None
+        if "inquiry_source" in snapshot:
+            from interface.routes.chat_inquiry_clarification import _bound_inquiries
+
+            inquiries = _bound_inquiries(clause, catalog=catalog, include_default_source=False)
+            if len(inquiries) != 1:
+                return None
+            bound_name, owner, identity, arguments, _ = inquiries[0]
+            if bound_name != name or owner is not registration or arguments is None:
+                return None
+            reading = _OperationReading(name, registration, "search", "read_only", arguments, "", inquiry_source=identity)
+            if not _same_constant(_inquiry_snapshot(reading, session_id), snapshot):
+                return None
+            readings.append((clause, reading))
+            continue
         operation, observed = snapshot["operation"], snapshot["observed"]
         missing = frozenset(snapshot["missing"])
         if _operation_snapshot(registration, observed, operation, missing, session_id) != snapshot:
