@@ -572,7 +572,8 @@ def test_a_computed_forecast_discards_the_stale_value_without_claiming_absence()
 
 
 @pytest.mark.parametrize("nested", [False, True])
-def test_failed_goal_observation_stops_unrelated_later_effects(nested):
+@pytest.mark.parametrize("retained_obligations", [True, False])
+def test_failed_goal_observation_stops_unrelated_later_effects(nested, retained_obligations):
     from core.runtime.evidence_ancestry import note_evidence
 
     registry = ProcedureRegistry()
@@ -585,6 +586,9 @@ def test_failed_goal_observation_stops_unrelated_later_effects(nested):
     plan = _plan(registry, {}, (Precondition("reading", "integer", 42), Precondition("completed", "integer", 1)),
                  eligible=(stage.procedure_id, apply.procedure_id))
     assert plan.procedure_ids == (stage.procedure_id, apply.procedure_id)
+    assert plan.value_obligations
+    if not retained_obligations:
+        plan = replace(plan, value_obligations=())
     for reading in (41, 42):
         effects = []
 

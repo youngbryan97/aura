@@ -355,7 +355,7 @@ def _search_procedure_plans(
 
 def _checkpoints(plan: ProcedurePlan, parts: Sequence[Procedure]) -> tuple[tuple[Precondition, ...], ...]:
     """Recover measured requirements for each occurrence of a procedure."""
-    if not plan.value_obligations or len(parts) < 2:
+    if len(parts) < 2:
         return ()
     required = plan.requirements
     checkpoints: list[tuple[Precondition, ...]] = []
@@ -393,6 +393,8 @@ def execute_procedure_plan(
         raise ValueError("closed type mode must be boolean")
     if type(require_owned_inputs) is not bool:
         raise ValueError("owned input mode must be boolean")
+    if not plan.requirements:
+        raise ValueError("a task needs nonempty typed requirements")
 
     def established(values: Mapping[str, Any], sources: Mapping[str, frozenset[str]] | None) -> bool:
         return all(item.satisfied_by(values) and (
@@ -411,11 +413,12 @@ def execute_procedure_plan(
     parts = [registry.get(identity) for identity in plan.procedure_ids]
     if any(part is None or part.retired for part in parts):
         raise ValueError("planned procedure is no longer available")
+    checkpoints = _checkpoints(plan, parts)
     procedure = parts[0] if len(parts) == 1 else compose(registry, parts, intern=True)
     execution = execute_procedure(
         registry, procedure.procedure_id, state, backends=backends, context=context,
         closed_types=closed_types, state_sources=state_sources, context_sources=context_sources,
-        step_postconditions=_checkpoints(plan, parts),
+        step_postconditions=checkpoints,
         require_owned_inputs=require_owned_inputs,
     )
     return ProcedureGoalExecution(
