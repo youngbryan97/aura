@@ -1794,7 +1794,7 @@ def _load_durable_conversation_exchanges_sync(
     persistence: Any = _UNBOUND_TRANSCRIPT_STORE,
 ) -> list[dict[str, Any]]:
     from core.conversation.transcript_scope import desktop_transcript_host
-    from core.understanding.her_model_between_turns import ORIGIN as work_origin
+    from core.runtime.work_somebody_asked_for import WORK_ORIGIN
 
     if persistence is _UNBOUND_TRANSCRIPT_STORE:
         persistence = ServiceContainer.get("persistence", default=None)
@@ -1940,7 +1940,8 @@ def _load_durable_conversation_exchanges_sync(
             except (TypeError, ValueError):
                 at = 0.0
             remark = {"id": nth if valid_remark_id else "", "words": content, "at": at,
-                      "from_work": row.get("origin") == work_origin}
+                      "from_work": row.get("origin") == WORK_ORIGIN,
+                      "work_subject_id": metadata.get("work_subject_id") if isinstance(metadata, dict) else None}
             if valid_remark_id:
                 state.setdefault("identified_remarks", {})[nth] = remark
             else:
@@ -2027,7 +2028,7 @@ def _load_durable_conversation_exchanges_sync(
         legacy_remarks = [remark for _nth, remark in sorted(state.get("after", {}).items())]
         identified_remarks = sorted(state.get("identified_remarks", {}).values(), key=lambda item: (item["at"], item["id"]))
         remarks = [*legacy_remarks, *identified_remarks]
-        work_notices = [remark["words"] for remark in remarks if remark["from_work"]]
+        work_notices = [remark for remark in remarks if remark["from_work"]]
         dialogue = [remark for remark in remarks if not remark["from_work"]]
         candidates.append(
             (
@@ -2063,7 +2064,9 @@ def _load_durable_conversation_exchanges_sync(
                         else {}
                     ),
                     **(
-                        {"work_notices": work_notices, "dialogue_remarks": [remark["words"] for remark in dialogue],
+                        {"work_notices": [remark["words"] for remark in work_notices if work_subject_id
+                                          and remark["work_subject_id"] == work_subject_id],
+                         "dialogue_remarks": [remark["words"] for remark in dialogue],
                          "dialogue_last_said_at": max((remark["at"] for remark in dialogue), default=0.0)}
                         if work_notices
                         else {}

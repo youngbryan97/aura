@@ -28,13 +28,12 @@ from pydantic import BaseModel
 
 from core.understanding.workbench import PutDown, this_work
 from core.runtime.who_asks_her_model import an_ask_of_her_model
+from core.runtime.work_somebody_asked_for import WORK_ORIGIN as ORIGIN
 
 logger = logging.getLogger("Aura.Understanding")
 
 __all__ = ["ORIGIN", "ask", "nobody_waiting", "write"]
 
-#: What names this work to her lane, her log and her conversation.
-ORIGIN = "work_asked_for"
 #: The least time an ask is given, and how long it waits for the lane behind her own background work.
 LEAST_S, WAITS_FOR_THE_LANE_S = 120.0, 600.0
 #: What is read by a machine is written so: no thinking aloud, no token held back because it was used before.

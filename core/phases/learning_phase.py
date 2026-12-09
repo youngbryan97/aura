@@ -107,7 +107,7 @@ def _recall_her_talk() -> int:
     from core.conversation.persistence import get_persistence
 
     try:
-        stored = get_persistence().get_recent_history(limit=4096)
+        stored = get_persistence().get_recent_history(limit=4096, include_work_notices=False)
     except (sqlite3.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
         _record_learning_degradation(
             exc,

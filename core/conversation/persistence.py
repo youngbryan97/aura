@@ -1309,6 +1309,7 @@ class ConversationPersistence:
         role: str | None = None,
         earliest: bool = False,
         include_terminal_notices: bool = False,
+        include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
         sid = _safe_text(session_id or self._current_session_id, max_chars=64)
         if not sid:
@@ -1342,6 +1343,7 @@ class ConversationPersistence:
             return self._read_turn_history(
                 con, " AND ".join(where), tuple(parameters), limit, earliest=earliest,
                 include_terminal_notices=bool(principal and include_terminal_notices),
+                include_work_notices=include_work_notices,
             )
 
     def get_delivered_exchange_window(
@@ -1421,6 +1423,7 @@ class ConversationPersistence:
         principal_surface: str = "",
         desktop_host: str | None = None,
         include_terminal_notices: bool = False,
+        include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
         """Read recent authorized turns, independent of session boundaries."""
         limit = _safe_limit(limit, 100)
@@ -1429,6 +1432,7 @@ class ConversationPersistence:
             where = self._transcript_filter(con, principal, surface, desktop_host)
             return self._read_turn_history(
                 con, where, (), limit, include_terminal_notices=bool(principal and include_terminal_notices),
+                include_work_notices=include_work_notices,
             )
 
     @staticmethod
@@ -1489,7 +1493,13 @@ class ConversationPersistence:
         *,
         earliest: bool = False,
         include_terminal_notices: bool = False,
+        include_work_notices: bool = True,
     ) -> list[dict[str, Any]]:
+        if not include_work_notices:
+            from core.runtime.work_somebody_asked_for import WORK_ORIGIN
+
+            where += " AND t.origin IS NOT ?"
+            parameters = (*parameters, WORK_ORIGIN)
         direction = "ASC" if earliest else "DESC"
         notice_column = ", n.notice AS terminal_notice " if include_terminal_notices else " "
         notice_join = ("LEFT JOIN conversation_terminal_notices n ON n.user_turn_id = t.id "

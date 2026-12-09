@@ -15,7 +15,7 @@ from core.conversation.said_unasked import is_remark_id
 from core.conversation.sitting import desk_context
 from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
-from core.understanding.her_model_between_turns import ORIGIN as WORK_ORIGIN
+from core.runtime.work_somebody_asked_for import WORK_ORIGIN
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
 __all__ = ["_keep_what_she_said_unasked", "_last_said_at", "_said_after"]
@@ -35,6 +35,7 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
     conversation = context.conversation if context is not None else None
     if context is not None and conversation is None:
         return False
+    work_subject_id = conversation.work_subject_id if conversation is not None and origin == WORK_ORIGIN else ""
 
     def matches(entry: dict[str, Any]) -> bool:
         if str(entry.get("status") or "complete").strip().lower() != "complete":
@@ -55,6 +56,7 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
                              if remark_id and isinstance(item, dict) and item.get("id") == remark_id), None)
             if existing is None:
                 said_after.append({"words": words, "at": float(at), "origin": origin,
+                                   **({"work_subject_id": work_subject_id} if work_subject_id else {}),
                                    **({"id": remark_id} if remark_id else {})})
             elif existing["words"] != words or existing["origin"] != origin:
                 return False
@@ -109,7 +111,8 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
                 origin=origin,
                 cid=f"{exchange_id}:after:{remark_id or nth}",
                 session_id=session_id or None,
-                metadata={"unasked": True, **({"remark_at": float(at)} if remark_id else {})},
+                metadata={"unasked": True, **({"remark_at": float(at)} if remark_id else {}),
+                          **({"work_subject_id": work_subject_id} if work_subject_id else {})},
                 **scope,
             )
             return True
@@ -137,9 +140,12 @@ def _last_said_at(entry: dict[str, Any]) -> float:
 
 def _said_after(entry: dict[str, Any], *, from_work: bool = False) -> list[str]:
     """What she said unasked after an exchange, in the order she said it."""
+    metadata = entry.get("metadata")
+    subject = metadata.get("work_subject_id") if isinstance(metadata, dict) else None
     return [
         str(item.get("words") or "").strip()
         for item in list(entry.get("said_after") or [])
         if isinstance(item, dict) and (item.get("origin") == WORK_ORIGIN) == from_work
+        and (not from_work or bool(subject) and item.get("work_subject_id") == subject)
         and str(item.get("words") or "").strip()
     ]

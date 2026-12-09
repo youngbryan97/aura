@@ -272,6 +272,7 @@ def _scoped_turn_rows(
             before=scope.admitted_at,
             role=role,
             earliest=earliest,
+            include_work_notices=False,
         )
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("Grounded recall: the admitted transcript was unavailable: %s", exc)

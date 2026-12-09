@@ -5,7 +5,9 @@ while she practised another game between turns in the same process, and the writ
 """
 from __future__ import annotations
 
-__all__ = ["begun", "ended", "under_way"]
+__all__ = ["WORK_ORIGIN", "begun", "ended", "under_way"]
+
+WORK_ORIGIN = "work_asked_for"
 
 _UNDER_WAY: set[str] = set()
 

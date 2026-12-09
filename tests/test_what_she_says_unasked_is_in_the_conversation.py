@@ -165,6 +165,7 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     monkeypatch.setattr(service_access, "resolve_orchestrator",
                         lambda: SimpleNamespace(_publish_telemetry=events.append))
     original = _exchange("e1", "Check my file.", "I will.")
+    original["metadata"] = {"work_subject_id": "report"}
     unrelated = _exchange("e2", "Where do tides come from?", "Gravity.")
     chat_memory_state._conversation_log.extend([original, unrelated])
     desk = sitting.DeskConversation(original["session_id"], "owner-a", "e2", time.time())
@@ -182,6 +183,7 @@ async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, 
     remark_id = events[0]["metadata"]["transcript_remark_id"]
     assert said_unasked.is_remark_id(remark_id)
     assert store.get_recent_history(limit=10)[-1]["cid"] == f"e1:after:{remark_id}"
+    assert store.get_recent_history(limit=10)[-1]["metadata"]["work_subject_id"] == request.id
     assert chat_memory_state._conversation_log[0]["said_after"][0]["id"] == remark_id
     assert "said_after" not in unrelated
 
@@ -212,6 +214,11 @@ async def test_work_notice_remains_visible_without_becoming_dialogue_after_resta
             assert "unrelated Work" not in delivered_exchange_messages(exchanges)[-1]["content"]
         full = chat_memory_state._load_durable_conversation_exchanges_sync(limit=5, session_id=session)
         assert full[-1]["said_after"] == ["An unrelated Work completion.", "The Sun also contributes."]
+        assert not full[-1]["work_notices"]
+        assert [row["content"] for row in store.get_session_history(session, include_work_notices=False)] == [
+            "Why are the tides changing?", "The Moon is moving relative to Earth.", "The Sun also contributes.",
+        ]
+        assert not store.get_recent_history(limit=1, include_work_notices=False)[0]["origin"] == ORIGIN
     finally:
         _CHAT_REQUEST_SURFACE.reset(surface)
         _CHAT_REQUEST_PRINCIPAL.reset(principal)
