@@ -5,14 +5,14 @@
 #   requirements: requirements/sandbox.txt
 #   requirements-sha256: 8d1b4cd7227cc0f545dcbcad0beb87f6e924d9b7b3c063300125348df5f67ba6
 #   source-lock: requirements_lock.txt
-#   source-lock-sha256: 34f3979fe1b7e739dcddad7b232973812e627e5ea52b717888ae62b9ec629f6e
+#   source-lock-sha256: d6dfdfd36add23b87996e00dc7f0c4f85647f410f19bcab914f862c4351e477b
 #
 # Install with --require-hashes. Every version and every hash below is
 # the source lock's, unchanged.
 #
-certifi==2026.4.22 \
-    --hash=sha256:3cb2210c8f88ba2318d29b0388d1023c8492ff72ecdde4ebdaddbb13a31b1c4a \
-    --hash=sha256:8d455352a37b71bf76a79caa83a3d6c25afee4a385d632127b6afb3963f1c580
+certifi==2026.10.18 \
+    --hash=sha256:73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62 \
+    --hash=sha256:b9995d97b64d0431a5af837d8ca8cd6238104d1f319f04bd93ea43124d6c861e
     # via
     #   httpcore
     #   httpx
