@@ -743,3 +743,98 @@ def test_where_the_examiner_can_be_played_every_second_lesson_is_her_games_again
     against = [i for i in kept if better.taught.glance[i] == 7]
     assert len(against) == from_games_against_it
     assert all(better.said["quick"][i] == 100.0 and math.isnan(better.taught.slow[i]) for i in against)
+
+
+def _believing_her_first_moves(monkeypatch) -> list[list]:
+    """Her searches stood in for: each chooses the first move her rules allow and believes the game goes on by the last
+    reply allowed after it, a line of two moves; the positions along each line are kept in the order believed."""
+    from types import SimpleNamespace
+
+    from core.agency.pieces_by_their_kind import after, moves
+
+    lines: list[list] = []
+
+    def search(family, position, **_options):
+        first = moves(family, position)[0]
+        then = after(family, position, first)
+        reply = moves(family, then)[-1]
+        lines.append([then, after(family, then, reply)])
+        return SimpleNamespace(move=first, line=[first, reply])
+
+    monkeypatch.setattr(board, "search", search)
+    return lines
+
+
+def test_her_games_against_another_player_also_give_where_each_of_her_searches_believed_its_game_goes(practice,
+                                                                                                       monkeypatch):
+    """Her judgement decides her move at the end of the line her search believes, not at the position she moves from:
+    each position along that line is met in the game too, once, with the game's number."""
+    _reading_what_she_met(practice, monkeypatch)
+    lines = _believing_her_first_moves(monkeypatch)
+    met = board._met_against(practice, CHESS, first_weights(CHESS), _another_player(3, []), 2.5, [10, 11],
+                             threads=1, seconds=1.0)
+    places = [board._position(p) for p in met["sample_places"]]
+    by_game: dict[int, list] = {}
+    for position, game in zip(places, met["sample_games"], strict=True):
+        by_game.setdefault(game, []).append(position.key())
+    assert all(len(keys) == len(set(keys)) for keys in by_game.values())
+    believed = {p.key() for line in lines for p in line}
+    assert lines and believed <= {p.key() for p in places}
+    # The last reply allowed is not the one the other player gave: those positions were believed, not reached.
+    assert len(places) > len(lines) * 2
+
+
+def test_her_test_games_add_where_each_of_her_searches_believed_its_game_goes_after_each_position_she_met(practice,
+                                                                                                          monkeypatch):
+    from core.agency.games_against_another_player import an_opening
+    from core.cognition.learning_from_a_better_one import ChoicesJudged
+
+    lines = _believing_her_first_moves(monkeypatch)
+    better = ABetterOne()
+    better.learning.candidates = {"outside": None}
+    better.learning.testing = {"outside": ChoicesJudged()}
+    monkeypatch.setattr(board, "_afforded_and_paces", lambda *_a: (1000, {"outside": 1.0}))
+    away = [False]
+
+    def paired_games(family, openings, ways, _player, _setting, *, threads, met):
+        for opening in openings:
+            position = an_opening(family, opening)[0]
+            for name, way in ways.items():
+                way(position, [])
+                met[(opening, name)] = [position]
+        away[0] = True
+        return [(opening, dict.fromkeys(ways, 0.5)) for opening in openings]
+
+    monkeypatch.setattr(board, "paired_games", paired_games)
+    met: list = []
+    board._test_by_games(better, CHESS, first_weights(CHESS), "outside", object(), threads=2, seconds=60.0, seed=3,
+                         called_away=lambda: away[0], met=met)
+    assert len(lines) == 2
+    starts = [an_opening(CHESS, 3 * board.PARTS_AT_MOST + n)[0] for n in range(2)]
+    assert [position.key() for _game, position in met] == [
+        starts[0].key(), *(p.key() for p in lines[0]), starts[1].key(), *(p.key() for p in lines[1])]
+    assert [game for game, _position in met] == [0, 0, 0, 1, 1, 1]
+
+
+def test_the_test_s_positions_are_asked_about_a_few_at_a_time_for_no_longer_than_the_test_took(practice, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.agency.games_against_another_player import an_opening
+
+    _reading_what_she_met(practice, monkeypatch)
+    now = [0.0]
+    monkeypatch.setattr(board, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(board, "_ASKED_BETWEEN_LOOKS", 2)
+    judges = {"quick": _taking(_answering_anything(practice), now, 1.0)}
+    met = [(0, an_opening(CHESS, seed)[0]) for seed in range(20, 27)]
+    better = ABetterOne()
+    kept, told = board._taught_by_the_test(practice, CHESS, first_weights(CHESS), better, judges, ["quick"], met,
+                                           first_game=0, threads=1, for_at_most=3.0)
+    # Two at a time: after the second two, four seconds have gone by and none more are asked.
+    assert kept == 4 and told == {"quick": 4}
+    kept, told = board._taught_by_the_test(practice, CHESS, first_weights(CHESS), better, judges, ["quick"], met,
+                                           first_game=0, threads=1, for_at_most=0.0)
+    assert kept == 2, "the first few are asked whatever the time"
+    kept, told = board._taught_by_the_test(practice, CHESS, first_weights(CHESS), better, judges, ["quick"], met,
+                                           first_game=0, threads=1, called_away=lambda: True)
+    assert kept == 0 and told == {"quick": 0}
