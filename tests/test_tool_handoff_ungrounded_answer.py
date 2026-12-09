@@ -13,6 +13,11 @@ catch a quoted result with no executor behind it.
 
 The handoff is only forced when the turn cannot be answered without the
 capability, so an answer produced without it is ungrounded by construction.
+
+Since fc2383087 (2 December 2026) the handoff runs the capability itself before
+anything is asked of the model (``prepare_capability_handoff``) and hands the
+ordinary lane what it found. It never reports success of its own: either the
+runtime's notice that nothing grounded the turn, or a fall-through.
 """
 
 from __future__ import annotations
@@ -34,23 +39,22 @@ def handoff_block() -> str:
     return src[start:end]
 
 
-def test_success_requires_a_tool_to_have_been_called(handoff_block: str):
-    """`if text:` alone is what served the invention."""
-    assert re.search(r"if text and called:", handoff_block), (
-        "the handoff must not report success on text alone"
-    )
-    assert '"ok": True' in handoff_block
+def test_the_handoff_never_reports_success_of_its_own(handoff_block: str):
+    """`if text:` alone is what served the invention; now no text of the handoff's is ever a success."""
+    assert '"ok": True' not in handoff_block, "the handoff must not report success on text alone"
+    assert re.search(r'"ok": False,\s*"text": handoff\.notice', handoff_block)
 
 
-def test_text_without_a_tool_call_does_not_return_early(handoff_block: str):
+def test_only_the_runtimes_notice_returns_early(handoff_block: str):
     """Falling through is what puts the reply in front of the integrity gate.
 
-    Returning here — with ok either way — is what skipped `_generate_core`.
+    Returning here with a reply is what skipped `_generate_core`. The one return left is the runtime's notice that
+    nothing grounded the turn; everything else goes on to the ordinary lane, with no tools left to invent a call to.
     """
-    after_fallthrough = handoff_block[handoff_block.index("record_degradation("):]
-    assert "return {" not in after_fallthrough, (
-        "an ungrounded answer must fall through to the ordinary lane, not return"
-    )
+    assert handoff_block.count("return {") == 1
+    after_the_notice = handoff_block[handoff_block.index('"string_surface_fallback": True'):]
+    assert "return" not in after_the_notice.split("}", 1)[1], "a reply must fall through to the ordinary lane"
+    assert 'kwargs["allow_tools"] = False' in after_the_notice
 
 
 def test_an_empty_result_still_reports_the_grounding_failure(handoff_block: str):

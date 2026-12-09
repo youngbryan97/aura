@@ -344,7 +344,9 @@ def test_context_reaches_the_agentic_route(cloud_off):
 
     _run(_engine(router).think("hi", context={"evidence": "x"}, tools={"t": 1}))
 
-    assert endpoint.client.seen["context"] == {"evidence": "x"}
+    seen = dict(endpoint.client.seen["context"])
+    assert seen.pop("write_by") > 0.0, "the loop is told when its caller cuts it off"
+    assert seen == {"evidence": "x"}
 
 
 # --- 37b3103e: tools are not passed twice -------------------------------
