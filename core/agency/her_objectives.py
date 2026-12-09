@@ -37,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,7 +47,7 @@ from core.agency.her_own_time import HerOwnTime
 from core.agency.projects import Lifecycle, Milestone, Project, ProjectLedger, get_ledger
 from core.agency.what_she_does_next import CameOf, Option
 
-__all__ = ["DONE", "Doers", "GOING", "KINDS", "WAITS", "all_standing", "go_on_or_not", "objectives_of_hers",
+__all__ = ["DONE", "Doers", "GOING", "KINDS", "ObjectiveStep", "WAITS", "all_standing", "go_on_or_not", "objectives_of_hers",
            "see_whether_it_is_so", "set_out", "standing", "take_a_step"]
 
 #: The sorts of step she can take, and what shows each done, as the part of her that takes it reads it.
@@ -65,9 +66,25 @@ STANDING = (Lifecycle.APPROVED, Lifecycle.ACTIVE, Lifecycle.BLOCKED)
 WRITES, SHAPES = 700, 900
 #: How many of what a step's passes came to are kept on it, the latest last.
 KEPT_CAME = 8
-#: One pass at a step: from what the step is known by so far ("" before its first pass), what it says, and what the steps it
-#: waits on came to; to what it is known by now and what the pass came to.
-Does = Callable[[str, str, list[str]], Awaitable[tuple[str, CameOf]]]
+@dataclass(frozen=True, slots=True)
+class ObjectiveStep:
+    """The objective and milestone that own an admitted pass."""
+
+    project_id: str
+    milestone_id: str
+    purpose: str
+    description: str
+    key: str = ""
+    given: tuple[str, ...] = ()
+
+    @property
+    def identity(self) -> str:
+        source = json.dumps([self.project_id, self.milestone_id], separators=(",", ":"))
+        return "objective:" + hashlib.sha256(source.encode()).hexdigest()
+
+
+#: One pass at a step, to its carrier's record and the observed result.
+Does = Callable[[ObjectiveStep], Awaitable[tuple[str, CameOf]]]
 #: How a step stands, by what takes it: DONE, WAITS or GOING, and what shows it.
 Stands = Callable[[str, str], tuple[str, str]]
 def _nothing_asks(_drive: str) -> float:
@@ -129,7 +146,16 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
     milestone = next((m for m in project.milestones if m.id == milestone_id), None) if project is not None else None
     if project is None or project.lifecycle not in STANDING or milestone is None or milestone not in _ready(project):
         return CameOf(got=0.0, what="there was no such step left to take")
-    key, came = await doers.does[milestone.kind](milestone.key, milestone.description, _waits_on(project, milestone))
+    if milestone.key:
+        standing, artifact = await asyncio.to_thread(doers.stands, milestone.kind, milestone.key)
+        if standing == DONE:
+            await asyncio.to_thread(ledger.complete_milestone, project_id, milestone_id, artifacts=[artifact] if artifact else None)
+            return CameOf(got=1.0, what="the step was already checked and complete")
+        if standing == WAITS:
+            return CameOf(put_down=True, what="the carrier is waiting before this step can continue")
+    step = ObjectiveStep(project_id, milestone_id, project.thesis, milestone.description,
+                         milestone.key, tuple(_waits_on(project, milestone)))
+    key, came = await doers.does[milestone.kind](step)
     stands, shown = await asyncio.to_thread(doers.stands, milestone.kind, key)
     # A pass something else stopped is not one that came to nothing.
     counted = not came.put_down
@@ -158,8 +184,8 @@ def _open(project: Project) -> list[Milestone]:
 
 
 def _ready(project: Project) -> list[Milestone]:
-    """Steps not done whose waits are: done, or set aside."""
-    finished = {m.id for m in project.milestones if m.completed_at is not None or m.set_aside}
+    """Only completed prerequisites admit a dependent step."""
+    finished = {m.id for m in project.milestones if m.completed_at is not None}
     return [m for m in _open(project) if set(m.after) <= finished]
 
 
@@ -268,8 +294,3 @@ async def _of_one(project: Project, doers: Doers, ledger: ProjectLedger) -> list
         if len(out) >= doers.most:
             break
     return out
-
-
-def key_of_an_inquiry(what: str) -> str:
-    """What an inquiry a step of hers began is known by: the same step said the same way is the same inquiry."""
-    return "objective:" + hashlib.sha256(" ".join(what.split()).casefold().encode()).hexdigest()[:12]

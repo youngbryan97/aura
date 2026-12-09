@@ -789,20 +789,23 @@ def test_a_step_of_an_objective_can_be_anything_she_can_do(own, monkeypatch):
     assert set(doers.does) == set(objectives.KINDS) == set(doers.cost_s) - {"objective"}
     assert "act" not in own.could.doers_of_her_objectives(own.hers, None, None).does
 
+    def step(key="", given=()):
+        return objectives.ObjectiveStep("objective", "tell", "Share the finding", "I will tell them.", key, given)
+
     own.does = _stands(PARTLY, "done", "open")
-    key, came = asyncio.run(doers.does["act"]("", "I will tell them.", ["what was found"]))
+    key, came = asyncio.run(doers.does["act"](step(given=("what was found",))))
     request = own.ledger.get(key)
     assert came.got == 0.5 and request.his and request.conversation == HERSELF and request.added == ["what was found"]
     assert doers.stands("act", key) == (objectives.GOING, "") and doers.stands("act", "none") == (objectives.GOING, "")
     # Nothing more can be done of it: passes at it come to nothing, so what she set out to do is thought over.
     own.does = _stands(PARTLY, "done", "may be done")
-    assert asyncio.run(doers.does["act"](key, "I will tell them.", []))[1].got == 0.0 and doers.stands("act", key)[0] == objectives.GOING
+    assert asyncio.run(doers.does["act"](step(key)))[1].got == 0.0 and doers.stands("act", key)[0] == objectives.GOING
     # It waits for Bryan's word, and that is not having come to nothing.
     act = asyncio.run(own.acts.hold("joins", {}, request_id=key))
-    assert asyncio.run(doers.does["act"](key, "I will tell them.", []))[1].put_down and doers.stands("act", key)[0] == objectives.WAITS
+    assert asyncio.run(doers.does["act"](step(key)))[1].put_down and doers.stands("act", key)[0] == objectives.WAITS
     asyncio.run(own.acts.deny(act.id, act.digest))
     own.does = _stands(MET, "done", "done")
-    assert asyncio.run(doers.does["act"](key, "I will tell them.", []))[1].got == 1.0
+    assert asyncio.run(doers.does["act"](step(key)))[1].got == 1.0
     request.made["what came back"] = "they know"
     assert doers.stands("act", key) == (objectives.DONE, "they know") and len(own.ledger.all()) == 1
 

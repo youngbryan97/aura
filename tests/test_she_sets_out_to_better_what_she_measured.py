@@ -55,9 +55,9 @@ def her(monkeypatch, tmp_path):
     monkeypatch.setattr(mind, "ask_her_mind", ask_her_mind)
     monkeypatch.setattr(mind, "came_of_it", lambda heard, option, good: held.told.append((option, good)))
 
-    async def change(key, what, given):
-        held.worked.append(what)
-        return f"goal-{held.worked.index(what)}", CameOf(got=0.5, what="some way on")
+    async def change(step):
+        held.worked.append(step.description)
+        return f"goal-{held.worked.index(step.description)}", CameOf(got=0.5, what="some way on")
 
     held.stands = (GOING, "")
     held.doers = Doers(does={"change": change, "find_out": change}, stands=lambda kind, key: held.stands)

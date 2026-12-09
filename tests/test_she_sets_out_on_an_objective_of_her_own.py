@@ -46,8 +46,8 @@ def _doers(results: dict[str, list[tuple[str, CameOf]]], stands: dict[str, tuple
     taken: list[tuple[str, str, list[str]]] = []
 
     def does(kind):
-        async def one(key, what, given):
-            taken.append((kind, what, list(given)))
+        async def one(step):
+            taken.append((kind, step.description, list(step.given)))
             return results[kind].pop(0)
         return one
 

@@ -687,40 +687,42 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
     from core.understanding.acts_held import get_acts_held
     from core.understanding.requests_of_her import ASKED, MET, get_requests_of_her
 
-    async def find_out(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
-        key = key or objectives.key_of_an_inquiry(what)
-        came, inquiry = await _look_into(hers, looks, key, what)
+    async def find_out(step: objectives.ObjectiveStep) -> tuple[str, CameOf]:
+        key = step.key or step.identity
+        came, inquiry = await _look_into(hers, looks, key, step.description)
         # Its checked answer accompanies the milestone, including after recovery.
         found = inquiry.known() if came.evidence else []
         return key, dataclasses.replace(came, what=came.what + (f" {_short(' '.join(found), 600)}" if found else ""))
 
-    async def made(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
-        ledger = get_requests_of_her()
-        request = ledger.get(key) if key else None
-        if request is None:
-            from core.runtime.disk_budget import DiskBudgetRefusal
-            from core.understanding.project_lifecycle import (
-                ProjectConflictError,
-                expire,
-                start_experiment,
-            )
+    async def made(step: objectives.ObjectiveStep) -> tuple[str, CameOf]:
+        from core.runtime.disk_budget import DiskBudgetRefusal
+        from core.understanding.project_lifecycle import ProjectConflictError, expire, start_experiment
 
-            await expire(ledger)
+        ledger = get_requests_of_her()
+        request = ledger.get(step.key) if step.key else None
+        if request is None:
             try:
+                await expire(ledger)
                 request = await start_experiment(
-                    ledger, what, effect=HER_PROGRAM, made={OBJECTIVE: True}, added=given,
+                    ledger, step.description, effect=HER_PROGRAM, basis=step.identity, purpose=step.purpose,
+                    made={OBJECTIVE: True}, added=list(step.given), recover_existing=True,
                 )
             except (ProjectConflictError, DiskBudgetRefusal, OSError) as exc:
-                return "", CameOf(put_down=True, what=str(exc))
-            return request.id, await _made(request, make, began=True)
-        if not request.experiment or request.removed_at or request.retained_at:
-            return key, CameOf(put_down=True, what="this work is outside autonomous experiment custody")
-        return key, await _made(request, make)
+                return step.key, CameOf(put_down=True, what=str(exc))
+        if not request.experiment or (request.experiment_basis and request.experiment_basis != step.identity):
+            return "", CameOf(put_down=True, what="the experiment belongs to a different work identity")
+        if request.removed_at:
+            return request.id, CameOf(put_down=True, what="the experiment was removed")
+        if request.stands == MET:
+            return request.id, CameOf(what="the experiment's checked result was retained")
+        if request.retained_at:
+            return request.id, CameOf(put_down=True, what="the owner kept the project")
+        return request.id, await _made(request, make)
 
-    async def change(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
-        held = await asyncio.to_thread(goals.load, key) if key else None
+    async def change(step: objectives.ObjectiveStep) -> tuple[str, CameOf]:
+        held = await asyncio.to_thread(goals.load, step.key) if step.key else None
         steps = len(held.steps) if held is not None else 0
-        after = await goals.work_a_while(what)
+        after = await goals.work_a_while(step.description)
         observed = after.observed_progress_since(steps)
         offered = after.status == goals.OFFERED and bool(after.offer.get("commit")) and (
             held is None or held.offer.get("commit") != after.offer.get("commit")
@@ -731,12 +733,12 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
             what=f"{observed} observed steps further. The record is {after.status}." + (f" {_short(said, 300)}" if said else ""),
         )
 
-    async def act(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
-        request = get_requests_of_her().get(key) if key else None
+    async def act(step: objectives.ObjectiveStep) -> tuple[str, CameOf]:
+        request = get_requests_of_her().get(step.key) if step.key else None
         if request is None:
-            request = _something_to_do(what, secrets.token_hex(4))
+            request = _something_to_do(step.description, secrets.token_hex(4))
             request.made[OBJECTIVE] = True
-            request.added.extend(given)
+            request.added.extend(step.given)
         return request.id, await _did(request, make)
 
     def stands(kind: str, key: str) -> tuple[str, str]:
@@ -755,8 +757,13 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
             request = get_requests_of_her().get(key)
             if request is None:
                 return objectives.GOING, ""
-            shown = str(request.made.get("page") or request.id)
-            return (objectives.DONE, shown) if request.stands == MET else (objectives.WAITS, "") if request.stands == ASKED else (objectives.GOING, "")
+            if request.removed_at:
+                return objectives.WAITS, ""
+            if request.stands == MET:
+                return objectives.DONE, str(request.made.get("page") or request.id)
+            if request.retained_at or request.stands == ASKED:
+                return objectives.WAITS, ""
+            return objectives.GOING, ""
         record = goals.load(key)
         if record is None:
             return objectives.GOING, ""

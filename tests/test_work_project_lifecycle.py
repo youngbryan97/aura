@@ -363,3 +363,67 @@ async def test_cancelled_delete_keeps_file_effect_owned_through_a_retry(ledger, 
     await retry
     assert calls == [root]
     assert not root.exists() and not project.removal_paths
+
+
+@pytest.mark.asyncio
+async def test_objective_resumes_its_durable_experiment_after_interrupted_handoff(ledger, tmp_path, monkeypatch):
+    from core.agency import her_objectives as objectives
+    from core.agency import what_she_could_do as could
+    from core.agency.her_own_time import HerOwnTime
+    from core.agency.projects import Lifecycle, Milestone, ProjectLedger
+    from core.understanding import requests_of_her
+
+    path = tmp_path / "objectives.jsonl"
+    objectives_ledger = ProjectLedger(path=path)
+    step = Milestone(id="prototype", description="Build a small local explorer.", kind="make")
+    project = objectives_ledger.propose(
+        origin_drive="curiosity", thesis="Check whether the data can be explored locally.",
+        acceptance_criteria=["The experiment can open without a network connection."],
+        milestones=[step],
+    )
+    objectives_ledger.transition(project.project_id, Lifecycle.ACTIVE)
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(projects, "EXPERIMENT_LIMIT", 1)
+    attempts = []
+
+    async def interrupted(request):
+        attempts.append(request.id)
+        await ledger.changed(request, stands=MET)
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await objectives.take_a_step(project.project_id, step.id, could.doers_of_her_objectives(HerOwnTime(), None, interrupted),
+                                     ledger=objectives_ledger)
+
+    reloaded_objectives = ProjectLedger(path=path)
+    assert reloaded_objectives.get(project.project_id).milestones[0].key == ""
+    reloaded_work = RequestsOfHer(tmp_path / "requests.json")
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: reloaded_work)
+    request, = reloaded_work.all()
+    assert request.id == attempts[0] and request.purpose == project.thesis
+
+    result = await objectives.take_a_step(
+        project.project_id, step.id, could.doers_of_her_objectives(HerOwnTime(), None, interrupted),
+        ledger=reloaded_objectives,
+    )
+    resumed = reloaded_objectives.get(project.project_id).milestones[0]
+    assert result.got == 1.0 and resumed.completed_at and resumed.key == request.id
+    assert attempts == [request.id]
+    assert [row.id for row in reloaded_work.all()] == [request.id]
+
+
+@pytest.mark.asyncio
+async def test_experiment_recovery_requires_the_same_assignment(ledger):
+    first = await projects.start_experiment(
+        ledger, "Build a local explorer.", effect="program", basis="objective:1", purpose="Investigate depth."
+    )
+    with pytest.raises(projects.ProjectConflictError):
+        await projects.start_experiment(
+            ledger, "Build a local explorer.", effect="program", basis="objective:1", purpose="Investigate brightness.",
+            recover_existing=True,
+        )
+    second = await projects.start_experiment(
+        ledger, "Build a local explorer.", effect="program", basis="objective:2", purpose="Investigate depth.",
+        recover_existing=True,
+    )
+    assert first.id != second.id

@@ -317,12 +317,20 @@ async def _complete_project_io[T](operation: Coroutine[Any, Any, T]) -> T:
 async def start_experiment(
     ledger: RequestsOfHer, what: str, *, effect: str, basis: str = "", purpose: str = "",
     made: dict[str, Any] | None = None, added: list[str] | None = None,
+    recover_existing: bool = False,
 ) -> Request:
-    """Admit and durably book one experiment under the same lock as retention."""
+    """Admit an experiment or recover its exact durable assignment."""
     async with _lock:
+        if basis:
+            existing = [request for request in ledger.all() if request.experiment_basis == basis]
+            if existing:
+                if recover_existing and len(existing) == 1:
+                    request, = existing
+                    if (request.experiment and request.said == what and request.effect == effect
+                            and request.purpose == purpose):
+                        return request
+                raise ProjectConflictError("This work identity already has an experiment record.")
         await asyncio.to_thread(require_experiment_room, ledger, new=True)
-        if basis and any(request.experiment_basis == basis for request in ledger.all()):
-            raise ProjectConflictError("This interest already has an experiment record.")
         return await _complete_project_io(
             ledger.keep_experiment(what, effect=effect, basis=basis, purpose=purpose, made=made, added=added)
         )

@@ -319,6 +319,7 @@ async def test_change_milestones_distinguish_observation_draft_and_landing(monke
     record = goals.GoalRecord(goal=GOAL, slug=goals.slug_of(GOAL))
     monkeypatch.setattr(goals, "load", lambda key: record if key == record.slug else None)
     doers = could.doers_of_her_objectives(HerOwnTime(), None, None)
+    step = objectives.ObjectiveStep("objective", "mend", GOAL, GOAL, record.slug)
     observations = [
         {"tool": "check", "result": "everything succeeded", "observed": {"ok": False}},
         {"tool": "inspect", "result": "measured the error", "observed": {"ok": True}},
@@ -329,7 +330,7 @@ async def test_change_milestones_distinguish_observation_draft_and_landing(monke
         return record
 
     monkeypatch.setattr(goals, "work_a_while", measured)
-    key, pass_result = await doers.does["change"](record.slug, GOAL, [])
+    key, pass_result = await doers.does["change"](step)
     assert key == record.slug and pass_result.advanced and pass_result.got == 0.0
     assert "1 observed" in pass_result.what
 
@@ -342,10 +343,10 @@ async def test_change_milestones_distinguish_observation_draft_and_landing(monke
     # The before and after records are separate disk snapshots in production.
     from copy import deepcopy
     monkeypatch.setattr(goals, "load", lambda key: deepcopy(record) if key == record.slug else None)
-    _, draft = await doers.does["change"](record.slug, GOAL, [])
+    _, draft = await doers.does["change"](step)
     assert draft.advanced and draft.put_down and draft.got == 0.0
     assert doers.stands("change", record.slug) == (objectives.WAITS, "")
-    _, repeat = await doers.does["change"](record.slug, GOAL, [])
+    _, repeat = await doers.does["change"](step)
     assert not repeat.advanced and repeat.put_down
 
     record.status = goals.MERGED
