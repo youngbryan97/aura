@@ -13,6 +13,7 @@ import time
 from copy import deepcopy
 from typing import Any, Dict
 
+from core.agency.task_recovery import current_task_scope
 from core.governance_context import local_internal_governed_scope
 from core.runtime.errors import record_degradation
 from core.runtime.executors import run_durable_receipt_io, run_durable_receipt_io_sync
@@ -82,8 +83,10 @@ class _KeepsTheTaskLedger:
         task_id: str,
         entry: Dict[str, Any],
     ) -> tuple[int, dict[str, Any]]:
+        scope = current_task_scope()
         with self._lock:
             payload = dict(entry)
+            payload["task_scope"] = scope
             payload.setdefault("task_id", task_id)
             payload.setdefault("updated_at", time.time())
             self._active_tasks[task_id] = payload

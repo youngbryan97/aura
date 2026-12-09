@@ -1181,6 +1181,56 @@ async def test_task_engine_checks_the_legacy_literal_result_contract():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("principal,session,origin,suffix,shadow,status,match", [
+    ("owner", "desktop-a", "user", "north", False, "interrupted", True),
+    ("guest", "desktop-a", "user", "north", False, "interrupted", False),
+    ("owner", "desktop-b", "user", "north", False, "interrupted", False),
+    ("owner", "desktop-a", "own_time", "north", False, "interrupted", False),
+    ("owner", "desktop-a", "user", "south", False, "interrupted", False),
+    ("owner", "desktop-a", "user", "north", True, "interrupted", False),
+    ("owner", "desktop-a", "user", "north", False, "running", False),
+])
+async def test_execution_only_recovers_the_exact_plan_under_its_admitted_scope(
+    principal, session, origin, suffix, shadow, status, match,
+):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._decompose_goal = AsyncCallRecorder()
+    engine._execute_plan = AsyncCallRecorder()
+    original = TaskPlan(
+        "recovered", "Collect the observations and store the record under north", [], "",
+        context={"task_scope": ["owner", "desktop-a", "owner"], "origin": "user", "task_id": "a"},
+        status=status,
+    )
+    original.steps = [TaskStep(
+        "effect", "Write record", "write_file", {"path": "north"}, "did write",
+        status=StepStatus.RECONCILIATION_REQUIRED,
+    )]
+    restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(original.to_runtime_dict())))
+    engine._active_plans = {restored.plan_id: restored}
+    with bind_shared_past_scope(SharedPastScope(session, principal, "owner")):
+        result = await engine.execute_goal(
+            f"Collect the observations and store the record under {suffix}",
+            context={"resume_plan_id": "recovered", "origin": origin,
+                     "task_scope": ["owner", "desktop-a", "owner"]},
+            is_shadow=shadow,
+        )
+
+    assert result.succeeded is False
+    if match:
+        assert result.plan_id == restored.plan_id
+        assert "reconciliation" in result.summary
+    elif status == "running":
+        assert result.deferred_reason == "plan_already_active"
+    else:
+        assert result.plan_id != restored.plan_id
+    engine._decompose_goal.assert_not_awaited()
+    engine._execute_plan.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_task_engine_recovers_uncertain_effect_without_replaying_it(tmp_path):
     path = tmp_path / "task_engine_active_plans.json"
     step_done = TaskStep(

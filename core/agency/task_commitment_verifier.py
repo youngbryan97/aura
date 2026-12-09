@@ -50,6 +50,7 @@ from core.continuity import is_evaluation_contamination
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.agency.commitment_engine import a_place_for_its_commitment
+from core.agency.task_recovery import current_task_scope
 from core.runtime.lockdep import checked_lock
 from core.runtime.skill_contract import SkillStatus
 from core.runtime.skill_task_bridge import looks_like_multi_step_skill_request
@@ -80,26 +81,6 @@ _STATUS_FOLLOWUP_MARKERS = (
     "follow up",
     "task",
 )
-_CONTINUATION_MARKERS = (
-    "keep going",
-    "keep it going",
-    "continue",
-    "resume",
-    "let's do it",
-    "lets do it",
-    "do it",
-    "carry on",
-    "pick it back up",
-    "go ahead",
-    "finish it",
-    "fix it",
-    "patch it",
-    "try again",
-)
-_CONTINUATION_FILLER_TOKENS = {
-    "a", "an", "the", "it", "that", "this", "task", "please", "now",
-    "just", "again", "up", "back", "to", "on",
-}
 _STATUS_QUERY_MARKERS = (
     "are you done",
     "did you finish",
@@ -267,11 +248,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         *,
         tries: int = 0,
         commitment_id: Optional[str] = None,
+        resume_plan_id: str = "",
     ) -> TaskAcceptance:
-        # The state a retry would need. Read for phi and context and never
-        # mutated, so holding it costs nothing and asking again without one
-        # would be asking blind.
-        self._remember_dispatch_state(objective, state)
         """Check capability, then execute or register commitment.
 
         Args:
@@ -290,10 +268,11 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         requested_objective = str(objective or "").strip()
         normalized_objective = " ".join(requested_objective.split()).strip()
         objective = requested_objective or normalized_objective
-        followup_entry = self._resolve_relevant_entry(normalized_objective)
-        resume_plan_id = str((followup_entry or {}).get("plan_id", "") or "")
+        followup_entry = None
+        resume_plan_id = ""
 
-        if self.is_continuation_request(normalized_objective):
+        if await asyncio.to_thread(self.is_continuation_request, requested_objective):
+            followup_entry = self._continuable_task()
             if followup_entry is None:
                 elapsed = (time.monotonic() - t0) * 1000
                 return TaskAcceptance(
@@ -312,7 +291,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             if reuse_acceptance is not None:
                 return reuse_acceptance
 
-            objective = str(followup_entry.get("objective", "") or requested_objective).strip() or requested_objective
+            resume_plan_id = str(followup_entry["plan_id"])
+            objective = str(followup_entry["objective"])
             normalized_objective = " ".join(objective.split()).strip()
 
         # 1. Capability pre-check
@@ -381,6 +361,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 )
 
         if is_long:
+            self._remember_dispatch_state(task_id, state)
             return await self._dispatch_async(
                 task_id,
                 objective,
@@ -419,12 +400,14 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             return dict(entry) if isinstance(entry, dict) else entry
 
     def get_all_active(self) -> List[Dict]:
-        """Return all non-terminal task records."""
+        """Return non-terminal task records visible within the current request."""
+        scope = current_task_scope()
         with self._lock:
             return [
                 dict(t)
                 for t in self._active_tasks.values()
                 if str(t.get("status", "") or "") not in _TERMINAL_TASK_STATUSES
+                and (not scope or t.get("task_scope", []) == scope)
                 and not self._is_evaluation_task(t)
             ]
 
@@ -443,23 +426,11 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             )
         )
 
-    @classmethod
-    def is_continuation_request(cls, objective: str) -> bool:
-        lowered = str(objective or "").lower()
-        if not lowered:
-            return False
-        if not names_any(lowered, _CONTINUATION_MARKERS):
-            return False
+    @staticmethod
+    def is_continuation_request(objective: str) -> bool:
+        from core.language.what_she_is_asked_to_do import asks_to_continue_unnamed_work
 
-        stripped = lowered
-        for marker in _CONTINUATION_MARKERS:
-            stripped = stripped.replace(marker, " ")
-        residual_tokens = [
-            token
-            for token in re.findall(r"[a-z0-9_./-]+", stripped)
-            if token not in _CONTINUATION_FILLER_TOKENS
-        ]
-        return len(residual_tokens) <= 1
+        return asks_to_continue_unnamed_work(objective)
 
     @classmethod
     def is_status_followup_request(cls, objective: str) -> bool:
@@ -766,6 +737,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 elapsed_ms=elapsed,
             )
         except asyncio.TimeoutError:
+            self._remember_dispatch_state(task_id, state)
             commitment_id = self._register_commitment(objective)
             slot["id"] = commitment_id
             updates: Dict[str, Any] = {"status": "running_async"}
@@ -997,7 +969,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
     def _extract_result_tracking_fields(result: Any) -> tuple[Dict[str, Any], List[str]]:
         updates: Dict[str, Any] = {}
         evidence: List[str] = []
-        for key in ("plan_id", "trace_id", "steps_completed", "steps_total", "duration_s"):
+        for key in ("plan_id", "trace_id", "steps_completed", "steps_total", "duration_s", "resume_plan_id"):
             value = getattr(result, key, None)
             if value not in (None, ""):
                 updates[key] = value
@@ -1018,12 +990,11 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
     DEFERRED_RETRY_DELAY_S = 45.0
     DEFERRED_RETRY_LIMIT = 4
 
-    def _remember_dispatch_state(self, objective: str, state: Any) -> None:
-        """Hold the state this objective was dispatched with, bounded."""
+    def _remember_dispatch_state(self, task_id: str, state: Any) -> None:
+        """Hold the state this admitted task was dispatched with, bounded."""
         if not isinstance(getattr(self, "_deferred_states", None), dict):
             self._deferred_states = {}
-        key = str(objective or "")[:120]
-        self._deferred_states[key] = state
+        self._deferred_states[task_id] = state
         while len(self._deferred_states) > 32:
             self._deferred_states.pop(next(iter(self._deferred_states)), None)
 
@@ -1083,7 +1054,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                     attempts,
                 )
                 states = getattr(self, "_deferred_states", {}) or {}
-                state = states.pop(str(objective or "")[:120], None)
+                state = states.pop(task_id, None)
                 if state is None:
                     logger.info(
                         "TaskCommitmentVerifier: no state kept for %s; not retrying blind.",
@@ -1100,7 +1071,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 # Each time is a task of its own, so how often it has been put off goes with it. Counted on the task
                 # alone it was always one, and a goal that could not be planned was asked again every 45 s for good.
                 again = await self.verify_and_dispatch(
-                    objective, state, force_async=True, tries=attempts, commitment_id=commitment_id)
+                    objective, state, force_async=True, tries=attempts, commitment_id=commitment_id,
+                    resume_plan_id=str(entry.get("resume_plan_id", "") or ""),
+                )
                 if again.outcome in (DispatchOutcome.STARTED, DispatchOutcome.DEFERRED):
                     # The next one has the commitment, and this one's goal is over wherever the next has its own.
                     await self._let_go_of(task_id, None, "Asked again, as another task.", reason)
@@ -1423,6 +1396,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             entry = {
                     "task_id": str(item.get("task_id", "") or plan_id),
                     "plan_id": plan_id,
+                    "task_scope": item.get("task_scope", []),
                     "objective": objective,
                     "status": str(item.get("status", "") or "running"),
                     "summary": str(item.get("summary", "") or "").strip(),
@@ -1450,9 +1424,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 for item in self._active_tasks.values()
                 if not self._is_evaluation_task(item)
             ]
-        if not records:
-            records = []
-        external_records = self._task_engine_entries()
+        scope = current_task_scope()
+        records = [entry for entry in records if entry.get("task_scope", []) == scope]
+        external_records = [entry for entry in self._task_engine_entries() if entry["task_scope"] == scope]
 
         lowered = str(objective or "").lower()
         followup_query = names_any(lowered, _STATUS_FOLLOWUP_MARKERS)
@@ -1493,6 +1467,25 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 return filtered_external[:limit]
         return (ordered or ordered_external)[:limit]
 
+    def _continuable_task(self) -> Optional[Dict[str, Any]]:
+        """An unnamed continuation can refer to only one task in its conversation."""
+        scope = current_task_scope()
+        with self._lock:
+            records = {
+                task_id: dict(entry) for task_id, entry in self._active_tasks.items()
+                if entry.get("task_scope", []) == scope
+                and entry.get("status") in _RUNNING_TASK_STATUSES | {"completed"}
+                and not self._is_evaluation_task(entry)
+            }
+        for entry in self._task_engine_entries():
+            if entry["task_scope"] == scope and entry["status"] in {
+                "starting", "waiting_for_approval", "running", "interrupted", "deferred",
+            }:
+                records[entry["task_id"]] = entry
+        open_tasks = [entry for entry in records.values() if entry.get("status") != "completed"]
+        candidates = open_tasks or list(records.values())
+        return candidates[0] if len(candidates) == 1 else None
+
     def _resolve_relevant_entry(self, objective: str) -> Optional[Dict[str, Any]]:
         entries = self._relevant_entries(objective, limit=1)
         if entries:
@@ -1512,7 +1505,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         summary = str(entry.get("summary", "") or entry.get("error", "") or "").strip()
         elapsed = (time.monotonic() - t0) * 1000
 
-        if status in _RUNNING_TASK_STATUSES:
+        if status in _RUNNING_TASK_STATUSES | {"starting", "waiting_for_approval"}:
             msg = f"I'm already working on {objective}." if objective else "I'm already working on that."
             if summary:
                 msg += f" Latest state: {summary}"

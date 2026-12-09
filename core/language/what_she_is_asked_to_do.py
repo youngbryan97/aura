@@ -315,6 +315,56 @@ def referential_action_predicate(text: str) -> str | None:
     return act.lemma_.casefold()
 
 
+def asks_to_continue_unnamed_work(text: str) -> bool:
+    """Read a complete continuation request that names no separate object or task."""
+    document = _parse(text.strip()) if text.strip() else None
+    if document is None or len(tuple(document.sents)) != 1:
+        return False
+    acts = tuple(_acts_in(document))
+    if len(acts) != 1 or any(_acts_in(document, denied=True)):
+        return False
+    root, = acts
+    quoted = quotation_spans(text.strip())
+    if root != next(document.sents).root or any(start <= root.idx < stop for start, stop in quoted):
+        return False
+
+    def operands(verb: Any) -> list[Any]:
+        return [word for word in verb.children if word.dep_ not in {"aux", "punct", "intj"}
+                and not (word.dep_ == "nsubj" and _the_addressee(word))]
+
+    def back_reference(word: Any) -> bool:
+        return (word.pos_ == "PRON" and not any(not child.is_punct for child in word.children)
+                and ("Neut" in word.morph.get("Gender") or "Dem" in word.morph.get("PronType")))
+
+    def bare_do(verb: Any, words: list[Any]) -> bool:
+        return (verb.lemma_ == "do" and len(words) == 1 and words[0].dep_ in {"obj", "dobj"}
+                and back_reference(words[0]))
+
+    words = operands(root)
+    if root.lemma_ in {"continue", "resume"}:
+        return not words or (len(words) == 1 and (
+            words[0].dep_ in {"obj", "dobj"} and back_reference(words[0])
+            or words[0].dep_ == "prt" and words[0].lemma_ == "on"
+        ))
+    if bare_do(root, words):
+        return True
+    if len(words) != 1:
+        return False
+    clause, = words
+    if root.lemma_ == "keep" and clause.lemma_ == "go" and clause.tag_ == "VBG":
+        complement = operands(clause)
+        return (clause.dep_ == "xcomp" and not complement
+                or clause.dep_ == "ccomp" and len(complement) == 1
+                and complement[0].dep_ == "nsubj" and back_reference(complement[0]))
+    if root.lemma_ == "let" and _what_it_lets_be_done(clause):
+        subject = _subject(clause)
+        return (
+            subject.pos_ == "PRON" and subject.lemma_ == "us"
+            and bare_do(clause, [word for word in operands(clause) if word != subject])
+        )
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class JointActionQuestion:
     """The exact action and participants in a direct question."""

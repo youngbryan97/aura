@@ -16,6 +16,7 @@ from typing import Any
 
 from core.agency.capability_system import get_capability_manager
 from core.agency.safety_registry import get_safety_registry
+from core.agency.task_recovery import current_task_scope
 from core.agency.task_result_bindings import (
     AttributedSourceText,
     ResultBinding,
@@ -309,6 +310,7 @@ class TaskResult:
     duration_s: float = 0.0
     deferred_reason: str = ""
     completion_status: SkillStatus | None = None
+    resume_plan_id: str = ""
 
 
 # ── The Engine ────────────────────────────────────────────────────────────────
@@ -333,14 +335,6 @@ def _matched_skills_from_context(context: dict[str, Any] | None) -> list[str]:
     if not isinstance(context, dict):
         return []
     return normalize_matched_skills(context.get("matched_skills"))
-
-
-def _goal_overlap_score(a: str, b: str) -> float:
-    tokens_a = set(re.findall(r"[a-z0-9_./-]+", str(a or "").lower()))
-    tokens_b = set(re.findall(r"[a-z0-9_./-]+", str(b or "").lower()))
-    if not tokens_a or not tokens_b:
-        return 0.0
-    return len(tokens_a & tokens_b) / max(1, len(tokens_b))
 
 
 def _not_planned(engine: Any, goal: str, plan_id: str, context: dict | None, why: str) -> TaskPlan:
@@ -659,32 +653,23 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 logger.debug("TaskEngine: recovered plan state sync skipped: %s", exc)
         self._persist_active_plans()
 
-    def _find_resume_candidate(self, goal: str, context: dict[str, Any] | None) -> TaskPlan | None:
-        ctx = dict(context or {})
-        requested_plan_id = str(ctx.get("resume_plan_id", "") or "").strip()
-        if requested_plan_id:
-            candidate = self._active_plans.get(requested_plan_id)
-            if candidate is not None and candidate.status not in self.TERMINAL_PLAN_STATUSES:
-                return candidate
-
-        task_id = str(ctx.get("task_id", "") or "").strip()
-        best_match: TaskPlan | None = None
-        best_score = 0.0
-        for plan in list(self._active_plans.values()):
-            if plan.status in self.TERMINAL_PLAN_STATUSES:
-                continue
-            score = 0.0
-            if task_id and str(plan.context.get("task_id", "") or "").strip() == task_id:
-                score += 1.0
-            score += _goal_overlap_score(plan.goal, goal)
-            if plan.status == "interrupted":
-                score += 0.2
-            if score > best_score:
-                best_score = score
-                best_match = plan
-        if best_score >= 0.65:
-            return best_match
-        return None
+    def _recovery_candidates(self, context: dict[str, Any]) -> list[TaskPlan]:
+        """Read plans by durable identity within the caller's actual authority."""
+        requested = context.get("resume_plan_id")
+        scope = current_task_scope()
+        origin = self._context_origin(context)
+        return [
+            plan for plan in self._active_plans.values()
+            if plan.status not in self.TERMINAL_PLAN_STATUSES
+            and plan.context.get("task_scope", []) == scope
+            and self._context_origin(plan.context) == origin
+            and (
+                plan.plan_id == requested if requested else any(
+                    context.get(key) and context[key] == plan.context.get(key)
+                    for key in ("task_id", "commitment_id", "goal_id")
+                )
+            )
+        ]
 
     @staticmethod
     def _plan_summary(plan: TaskPlan) -> str:
@@ -902,7 +887,23 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         except (ImportError, AttributeError, KeyError, RuntimeError) as resilience_exc:
             logger.debug("Failed to perform resilience checks in TaskEngine: %s", resilience_exc)
 
-        plan = self._find_resume_candidate(goal, context)
+        context = {**(context or {}), "task_scope": current_task_scope()}
+        candidates = self._recovery_candidates(context)
+        plan = candidates[0] if len(candidates) == 1 else None
+        if (len(candidates) > 1 or (context.get("resume_plan_id") and plan is None)
+                or (plan is not None and (plan.goal != goal or plan.is_shadow != is_shadow))):
+            return TaskResult(
+                plan_id=requested_plan_id, goal=goal, succeeded=False, trace_id=trace_id,
+                summary="The request does not identify one matching saved plan in this conversation.",
+                steps_completed=0, steps_total=0,
+            )
+        if plan is not None and plan.status not in {"interrupted", "deferred"}:
+            return TaskResult(
+                plan_id=plan.plan_id, goal=plan.goal, succeeded=False, trace_id=trace_id,
+                summary="This plan is already active.",
+                steps_completed=len(plan.succeeded_steps), steps_total=len(plan.steps),
+                deferred_reason="plan_already_active",
+            )
         if plan is not None and any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
             return TaskResult(
                 plan_id=plan.plan_id, goal=plan.goal, succeeded=False, trace_id=trace_id,
@@ -1037,6 +1038,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         token = self._capability_manager.generate_token(tools_needed)
         plan.token_id = token.token_id
 
+        plan.status = "starting"
         self._active_plans[plan.plan_id] = plan
         await asyncio.to_thread(self._update_state_goals, plan)
         self._persist_plan_state(plan)
@@ -1101,6 +1103,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 steps_total=len(plan.steps),
                 trace_id=trace_id,
                 deferred_reason=deferred_reason,
+                resume_plan_id=plan.plan_id,
             )
 
         # 3. Synthesize result
@@ -1201,16 +1204,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         return [
             {
                 "plan_id": p.plan_id,
-                "goal": p.goal[:60],
+                "goal": p.goal,
                 "steps": [s.to_dict() for s in p.steps],
                 "status": p.status,
                 "summary": self._plan_summary(p),
                 "task_id": str(p.context.get("task_id", "") or p.plan_id),
                 "project_id": str(p.context.get("project_id", "") or ""),
+                "task_scope": list(p.context.get("task_scope", [])),
                 "trace_id": p.trace_id,
                 "steps_completed": len(p.succeeded_steps),
                 "steps_total": len(p.steps),
-                "resumable": p.status in {"interrupted", "waiting_for_approval", "pending"},
+                "resumable": p.status in {"interrupted", "deferred"},
             }
             for p in snapshot
         ]

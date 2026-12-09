@@ -380,7 +380,7 @@ async def test_task_commitment_verifier_preserves_structured_multiline_goal(monk
 
 
 @pytest.mark.asyncio
-async def test_task_commitment_verifier_continues_relevant_task_for_short_followup(monkeypatch, tmp_path):
+async def test_task_commitment_verifier_does_not_recreate_interrupted_task_from_its_preview(monkeypatch, tmp_path):
     tracker = _GoalTracker()
     task_engine = _FastTaskEngine()
 
@@ -415,9 +415,8 @@ async def test_task_commitment_verifier_continues_relevant_task_for_short_follow
 
     acceptance = await verifier.verify_and_dispatch("Let's do it", state=None)
 
-    assert acceptance.outcome == DispatchOutcome.COMPLETED
-    assert acceptance.objective == "Fix the failing pytest in core/runtime/conversation_support.py"
-    assert task_engine.goals[0][0] == "Fix the failing pytest in core/runtime/conversation_support.py"
+    assert acceptance.outcome == DispatchOutcome.FAILED
+    assert task_engine.goals == []
 
 
 @pytest.mark.asyncio
@@ -460,6 +459,50 @@ async def test_task_commitment_verifier_does_not_duplicate_running_task_on_conti
     assert acceptance.task_id == "task-live"
     assert "already working on" in acceptance.summary.lower()
     assert task_engine.goals == []
+
+
+@pytest.mark.parametrize(("said", "approved"), [
+    ("Can you continue it?", True),
+    ("Would you keep it going?", True),
+    ("Let's do it", True),
+    ("Continue on.", True),
+    ("Continue the physics search.", False),
+    ("Continue physics.", False),
+    ("Continue and replace the results.", False),
+    ("Do not continue.", False),
+    ("'Continue.'", False),
+])
+def test_unnamed_continuation_requires_the_complete_request(said, approved):
+    assert TaskCommitmentVerifier.is_continuation_request(said) is approved
+
+
+def test_continuation_requires_unique_work_within_the_current_session(tmp_path):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "task_commitment_state.json")
+    verifier._get_task_engine = lambda: None
+    owner = SharedPastScope("desktop-a", "owner", "owner")
+    other = SharedPastScope("desktop-b", "owner", "owner")
+    with bind_shared_past_scope(other):
+        verifier._store_task_entry("other", {"status": "running", "objective": "Lighthouse renderer"})
+    with bind_shared_past_scope(owner):
+        assert verifier._continuable_task() is None
+        assert "Lighthouse renderer" not in verifier.get_context_block()
+        verifier._store_task_entry("first", {"status": "running", "objective": "Pebble physics"})
+        assert verifier._continuable_task()["task_id"] == "first"
+        verifier._store_task_entry("second", {"status": "running", "objective": "Spindle CAD"})
+        assert verifier._continuable_task() is None
+
+
+def test_deferred_state_custody_uses_admitted_task_identity(tmp_path):
+    verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "task_commitment_state.json")
+    first_request, second_request = object(), object()
+
+    verifier._remember_dispatch_state("task-1", first_request)
+    verifier._remember_dispatch_state("task-2", second_request)
+
+    assert verifier._deferred_states.pop("task-1") is first_request
+    assert verifier._deferred_states["task-2"] is second_request
 
 
 @pytest.mark.asyncio
