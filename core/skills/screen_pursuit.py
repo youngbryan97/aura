@@ -1174,6 +1174,13 @@ async def pursue_on_screen(
             from .screen_pursuit_as_it_happens import looked_at_as_it_happens
             from .screen_pursuit_board_of_pieces import played_a_board_of_pieces
 
+            # A game this run handed to its own player, once it has come to an end of any kind, is what every later look
+            # of the run sees. LIVE 8 December 2026 a practice game kept at the end of her time, 15 moves in, was taken
+            # up again by the run's next two looks and ended each time with no move made; the run reported the last of
+            # those, as if it had moved nothing since it took the game up, and the call was made again from the start.
+            handed = drawn.get("board_of_pieces")
+            if handed and handed.get("ended"):
+                return {"board_of_pieces": dict(handed)}
             given_way = her_practice_gives_way()
             if given_way is not None:
                 drawn["board_of_pieces"] = dict(given_way)
