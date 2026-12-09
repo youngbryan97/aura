@@ -30,6 +30,7 @@ import json
 import os
 import random
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,13 @@ from core.brain.llm.model_artifact_profile import (  # noqa: E402
 from core.learning.cortex_generation_upgrade import (  # noqa: E402
     record_upgrade_candidate,
 )
-from core.runtime.atomic_writer import atomic_write_text  # noqa: E402
+from core.runtime.atomic_writer import atomic_write_bytes, atomic_write_text  # noqa: E402
+from core.runtime.file_read_gateway import (  # noqa: E402
+    StableFileIdentity,
+    StableFileReadError,
+    open_stable_readonly_binary,
+    read_stable_bytes,
+)
 from core.runtime.model_lane_control import (  # noqa: E402
     LaneClaim,
     estimate_model_job_footprint_gb,
@@ -69,6 +76,7 @@ DATA_DIR = TRAINING_DIR / "data"
 ADAPTER_DIR = TRAINING_DIR / "adapters" / "aura-personality"
 CRSM_DELTA_DATA_DIR = DATA_DIR / "crsm_delta"
 CRSM_DELTA_MANIFEST = DATA_DIR / "crsm_delta_manifest.json"
+_CRSM_DELTA_SPLITS = ("train", "valid")
 FUSED_BASE_DIR = TRAINING_DIR / "fused-model"
 CRSM_DATASET = REPO_DIR / "data" / "synthetic_training" / "lora_dataset.jsonl"
 CRSM_INTEGRATION_MANIFEST = DATA_DIR / "crsm_integration_manifest.json"
@@ -280,21 +288,37 @@ def _env_int(name: str, default: int, *, minimum: int = 0, maximum: int | None =
     return value
 
 
-def _jsonl_file_stats(path: Path) -> dict[str, Any]:
+def _observe_jsonl_file(path: Path) -> tuple[StableFileIdentity, dict[str, Any]]:
+    expected = StableFileIdentity.from_stat(path.lstat())
     digest = hashlib.sha256()
     lines = 0
-    with path.open("rb") as fh:
-        for raw in fh:
-            lines += 1
-            digest.update(raw)
-    stat = path.stat()
-    return {
+    remaining = expected.size
+    last_block = b""
+    with open_stable_readonly_binary(path, max_bytes=expected.size) as (handle, observed):
+        if observed != expected:
+            raise StableFileReadError("jsonl_changed_before_read", path)
+        while remaining:
+            last_block = handle.read(min(remaining, 1024 * 1024))
+            if not last_block:
+                raise StableFileReadError("jsonl_short_read", path)
+            digest.update(last_block)
+            lines += last_block.count(b"\n")
+            remaining -= len(last_block)
+    if StableFileIdentity.from_stat(path.lstat()) != observed:
+        raise StableFileReadError("jsonl_changed_during_read", path)
+    if last_block and not last_block.endswith(b"\n"):
+        lines += 1
+    return observed, {
         "path": str(path),
         "lines": lines,
-        "size": stat.st_size,
-        "mtime": stat.st_mtime,
+        "size": observed.size,
+        "mtime": observed.modified_ns / 1_000_000_000,
         "sha256": digest.hexdigest(),
     }
+
+
+def _jsonl_file_stats(path: Path) -> dict[str, Any]:
+    return _observe_jsonl_file(path)[1]
 
 
 def _example_key(example: dict[str, Any]) -> str:
@@ -374,6 +398,7 @@ def _file_sha256(path: Path) -> str:
 def build_crsm_delta_dataset(
     *,
     output_dir: Path = CRSM_DELTA_DATA_DIR,
+    manifest_path: Path | None = None,
     max_crsm_examples: int | None = None,
     retention_examples: int | None = None,
     valid_fraction: float = 0.1,
@@ -454,8 +479,9 @@ def build_crsm_delta_dataset(
             "valid": _jsonl_file_stats(valid_path),
         },
     }
-    CRSM_DELTA_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-    CRSM_DELTA_MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    manifest_path = manifest_path or CRSM_DELTA_MANIFEST
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(manifest_path, json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     print("\nBuilt CRSM delta dataset:")
     print(json.dumps(manifest["output"], indent=2, sort_keys=True))
     return manifest
@@ -528,6 +554,7 @@ def train_crsm_delta_lora(
     adapter_dir: Path | None = None,
     iters: int | None = None,
     max_seq_length: int | None = None,
+    sealed_manifest: dict[str, Any] | None = None,
 ) -> Path:
     """Run a real bounded LoRA update from current CRSM captures."""
     assert_adapter_matches_basis(ADAPTER_DIR, model_basis)
@@ -536,14 +563,25 @@ def train_crsm_delta_lora(
         sys.exit(f"CRSM delta training failed: no source adapter found under {ADAPTER_DIR}.")
 
     timestamp = time.strftime("%Y%m%d-%H%M%S")
-    adapter_dir = adapter_dir or (ADAPTER_DIR.parent / f"aura-personality-crsm-delta-{timestamp}")
-    adapter_dir.mkdir(parents=True, exist_ok=True)
+    if adapter_dir is None:
+        adapter_dir = Path(tempfile.mkdtemp(
+            prefix=f"aura-personality-crsm-delta-{timestamp}-",
+            dir=ADAPTER_DIR.parent,
+        ))
+    else:
+        adapter_dir.mkdir(parents=True, exist_ok=True)
 
     lora_config_path = ADAPTER_DIR / "lora_config.yaml"
     if not lora_config_path.exists():
         lora_config_path = ADAPTER_DIR / "lora_config.json"
     if not lora_config_path.exists():
         sys.exit(f"CRSM delta training failed: missing LoRA config under {ADAPTER_DIR}.")
+    import yaml
+
+    lora_config = read_stable_bytes(lora_config_path, max_bytes=1024 * 1024)
+    lora_options = yaml.safe_load(lora_config)
+    if not isinstance(lora_options, dict) or lora_options.get("hf_dataset"):
+        sys.exit("CRSM delta LoRA config must use the admitted local training splits.")
 
     iters = (
         _env_int("AURA_CRSM_DELTA_ITERS", 600, minimum=25, maximum=5000)
@@ -555,6 +593,26 @@ def train_crsm_delta_lora(
         if max_seq_length is None
         else max(128, int(max_seq_length))
     )
+    splits = {
+        split: _observe_jsonl_file(data_dir / f"{split}.jsonl")
+        for split in _CRSM_DELTA_SPLITS
+    }
+    split_stats = {split: observed[1] for split, observed in splits.items()}
+    if any(stats["lines"] <= 0 for stats in split_stats.values()):
+        sys.exit("CRSM delta training requires nonempty train and validation splits.")
+    if sealed_manifest is not None:
+        output = sealed_manifest.get("output", {})
+        if not isinstance(output, dict) or any(
+            output.get(split) != stats for split, stats in split_stats.items()
+        ):
+            sys.exit("CRSM delta splits differ from the admitted integration manifest.")
+        atomic_write_text(
+            adapter_dir / CRSM_DELTA_MANIFEST.name,
+            json.dumps(sealed_manifest, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+    run_config_path = adapter_dir / "admitted_lora_config.yaml"
+    atomic_write_bytes(run_config_path, lora_config)
     cmd = build_crsm_delta_train_command(
         base_model=base_model,
         data_dir=data_dir,
@@ -562,7 +620,7 @@ def train_crsm_delta_lora(
         resume_adapter_file=resume_adapter,
         iters=iters,
         max_seq_length=max_seq_length,
-        lora_config_path=lora_config_path,
+        lora_config_path=run_config_path,
     )
     atomic_write_text(
         adapter_dir / "training_config.json",
@@ -577,6 +635,8 @@ def train_crsm_delta_lora(
                 "max_seq_length": max_seq_length,
                 "source_adapter_file": str(resume_adapter.resolve(strict=True)),
                 "source_adapter_sha256": _file_sha256(resume_adapter),
+                "data_splits": split_stats,
+                "lora_config_sha256": hashlib.sha256(lora_config).hexdigest(),
             },
             indent=2,
             sort_keys=True,
@@ -594,6 +654,14 @@ def train_crsm_delta_lora(
     )
     if rc != 0:
         sys.exit(f"CRSM delta LoRA fine-tune failed (exit {rc}).")
+    if read_stable_bytes(run_config_path, max_bytes=len(lora_config)) != lora_config:
+        sys.exit("CRSM delta LoRA config changed during training.")
+    effective = _read_json(adapter_dir / "adapter_config.json")
+    if not isinstance(effective, dict) or effective.get("data") != str(data_dir) or effective.get("hf_dataset"):
+        sys.exit("CRSM delta trainer did not confirm use of the admitted local training splits.")
+    for split, admitted in splits.items():
+        if _observe_jsonl_file(data_dir / f"{split}.jsonl") != admitted:
+            sys.exit(f"CRSM delta {split} split changed during training.")
     if not (adapter_dir / "adapters.safetensors").exists():
         sys.exit(f"CRSM delta LoRA fine-tune ended without {adapter_dir / 'adapters.safetensors'}.")
     return adapter_dir
@@ -1006,12 +1074,13 @@ def record_crsm_delta_training_state(
     manifest_path: Path = CRSM_DELTA_MANIFEST,
     iters: int | None = None,
     max_seq_length: int | None = None,
+    sealed_manifest: dict[str, Any] | None = None,
 ) -> None:
     """Persist operator-visible evidence for the bounded CRSM delta run."""
     state_path = ADAPTER_DIR / "training_state.json"
     try:
         state = _read_json(state_path)
-        manifest = _read_json(manifest_path)
+        manifest = sealed_manifest if sealed_manifest is not None else _read_json(manifest_path)
         output = dict(manifest.get("output") or {})
         payload = {
             "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -1139,19 +1208,25 @@ def main() -> None:
     sealed_manifest: dict[str, Any] | None = None
 
     if args.crsm_delta:
-        sealed_manifest = build_crsm_delta_dataset(
-            max_crsm_examples=args.crsm_delta_max_examples,
-            retention_examples=args.crsm_delta_retention_examples,
-        )
-        adapter_dir = train_crsm_delta_lora(
-            base_model=base_model,
-            model_basis=model_basis,
-            data_dir=CRSM_DELTA_DATA_DIR,
-            iters=args.crsm_delta_iters,
-            max_seq_length=args.crsm_delta_max_seq_length,
-        )
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".crsm-delta-", dir=DATA_DIR) as name:
+            data_dir = Path(name)
+            sealed_manifest = build_crsm_delta_dataset(
+                output_dir=data_dir,
+                manifest_path=data_dir / CRSM_DELTA_MANIFEST.name,
+                max_crsm_examples=args.crsm_delta_max_examples,
+                retention_examples=args.crsm_delta_retention_examples,
+            )
+            adapter_dir = train_crsm_delta_lora(
+                base_model=base_model,
+                model_basis=model_basis,
+                data_dir=data_dir,
+                iters=args.crsm_delta_iters,
+                max_seq_length=args.crsm_delta_max_seq_length,
+                sealed_manifest=sealed_manifest,
+            )
         crsm_delta_adapter_dir = adapter_dir
-        crsm_marker_manifest = CRSM_DELTA_MANIFEST
+        crsm_marker_manifest = adapter_dir / CRSM_DELTA_MANIFEST.name
         crsm_marker_source = "training.train_and_fuse.crsm_delta"
     elif not args.skip_dataset:
         build_dataset()
@@ -1174,7 +1249,8 @@ def main() -> None:
         record_crsm_delta_training_state(
             adapter_dir=crsm_delta_adapter_dir,
             fused_path=fused_path,
-            manifest_path=CRSM_DELTA_MANIFEST,
+            manifest_path=crsm_marker_manifest,
+            sealed_manifest=sealed_manifest,
             iters=args.crsm_delta_iters or _env_int("AURA_CRSM_DELTA_ITERS", 600, minimum=25, maximum=5000),
             max_seq_length=(
                 args.crsm_delta_max_seq_length

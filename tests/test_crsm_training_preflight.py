@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -196,9 +199,11 @@ def test_build_crsm_delta_train_command_uses_real_resume_adapter(tmp_path):
     assert command[command.index("--max-seq-length") + 1] == "1024"
 
 
+@pytest.mark.parametrize("changed_split", [None, "train", "valid", "effective_data"])
 def test_crsm_delta_commits_basis_before_the_training_process_starts(
     monkeypatch,
     tmp_path,
+    changed_split,
 ):
     model = tmp_path / "model"
     source = tmp_path / "source-adapter"
@@ -210,6 +215,8 @@ def test_crsm_delta_commits_basis_before_the_training_process_starts(
     source_weights = b"source-adapter-weights"
     (source / "adapters.safetensors").write_bytes(source_weights)
     (source / "lora_config.yaml").write_text("lora_parameters: {}\n", encoding="utf-8")
+    for split in ("train", "valid"):
+        (data / f"{split}.jsonl").write_text('{"text": "selected input"}\n', encoding="utf-8")
     basis = model_basis.TrainingModelBasis(
         path=model,
         descriptor={"descriptor_sha256": "a" * 64},
@@ -219,16 +226,30 @@ def test_crsm_delta_commits_basis_before_the_training_process_starts(
     monkeypatch.setattr(train_and_fuse, "ADAPTER_DIR", source)
     monkeypatch.setattr(train_and_fuse, "assert_adapter_matches_basis", lambda *_a: None)
 
-    def _run(_command, **_kwargs):
+    def _run(command, **_kwargs):
         config = json.loads((output / "training_config.json").read_text(encoding="utf-8"))
         assert config["training_basis"]["descriptor_sha256"] == "a" * 64
         assert config["source_adapter_sha256"] == hashlib.sha256(source_weights).hexdigest()
+        assert command[command.index("--data") + 1] == str(data)
+        assert config["data_splits"]["train"]["sha256"] == hashlib.sha256(
+            (data / "train.jsonl").read_bytes()
+        ).hexdigest()
+        effective_dir = data / "wrong" if changed_split == "effective_data" else data
+        (output / "adapter_config.json").write_text(json.dumps({"data": str(effective_dir)}))
         (output / "adapters.safetensors").write_bytes(b"trained")
+        if changed_split == "train":
+            path = data / "train.jsonl"
+            path.write_bytes(path.read_bytes().replace(b"selected", b"replaced"))
+        elif changed_split == "valid":
+            path = data / "valid.jsonl"
+            replacement = path.with_suffix(".replacement")
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
         return 0
 
     monkeypatch.setattr(train_and_fuse, "_run", _run)
 
-    observed = train_and_fuse.train_crsm_delta_lora(
+    arguments = dict(
         base_model=model,
         model_basis=basis,
         data_dir=data,
@@ -236,8 +257,16 @@ def test_crsm_delta_commits_basis_before_the_training_process_starts(
         iters=25,
         max_seq_length=512,
     )
+    if changed_split == "effective_data":
+        with pytest.raises(SystemExit, match="did not confirm use of the admitted local training splits"):
+            train_and_fuse.train_crsm_delta_lora(**arguments)
+        return
+    if changed_split is not None:
+        with pytest.raises(SystemExit, match=f"{changed_split} split changed during training"):
+            train_and_fuse.train_crsm_delta_lora(**arguments)
+        return
 
-    assert observed == output
+    assert train_and_fuse.train_crsm_delta_lora(**arguments) == output
 
 
 def test_build_crsm_delta_dataset_adds_retention_and_provenance(monkeypatch, tmp_path):
@@ -280,6 +309,90 @@ def test_build_crsm_delta_dataset_adds_retention_and_provenance(monkeypatch, tmp
     assert manifest["output"]["train"]["lines"] > 0
     assert manifest["output"]["valid"]["lines"] > 0
     assert (data_dir / "crsm_delta_manifest.json").exists()
+
+
+def test_crsm_delta_pipeline_binds_native_training_and_credit_to_one_run(monkeypatch, tmp_path):
+    from core.consciousness import crsm_loop_monitor
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    legacy_manifest = data_dir / "crsm_delta_manifest.json"
+    legacy_manifest.write_text("earlier dataset")
+    source = tmp_path / "capture.jsonl"
+    source.write_text(
+        "".join(
+            json.dumps({"text": f"User: experience {i}\nAura: verified this experience {i}."}) + "\n"
+            for i in range(4)
+        ),
+    )
+    adapter = tmp_path / "base_adapter"
+    adapter.mkdir()
+    (adapter / "adapters.safetensors").write_bytes(b"source adapter")
+    (adapter / "lora_config.yaml").write_text("lora_parameters: {}\n")
+    basis = model_basis.TrainingModelBasis(
+        path=tmp_path / "model",
+        descriptor={"descriptor_sha256": "a" * 64},
+        descriptor_sha256="a" * 64,
+        source="test",
+    )
+    monkeypatch.setattr(train_and_fuse, "DATA_DIR", data_dir)
+    monkeypatch.setattr(train_and_fuse, "CRSM_DATASET", source)
+    monkeypatch.setattr(train_and_fuse, "CRSM_DELTA_MANIFEST", legacy_manifest)
+    monkeypatch.setattr(train_and_fuse, "ADAPTER_DIR", adapter)
+    monkeypatch.setattr(train_and_fuse, "resolve_training_model_basis", lambda *_a: basis)
+    monkeypatch.setattr(train_and_fuse, "assert_adapter_matches_basis", lambda *_a: None)
+    monkeypatch.setattr(train_and_fuse, "consume_inherited_pipeline_lane", lambda: False)
+    monkeypatch.setattr(train_and_fuse, "enforce_live_delegated_authority", lambda **_kw: None)
+    monkeypatch.setattr(train_and_fuse, "enforce_training_preflight", lambda **_kw: None)
+    monkeypatch.setattr(train_and_fuse, "fuse_adapter", lambda **_kw: tmp_path / "fused")
+    monkeypatch.setattr(train_and_fuse, "verify_load", lambda *_a: None)
+    monkeypatch.setattr(train_and_fuse, "publish_manifest", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["train_and_fuse.py", "--crsm-delta", "--crsm-delta-retention-examples", "0"],
+    )
+    used = []
+    consumed = []
+
+    def _run(command, **_kwargs):
+        run_dir = Path(command[command.index("--data") + 1])
+        output = Path(command[command.index("--adapter-path") + 1])
+        assert run_dir.parent == data_dir
+        assert run_dir.stat().st_mode & 0o777 == 0o700
+        assert {path.name for path in run_dir.glob("*.jsonl")} == {"train.jsonl", "valid.jsonl"}
+        admitted_config = Path(command[command.index("-c") + 1])
+        assert admitted_config.parent == output
+        assert admitted_config.read_bytes() == (adapter / "lora_config.yaml").read_bytes()
+        (output / "adapter_config.json").write_text(json.dumps({"data": str(run_dir)}))
+        (output / "adapters.safetensors").write_bytes(b"trained")
+        used.append((run_dir, output))
+        return 0
+
+    def _mark(**receipt):
+        consumed.append(receipt)
+        return True
+
+    monkeypatch.setattr(train_and_fuse, "_run", _run)
+    monkeypatch.setattr(
+        crsm_loop_monitor, "get_crsm_loop_monitor", lambda: SimpleNamespace(mark_dataset_consumed=_mark),
+    )
+
+    train_and_fuse.main()
+    train_and_fuse.main()
+
+    assert legacy_manifest.read_text() == "earlier dataset"
+    assert len({run_dir for run_dir, _ in used}) == 2
+    assert len({output for _, output in used}) == 2
+    assert len(consumed) == 2
+    for (run_dir, output), receipt in zip(used, consumed, strict=True):
+        assert not run_dir.exists()
+        manifest_path = output / legacy_manifest.name
+        assert receipt["manifest_path"] == str(manifest_path)
+        manifest = json.loads(manifest_path.read_text())
+        config = json.loads((output / "training_config.json").read_text())
+        assert config["data_splits"] == {split: manifest["output"][split] for split in ("train", "valid")}
+        assert receipt["expected_dataset_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
 
 
 def test_resume_training_parses_zenith_resume_log(monkeypatch, tmp_path):
