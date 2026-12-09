@@ -10,8 +10,10 @@ import hashlib
 import json
 import math
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import islice
+from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 
@@ -21,7 +23,15 @@ from core.learning.semantic_conditioned_relations import (
 )
 from core.learning.semantic_context_binding import BindingContext, BindingRole, ContextReferent
 from core.learning.semantic_program_floor import semantic_primitive_type_signature
-from core.learning.semantic_relational_pointer import semantic_role_features
+from core.learning.semantic_relational_pointer import (
+    RelationalBindingPointer,
+    semantic_role_features,
+)
+
+if TYPE_CHECKING:
+    from core.learning.semantic_binding_invariance import BindingNuisanceProjection
+    from core.learning.semantic_native_operation_field import NativeOperationField
+    from core.learning.semantic_program_ir import TokenSpan
 
 
 @dataclass(frozen=True)
@@ -37,7 +47,7 @@ class ProgramChartChoices:
     chart: object
     graphs: tuple[ProgramGraphChoice, ...]
 
-    def receipt(self):
+    def receipt(self) -> dict[str, Any]:
         chart = self.chart
         return {"operations": [(node.operation, node.span.start, node.span.end) for node in self.nodes],
             "options": [[[(score, register, span.start, span.end) for score, register, span in slot]
@@ -53,8 +63,8 @@ class ProgramChartChoices:
                 "comparison": graph.comparison} for graph in self.graphs]}
 
 
-def program_chart_edge_scores(pointer, states, proposal, *, source_id, input_spans, inputs,
-                              nuisance_projection=None, batch_size=16):
+def program_chart_edge_scores(pointer: RelationalBindingPointer, states: mx.array, proposal: ProgramChartChoices, *, source_id: str, input_spans: Sequence[TokenSpan], inputs: Sequence[Any],
+                              nuisance_projection: BindingNuisanceProjection | None = None, batch_size: int = 16) -> mx.array:
     """Condition each public mention/definition exactly as the runtime does."""
     nodes, chart = proposal.nodes, proposal.chart
     if (states.ndim != 3 or states.shape[1:] != (pointer.depths, pointer.hidden_width)
@@ -73,7 +83,7 @@ def program_chart_edge_scores(pointer, states, proposal, *, source_id, input_spa
     context = BindingContext(records, {name: None for name in types})
     roles, operations, mentions, locations = [], [], [], []
     observed = {}
-    def observe(span):
+    def observe(span: TokenSpan) -> mx.array:
         span.validate_bound(len(states))
         if span not in observed:
             value = mx.mean(states[span.start:span.end], axis=0)
@@ -105,7 +115,7 @@ def program_chart_edge_scores(pointer, states, proposal, *, source_id, input_spa
     adjacency[:len(roles), len(roles):] = allowed.astype(mx.float32)
     adjacency[len(roles):, :len(roles)] = allowed.T.astype(mx.float32)
     features = semantic_role_features(roles)
-    def encode(values, kind):
+    def encode(values: Sequence[mx.array], kind: str) -> mx.array:
         gate = pointer.lora_depth_filler if kind == "candidate" else pointer.lora_depth_query
         return pointer._pool(mx.stack(values), gate) @ getattr(pointer, "lora_" + kind)
     operations = encode(operations, "operation")
@@ -136,12 +146,12 @@ class GroundedProgramSupervision:
     charts: tuple[ProgramChartChoices, ...]
     mining: dict
 
-    def receipt(self):
+    def receipt(self) -> dict[str, Any]:
         return {"source_id": self.source_id, "input_spans": [(span.start, span.end) for span in self.input_spans],
             "inputs": self.inputs, "charts": [chart.receipt() for chart in self.charts], "mining": self.mining}
 
     @classmethod
-    def from_receipt(cls, value):
+    def from_receipt(cls, value: Mapping[str, Any]) -> GroundedProgramSupervision:
         from core.learning.semantic_argument_chart import ScoredArgumentChart
         from core.learning.semantic_program_ir import TokenSpan
         from core.learning.semantic_program_transducer_fitting import (
@@ -170,7 +180,7 @@ class GroundedProgramSupervision:
             tuple(tuple(item) if isinstance(item, list) else item for item in value["inputs"]),
             tuple(proposals), value["mining"])
 
-    def validate(self, operation_field, token_count):
+    def validate(self, operation_field: NativeOperationField, token_count: int) -> None:
         from core.learning.semantic_native_operation_field import operation_span_inventory
 
         spans = set(operation_span_inventory(token_count, operation_field.max_span_tokens, self.input_spans))
@@ -211,7 +221,7 @@ class GroundedProgramSupervision:
         if not positives:
             raise ValueError("complete-program fitting needs a proven positive")
 
-    def source_loss(self, pointer, operation_field, states, *, nuisance_projection=None):
+    def source_loss(self, pointer: RelationalBindingPointer, operation_field: NativeOperationField, states: mx.array, *, nuisance_projection: BindingNuisanceProjection | None = None) -> mx.array:
         graph_scores, positives = [], []
         operation_spans = tuple(dict.fromkeys(node.span for proposal in self.charts for node in proposal.nodes))
         operation_energy = operation_field(states, operation_spans)
@@ -244,7 +254,7 @@ class GroundedProgramSupervision:
         return mx.logsumexp(scores) - mx.logsumexp(scores[mx.array(positives, dtype=mx.int32)])
 
 
-def _source_program_context(parent, item, max_charts):
+def _source_program_context(parent: Any, item: Any, max_charts: int) -> tuple[Any, ...]:
     from core.learning.semantic_graph_counterexamples import argument_graph_program
     from core.learning.semantic_joint_graph_learning import align_source_input_registers
     from core.learning.semantic_program_transducer_fitting import _OperationNode
@@ -269,7 +279,7 @@ def _source_program_context(parent, item, max_charts):
     return parent, spans, arguments, public, target_nodes, target_args, target
 
 
-def revalidate_grounded_program_supervision(parent, item, programs, *, max_charts, max_graphs):
+def revalidate_grounded_program_supervision(parent: Any, item: Any, programs: GroundedProgramSupervision, *, max_charts: int, max_graphs: int) -> GroundedProgramSupervision:
     """Rebuild public factors and reprove stored meanings before changing custody."""
     from core.learning.semantic_graph_counterexamples import (
         argument_graph_program,
@@ -322,7 +332,7 @@ def revalidate_grounded_program_supervision(parent, item, programs, *, max_chart
     return replace(programs, charts=tuple(proposals), mining=mining)
 
 
-def mine_grounded_program_supervision(parent, item, *, max_charts=4, max_graphs=4, max_seconds=5.):
+def mine_grounded_program_supervision(parent: Any, item: Any, *, max_charts: int = 4, max_graphs: int = 4, max_seconds: float = 5.) -> GroundedProgramSupervision:
     """Freeze public competitors first; use source annotations only for labels.
 
     The source target chart is added for fitting and explicitly recorded. It
@@ -339,7 +349,7 @@ def mine_grounded_program_supervision(parent, item, *, max_charts=4, max_graphs=
     if type(max_graphs) is not int or max_graphs < 1 or not math.isfinite(max_seconds) or max_seconds <= 0:
         raise ValueError("complete-program mining requires bounded source-training inputs")
     deadline = time.monotonic() + max_seconds
-    def remaining():
+    def remaining() -> float:
         allowance = deadline - time.monotonic()
         if allowance <= 0:
             raise TimeoutError("complete-program source mining exhausted its allowance")
@@ -430,12 +440,12 @@ def mine_grounded_program_supervision(parent, item, *, max_charts=4, max_graphs=
     return GroundedProgramSupervision(item.ir.source_text_sha256, spans, item.public_inputs, tuple(proposals), mining)
 
 
-def program_supervision_digest(sources):
+def program_supervision_digest(sources: Mapping[str, GroundedProgramSupervision]) -> str:
     return hashlib.sha256(json.dumps([sources[key].receipt() for key in sorted(sources)],
         sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
-def program_objective_contract(sources, weight):
+def program_objective_contract(sources: Mapping[str, GroundedProgramSupervision], weight: float) -> dict[str, Any]:
     if not math.isfinite(weight) or weight <= 0:
         raise ValueError("complete-program objective needs a positive finite weight")
     return {"schema": "aura.grounded_complete_program_objective.v1",

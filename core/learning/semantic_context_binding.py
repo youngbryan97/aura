@@ -9,17 +9,22 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from core.learning.semantic_argument_optimization import (
     ArgumentOptimizationIncompleteError,
     solve_factored_binary_assignment,
 )
 from core.verify.invariants import invariant
+
+if TYPE_CHECKING:
+    from core.learning.semantic_argument_optimization import ArgumentAssignment
 
 SourceKey = tuple[str, str]
 
@@ -37,7 +42,7 @@ class ContextReferent:
     attributes: Mapping[str, str] = field(default_factory=dict)
     embedding: tuple[float, ...] = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (any(not isinstance(value, str) or not value for value in
                 (self.namespace, self.identity, self.type_name, self.source))
                 or type(self.available_from) is not int or self.available_from < 0
@@ -57,7 +62,7 @@ class ContextReferent:
         return self.namespace, self.identity
 
 
-def _vector(values):
+def _vector(values: Iterable[float]) -> tuple[float, ...]:
     values = tuple(float(value) for value in values)
     if values and (not all(map(math.isfinite, values)) or not any(values)):
         raise ValueError("binding vectors must be finite and nonzero")
@@ -76,7 +81,7 @@ class BindingRole:
     embedding: tuple[float, ...] = ()
     unbound_cost: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (any(not isinstance(value, str) or not value for value in
                 (self.identity, self.role, self.type_name))
                 or type(self.tick) is not int or self.tick < 0
@@ -102,7 +107,7 @@ class BindingContext:
     type_parents: Mapping[str, str | None]
     edges: frozenset[tuple[SourceKey, SourceKey]] = frozenset()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         referents, parents = tuple(self.referents), dict(self.type_parents)
         keys = {item.key for item in referents}
         if (len(keys) != len(referents) or not parents
@@ -162,14 +167,14 @@ class BindingRelation:
     relation: str
     violation_cost: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (not self.left or not self.right or self.left == self.right
                 or self.relation not in {"same", "different", "reaches"}
                 or (self.violation_cost is not None and
                     (not math.isfinite(self.violation_cost) or self.violation_cost < 0))):
             raise ValueError("invalid binding relation")
 
-    def cost(self, context: BindingContext, left: SourceKey | None, right: SourceKey | None):
+    def cost(self, context: BindingContext, left: SourceKey | None, right: SourceKey | None) -> float | None:
         # Unknown fillers do not prove or disprove a relation; required roles
         # cannot choose them, and optional roles remain visibly unbound.
         if left is None or right is None:
@@ -179,7 +184,7 @@ class BindingRelation:
         return 0. if valid else self.violation_cost
 
 
-def candidate_cost(context, role, candidate, *, observed_cost=None):
+def candidate_cost(context: BindingContext, role: BindingRole, candidate: ContextReferent, *, observed_cost: float | None = None) -> float | None:
     if not context.eligible(role, candidate):
         return None
     if observed_cost is not None and not math.isfinite(observed_cost):
@@ -208,7 +213,7 @@ class GroundedBinding:
     candidate_counts: tuple[int, ...]
 
     @property
-    def executable(self):
+    def executable(self) -> bool:
         return self.status == "bound"
 
 
@@ -218,7 +223,7 @@ def bind_context_roles(context: BindingContext, roles: Sequence[BindingRole], *,
                        parser_confidence: float = 1., parser_threshold: float = 0.,
                        relations: Sequence[BindingRelation] = (), minimum_margin: float = 0.,
                        time_limit_s: float = 5., node_limit: int = 10000,
-                       assignment_filter=None, assignment_limit: int = 256) -> GroundedBinding:
+                       assignment_filter: Callable[[tuple[tuple[str, SourceKey], ...]], bool] | None = None, assignment_limit: int = 256) -> GroundedBinding:
     """Optimize all admitted sources; measure the best distinct assignment too.
 
     Confidence chooses a supplied evidence source, never a type/scope bypass.
@@ -279,7 +284,7 @@ def bind_context_roles(context: BindingContext, roles: Sequence[BindingRole], *,
                                  ({variable: 1., right: -1.}, -np.inf, 0.),
                                  ({variable: 1., left: -1., right: -1.}, -1., np.inf)))
 
-    def solve(excluded=()):
+    def solve(excluded: Sequence[Sequence[int]] = ()) -> tuple[tuple[int, ...], tuple[tuple[str, SourceKey], ...], float] | None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ArgumentOptimizationIncompleteError("context_binding_budget_exhausted")
@@ -304,7 +309,7 @@ def bind_context_roles(context: BindingContext, roles: Sequence[BindingRole], *,
 
     cuts, attempts = [], 0
 
-    def next_admitted():
+    def next_admitted() -> tuple[tuple[int, ...], tuple[tuple[str, SourceKey], ...], float] | None:
         nonlocal attempts
         while True:
             result = solve(cuts)
@@ -351,8 +356,8 @@ class GroundedChartResolution:
     status: str
 
 
-def solve_grounded_argument_chart(chart, context: BindingContext, roles, register_keys, *,
-                                  relations=(), minimum_margin=0., time_limit_s=5., costs=None):
+def solve_grounded_argument_chart(chart: Any, context: BindingContext, roles: Sequence[BindingRole], register_keys: Mapping[int, SourceKey], *,
+                                  relations: Sequence[BindingRelation] = (), minimum_margin: float = 0., time_limit_s: float = 5., costs: Mapping[tuple[str, SourceKey], float] | None = None) -> GroundedChartResolution:
     """Add context evidence to the existing connected, acyclic SSA solve.
 
     No source string is regenerated and no local winner truncates the chart.
@@ -416,7 +421,7 @@ def solve_grounded_argument_chart(chart, context: BindingContext, roles, registe
                     prior = pair_costs.get(pair, 0.)
                     pair_costs[pair] = None if prior is None or cost is None else prior - cost
 
-    def solve(excluded=()):
+    def solve(excluded: Sequence[Any] = ()) -> ArgumentAssignment | None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ArgumentOptimizationIncompleteError("grounded_chart_budget_exhausted")
@@ -441,7 +446,7 @@ def solve_grounded_argument_chart(chart, context: BindingContext, roles, registe
     return GroundedChartResolution(assignment, bindings, margin, status)
 
 
-def triadic_context_costs(context, roles, heads, operations, mentions, definitions):
+def triadic_context_costs(context: BindingContext, roles: Sequence[BindingRole], heads: Mapping[str, Any], operations: Mapping[str, ArrayLike], mentions: Mapping[str, ArrayLike], definitions: Mapping[SourceKey, ArrayLike]) -> dict[tuple[str, SourceKey], float]:
     """Carry a real fitted triadic scorer into contextual/SSA optimization.
 
     Keys are opaque source identities. Missing vectors remain unsupported,
@@ -462,7 +467,7 @@ def triadic_context_costs(context, roles, heads, operations, mentions, definitio
 
 
 @invariant("learning.context_binding_preserves_source_identity", scope="learning", owner=__name__)
-def source_identity_is_not_denotation():
+def source_identity_is_not_denotation() -> tuple:
     context = BindingContext((ContextReferent("turn1", "result", "Number", "node:0"),
                               ContextReferent("turn2", "literal", "Number", "token:0")), {"Number": None})
     role = BindingRole("operand", "minuend", "Number", referents=(("turn1", "result"),))

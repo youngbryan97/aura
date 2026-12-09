@@ -1,8 +1,13 @@
 """A source-fit nonlinear residual on the existing role/mention/filler features."""
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 
 @dataclass(frozen=True)
@@ -14,7 +19,7 @@ class NonlinearBindingResidual:
     output: np.ndarray
     bias: float
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for name in ("center", "scale", "kernel", "hidden_bias", "output"):
             value = np.array(getattr(self, name), dtype=np.float64, copy=True)
             value.setflags(write=False)
@@ -29,38 +34,38 @@ class NonlinearBindingResidual:
                 or np.any(self.scale <= 0)):
             raise ValueError("invalid nonlinear binding residual")
 
-    def score(self, feature):
+    def score(self, feature: ArrayLike) -> float:
         feature = np.asarray(feature, dtype=np.float64)
         if feature.shape != self.center.shape or not np.isfinite(feature).all():
             raise ValueError("nonlinear binding feature differs")
         value = np.tanh(((feature - self.center) / self.scale) @ self.kernel + self.hidden_bias)
         return float(value @ self.output + self.bias)
 
-    def scaled(self, factor):
+    def scaled(self, factor: float) -> NonlinearBindingResidual:
         if not np.isfinite(factor) or factor < 0:
             raise ValueError("invalid nonlinear binding score scale")
         return NonlinearBindingResidual(self.center, self.scale, self.kernel, self.hidden_bias,
                                         self.output * factor, self.bias * factor)
 
-    def feature_lesion(self, indices):
+    def feature_lesion(self, indices: Iterable[int]) -> NonlinearBindingResidual:
         kernel = self.kernel.copy()
         kernel[list(indices)] = 0.
         return NonlinearBindingResidual(self.center, self.scale, kernel, self.hidden_bias,
                                         self.output, self.bias)
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         return {name: getattr(self, name).tolist() for name in
                 ("center", "scale", "kernel", "hidden_bias", "output")} | {"bias": float(self.bias)}
 
     @classmethod
-    def from_dict(cls, value):
+    def from_dict(cls, value: Mapping[str, Any]) -> NonlinearBindingResidual:
         if set(value) != {"center", "scale", "kernel", "hidden_bias", "output", "bias"}:
             raise ValueError("nonlinear binding residual fields differ")
         return cls(**value)
 
 
-def fit_binding_residual(features, labels, weights, baseline_scores, *, width, steps=200,
-                         seed=0, learning_rate=.01, ridge=1e-4):
+def fit_binding_residual(features: ArrayLike, labels: ArrayLike, weights: ArrayLike, baseline_scores: ArrayLike, *, width: int, steps: int = 200,
+                         seed: int = 0, learning_rate: float = .01, ridge: float = 1e-4) -> NonlinearBindingResidual:
     """Fit only supplied source contrasts, never target-family routing features.
 
     Candidate rows use the same scorer. Normalization and initialization are

@@ -10,7 +10,7 @@ import asyncio
 import secrets
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.agency.an_observed_scene_transition import keep_scene_transition
 from core.agency.collecting_independent_pixel_trials import (
@@ -25,6 +25,9 @@ from core.perception.pixel_motion_before_object_identity import pixel_motion_sig
 from core.perception.translation_from_visible_support import motion_was_measured
 from core.runtime.executors import run_interactive_cpu
 from core.verify import invariant
+
+if TYPE_CHECKING:
+    from core.agency.pixels_inside_control_trials import FrozenPixelFrame, PixelPress
 
 
 @dataclass
@@ -94,7 +97,7 @@ async def search_after_unresolved_body(hands: Any, run: Any, hers: Any, moves: A
     state.attempted, state.active = True, True
     state.keys = pair
     owner_task = asyncio.current_task()
-    def may_collect():
+    def may_collect() -> bool:
         if owner_task.cancelling() or time.monotonic() >= deadline:
             return False
         context.check()
@@ -105,7 +108,7 @@ async def search_after_unresolved_body(hands: Any, run: Any, hers: Any, moves: A
     latest = None
     pending_observation = None
     pending_observation_at = None
-    async def fetch_owned_capture():
+    async def fetch_owned_capture() -> Any:
         nonlocal latest
         context.check()
         if time.monotonic() >= deadline:
@@ -117,7 +120,7 @@ async def search_after_unresolved_body(hands: Any, run: Any, hers: Any, moves: A
                 origin.surface, origin.epoch, origin.width, origin.height):
             raise RuntimeError("the pixel search's capture owner changed")
         return latest
-    async def observe(frame):
+    async def observe(frame: FrozenPixelFrame) -> None:
         nonlocal pending_observation, pending_observation_at
         image, captured_at = latest
         if freeze_frame(image, captured_at) != frame:
@@ -150,7 +153,7 @@ async def search_after_unresolved_body(hands: Any, run: Any, hers: Any, moves: A
             mine = hers.thing(moves)
             state.body_identified = (mine is not None and mine.seen == captured_at
                                      and motion_was_measured(mine, captured_at))
-    async def measure(press):
+    async def measure(press: PixelPress) -> bool:
         context.check()
         signature = await run_interactive_cpu(pixel_motion_signature, press.before.rgb(), press.after.rgb(),
                                               tile=24, point_limit=256)

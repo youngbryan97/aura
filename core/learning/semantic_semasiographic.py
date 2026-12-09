@@ -10,14 +10,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 import networkx as nx
+from numpy.typing import ArrayLike
 
 from core.cognition.structure_mapping import Graph, Relation
 from core.learning.procedure_induction import Instruction, Program
-from core.learning.semantic_context_binding import BindingContext, BindingRole, ContextReferent
+from core.learning.semantic_context_binding import (
+    BindingContext,
+    BindingRole,
+    ContextReferent,
+    GroundedBinding,
+)
 from core.learning.semantic_program_floor import (
     compile_source_independent_program_to_floor,
     execute_semantic_floor_program,
@@ -30,20 +38,25 @@ from core.learning.semantic_temporal_constraints import (
 )
 from core.verify.invariants import invariant
 
+if TYPE_CHECKING:
+    from core.learning.semantic_binding_tensor import BindingTensor
+    from core.learning.semantic_program_floor import SemanticFloorExecution, SemanticFloorProgram
+    from core.learning.semantic_temporal_constraints import TemporalAssessment
 
-def digest(value):
+
+def digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
         allow_nan=False, ensure_ascii=True).encode("ascii")).hexdigest()
 
 
-def source_key(key):
+def source_key(key: object) -> tuple[str, str]:
     if (not isinstance(key, tuple) or len(key) != 2
             or any(not isinstance(v, str) or not v for v in key)):
         raise ValueError("meaning needs a namespace-qualified source identity")
     return key
 
 
-def address(key):
+def address(key: tuple[str, str]) -> str:
     return json.dumps(source_key(key), separators=(",", ":"))
 
 
@@ -55,7 +68,7 @@ class DiagramReferent:
     available_at: int = 0
     world: str = "actual"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         source_key(self.key)
         if (any(not isinstance(v, str) or not v for v in (self.type_name, self.source, self.world))
                 or type(self.available_at) is not int or self.available_at < 0):
@@ -73,7 +86,7 @@ class DiagramEvent:
     polarity: bool = True
     modality: str = "asserted"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         source_key(self.key)
         ports = tuple(self.ports)
         if (any(not isinstance(v, str) or not v for v in (self.symbol, self.source, self.world, self.modality))
@@ -94,7 +107,7 @@ class MeaningDiagram:
     events: tuple[DiagramEvent, ...]
     temporal: tuple = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         refs, events = tuple(self.referents), tuple(self.events)
         if (any(not isinstance(v, DiagramReferent) for v in refs)
                 or any(not isinstance(v, DiagramEvent) for v in events)
@@ -109,19 +122,19 @@ class MeaningDiagram:
         object.__setattr__(self, "temporal", tuple(self.temporal))
 
     @property
-    def meaning_sha256(self):
+    def meaning_sha256(self) -> str:
         return digest({"referents": [(v.key, v.type_name, v.world) for v in self.referents],
             "events": [(e.key, e.symbol, e.ports, e.world, e.polarity, e.modality) for e in self.events],
             "time": sorted((c.left, c.right, str(c.lower), str(c.upper), c.world) for c in self.temporal)})
 
     @property
-    def custody_sha256(self):
+    def custody_sha256(self) -> str:
         return digest({"meaning": self.meaning_sha256,
             "witnesses": [(v.key, v.source, v.available_at) for v in (*self.referents, *self.events)],
             "time": sorted((c.left, c.right, str(c.lower), str(c.upper), c.world,
                             c.source, c.available_at) for c in self.temporal)})
 
-    def structure_graph(self, *, cutoff=0, world=None, frames=None):
+    def structure_graph(self, *, cutoff: int = 0, world: str | None = None, frames: Mapping[tuple[str, str], MeaningFrame] | None = None) -> Graph:
         """Expose available topology to Aura's existing analogy machinery.
 
         Supplied executable frame meanings canonicalize surface symbols and
@@ -156,7 +169,7 @@ class MeaningDiagram:
         relations = tuple(sorted(relations, key=lambda r: (r.predicate, r.args)))
         return Graph(digest([(r.predicate, r.args) for r in relations]), relations)
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         body = {"schema": "aura.meaning_diagram.v1",
             "referents": [{"key": v.key, "type_name": v.type_name, "source": v.source,
                            "available_at": v.available_at, "world": v.world} for v in self.referents],
@@ -171,7 +184,7 @@ class MeaningDiagram:
         return {**body, "content_sha256": digest(body)}
 
     @classmethod
-    def from_dict(cls, payload):
+    def from_dict(cls, payload: Mapping[str, Any]) -> MeaningDiagram:
         body = dict(payload)
         expected = body.pop("content_sha256", None)
         if body.get("schema") != "aura.meaning_diagram.v1" or digest(body) != expected:
@@ -184,7 +197,7 @@ class MeaningDiagram:
             raise ValueError("meaning diagram storage schema differs")
         return diagram
 
-    def rename(self, identities):
+    def rename(self, identities: Mapping[tuple[str, str], tuple[str, str]]) -> MeaningDiagram:
         """Apply an explicit identity bijection; denotation never supplies it."""
         keys = {v.key for v in (*self.referents, *self.events)}
         if set(identities) != keys or len(set(identities.values())) != len(keys):
@@ -197,7 +210,7 @@ class MeaningDiagram:
             events=tuple(replace(e, key=identities[e.key], ports=tuple(
                 (r, None if k is None else identities[k]) for r, k in e.ports)) for e in self.events))
 
-    def diff(self, other):
+    def diff(self, other: MeaningDiagram) -> dict[str, Any]:
         """Describe a proposed representation change without asserting a world change."""
         if not isinstance(other, MeaningDiagram):
             raise ValueError("diagram difference needs another typed representation")
@@ -224,7 +237,7 @@ class DiagramPresentation:
     reading_order: tuple[tuple[str, str], ...] = ()
     pronunciation: tuple[str, ...] = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         import math
 
         keys = {v.key for v in (*self.diagram.referents, *self.diagram.events)}
@@ -239,14 +252,14 @@ class DiagramPresentation:
         object.__setattr__(self, "reading_order", tuple(self.reading_order))
         object.__setattr__(self, "pronunciation", tuple(self.pronunciation))
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         body = {"schema": "aura.diagram_presentation.v1", "diagram": self.diagram.to_dict(),
                 "source": self.source, "layout": self.layout, "reading_order": self.reading_order,
                 "pronunciation": self.pronunciation}
         return {**body, "content_sha256": digest(body)}
 
     @classmethod
-    def from_dict(cls, payload):
+    def from_dict(cls, payload: Mapping[str, Any]) -> DiagramPresentation:
         body = dict(payload)
         expected = body.pop("content_sha256", None)
         if body.get("schema") != "aura.diagram_presentation.v1" or digest(body) != expected:
@@ -264,7 +277,7 @@ class MeaningFrame:
     operation: str | None = None
     world: str = "actual"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         roles = tuple(self.roles)
         if (any(not isinstance(v, str) or not v for v in (self.symbol, self.output_type, self.world))
                 or not roles or len(roles) > 32 or len({r for r, _ in roles}) != len(roles)
@@ -277,7 +290,7 @@ class MeaningFrame:
         object.__setattr__(self, "roles", roles)
 
 
-def diagram_binding_problem(diagram, frames, *, cutoff, world="actual"):
+def diagram_binding_problem(diagram: MeaningDiagram, frames: Mapping[tuple[str, str], MeaningFrame], *, cutoff: int, world: str = "actual") -> tuple[BindingContext, tuple[BindingRole, ...], dict[str, tuple[tuple[str, str], str]], TemporalAssessment]:
     """Translate graph ports into the existing contextual role-binding problem."""
     temporal = assess_temporal_constraints(diagram.temporal, cutoff=cutoff, world=world)
     if not temporal.consistent:
@@ -313,13 +326,13 @@ def diagram_binding_problem(diagram, frames, *, cutoff, world="actual"):
     return BindingContext(tuple(records), types, edges), tuple(roles), addresses, temporal
 
 
-def apply_diagram_bindings(diagram, binding, addresses):
+def apply_diagram_bindings(diagram: MeaningDiagram, binding: GroundedBinding, addresses: Mapping[str, tuple[tuple[str, str], str]]) -> MeaningDiagram:
     if not binding.executable or set(dict(binding.bindings)) != set(addresses):
         raise ValueError("meaning diagram requires a complete measured binding")
     return apply_diagram_assignment(diagram, binding.bindings, addresses)
 
 
-def apply_diagram_assignment(diagram, bindings, addresses):
+def apply_diagram_assignment(diagram: MeaningDiagram, bindings: Iterable[tuple[str, tuple[str, str]]], addresses: Mapping[str, tuple[tuple[str, str], str]]) -> MeaningDiagram:
     """Construct a provisional graph; only the binder can admit its assignment."""
     bindings = tuple(bindings)
     if len(bindings) != len(addresses) or set(dict(bindings)) != set(addresses):
@@ -329,7 +342,7 @@ def apply_diagram_assignment(diagram, bindings, addresses):
         (r, updates.get((e.key, r), key)) for r, key in e.ports)) for e in diagram.events))
 
 
-def compile_meaning_diagram(diagram, frames, inputs, *, output, cutoff, world="actual"):
+def compile_meaning_diagram(diagram: MeaningDiagram, frames: Mapping[tuple[str, str], MeaningFrame], inputs: Mapping[Any, Any], *, output: tuple[str, str], cutoff: int, world: str = "actual") -> tuple[SemanticFloorProgram, TemporalAssessment]:
     """Lower a complete positive asserted DAG to the existing typed SSA floor."""
     context, _, _, temporal = diagram_binding_problem(diagram, frames, cutoff=cutoff, world=world)
     keys = {v.key for v in context.referents}
@@ -382,7 +395,7 @@ def compile_meaning_diagram(diagram, frames, inputs, *, output, cutoff, world="a
     return compiled, temporal
 
 
-def execute_meaning_diagram(diagram, frames, inputs, *, output, cutoff, world="actual", fuel=100_000):
+def execute_meaning_diagram(diagram: MeaningDiagram, frames: Mapping[tuple[str, str], MeaningFrame], inputs: Mapping[Any, Any], *, output: tuple[str, str], cutoff: int, world: str = "actual", fuel: int = 100_000) -> SemanticFloorExecution:
     compiled, _ = compile_meaning_diagram(diagram, frames, inputs,
         output=output, cutoff=cutoff, world=world)
     return execute_semantic_floor_program(compiled, fuel=fuel)
@@ -395,13 +408,13 @@ class DiagramObservations:
     mentions: object
     candidates: object
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for name in ("operations", "mentions", "candidates"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
 
 
-def resolve_meaning_diagram(engine, diagram, frames, observations, *, cutoff,
-                            world="actual", baseline_costs=None, diagram_accepts=None, **options):
+def resolve_meaning_diagram(engine: Any, diagram: MeaningDiagram, frames: Mapping[tuple[str, str], MeaningFrame], observations: DiagramObservations, *, cutoff: int,
+                            world: str = "actual", baseline_costs: Mapping[tuple[str, tuple[str, str]], float] | None = None, diagram_accepts: Callable[[MeaningDiagram], bool] | None = None, **options: Any) -> tuple[MeaningDiagram | None, GroundedBinding, dict[str, Any]]:
     from core.learning.semantic_grounded_binding_engine import GroundedBindingEvidence
 
     context, roles, addresses, temporal = diagram_binding_problem(diagram, frames, cutoff=cutoff, world=world)
@@ -430,7 +443,7 @@ def resolve_meaning_diagram(engine, diagram, frames, observations, *, cutoff,
 
 @invariant("learning.diagram_layout_does_not_swap_semantic_roles", scope="learning",
            owner="core/learning/semantic_semasiographic.py", observational=False)
-def diagram_role_contract():
+def diagram_role_contract() -> tuple:
     refs = (DiagramReferent(("source", "a"), "integer", "observed:a"),
             DiagramReferent(("source", "b"), "integer", "observed:b"))
     event = DiagramEvent(("source", "e"), "glyph", (("left", refs[0].key), ("right", refs[1].key)), "seen")
@@ -442,7 +455,7 @@ def diagram_role_contract():
     return ()
 
 
-def diagram_event_tensor(diagram, event_key, filler_states):
+def diagram_event_tensor(diagram: MeaningDiagram, event_key: tuple[str, str], filler_states: Mapping[tuple[str, str], ArrayLike]) -> BindingTensor:
     """Pack one complete relational event using the existing exact TPR store."""
     from core.learning.semantic_binding_tensor import BindingTensor
 

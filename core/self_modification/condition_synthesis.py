@@ -253,7 +253,7 @@ def _variants(original: str, constants: Sequence[Any], examples: Sequence[Exampl
     bounds = sorted({v for e in examples for v in list(e.terms.values()) + list((e.parts or {}).values())
                      if _number(v)} | {c for c in constants if _number(c)})[: BOUNDS_PER_TERM * 3]
 
-    def changed(edit, cost: int = 1) -> Iterator[tuple[str, int]]:
+    def changed(edit: Callable[[list[ast.AST]], bool], cost: int = 1) -> Iterator[tuple[str, int]]:
         copy = ast.parse(original, mode="eval")
         twins = list(ast.walk(copy.body))
         if edit(twins):
@@ -266,17 +266,17 @@ def _variants(original: str, constants: Sequence[Any], examples: Sequence[Exampl
         if isinstance(node, ast.Compare):
             for at, op in enumerate(node.ops):
                 for other in _TURNED.get(type(op), ()):
-                    def turn(twins, index=index, at=at, other=other):
+                    def turn(twins: list[Any], index: int = index, at: int = at, other: type[ast.cmpop] = other) -> bool:
                         twins[index].ops[at] = other()
                         return True
                     yield from changed(turn)
         elif isinstance(node, ast.BoolOp):
-            def swap(twins, index=index):
+            def swap(twins: list[Any], index: int = index) -> bool:
                 twins[index].op = ast.Or() if isinstance(twins[index].op, ast.And) else ast.And()
                 return True
             yield from changed(swap)
             for drop in range(len(node.values)):
-                def without(twins, index=index, drop=drop):
+                def without(twins: list[Any], index: int = index, drop: int = drop) -> bool:
                     kept = [v for i, v in enumerate(twins[index].values) if i != drop]
                     if len(kept) == 1:
                         return _replace_node(twins, index, kept[0])
@@ -286,7 +286,7 @@ def _variants(original: str, constants: Sequence[Any], examples: Sequence[Exampl
         elif isinstance(node, ast.Constant) and _number(node.value):
             for other in [node.value + 1, node.value - 1, *bounds]:
                 if other != node.value:
-                    def move(twins, index=index, other=other):
+                    def move(twins: list[Any], index: int = index, other: float = other) -> bool:
                         twins[index].value = other
                         return True
                     yield from changed(move, 1 if abs(other - node.value) == 1 else 3)

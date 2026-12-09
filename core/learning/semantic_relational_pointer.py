@@ -4,13 +4,20 @@ No family ID, candidate index, absolute position or denotation enters scoring.
 Upstream parsers still own source discovery and token-to-object alignment.
 """
 
+from __future__ import annotations
+
 import math
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 import mlx.nn as nn
 
 from core.learning.procedure_induction import PRIMITIVES_BY_NAME
 from core.learning.semantic_program_floor import semantic_primitive_type_signature
+
+if TYPE_CHECKING:
+    from core.learning.semantic_context_binding import BindingContext, BindingRole
 
 SEMANTIC_ROLE_NAMES = ("agent", "patient", "theme", "instrument", "recipient", "source",
                       "destination", "cause", "goal", "location", "value", "minuend",
@@ -20,7 +27,7 @@ SEMANTIC_OPERATIONS = tuple(sorted(name for name in PRIMITIVES_BY_NAME
 SEMANTIC_ROLE_WIDTH = len(SEMANTIC_ROLE_NAMES) + 6 + 3 * len(SEMANTIC_OPERATIONS)
 
 
-def semantic_role_features(roles):
+def semantic_role_features(roles: Sequence[BindingRole]) -> mx.array:
     """Encode logical roles, never source occurrence indices or constructions.
 
     Operand addresses belong to the public typed operation, not word order.
@@ -57,7 +64,7 @@ def semantic_role_features(roles):
 
 
 class RelationalBindingPointer(nn.Module):
-    def __init__(self, hidden_width, *, depths=1, relation_width=32, rounds=2, role_queries=True):
+    def __init__(self, hidden_width: int, *, depths: int = 1, relation_width: int = 32, rounds: int = 2, role_queries: bool = True) -> None:
         super().__init__()
         if (any(type(value) is not int or value < 1 for value in
                 (hidden_width, depths, relation_width)) or type(rounds) is not int or not 0 <= rounds <= 8
@@ -79,14 +86,14 @@ class RelationalBindingPointer(nn.Module):
         self.feature_blocks = 16 if role_queries else 8
         self.lora_b = mx.zeros((self.feature_blocks * relation_width, 1))
 
-    def _pool(self, values, gate):
+    def _pool(self, values: mx.array, gate: mx.array) -> mx.array:
         if values.ndim != 3 or values.shape[1:] != (self.depths, self.hidden_width):
             raise ValueError("relational pointer needs occurrence/depth/hidden tensors")
         query = mx.mean(values, axis=1)
         weights = mx.softmax(query @ gate, axis=-1)
         return mx.sum(values * weights[..., None], axis=1)
 
-    def relation_features(self, operations, mentions, candidates, *, adjacency=None, role_features=None):
+    def relation_features(self, operations: mx.array, mentions: mx.array, candidates: mx.array, *, adjacency: mx.array | None = None, role_features: mx.array | None = None) -> mx.array:
         operation = self._pool(operations, self.lora_depth_query) @ self.lora_operation
         mention = self._pool(mentions, self.lora_depth_query) @ self.lora_mention
         candidate = self._pool(candidates, self.lora_depth_filler) @ self.lora_candidate
@@ -128,7 +135,7 @@ class RelationalBindingPointer(nn.Module):
                 o * r * m, o * r * c, o * m * c, r * m * c, o * r * m * c, contextual - c], axis=-1)
         return nn.silu(feature)
 
-    def __call__(self, operations, mentions, candidates, *, adjacency=None, allowed=None, role_features=None):
+    def __call__(self, operations: mx.array, mentions: mx.array, candidates: mx.array, *, adjacency: mx.array | None = None, allowed: mx.array | None = None, role_features: mx.array | None = None) -> mx.array:
         feature = self.relation_features(operations, mentions, candidates, adjacency=adjacency, role_features=role_features)
         scores = (feature @ self.lora_b).squeeze(-1)
         if allowed is not None:
@@ -137,7 +144,7 @@ class RelationalBindingPointer(nn.Module):
             scores = mx.where(allowed, scores, -mx.inf)
         return scores
 
-    def to_contract(self):
+    def to_contract(self) -> dict[str, Any]:
         return {"schema": "aura.relational_binding_pointer.v3" if self.role_queries else "aura.relational_binding_pointer.v1",
                 "hidden_width": self.hidden_width,
                 "depths": self.depths, "relation_width": self.relation_width, "rounds": self.rounds,
@@ -148,7 +155,7 @@ class RelationalBindingPointer(nn.Module):
                    if self.role_queries else {})}
 
 
-def pointer_role_margin_loss(scores, positive_sets, *, margin):
+def pointer_role_margin_loss(scores: mx.array, positive_sets: Sequence[Sequence[int]], *, margin: float) -> mx.array:
     """Separate source-witnessed positives from every admitted wrong identity.
 
     Equivalent positives are never pushed apart. A score margin provides
@@ -166,7 +173,7 @@ def pointer_role_margin_loss(scores, positive_sets, *, margin):
     return mx.mean(mx.stack(penalties)) if penalties else mx.sum(mx.where(mx.isfinite(scores), scores, 0.)) * 0.
 
 
-def pointer_choice_loss(scores, positive_sets):
+def pointer_choice_loss(scores: mx.array, positive_sets: Sequence[Sequence[int]]) -> mx.array:
     """Supervise identities, including explicitly equivalent acceptable sources."""
     from core.learning.semantic_native_program import native_choice_loss
 
@@ -188,7 +195,7 @@ def pointer_choice_loss(scores, positive_sets):
     return mx.mean(mx.stack(losses))
 
 
-def pointer_context_costs(pointer, context, roles, operations, mentions, candidate_states, *, adjacency=None):
+def pointer_context_costs(pointer: RelationalBindingPointer, context: BindingContext, roles: Sequence[BindingRole], operations: Mapping[str, mx.array], mentions: Mapping[str, mx.array], candidate_states: Mapping[Any, mx.array], *, adjacency: mx.array | None = None) -> dict[tuple[str, Any], float]:
     """Use model evidence and source identities in the existing contextual solve.
 
     Missing rows are not generated or filled with random vectors. This API

@@ -12,12 +12,13 @@ import io
 import json
 import math
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from itertools import islice
 from numbers import Integral
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import numpy as np
 from PIL import Image
@@ -160,7 +161,7 @@ def _refused_frame_copy_invariant() -> tuple:
     class UnmaterializedFrame:
         nbytes = 12
 
-        def __array__(self, *args, **kwargs):
+        def __array__(self, *args: Any, **kwargs: Any) -> NoReturn:
             raise AssertionError('a refused frame was materialized')
 
     for closed, error in ((True, ''), (False, 'storage unavailable')):
@@ -172,7 +173,7 @@ def _refused_frame_copy_invariant() -> tuple:
 
 
 @asynccontextmanager
-async def record_frames_and_inputs(directory: Path, **bounds: Any):
+async def record_frames_and_inputs(directory: Path, **bounds: Any) -> AsyncIterator[FrameAndInputRecording]:
     recorder = FrameAndInputRecording(directory, **bounds)
     if recorder.directory.exists():
         raise ValueError('use a fresh pixel recording directory')
@@ -195,7 +196,7 @@ async def record_frames_and_inputs(directory: Path, **bounds: Any):
         _ACTIVE.reset(token)
         recorder.closed = True
         # Drain only queued evidence, never wait for a new capture or input.
-        async def drain():
+        async def drain() -> None:
             await recorder.queue.put(None)
             await writer
 
@@ -241,7 +242,7 @@ def recorded_play_ports(look: Any, hands: Any) -> tuple[Any, Any]:
         return look, hands
     recorder.offer(recorder.event('stream_started'))
 
-    async def looked():
+    async def looked() -> Any:
         result = await look()
         recorder.frame(result)
         return result
@@ -378,20 +379,20 @@ def _navigation_port_recording_invariant() -> tuple:
 
 def _source_reference_snapshot(moves: Any) -> dict:
     """Copy published geometry as reported; no field grants control authority."""
-    def scalar(value):
+    def scalar(value: Any) -> Any:
         return value if type(value) in (int, float, bool, type(None)) else value[:512] if isinstance(value, str) else None
 
-    def point(value):
+    def point(value: Any) -> dict[str, Any]:
         position = getattr(value, 'position', None)
         return {**{name: scalar(getattr(value, name, None)) for name in ('at', 'error', 'support', 'number', 'born')},
                 'position': [scalar(n) for n in position] if isinstance(position, (tuple, list)) and len(position) == 2 else None}
 
-    def pixels(value):
+    def pixels(value: Any) -> dict[str, Any]:
         shape = getattr(value, 'shape', None)
         return {'at': scalar(getattr(value, 'at', None)), 'sha256': scalar(getattr(value, 'sha256', None)),
                 'shape': list(shape) if isinstance(shape, tuple) and len(shape) == 3 and all(type(n) is int for n in shape) else None}
 
-    def channel(name):
+    def channel(name: str) -> dict[str, Any]:
         values = getattr(moves, name, None)
         if not isinstance(values, (tuple, list)):
             return {'available': False, 'count': None, 'records': [], 'truncated': False}
@@ -426,8 +427,9 @@ def _source_reference_snapshot(moves: Any) -> dict:
         ('source', 'character_id', 'reference_sha256', 'composition_identity', 'reason', 'mean_colour_error',
          'maximum_edge_error', 'colour_outlier_fraction', 'samples', 'visible_fraction')}
         for item in readings[:128] if isinstance(item, dict)] if isinstance(readings, (tuple, list)) else None
-    from core.perception.material_displacement_from_named_pixels import MaterialDisplacement
     from dataclasses import asdict
+
+    from core.perception.material_displacement_from_named_pixels import MaterialDisplacement
 
     whole_records = [{**{name: scalar(getattr(item, name, None)) for name in
         ('number', 'born', 'kind', 'seen', 'x', 'y', 'w', 'h', 'source', 'reference_sha256',
@@ -479,8 +481,9 @@ def record_control_observation(run: Any, moves: Any, hers: Any, at: Any) -> None
     recorder = _ACTIVE.get()
     if recorder is None:
         return
-    from core.perception.translation_from_visible_support import motion_status
     from dataclasses import asdict
+
+    from core.perception.translation_from_visible_support import motion_status
 
     evidence = []
     family = getattr(hers, 'motion_family_reading', None)
@@ -513,7 +516,7 @@ def record_play_choice(choosing: Any, key: str, why: str, aim: Any, at: Any) -> 
     if recorder is None:
         return
 
-    def body(thing):
+    def body(thing: Any) -> dict[str, Any] | None:
         if thing is None:
             return None
         return dict(number=int(thing.number), born=float(thing.born), kind=int(thing.kind),

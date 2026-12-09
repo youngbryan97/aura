@@ -5,7 +5,11 @@ Later available evidence can change the entire choice. Executable predictions
 remain predictions, and a representation commit never authorizes a tool act.
 """
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from core.learning.semantic_semasiographic import (
     MeaningDiagram,
@@ -15,6 +19,9 @@ from core.learning.semantic_semasiographic import (
     resolve_meaning_diagram,
 )
 from core.runtime.gateways import StateGateway
+
+if TYPE_CHECKING:
+    from core.runtime.gateways import StateMutationReceipt
 
 
 @dataclass(frozen=True)
@@ -39,7 +46,7 @@ class PublicDiagramCondition:
     available_at: int
     basis: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (self.lower is None and self.upper is None
                 or any(v is not None and type(v) is not int for v in (self.lower, self.upper))
                 or self.lower is not None and self.upper is not None and self.lower > self.upper
@@ -48,7 +55,7 @@ class PublicDiagramCondition:
                 or self.basis not in {"observed", "public_goal", "assumption"}):
             raise ValueError("endpoint condition requires a public source and declared basis")
 
-    def admits(self, result):
+    def admits(self, result: object) -> bool:
         return (type(result) is int and (self.lower is None or result >= self.lower)
                 and (self.upper is None or result <= self.upper))
 
@@ -63,17 +70,17 @@ class DiagramWorkingState:
     status: str
 
     @property
-    def identity(self):
+    def identity(self) -> str:
         return digest((self.version, self.cutoff, self.candidates, self.selected, self.margin, self.status))
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         body = {"schema": "aura.diagram_working_state.v1", "version": self.version,
                 "cutoff": self.cutoff, "candidates": self.candidates, "selected": self.selected,
                 "margin": self.margin, "status": self.status}
         return {**body, "content_sha256": digest(body)}
 
     @classmethod
-    def from_dict(cls, payload):
+    def from_dict(cls, payload: Mapping[str, Any]) -> DiagramWorkingState:
         import math
 
         body = dict(payload)
@@ -96,7 +103,7 @@ class DiagramWorkingState:
         return state
 
 
-def revise_diagram_workspace(engine, proposals, *, cutoff, previous=None, minimum_margin=0., world="actual"):
+def revise_diagram_workspace(engine: Any, proposals: Iterable[DiagramProposal], *, cutoff: int, previous: DiagramWorkingState | None = None, minimum_margin: float = 0., world: str = "actual") -> DiagramWorkingState:
     """Evaluate a bounded candidate family; no claim of exhaustive discovery."""
     import math
 
@@ -116,7 +123,7 @@ def revise_diagram_workspace(engine, proposals, *, cutoff, previous=None, minimu
             conditions = tuple(c for c in proposal.conditions if c.available_at <= cutoff)
             executions = {}
 
-            def diagram_accepts(candidate, proposal=proposal, conditions=conditions, executions=executions):
+            def diagram_accepts(candidate: MeaningDiagram, proposal: DiagramProposal = proposal, conditions: tuple[PublicDiagramCondition, ...] = conditions, executions: dict[str, Any] = executions) -> bool:
                 try:
                     execution = execute_meaning_diagram(candidate, proposal.frames, proposal.inputs,
                         output=proposal.output, cutoff=cutoff, world=world)
@@ -156,7 +163,7 @@ def revise_diagram_workspace(engine, proposals, *, cutoff, previous=None, minimu
         margin, "proposed" if selected is not None else "ambiguous" if eligible else "unresolved")
 
 
-async def retain_diagram_choice(state, gateway: StateGateway, *, expected_identity):
+async def retain_diagram_choice(state: DiagramWorkingState, gateway: StateGateway, *, expected_identity: str) -> StateMutationReceipt:
     """Commit one resolved representation snapshot, never an external action."""
     from core.runtime.gateways import StateMutationRequest
 
@@ -171,7 +178,7 @@ async def retain_diagram_choice(state, gateway: StateGateway, *, expected_identi
         domain="semantic_diagram_choices", cause="retain whole interpreted graph after bounded revision"))
 
 
-def replay_diagram_choice(payload):
+def replay_diagram_choice(payload: Mapping[str, Any]) -> tuple[DiagramWorkingState, Any]:
     """Reload a retained graph and independently execute its declared denotation."""
     from core.learning.semantic_program_ir import normalize_semantic_value
 

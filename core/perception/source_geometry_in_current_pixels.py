@@ -4,12 +4,17 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from core.perception.a_source_point_on_visible_marks import VisibleSourcePoint, attach_source_point_to_visible_marks
 from core.perception.a_search_hint_for_these_pixels import _capture, make_search_hint
+from core.perception.a_source_point_on_visible_marks import (
+    VisibleSourcePoint,
+    attach_source_point_to_visible_marks,
+)
 from core.perception.affine_motion_from_named_points import affine_motion
 from core.perception.material_samples_in_a_reference_fit import material_samples
 from core.perception.named_material_in_a_consumed_frame import MaterialMarks
@@ -21,6 +26,11 @@ from core.perception.source_reference_proposals import SourceReferenceProposal
 from core.perception.visual_references_for_current_sources import _belongs, current_visual_sources
 from core.runtime.optional_work_shares_time import OptionalWorkShare
 from core.verify import invariant
+
+if TYPE_CHECKING:
+    from core.perception.a_search_hint_for_these_pixels import PixelSearchHint
+    from core.perception.the_pixel_grid_a_mark_uses import SampleGrid
+    from core.perception.visual_references_for_current_sources import RegisteredVisualReference
 
 
 @dataclass(frozen=True)
@@ -74,7 +84,7 @@ def _enclosed_measurements(measurements: tuple) -> tuple:
     return tuple(result)
 
 
-def _current_grid(picture, at, state):
+def _current_grid(picture: np.ndarray, at: float, state: Mapping[str, Any]) -> SampleGrid | None:
     marks = state.get('material_marks')
     receipt = state.get('pixels_consumed')
     if (not isinstance(marks, MaterialMarks) or marks.pixels != receipt or marks.grid is None
@@ -83,7 +93,7 @@ def _current_grid(picture, at, state):
     return marks.grid
 
 
-def _current_point(reference, pose, picture, at, grid):
+def _current_point(reference: RegisteredVisualReference, pose: PointPose, picture: np.ndarray, at: float, grid: SampleGrid | None) -> VisibleSourcePoint | None:
     samples = material_samples(pose)
     point = reference.coordinates.project((0., 0.), pose, picture, reference.pixels, source=reference.source)
     if samples is None or point is None:
@@ -106,7 +116,7 @@ def _current_point(reference, pose, picture, at, grid):
     return VisibleSourcePoint(at, position, error, len(fit.inliers))
 
 
-def _reference_to_measure(keys: tuple, covered: set, cursor: int):
+def _reference_to_measure(keys: tuple, covered: set, cursor: int) -> Any:
     """Priority hints spend work on missing geometry; regular audits stay fair."""
     wanted = tuple(key for key in keys if (key[:3] if isinstance(key, tuple) and len(key) == 4 else key) not in covered)
     if not covered or not wanted:
@@ -159,14 +169,14 @@ class SourceGeometryInCurrentPixels:
         self._pending_seconds = None
         self.refinement_readings = ()
 
-    def finish_sampling(self):
+    def finish_sampling(self) -> None:
         """Charge completed optional work even when observation was abandoned."""
         if self._pending_seconds is not None:
             seconds, self._pending_seconds = self._pending_seconds, None
             self.work_share.spent(seconds)
 
-    def sampling_before_observation(self, picture, at, proposals: tuple, tables: tuple,
-                                    covered: tuple = (), *, priority: tuple = ()):
+    def sampling_before_observation(self, picture: np.ndarray, at: float, proposals: tuple, tables: tuple,
+                                    covered: tuple = (), *, priority: tuple = ()) -> PixelSearchHint | None:
         """Fresh correspondence can request corners before object grouping exists.
 
         Prior mandatory work buys one current refit. Its result is reused for
@@ -213,7 +223,7 @@ class SourceGeometryInCurrentPixels:
         self._pending_seconds = time.perf_counter()-began
         return hint
 
-    def measure_if_budget(self, picture, at, state, proposals: tuple, tables: tuple, covered: tuple = (),
+    def measure_if_budget(self, picture: np.ndarray, at: float, state: Mapping[str, Any], proposals: tuple, tables: tuple, covered: tuple = (),
                           *, essential_seconds: float, priority: tuple = ()) -> tuple:
         """Repay prior optional refits before delaying another essential picture."""
         self.material_frames = ()
@@ -245,7 +255,7 @@ class SourceGeometryInCurrentPixels:
         finally:
             self.work_share.spent(time.perf_counter()-began)
 
-    def measure(self, picture, at, state, proposals: tuple, tables: tuple, covered: tuple = (),
+    def measure(self, picture: np.ndarray, at: float, state: Mapping[str, Any], proposals: tuple, tables: tuple, covered: tuple = (),
                 *, one_position: bool = False, priority: tuple = ()) -> tuple:
         self.material_frames = ()
         self.material_status = ()
@@ -255,7 +265,7 @@ class SourceGeometryInCurrentPixels:
         fits, unavailable = self._fits(picture, at, proposals, tables, covered, one_position=one_position, priority=priority)
         return self._measured(fits, picture, at, state, grid, unavailable)
 
-    def _measured(self, fits, picture, at, state, grid, unavailable):
+    def _measured(self, fits: Sequence[tuple[RegisteredVisualReference, PointPose]], picture: np.ndarray, at: float, state: Mapping[str, Any], grid: SampleGrid | None, unavailable: Iterable[str]) -> tuple[tuple, tuple]:
         from types import SimpleNamespace
 
         unavailable = list(unavailable)
@@ -279,7 +289,7 @@ class SourceGeometryInCurrentPixels:
             self.search_cursors[key][selected] = 0
         return _enclosed_measurements(tuple(measured)), tuple(unavailable)
 
-    def _fits(self, picture, at, proposals, tables, covered, *, one_position, priority=()):
+    def _fits(self, picture: np.ndarray, at: float, proposals: tuple, tables: tuple, covered: tuple, *, one_position: bool, priority: tuple = ()) -> tuple[tuple, tuple]:
         self.refinement_readings = ()
         self._searched = None
         if type(one_position) is not bool:
@@ -360,7 +370,9 @@ class SourceGeometryInCurrentPixels:
         else:
             self.failed_positions[key, selected] = set(range(6))
         if found:
-            from core.perception.a_reference_pose_refined_in_current_pixels import refine_reference_pose
+            from core.perception.a_reference_pose_refined_in_current_pixels import (
+                refine_reference_pose,
+            )
 
             refined = refine_reference_pose(picture, reference.pixels, found[0])
             self.refinement_readings = (dict(source=reference.source, character_id=reference.declaration.character_id,

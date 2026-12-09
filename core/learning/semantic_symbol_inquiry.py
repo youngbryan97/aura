@@ -8,9 +8,11 @@ revise the dictionary. Remaining hypotheses are not automatically true.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from itertools import permutations
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 from scipy.special import logsumexp
 
@@ -27,6 +29,10 @@ from core.learning.semantic_semasiographic import (
 )
 from core.runtime.gateways import StateGateway
 
+if TYPE_CHECKING:
+    from core.cognition.the_experiment_that_settles_it import Experiment
+    from core.runtime.gateways import StateMutationReceipt
+
 
 @dataclass(frozen=True)
 class SymbolHypothesis:
@@ -34,7 +40,7 @@ class SymbolHypothesis:
     frames: tuple[MeaningFrame, ...]
     context: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         frames = tuple(self.frames)
         if (not isinstance(self.identity, str) or not self.identity or not self.context
                 or not frames or any(not isinstance(f, MeaningFrame) for f in frames)
@@ -43,21 +49,21 @@ class SymbolHypothesis:
         object.__setattr__(self, "frames", frames)
 
     @property
-    def interpretations(self):
+    def interpretations(self) -> dict[tuple[str, str], MeaningFrame]:
         return {(f.world, f.symbol): f for f in self.frames}
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         return {"id": self.identity, "context": self.context,
             "frames": [{"symbol": f.symbol, "roles": f.roles, "operation": f.operation,
                         "output_type": f.output_type, "world": f.world} for f in self.frames]}
 
     @classmethod
-    def from_dict(cls, payload):
+    def from_dict(cls, payload: Mapping[str, Any]) -> SymbolHypothesis:
         return cls(payload["id"], tuple(MeaningFrame(**{**f,
             "roles": tuple(tuple(r) for r in f["roles"])}) for f in payload["frames"]), payload["context"])
 
 
-def propose_floor_symbol_meanings(symbol, ports, output_type, context, *, world="actual", limit=256):
+def propose_floor_symbol_meanings(symbol: str, ports: Iterable[Iterable[str]], output_type: str, context: str, *, world: str = "actual", limit: int = 256) -> tuple[SymbolHypothesis, ...]:
     """Enumerate typed denotations and port permutations from the existing floor.
 
     This is an explicit finite ontology, not an inference from a glyph's shape.
@@ -93,7 +99,7 @@ class DemonstrationRequest:
     context: str
     world: str = "actual"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         source_key(self.output)
         inputs = tuple((source_key(k), normalize_semantic_value(v)) for k, v in self.inputs)
         if (not isinstance(self.diagram, MeaningDiagram)
@@ -104,16 +110,16 @@ class DemonstrationRequest:
         object.__setattr__(self, "inputs", tuple(sorted(inputs)))
 
     @property
-    def identity(self):
+    def identity(self) -> str:
         return digest((self.diagram.custody_sha256, self.inputs, self.output,
                        self.cutoff, self.context, self.world))
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         return {"diagram": self.diagram.to_dict(), "inputs": self.inputs,
                 "output": self.output, "cutoff": self.cutoff, "context": self.context, "world": self.world}
 
     @classmethod
-    def from_dict(cls, payload):
+    def from_dict(cls, payload: Mapping[str, Any]) -> DemonstrationRequest:
         return cls(MeaningDiagram.from_dict(payload["diagram"]),
                    tuple((tuple(k), v) for k, v in payload["inputs"]), tuple(payload["output"]),
                    payload["cutoff"], payload["context"], payload["world"])
@@ -127,7 +133,7 @@ class ObservedDemonstration:
     ref: str
     observed_at: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (not isinstance(self.request, DemonstrationRequest)
                 or any(not isinstance(v, str) or not v for v in (self.origin, self.ref))
                 or type(self.observed_at) is not int or self.observed_at < self.request.cutoff):
@@ -135,20 +141,20 @@ class ObservedDemonstration:
         object.__setattr__(self, "outcome", normalize_semantic_value(self.outcome))
 
     @property
-    def identity(self):
+    def identity(self) -> str:
         return digest((self.request.identity, self.outcome, self.origin, self.ref, self.observed_at))
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         return {"request": self.request.to_dict(), "outcome": self.outcome,
                 "origin": self.origin, "ref": self.ref, "observed_at": self.observed_at}
 
     @classmethod
-    def from_dict(cls, payload):
+    def from_dict(cls, payload: Mapping[str, Any]) -> ObservedDemonstration:
         return cls(DemonstrationRequest.from_dict(payload["request"]), payload["outcome"],
                    payload["origin"], payload["ref"], payload["observed_at"])
 
 
-def predict_symbol_hypothesis(hypothesis, request):
+def predict_symbol_hypothesis(hypothesis: SymbolHypothesis, request: DemonstrationRequest) -> Any:
     if hypothesis.context != request.context:
         return None
     try:
@@ -161,7 +167,7 @@ def predict_symbol_hypothesis(hypothesis, request):
 
 
 class SymbolInquiry:
-    def __init__(self, hypotheses, *, prior_weights=None, mismatch_likelihood=0.):
+    def __init__(self, hypotheses: Iterable[SymbolHypothesis], *, prior_weights: Mapping[str, float] | None = None, mismatch_likelihood: float = 0.) -> None:
         items = tuple(hypotheses)
         if (not items or len(items) > 256 or any(not isinstance(h, SymbolHypothesis) for h in items)
                 or len({h.identity for h in items}) != len(items)):
@@ -176,7 +182,7 @@ class SymbolInquiry:
         self.mismatch_likelihood = float(mismatch_likelihood)
         self.replay(cutoff=0)
 
-    def next_experiment(self, requests, *, costs=None):
+    def next_experiment(self, requests: Iterable[DemonstrationRequest], *, costs: Callable[[DemonstrationRequest], float] | None = None) -> Experiment | None:
         requests = tuple(requests)
         if len(requests) > 256 or any(not isinstance(r, DemonstrationRequest) for r in requests):
             raise ValueError("symbol inquiry requests exceed the admitted act space")
@@ -188,12 +194,12 @@ class SymbolInquiry:
             prices = {r.identity: float(costs(r)) for r in requests}
             if any(not math.isfinite(v) or v <= 0 for v in prices.values()):
                 raise ValueError("symbol inquiry costs must be positive and finite")
-            def costs(r):
+            def costs(r: DemonstrationRequest) -> float:
                 return prices[r.identity]
         return what_to_try(self.remaining, requests, predicts=predict_symbol_hypothesis,
             plausibility=lambda name, _hypothesis: self.posterior[name], costs=costs)
 
-    def observe(self, observation, *, cutoff):
+    def observe(self, observation: ObservedDemonstration, *, cutoff: int) -> dict[str, Any]:
         if not isinstance(observation, ObservedDemonstration):
             raise ValueError("predictions cannot be recorded as observed symbol evidence")
         if type(cutoff) is not int or cutoff < max(self.cutoff, observation.observed_at):
@@ -206,7 +212,7 @@ class SymbolInquiry:
         self.observations += (observation,)
         return self.replay(cutoff=cutoff, retracted=self.retracted)
 
-    def replay(self, *, cutoff, retracted=()):
+    def replay(self, *, cutoff: int, retracted: Iterable[str] = ()) -> dict[str, Any]:
         if type(cutoff) is not int or cutoff < 0 or not set(retracted) <= {o.identity for o in self.observations}:
             raise ValueError("invalid symbol evidence replay or retraction")
         remaining = dict(self.initial)
@@ -230,7 +236,7 @@ class SymbolInquiry:
         self.posterior = MappingProxyType({k: math.exp(log_weights[k] - normalizer) for k in remaining})
         return self.receipt()
 
-    def extend(self, hypotheses, *, prior_weight=1.):
+    def extend(self, hypotheses: Iterable[SymbolHypothesis], *, prior_weight: float = 1.) -> dict[str, Any]:
         """Propose additional meanings, then replay the same retained observations."""
         additions = tuple(hypotheses)
         if (not additions or any(not isinstance(h, SymbolHypothesis) for h in additions)
@@ -245,7 +251,7 @@ class SymbolInquiry:
             **{h.identity: float(prior_weight) for h in additions}})
         return self.replay(cutoff=self.cutoff, retracted=self.retracted)
 
-    def receipt(self):
+    def receipt(self) -> dict[str, Any]:
         support = {identity: sum(predict_symbol_hypothesis(hypothesis, observation.request) == observation.outcome
                     for observation in self.observations if observation.identity in getattr(self, "used", ()))
                    for identity, hypothesis in self.remaining.items()}
@@ -266,7 +272,7 @@ class SymbolInquiry:
         return {**body, "receipt_sha256": digest(body)}
 
     @classmethod
-    def restore(cls, payload):
+    def restore(cls, payload: Mapping[str, Any]) -> SymbolInquiry:
         """Verify structured custody and independently replay all stored evidence."""
         body = dict(payload)
         expected = body.pop("receipt_sha256", None)
@@ -282,7 +288,7 @@ class SymbolInquiry:
             raise ValueError("stored symbol conclusions differ from evidence replay")
         return inquiry
 
-    async def retain(self, gateway: StateGateway):
+    async def retain(self, gateway: StateGateway) -> StateMutationReceipt:
         from core.runtime.gateways import StateMutationRequest
 
         receipt = self.receipt()
@@ -291,7 +297,7 @@ class SymbolInquiry:
             cause="retain observed contextual symbol hypotheses without serving authority"))
 
     @classmethod
-    async def load(cls, gateway: StateGateway, key):
+    async def load(cls, gateway: StateGateway, key: str) -> SymbolInquiry:
         payload = await gateway.read(key, domain="semantic_symbol_meaning", fresh=True)
         if payload is None:
             raise ValueError("retained symbol inquiry is absent")

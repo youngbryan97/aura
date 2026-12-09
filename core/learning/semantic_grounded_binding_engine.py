@@ -13,10 +13,11 @@ import json
 import math
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -33,6 +34,23 @@ from core.learning.semantic_relational_pointer import (
 )
 from core.runtime.file_read_gateway import open_stable_readonly_binary
 from core.runtime.file_write_gateway import get_file_write_gateway
+
+if TYPE_CHECKING:
+    from core.learning.semantic_binding_invariance import BindingNuisanceProjection
+    from core.learning.semantic_context_binding import (
+        BindingContext,
+        BindingRelation,
+        BindingRole,
+        GroundedBinding,
+    )
+    from core.learning.semantic_diagram_workspace import DiagramProposal, DiagramWorkingState
+    from core.learning.semantic_discourse_smoothing import DiscourseFactor, DiscoursePosterior
+    from core.learning.semantic_grounded_program_objective import GroundedProgramSupervision
+    from core.learning.semantic_native_operation_field import (
+        NativeOperationField,
+        OperationSetSupervision,
+    )
+    from core.learning.semantic_program_ir import TokenSpan
 
 IMPLEMENTATION_PATHS = (
     "core/brain/llm/decoder_topology.py",
@@ -70,12 +88,12 @@ IMPLEMENTATION_PATHS = (
 )
 
 
-def implementation_receipt():
+def implementation_receipt() -> dict[str, str]:
     root = Path(__file__).resolve().parents[2]
     return {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in IMPLEMENTATION_PATHS}
 
 
-def _write_binding_artifact(path, payload):
+def _write_binding_artifact(path: str | Path, payload: bytes) -> None:
     path = Path(path)
     if (path.name not in {"selected.safetensors", "training-nuisance.safetensors", "report.json", "resume.json"}
             and re.fullmatch(r"checkpoint-(0|[1-9][0-9]*)\.safetensors", path.name) is None
@@ -87,7 +105,7 @@ def _write_binding_artifact(path, payload):
         get_file_write_gateway().write_bytes(path, payload, source="grounded_binding_source_fit")
 
 
-def _save_grounded_restart(directory, state, model, optimizer, selected):
+def _save_grounded_restart(directory: Path, state: Mapping[str, Any], model: nn.Module, optimizer: Any, selected: Mapping[str, mx.array]) -> None:
     """Publish one complete optimizer generation before moving its pointer."""
     tensors = {"model/" + key: value for key, value in tree_flatten(model.trainable_parameters())}
     tensors.update({"optimizer/" + key: value for key, value in tree_flatten(optimizer.state)})
@@ -114,8 +132,8 @@ def _save_grounded_restart(directory, state, model, optimizer, selected):
         "identity": state["identity"], "step": state["step"]}, sort_keys=True).encode())
 
 
-def _load_grounded_restart(directory, identity, model, optimizer, artifact):
-    def read(path, bound):
+def _load_grounded_restart(directory: Path, identity: str, model: nn.Module, optimizer: Any, artifact: nn.Module) -> tuple[dict[str, Any], dict[str, mx.array], dict[str, Any]]:
+    def read(path: Path, bound: int) -> bytes:
         with open_stable_readonly_binary(path, max_bytes=bound) as (handle, observed):
             payload = handle.read(bound + 1)
             if len(payload) != observed.size or len(payload) > bound:
@@ -166,13 +184,13 @@ def _load_grounded_restart(directory, identity, model, optimizer, artifact):
     return state, partitions["selected"], pointer
 
 
-def verify_grounded_fit_checkpoint(directory):
+def verify_grounded_fit_checkpoint(directory: str | Path) -> dict[str, Any]:
     """Check saved source custody and selection without allocating a backbone.
 
     This checks artifact integrity. It makes no language-correctness claim.
     """
     directory = Path(directory)
-    def read(path, bound):
+    def read(path: Path, bound: int) -> bytes:
         with open_stable_readonly_binary(path, max_bytes=bound) as (handle, identity):
             payload = handle.read(bound + 1)
             if len(payload) != identity.size or len(payload) > bound:
@@ -277,7 +295,7 @@ class GroundedBindingEvidence:
     adjacency: object = None
     relations: tuple = ()
 
-    def arrays(self):
+    def arrays(self) -> tuple[tuple[mx.array, ...], mx.array]:
         records = self.context.referents
         if (not isinstance(self.source_id, str) or not self.source_id or not records or not self.roles
                 or set(self.operations) != {role.identity for role in self.roles}
@@ -294,7 +312,7 @@ class GroundedBindingEvidence:
                             for role in self.roles], dtype=mx.bool_)
         return values, allowed
 
-    def receipt(self):
+    def receipt(self) -> dict[str, Any]:
         values, allowed = self.arrays()
         arrays = {str(index): value for index, value in enumerate(values)}
         arrays["allowed"] = allowed
@@ -322,9 +340,9 @@ class GroundedBindingEvidence:
                               for relation in self.relations]}
 
 
-def capture_grounded_binding_evidence(source_id, prefix, suffix, tokens, context, roles, *,
-                                     depths, operation_spans, mention_spans, candidate_spans,
-                                     adjacency=None, relations=()):
+def capture_grounded_binding_evidence(source_id: str, prefix: Any, suffix: Any, tokens: Any, context: BindingContext, roles: Sequence[BindingRole], *,
+                                     depths: Sequence[int], operation_spans: Mapping[str, TokenSpan], mention_spans: Mapping[str, TokenSpan], candidate_spans: Mapping[tuple[str, str], TokenSpan],
+                                     adjacency: mx.array | None = None, relations: Iterable[BindingRelation] = ()) -> GroundedBindingEvidence:
     """Capture aligned native layers, retaining occurrence and source identity.
 
     Spans are explicit token offsets from the caller's proposal/acquisition
@@ -342,7 +360,7 @@ def capture_grounded_binding_evidence(source_id, prefix, suffix, tokens, context
         for span in spans.values():
             span.validate_bound(tokens.shape[1])
     states = suffix.layer_states(prefix.capture(tokens), tuple(depths))
-    def capture(spans):
+    def capture(spans: Mapping[Any, TokenSpan]) -> dict[Any, mx.array]:
         return {key: mx.stack([mx.mean(value[0, span.start:span.end], axis=0) for value in states])
                 for key, span in spans.items()}
     evidence = GroundedBindingEvidence(source_id, context, roles, capture(operation_spans),
@@ -351,10 +369,10 @@ def capture_grounded_binding_evidence(source_id, prefix, suffix, tokens, context
     return evidence
 
 
-def project_grounded_evidence(evidence, projection):
+def project_grounded_evidence(evidence: GroundedBindingEvidence, projection: BindingNuisanceProjection | None) -> GroundedBindingEvidence:
     if projection is None:
         return evidence
-    def project(states):
+    def project(states: Mapping[Any, mx.array]) -> dict[Any, mx.array]:
         basis = mx.array(projection.basis.tolist())
         values = {}
         for key, value in states.items():
@@ -386,7 +404,7 @@ class NativeGroundedCapture:
     adjacency: object = None
     relations: tuple = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         object.__setattr__(self, "hidden", mx.array(self.hidden))
         for name in ("operation_spans", "mention_spans", "candidate_spans"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
@@ -395,7 +413,7 @@ class NativeGroundedCapture:
         if self.adjacency is not None:
             object.__setattr__(self, "adjacency", mx.array(self.adjacency))
 
-    def validate(self):
+    def validate(self) -> None:
         if (not isinstance(self.source_id, str) or not self.source_id or self.hidden.ndim != 3
                 or self.hidden.shape[0] != 1 or min(self.hidden.shape) < 1
                 or not mx.all(mx.isfinite(self.hidden)).item()
@@ -407,21 +425,21 @@ class NativeGroundedCapture:
             for span in spans.values():
                 span.validate_bound(self.hidden.shape[1])
 
-    def capture(self, suffix, *, states=None):
+    def capture(self, suffix: Any, *, states: Sequence[mx.array] | None = None) -> GroundedBindingEvidence:
         self.validate()
         if states is None:
             states = suffix.layer_states(mx.stop_gradient(self.hidden), self.depths)
         if (len(states) != len(self.depths)
                 or any(value.shape != self.hidden.shape for value in states)):
             raise ValueError("native binding capture changed the aligned suffix states")
-        def observe(spans):
+        def observe(spans: Mapping[Any, TokenSpan]) -> dict[Any, mx.array]:
             return {key: mx.stack([mx.mean(value[0, span.start:span.end], axis=0) for value in states])
                     for key, span in spans.items()}
         return GroundedBindingEvidence(self.source_id, self.context, self.roles,
             observe(self.operation_spans), observe(self.mention_spans), observe(self.candidate_spans),
             self.adjacency, self.relations)
 
-    def receipt(self):
+    def receipt(self) -> dict[str, Any]:
         self.validate()
         mx.eval(self.hidden)
         return {"source_id": self.source_id, "hidden_shape": self.hidden.shape,
@@ -444,7 +462,7 @@ class GroundedBindingSupervision:
     environment: str = "source"
     retention_scores: object = None
 
-    def indices(self):
+    def indices(self) -> tuple[tuple[mx.array, ...], mx.array, tuple[tuple[int, ...], ...], tuple[tuple[int, ...], ...]]:
         values, allowed = self.evidence.arrays()
         keys = {record.key: index for index, record in enumerate(self.evidence.context.referents)}
         if len(self.positives) != len(self.evidence.roles):
@@ -490,7 +508,7 @@ class GroundedBindingSupervision:
         return values, allowed, tuple(indices), tuple(graph_indices)
 
 
-def grounded_source_loss(pointer, example, *, retention_weight=0., stationarity_weight=0., role_margin=0.):
+def grounded_source_loss(pointer: RelationalBindingPointer, example: GroundedBindingSupervision, *, retention_weight: float = 0., stationarity_weight: float = 0., role_margin: float = 0.) -> mx.array:
     from core.learning.semantic_native_program import native_choice_loss
 
     values, allowed, positives, graphs = example.indices()
@@ -536,7 +554,7 @@ class GroundedEquivariancePair:
     role_pairs: tuple[tuple[str, str], ...]
     candidate_pairs: tuple[tuple[tuple[str, str], tuple[str, str]], ...]
 
-    def orders(self, examples):
+    def orders(self, examples: Mapping[str, GroundedBindingSupervision]) -> tuple[tuple[int, ...], tuple[int, ...]]:
         if self.left == self.right or self.left not in examples or self.right not in examples:
             raise ValueError("binding equivariance needs two distinct fit-only sources")
         left, right = examples[self.left].evidence, examples[self.right].evidence
@@ -556,7 +574,7 @@ class GroundedEquivariancePair:
                 tuple(right_keys.index(key_map[key]) for key in left_keys))
 
 
-def grounded_equivariance_loss(pointer, pair, examples):
+def grounded_equivariance_loss(pointer: RelationalBindingPointer, pair: GroundedEquivariancePair, examples: Mapping[str, GroundedBindingSupervision]) -> mx.array:
     role_order, candidate_order = pair.orders(examples)
     left, right = examples[pair.left].evidence, examples[pair.right].evidence
     left_values, left_allowed = left.arrays()
@@ -577,8 +595,8 @@ def grounded_equivariance_loss(pointer, pair, examples):
 
 
 class GroundedBindingEngine:
-    def __init__(self, pointer, *, evidence_weight=1., nuisance_projection=None, native_suffix=None,
-                 operation_field=None):
+    def __init__(self, pointer: RelationalBindingPointer, *, evidence_weight: float = 1., nuisance_projection: BindingNuisanceProjection | None = None, native_suffix: Any = None,
+                 operation_field: NativeOperationField | None = None) -> None:
         if not math.isfinite(evidence_weight) or evidence_weight < 0:
             raise ValueError("grounded binding weight must be finite and nonnegative")
         self.pointer, self.evidence_weight = pointer, evidence_weight
@@ -586,7 +604,7 @@ class GroundedBindingEngine:
         self.native_suffix = native_suffix
         self.operation_field = operation_field
 
-    def costs(self, evidence, *, baseline_costs=None):
+    def costs(self, evidence: GroundedBindingEvidence, *, baseline_costs: Mapping[tuple[str, tuple[str, str]], float] | None = None) -> dict[tuple[str, tuple[str, str]], float]:
         evidence = project_grounded_evidence(evidence, self.nuisance_projection)
         evidence.arrays()
         learned = pointer_context_costs(self.pointer, evidence.context, evidence.roles,
@@ -598,12 +616,12 @@ class GroundedBindingEngine:
             raise ValueError("grounded baseline evidence must cover exactly admitted candidates")
         return {key: baseline_costs[key] + self.evidence_weight * value for key, value in learned.items()}
 
-    def resolve(self, evidence, *, baseline_costs=None, **options):
+    def resolve(self, evidence: GroundedBindingEvidence, *, baseline_costs: Mapping[tuple[str, tuple[str, str]], float] | None = None, **options: Any) -> GroundedBinding:
         return bind_context_roles(evidence.context, evidence.roles,
             costs=self.costs(evidence, baseline_costs=baseline_costs),
             relations=evidence.relations, **options)
 
-    def binding_receipt(self, evidence, result, *, baseline_costs=None):
+    def binding_receipt(self, evidence: GroundedBindingEvidence, result: GroundedBinding, *, baseline_costs: Mapping[tuple[str, tuple[str, str]], float] | None = None) -> dict[str, Any]:
         """Expose actual slot/source evidence without inventing component scores.
 
         Hard eligibility, learned energy, observed-vector distance and baseline
@@ -630,28 +648,28 @@ class GroundedBindingEngine:
             "observation_receipt": evidence.receipt(), "status": result.status,
             "margin": result.margin, "margin_is_probability": False, "roles": rows}
 
-    def resolve_native(self, capture, *, baseline_costs=None, **options):
+    def resolve_native(self, capture: NativeGroundedCapture, *, baseline_costs: Mapping[tuple[str, tuple[str, str]], float] | None = None, **options: Any) -> GroundedBinding:
         if self.native_suffix is None:
             raise ValueError("grounded engine has no authorized attached native suffix")
         return self.resolve(capture.capture(self.native_suffix), baseline_costs=baseline_costs, **options)
 
-    def revise_diagrams(self, proposals, **options):
+    def revise_diagrams(self, proposals: Iterable[DiagramProposal], **options: Any) -> DiagramWorkingState:
         from core.learning.semantic_diagram_workspace import revise_diagram_workspace
 
         return revise_diagram_workspace(self, proposals, **options)
 
-    def discourse_costs(self, candidates, factors, role_positions, **options):
+    def discourse_costs(self, candidates: Iterable[Iterable[Any]], factors: Iterable[DiscourseFactor], role_positions: Mapping[str, int], **options: Any) -> tuple[dict[tuple[str, Any], float], DiscoursePosterior]:
         from core.learning.semantic_discourse_smoothing import infer_discourse_references
 
         posterior = infer_discourse_references(candidates, factors, **options)
         return posterior.binding_costs(role_positions), posterior
 
-    def resolve_discourse(self, evidence, candidates, factors, role_positions, **options):
+    def resolve_discourse(self, evidence: GroundedBindingEvidence, candidates: Iterable[Iterable[Any]], factors: Iterable[DiscourseFactor], role_positions: Mapping[str, int], **options: Any) -> tuple[Any, dict[str, Any]]:
         from core.learning.semantic_discourse_smoothing import resolve_discourse_binding
 
         return resolve_discourse_binding(self, evidence, candidates, factors, role_positions, **options)
 
-    def resolve_chart(self, chart, evidence, register_keys, *, baseline_costs=None, **options):
+    def resolve_chart(self, chart: Any, evidence: GroundedBindingEvidence, register_keys: Mapping[int, tuple[str, str]], *, baseline_costs: Mapping[tuple[str, tuple[str, str]], float] | None = None, **options: Any) -> Any:
         if sum(len(node) for node in chart.options) != len(evidence.roles):
             raise ValueError("grounded evidence roles differ from chart slots")
         start, roles = 0, []
@@ -663,7 +681,7 @@ class GroundedBindingEngine:
             relations=evidence.relations, **options)
 
     @classmethod
-    def load(cls, directory, *, native_suffix=None, native_contract=None):
+    def load(cls, directory: str | Path, *, native_suffix: Any = None, native_contract: Mapping[str, Any] | None = None) -> GroundedBindingEngine:
         directory = Path(directory)
         report = json.loads((directory / "report.json").read_text())
         if report.get("schema") != "aura.grounded_binding_fit.v1":
@@ -716,11 +734,11 @@ class GroundedBindingEngine:
                    operation_field=operation_field)
 
 
-def validate_grounded_fit_inputs(training, calibration, *, steps=128,
-                         learning_rate=.001, save_every=16, max_seconds=1800., group_eta=0.,
-                         retention_weight=0., stationarity_weight=0., nuisance_projection=None,
-                         domain_reversal=0., equivariance_pairs=(), equivariance_weight=1.,
-                         role_margin=0., training_schedule=None, sampling_receipt=None):
+def validate_grounded_fit_inputs(training: Iterable[GroundedBindingSupervision], calibration: Iterable[GroundedBindingSupervision], *, steps: int = 128,
+                         learning_rate: float = .001, save_every: int = 16, max_seconds: float = 1800., group_eta: float = 0.,
+                         retention_weight: float = 0., stationarity_weight: float = 0., nuisance_projection: BindingNuisanceProjection | None = None,
+                         domain_reversal: float = 0., equivariance_pairs: Iterable[GroundedEquivariancePair] = (), equivariance_weight: float = 1.,
+                         role_margin: float = 0., training_schedule: Iterable[Any] | None = None, sampling_receipt: Mapping[str, Any] | None = None) -> tuple[tuple[Any, ...], str]:
     """Reject impossible source contracts without acquiring native model weights."""
     training, calibration = tuple(training), tuple(calibration)
     train_ids = [item.evidence.source_id for item in training]
@@ -769,14 +787,14 @@ def validate_grounded_fit_inputs(training, calibration, *, steps=128,
     return schedule, schedule_sha
 
 
-def fit_grounded_binding(pointer, training, calibration, directory, *, steps=128,
-                         learning_rate=.001, save_every=16, max_seconds=1800., group_eta=0.,
-                         retention_weight=0., stationarity_weight=0., nuisance_projection=None,
-                         domain_reversal=0., equivariance_pairs=(), equivariance_weight=1.,
-                         native_suffix=None, native_captures=None, native_contract=None, role_margin=0.,
-                         training_schedule=None, sampling_receipt=None, resume=False,
-                         operation_field=None, operation_supervision=None, operation_weight=1.,
-                         program_supervision=None, program_weight=1.):
+def fit_grounded_binding(pointer: RelationalBindingPointer, training: Iterable[GroundedBindingSupervision], calibration: Iterable[GroundedBindingSupervision], directory: str | Path, *, steps: int = 128,
+                         learning_rate: float = .001, save_every: int = 16, max_seconds: float = 1800., group_eta: float = 0.,
+                         retention_weight: float = 0., stationarity_weight: float = 0., nuisance_projection: BindingNuisanceProjection | None = None,
+                         domain_reversal: float = 0., equivariance_pairs: Iterable[GroundedEquivariancePair] = (), equivariance_weight: float = 1.,
+                         native_suffix: Any = None, native_captures: Mapping[str, NativeGroundedCapture] | None = None, native_contract: Mapping[str, Any] | None = None, role_margin: float = 0.,
+                         training_schedule: Iterable[Any] | None = None, sampling_receipt: Mapping[str, Any] | None = None, resume: bool = False,
+                         operation_field: NativeOperationField | None = None, operation_supervision: Mapping[str, OperationSetSupervision] | None = None, operation_weight: float = 1.,
+                         program_supervision: Mapping[str, GroundedProgramSupervision] | None = None, program_weight: float = 1.) -> tuple[GroundedBindingEngine, dict[str, Any]]:
     """Fit observed identities; select only on disjoint source calibration.
 
     Environment labels affect training weights, never pointer features. Group
@@ -795,7 +813,7 @@ def fit_grounded_binding(pointer, training, calibration, directory, *, steps=128
         equivariance_pairs=equivariance_pairs, equivariance_weight=equivariance_weight,
         role_margin=role_margin, training_schedule=training_schedule, sampling_receipt=sampling_receipt)
     deadline = started + max_seconds
-    def check_bound():
+    def check_bound() -> None:
         if time.monotonic() >= deadline:
             raise TimeoutError("grounded binding fit reached its declared resource bound")
     if nuisance_projection is not None:
@@ -897,14 +915,14 @@ def fit_grounded_binding(pointer, training, calibration, directory, *, steps=128
     optimizer.init(model.trainable_parameters())
     counts = {key: sum(item.environment == key for item in training) for key in environments}
     log_weights = {key: 0. for key in environments}
-    def current_example(item, owner=None):
+    def current_example(item: GroundedBindingSupervision, owner: GroundedBindingEngine | None = None) -> GroundedBindingSupervision:
         if native_suffix is None:
             return item
         suffix = native_suffix if owner is None else owner.native_suffix
         evidence = native_captures[item.evidence.source_id].capture(suffix)
         return replace(item, evidence=project_grounded_evidence(evidence, nuisance_projection))
 
-    def source_loss(item, owner=None):
+    def source_loss(item: GroundedBindingSupervision, owner: GroundedBindingEngine | None = None) -> mx.array:
         actual_pointer = pointer if owner is None else owner.pointer
         if operation_field is None:
             return grounded_source_loss(actual_pointer, current_example(item, owner),
@@ -925,12 +943,12 @@ def fit_grounded_binding(pointer, training, calibration, directory, *, steps=128
             stationarity_weight=stationarity_weight, role_margin=role_margin)
             + operation_weight * operation_loss + program_weight * program_loss)
 
-    def save_weights(path):
+    def save_weights(path: Path) -> None:
         stream = io.BytesIO()
         mx.save_safetensors(stream, dict(tree_flatten(artifact.trainable_parameters())))
         _write_binding_artifact(path, stream.getvalue())
 
-    def measure():
+    def measure() -> float:
         losses = []
         for example in calibration:
             check_bound()
@@ -996,7 +1014,7 @@ def fit_grounded_binding(pointer, training, calibration, directory, *, steps=128
         save_weights(directory / "selected.safetensors")
         start_step, history, resumed_pointer = 0, [], None
 
-    def restart_generation(step):
+    def restart_generation(step: int) -> None:
         selected = mx.load(str(directory / "selected.safetensors"))
         _save_grounded_restart(directory, {"identity": fit_identity, "step": step, "history": history,
             "best": best, "log_weights": log_weights}, model, optimizer, selected)
@@ -1013,7 +1031,7 @@ def fit_grounded_binding(pointer, training, calibration, directory, *, steps=128
         # Equal group mass compensates unequal example counts, not identity.
         weight = group_mass * len(training) / counts[example.environment]
         source_risk = source_loss(example).item() if group_eta else None
-        def objective(owner, example=example, weight=weight):
+        def objective(owner: GroundedBindingEngine, example: GroundedBindingSupervision = example, weight: float = weight) -> mx.array:
             loss = weight * source_loss(example, owner)
             pairs = pairs_by_source[example.evidence.source_id]
             if pairs and equivariance_weight:

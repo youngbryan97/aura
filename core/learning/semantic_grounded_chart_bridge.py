@@ -6,7 +6,9 @@ No target graph, construction label or expected execution value is read.
 
 import math
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import replace
+from typing import Any
 
 import mlx.core as mx
 
@@ -32,12 +34,12 @@ class GroundedNativeReferenceScorer:
     reader receives public operation/slot metadata and admitted registers,
     never target graphs, answers, labels or alternative output text.
     """
-    def __init__(self, engine, native_scorer, observation_reader):
+    def __init__(self, engine: Any, native_scorer: Callable[[Sequence[Any]], tuple[float, ...]], observation_reader: Any) -> None:
         self.engine, self.native_scorer = engine, native_scorer
         self.observation_reader = observation_reader
         self.receipts = []
 
-    def __call__(self, decisions):
+    def __call__(self, decisions: Sequence[Any]) -> tuple[float, ...]:
         baseline = self.native_scorer(decisions)
         if (not isinstance(baseline, tuple) or len(baseline) != len(decisions)
                 or not decisions or any(not math.isfinite(value) for value in baseline)):
@@ -79,7 +81,7 @@ class GroundedBindingChartSolver:
     Depth states have shape token x depth x hidden, not copies of one depth.
     Callers own acquisition, exact model identity and model-lane custody.
     """
-    def __init__(self, engine, source_id, depth_states, *, minimum_margin=0., max_seconds=5.):
+    def __init__(self, engine: Any, source_id: str, depth_states: mx.array, *, minimum_margin: float = 0., max_seconds: float = 5.) -> None:
         if (not isinstance(source_id, str) or not source_id or depth_states.ndim != 3
                 or min(depth_states.shape) < 1 or not mx.all(mx.isfinite(depth_states)).item()
                 or depth_states.shape[1:] != (engine.pointer.depths, engine.pointer.hidden_width)
@@ -92,18 +94,18 @@ class GroundedBindingChartSolver:
         self.last_resolution = None
         self.resolutions = []
 
-    def __call__(self, chart, *, operation_nodes, input_spans, inputs, source_id, time_limit_s=None):
+    def __call__(self, chart: Any, *, operation_nodes: Sequence[Any], input_spans: Any, inputs: Sequence[Any], source_id: str, time_limit_s: float | None = None) -> Any:
         if source_id != self.source_id or len(operation_nodes) != len(chart.options) or len(inputs) != chart.n_inputs:
             raise ValueError("grounded chart bridge belongs to a different public source")
         allowance = self.max_seconds if time_limit_s is None else min(self.max_seconds, time_limit_s)
         deadline = time.monotonic() + allowance
-        def remaining():
+        def remaining() -> float:
             value = deadline - time.monotonic()
             if value <= 0:
                 raise ArgumentOptimizationIncompleteError("grounded_chart_bridge_budget_exhausted")
             return value
 
-        def observe(span):
+        def observe(span: Any) -> mx.array:
             remaining()
             span.validate_bound(len(self.depth_states))
             return mx.mean(self.depth_states[span.start:span.end], axis=0)

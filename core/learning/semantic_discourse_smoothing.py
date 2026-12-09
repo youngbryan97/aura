@@ -5,9 +5,11 @@ The probabilities are conditional on those factors, not calibrated claims of
 semantic correctness. Evidence later than the cutoff never enters either.
 """
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import product
 from types import MappingProxyType
+from typing import Any
 
 import numpy as np
 from scipy.special import logsumexp
@@ -22,7 +24,7 @@ class DiscourseFactor:
     source: str
     available_at: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         positions = tuple(self.positions)
         values = np.array(self.log_weights, dtype=float, copy=True)
         if (not positions or len(set(positions)) != len(positions)
@@ -45,7 +47,7 @@ class DiscoursePosterior:
     cutoff: int
     mode: str
 
-    def binding_costs(self, role_positions):
+    def binding_costs(self, role_positions: Mapping[str, int]) -> dict[tuple[str, Any], float]:
         """Pass measured-model marginals to the existing binder's evidence API."""
         if any(type(p) is not int or not 0 <= p < len(self.marginals) for p in role_positions.values()):
             raise ValueError("discourse role positions differ from posterior")
@@ -54,7 +56,7 @@ class DiscoursePosterior:
                 if np.isfinite(log_probability)}
 
 
-def infer_discourse_references(candidates, factors, *, cutoff, mode="smooth", max_paths=65_536):
+def infer_discourse_references(candidates: Iterable[Iterable[Any]], factors: Iterable[DiscourseFactor], *, cutoff: int, mode: str = "smooth", max_paths: int = 65_536) -> DiscoursePosterior:
     """Enumerate bounded assignments using SciPy's stable sum-product algebra."""
     candidates, factors = tuple(tuple(c) for c in candidates), tuple(factors)
     if (not candidates or len(candidates) > 32 or any(not c or len(set(c)) != len(c) for c in candidates)
@@ -100,8 +102,8 @@ def infer_discourse_references(candidates, factors, *, cutoff, mode="smooth", ma
         tuple(sorted({f.source for f in factors if f.available_at > cutoff})), cutoff, mode)
 
 
-def resolve_discourse_binding(engine, evidence, candidates, factors, role_positions, *, cutoff,
-                             mode="smooth", weight=1., baseline_costs=None, **options):
+def resolve_discourse_binding(engine: Any, evidence: Any, candidates: Iterable[Iterable[Any]], factors: Iterable[DiscourseFactor], role_positions: Mapping[str, int], *, cutoff: int,
+                             mode: str = "smooth", weight: float = 1., baseline_costs: Mapping[tuple[str, Any], float] | None = None, **options: Any) -> tuple[Any, dict[str, Any]]:
     """Combine available discourse support with native evidence in one joint solve.
 
     A zero conditional probability excludes a source only under the supplied

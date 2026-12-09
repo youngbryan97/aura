@@ -4,7 +4,11 @@ Evidence construction never reads an instruction's target argument registers.
 The separate supervision constructor may read them on source fit folds only.
 """
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 import numpy as np
@@ -16,8 +20,11 @@ from core.learning.semantic_grounded_binding_engine import (
 )
 from core.learning.semantic_program_floor import semantic_primitive_type_signature
 
+if TYPE_CHECKING:
+    from core.learning.semantic_grounded_binding_engine import GroundedEquivariancePair
 
-def grounded_evidence_from_source_example(item, *, channels=("middle_causal_hidden",)):
+
+def grounded_evidence_from_source_example(item: Any, *, channels: Sequence[str] = ("middle_causal_hidden",)) -> tuple[GroundedBindingEvidence, dict[int, tuple[str, str]]]:
     """At inference, item.ir must contain the parser's proposed frame/spans.
 
     Known operation names/types constrain candidates, not their gold binding.
@@ -48,7 +55,7 @@ def grounded_evidence_from_source_example(item, *, channels=("middle_causal_hidd
         f"source-token-span:{span.start}:{span.end}", scope=("program",)) for index, span in enumerate(anchors))
     context = BindingContext(records, {kind: None for kind in types})
 
-    def observe(span):
+    def observe(span: Any) -> mx.array:
         span.validate_bound(len(item.hidden_states))
         return mx.array(np.stack([np.mean(item.hidden_states[span.start:span.end, slice(*offsets[name])], axis=0)
                                   for name in channels]).astype(np.float32))
@@ -78,8 +85,8 @@ def grounded_evidence_from_source_example(item, *, channels=("middle_causal_hidd
     return evidence, keys
 
 
-def grounded_supervision_from_source_example(item, *, channels=("middle_causal_hidden",), graph_limit=32,
-                                            equivalence_supervision=False):
+def grounded_supervision_from_source_example(item: Any, *, channels: Sequence[str] = ("middle_causal_hidden",), graph_limit: int = 32,
+                                            equivalence_supervision: bool = False) -> GroundedBindingSupervision:
     """Read source-only teacher identities, never expected execution values."""
     if (item.split not in {"train", "validation"} or type(graph_limit) is not int or graph_limit < 1
             or type(equivalence_supervision) is not bool):
@@ -97,7 +104,7 @@ def grounded_supervision_from_source_example(item, *, channels=("middle_causal_h
     )
     nodes = tuple(SimpleNamespace(operation=instruction.op, span=instruction.operation_span)
                   for instruction in item.ir.instructions)
-    def arguments_for(graph):
+    def arguments_for(graph: Sequence[tuple[str, str]]) -> tuple[tuple[int, ...], ...]:
         registers = {key: index for index, key in keys.items()}
         cursor, arguments = 0, []
         for instruction in item.ir.instructions:
@@ -106,7 +113,7 @@ def grounded_supervision_from_source_example(item, *, channels=("middle_causal_h
             cursor += arity
         return tuple(arguments)
 
-    def feasible(graph):
+    def feasible(graph: Sequence[tuple[str, str]]) -> bool:
         try:
             argument_graph_order(nodes, arguments_for(graph), n_inputs=item.ir.n_inputs)
         except ValueError:
@@ -115,7 +122,7 @@ def grounded_supervision_from_source_example(item, *, channels=("middle_causal_h
     if not feasible(target):
         raise ValueError("source-positive binding graph violates the existing SSA contract")
 
-    def append_graph(graph):
+    def append_graph(graph: tuple[tuple[str, str], ...]) -> None:
         if graph in alternatives or not feasible(graph) or len(alternatives) >= graph_limit:
             return
         if equivalence_supervision:
@@ -163,7 +170,7 @@ def grounded_supervision_from_source_example(item, *, channels=("middle_causal_h
     return supervision
 
 
-def grounded_source_equivariance_pairs(items, examples):
+def grounded_source_equivariance_pairs(items: Sequence[Any], examples: Sequence[Any]) -> tuple[GroundedEquivariancePair, ...]:
     """Use existing same-relation pairing, with stricter explicit slot alignment.
 
     A shared canonical polynomial is insufficient to align arbitrary nodes.
@@ -200,7 +207,7 @@ def grounded_source_equivariance_pairs(items, examples):
     return tuple(pairs)
 
 
-def resolve_source_argument_chart(engine, item, chart, *, channels=("middle_causal_hidden",), **options):
+def resolve_source_argument_chart(engine: Any, item: Any, chart: Any, *, channels: Sequence[str] = ("middle_causal_hidden",), **options: Any) -> Any:
     """Rank the actual proposal chart, retaining all of its structural gates."""
     evidence, keys = grounded_evidence_from_source_example(item, channels=channels)
     return engine.resolve_chart(chart, evidence, keys, **options)

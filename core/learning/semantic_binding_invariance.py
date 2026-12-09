@@ -1,8 +1,16 @@
 """Controlled nuisance projection; no positional-subspace assumption or oracle."""
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from numpy.typing import ArrayLike
+
+if TYPE_CHECKING:
+    import mlx.core as mx
 
 
 @dataclass(frozen=True)
@@ -10,7 +18,7 @@ class BindingNuisanceProjection:
     basis: np.ndarray
     training_ids: tuple[str, ...]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         basis = np.array(self.basis, dtype=np.float64, copy=True)
         if (basis.ndim != 2 or basis.shape[0] < 1 or basis.shape[1] >= basis.shape[0]
                 or not np.isfinite(basis).all()
@@ -21,25 +29,25 @@ class BindingNuisanceProjection:
         object.__setattr__(self, "basis", basis)
         object.__setattr__(self, "training_ids", tuple(self.training_ids))
 
-    def __call__(self, values):
+    def __call__(self, values: ArrayLike) -> np.ndarray:
         values = np.asarray(values, dtype=np.float64)
         if values.shape[-1] != self.basis.shape[0] or not np.isfinite(values).all():
             raise ValueError("binding nuisance projection evidence differs")
         return values - (values @ self.basis) @ self.basis.T
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         return {"schema": "aura.binding_nuisance_projection.v1", "basis": self.basis.tolist(),
                 "training_ids": list(self.training_ids), "rank": self.basis.shape[1]}
 
     @classmethod
-    def from_dict(cls, value):
+    def from_dict(cls, value: Mapping[str, Any]) -> BindingNuisanceProjection:
         projection = cls(value["basis"], tuple(value["training_ids"]))
         if projection.to_dict() != value:
             raise ValueError("binding nuisance projection contract differs")
         return projection
 
 
-def fit_binding_nuisance_projection(pairs, *, training_ids, excluded_ids=(), rank=8):
+def fit_binding_nuisance_projection(pairs: Mapping[str, tuple[ArrayLike, ArrayLike]], *, training_ids: Iterable[str], excluded_ids: Iterable[str] = (), rank: int = 8) -> BindingNuisanceProjection:
     """Pairs must be source-witnessed meaning-preserving interventions.
 
     This fits changed directions, not a claim that all such directions are
@@ -67,7 +75,7 @@ def fit_binding_nuisance_projection(pairs, *, training_ids, excluded_ids=(), ran
     return BindingNuisanceProjection(basis, training_ids)
 
 
-def reverse_nuisance_gradient(value, strength):
+def reverse_nuisance_gradient(value: mx.array, strength: float) -> mx.array:
     """Forward identity, reversed feature gradient; classifier learns normally."""
     import math
 
@@ -78,7 +86,7 @@ def reverse_nuisance_gradient(value, strength):
     return (1. + strength) * mx.stop_gradient(value) - strength * value
 
 
-def binding_choice_scale_penalty(scores, positives):
+def binding_choice_scale_penalty(scores: mx.array, positives: Sequence[int]) -> mx.array:
     """Squared derivative of source choice risk w.r.t. a unit score scale.
 
     A stationarity regularizer, not an IRM generalization theorem. Positive

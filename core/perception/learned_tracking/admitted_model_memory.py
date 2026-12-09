@@ -4,9 +4,12 @@ from __future__ import annotations
 import gc
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.optional_compute import OptionalComputeBusy, optional_compute
+
+if TYPE_CHECKING:
+    from core.runtime.model_lane_control import SynchronousInProcessModelLaneLease
 
 
 def finish_device_work(device: str, *, empty_cache: bool = False) -> None:
@@ -20,7 +23,7 @@ def finish_device_work(device: str, *, empty_cache: bool = False) -> None:
         allocator.empty_cache()
 
 
-def admit_tracking_memory(name: str, weights: Path):
+def admit_tracking_memory(name: str, weights: Path) -> SynchronousInProcessModelLaneLease:
     from core.runtime.model_lane_control import (
         ModelLaneControlError,
         acquire_synchronous_in_process_model_lane,
@@ -49,7 +52,7 @@ class AdmittedTrackingBackend:
     def __getattr__(self, key: str) -> Any:
         return getattr(self._backend, key)
 
-    def _call(self, method: str, *args, **kwargs):
+    def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
         if self._backend is None or self._lease is None or not self._lease.active:
             raise OptionalComputeBusy('tracking model no longer owns its memory fence')
         with optional_compute():
@@ -61,13 +64,13 @@ class AdmittedTrackingBackend:
     def _synchronize(self) -> None:
         finish_device_work(self.device)
 
-    def start(self, *args, **kwargs):
+    def start(self, *args: Any, **kwargs: Any) -> Any:
         return self._call('start', *args, **kwargs)
 
-    def track(self, *args, **kwargs):
+    def track(self, *args: Any, **kwargs: Any) -> Any:
         return self._call('track', *args, **kwargs)
 
-    def add(self, *args, **kwargs):
+    def add(self, *args: Any, **kwargs: Any) -> Any:
         return self._call('add', *args, **kwargs)
 
     def close(self) -> None:

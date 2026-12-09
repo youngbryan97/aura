@@ -1,6 +1,6 @@
 {
  "description": "Production modules that do not annotate every parameter and every return. This list may only SHRINK: tools/check_typed_surface.py fails on any unannotated module not listed here and refuses to add one.",
- "count": 1088,
+ "count": 1076,
  "untyped_modules": [
   "core/actuators/actuator_registry.py",
   "core/actuators/authority.py",
@@ -63,7 +63,6 @@
   "core/agency/safety_registry.py",
   "core/agency/sandboxed_modifier.py",
   "core/agency/scheduler.py",
-  "core/agency/self_play.py",
   "core/agency/skill_library.py",
   "core/agency/task_commitment_verifier.py",
   "core/agency/tension_engine.py",
@@ -948,7 +947,6 @@
   "core/social/turn_taking.py",
   "core/social/user_model.py",
   "core/social/user_preference_model.py",
-  "core/soma/reflex_core.py",
   "core/soma/resilience_engine.py",
   "core/somatic/capability_discovery.py",
   "core/somatic/sensory_motor_cortex.py",
@@ -1035,7 +1033,6 @@
   "core/world_model/acg.py",
   "core/world_model/belief_graph.py",
   "core/world_model/epistemic_filter.py",
-  "core/world_model/expectation_engine.py",
   "core/world_model/goal_beliefs.py",
   "core/world_state.py",
   "core/worlds/embodied.py",

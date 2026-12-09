@@ -10,22 +10,27 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from scipy.optimize import lsq_linear
 from scipy.spatial.transform import Rotation
 
-from core.cognition.entity_track import TrackState
+from core.cognition.entity_track import TrackState, TrackStore
 from core.governance_context import local_internal_governed_scope
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.state_ownership import state_root
 from core.verify.invariants import invariant
 
+if TYPE_CHECKING:
+    from core.learning.semantic_context_binding import ContextReferent
 
-def vector3(value):
+
+def vector3(value: Iterable[float]) -> tuple[float, ...]:
     value = tuple(float(part) for part in value)
     if len(value) != 3 or not all(map(math.isfinite, value)):
         raise ValueError("rigid object coordinates must be finite three-vectors")
@@ -37,7 +42,7 @@ class RigidPose:
     translation: tuple[float, float, float] = (0., 0., 0.)
     quaternion: tuple[float, float, float, float] = (0., 0., 0., 1.)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         object.__setattr__(self, "translation", vector3(self.translation))
         quaternion = np.asarray(self.quaternion, dtype=float)
         if (quaternion.shape != (4,) or not np.isfinite(quaternion).all()
@@ -45,13 +50,13 @@ class RigidPose:
             raise ValueError("rigid object pose needs a nonzero finite rotation quaternion")
         object.__setattr__(self, "quaternion", tuple(Rotation.from_quat(quaternion).as_quat()))
 
-    def apply(self, point):
+    def apply(self, point: Iterable[float]) -> np.ndarray:
         return Rotation.from_quat(self.quaternion).apply(vector3(point)) + np.asarray(self.translation)
 
-    def inverse_apply(self, point):
+    def inverse_apply(self, point: Iterable[float]) -> np.ndarray:
         return Rotation.from_quat(self.quaternion).inv().apply(np.asarray(vector3(point)) - self.translation)
 
-    def compose(self, local):
+    def compose(self, local: RigidPose) -> RigidPose:
         rotation = Rotation.from_quat(self.quaternion) * Rotation.from_quat(local.quaternion)
         return RigidPose(tuple(self.apply(local.translation)), tuple(rotation.as_quat()))
 
@@ -66,14 +71,14 @@ class CapsuleGeometry:
     end: tuple[float, float, float]
     radius: float
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         object.__setattr__(self, "start", vector3(self.start))
         object.__setattr__(self, "end", vector3(self.end))
         if not math.isfinite(self.radius) or self.radius <= 0:
             raise ValueError("rigid geometry needs a positive finite radius")
 
     @property
-    def length(self):
+    def length(self) -> float:
         return math.dist(self.start, self.end) + 2. * self.radius
 
 
@@ -92,7 +97,7 @@ class RigidObjectBelief:
     pose_prediction_source: str | None = None
     intrinsic_sources: dict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (not isinstance(self.identity, str) or not self.identity or not isinstance(self.source, str) or not self.source
                 or not isinstance(self.geometry, CapsuleGeometry) or not isinstance(self.pose, RigidPose)
                 or type(self.observed_at) not in {int, float} or type(self.pose_uncertainty) not in {int, float}
@@ -128,14 +133,14 @@ class RigidObjectBelief:
             raise ValueError("rigid pose update requires ordered time and explicit prediction provenance")
         object.__setattr__(self, "pose_updated_at", updated_at)
 
-    def landmark_in_view(self, name, observer=None):
+    def landmark_in_view(self, name: str, observer: RigidPose | None = None) -> np.ndarray:
         observer = RigidPose() if observer is None else observer
         return observer.inverse_apply(self.pose.apply(self.landmarks[name]))
 
-    def world_segment(self):
+    def world_segment(self) -> tuple[np.ndarray, np.ndarray]:
         return self.pose.apply(self.geometry.start), self.pose.apply(self.geometry.end)
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         return {"identity": self.identity, "geometry": {"start": self.geometry.start,
             "end": self.geometry.end, "radius": self.geometry.radius},
             "pose": {"translation": self.pose.translation, "quaternion": self.pose.quaternion},
@@ -146,12 +151,12 @@ class RigidObjectBelief:
             "intrinsic_sources": dict(self.intrinsic_sources)}
 
     @classmethod
-    def from_dict(cls, value):
+    def from_dict(cls, value: Mapping[str, Any]) -> RigidObjectBelief:
         return cls(**{**value, "geometry": CapsuleGeometry(**value["geometry"]),
                       "pose": RigidPose(**value["pose"])})
 
 
-def swept_capsule_contact(body, obstacle, displacement):
+def swept_capsule_contact(body: RigidObjectBelief, obstacle: RigidObjectBelief, displacement: Iterable[float]) -> dict[str, Any]:
     """Continuous translation, retaining the entire hidden object extent.
 
     Minimize segment separation over both segment coordinates and time in
@@ -188,7 +193,7 @@ def swept_capsule_contact(body, obstacle, displacement):
                              obstacle.pose_prediction_source or obstacle.source)}
 
 
-def swept_rigid_contact(body, obstacle, end_pose, *, obstacle_end_pose=None, intervals=64):
+def swept_rigid_contact(body: RigidObjectBelief, obstacle: RigidObjectBelief, end_pose: RigidPose, *, obstacle_end_pose: RigidPose | None = None, intervals: int = 64) -> dict[str, Any]:
     """Certified clearance bound for shortest-rotation, linear-translation paths.
 
     Distance between two occupied sets is Lipschitz in their point motion.
@@ -201,14 +206,14 @@ def swept_rigid_contact(body, obstacle, end_pose, *, obstacle_end_pose=None, int
         raise ValueError("rigid sweep requires bounded resolution and explicit ending poses")
     obstacle_end_pose = obstacle.pose if obstacle_end_pose is None else obstacle_end_pose
 
-    def trajectory(object_, end):
+    def trajectory(object_: RigidObjectBelief, end: RigidPose) -> tuple[Callable[[float], RigidObjectBelief], float]:
         start_rotation = Rotation.from_quat(object_.pose.quaternion)
         turn = (Rotation.from_quat(end.quaternion) * start_rotation.inv()).as_rotvec()
         displacement = np.asarray(end.translation) - object_.pose.translation
         lever = max(np.linalg.norm(object_.geometry.start), np.linalg.norm(object_.geometry.end))
         speed = float(np.linalg.norm(displacement) + np.linalg.norm(turn) * lever)
 
-        def at(fraction):
+        def at(fraction: float) -> RigidObjectBelief:
             rotation = Rotation.from_rotvec(fraction * turn) * start_rotation
             pose = RigidPose(tuple(np.asarray(object_.pose.translation) + fraction * displacement),
                              tuple(rotation.as_quat()))
@@ -238,14 +243,14 @@ def swept_rigid_contact(body, obstacle, end_pose, *, obstacle_end_pose=None, int
 
 
 class RigidObjectMemory:
-    def __init__(self, tracks, *, objects=(), snapshot_root=None):
+    def __init__(self, tracks: TrackStore, *, objects: Iterable[RigidObjectBelief] = (), snapshot_root: str | Path | None = None) -> None:
         self.tracks = tracks
         self.snapshot_path = (state_root() if snapshot_root is None else Path(snapshot_root)) / "rigid-object-memory.json"
         self.objects = {}
         for body in objects:
             self.observe(body)
 
-    def observe(self, body, *, replace_intrinsics=False):
+    def observe(self, body: RigidObjectBelief, *, replace_intrinsics: bool = False) -> None:
         if not isinstance(body, RigidObjectBelief) or body.pose_prediction_source is not None:
             raise ValueError("rigid observation must be measured; use apply_motion for predictions")
         if type(replace_intrinsics) is not bool or body.pose_updated_at != body.observed_at:
@@ -266,7 +271,7 @@ class RigidObjectMemory:
         body = replace(body, landmarks=landmarks, surface_properties=properties, intrinsic_sources=provenance)
         self.objects[body.identity] = body
 
-    def view_changed(self, identity, *, visible=False):
+    def view_changed(self, identity: str, *, visible: bool = False) -> RigidObjectBelief:
         """Visibility is not a deformation, disappearance or new identity."""
         track = self.tracks.resolve(identity)
         if track is None or track.track_id not in self.objects:
@@ -275,7 +280,7 @@ class RigidObjectMemory:
         self.objects[track.track_id] = body
         return body
 
-    def apply_motion(self, identity, transform, *, at, source, frame="world", uncertainty_growth=0.):
+    def apply_motion(self, identity: str, transform: RigidPose, *, at: float, source: str, frame: str = "world", uncertainty_growth: float = 0.) -> RigidObjectBelief:
         """Update a rigid pose without changing its identity or intrinsic frame."""
         body = self.get(identity)
         if (body is None or not isinstance(transform, RigidPose) or frame not in {"world", "object"}
@@ -290,7 +295,7 @@ class RigidObjectMemory:
         self.objects[updated.identity] = updated
         return updated
 
-    def get(self, identity):
+    def get(self, identity: str) -> RigidObjectBelief | None:
         track = self.tracks.resolve(identity)
         if track is None:
             body = self.objects.get(identity)
@@ -305,7 +310,7 @@ class RigidObjectMemory:
         body = replace(max(bodies, key=lambda value: value.pose_updated_at), identity=track.track_id)
         return replace(body, visible=False) if track.state != TrackState.VISIBLE else body
 
-    def save(self, path=None):
+    def save(self, path: str | Path | None = None) -> None:
         if path is not None and Path(path).absolute() != self.snapshot_path.absolute():
             raise ValueError("rigid memory owns only its configured snapshot filename")
         with local_internal_governed_scope("rigid_object_memory", domain="memory_write"):
@@ -313,7 +318,7 @@ class RigidObjectMemory:
                 schema_version=1, schema_name="aura.rigid_object_memory", source="rigid_object_memory")
 
     @classmethod
-    def load(cls, path, tracks):
+    def load(cls, path: str | Path, tracks: TrackStore) -> RigidObjectMemory:
         if Path(path).name != "rigid-object-memory.json":
             raise ValueError("rigid memory snapshot filename differs from its owner")
         envelope = json.loads(Path(path).read_text())
@@ -328,7 +333,7 @@ class RigidObjectMemory:
             memory.objects[body.identity] = body
         return memory
 
-    def context_referents(self, *, namespace="physical-world", scope=()):
+    def context_referents(self, *, namespace: str = "physical-world", scope: tuple[str, ...] = ()) -> tuple[ContextReferent, ...]:
         from core.learning.semantic_context_binding import ContextReferent
 
         values = []
@@ -346,7 +351,7 @@ class RigidObjectMemory:
 
 
 @invariant("cognition.rigid_memory_retains_occluded_intrinsics", scope="cognition", owner=__name__)
-def rigid_permanence_contract():
+def rigid_permanence_contract() -> tuple:
     from core.cognition.entity_track import Observation, TrackStore
 
     tracks = TrackStore()

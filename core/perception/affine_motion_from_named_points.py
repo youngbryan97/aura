@@ -10,6 +10,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from core.verify import invariant
 
@@ -41,13 +42,13 @@ class AffineMotion:
         except (ValueError, TypeError, np.linalg.LinAlgError):
             return False
 
-    def apply(self, places) -> np.ndarray:
+    def apply(self, places: ArrayLike) -> np.ndarray:
         return np.asarray(places) @ np.asarray(self.linear).T + self.offset
 
-    def inverse(self, places) -> np.ndarray:
+    def inverse(self, places: ArrayLike) -> np.ndarray:
         return (np.asarray(places)-self.offset) @ np.linalg.inv(np.asarray(self.linear)).T
 
-    def target_error(self, target, *, resolution: float) -> float:
+    def target_error(self, target: ArrayLike, *, resolution: float) -> float:
         if not math.isfinite(resolution) or resolution <= 0:
             return math.inf
         try:
@@ -65,7 +66,7 @@ class AffineMotion:
         return math.sqrt(2.*variance*leverage)
 
 
-def affine_motion(starts, ends, *, error: float = .75) -> AffineMotion | None:
+def affine_motion(starts: ArrayLike, ends: ArrayLike, *, error: float = .75) -> AffineMotion | None:
     """Fit redundant named pairs with bounded strain and leave-one-out prediction.
 
     At least six correspondences and 70 percent of the supplied pairs must
@@ -103,7 +104,7 @@ def affine_motion(starts, ends, *, error: float = .75) -> AffineMotion | None:
     return None
 
 
-def _qualified(source, observed, indices, center, design, coefficients, residual, error):
+def _qualified(source: np.ndarray, observed: np.ndarray, indices: np.ndarray, center: np.ndarray, design: np.ndarray, coefficients: np.ndarray, residual: np.ndarray, error: float) -> AffineMotion | None:
     linear = coefficients[:2].T
     scales = np.linalg.svd(linear, compute_uv=False)
     if np.linalg.det(linear) <= 0 or scales.min() < .5 or scales.max() > 2.:

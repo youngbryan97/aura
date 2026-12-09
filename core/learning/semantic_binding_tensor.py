@@ -1,9 +1,12 @@
 """Lossless role-addressed tensor storage, not a natural-language interpreter."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 
 @dataclass(frozen=True)
@@ -13,7 +16,7 @@ class BindingTensor:
     tensor: np.ndarray
     source_keys: object = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         roles = tuple(self.roles)
         vectors = np.array(self.role_vectors, dtype=np.float64, copy=True)
         tensor = np.array(self.tensor, dtype=np.float64, copy=True)
@@ -36,7 +39,7 @@ class BindingTensor:
         object.__setattr__(self, "source_keys", MappingProxyType({role: tuple(key) for role, key in keys.items()}))
 
     @classmethod
-    def pack(cls, fillers, *, role_vectors=None, source_keys=None):
+    def pack(cls, fillers: Mapping[str, ArrayLike], *, role_vectors: ArrayLike | None = None, source_keys: Mapping[str, tuple[str, str]] | None = None) -> "BindingTensor":
         """Default exact basis has no random cross-role interference.
 
         Non-orthogonal independent supplied roles use their dual basis for
@@ -51,19 +54,19 @@ class BindingTensor:
             raise ValueError("binding tensor role/filler geometry differs")
         return cls(roles, vectors, vectors.T @ values, source_keys)
 
-    def unbind(self, role):
+    def unbind(self, role: str) -> np.ndarray:
         if role not in self.roles:
             raise KeyError(role)
         dual = np.linalg.pinv(self.role_vectors.T)
         return dual[self.roles.index(role)] @ self.tensor
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
         return {"schema": "aura.binding_tensor.v1", "roles": list(self.roles),
                 "role_vectors": self.role_vectors.tolist(), "tensor": self.tensor.tolist(),
                 "source_keys": {role: list(key) for role, key in self.source_keys.items()}}
 
     @classmethod
-    def from_dict(cls, value):
+    def from_dict(cls, value: Mapping[str, Any]) -> "BindingTensor":
         if value.get("schema") != "aura.binding_tensor.v1":
             raise ValueError("unknown binding tensor storage contract")
         tensor = cls(tuple(value["roles"]), value["role_vectors"], value["tensor"], value["source_keys"])
@@ -72,7 +75,7 @@ class BindingTensor:
         return tensor
 
 
-def tensor_from_grounded_binding(binding, context):
+def tensor_from_grounded_binding(binding: Any, context: Any) -> BindingTensor:
     """Require accepted, actually observed vectors; never synthesize fillers."""
     if not binding.executable:
         raise ValueError("unresolved binding has no tensor storage authority")

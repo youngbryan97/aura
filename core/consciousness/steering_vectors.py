@@ -243,7 +243,7 @@ class SteeringVector:
     # [OPTIMIZATION] MLX-native version for zero-copy/fast path
     _v_mx: Any = field(default=None, init=False, repr=False)
 
-    def get_mx_array(self, dtype=None):
+    def get_mx_array(self, dtype: Any = None) -> Any:
         """Lazy conversion to MLX array."""
         import mlx.core as mx
 
@@ -331,7 +331,7 @@ class SteeringVectorLibrary(_ReadsACachedVector):
         expected_model_identity: dict[str, object] | None = None,
         allow_unbound_artifacts: bool = False,
         allow_derivation: bool = True,
-    ):
+    ) -> None:
         discovered_source_dirs: list[Path] = []
         from core.runtime.flags import env_str
 
@@ -531,8 +531,8 @@ class SteeringVectorLibrary(_ReadsACachedVector):
 
     def load_or_derive(
         self,
-        model,
-        tokenizer,
+        model: Any,
+        tokenizer: Any,
         target_layers: list[int],
         d_model: int,
         force_rederive: bool = False,
@@ -619,8 +619,8 @@ class SteeringVectorLibrary(_ReadsACachedVector):
 
     def _derive_caa(
         self,
-        model,
-        tokenizer,
+        model: Any,
+        tokenizer: Any,
         positive_prompts: list[str],
         negative_prompts: list[str],
         target_layer: int,
@@ -656,7 +656,7 @@ class SteeringVectorLibrary(_ReadsACachedVector):
 
             # 2. Define Dynamic Subclass for Capture
             class CapturingBlock(original_class):
-                def __call__(self, x, *args, **kwargs):
+                def __call__(self, x: Any, *args: Any, **kwargs: Any) -> Any:
                     # Call original implementation via super()
                     res = super().__call__(x, *args, **kwargs)
                     # result may be (hidden_states,) or just hidden_states
@@ -728,7 +728,7 @@ class SteeringVectorLibrary(_ReadsACachedVector):
 
         return vec.astype(np.float32)
 
-    def _get_model_layers(self, model) -> list[Any] | None:
+    def _get_model_layers(self, model: Any) -> list[Any] | None:
         """Helper to find the layers list in various MLX model structures."""
         view = resolve_model_layers(model)
         return view.layers if view is not None else None
