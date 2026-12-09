@@ -985,8 +985,7 @@ def _what_the_tools_found() -> str:
     is worth more than an apology for not having one.
     """
     try:
-        from core.conversation.surface_disposition import turn_tool_receipts
-        from core.security.prompt_fencing import fence_id_pattern
+        from core.conversation.surface_disposition import fenced_tool_observation, turn_tool_receipts
 
         receipts = turn_tool_receipts()
     except _CHAT_RECOVERABLE_ERRORS:
@@ -1016,18 +1015,13 @@ def _what_the_tools_found() -> str:
     for receipt in receipts:
         if not isinstance(receipt, dict) or not receipt.get("ok"):
             continue
-        found = _readable_result(
-            receipt.get("observed_content") or receipt.get("evidence") or ""
-        )
-        if not found:
-            continue
         tool = str(receipt.get("tool") or receipt.get("tool_name") or "a tool").strip()
-        if fence_id_pattern().search(found):
-            # Historical receipts can contain a truncated prompt block, with
-            # neither its closing delimiter nor a safe display value.
+        if fenced_tool_observation(receipt):
             said.append(f"{tool} returned source material. The turn did not verify an answer from it.")
             continue
-        said.append(f"{tool} returned:\n{found[:1500]}")
+        found = _readable_result(receipt.get("observed_content") or receipt.get("evidence") or "")
+        if found:
+            said.append(f"{tool} returned:\n{found[:1500]}")
     if not said:
         return ""
     logger.info(

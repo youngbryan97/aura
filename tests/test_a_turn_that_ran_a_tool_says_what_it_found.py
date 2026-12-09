@@ -91,6 +91,23 @@ def test_a_truncated_prompt_source_is_never_rendered_as_a_tool_finding(monkeypat
     assert "UNTRUSTED" not in told and "External advert" not in told
 
 
+def test_fenced_source_provenance_survives_when_the_visible_field_has_already_been_extracted():
+    from core.conversation.surface_disposition import her_calls_this_turn, record_tool_receipt, what_she_did_this_turn
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.security.prompt_fencing import fence
+
+    text = "Extracted excerpt from an external page"
+    as_made = fence(text, label="retrieved source")
+    with bind_turn_evidence_custody(session_id="fenced-source", turn_id="fenced-turn"):
+        record_tool_receipt("web_search", ok=True, observed_content=text,
+                            as_made={"id": "source", "arguments": {}, "returned": as_made})
+        record_tool_receipt("calculate", ok=True, observed_content="123.45")
+        for surface in (_what_the_tools_found(), what_she_did_this_turn()):
+            assert "source material" in surface.casefold() and "123.45" in surface
+            assert text not in surface and "UNTRUSTED" not in surface
+        assert her_calls_this_turn()[1]["content"] == as_made
+
+
 def test_the_receipt_records_what_came_back_not_only_that_it_ran() -> None:
     """A receipt holding the arguments and no result supports no answer.
 

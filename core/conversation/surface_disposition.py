@@ -46,7 +46,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any
 
@@ -293,6 +293,17 @@ def record_tool_receipt(
     )
 
 
+def fenced_tool_observation(receipt: Mapping[str, Any]) -> bool:
+    """Identify runtime-fenced material before composing any user-facing tool account."""
+    from core.security.prompt_fencing import fence_id_pattern
+
+    made = receipt.get("as_made")
+    returned = made.get("returned") if isinstance(made, Mapping) else None
+    return any(fence_id_pattern().search(value) for value in (
+        receipt.get("observed_content"), receipt.get("evidence"), returned,
+    ) if isinstance(value, str))
+
+
 def turn_tool_receipts() -> tuple[dict[str, Any], ...]:
     """Tools that really executed during this turn."""
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -341,8 +352,11 @@ def what_she_did_this_turn() -> str:
     are told once, with how many: LIVE 16 November 2026, 23:30 to 23:35, four notify_user calls failed alike ("argv
     entries must not be empty"). Her model reads the calls themselves as her own (her_calls_this_turn, below)."""
     told: dict[tuple[str, bool, str], int] = {}
-    for (tool, _action, _object, ok, came_to), times in _this_turns_calls().items():
-        told[(tool, ok, came_to)] = told.get((tool, ok, came_to), 0) + times
+    for (tool, _action, _object, ok, came_to), receipt in _this_turns_receipts():
+        if fenced_tool_observation(receipt):
+            came_to = "Source material was retrieved. The tool record does not verify an answer."
+        key = (tool, ok, came_to)
+        told[key] = told.get(key, 0) + 1
     if not told:
         return ""
     lines = []
