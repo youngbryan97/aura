@@ -19,7 +19,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.what_this_turn_asks import Asked, hold, this_turn
 from core.understanding.effects import BY_NAME
 from core.understanding.examples import Turn
-from core.understanding.her_model_between_turns import ORIGIN, nobody_waiting
+from core.understanding.her_model_between_turns import ORIGIN
 from core.understanding.requests_of_her import (
     ASKED,
     HERSELF,
@@ -41,8 +41,6 @@ logger = logging.getLogger("Aura.Chat")
 __all__ = ["ORIGIN", "ask_them", "said_to_work", "take_up_what_is_asked", "tell_what_it_came_to", "the_message",
            "work_delivery_commit"]
 
-#: The least time her words on what a request came to may take to form.
-LEAST_S = 60.0
 def _recorded(
     said: str, returned: dict[str, Any], *, ok: bool = True, request: Request | None = None,
     read_only: bool = False,
@@ -93,9 +91,8 @@ def _when(stamp: object) -> float:
 async def _what_it_is_about(said: str, session_id: str, exchange: dict[str, Any] | None) -> tuple[list[Request], frozenset[str]]:
     """The work this turn is about by her records, and the conversation's work it has left for something else since.
 
-    What the turn names comes first (``owner_work_awareness``, read before the turn is taken up); where it names none,
-    what the exchange just before it was about. Where that exchange was about no work, the work touched last before it is
-    left where this turn is nearer in meaning to that exchange than to it (core/understanding/taking_up.py, left_since)."""
+    The subject comes from this turn's resolved reference. An earlier exchange can provide evidence that the conversation
+    moved away from a project, through ``left_since``."""
     from core.conversation.turn_evidence_custody import turn_work_subjects
     from core.understanding.taking_up import left_since
 
@@ -110,14 +107,22 @@ async def _what_it_is_about(said: str, session_id: str, exchange: dict[str, Any]
         return request
 
     about = [request for subject in subjects if (request := owned(subject)) is not None]
-    subject = str((exchange or {}).get("work_subject_id") or "")
-    if not subjects and subject and (request := owned(subject)) is not None:
-        about = [request]
-    if subjects or about or not exchange or subject:
+    if subjects or not exchange:
         return about, frozenset()
+    waiting = owned(str(exchange.get("work_subject_id") or ""))
+    if waiting is not None and _delivered_clarification(waiting, exchange) is not None:
+        return [waiting], frozenset()
     words = [str(exchange.get("user") or ""), str(exchange.get("aura") or "")]
     held = [request for request in ledger.of(session_id) if not request.legacy_model_offer]
     return about, await asyncio.to_thread(left_since, said, _when(exchange.get("timestamp")), words, held)
+
+
+def _delivered_clarification(request: Request | None, exchange: dict[str, Any] | None) -> Ask | None:
+    if request is None or not exchange or request.id != exchange.get("work_subject_id"):
+        return None
+    question = request.waits_on()
+    delivered = [exchange.get("aura"), *list(exchange.get("work_notices") or [])]
+    return question if question is not None and _clarification_text(question) in delivered else None
 
 
 def _is_about(request: Request) -> None:
@@ -250,7 +255,18 @@ async def _take_up(
     from core.understanding.taking_up import settle
     from core.understanding.what_is_meant import confirms_the_previous_act, what_it_goes_on_from
 
-    work = await owner_work_awareness(said, session_id=session_id) if (
+    reading = typed or said
+    amendment = ""
+    previous_effect = asked.effect
+    if asked.effect == "program_changed":
+        from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+
+        acts = await asyncio.to_thread(the_acts_asked_of_her, reading)
+        if not acts:
+            return False
+        if len(acts) == 1:
+            amendment, = acts
+    work = await owner_work_awareness(amendment or reading, session_id=session_id) if (
         asked.effect == "status" or asked.decision != "talk"
     ) else None
     if asked.effect == "status":
@@ -277,16 +293,24 @@ async def _take_up(
                          if work is not None else [],
                          "matched_records": len(about)}, read_only=True)
         return True
+    if previous_effect == "resume" and settled.request is not None and settled.request not in about:
+        return False
+    if (settled.what == "unbound_change" or (asked.effect == "program_changed" and previous_effect != "resume"
+            and (not amendment or work is None or len(work.named) != 1
+                 or work.named[0].request is not settled.request))):
+        _recorded(said, {"work_change_pending": "Which project should I change, and what change should I make?"},
+                  read_only=True)
+        return True
     ledger.gave(session_id, said, attachments)
     _offers_wait(ledger.of(session_id), taken=settled.request)
-    waiting = next((r for r in reversed(ledger.of(session_id)) if (ask := r.waits_on()) is not None and ask.about != OFFERED), None)
+    clarification = _delivered_clarification(settled.request, exchange) if previous_effect == "resume" else None
     # What a turn does for itself is carried out as work only where its own words do not say what is wanted.
     meant, by_the_turn = None, settled.request is None and asked.effect in carrying_out.BY_THE_TURN
     if by_the_turn:
         meant = await asyncio.to_thread(what_it_goes_on_from, said, await _the_turns_before(session_id, said))
         if asked.acts and (meant is None or not await asyncio.to_thread(confirms_the_previous_act, typed, meant)):
             return False
-    if asked.decision == "ask_first" and asked.effect in carrying_out.carriers() and waiting is None and (meant is not None or not by_the_turn):
+    if asked.decision == "ask_first" and asked.effect in carrying_out.carriers() and clarification is None and (meant is not None or not by_the_turn):
         # Not sure it was asked for: asked, and held open, so that a yes begins it.
         request = settled.request if settled.request is not None and settled.request.stands == ASKED else ledger.asked(
             said, effect=asked.effect, conversation=session_id, materials=attachments or ledger.given(session_id, with_words=before))
@@ -301,14 +325,14 @@ async def _take_up(
         _recorded(said, {"begun": False, "held_open_until_they_answer": ask.words, "could_be_asked_for": BY_NAME[asked.effect].met,
                          "sure_it_was_asked_for": round(asked.asking, 2)})
         return True
-    if waiting is not None:
-        _answered(waiting, asked, said)
+    if clarification is not None and asked.acts:
+        clarification.answer = reading
     if not asked.acts:
         return False
     if settled.what == "how_it_stands" and settled.request is not None:
         hold(dataclasses.replace(asked, request_id=settled.request.id))
         _is_about(settled.request)
-        _recorded(said, {"how_it_stands": settled.request.account(), **_as_it_goes(settled.request)},
+        _recorded(said, {"how_it_stands": the_message(settled.request), **_as_it_goes(settled.request)},
                   request=settled.request, read_only=True)
         return True
     if asked.effect not in carrying_out.carriers() or (by_the_turn and meant is None):
@@ -318,11 +342,18 @@ async def _take_up(
     materials = attachments or ledger.given(session_id, with_words=None if asked.effect == "document_read" else before)
     if asked.effect == "document_read" and request is None and not await _is_long(materials, said):
         return False  # it is whole in the turn already, or there is none: the turn answers
+    more = ""
     if request is None:
         request = ledger.asked(said, effect=asked.effect, conversation=session_id, materials=materials)
         _means(request, meant, his=his)
     else:
-        _given_more(request, said, materials)
+        if amendment and asked.effect == "program_changed":
+            more = amendment
+        elif ((clarification is not None and clarification.about != "wanted")
+              or (previous_effect != "resume" and request in about)):
+            more = reading
+        if more:
+            _given_more(request, more, attachments)
         if asked.effect == "program_changed":
             request.effect = "program_changed"
     hold(dataclasses.replace(asked, request_id=request.id))
@@ -330,9 +361,9 @@ async def _take_up(
     await ledger.keep()
     if carrying_out.is_under_way(request):
         work = get_workbench().get(request.id)
-        if work is not None and asked.effect != "status":
-            work.say(said)
-        _recorded(said, {"under_way": request.account(), "given_more": said, **_as_it_goes(request)}, request=request)
+        if work is not None and more:
+            work.say(more)
+        _recorded(said, {"under_way": the_message(request), **_as_it_goes(request)}, request=request)
         return True
     from core.skills.screen_pursuit import _tell
 
@@ -342,7 +373,7 @@ async def _take_up(
     _recorded(said, {"status": "queued" if begun else "not_started", "working_on": _what_is_met(request),
                      "for": request.what, "where": "in the background, after this reply",
                      "when_done": "what it came to is said here, in the conversation",
-                     **({"how_it_stood": request.account()} if request.tries else {})}, ok=begun, request=request)
+                     **({"how_it_stood": the_message(request)} if request.tries else {})}, ok=begun, request=request)
     logger.info("Request %s (%s) %s.", request.id, request.effect, "queued" if begun else "not queued")
     return True
 
@@ -392,18 +423,6 @@ def _short(words: str, most: int = 160) -> str:
     return words if len(words) <= most else words[:most].rsplit(" ", 1)[0] + "..."
 
 
-def _answered(request: Request, asked: Asked, said: str) -> None:
-    """The turn after she asked something of a request: what they said of it is its answer, and talk of something else is not."""
-    ask = request.waits_on()
-    if ask is None:
-        return
-    if asked.acts or asked.decision == "ask_first":
-        ask.answer = said
-    elif ask.about == "wanted" and request.stands == ASKED:
-        # Told of something else, or no: it was not asked for.
-        ask.answer, request.stands = said, SET_ASIDE
-
-
 def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]:
     """Bind the terminal delivery to the launch or clarification that requested it."""
     from core.runtime.chat_delivery_journal import DeliveryState
@@ -437,7 +456,7 @@ def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]
         if not delivered:
             request.stands, request.now, request.changed_at = SET_ASIDE, held_back, time.time()
             get_task_tracker().create_task(ledger.keep(), name=f"request.held.{request.id}")
-        elif clarification.words not in reply:
+        elif _clarification_text(clarification) != reply:
             get_task_tracker().create_task(ask_them(request, clarification), name=f"request.asks.{request.id}")
 
     return commit
@@ -445,18 +464,18 @@ def work_delivery_commit(request_id: str) -> Callable[[Mapping[str, Any]], None]
 
 async def ask_them(request: Request, ask: Ask) -> None:
     """Deliver the work owner's pending clarification without changing its terms."""
-    from core.conversation.said_unasked import she_said_unasked
-
     if request.removed_at or request.waits_on() is not ask:
         return
+    await get_requests_of_her().keep()
+    await _show_in_its_conversation(_clarification_text(ask), request)
+    logger.info("She asked of request %s: %s", request.id, ask.words[:160])
+
+
+def _clarification_text(ask: Ask) -> str:
     words = ask.words if ask.words.endswith("?") else f"{ask.words.rstrip('.')}?"
     if ask.goes_with:
         words += f" Until you say, I'm going on with {ask.goes_with.rstrip('.')}."
-    remark_id = _shown(words, request)
-    if remark_id:
-        await she_said_unasked(words, origin=ORIGIN, remark_id=remark_id)
-    await get_requests_of_her().keep()
-    logger.info("She asked of request %s: %s", request.id, ask.words[:160])
+    return words
 
 
 def typed_by_them(body: Any) -> str:
@@ -567,21 +586,15 @@ def resume_held_work(request: Request) -> bool:
 
 
 async def tell_what_it_came_to(request: Request) -> None:
-    """Say in the conversation what a request came to: her words on the facts of it, and what was found or made."""
-    words = "" if request.effect == "found" else await _her_words(request)
-    message = the_message(request, words)
-    from core.conversation.said_unasked import she_said_unasked
-
-    remark_id = _shown(message, request)
-    if remark_id:
-        await she_said_unasked(message, origin=ORIGIN, remark_id=remark_id)
+    """Deliver the recorded result to a conversation currently about the work."""
+    await _show_in_its_conversation(the_message(request), request)
 
 
-def the_message(request: Request, words: str) -> str:
-    """Her words where they hold to the facts, the facts where they do not; and what was asked for, whole."""
+def the_message(request: Request) -> str:
+    """Project the work outcome without repeating its input or diagnostic history."""
     deliverable = str(request.made.get("told") or "").strip()
+    matches = sum(part.stands == "met" for part in request.parts)
     if request.effect == "found":
-        matches = sum(part.stands == "met" for part in request.parts)
         noun = "match" if matches == 1 else "matches"
         if request.stands == MET:
             body = f"I found {matches} {noun}."
@@ -590,55 +603,40 @@ def the_message(request: Request, words: str) -> str:
         else:
             body = "I couldn’t confirm a match that meets every requirement."
         return f"{body}\n\n{deliverable}" if deliverable else body
-    account = request.account()
-    body = words if words and _holds_to(words, account, request) else "\n".join(account)
-    if deliverable and deliverable in body:
-        return body
-    return f"{body}\n\n{deliverable}" if deliverable else body
+    title = _short(request.project_name or request.said)
+    status = {MET: "Completed and checked.", PARTLY: "Partly complete."}.get(request.stands, "Still unresolved.")
+    lines = [f"**{title}**", status]
+    if request.parts:
+        lines.append(f"{matches} of {len(request.parts)} requirements met.")
+    if request.effect in {"program", "program_changed"}:
+        artifact = next((request.made[key] for key in ("in Desktop", "app", "page") if request.made.get(key)), "")
+        if artifact:
+            lines.append(f"Saved at `{artifact}`.")
+    if deliverable:
+        lines.append(deliverable)
+    return "\n\n".join(lines)
 
 
-def _holds_to(words: str, account: list[str], request: Request) -> bool:
-    """Whether her words name no place or page that is not among what was made, found or done."""
-    import re
-
-    known = "\n".join([*account, str(request.made), request.whole])
-    named = re.findall(r"https?://[^\s)\]>\"']+|(?:~|/Users|/Applications)/[^\s)\]>\"'`]+", words)
-    strange = [name for name in named if name.rstrip(".,;:!?") not in known]
-    if strange:
-        logger.info("Her words on request %s name what was neither made nor found: %s", request.id, strange[:3])
-    return not strange
-
-
-async def _her_words(request: Request, beside: dict[str, Any] | None = None) -> str:
-    from core.brain.her_unprompted_turn import (
-        her_conversation_now_with,
-        on_her_cortex,
-        what_she_finished,
-    )
-
-    facts = json.dumps(beside if beside is not None else {"what_it_came_to": request.account(), **({"found": request.made["told"]} if request.made.get("told") else {})},
-                       ensure_ascii=False)
-    try:
-        await nobody_waiting()
-        messages = her_conversation_now_with("", facts, looked_with=(ORIGIN, {"request": request.said}))
-        return what_she_finished(await on_her_cortex(messages, origin=ORIGIN, least_s=LEAST_S))
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
-        record_degradation(ORIGIN, exc, severity="info", action="what a request came to was told as its facts")
-        return ""
-
-
-def _shown(message: str, request: Request) -> str:
-    """Publish the message with its conversation occurrence identity."""
-    from core.conversation.said_unasked import new_remark_id
+async def _show_in_its_conversation(message: str, request: Request) -> None:
+    """Keep Work in its own record when the desktop conversation has another subject."""
+    from core.conversation.said_unasked import new_remark_id, she_said_unasked
+    from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
     from core.runtime.service_access import resolve_orchestrator
 
+    conversation = current_desk_conversation()
+    if (request.removed_at or conversation is None or conversation.work_subject_id != request.id
+            or request.conversation not in {line_of(conversation.session_id), HERSELF}):
+        return
     orchestrator = resolve_orchestrator()
     publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
     if publish is None:
         logger.warning("What request %s came to could not be shown: no window to show it in.", request.id)
-        return ""
+        return
     remark_id = new_remark_id()
+    with bind_desk_conversation(conversation):
+        kept = await she_said_unasked(message, origin=ORIGIN, remark_id=remark_id)
+    if not kept or current_desk_conversation() != conversation:
+        return
     publish({"type": "aura_message", "message": message,
              "metadata": {"work_asked_for": request.id, "stands": request.stands,
-                          "transcript_remark_id": remark_id}})
-    return remark_id
+                          "transcript_remark_id": remark_id, "transcript_exchange_id": conversation.exchange_id}})

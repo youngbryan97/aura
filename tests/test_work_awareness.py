@@ -220,6 +220,41 @@ async def test_work_admission_keeps_duplicate_names_ambiguous(catalogue, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_chat_amendment_uses_its_own_subject_and_action(catalogue, monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime import watched_goal
+    from core.understanding import carrying_out
+
+    _, _, own, other = catalogue
+    own.made["page"] = "/projects/debugger/index.html"
+    other.made["page"] = "/projects/watchlist/index.html"
+    begun = []
+
+    async def previous(*args, **kwargs):
+        return {"user": "What does Watchlist show?", "aura": "Films.", "work_subject_id": other.id}
+
+    monkeypatch.setattr(watched_goal, "read_named_continuation", lambda _: None)
+    monkeypatch.setattr(chat_carrying_out, "_the_exchange_before", previous)
+    monkeypatch.setattr(carrying_out, "begin", lambda request, **_: begun.append(request.id) or True)
+
+    async def take(message):
+        with (
+            bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+            bind_turn_evidence_custody(session_id=SESSION, turn_id="amendment"),
+        ):
+            return await chat_carrying_out._take_up(
+                Asked(message, "program_changed", "act"), message, session_id=SESSION,
+                attachments=[], his=True, typed=message,
+            )
+
+    assert not await take("Could warp drives exist in general relativity?")
+    assert not begun and not own.added and not other.added
+    assert await take("Resize Little Virtual Computer. Warp drives require a different kind of analysis.")
+    assert begun == [own.id]
+    assert own.added == ["Resize Little Virtual Computer"] and not other.added
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reading", [None, Asked("A request", "program_changed", "act")])
 async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkeypatch, reading):
     from types import SimpleNamespace

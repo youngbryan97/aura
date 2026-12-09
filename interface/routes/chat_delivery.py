@@ -797,6 +797,7 @@ def _attach_http_chat_delivery_receipt(
         finally:
             if desk_conversation is not None:
                 record_desk_conversation(desk_conversation)
+                _run_chat_delivery_commit_hooks(request, payload)
             await _record_http_chat_delivery(
                 response_text,
                 principal=principal,
@@ -1426,7 +1427,6 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     idempotency_key=admission.record.identity.idempotency_key,
                 )
 
-            _run_chat_delivery_commit_hooks(request, payload)
             committed = False
             try:
                 async with _chat_preflight._TERMINAL_HISTORY_LOCK:
@@ -1460,7 +1460,10 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 desk_conversation = DeskConversation(
                     exchange["session"], exact_principal, terminal_exchanges.primary_exchange_id,
                     terminal_record.terminal_at,
+                    work_subject_id=str((exchange.get("metadata") or {}).get("work_subject_id") or ""),
                 )
+            if desk_conversation is None:
+                _run_chat_delivery_commit_hooks(request, payload)
             _attach_http_chat_delivery_receipt(
                 response,
                 request=request,

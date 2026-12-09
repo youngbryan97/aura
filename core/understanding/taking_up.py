@@ -65,7 +65,7 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
             and latest.stands == SET_ASIDE and not (latest.tries or latest.made)):
         # A launch that never ran cannot anchor an unnamed continuation.
         return Settled(replace(asked, effect=TALK, decision="talk", request_id=""))
-    asked = _of_what_was_made(asked, may_be)
+    asked = _of_what_was_made(asked, named)
     if len(named) > 1 and asked.effect in ABOUT_WORK_ASKED_FOR and asked.decision != "talk":
         return Settled(replace(asked, effect=TALK, decision="talk", request_id=""), what="ambiguous")
     may_go_on = named or [request for request in held if request.id not in left]
@@ -96,8 +96,8 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
         return Settled(replace(asked, effect=request.effect), request,
                        "told_more" if request.stands == WORKING else "on_with")
     if asked.effect == "program_changed":
-        made = next((r for r in reversed(may_be) if r.made.get("page")), None)
-        return Settled(asked, made, "on_with" if made is not None else "new")
+        made = next((r for r in named if r.made.get("page")), None)
+        return Settled(asked, made, "on_with" if made is not None else "unbound_change")
     # Asked for the kind of thing that was asked for just before, and not yet had: more of the same request.
     if (unfinished is not None and unfinished.effect == asked.effect and asked.effect not in ABOUT_WORK_ASKED_FOR
             and any(_same(unfinished.said, words) or _same((unfinished.added or [""])[-1], words) for words in before)):

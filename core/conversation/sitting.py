@@ -38,6 +38,7 @@ class DeskConversation:
     principal: str
     exchange_id: str
     delivered_at: float
+    work_subject_id: str = ""
 
     def __post_init__(self) -> None:
         if not (self.session_id and self.principal and self.exchange_id

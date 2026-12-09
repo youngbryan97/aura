@@ -1718,6 +1718,7 @@ async def _recent_completed_conversation_exchanges(
                         if _said_after(entry)
                         else {}
                     ),
+                    **({"work_notices": notices} if (notices := _said_after(entry, from_work=True)) else {}),
                 }
             )
         )
@@ -1762,6 +1763,9 @@ async def _recent_completed_conversation_exchanges(
             if key in in_memory_content_keys or key in seen_legacy_keys:
                 continue
             seen_legacy_keys.add(key)
+        if "dialogue_remarks" in entry:
+            entry = stamp_runtime_payload({**entry, "said_after": entry["dialogue_remarks"],
+                                           "last_said_at": entry["dialogue_last_said_at"]})
         merged.append(entry)
     merged.extend(exchanges)
     return merged[-max(1, int(limit)) :]
@@ -1790,6 +1794,7 @@ def _load_durable_conversation_exchanges_sync(
     persistence: Any = _UNBOUND_TRANSCRIPT_STORE,
 ) -> list[dict[str, Any]]:
     from core.conversation.transcript_scope import desktop_transcript_host
+    from core.understanding.her_model_between_turns import ORIGIN as work_origin
 
     if persistence is _UNBOUND_TRANSCRIPT_STORE:
         persistence = ServiceContainer.get("persistence", default=None)
@@ -1934,11 +1939,12 @@ def _load_durable_conversation_exchanges_sync(
                     at = float(metadata.get("remark_at", at))
             except (TypeError, ValueError):
                 at = 0.0
-            state["after_at"] = max(float(state.get("after_at") or 0.0), at)
+            remark = {"id": nth if valid_remark_id else "", "words": content, "at": at,
+                      "from_work": row.get("origin") == work_origin}
             if valid_remark_id:
-                state.setdefault("identified_remarks", {})[nth] = {"id": nth, "words": content, "at": at}
+                state.setdefault("identified_remarks", {})[nth] = remark
             else:
-                state.setdefault("after", {})[int(nth)] = content
+                state.setdefault("after", {})[int(nth)] = remark
             continue
         exchange_id, separator, cid_side = cid.rpartition(":")
         canonical_side = "aura" if cid_side == "assistant" else cid_side
@@ -2018,8 +2024,11 @@ def _load_durable_conversation_exchanges_sync(
             continue
         aura_metadata = aura_row.get("metadata")
         work_subject_id = aura_metadata.get("work_subject_id") if isinstance(aura_metadata, dict) else None
-        legacy_remarks = [words for _nth, words in sorted(state.get("after", {}).items())]
+        legacy_remarks = [remark for _nth, remark in sorted(state.get("after", {}).items())]
         identified_remarks = sorted(state.get("identified_remarks", {}).values(), key=lambda item: (item["at"], item["id"]))
+        remarks = [*legacy_remarks, *identified_remarks]
+        work_notices = [remark["words"] for remark in remarks if remark["from_work"]]
+        dialogue = [remark for remark in remarks if not remark["from_work"]]
         candidates.append(
             (
                 int(state.get("position") or 0),
@@ -2046,11 +2055,17 @@ def _load_durable_conversation_exchanges_sync(
                     **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
                     **(
                         {
-                            "said_after": [*legacy_remarks, *(remark["words"] for remark in identified_remarks)],
-                            "said_after_ids": [*("" for _ in legacy_remarks), *(remark["id"] for remark in identified_remarks)],
-                            "last_said_at": float(state.get("after_at") or 0.0),
+                            "said_after": [remark["words"] for remark in remarks],
+                            "said_after_ids": [remark["id"] for remark in remarks],
+                            "last_said_at": max(remark["at"] for remark in remarks),
                         }
-                        if legacy_remarks or identified_remarks
+                        if remarks
+                        else {}
+                    ),
+                    **(
+                        {"work_notices": work_notices, "dialogue_remarks": [remark["words"] for remark in dialogue],
+                         "dialogue_last_said_at": max((remark["at"] for remark in dialogue), default=0.0)}
+                        if work_notices
                         else {}
                     ),
                 },

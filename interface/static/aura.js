@@ -1875,7 +1875,10 @@ function conversationEntriesToMessages(entries) {
             const metadata = withEntryTimestamp({}, entry);
             const remarkId = item?.id || entry.said_after_ids?.[nth];
             if (remarkId) metadata.transcript_remark_id = String(remarkId);
-            if (entry.id) metadata.historyTurnId = `${entry.id}:after:${remarkId || (nth + 1)}`;
+            if (entry.id) {
+                metadata.historyTurnId = `${entry.id}:after:${remarkId || (nth + 1)}`;
+                metadata.historyParentId = String(entry.id);
+            }
             out.push({ role: 'aura', text: words, metadata });
         });
     }
@@ -1940,6 +1943,16 @@ function applyConversationHistory(payload) {
     }
 }
 
+function successorOfExchange(messages, exchangeId) {
+    const children = Array.from(messages.children);
+    const reply = children.findIndex(node => node.dataset.historyTurnId === exchangeId
+        && node.dataset.historyRole === 'aura');
+    if (reply < 0) return undefined;
+    let after = reply + 1;
+    while (children[after]?.dataset.historyTurnId?.startsWith(`${exchangeId}:after:`)) after++;
+    return children[after] || null;
+}
+
 function hydrateRecentConversation(entries) {
     const messages = DOM.messages || $('messages');
     if (!messages || !Array.isArray(entries) || !entries.length) return;
@@ -1973,6 +1986,11 @@ function hydrateRecentConversation(entries) {
             const children = Array.from(messages.children);
             if (children.some(node => node.dataset.historyTurnId === id
                 && node.dataset.historyRole === item.role)) continue;
+            if (item.metadata.transcript_remark_id || id.startsWith(`${parentId}:after:`)) {
+                const successor = successorOfExchange(messages, parentId);
+                if (successor !== undefined) appendMsg(item.role, item.text, false, item.metadata, successor);
+                continue;
+            }
             const at = children.findIndex(node => node.dataset.historyTurnId === parentId
                 && node.dataset.historyRole === 'user');
             if (at < 0) continue;
@@ -3491,6 +3509,17 @@ function handleWsEvent(data) {
         const meta = data.metadata || {};
         if (msg && msg.trim()) {
             const remarkId = meta.transcript_remark_id;
+            if (remarkId && meta.transcript_exchange_id) {
+                const messages = DOM.messages || $('messages');
+                const successor = messages && successorOfExchange(messages, meta.transcript_exchange_id);
+                if (messages && successor !== undefined) {
+                    appendMsg('aura', msg, false, {
+                        ...meta, transcriptEvent: true,
+                        historyTurnId: `${meta.transcript_exchange_id}:after:${remarkId}`,
+                    }, successor);
+                }
+                return;
+            }
             // Legacy unbound responses can still arrive from older transports.
             // Their compatibility fingerprint must never merge two identified remarks.
             // ZENITH: Content-based deduplication.

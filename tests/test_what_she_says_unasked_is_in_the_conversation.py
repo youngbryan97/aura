@@ -153,24 +153,65 @@ async def test_durable_replay_keeps_distinct_occurrences_with_identical_words(st
 
 @pytest.mark.asyncio
 async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, monkeypatch):
+    import time
     from types import SimpleNamespace
 
+    from core.conversation import sitting
     from core.runtime import service_access
+    from core.understanding.requests_of_her import MET, Request, line_of
     from interface.routes import chat_carrying_out
 
     events = []
     monkeypatch.setattr(service_access, "resolve_orchestrator",
                         lambda: SimpleNamespace(_publish_telemetry=events.append))
-    chat_memory_state._conversation_log.append(_exchange("e1", "Check my file.", "I will."))
+    original = _exchange("e1", "Check my file.", "I will.")
+    unrelated = _exchange("e2", "Where do tides come from?", "Gravity.")
+    chat_memory_state._conversation_log.extend([original, unrelated])
+    desk = sitting.DeskConversation(original["session_id"], "owner-a", "e2", time.time())
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", desk)
+    request = Request(id="report", conversation=line_of(desk.session_id), said="Check my file.",
+                      effect="document_read", stands=MET)
+    await chat_carrying_out.tell_what_it_came_to(request)
+    assert not events and not store.get_recent_history(limit=10)
 
-    async def worded(_request):
-        return ""
-
-    monkeypatch.setattr(chat_carrying_out, "_her_words", worded)
-    request = SimpleNamespace(id="report", stands="done", made={}, account=lambda: ["File checked."])
+    sitting.record_desk_conversation(sitting.DeskConversation(
+        desk.session_id, "owner-a", "e1", desk.delivered_at + 0.01, work_subject_id=request.id,
+    ))
     await chat_carrying_out.tell_what_it_came_to(request)
 
     remark_id = events[0]["metadata"]["transcript_remark_id"]
     assert said_unasked.is_remark_id(remark_id)
     assert store.get_recent_history(limit=10)[-1]["cid"] == f"e1:after:{remark_id}"
     assert chat_memory_state._conversation_log[0]["said_after"][0]["id"] == remark_id
+    assert "said_after" not in unrelated
+
+
+@pytest.mark.asyncio
+async def test_work_notice_remains_visible_without_becoming_dialogue_after_restart(store):
+    from core.understanding.her_model_between_turns import ORIGIN
+
+    row = _exchange("e1", "Why are the tides changing?", "The Moon is moving relative to Earth.")
+    session = row["session_id"]
+    store.record_exchange(row["user"], row["aura"], cid="e1", session_id=session,
+                          principal_id="owner-a", principal_surface="owner")
+    chat_memory_state._conversation_log.append(row)
+    assert await said_unasked.she_said_unasked("An unrelated Work completion.", origin=ORIGIN,
+                                              remark_id=said_unasked.new_remark_id())
+    assert await said_unasked.she_said_unasked("The Sun also contributes.", origin="ambient",
+                                              remark_id=said_unasked.new_remark_id())
+    principal = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        for restored in (False, True):
+            if restored:
+                chat_memory_state._conversation_log.clear()
+            exchanges = await chat_memory_state._recent_completed_conversation_exchanges(
+                current_user_message="Does the Sun matter?", session_id=session, allow_cross_session=False,
+            )
+            assert exchanges[-1]["said_after"] == ["The Sun also contributes."]
+            assert "unrelated Work" not in delivered_exchange_messages(exchanges)[-1]["content"]
+        full = chat_memory_state._load_durable_conversation_exchanges_sync(limit=5, session_id=session)
+        assert full[-1]["said_after"] == ["An unrelated Work completion.", "The Sun also contributes."]
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)

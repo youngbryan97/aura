@@ -602,7 +602,7 @@ def test_a_turn_about_work_is_about_the_work_it_names_or_the_one_the_conversatio
     assert settled.request is computer, "a turn that names a work of hers is about that work, and no other"
     changed = Asked(said="Make its buttons bigger.", effect="program_changed", decision="act", by_effect=_p(program_changed=0.9, talk=0.1))
     assert settle(changed, ledger, conversation="c", about=[films]).request is films
-    assert settle(changed, ledger, conversation="c").request is hedgehog
+    assert settle(changed, ledger, conversation="c").what == "unbound_change"
 
 
 def test_a_turn_that_names_no_work_does_not_go_on_with_work_the_conversation_has_left(tmp_path):
@@ -714,16 +714,17 @@ def test_stopped_work_is_cut_short(tmp_path):
 
 # ── what it came to, told ────────────────────────────────────────────
 
-def test_her_words_stand_only_where_they_name_what_there_is():
+def test_completion_projects_the_checked_outcome_and_excludes_amendments():
     from interface.routes.chat_carrying_out import the_message
 
-    request = Request(id="a", conversation="c", said="Make it.", effect="program", stands=MET, opened_at=time.time(),
-                      parts=[Part("it runs", "met")], made={"app": "/Applications/TideClock.app"})
-    assert the_message(request, "It's at /Applications/TideClock.app, have a go.") == "It's at /Applications/TideClock.app, have a go."
-    assert "It stands: done" in the_message(request, "It's at /Applications/Other.app.")
-    assert "It stands: done" in the_message(request, "")
+    request = Request(id="a", conversation="c", said="Build a tide clock.", effect="program", stands=PARTLY,
+                      parts=[Part("it runs", "met"), Part("an unrelated astronomy discussion", "unmet")],
+                      made={"app": "/Applications/TideClock.app", "heard": "Repair a different app."},
+                      added=["Repair a different app."])
+    assert the_message(request) == ("**Build a tide clock**\n\nPartly complete.\n\n1 of 2 requirements met."
+                                    "\n\nSaved at `/Applications/TideClock.app`.")
     request.made["told"] = "1. [A](https://a.example/1)"
-    assert the_message(request, "Found one.").endswith("1. [A](https://a.example/1)")
+    assert the_message(request).endswith("1. [A](https://a.example/1)")
 
 
 def test_search_delivery_uses_the_recorded_outcome_and_each_result_once():
@@ -732,7 +733,7 @@ def test_search_delivery_uses_the_recorded_outcome_and_each_result_once():
     match = "[A](https://a.example/1)"
     request = Request(id="a", conversation="c", said="Find three entries.", effect="found", stands=PARTLY,
                       parts=[Part("A", "met"), Part("Two more", "unmet")], made={"told": match})
-    message = the_message(request, "Everything was verified.")
+    message = the_message(request)
     assert message == f"I found 1 match. I couldn’t confirm the rest.\n\n{match}"
 
 
@@ -1046,7 +1047,7 @@ def test_what_is_said_of_a_program_made_here_is_a_change_to_it_whichever_way_it_
     assert (effect, decision) == ("program_changed", "ask_first")
     request = ledger.asked("Make an app.", effect="program", conversation="c")
     request.made["page"], request.stands = "/x/index.html", MET
-    settled = settle(asked, ledger, conversation="c")
+    settled = settle(asked, ledger, conversation="c", about=[request])
     assert settled.asked.acts and settled.asked.effect == "program_changed" and settled.request is request and settled.what == "on_with"
     unsure = _p(program_changed=0.40, talk=0.50, program=0.10)
     effect, decision, asking = decide(unsure)
@@ -1064,20 +1065,16 @@ def _turns(tmp_path, monkeypatch):
     monkeypatch.setattr(chat, "_recorded", lambda said, returned, ok=True, **_how: recorded.append(returned))
 
     async def before(session, said):
-        return []
-
-    async def words(request, beside=None):
-        return ""
-
-    async def unasked(message, *, origin):
+        requests = ledger.of(session)
+        if requests and sent:
+            return {"work_subject_id": requests[-1].id, "work_notices": [sent[-1]]}
         return None
 
-    from core.conversation import said_unasked
+    async def shown(message, request):
+        sent.append(message)
 
     monkeypatch.setattr(chat, "_the_exchange_before", before)
-    monkeypatch.setattr(chat, "_her_words", words)
-    monkeypatch.setattr(chat, "_shown", lambda message, request: sent.append(message))
-    monkeypatch.setattr(said_unasked, "she_said_unasked", unasked)
+    monkeypatch.setattr(chat, "_show_in_its_conversation", shown)
     monkeypatch.setattr(carrying_out, "begin", lambda request, **kw: begun.append(request) or True)
 
     def turn(said, effect, decision="act", reply="", delivery_state="completed"):
@@ -1089,8 +1086,7 @@ def _turns(tmp_path, monkeypatch):
             taken = await chat.take_up_what_is_asked(said, session_id="c", typed=said, on_admitted=admitted.append)
             for request_id in admitted:
                 chat.work_delivery_commit(request_id)({"response": reply, "delivery_state": delivery_state})
-            for _ in range(20):
-                await asyncio.sleep(0)
+            await asyncio.gather(*(task for task in asyncio.all_tasks() if task.get_name().startswith("request.asks.")))
             return taken
 
         return asyncio.run(whole())
@@ -1116,7 +1112,7 @@ def test_a_different_question_in_prose_cannot_change_the_pending_clarification(t
     (request,) = ledger.of("c")
     assert sent == [request.asks[0].words] == ["Should I go ahead with that: A tide clock on the wall would be nice?"]
     turn("Nah, just thinking aloud.", "talk", "talk", reply="Fair enough.")
-    assert request.stands == SET_ASIDE and not begun and len(sent) == 1
+    assert request.stands == ASKED and request.waits_on() is not None and not begun and len(sent) == 1
 
 
 def test_a_failed_delivery_cannot_leave_an_unseen_work_offer_waiting_for_yes(tmp_path, monkeypatch):
@@ -1140,8 +1136,7 @@ def test_what_work_asks_is_kept_with_the_request_and_taken_to_them(tmp_path, mon
 
     async def asks():
         work.asks("Does a share that will not divide go to whoever paid", "the first of them")
-        for _ in range(20):
-            await asyncio.sleep(0)
+        await asyncio.gather(*(task for task in asyncio.all_tasks() if task.get_name().startswith("request.asks.")))
 
     asyncio.run(asks())
     assert sent == ["Does a share that will not divide go to whoever paid? Until you say, I'm going on with the first of them."]

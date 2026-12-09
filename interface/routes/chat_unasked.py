@@ -15,6 +15,7 @@ from core.conversation.said_unasked import is_remark_id
 from core.conversation.sitting import desk_context
 from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
+from core.understanding.her_model_between_turns import ORIGIN as WORK_ORIGIN
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
 __all__ = ["_keep_what_she_said_unasked", "_last_said_at", "_said_after"]
@@ -128,15 +129,17 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
 def _last_said_at(entry: dict[str, Any]) -> float:
     """When she last said something unasked after an exchange: where it last had anybody's attention."""
     return max(
-        (float(item.get("at") or 0.0) for item in list(entry.get("said_after") or []) if isinstance(item, dict)),
+        (float(item.get("at") or 0.0) for item in list(entry.get("said_after") or [])
+         if isinstance(item, dict) and item.get("origin") != WORK_ORIGIN),
         default=0.0,
     )
 
 
-def _said_after(entry: dict[str, Any]) -> list[str]:
+def _said_after(entry: dict[str, Any], *, from_work: bool = False) -> list[str]:
     """What she said unasked after an exchange, in the order she said it."""
     return [
         str(item.get("words") or "").strip()
         for item in list(entry.get("said_after") or [])
-        if isinstance(item, dict) and str(item.get("words") or "").strip()
+        if isinstance(item, dict) and (item.get("origin") == WORK_ORIGIN) == from_work
+        and str(item.get("words") or "").strip()
     ]
