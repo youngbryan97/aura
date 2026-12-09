@@ -617,6 +617,25 @@ def _attribute_value(noun: Any) -> list[Any]:
     return words if words and words[-1].i + 1 == noun.i and not any(word.like_num for word in words) else []
 
 
+def _nominal_name_address(head: Any) -> tuple[Any, tuple[Any, ...]] | None:
+    """Read a role noun and its adjacent proper name under either nominal head."""
+    if head.pos_ == "NOUN":
+        values = [word for word in head.children if word.dep_ == "appos" and _is_a_name(word)
+                  and word.left_edge.i == head.i + 1]
+        if len(values) == 1:
+            name = tuple(values[0].subtree)
+            if all(word.pos_ == "PROPN" for word in name):
+                return head, name
+    if head.pos_ == "PROPN" and _is_a_name(head):
+        roles = [word for word in head.lefts if word.dep_ == "compound" and word.pos_ == "NOUN"]
+        if len(roles) == 1:
+            role, = roles
+            name = tuple(word for word in head.subtree if word not in role.subtree and not word.is_punct)
+            if name and name[0].i == role.i + 1 and all(word.pos_ == "PROPN" for word in name):
+                return role, name
+    return None
+
+
 def _read_as_asked(plain: str) -> tuple[Any | None, int]:
     """The parse of some words, and how far on in it they begin. Where the first sentence has no verb at its root, they
     are read again as what she is asked to do: "Rename Paulo to Pablo" is read as three names, and in "you should rename
@@ -890,6 +909,9 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
                     if child.dep_ == "poss" and child.pos_ == "PROPN":
                         name = [word for word in child.subtree if word.dep_ != "case"]
                         of(name, parts_of(token, "words", token.lemma_), reserved_for=_role_label(token))
+            if in_request(token) and (address := _nominal_name_address(token)) is not None:
+                noun, name = address
+                of(name, parts, reserved_for=_role_label(noun))
         # A question in it begins with a word that asks, and hangs from what is done. From a thing, it says which thing.
         elif (token.pos_ in ("VERB", "AUX") and token.head.i != token.i and token.left_edge.tag_ in _ASKS_WITH
               and token.head.pos_ in ("VERB", "AUX", "ADP")):
@@ -4291,7 +4313,12 @@ def bind_exact_literal_action(
             continue
         if action.fixed_input == (field, inputs.given[field]) and part.at is None:
             continue
-        tokens = _literal_option_tokens(doc, ahead, written, root, source, part, form.model_fields[field])
+        info = form.model_fields[field]
+        quantity = _covered_quantity_clause(part, info, root, written, ahead, inputs.came_from)
+        if quantity is not None:
+            spans.append(quantity)
+            continue
+        tokens = _literal_option_tokens(doc, ahead, written, root, source, part, info)
         if not tokens:
             return None, operation, "An option lacks a closed attachment to the requested content."
         covered.update(tokens)
@@ -4395,6 +4422,22 @@ def _literal_option_tokens(
         return {noun.i, anchor.i, *(word.i for word in _role_words(noun)),
                 *(word.i for head in (noun, anchor) for word in head.children
                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))}
+
+    for head in root.sent:
+        prep = head.head
+        if (head.dep_ != "pobj" or prep.dep_ != "prep" or prep.lemma_ not in locators
+                or (prep.head != root and not content.at[0] <= at(prep.head) < content.at[1])):
+            continue
+        address = _nominal_name_address(head)
+        if address is None:
+            continue
+        noun, name = address
+        if _role_label(noun) != value.role_label or any(not value.at[0] <= at(word) < value.at[1] for word in name):
+            continue
+        terms = {prep.i, noun.i, *[word.i for word in name]}
+        terms.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+        if terms == {word.i for word in prep.subtree if not word.is_punct}:
+            return terms
 
     holders = [
         (noun, noun.head) for noun in doc if noun.dep_ == "pobj" and noun.lemma_.casefold() == value.role_label

@@ -11,6 +11,7 @@ from typing import Annotated, Any, ClassVar, Literal
 from pydantic import BaseModel, Field
 
 from core.config import config
+from core.engineering.units import QuantityInput
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
@@ -67,7 +68,10 @@ class TerminalInput(BaseModel):
         str | None, ArgumentType.FILESYSTEM_PATH, ArgumentRole("working directory"),
         PrepositionalOperand("inside", anchor="command"), PrepositionalOperand("in", anchor="command"),
     ] = Field(None, description="Current working directory for execution or 'cd'.")
-    timeout: int = Field(15, description="Timeout in seconds for execution.")
+    timeout: Annotated[
+        int, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"),
+        PrepositionalOperand("with", anchor="command"),
+    ] = Field(15, gt=0, description="Timeout in seconds for execution.")
 
     @classmethod
     def literal_action_gap(cls, arguments: dict[str, Any]) -> str:

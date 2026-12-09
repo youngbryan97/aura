@@ -5,6 +5,7 @@ import pytest
 from core.cognition.what_each_input_is import bind_exact_literal_action
 from core.skills.image_gen import ImageGenInput
 from core.skills.notify_user import NotifyUserInput
+from core.skills.sovereign_terminal import TerminalInput
 from core.skills.speak import SpeakInput
 
 
@@ -34,6 +35,18 @@ from core.skills.speak import SpeakInput
             'Read “Be careful on the stairs” aloud to me at 155 words per minute.',
             "read aloud",
             {"text": "Be careful on the stairs", "rate": 155},
+        ),
+        (
+            SpeakInput,
+            'Read “The west entrance is closed” aloud in the voice Daniel.',
+            "read aloud",
+            {"text": "The west entrance is closed", "voice": "Daniel"},
+        ),
+        (
+            TerminalInput,
+            'Run `printf ready` in /tmp/studio/prints with a 2-minute timeout.',
+            "run",
+            {"command": "printf ready", "action": "execute", "cwd": "/tmp/studio/prints", "timeout": 120},
         ),
         (
             ImageGenInput,
@@ -86,6 +99,9 @@ def test_missing_content_keeps_the_observed_properties(form, utterance, operatio
         (NotifyUserInput, 'Show a notification. Use “Now open” as the message. Click the icon.'),
         (NotifyUserInput, 'Show a notification. Use “Now open” as the message. Use “Closed” as the message.'),
         (SpeakInput, 'Read out “Open” to Alice.'),
+        (SpeakInput, 'Read “Open” aloud in the voice Daniel or Alex.'),
+        (TerminalInput, 'Run `printf ready` with a 2 metre timeout.'),
+        (TerminalInput, 'Run `printf ready` with a 2 minute timeout if it is ready.'),
         (SpeakInput, 'Read out “Open” if the lights turn green. Use the Samantha voice.'),
         (ImageGenInput, 'Create an image of a red wheelbarrow. The style might be pastel.'),
     ],
