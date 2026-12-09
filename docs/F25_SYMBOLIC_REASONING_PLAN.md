@@ -378,6 +378,20 @@ endpoint mode, strict uncached search, and selecting the latest inbox messages
 regardless of read status. The recorded verdicts use the original expectations.
 Live adoption and transfer to a new sealed suite remain unverified.
 
+### Transport clarification on the unchanged outside-author suite
+
+The owner HTTP ingress at `85910550ba97d33171f201b830415982e1298fa5` ran the
+same suite with the same SHA-256. The
+[raw receipt](evidence/F25_BINDER_INGRESS_OUTSIDE_TRANSPORT_2026-12-09.json)
+has SHA-256 `3101c7c3c9035a8ee22bb2251b4753995c59fc7b0ba9df83484d09b64e8e6942`.
+The fully specified results are unchanged. Eight of the intentionally open
+requests match and two differ from the sealed expectations. The gate remains open.
+
+The sensor request now retains the resource named in the request and asks for
+its transport and endpoint. It completed that clarification with no model
+generation, capability dispatch, or network attempt. The sealed expectation
+assumes HTTP and asks for a URL alone. The grader preserves that mismatch.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`

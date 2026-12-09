@@ -9946,6 +9946,8 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The [second sealed unified binding assessment](F25_SYMBOLIC_REASONING_PLAN.md#second-sealed-unified-binding-assessment-7-december-2026) failed its closure gate. Its suite, tested revision and raw receipt are retained there.
   - The [8 December prospective assessment](F25_SYMBOLIC_REASONING_PLAN.md#prospective-unified-binding-assessment-8-december-2026) found incorrect image dimensions, unbound fields, and a duplicate document read. Those findings drove the repair pass.
   - The next [sealed unified ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#passing-post-repair-unified-binding-assessment-8-december-2026) passed the agreed gate. Signed desktop fetch, draft and clarification probes also passed. The receipt retains the remaining short and timed-out cases for development.
+  - The [outside-author transport regression](F25_SYMBOLIC_REASONING_PLAN.md#transport-clarification-on-the-unchanged-outside-author-suite)
+    preserves the failed gate, the held target and the exact clarification returned by owner HTTP ingress.
   - The [new-schema transfer regression](F25_SYMBOLIC_REASONING_PLAN.md#new-schema-transfer-regression-with-durable-groups)
     records the remaining property declaration gap and verified owner-ingress group continuation.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single
