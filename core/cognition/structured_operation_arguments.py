@@ -49,7 +49,17 @@ def bind_written_payload(
     if not openings:
         return None
     opening = openings[0]
+    first = opening.start("payload")
+    try:
+        body, last = _JSON.raw_decode(said, first)
+    except (ValueError, RecursionError):
+        body, last = None, len(said)
+    following_destination = body is not None and bool(said[last:].strip(" .!?\t\r\n"))
     prefix = said[:opening.start()]
+    if following_destination:
+        if last >= len(said) or not said[last].isspace():
+            return None, "The payload needs one object or array with a clear boundary."
+        prefix += " " * (last - len(prefix)) + said[last:]
     written = _written_in(prefix)
     plain, positions = _in_plain_words(prefix, written)
     document, ahead = _read_as_asked(_operation_grammar(plain, operations))
@@ -103,7 +113,16 @@ def bind_written_payload(
     if len(markers) != 1:
         return None
     marker, colon_required = markers[0]
-    if colon_required and not opening.group("separator").startswith(":"):
+    if colon_required:
+        if following_destination:
+            # The notation noun directly governs the enclosed value.
+            notation, = marker
+            end = _back(written, document[notation].idx + len(document[notation].text) - ahead)
+            if end != opening.start():
+                return None
+        elif not opening.group("separator").startswith(":"):
+            return None
+    elif following_destination:
         return None
     destinations = [(preposition, operand) for owner in owners for preposition in owner.children
                     if preposition.dep_ == "prep" and preposition.i not in marker
@@ -112,6 +131,8 @@ def bind_written_payload(
         return None
     (preposition, operand), = destinations
     sort, literal, start, end = written[positions[operand.idx - ahead]]
+    if following_destination and _back(written, preposition.idx - ahead) <= last:
+        return None
     datum = Held(literal, sort, "structured operation destination", "what was said", (start, end))
     matching = []
     for name, info in fields.items():
@@ -137,15 +158,10 @@ def bind_written_payload(
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, "The structured request still has an unresolved qualifier."
-
-    first = opening.start("payload")
-    try:
-        value, last = _JSON.raw_decode(said, first)
-    except (ValueError, RecursionError):
+    if not isinstance(body, (dict, list)):
         return None, "The payload needs one complete JSON value with distinct keys."
-    if said[last:].strip(" .!?\t\r\n") or not isinstance(value, (dict, list)):
-        return None, "The payload needs one object or array with a clear boundary."
-    arguments = {selector: selected, destination: address, field: value}
+
+    arguments = {selector: selected, destination: address, field: body}
     if fields_active.required - arguments.keys():
         return None, "The structured operation needs more required inputs."
     digest = hashlib.sha256(said.encode()).hexdigest()
@@ -154,6 +170,6 @@ def bind_written_payload(
     sources = {
         selector: Held(selected, "operation", "requested operation", datum.source, operator_span, utterance_digest=digest),
         destination: Held(address, sort, datum.part, datum.source, datum.at, utterance_digest=digest),
-        field: Held(value, "json", "exact structured payload", datum.source, (first, last), utterance_digest=digest),
+        field: Held(body, "json", "exact structured payload", datum.source, (first, last), utterance_digest=digest),
     }
     return Inputs(arguments, sources), ""

@@ -647,6 +647,15 @@ def test_operation_receipts_preserve_fronted_resources_and_structured_payloads()
     assert proof is not None and proof.given == {
         "method": "POST", "url": endpoint, "json_body": {"radii": [10, 20], "metric": True},
     }
+    request = f"PATCH the JSON {body} to {endpoint}."
+    proof, _ = bind_exact_operation_request(HttpRequestInput, request, eligible={"patch"})
+    assert proof is not None
+    assert proof.given == {"method": "PATCH", "url": endpoint, "json_body": {"radii": [10, 20]}}
+    assert {key: request[slice(*part.at)] for key, part in proof.came_from.items()} == {
+        "method": "PATCH", "url": endpoint, "json_body": body,
+    }
+    for tail in (" and open the result.", " if the survey finishes.", f" and to {endpoint}/second"):
+        assert bind_exact_operation_request(HttpRequestInput, request.rstrip(".") + tail, eligible={"patch"})[0] is None
     for malformed in ('{"same":1,"same":2}', body + " if the survey finishes"):
         assert bind_exact_operation_request(
             HttpRequestInput, f"Use PATCH on {endpoint} with JSON body {malformed}", eligible={"patch"},

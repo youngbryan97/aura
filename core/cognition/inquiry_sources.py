@@ -680,7 +680,7 @@ def _read_adverbial_inquiry(
     scope = scope or _active_scope()
     if scope is None or not scope.principal_id or not scope.session_id or not source.available:
         return None, "The selected source is unavailable for this turn."
-    topics = [(None, word) for word in root.children if word.dep_ in {"dobj", "obj"}]
+    topics = [(None, word) for word in root.children if word.dep_ in {"dobj", "obj", "ccomp"}]
     topics.extend((edge, noun) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "for"
                   for noun in edge.children if noun.dep_ in {"pobj", "pcomp"})
     if len(topics) != 1:
@@ -698,8 +698,9 @@ def _read_adverbial_inquiry(
         return None, "The selected medium has an unresolved search qualifier."
     span = (_back(written, topic.left_edge.idx - ahead),
             _back(written, topic.right_edge.idx + len(topic.right_edge.text) - ahead))
-    observations = [item for item in held_in(request) if item.at == span
-                    and not (item.asks or item.outside or item.reference)]
+    interrogative = topic.dep_ in {"ccomp", "pcomp"} and topic.pos_ in {"VERB", "AUX"}
+    observations = [item for item in held_in(request) if item.at == span and item.asks == interrogative
+                    and not (item.outside or item.reference)]
     if not observations or len({item.value for item in observations}) != 1:
         return None, PendingArguments(getattr(owner, "inquiry_object_operation"), dict(source.parameters),
                                       frozenset({field}), "What should Aura look up in that source?")
