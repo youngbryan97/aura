@@ -31,14 +31,25 @@ class TestSelfTrainingFailsClosed:
         source = inspect.getsource(rsi.ReasoningSelfImprovement.maybe_improve)
         assert "refused to feed self-training while LoRA activity was unobservable" in source
 
-    def test_verifier_admission_still_fails_closed(self):
-        """The other half of the finding, verified still correct."""
+    def test_verifier_admission_still_fails_closed(self, monkeypatch):
+        """The other half of the finding, verified still correct: run, not read. Its source was read until 9 December
+        2026, and the check moved to core/adaptation/finetune_pipe.py, where the counted lines no longer were."""
+        from types import SimpleNamespace
+
+        import core.runtime.service_access as service_access
         from core.brain import reasoning_self_improvement as rsi
 
-        source = inspect.getsource(rsi.ReasoningSelfImprovement._domain_admitted)
-        # Both the absent-Foundry and the exception path return False.
-        assert source.count("return False") >= 2
-        assert "return True" not in source
+        def foundry(admits):
+            def domain_admitted(_task_type):
+                if isinstance(admits, Exception):
+                    raise admits
+                return SimpleNamespace(admitted=admits)
+            return SimpleNamespace(domain_admitted=domain_admitted)
+
+        for there, admitted in ((None, False), (foundry(RuntimeError("foundry down")), False),
+                                (foundry(False), False), (foundry("yes"), False), (foundry(True), True)):
+            monkeypatch.setattr(service_access, "optional_service", lambda _name, default=None, _f=there: _f)
+            assert rsi.ReasoningSelfImprovement._domain_admitted("arithmetic") is admitted
 
     def test_an_active_lora_run_still_blocks(self):
         from core.brain import reasoning_self_improvement as rsi

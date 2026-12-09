@@ -446,18 +446,20 @@ class SovereignTerminalSkill(BaseSkill):
 
             from core.runtime.app_target_resolution import installed_app_is_running
 
-            deadline = asyncio.get_running_loop().time() + 3.0
-            while True:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 3.0
+            while loop.time() < deadline:
                 running = await asyncio.to_thread(installed_app_is_running, app)
                 if running is True:
                     return {"ok": True, "effect_verified": True, "message": f"{app.name} is open.",
                             "app_path": app.path, "governance": verdict.receipt()}
-                if running is None or asyncio.get_running_loop().time() >= deadline:
-                    return {"ok": False, "transport_succeeded": True, "retry_safe": False,
-                            "manual_reconciliation_required": True,
-                            "error": "The system accepted the launch. Aura could not verify that the app is running.",
-                            "governance": verdict.receipt()}
+                if running is None:
+                    break
                 await asyncio.sleep(0.1)
+            return {"ok": False, "transport_succeeded": True, "retry_safe": False,
+                    "manual_reconciliation_required": True,
+                    "error": "The system accepted the launch. Aura could not verify that the app is running.",
+                    "governance": verdict.receipt()}
         except (RuntimeError, TimeoutError, AttributeError) as e:
             record_degradation('sovereign_terminal', e)
             return {"ok": False, "error": f"Failed to open target: {e}"}
