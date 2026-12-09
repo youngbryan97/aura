@@ -29,7 +29,7 @@ MAX_TARGETS = 4
 class CursorMaterialCollector:
     """Acquire a bounded set inside the original physical sample's custody."""
 
-    def __init__(self, page: Any, bounds: tuple):
+    def __init__(self, page: Any, bounds: tuple) -> None:
         self.page, self.bounds, self.scope = page, bounds, _scope(page)
         self.targets: list = []
 

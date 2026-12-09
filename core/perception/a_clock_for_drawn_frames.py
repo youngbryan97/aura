@@ -27,7 +27,7 @@ class MeasuredFrameTime(float):
     """
 
     def __new__(cls, at: float, *, lower: float | None, upper: float,
-                arrived: float, source: str, source_at: float | None, epoch: int):
+                arrived: float, source: str, source_at: float | None, epoch: int) -> MeasuredFrameTime:
         value = super().__new__(cls, at)
         object.__setattr__(value, "lower", lower)
         object.__setattr__(value, "upper", upper)
@@ -43,13 +43,13 @@ class MeasuredFrameTime(float):
     def __delattr__(self, name: str) -> None:
         raise AttributeError("a frame's capture receipt is immutable")
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[Callable[..., MeasuredFrameTime], tuple[Any, ...]]:
         """The observation clock keeps its bounds across a private worker boundary."""
         return _restored_frame_time, (float(self), self.lower, self.upper, self.arrived,
                                      self.source, self.source_at, self.epoch)
 
 
-def _restored_frame_time(at, lower, upper, arrived, source, source_at, epoch):
+def _restored_frame_time(at: float, lower: float | None, upper: float, arrived: float, source: str, source_at: float | None, epoch: int) -> MeasuredFrameTime:
     return MeasuredFrameTime(at, lower=lower, upper=upper, arrived=arrived,
                              source=source, source_at=source_at, epoch=epoch)
 

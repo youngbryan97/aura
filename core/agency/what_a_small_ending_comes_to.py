@@ -21,6 +21,7 @@ import itertools
 import json
 import logging
 import lzma
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -222,7 +223,7 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
     groups = [len(list(alike)) for _piece, alike in itertools.groupby(pieces)]
     legal_of: dict[int, list] = {}
 
-    def starts():
+    def starts() -> Iterator[Position]:
         for placed in itertools.permutations(range(squares), len(pieces)):
             at, ordered = 0, True
             for size in groups:
@@ -258,7 +259,7 @@ def _an_ending_worked_out_by_listing(family: Any, pieces: tuple[Piece, ...], *, 
         legal_of[id(position)] = legal
         return None
 
-    def next_of(position: Any):
+    def next_of(position: Any) -> list[tuple[Any, Position]]:
         legal = legal_of.pop(id(position), None) or moves(family, position)
         return [(move, after(family, position, move)) for move in legal]
 

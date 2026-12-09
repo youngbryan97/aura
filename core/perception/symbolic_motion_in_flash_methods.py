@@ -687,10 +687,10 @@ def _source_boolean_arithmetic_invariant() -> tuple:
 def _initial_source_path_invariant() -> tuple:
     import struct
 
-    def action(code, payload):
+    def action(code: int, payload: bytes) -> bytes:
         return bytes((code,))+struct.pack('<H', len(payload))+payload
 
-    def push_string(value):
+    def push_string(value: str) -> bytes:
         return action(0x96, b'\0'+value.encode()+b'\0')
 
     body = b''

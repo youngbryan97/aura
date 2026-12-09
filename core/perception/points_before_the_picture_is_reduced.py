@@ -141,7 +141,7 @@ def _new_marks(image: np.ndarray, occupied: list[SeenPoint], limit: int, scale: 
 class PointsBeforeReduction(FollowingPoints):
     """Source-resolution marks published in the existing working coordinate system."""
 
-    def __init__(self, *, pixel_budget: int = 256_000, **kwargs) -> None:
+    def __init__(self, *, pixel_budget: int = 256_000, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         if type(pixel_budget) is not int or not 256 <= pixel_budget <= 1_000_000:
             raise ValueError('source tracking needs a bounded pixel budget')

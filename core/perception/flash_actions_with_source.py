@@ -113,7 +113,7 @@ class _InvalidActionError(ValueError):
 
 
 class _Reader:
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes) -> None:
         self.data, self.pos = data, 0
 
     def take(self, count: int) -> bytes:

@@ -4,8 +4,12 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from core.verify import invariant
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 @dataclass(frozen=True)
@@ -72,11 +76,12 @@ class PointsStillNeeded:
                                   request.until) for region in request.regions)
         return sum(key in self.requests for key in request.names)
 
-    def priority(self, measured: list, scale: tuple, shape: tuple, at: float):
+    def priority(self, measured: list, scale: tuple, shape: tuple, at: float) -> np.ndarray | None:
         """Advance sampling proposals only through current visible rigid support."""
         if not self.regions:
             return None
         import numpy as np
+
         from core.perception.rigid_motion_from_named_points import rigid_motion
 
         current = {(p.number, p.born): (p.x*scale[0], p.y*scale[1]) for p in measured if p.pictures >= 2}

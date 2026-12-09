@@ -56,7 +56,7 @@ class PixelSnapshot:
 class ScreenReading(dict):
     """Public reading fields with picture bytes outside dictionary serialization."""
 
-    def __init__(self, reading: Mapping[str, Any], *, picture_snapshot: PixelSnapshot | None = None):
+    def __init__(self, reading: Mapping[str, Any], *, picture_snapshot: PixelSnapshot | None = None) -> None:
         super().__init__(reading)
         self.picture_snapshot = picture_snapshot
 

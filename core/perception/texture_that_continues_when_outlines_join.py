@@ -206,7 +206,7 @@ def _rotating_texture_invariant() -> tuple:
     starts = ((12., 12.), (19., 12.), (12., 16.), (19., 16.))
     motion = PointMotion(-1., 0., .01, 4, 1., 1.1, (1, 2, 3, 4), tuple(map(tuple, fit.apply(starts))), fit)
     inside = np.ones((30, 40), bool)
-    def observe(value):
+    def observe(value: PointMotion) -> list[np.ndarray]:
         return parts_from_continuing_texture(picture, inside, left=0, top=0, things=[body],
                                              motions={1: value}, at=1.1, difference=40.)
     found = observe(motion)

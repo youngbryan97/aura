@@ -262,7 +262,7 @@ def _point_path_invariant() -> tuple:
     thing = SimpleNamespace(born=0., seen=1., point_pose=None)
     blob = dict(x=20., y=20., w=20., h=20., support=np.ones((20, 20), bool))
     marks = ((15., 15.), (25., 15.), (15., 25.), (25., 25.))
-    def motion(before, at, dx, names):
+    def motion(before: float, at: float, dx: float, names: tuple[int, ...]) -> PointMotion:
         return PointMotion(dx, 0., .01, 4, before, at, names, tuple((x + dx, y) for x, y in marks))
     assert position_from_points(thing, blob, motion(1., 1.1, 0., (1, 2, 3, 4)), 1.1) is None
     thing.seen = 1.1

@@ -1,11 +1,16 @@
 """Use Aura's original RGB subpixel measurements for supplied continuing queries."""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from scipy import ndimage
 
 from core.perception.learned_tracking.patches_with_independent_matches import PatchMatch
 from core.perception.points_before_the_picture_is_reduced import PointsBeforeReduction, _colours
 from core.perception.points_that_keep_their_motion import SeenPoint, _pyramid
+
+if TYPE_CHECKING:
+    from core.perception.learned_tracking.contracts import TrackingFrame
 
 
 class ContinuingNamedPixels:
@@ -14,7 +19,7 @@ class ContinuingNamedPixels:
     def __init__(self, limit: int, longest_gap: float) -> None:
         self._pixels = PointsBeforeReduction(limit=limit, pixel_budget=1_000_000, longest_gap=longest_gap)
 
-    def _retain(self, frame) -> tuple:
+    def _retain(self, frame: TrackingFrame) -> tuple:
         if frame.shape[0] * frame.shape[1] > self._pixels.pixel_budget:
             self._pixels.clear()
             return None, None
@@ -22,12 +27,12 @@ class ContinuingNamedPixels:
         image = _pyramid(colours.mean(axis=2))
         return colours, image
 
-    def start(self, frame) -> None:
+    def start(self, frame: TrackingFrame) -> None:
         self._pixels.clear()
         colours, image = self._retain(frame)
         self._pixels._colours, self._pixels._image, self._pixels._at = colours, image, frame.at
 
-    def measure(self, frame, queries: dict[int, tuple[float, float]]) -> dict[int, PatchMatch]:
+    def measure(self, frame: TrackingFrame, queries: dict[int, tuple[float, float]]) -> dict[int, PatchMatch]:
         colours, image = self._retain(frame)
         tracker = self._pixels
         measured = []

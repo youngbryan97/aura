@@ -154,7 +154,7 @@ def _halting_head_shape_invariant() -> tuple:
     import numpy as np
 
     class AllocationTrap(HaltingHead):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             raise AssertionError("the unchecked halting artifact reached head allocation")
 
     payload = {

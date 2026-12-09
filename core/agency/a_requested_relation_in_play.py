@@ -11,12 +11,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from core.verify import invariant
-from core.perception.names_for_observed_instances import NamesInScene
 from core.agency.evidence_for_a_requested_relation import (
-    ObservedRelationRegion, ReferentEvidenceNeed, observed_relation_region, referent_evidence_needed,
-    observation_time, relation_region_in_its_scene,
+    ObservedRelationRegion,
+    ReferentEvidenceNeed,
+    observation_time,
+    observed_relation_region,
+    referent_evidence_needed,
+    relation_region_in_its_scene,
 )
+from core.perception.names_for_observed_instances import NamesInScene
+from core.verify import invariant
 
 
 @dataclass(frozen=True)
@@ -210,7 +214,7 @@ def read_destination(request: SpatialRequest, mine: Any, things: Sequence[Any], 
                  candidates=tuple(getattr(thing, 'number', None) for thing in candidates[:32]), candidate_count=len(candidates))
     matched = [(thing, names.for_thing(thing) if isinstance(names, NamesInScene) else names.get(getattr(thing, 'kind', -1), ''))
                for thing in candidates]
-    def refused(status):
+    def refused(status: str) -> DestinationReading:
         return DestinationReading(status, need=referent_evidence_needed(status, wanted, matched, partial, at), **facts)
     if not candidates:
         return refused('no_named_referent')

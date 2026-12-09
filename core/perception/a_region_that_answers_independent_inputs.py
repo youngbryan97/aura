@@ -25,14 +25,14 @@ class ResponsiveRegion:
     sampling_bounds: tuple[int, int, int, int] | None = None
 
 
-def _contrast(data: np.ndarray, flags: np.ndarray):
+def _contrast(data: np.ndarray, flags: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     a, b = data[flags], data[~flags]
     difference = a.mean(axis=0) - b.mean(axis=0)
     variance = a.var(axis=0, ddof=1) / len(a) + b.var(axis=0, ddof=1) / len(b)
     return np.sum(difference**2 / (variance + .2**2), axis=-1), difference
 
 
-def _camera_answers(camera, flags, rng, permutations):
+def _camera_answers(camera: np.ndarray, flags: np.ndarray, rng: np.random.Generator, permutations: int) -> bool:
     difference = float(np.linalg.norm(camera[flags].mean(axis=0) - camera[~flags].mean(axis=0)))
     if difference <= 1.5:
         return False

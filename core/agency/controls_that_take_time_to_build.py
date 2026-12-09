@@ -49,7 +49,7 @@ class GradualControls:
     movement: tuple[tuple[float, ...], ...]
     properties: tuple[tuple[float, ...], ...] = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.rules or not self.rules[0]:
             raise ValueError("controls need at least one channel")
         size = len(self.rules[0])

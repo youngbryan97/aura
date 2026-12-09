@@ -21,14 +21,15 @@ import base64
 import logging
 import math
 import time
+from collections.abc import Callable
 from typing import Any
 
 from core.perception.a_browser_picture_has_a_deadline import picture_request
 from core.perception.a_clock_for_drawn_frames import DrawingClock, MeasuredFrameTime
 from core.perception.sampling_the_drawings_pace import DrawingCadence
 from core.runtime.executors import run_interactive_cpu
-from core.verify import invariant
 from core.runtime.page_gateway import get_page_gateway, page_script
+from core.verify import invariant
 
 logger = logging.getLogger(__name__)
 
@@ -366,19 +367,19 @@ class CanvasFrameTime(MeasuredFrameTime):
     """Capture bounds with the canvas owner and the page's capture order."""
 
     def __new__(cls, at: float, *, lower: float, upper: float, arrived: float,
-                source: str, source_at: float | None, epoch: int, surface: str, sequence: int):
+                source: str, source_at: float | None, epoch: int, surface: str, sequence: int) -> CanvasFrameTime:
         value = super().__new__(cls, at, lower=lower, upper=upper, arrived=arrived,
                                 source=source, source_at=source_at, epoch=epoch)
         object.__setattr__(value, "surface", surface)
         object.__setattr__(value, "sequence", sequence)
         return value
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[Callable[..., CanvasFrameTime], tuple[Any, ...]]:
         return _restored_canvas_frame_time, (float(self), self.lower, self.upper, self.arrived,
                                             self.source, self.source_at, self.epoch, self.surface, self.sequence)
 
 
-def _restored_canvas_frame_time(at, lower, upper, arrived, source, source_at, epoch, surface, sequence):
+def _restored_canvas_frame_time(at: float, lower: float, upper: float, arrived: float, source: str, source_at: float | None, epoch: int, surface: str, sequence: int) -> CanvasFrameTime:
     return CanvasFrameTime(at, lower=lower, upper=upper, arrived=arrived, source=source,
                            source_at=source_at, epoch=epoch, surface=surface, sequence=sequence)
 

@@ -112,7 +112,7 @@ def current_input_surface_is_qualified(observation: Any, *, now: float | None = 
 def _owned_input_surface_invariant() -> tuple:
     from core.perception.observed_transfer import PixelSnapshot
 
-    def observed(at):
+    def observed(at: float) -> ScreenReading:
         return ScreenReading(dict(ok=True, surface_id='one', bounds=[0, 0, 10, 10], capture_at=at,
                                   _capture_epoch=str(at)), picture_snapshot=PixelSnapshot(bytes(768), 16, 16))
     owner = InputSurfaceCaptures(lambda: 'one')

@@ -28,6 +28,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from spacy.tokens import Token
 
 __all__ = ["INTENTS", "Question", "of_a_break", "of_a_picture", "of_a_rule", "of_its_calls", "of_its_kind", "searched_as"]
 
@@ -80,7 +84,7 @@ def _phrase(rule: str) -> _Read | None:
     root = next((t for t in doc if t.dep_ == "ROOT"), None)
     if root is None or root.pos_ not in {"VERB", "AUX"}:
         return None
-    def said(t) -> str:
+    def said(t: Token) -> str:
         return " ".join(w.text for w in t.subtree)
 
     subject = next((t for t in root.children if t.dep_ in {"nsubj", "nsubjpass"}), None)
@@ -89,7 +93,7 @@ def _phrase(rule: str) -> _Read | None:
     # What the doing reaches: its objects, particles and the phrases that say where or to what, but not when or why.
     kept = [t for t in root.children if t.dep_ in {"dobj", "prt", "prep", "agent", "attr", "acomp", "xcomp", "ccomp", "dative", "oprd"}]
     also = [t for t in root.children if t.dep_ == "conj" and t.pos_ == "VERB"]
-    def root_form(t) -> str:
+    def root_form(t: Token) -> str:
         return " ".join([t.lemma_, *(said(c) for c in t.children if c.dep_ in {"dobj", "prt", "prep", "attr", "acomp", "xcomp", "ccomp", "dative", "oprd"})])
 
     reaches = " ".join([*(said(t) for t in sorted(kept, key=lambda t: t.i)), *(f"and {root_form(t)}" for t in also)])

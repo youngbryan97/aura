@@ -16,7 +16,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
@@ -44,6 +44,10 @@ from core.understanding.requests_of_her import (
     get_requests_of_her,
 )
 from core.understanding.workbench import PutDown, get_workbench, this_work, working_on
+
+if TYPE_CHECKING:
+    from core.interiority.arbitration import Arbitrated
+    from core.interiority.service import InteriorityService
 
 logger = logging.getLogger("Aura.Understanding")
 
@@ -240,7 +244,7 @@ async def _appraise_sandbox_progress(project: str, progress: MatchedProgress) ->
         from core.interiority.event import EventKind, InteriorEvent
         from core.interiority.service import get_interiority
 
-        def appraise():
+        def appraise() -> tuple[InteriorityService, Arbitrated] | None:
             if foreground_activity_reason():
                 return None
             service = get_interiority()

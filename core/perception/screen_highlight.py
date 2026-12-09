@@ -354,7 +354,7 @@ async def highlight(
     from core.perception.ambient_presence import is_private_context
     from core.senses.screen_context import frontmost_window_hint
 
-    def foreground():
+    def foreground() -> tuple[str, str]:
         return _whose_window_is_meant_by(*frontmost_window_hint())
 
     app, title = await asyncio.to_thread(foreground)

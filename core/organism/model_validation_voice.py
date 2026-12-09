@@ -3,9 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from core.organism.nothing_measured import NothingMeasured
+
+if TYPE_CHECKING:
+    from core.organism.model_validation import ValidationSuite
 
 SOURCES = (
     "interface/static/aura.js",
@@ -55,7 +60,7 @@ def measured_voice_streaming(root: Path | None = None) -> bool:
                              STREAM_SOURCES, STREAM_CHECKS)
 
 
-def _measured_receipt(root, pattern, schema, sources, checks) -> bool:
+def _measured_receipt(root: Path | None, pattern: str, schema: str, sources: Iterable[str], checks: frozenset[str]) -> bool:
     root = root or Path(__file__).resolve().parents[2]
     for path in sorted((root / 'docs/evidence').glob(pattern), reverse=True):
         try:
@@ -71,7 +76,7 @@ def _measured_receipt(root, pattern, schema, sources, checks) -> bool:
     raise NothingMeasured(f'No {schema} measurement matches the current source.')
 
 
-def install_voice_presentation_claims(suite) -> None:
+def install_voice_presentation_claims(suite: ValidationSuite) -> None:
     from core.organism.model_validation import (
         Claim,
         Evidence,

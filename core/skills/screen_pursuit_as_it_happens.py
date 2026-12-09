@@ -26,8 +26,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.runtime.page_gateway import get_page_gateway
 from core.runtime.what_stops_it import current
-from core.verify import invariant
 from core.skills.games_on_her_record import (
     _keep_what_she_learned,
     _what_she_kept_of,
@@ -35,7 +35,7 @@ from core.skills.games_on_her_record import (
 from core.skills.games_on_her_record import (
     _this_game as _this_game,
 )
-from core.runtime.page_gateway import get_page_gateway
+from core.verify import invariant
 
 logger = logging.getLogger("Aura.ScreenPursuit.AsItHappens")
 
@@ -1770,7 +1770,7 @@ async def _played_a_well(reflexes: PlayingAsItHappens, now: float) -> bool:
         return False
     last = first
 
-    async def watching():
+    async def watching() -> tuple[Any, float] | None:
         nonlocal first, last
         if first is not None:
             last, first = first, None
@@ -1972,7 +1972,10 @@ async def looked_at_as_it_happens(look: Any) -> dict[str, Any]:
     reflexes = AS_IT_HAPPENS.get()
     played_before = reflexes.played_at if reflexes is not None else 0.0
     if reflexes is not None:
-        from core.skills.current_words_before_play import prepare_classical_observation_on_a_menu, read_current_words
+        from core.skills.current_words_before_play import (
+            prepare_classical_observation_on_a_menu,
+            read_current_words,
+        )
 
         fresh = await read_current_words(reflexes, goes_on=_it_goes_on_without_her(reflexes))
         if fresh is None or not reflexes.run_is_over(fresh):

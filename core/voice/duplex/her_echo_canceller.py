@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
+from typing import Any
 
 import numpy as np
 
@@ -112,7 +113,7 @@ class HerEchoCanceller:
         self._paced = np.zeros(0, dtype=np.float32)
         self.new_reply()
 
-    def _frame(self, pcm: np.ndarray):
+    def _frame(self, pcm: np.ndarray) -> Any:
         return self._rtc.AudioFrame(pcm.astype(np.int16).tobytes(), RATE, 1, FRAME)
 
     def _far(self, frames: int) -> np.ndarray:

@@ -12,7 +12,7 @@ __all__ = ["count_the_middle"]
 
 
 @numba.njit(cache=True, nogil=True)
-def count_the_middle(padded, down, across, bins, middle, out):  # pragma: no cover - compiled
+def count_the_middle(padded: np.ndarray, down: int, across: int, bins: int, middle: int, out: np.ndarray) -> None:  # pragma: no cover - compiled
     """``out[row, column]``: the value at place ``middle`` (from the least) of the ``down`` by ``across`` values of
     ``padded`` from (row, column), each whole and below ``bins``. A count of each value is kept for the window; moving
     along a row takes its left column out of the count and puts the next one in, and the middle is walked to from

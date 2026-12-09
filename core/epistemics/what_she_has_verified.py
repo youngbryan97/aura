@@ -28,9 +28,10 @@ import re
 import time
 import tokenize
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from unicodedata import normalize
 from urllib.parse import urlparse
 
@@ -614,7 +615,7 @@ _BEARS_ON_NOTHING_OF = (
 _BOUNDARY: dict = {}
 
 
-def _bearing_boundary(features) -> object | None:
+def _bearing_boundary(features: Callable[[list[str]], Any]) -> object | None:
     """Where a request is about a claim and where it is not, measured once from the declared pairs."""
     from core.language.learned_matcher import Boundary, cosine
 
@@ -632,7 +633,7 @@ def _bearing_boundary(features) -> object | None:
     return boundary
 
 
-def _bearing_by_meaning(text: str, claims: list[str], features=None) -> list[tuple[bool | None, float]]:
+def _bearing_by_meaning(text: str, claims: list[str], features: Callable[[list[str]], Any] | None = None) -> list[tuple[bool | None, float]]:
     """For each claim, whether the text is about it by meaning (None in the overlap) and how close; [] unjudged."""
     from core.language.learned_matcher import cosine, embed_sentences
 

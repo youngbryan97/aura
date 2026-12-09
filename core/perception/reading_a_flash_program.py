@@ -39,7 +39,7 @@ def is_flash(data: bytes) -> bool:
 
 
 class _Bits:
-    def __init__(self, data: bytes, pos: int = 0):
+    def __init__(self, data: bytes, pos: int = 0) -> None:
         self.d, self.byte, self.bit = data, pos, 0
 
     def u(self, n: int) -> int:

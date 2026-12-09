@@ -136,7 +136,7 @@ async def cursor_material_here(page: Any, point: tuple[float, float], bounds: tu
 class PointingFeedback:
     """Estimate how pointer movement changes the target-minus-pointer error."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.response = np.eye(2)
         self.previous: tuple[np.ndarray, np.ndarray] | None = None
 

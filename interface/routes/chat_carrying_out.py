@@ -13,7 +13,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.what_this_turn_asks import Asked, hold, this_turn
@@ -35,6 +35,9 @@ from core.understanding.requests_of_her import (
 from core.understanding.what_is_meant import Meant
 from core.understanding.workbench import get_workbench
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
+
+if TYPE_CHECKING:
+    from core.understanding.work_awareness import WorkAwareness
 
 logger = logging.getLogger("Aura.Chat")
 
@@ -143,7 +146,7 @@ async def _the_turns_before(session_id: str, said: str) -> list[Turn]:
             if (words := str(exchange.get(key) or "").strip())]
 
 
-async def owner_work_awareness(said: str, *, session_id: str):
+async def owner_work_awareness(said: str, *, session_id: str) -> WorkAwareness:
     """Read the local Work catalogue only for its admitted owner."""
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import record_turn_work_subjects

@@ -22,9 +22,12 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.errors import record_degradation
+
+if TYPE_CHECKING:
+    from core.self_modification.semantic_repair import Propose
 
 logger = logging.getLogger("Aura.MendingAFaultOfHers")
 
@@ -268,7 +271,11 @@ def _the_fault_of(record: Any) -> Any:
     import json
 
     from core.agency import her_goal_at_work as goals
-    from core.self_modification.faults_she_can_reproduce import _from_row, faults_heard, where_heard_faults_are_kept
+    from core.self_modification.faults_she_can_reproduce import (
+        _from_row,
+        faults_heard,
+        where_heard_faults_are_kept,
+    )
 
     found = next((fault for fault in faults_heard() if goals.slug_of(goal_for(fault)) == record.slug), None)
     if found is not None:
@@ -381,7 +388,7 @@ def her_own_python_first(workspace: Path, at: tuple[str, int],
                          then: Callable[..., Awaitable[list[tuple[str, str]]]] | None = None, error_type: str = "", *,
                          run: Callable[..., Awaitable[tuple[dict[str, bool], str]]] | None = None,
                          passing: Callable[[], Awaitable[Sequence[str] | None]] | None = None,
-                         deadline: float | None = None):
+                         deadline: float | None = None) -> Propose:
     """Her own Python's changes first, at the lines of the function the fault was raised in: the exact ones, then
     semantic repair from her program's values there when ``run`` is given, then the fix templates; then ``then``'s
     (her model's)."""

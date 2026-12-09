@@ -14,6 +14,7 @@ from core.learning.semantic_program_ir import TokenSpan
 from core.verify.invariants import invariant
 
 if TYPE_CHECKING:
+    from core.learning.semantic_context_binding import BindingContext
     from core.learning.semantic_program_transducer_fitting import RegisterUseContract
 
 
@@ -228,7 +229,7 @@ class ScoredArgumentChart:
         return result, tuple(math.fsum(row[column] for row in rows)
                              for column in range(len(rows[0])))
 
-    def solve_grounded(self, context, roles, register_keys, **options):
+    def solve_grounded(self, context: BindingContext, roles: Any, register_keys: Any, **options: Any) -> Any:
         """Resolve contextual identities with the chart's existing graph constraints."""
         from core.learning.semantic_context_binding import solve_grounded_argument_chart
 
@@ -350,7 +351,7 @@ but outranked. These cases need different repairs.
 
 @invariant("learning.argument_selection_certificate_checks_global_constraints", scope="learning",
            owner="core/learning/semantic_argument_chart.py", observational=False)
-def _selection_certificate_invariant():
+def _selection_certificate_invariant() -> tuple:
     from core.learning.semantic_program_transducer_fitting import RegisterUseContract
 
     chart = ScoredArgumentChart(((((2., 0, TokenSpan(0, 1)),), ((3., 1, TokenSpan(2, 3)),)),),

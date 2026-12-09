@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -69,7 +70,7 @@ def _check_metadata_read(size: int) -> None:
 
 
 class _ArchiveInput(io.BytesIO):
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes) -> None:
         super().__init__(data)
         self.metadata_only = True
         self._size = len(data)
@@ -82,7 +83,7 @@ class _ArchiveInput(io.BytesIO):
 
 
 @contextmanager
-def _office_archive(data: bytes):
+def _office_archive(data: bytes) -> Iterator[zipfile.ZipFile]:
     with _ArchiveInput(data) as source, zipfile.ZipFile(source) as package:
         _check_archive_budget(package.infolist())
         source.metadata_only = False

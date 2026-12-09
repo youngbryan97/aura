@@ -9,9 +9,13 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from core.perception.flash_action_sources import FlashActionSources
-from core.perception.guarded_effects_in_flash_methods import FlashEffectGraph, read_flash_effect_graph
+from core.perception.guarded_effects_in_flash_methods import (
+    FlashEffectGraph,
+    read_flash_effect_graph,
+)
 from core.perception.symbolic_motion_in_flash_methods import bind_flash_methods
 from core.perception.visual_assets_in_a_flash_file import FlashVisualAssets
 from core.verify import invariant
@@ -47,12 +51,12 @@ class SourceLayerProposal:
             raise ValueError('source layers are bounded owned proposals with execution and current pixels unresolved')
 
 
-def _literal(graph: FlashEffectGraph, index: int, kind: str):
+def _literal(graph: FlashEffectGraph, index: int, kind: str) -> Any:
     node = graph.nodes[index]
     return node.data[0] if node.operation == kind and len(node.data) == 1 else None
 
 
-def _object(graph: FlashEffectGraph, index: int):
+def _object(graph: FlashEffectGraph, index: int) -> tuple[str, Any] | None:
     node = graph.nodes[index]
     if node.operation == 'get_variable':
         name = _literal(graph, node.inputs[1], 'string')
@@ -63,7 +67,7 @@ def _object(graph: FlashEffectGraph, index: int):
     return None
 
 
-def _copied_axis(graph: FlashEffectGraph, index: int):
+def _copied_axis(graph: FlashEffectGraph, index: int) -> tuple[Any, str, float] | None:
     node, delta = graph.nodes[index], 0.
     if node.operation == 'binary' and node.data[1] in (0x0A, 0x47, 0x0B):
         left, right = node.inputs[1:]

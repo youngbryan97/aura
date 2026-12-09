@@ -80,7 +80,7 @@ def compose_source_layers(base: RegisteredVisualReference, over: RegisteredVisua
     yy, xx = np.mgrid[low[1]:high[1], low[0]:high[0]]
     positions = np.stack((xx, yy), axis=-1)
 
-    def sampled(reference, xy):
+    def sampled(reference: RegisteredVisualReference, xy: np.ndarray) -> np.ndarray:
         rgba = reference.pixels.astype(float)/255.
         rgba[..., :3] *= rgba[..., 3:]
         return np.stack([ndimage.map_coordinates(rgba[..., c], (xy[..., 1], xy[..., 0]), order=1,

@@ -61,7 +61,7 @@ class PointMotion:
                 and len(set(self.points)) == self.support
                 and all(len(p) == 2 and all(math.isfinite(v) for v in p) for p in self.locations))
 
-    def material_transform(self):
+    def material_transform(self) -> RigidMotion | AffineMotion | None:
         return self.rigid if self.has_rigid_pose() else self.affine if self.has_affine_pose() else None
 
     def has_rigid_pose(self) -> bool:

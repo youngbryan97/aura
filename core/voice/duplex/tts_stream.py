@@ -24,7 +24,7 @@ import logging
 import threading
 import time
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -995,7 +995,7 @@ class StreamingTts:
 
 @invariant("voice.tts.loaded_models_have_owner", scope="voice",
            owner="core/voice/duplex/tts_stream.py")
-def loaded_speech_models_have_an_owner():
+def loaded_speech_models_have_an_owner() -> Iterator[Violation]:
     """A loaded speech model keeps its model-lane lease until it is released."""
     for tts in tuple(_INSTANCES):
         with tts._lifecycle_lock:

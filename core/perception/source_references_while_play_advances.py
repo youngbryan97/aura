@@ -11,33 +11,47 @@ import math
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from core.perception.a_material_frame_kept_for_its_owner import keep_material_frame
 from core.perception.a_source_point_on_current_material import SourcePointOnTrack, SourcePointSeen
-from core.perception.a_source_point_on_visible_marks import SourcePointOnVisibleMarks, VisibleSourcePoint, attach_source_point_to_visible_marks
-from core.perception.points_a_consumer_still_needs import MaterialRetention, MaterialRegion
+from core.perception.a_source_point_on_visible_marks import (
+    SourcePointOnVisibleMarks,
+    VisibleSourcePoint,
+    attach_source_point_to_visible_marks,
+)
 from core.perception.a_visual_reference_in_the_picture import reference_appearances
-from core.perception.source_reference_proposals import SourceReferenceProposal
 from core.perception.named_material_in_a_consumed_frame import MaterialMarks
+from core.perception.points_a_consumer_still_needs import MaterialRegion, MaterialRetention
+from core.perception.source_reference_proposals import SourceReferenceProposal
 from core.perception.visual_references_for_current_sources import (
-    RegisteredVisualReference, _belongs, acquire_visual_references, current_visual_sources, reference_variant_coverage,
+    RegisteredVisualReference,
+    _belongs,
+    acquire_visual_references,
+    current_visual_sources,
+    reference_variant_coverage,
 )
 from core.runtime.executors import submit_blocking_io
 from core.runtime.lockdep import checked_thread_semaphore
 from core.verify import invariant
 
+if TYPE_CHECKING:
+    from core.perception.visual_references_for_current_sources import ReferencesAcquired
+
 _SLOTS = checked_thread_semaphore('perception.source_reference_operations', 1)
 
 
-def _acquired_for_play(tables: tuple, layers: tuple, root: Any):
+def _acquired_for_play(tables: tuple, layers: tuple, root: Any) -> ReferencesAcquired:
     catalog = acquire_visual_references(tables, root=root)
     if not layers:
         return catalog
     from core.perception.composed_source_artwork_for_pixel_search import with_source_layer_proposals
-    from core.perception.visual_references_for_current_sources import ReferencesAcquired, interleaved_reference_variants
+    from core.perception.visual_references_for_current_sources import (
+        ReferencesAcquired,
+        interleaved_reference_variants,
+    )
 
     references, refused = with_source_layer_proposals(catalog.references, layers)
     return ReferencesAcquired(interleaved_reference_variants(references), (*catalog.unavailable, *refused))

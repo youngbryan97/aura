@@ -80,7 +80,7 @@ class DirectionFromPose:
         """
         values = [*self.samples, sample]
         if len(values) > self.samples.maxlen:
-            def coverage_without(index):
+            def coverage_without(index: int) -> tuple[float, float, int]:
                 remaining = [p for i, p in enumerate(values) if i != index]
                 spread = max(abs(_wrap(a.phase-b.phase)) for a in remaining for b in remaining)
                 return spread, values[index].uncertainty, -index

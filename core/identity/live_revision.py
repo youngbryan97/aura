@@ -8,6 +8,7 @@ import json
 import math
 import os
 import time
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
@@ -487,7 +488,7 @@ async def prepare_identity() -> IdentitySnapshot:
 
 
 @contextmanager
-def bind_identity(snapshot: IdentitySnapshot):
+def bind_identity(snapshot: IdentitySnapshot) -> Iterator[IdentitySnapshot]:
     bound = _BOUND.get()
     if bound is not None and bound.active:
         yield bound.snapshot
@@ -505,7 +506,7 @@ def bind_identity(snapshot: IdentitySnapshot):
 
 
 @asynccontextmanager
-async def identity_turn():
+async def identity_turn() -> AsyncIterator[IdentitySnapshot]:
     """Pin one verified revision across inference, retries and delivery."""
     with bind_identity(await prepare_identity()) as snapshot:
         yield snapshot
@@ -542,7 +543,7 @@ def evolve_identity(
     owner="core/identity/live_revision.py",
     description="the published identity and its journal head refer to the same revision",
 )
-def verify_published_identity():
+def verify_published_identity() -> Iterator[Violation]:
     status = live_identity().status
     if status.history:
         latest = status.history[-1]

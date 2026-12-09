@@ -82,7 +82,7 @@ def refine_reference_pose(picture: np.ndarray, reference: np.ndarray, pose: Refe
     target = ndimage.gaussian_filter(rgb, (.5, .5, 0.))[yy, xx]
     image = ndimage.gaussian_filter(current, (sigma, sigma, 0.))
 
-    def residual(parameters, indices, *, raw=False):
+    def residual(parameters: np.ndarray, indices: np.ndarray, *, raw: bool = False) -> np.ndarray:
         positions = unit[indices] @ parameters[:4].reshape(2, 2).T+parameters[4:]-low
         pixels = current if raw else image
         observed = np.stack([ndimage.map_coordinates(pixels[..., c], (positions[:, 1], positions[:, 0]),

@@ -71,7 +71,7 @@ class ArrayObservation:
 
 
 class ObservationPlan:
-    def __init__(self, declaration: Mapping[str, Any]):
+    def __init__(self, declaration: Mapping[str, Any]) -> None:
         from dataclasses import fields
 
         from core.subject.carrier_reads import ORGANS_WHOLE, held_attributes_of, held_whole

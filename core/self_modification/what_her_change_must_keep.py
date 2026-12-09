@@ -20,7 +20,7 @@ from __future__ import annotations
 import ast
 import builtins
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +183,7 @@ def _call_of(function: str, call: Mapping[str, Any], root: Path | None) -> str:
     return f"{module_function}({', '.join(parts)})"
 
 
-def _tests_of(counterexamples: Iterable[Mapping[str, Any]], *, admits, outcome: str,
+def _tests_of(counterexamples: Iterable[Mapping[str, Any]], *, admits: Callable[[Mapping[str, Any]], bool], outcome: str,
               root: Path | None = None) -> tuple[set[str], list[str]]:
     """The imports and the test bodies asserting each admitted counterexample's call comes to its ``outcome`` side.
     ``root`` is the source the calls are of, read for the parameters a call must pass by place."""

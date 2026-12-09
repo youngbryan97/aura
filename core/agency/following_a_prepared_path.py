@@ -43,7 +43,7 @@ class FollowingPreparedPath:
     receipt. The next observation must be newer than that completion.
     """
 
-    def __init__(self, plan: RequiredStatePlan, model_identity: Hashable):
+    def __init__(self, plan: RequiredStatePlan, model_identity: Hashable) -> None:
         if (plan.reached is not True or model_identity is None or len(plan.actions) > 1024
                 or len(plan.states) != len(plan.actions) + 1):
             raise ValueError("feedback needs a prepared path to the required state")

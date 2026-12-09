@@ -11,7 +11,10 @@ import math
 import numpy as np
 
 from core.perception.affine_motion_from_named_points import affine_motion
-from core.perception.material_displacement_from_named_pixels import displacement_from_named_pixels
+from core.perception.material_displacement_from_named_pixels import (
+    MaterialDisplacement,
+    displacement_from_named_pixels,
+)
 from core.perception.named_material_in_a_consumed_frame import MaterialMarks
 from core.perception.points_that_keep_their_motion import NAMED_POINT_GAP_S, PointMotion
 from core.perception.position_from_the_same_points import PointPose
@@ -30,7 +33,7 @@ def _last_origin(whole: object) -> tuple | None:
     return last
 
 
-def whole_material_displacement(previous: object, current: object, marks: MaterialMarks):
+def whole_material_displacement(previous: object, current: object, marks: MaterialMarks) -> MaterialDisplacement | None:
     """Only the same source frame and current uninterrupted named material can join."""
     from core.perception.whole_referents_from_source_material import WholeSourceReferent
 

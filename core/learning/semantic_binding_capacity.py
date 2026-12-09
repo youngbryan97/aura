@@ -1,9 +1,12 @@
 """Exact linear-surrogate capacity diagnostics, not a transformer ceiling."""
 
+from typing import Any
+
 import numpy as np
+from numpy.typing import ArrayLike
 
 
-def reduced_rank_binding_fit(features, targets, *, rank, baseline=None, rcond=None):
+def reduced_rank_binding_fit(features: ArrayLike, targets: ArrayLike, *, rank: int, baseline: ArrayLike | None = None, rcond: float | None = None) -> tuple[np.ndarray, dict[str, Any]]:
     """Minimize ||X W - (Y - baseline)||_F over rank(W) <= rank.
 
     Truncating the unwhitened coefficient SVD is not prediction-optimal for

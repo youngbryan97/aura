@@ -37,7 +37,7 @@ import math
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -704,7 +704,7 @@ def _embed_documents(texts: Sequence[str], *, engine: Any | None = None) -> list
 
 @invariant('cognition.evidence_document_cache_bounded', scope='cognition',
            owner='core/cognition/evidence_relevance.py')
-def document_cache_is_bounded():
+def document_cache_is_bounded() -> Iterator[Violation]:
     """Retained document vectors cannot grow past their serving budget."""
     with _LOCK:
         count, meant = len(_DOCUMENT_CACHE), len(_MEANT)

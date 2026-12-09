@@ -5,8 +5,12 @@ import hashlib
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from core.organism.nothing_measured import NothingMeasured
+
+if TYPE_CHECKING:
+    from core.organism.model_validation import ValidationSuite
 
 ROOT = Path(__file__).resolve().parents[2]
 RECEIPT = "docs/evidence/audit-repairs-2026-10-23-r2.json"
@@ -80,7 +84,7 @@ def repair_contract_holds(name: str) -> bool:
         raise NothingMeasured(f"offline repair evidence unavailable: {exc}") from exc
 
 
-def install_audit_repair_claims(suite) -> None:
+def install_audit_repair_claims(suite: ValidationSuite) -> None:
     from core.organism.model_validation import (
         Claim,
         Evidence,

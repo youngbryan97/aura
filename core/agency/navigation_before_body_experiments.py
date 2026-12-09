@@ -234,7 +234,7 @@ def _navigation_occurrence_invariant() -> tuple:
 
     from core.perception.frames_as_they_are_drawn import CanvasFrameTime
 
-    def captured(when, sequence):
+    def captured(when: float, sequence: int) -> CanvasFrameTime:
         return CanvasFrameTime(when, lower=when, upper=when + .001, arrived=when + .002,
             source='canvas-bracket', source_at=None, epoch=1, surface='one', sequence=sequence)
     pixels = np.zeros((64, 64, 3), np.uint8)

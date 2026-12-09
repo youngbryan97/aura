@@ -177,7 +177,7 @@ def _let_linear_layers_keep_their_states() -> None:
 
     original = GatedDeltaNet.__call__
 
-    def call(self, inputs, mask=None, cache=None):
+    def call(self, inputs: Any, mask: Any = None, cache: Any = None) -> Any:
         if cache is None or not getattr(cache, "keep_states", False):
             return original(self, inputs, mask, cache)
         out, cache.kept_states = _linear_reading(self, inputs, mask, cache)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import dataclass
+from typing import Any
 
 from core.perception.a_texture_copied_by_its_shader import texture_copy_form
 from core.perception.graphics_presented_on_canvas import ImageVersion
@@ -117,16 +118,16 @@ class CopyAdmission:
     reason: str | None = None
 
 
-def _same_draw(draw: PublicDraw, *receipts) -> bool:
+def _same_draw(draw: PublicDraw, *receipts: Any) -> bool:
     return (isinstance(draw, PublicDraw) and draw.valid()
             and all(getattr(receipt, "draw", None) == draw for receipt in receipts))
 
 
-def _finite(value) -> bool:
+def _finite(value: Any) -> bool:
     return type(value) in (float, int) and abs(value) <= 1e12 and math.isfinite(value)
 
 
-def _box(value) -> bool:
+def _box(value: Any) -> bool:
     return (type(value) is tuple and len(value) == 4
             and all(type(v) is int and abs(v) <= 2**20 for v in value)
             and 0 < value[2] <= 32768 and 0 < value[3] <= 32768)

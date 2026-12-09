@@ -10,7 +10,9 @@ from __future__ import annotations
 import importlib.abc
 import sys
 from collections import deque
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from types import ModuleType
 
 from core.verify import invariant
 
@@ -32,7 +34,7 @@ class ClassicalImportBoundary(importlib.abc.MetaPathFinder):
     def __init__(self) -> None:
         self.attempts: deque[str] = deque(maxlen=64)
 
-    def find_spec(self, fullname: str, path=None, target=None):
+    def find_spec(self, fullname: str, path: Sequence[str] | None = None, target: ModuleType | None = None) -> None:
         if _blocked_root(fullname) is not None:
             self.attempts.append(fullname[:256])
             raise ImportError(f'model backend import refused by classical compute boundary: {fullname}')
@@ -60,7 +62,7 @@ def current_classical_boundary() -> ClassicalImportBoundary | None:
 
 
 @contextmanager
-def classical_compute_boundary():
+def classical_compute_boundary() -> Iterator[ClassicalImportBoundary]:
     """Scope a probe's import policy without changing another running process."""
     loaded = _loaded_backends()
     if loaded:

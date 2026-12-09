@@ -36,8 +36,17 @@ from typing import Any
 
 import numpy as np
 
-from core.agency.arriving_by_her_pushes import arrival_excess, arrival_holds, braking_pulse_holds, stopping_distance
-from core.agency.a_requested_region_in_a_plan import RelationForecast, RelationInPlan, current_requested_region
+from core.agency.a_requested_region_in_a_plan import (
+    RelationForecast,
+    RelationInPlan,
+    current_requested_region,
+)
+from core.agency.arriving_by_her_pushes import (
+    arrival_excess,
+    arrival_holds,
+    braking_pulse_holds,
+    stopping_distance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -373,7 +382,7 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
     for thing, worth in things:
         path = _its_path(physics, thing, float(scene.times[-1]) * max(PACES) + scene.delay, among=around)
         if scene.delay:
-            def delayed(after, original=path):
+            def delayed(after: float, original: Callable[[float], tuple[float, float] | None] = path) -> tuple[float, float] | None:
                 return original(after + scene.delay)
             path = delayed
         soonest = _soonest_within_reach(path, scene, fastest, thing)

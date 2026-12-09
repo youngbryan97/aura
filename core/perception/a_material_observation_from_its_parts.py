@@ -113,7 +113,7 @@ def _material_parts_invariant() -> tuple:
     picture = np.full((80, 100, 3), 170, np.uint8)
     blobs = [dict(x=23., y=y, w=12., h=3., support=np.ones((3, 12), bool)) for y in (28.5, 34.5)]
     motion = PointMotion(3., 0., .01, 4, 1., 1.1, tuple(marks), tuple((x+3., y) for x, y in marks.values()))
-    def unclaimed(*_args):
+    def unclaimed(*_args: Any) -> float:
         return math.inf
     result = material_observations_from_parts(picture, blobs, {1: body}, {1: motion}, 1.1, outline_cost=unclaimed)
     assert len(result) == 1 and result[0]['support'].sum() == 72 and not result[0]['support'][3:6].any()

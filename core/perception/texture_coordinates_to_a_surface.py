@@ -6,6 +6,7 @@ Coverage and object identity remain unverified.
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from core.perception.graphics_presented_on_canvas import (
@@ -70,7 +71,7 @@ class TextureProjection:
                 if work > 65536:
                     return None
                 clipped = _in_rect(polygon, source_bounds)
-                def barycentric(p, current_weights=weights):
+                def barycentric(p: Sequence[float], current_weights: Callable[[float, float], tuple[float, float, float]] = weights) -> tuple[float, float, float]:
                     return current_weights(p[0] / self.source.width, p[1] / self.source.height)
                 for axis in range(3):
                     clipped = _clip(clipped, lambda p, a=axis: barycentric(p)[a])
@@ -94,12 +95,12 @@ class TextureProjection:
         return tuple(result)
 
 
-def _weights(triangle):
+def _weights(triangle: Sequence[tuple[float, float]]) -> Callable[[float, float], tuple[float, float, float]] | None:
     (u0, v0), (u1, v1), (u2, v2) = triangle
     det = (u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)
     if abs(det) <= 1e-10:
         return None
-    def weights(u, v):
+    def weights(u: float, v: float) -> tuple[float, float, float]:
         a = ((u - u0) * (v2 - v0) - (v - v0) * (u2 - u0)) / det
         b = ((u1 - u0) * (v - v0) - (v1 - v0) * (u - u0)) / det
         return 1 - a - b, a, b

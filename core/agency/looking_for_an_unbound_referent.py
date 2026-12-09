@@ -8,7 +8,8 @@ from __future__ import annotations
 from typing import Any
 
 from core.agency.a_requested_relation_in_play import (
-    position_for_relation, read_destination,
+    position_for_relation,
+    read_destination,
 )
 from core.perception.names_for_observed_instances import NamesInScene, query_for
 from core.verify import invariant
@@ -47,7 +48,7 @@ def _referent_attention_invariant() -> tuple:
 
     from core.agency.a_requested_relation_in_play import SpatialRequest
 
-    def body(number, x, width):
+    def body(number: int, x: float, width: float) -> SimpleNamespace:
         return SimpleNamespace(number=number, born=0., kind=number, seen=3., x=x, y=30., w=width, h=10.,
                                box=lambda: (x-width/2, 25., x+width/2, 35.), moved=False)
     mine, target = body(1, 20., 10.), body(2, 50., 30.)

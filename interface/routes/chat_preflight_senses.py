@@ -59,7 +59,7 @@ def _record_the_microphone_reading(words: Any, request: Any = None) -> dict[str,
     return reading
 
 
-async def _run_chat_preflight_sight_how_many(_original_user_message, _turn_sensory_evidence, body):
+async def _run_chat_preflight_sight_how_many(_original_user_message: str, _turn_sensory_evidence: dict[str, Any] | None, body: Any) -> dict[str, Any] | None:
     # Sight. "How many fingers am I holding up" is answerable only by
     # looking, now, at this resolution — the presence lane's thumbnail
     # cannot count fingers and may be seconds old. So the frame is

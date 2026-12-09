@@ -333,7 +333,7 @@ def position_from_program(program: PositionProgram, inputs: dict[str, Any], *,
         return PositionResult(None, str(why))
 
 
-def position_from_source(source: str, inputs: dict[str, Any], **indices) -> PositionResult:
+def position_from_source(source: str, inputs: dict[str, Any], **indices: int) -> PositionResult:
     try:
         program = parse_positions(source)
     except UnsupportedPositionError as why:

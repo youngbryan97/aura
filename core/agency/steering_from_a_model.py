@@ -5,6 +5,7 @@ import asyncio
 import math
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from core.perception.motion_kept_between_pictures import (
@@ -131,7 +132,7 @@ def _source_drives_body(source: Any, key: str) -> bool:
     return bool(re.search(r'\b(?:accel(?:erate|erates|eration|erating)?|thrust|brak(?:e|es|ing)|propel|drive|drives)\b', words))
 
 
-def _clearance(choosing: Any):
+def _clearance(choosing: Any) -> Callable[[float, float, float], bool]:
     mine = choosing.mine
     tall, wide = choosing.moves.shape
     through = getattr(choosing, 'way_through', None)

@@ -4,8 +4,10 @@ from __future__ import annotations
 import fcntl
 import math
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.state_ownership import (
@@ -26,7 +28,7 @@ def optional_compute_path() -> Path:
     return root / 'run/optional_compute.lock'
 
 
-def optional_headroom_reason(*, required_bytes: int = 2 * 1024**3, observer=None) -> str | None:
+def optional_headroom_reason(*, required_bytes: int = 2 * 1024**3, observer: Any = None) -> str | None:
     """Unknown pressure does not establish capacity for optional work."""
     try:
         memory = (observer or get_resource_observer()).memory(include_process_tree=False)
@@ -41,7 +43,7 @@ def optional_headroom_reason(*, required_bytes: int = 2 * 1024**3, observer=None
 
 
 @contextmanager
-def optional_compute(*, path: Path | None = None, required_bytes: int = 2 * 1024**3, observer=None):
+def optional_compute(*, path: Path | None = None, required_bytes: int = 2 * 1024**3, observer: Any = None) -> Iterator[None]:
     """One immediate attempt; the OS releases the permit if its process dies."""
     if type(required_bytes) is not int or required_bytes < 0:
         raise ValueError('optional compute needs a nonnegative memory reserve')
@@ -69,7 +71,7 @@ def _optional_headroom_invariant() -> tuple:
     from types import SimpleNamespace
 
     class Observer:
-        def memory(self, **_kwargs):
+        def memory(self, **_kwargs: Any) -> SimpleNamespace:
             return SimpleNamespace(available=False, percent=0., available_bytes=1024**4)
 
     assert optional_headroom_reason(observer=Observer()) == 'memory headroom unobserved'

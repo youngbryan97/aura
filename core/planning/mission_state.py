@@ -27,7 +27,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.container import ServiceContainer
 from core.interiority.event import EventKind, GoalOpportunity, InteriorEvent
@@ -39,6 +39,10 @@ from core.runtime.sqlite_support import connecting
 from core.runtime.state_ownership import state_root
 from core.runtime.task_ownership import drain_owned_awaitable
 from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+if TYPE_CHECKING:
+    from core.interiority.arbitration import Arbitrated
+    from core.interiority.service import InteriorityService
 
 logger = logging.getLogger("Aura.MissionState")
 
@@ -522,7 +526,7 @@ class MissionState:
         try:
             from core.interiority.service import get_interiority
 
-            def appraised():
+            def appraised() -> tuple[InteriorityService, Arbitrated]:
                 service = get_interiority()
                 state = service.tick(InteriorEvent(
                     EventKind.GOAL, object=opportunity.prerequisite,

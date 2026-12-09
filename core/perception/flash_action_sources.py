@@ -62,7 +62,7 @@ def read_flash_action_streams(raw: bytes) -> FlashActionSources:
 
 
 class _StrictBits:
-    def __init__(self, data: bytes, pos: int = 0):
+    def __init__(self, data: bytes, pos: int = 0) -> None:
         self.data, self.bit = data, pos * 8
 
     def u(self, count: int) -> int:

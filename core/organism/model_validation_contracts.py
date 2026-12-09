@@ -9,12 +9,15 @@ what it reads at call time, as it did there.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.organism.nothing_measured import NothingMeasured
 
+if TYPE_CHECKING:
+    from core.organism.model_validation import ValidationSuite
 
-def _install_repair_executor_claims(suite):
+
+def _install_repair_executor_claims(suite: ValidationSuite) -> None:
     from core.agency.her_goal_at_work import _goal_identifier_invariant
     from core.agency.when_motion_breaks_a_rule import _open_edges_are_not_faults
     from core.conversation.attachments import _archive_budget_invariant

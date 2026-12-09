@@ -4,8 +4,12 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from core.organism.nothing_measured import NothingMeasured
+
+if TYPE_CHECKING:
+    from core.organism.model_validation import ValidationSuite
 
 SOURCES = (
     "interface/static/aura.js", "interface/static/conversation_visuals.js",
@@ -57,7 +61,7 @@ def measured_presentation(root: Path | None = None) -> bool:
     raise NothingMeasured("No browser presentation measurement matches the current source.")
 
 
-def install_presentation_claims(suite) -> None:
+def install_presentation_claims(suite: ValidationSuite) -> None:
     from core.organism.model_validation import (
         Claim,
         Evidence,

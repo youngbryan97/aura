@@ -7,8 +7,9 @@ must be measured separately. Missing presentation provenance returns unknown.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from core.perception.a_clock_for_drawn_frames import MeasuredFrameTime
 from core.verify import invariant
@@ -98,16 +99,16 @@ class GeometryResult:
     reason: str | None = None
 
 
-def _finite(value) -> bool:
+def _finite(value: Any) -> bool:
     return type(value) in (float, int) and math.isfinite(value) and abs(value) <= 1e12
 
 
-def _rect(value) -> bool:
+def _rect(value: Any) -> bool:
     return (type(value) is tuple and len(value) == 4 and all(_finite(v) for v in value)
             and value[0] != value[2] and value[1] != value[3])
 
 
-def _clip(points: tuple, plane) -> tuple:
+def _clip(points: tuple, plane: Callable[[tuple], float]) -> tuple:
     """Sutherland-Hodgman clipping works before perspective division too."""
     if not points:
         return ()

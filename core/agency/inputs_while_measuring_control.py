@@ -10,7 +10,8 @@ import asyncio
 import logging
 import math
 import time
-from contextlib import contextmanager, nullcontext
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Any
 
@@ -135,7 +136,7 @@ class HandsWithControlReceipts:
 
 
 @contextmanager
-def _primary_delivery(hands: HandsWithControlReceipts):
+def _primary_delivery(hands: HandsWithControlReceipts) -> Iterator[None]:
     hands.hers._followed.clear()
     hands.hers._sighted = None
     token = _PRIMARY.set(_PRIMARY.get() | {(id(hands), id(asyncio.current_task()))})
@@ -145,7 +146,7 @@ def _primary_delivery(hands: HandsWithControlReceipts):
         _PRIMARY.reset(token)
 
 
-def primary_delivery(hands: Any):
+def primary_delivery(hands: Any) -> AbstractContextManager[None]:
     """Only the trial's own input delivery may continue its independent interval."""
     return _primary_delivery(hands) if isinstance(hands, HandsWithControlReceipts) else nullcontext()
 

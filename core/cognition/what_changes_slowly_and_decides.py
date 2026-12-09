@@ -152,7 +152,7 @@ def learned(episodes: list[np.ndarray], ends: list[float], offsets: list[np.ndar
         theta = _fitted(z / scale, per_unit * o + level, y)
         return None if theta is None else (theta, scale, per_unit, level)
 
-    def foretold(which: list[int], directions: np.ndarray, model) -> tuple[float, float]:
+    def foretold(which: list[int], directions: np.ndarray, model: tuple[np.ndarray, np.ndarray, float, float]) -> tuple[float, float]:
         theta, scale, per_unit, level = model
         z, o, y = stacked(which, directions)
         o = per_unit * o + level

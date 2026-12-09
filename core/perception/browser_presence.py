@@ -8,6 +8,7 @@ import math
 import time
 import uuid
 import weakref
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -70,7 +71,7 @@ def activity_payload(action: str, stage: str, raw_url: str, visible: bool) -> di
 
 
 @invariant("browser_presence.site_origin_only", scope="browser_presence", owner=__name__)
-def activity_keeps_page_secrets_local():
+def activity_keeps_page_secrets_local() -> Iterator[Violation]:
     payload = activity_payload("reading", "started", "https://user:secret@example.org/account/private?token=hidden#message", False)
     if payload["url"] != "https://example.org":
         yield Violation(subject="browser activity", message="The activity address includes more than its site origin.")
@@ -125,7 +126,7 @@ def _last_point_of(browser: Any) -> dict[str, float] | None:
 
 
 @asynccontextmanager
-async def without_presence(page: Any, clip: dict | None = None):
+async def without_presence(page: Any, clip: dict | None = None) -> AsyncIterator[None]:
     """Suspend the overlay for this capture, including when a screenshot fails.
 
     ``clip`` is the part of the window the picture takes, in CSS pixels; only what of the mark falls inside it is

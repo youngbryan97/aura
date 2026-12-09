@@ -146,7 +146,7 @@ def _read_member(member: UniformMember, address: int, binding: UniformBinding, d
     code = {"float": "f", "int": "i", "uint": "I", "bool": "i"}[base]
     byte_order = "<" if data.byte_order == "little" else ">"
 
-    def read(offset):
+    def read(offset: int) -> int | float | bool:
         if not binding.start <= offset <= binding.start + binding.size - 4:
             raise UnsupportedPositionError("outside_bound_range")
         relative = offset - data.offset
