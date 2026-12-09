@@ -21,6 +21,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ import numpy as np
 
 from core.config import get_config
 from core.governance_context import local_internal_governed_scope
+from core.runtime.cancelling_the_call_and_not_just_the_wait import ACall, GaveUpWaiting, call
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.task_ownership import (
@@ -189,6 +191,21 @@ class HostedWorld:
         self.agents = replacement.agents
 
 
+async def _world_computation(
+    description: str, work: Callable[..., Any], /, *args: Any, **kwargs: Any,
+) -> Any:
+    """Run isolated simulation work while keeping cancellation connected."""
+    async def run(owner: ACall) -> Any:
+        def checkpoint() -> None:
+            if owner.should_stop():
+                raise GaveUpWaiting(f"{description} was cancelled before publication")
+            owner.context.check()
+
+        return await asyncio.to_thread(work, *args, **kwargs, checkpoint=checkpoint)
+
+    return await call(description, run, by="worlds.hosting")
+
+
 class WorldHost:
     """Registry of live worlds with governed persistence."""
 
@@ -283,34 +300,39 @@ class WorldHost:
         async with self._mutation_lock(world_id):
             world = self.load_world(world_id)
             staged = world.clone()
-            energy_before = staged.physics.total_kinetic_energy()
-            notable_hits = 0
-            for _ in range(ticks):
-                staged.physics.step()
-                for agent in staged.agents.values():
-                    agent._carry_held_body()
-                for contact in staged.physics.last_contacts:
-                    if contact.impulse >= _IMPULSE_JOURNAL_THRESHOLD:
-                        notable_hits += 1
-                        staged.record(
-                            "impact",
-                            {
-                                "bodies": [contact.body_a, contact.body_b],
-                                "impulse": round(contact.impulse, 4),
-                            },
-                        )
-            staged.record(
-                "stepped",
-                {
-                    "ticks": ticks,
-                    "energy_before": round(energy_before, 6),
-                    "energy_after": round(staged.physics.total_kinetic_energy(), 6),
-                    "notable_impacts": notable_hits,
-                },
-            )
+            await _world_computation(f"step {world_id}", self._step_staged, staged, ticks)
             staged.updated_at = time.time()
             await self._commit_existing(world, staged)
             return world.summary()
+
+    @staticmethod
+    def _step_staged(staged: HostedWorld, ticks: int, *, checkpoint: Callable[[], None]) -> None:
+        energy_before = staged.physics.total_kinetic_energy()
+        notable_hits = 0
+        for _ in range(ticks):
+            checkpoint()
+            staged.physics.step()
+            for agent in staged.agents.values():
+                agent._carry_held_body()
+            for contact in staged.physics.last_contacts:
+                if contact.impulse >= _IMPULSE_JOURNAL_THRESHOLD:
+                    notable_hits += 1
+                    staged.record(
+                        "impact",
+                        {
+                            "bodies": [contact.body_a, contact.body_b],
+                            "impulse": round(contact.impulse, 4),
+                        },
+                    )
+        staged.record(
+            "stepped",
+            {
+                "ticks": ticks,
+                "energy_before": round(energy_before, 6),
+                "energy_after": round(staged.physics.total_kinetic_energy(), 6),
+                "notable_impacts": notable_hits,
+            },
+        )
 
     async def apply_impulse(
         self, world_id: str, body_id: str, impulse: tuple[float, float, float]
@@ -380,8 +402,8 @@ class WorldHost:
             if command == "look":
                 return {
                     "ok": True,
-                    "observations": world.agent(agent_id).look(
-                        rays=int(kwargs.get("rays", 8)),
+                    "observations": await asyncio.to_thread(
+                        world.agent(agent_id).look, rays=int(kwargs.get("rays", 8)),
                         max_distance=float(kwargs.get("max_distance", 30.0)),
                     ),
                 }
@@ -391,7 +413,8 @@ class WorldHost:
             result: dict[str, Any]
             if command == "walk":
                 heading = kwargs.get("heading")
-                agent.walk(
+                await _world_computation(
+                    f"walk {world_id}/{agent_id}", agent.walk,
                     heading=float(heading) if heading is not None else None,
                     ticks=int(kwargs.get("ticks", 60)),
                 )
@@ -411,7 +434,8 @@ class WorldHost:
                 target = kwargs.get("target") or (0.0, 0.0)
                 if not isinstance(target, (list, tuple)) or len(target) != 2:
                     raise PhysicsError("navigation target must be a two-coordinate sequence")
-                outcome = agent.navigate_to(
+                outcome = await _world_computation(
+                    f"navigate {world_id}/{agent_id}", agent.navigate_to,
                     (float(target[0]), float(target[1])),
                     tolerance=float(kwargs.get("tolerance", 1.0)),
                     max_ticks=int(kwargs.get("max_ticks", 12000)),
@@ -429,6 +453,7 @@ class WorldHost:
                     "agent": agent_id,
                     "command": command,
                     "ok": bool(result.get("ok")),
+                    **({"navigation": result["navigation"]} if "navigation" in result else {}),
                 },
             )
             staged.updated_at = time.time()

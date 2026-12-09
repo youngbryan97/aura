@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import heapq
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -219,7 +220,10 @@ class EmbodiedAgent:
 
     # ── effectors ──────────────────────────────────────────────
 
-    def walk(self, *, heading: float | None = None, ticks: int = 1) -> None:
+    def walk(
+        self, *, heading: float | None = None, ticks: int = 1,
+        checkpoint: Callable[[], None] | None = None,
+    ) -> None:
         """Drive toward ``heading`` (radians) for ``ticks`` physics steps.
         Force-based: acceleration is applied through velocity like any
         other dynamics, capped at walking speed, weak in the air."""
@@ -235,6 +239,8 @@ class EmbodiedAgent:
             raise PhysicsError(f"walk ticks must be an integer in [1, {_MAX_WALK_TICKS}]")
         heading_vector = np.array([math.cos(self.state.yaw), math.sin(self.state.yaw)])
         for _ in range(ticks):
+            if checkpoint is not None:
+                checkpoint()
             accel = _WALK_ACCEL if self.grounded() else _AIR_ACCEL
             self._drive_tick(heading_vector * accel * self.world.dt)
 
@@ -331,7 +337,9 @@ class EmbodiedAgent:
 
     # ── navigation: plan on the heightfield, walk the plan ─────
 
-    def plan_path(self, target_xy: tuple[float, float]) -> list[tuple[float, float]] | None:
+    def plan_path(
+        self, target_xy: tuple[float, float], *, checkpoint: Callable[[], None] | None = None,
+    ) -> list[tuple[float, float]] | None:
         """A* over the blueprint heightfield with a climb constraint.
         Returns world-frame waypoints, or None when unreachable."""
         if self.blueprint is None:
@@ -361,6 +369,8 @@ class EmbodiedAgent:
         came_from: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
         cost: dict[tuple[int, int], float] = {start: 0.0}
         while frontier:
+            if checkpoint is not None:
+                checkpoint()
             _, current = heapq.heappop(frontier)
             if current == goal:
                 break
@@ -396,6 +406,7 @@ class EmbodiedAgent:
         *,
         tolerance: float = 1.0,
         max_ticks: int = _MAX_NAV_TICKS,
+        checkpoint: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Plan and execute a walk to ``target_xy``. Reports the outcome
         honestly: reached / no_path / timed_out, with the distance left."""
@@ -408,7 +419,7 @@ class EmbodiedAgent:
         tolerance = float(tolerance)
         if not math.isfinite(tolerance) or not 0.0 < tolerance <= 10.0:
             raise PhysicsError("navigation tolerance must be finite and in (0, 10]")
-        path = self.plan_path(target_xy)
+        path = self.plan_path(target_xy, checkpoint=checkpoint)
         if path is None:
             result = {"status": "no_path", "target": list(target_xy), "ticks_used": 0}
             self.state.last_navigation = result
@@ -418,6 +429,8 @@ class EmbodiedAgent:
         waypoint_index = 0
         target = np.array([target_xy[0], target_xy[1]])
         while True:
+            if checkpoint is not None:
+                checkpoint()
             position = self.body.position[:2]
             if float(np.linalg.norm(position - target)) <= tolerance:
                 result = {

@@ -673,3 +673,44 @@ def test_a_single_tick_resolves_simultaneous_new_contacts_in_three_dimensions():
     assert body.position == pytest.approx((-0.11, -0.11, 0.0))
     assert body.velocity == pytest.approx((0.0, 0.0, 0.0))
     assert {hit.body_b for hit in world.last_contacts} == {"wall-0", "wall-1"}
+
+
+async def test_cancelled_world_computation_is_off_loop_and_never_publishes(host, tmp_path, monkeypatch):
+    import threading
+
+    await host.create_world("draft", seed=2, size=16, theme="plains")
+    world = host.load_world("draft")
+    before = world.physics.state_digest()
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    started = asyncio.Event()
+    release = threading.Event()
+    stopped = threading.Event()
+    computing_on = []
+
+    def simulate(staged, ticks, *, checkpoint):
+        computing_on.append(threading.get_ident())
+        staged.physics.step()
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(3)
+        try:
+            checkpoint()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(host, "_step_staged", simulate)
+    task = asyncio.create_task(host.step_world("draft", 5))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert computing_on[0] != loop_thread
+        assert world.physics.state_digest() == before
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+    assert await asyncio.to_thread(stopped.wait, 1)
+    assert world.physics.state_digest() == before
+    assert hosting.WorldHost(tmp_path / "worlds").load_world("draft").physics.state_digest() == before
