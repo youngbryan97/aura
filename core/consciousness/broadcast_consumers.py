@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -38,6 +39,48 @@ __all__ = [
 ]
 
 logger = logging.getLogger("Aura.Consciousness.Broadcast")
+
+INQUIRY_OBSERVATION_SOURCE = "inquiry_observation"
+_INQUIRY_OBSERVATION_SCHEMA = "aura.inquiry_observation.v1"
+
+
+@dataclass(frozen=True, slots=True)
+class InquiryObservation:
+    """Coverage of a source-bound read, with no claims about the entries' truth."""
+
+    requested_count: int | None
+    observed_count: int
+
+    @property
+    def complete(self) -> bool:
+        return self.observed_count > 0 and self.requested_count in (None, self.observed_count)
+
+    def workspace_payload(self) -> dict[str, Any]:
+        return {
+            "schema": _INQUIRY_OBSERVATION_SCHEMA,
+            "requested_count": self.requested_count,
+            "observed_count": self.observed_count,
+        }
+
+
+def _recurrent_stimulus_content(winner: Any) -> str:
+    """Project verified specialist dispositions and observed coverage into recurrent input."""
+    metadata = getattr(winner, "metadata", None)
+    payload = metadata.get("payload") if isinstance(metadata, dict) else None
+    if isinstance(payload, dict):
+        if winner.source == INQUIRY_OBSERVATION_SOURCE and payload.get("schema") == _INQUIRY_OBSERVATION_SCHEMA:
+            requested = payload.get("requested_count")
+            observed = payload.get("observed_count")
+            if ("requested_count" in payload and type(observed) is int and observed > 0
+                    and (requested is None or (type(requested) is int and requested >= observed))):
+                if requested is None:
+                    return f"Source inquiry observed {observed} entries."
+                coverage = "complete" if observed == requested else "partial"
+                return f"Source inquiry {coverage}. Observed {observed} of {requested} requested entries."
+        if (winner.source == "invoking_herself" and payload.get("schema") == "aura.invoked_herself.v1"
+                and payload.get("verified") is True and payload.get("outcome") in ("proved", "refuted")):
+            return f"The checked specialist result {payload['outcome']} the claim."
+    return str(winner.content)[:512]
 
 
 
@@ -230,7 +273,7 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
         if winner is None or substrate is None:
             return
         try:
-            stimulus = substrate.encode_text_to_stimulus(str(winner.content)[:512])
+            stimulus = substrate.encode_text_to_stimulus(_recurrent_stimulus_content(winner))
             # `encode_text_to_stimulus` and `inject_stimulus` were written for
             # each other and nothing connected them. The weight is the winner's
             # own effective priority, so a broadcast that barely won barely

@@ -38,6 +38,7 @@ def observed_capability_response(
             "utterance_digest": hashlib.sha256(said.encode()).hexdigest(),
             "response_digest": hashlib.sha256(text.encode()).hexdigest(),
             "status": status,
+            "semantic_completion_satisfied": complete,
         }, once=True)
     return JSONResponse({
         "response": text, "status": status, "response_confidence": "observed",
@@ -52,17 +53,18 @@ def observed_capability_response(
     })
 
 
-def observed_capability_response_matches(said: str, text: str, status: Any) -> bool:
-    """Check the governed reader's receipt against the current reply bytes."""
+def observed_capability_response_matches(said: str, text: str, status: Any, complete: Any) -> bool:
+    """Check the governed reader's receipt against the delivered text and completion."""
     from core.runtime.turn_outcome import current_turn
 
     turn = current_turn()
-    if turn is None:
+    if turn is None or type(complete) is not bool:
         return False
     expected = {
         "utterance_digest": hashlib.sha256(said.encode()).hexdigest(),
         "response_digest": hashlib.sha256(text.encode()).hexdigest(),
         "status": status,
+        "semantic_completion_satisfied": complete,
     }
     return any(item["kind"] == "capability_response_serialized" and item["payload"] == expected
                for item in turn.receipts())
@@ -131,7 +133,9 @@ def _mark_http_turn_served(outcome: Any, response: Any, *, said: str = "") -> No
                 status = str(data.get("status") or "")
                 live_contract = data.get("live_turn_contract")
                 if isinstance(live_contract, dict):
-                    serialized = bool(said and served and observed_capability_response_matches(said, served, status))
+                    serialized = bool(said and served and observed_capability_response_matches(
+                        said, served, status, live_contract.get("semantic_completion_satisfied"),
+                    ))
                     outcome.record_receipt(
                         "served_response_authority",
                         {

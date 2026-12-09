@@ -349,7 +349,9 @@ def _observed_entries(
 
 async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = None) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
+    from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
+    from core.consciousness.broadcast_consumers import INQUIRY_OBSERVATION_SOURCE, InquiryObservation
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.language.search_request import read_search_request
     from core.runtime.turn_outcome import current_turn
@@ -441,8 +443,9 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
 
     entries = _observed_entries(result, identity, requested or 5, arguments.get("collection", ""),
                                 require_read_pages=require_pages)
+    observation = InquiryObservation(requested, len(entries))
     heading = "From the web" if identity == "public_web" else "From Aura’s local library"
-    complete = bool(entries) and (requested is None or len(entries) == requested)
+    complete = observation.complete
     if requested is not None and not complete:
         heading = f"{heading} · {len(entries)} of {requested} requested entries found"
     text = "\n\n".join([heading, *entries]) if entries or requested is not None else (
@@ -452,6 +455,9 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     turn.record_receipt("inquiry_result_observed", {
         "capability": name, "source": identity, "requested_count": requested, "observed_count": len(entries),
     }, once=True)
+    if observation.observed_count:
+        offer_activity(INQUIRY_OBSERVATION_SOURCE, observation.workspace_payload(),
+                       "Observed entries from the requested source")
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
     return observed_capability_response(said, text, status=status, complete=complete)

@@ -388,9 +388,11 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
         reply = data.get("response")
         if not isinstance(reply, str) or not reply.strip():
             return response
-        if observed_capability_response_matches(str(user_message), reply, data.get("status")):
-            return response
         contract = data.get("live_turn_contract")
+        if isinstance(contract, dict) and observed_capability_response_matches(
+            str(user_message), reply, data.get("status"), contract.get("semantic_completion_satisfied"),
+        ):
+            return response
 
         # A typed assertion response has already been composed from verified
         # evidence and bound to these exact bytes. Generic prose repair cannot

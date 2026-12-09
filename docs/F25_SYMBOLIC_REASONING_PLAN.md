@@ -496,6 +496,25 @@ panel displayed short source labels and separate durations on the reported glaci
 The earlier Chromium and WebKit tests also covered the narrow layout. These results establish
 the tested paths and leave the sealed binding gate and broader specialist coverage open.
 
+### Specialist coverage and delivered results, 9 December 2026
+
+The owner chat route offers bound inquiry observations to the workspace after
+validating the requested source and counting usable entries. The observation
+carries coverage counts. Source text and the conversation never enter this
+signal. An offline response to a public-web request offers no observation.
+Replaying the same exchange returns its saved reply without running the inquiry
+again. In paired tests, broadcasting different observed counts changes the
+recurrent state in different ways. When the broadcast is withheld,
+the states remain equal. The subscriber also distinguishes proof and refutation
+receipts from the Floor. These are isolated runtime and browser checks. The
+resident signed app still runs its earlier build during the overnight evaluation.
+
+Bound chat delivery keeps confirmed transport, effect reconciliation, and
+complete output coverage distinct. An HTTP body or terminal view that exceeds
+its display budget carries an explicit partial result. The completion field is
+bound to the response digest and checked at outer delivery. Literal body data
+stays inside the code block even when it contains shorter Markdown fences.
+
 ## Coverage of the symbolic architecture
 
 | Phase | Exercised capability | Work still open |

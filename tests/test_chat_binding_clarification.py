@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -517,10 +518,12 @@ async def test_a_confirmed_display_is_answered_from_governed_file_content(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["local_corpus", "public_web", "strict_live_web"])
+@pytest.mark.parametrize("source", ["local_corpus", "public_web", "strict_live_web", "offline_fallback"])
 async def test_a_bound_search_returns_actual_entries_before_model_reading(source, monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
 
+    from core.cognition import a_decision_asked_of_her_mind as decisions
+    from core.consciousness.broadcast_consumers import INQUIRY_OBSERVATION_SOURCE
     from core.ethics.conscience import Verdict
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.security.defensive_runtime import IngressDecision
@@ -540,6 +543,13 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
 
     corrections = AsyncMock(side_effect=AssertionError("capability result reached generic reply repair"))
     monkeypatch.setattr(chat_recorded_answers, "_recorded_answer_corrections", corrections)
+    observations = []
+
+    def offer(name, payload, reason):
+        if name == INQUIRY_OBSERVATION_SOURCE:
+            observations.append((payload, reason))
+
+    monkeypatch.setattr(decisions, "_publish", offer)
 
     if source == "local_corpus":
         said = "Find 3 entries in your library on glaciers"
@@ -552,7 +562,7 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
             if source == "strict_live_web" else "On the internet, search `history of the bicycle`"
         )
         expected, query = "**[Observed Bicycle](https://example.org/bicycle)** · example.org", "history of the bicycle"
-        execute = AsyncMock(return_value={"ok": True, "results": [
+        execute = AsyncMock(return_value={"ok": True, "offline_fallback": source == "offline_fallback", "results": [
             {"title": "Observed Bicycle", "url": "https://example.org/bicycle", "snippet": "A passage from the web."},
             {"title": "Unusable source", "url": "javascript:alert(1)"},
         ]})
@@ -560,6 +570,11 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"bound-inquiry-{source}"}, client=SimpleNamespace(host="test"))
     response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
     payload = json.loads(response.body)
+    if source == "offline_fallback":
+        assert payload["status"] == "inquiry_source_unverified"
+        assert observations == []
+        execute.assert_awaited_once()
+        return
     complete = source != "local_corpus"
     assert payload["status"] == ("bound_inquiry_observed" if complete else "bound_inquiry_partial"), payload
     assert expected in payload["response"] and "Unusable source" not in payload["response"]
@@ -576,6 +591,15 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
     assert execute.await_args.kwargs["extra_context"]["required_inquiry_source"] == (
         "public_web" if complete else source
     )
+    replayed = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
+    assert json.loads(replayed.body)["turn_id"] == payload["turn_id"]
+    execute.assert_awaited_once()
+    (observation, reason), = observations
+    assert observation == {
+        "schema": "aura.inquiry_observation.v1", "observed_count": 1,
+        "requested_count": None if complete else 3,
+    }
+    assert query not in reason
 
 
 @pytest.mark.asyncio
@@ -970,15 +994,16 @@ async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("method", "status", "bounded", "complete"), [
-    ("HEAD", 200, False, True),
-    ("HEAD", 404, False, False),
-    ("GET", 200, True, False),
-    ("GET", 200, False, True),
-    ("PUT", 409, False, False),
+@pytest.mark.parametrize(("method", "status", "bounded", "display_limit", "complete"), [
+    ("HEAD", 200, False, False, True),
+    ("HEAD", 404, False, False, False),
+    ("GET", 200, True, False, False),
+    ("GET", 200, False, True, False),
+    ("GET", 200, False, False, True),
+    ("PUT", 409, False, False, False),
 ])
 async def test_http_delivery_distinguishes_a_server_response_from_a_completed_effect(
-    monkeypatch, method, status, bounded, complete,
+    monkeypatch, method, status, bounded, display_limit, complete,
 ):
     from core.cognition import invoking_herself
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
@@ -988,9 +1013,13 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     registration = _registration(http_request.HttpRequestSkill, "external_io")
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
 
+    body = b"server body\n```\nadditional text"
+    if display_limit:
+        body += b"\n" + b"x" * 12_000 + b"undisplayed text"
+
     async def transport(method, url, **kwargs):
         return {"ok": status < 400 and not bounded, "status_code": status, "url": url,
-                "content": b"server body", "response_body_limit_exceeded": bounded,
+                "content": body, "response_body_limit_exceeded": bounded,
                 "headers": {"X-Revision": "2026-12-08", "X-Content": "```\nserver note"}}
 
     async def dispatch(name, arguments, **kwargs):
@@ -1016,15 +1045,63 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     payload = json.loads(result.body)
     assert payload["status"] == "bound_operation_observed"
     assert payload["response"].startswith(f"HTTP {status}")
-    assert ("server body" in payload["response"]) is (complete and method == "GET")
+    assert ("server body" in payload["response"]) is (method == "GET" and not bounded)
+    if method == "GET" and not bounded:
+        assert "````text\nserver body\n```\nadditional text" in payload["response"]
+    assert ("The displayed response body is truncated." in payload["response"]) is display_limit
+    assert "undisplayed text" not in payload["response"]
     if method == "HEAD":
         assert "x-revision: 2026-12-08" in payload["response"]
         assert r"x-content: \u0060\u0060\u0060\nserver note" in payload["response"]
         assert payload["response"].count("```") == 2
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
     assert payload["live_turn_contract"]["model_generation_used"] is False
-    assert receipt.status.is_success is complete
-    assert receipt.handled_task_failure is not complete
+    assert receipt.status.is_success is (complete or display_limit)
+    assert receipt.handled_task_failure is (not complete and not display_limit)
+    serialized = [row["payload"] for row in outcome.receipts() if row["kind"] == "capability_response_serialized"]
+    assert serialized[0]["semantic_completion_satisfied"] is complete
+
+
+@pytest.mark.asyncio
+async def test_bound_operations_cannot_borrow_terminal_receipts_or_ignore_reconciliation(monkeypatch):
+    from interface.routes import chat_bound_operation as operation, chat_capability_inventory
+
+    receipt = {"ok": True, "return_code": 0, "stdout": "calculation stdout"}
+    dispatch = AsyncMock(return_value=receipt)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    reading = operation._OperationReading("geometry", None, "view_file", "pure_compute", {}, "")
+    observed = await operation.execute_bound_operation("Read the geometry view", reading)
+    assert observed.status == "bound_operation_observed" and not observed.complete
+    assert "calculation stdout" not in observed.text
+
+    receipt.update(effect_verified=True, message="Observed the geometry view.")
+    observed = await operation.execute_bound_operation("Read the geometry view", reading)
+    assert observed.complete and observed.text == "Observed the geometry view."
+
+    receipt["result"] = {"manual_reconciliation_required": True}
+    observed = await operation.execute_bound_operation("Read the geometry view", reading)
+    assert observed.status == "delivery_ambiguous" and not observed.complete
+    assert "Observed the geometry view." not in observed.text
+
+
+@pytest.mark.asyncio
+async def test_a_terminal_file_preview_preserves_its_result_without_claiming_complete_coverage(monkeypatch):
+    from core.skills.sovereign_terminal import SovereignTerminalSkill
+    from interface.routes import chat_bound_operation as operation, chat_capability_inventory
+
+    path = "/tmp/notes.txt"
+    view = {"path": path, "text": "file preview", "truncated": True}
+    dispatch = AsyncMock(return_value={"ok": True, "effect_verified": True, "terminal_view": view})
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    reading = operation._OperationReading(
+        SovereignTerminalSkill.name, None, "view_file", "read_only", {"target": path}, "",
+    )
+    observed = await operation.execute_bound_operation("Show the file in Terminal", reading)
+    assert observed.status == "bound_operation_observed" and not observed.complete
+    assert observed.terminal_view == view
+    view["truncated"] = False
+    observed = await operation.execute_bound_operation("Show the file in Terminal", reading)
+    assert observed.complete
 
 
 def test_default_inquiry_binds_owned_topic_without_assuming_one_for_other_requests(monkeypatch):

@@ -138,10 +138,6 @@ async def test_checked_specialist_output_changes_recurrent_state_only_through_th
     from core.cognition import invoking_herself as invoking
     from core.consciousness.liquid_substrate import LiquidSubstrate, SubstrateConfig
 
-    substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / "substrate.npz"))
-    initial = substrate.x.copy()
-    workspace = _Workspace()
-    register_broadcast_consumers(workspace, substrate=substrate)
     bids = []
 
     def publish(source, payload, reason):
@@ -151,15 +147,62 @@ async def test_checked_specialist_output_changes_recurrent_state_only_through_th
     monkeypatch.setattr(invoking, "_note_took", lambda *args, **kwargs: None)
     monkeypatch.setattr(invoking, "came_of", lambda *args, **kwargs: None)
     problem = invoking.Concern("private input", "integer decision proof", "conversation", private=True)
-    await invoking.record_closed_invocation(problem, "integer Floor", {
-        "status": "proved", "receipt_sha256": "checked-digest",
-    }, 0.2, verified=True)
-    (source, payload, reason), = bids
-    assert payload["verified"] is True and payload["outcome"] == "proved"
-    assert "private input" not in str(payload)
-    if broadcast:
-        await workspace.broadcast(SimpleNamespace(source=source, content=reason, effective_priority=0.5))
-    assert (not np.array_equal(initial, substrate.x)) == broadcast
+    states = []
+    for outcome in ("proved", "refuted"):
+        substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / f"{outcome}.npz"))
+        initial = substrate.x.copy()
+        workspace = _Workspace()
+        register_broadcast_consumers(workspace, substrate=substrate)
+        await invoking.record_closed_invocation(problem, "integer Floor", {
+            "status": outcome, "receipt_sha256": "checked-digest",
+        }, 0.2, verified=True)
+        source, payload, reason = bids[-1]
+        assert payload["verified"] is True and payload["outcome"] == outcome
+        assert "private input" not in str(payload)
+        if broadcast:
+            await workspace.broadcast(SimpleNamespace(
+                source=source, content=reason, effective_priority=0.5, metadata={"payload": payload},
+            ))
+        assert (not np.array_equal(initial, substrate.x)) == broadcast
+        states.append(substrate.x.copy())
+    assert len(bids) == 2 and bids[0][2] == bids[1][2]
+    assert (not np.array_equal(*states)) == broadcast
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broadcast", [False, True])
+async def test_inquiry_coverage_changes_recurrent_state_only_through_the_workspace(tmp_path, broadcast):
+    from core.consciousness.broadcast_consumers import INQUIRY_OBSERVATION_SOURCE, InquiryObservation
+    from core.consciousness.global_workspace import GlobalWorkspace
+    from core.consciousness.liquid_substrate import LiquidSubstrate, SubstrateConfig
+
+    bids = []
+
+    async def submit(candidate):
+        bids.append(candidate)
+        return True
+
+    publisher = GlobalWorkspace()
+    publisher.submit = submit
+    states = []
+    for observed in (1, 2, 3):
+        substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / f"{observed}.npz"))
+        initial = substrate.x.copy()
+        workspace = _Workspace()
+        register_broadcast_consumers(workspace, substrate=substrate)
+        await publisher.publish(
+            source=INQUIRY_OBSERVATION_SOURCE, priority=0.5,
+            payload=InquiryObservation(3, observed).workspace_payload(),
+            reason="Observed entries from the requested source",
+        )
+        winner = bids[-1]
+        if broadcast:
+            await workspace.broadcast(SimpleNamespace(
+                source=winner.source, content=winner.content, metadata=winner.metadata, effective_priority=0.5,
+            ))
+        assert (not np.array_equal(initial, substrate.x)) == broadcast
+        states.append(substrate.x.tobytes())
+    assert len(set(states)) == (3 if broadcast else 1)
 
 
 def test_the_winner_lands_where_memory_actually_looks():

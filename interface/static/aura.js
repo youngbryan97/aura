@@ -6988,12 +6988,7 @@ function renderMessageMarkdown(t, isHtml = false) {
         return token;
     };
 
-    // Code blocks (triple backtick with optional language) with copy button
-    h = h.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
-        const langLabel = lang ? `<span class="code-lang-label">${lang}</span>` : '';
-        const codeId = 'code-' + Math.random().toString(36).slice(2, 8);
-        return protect(`<div class="code-block-wrap">${langLabel}<button class="code-copy-btn" onclick="copyCodeBlock('${codeId}')">COPY</button><pre><code id="${codeId}">${code.trim()}</code></pre></div>`);
-    });
+    h = protectMessageCodeBlocks(h, protect);
 
     // Keep a source's address in the link rather than in the reading flow.
     h = h.replace(/`([^`\n]+)`|\[([^\[\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/gi,
@@ -7075,6 +7070,33 @@ function renderMessageMarkdown(t, isHtml = false) {
  * A price is not maths: an opening $ is followed by a non-space, and a closing $ follows one and is not followed
  * by a digit, the rule Pandoc reads TeX by, so "$5 and $10" stays text.
  */
+function protectMessageCodeBlocks(text, protect) {
+    const rendered = [];
+    let block = null;
+    const emitBlock = () => {
+        const langLabel = block.lang ? `<span class="code-lang-label">${block.lang}</span>` : '';
+        const codeId = 'code-' + Math.random().toString(36).slice(2, 8);
+        const code = block.lines.join('\n');
+        rendered.push(protect(`<div class="code-block-wrap">${langLabel}<button class="code-copy-btn" onclick="copyCodeBlock('${codeId}')">COPY</button><pre><code id="${codeId}">${code}</code></pre></div>`));
+        block = null;
+    };
+    for (const line of text.split('\n')) {
+        if (block) {
+            const closing = /^ {0,3}(`{3,})[ \t\r]*$/.exec(line);
+            if (closing && closing[1].length >= block.length) emitBlock();
+            else block.lines.push(line);
+        } else {
+            const opening = /^ {0,3}(`{3,})([^`]*)$/.exec(line);
+            if (opening) {
+                const lang = /^\s*([\w+-]+)(?:\s|$)/.exec(opening[2]);
+                block = { length: opening[1].length, lang: lang?.[1], lines: [] };
+            } else rendered.push(line);
+        }
+    }
+    if (block) emitBlock();
+    return rendered.join('\n');
+}
+
 function typesetMath(h, protect) {
     if (typeof katex === 'undefined') return h;
     const tex = body => body.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
@@ -7287,16 +7309,7 @@ function appendStreamChunk(chunk) {
     if (!activeStreamDiv) return;
     activeStreamContentRaw += chunk;
 
-    let renderText = activeStreamContentRaw;
-
-    // 1. Auto-close unclosed markdown blocks to prevent UI thrash during streaming
-    const codeBlockCount = (renderText.match(/```/g) || []).length;
-    if (codeBlockCount % 2 !== 0) {
-        renderText += '\n```\n';
-    }
-
-    // 2. The same rendering a finished reply gets, so a streamed one does not read differently while it arrives.
-    const h = renderMessageMarkdown(renderText);
+    const h = renderMessageMarkdown(activeStreamContentRaw);
 
     if (activeStreamDiv.className.includes('aura')) {
         activeStreamDiv.innerHTML = `<div class="aura-avatar"></div><div class="msg-content">${h}</div>`;

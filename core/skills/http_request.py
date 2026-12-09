@@ -90,7 +90,11 @@ class HttpResponseEvidence:
         elif self.content_type:
             lines.append(self.content_type)
         if self.succeeded and body_limit > 0 and self.body:
-            lines.extend(("", self.body[:body_limit]))
+            displayed = self.body[:body_limit]
+            delimiter = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", displayed)), default=0))
+            lines.extend(("", f"{delimiter}text", displayed, delimiter))
+            if len(displayed) < len(self.body):
+                lines.extend(("", "The displayed response body is truncated."))
         if self.limited:
             lines.extend(("", "The response reached the reader’s output limit."))
         if mutation_unverified:

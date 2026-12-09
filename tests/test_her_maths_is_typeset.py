@@ -86,7 +86,7 @@ def test_a_streamed_reply_is_rendered_as_a_finished_one_is() -> None:
     source = (STATIC / "aura.js").read_text(encoding="utf-8")
     stream = source[source.index("function appendStreamChunk("):]
     stream = stream[: stream.index("\n}\n")]
-    assert "renderMessageMarkdown(renderText)" in stream
+    assert "renderMessageMarkdown(activeStreamContentRaw)" in stream
 
 
 def test_katex_loads_before_her_chat_renders_anything() -> None:

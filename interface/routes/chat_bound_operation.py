@@ -174,6 +174,7 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
     from core.runtime.turn_outcome import current_turn
     from core.skills.email_adapter import EmailAdapterSkill
     from core.skills.http_request import HttpRequestSkill, observed_http_response
+    from core.skills.sovereign_terminal import SovereignTerminalSkill
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
     name, operation, effect_scope, arguments = reading.name, reading.operation, reading.effect_scope, reading.arguments
@@ -184,12 +185,15 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
         "authorised_effect_scope": effect_scope, "required_skills": (name,),
     })
+    if tool_requires_reconciliation(result):
+        return OperationOutput(
+            "The capability could not confirm the effect. Check its current state before retrying.",
+            status="delivery_ambiguous",
+        )
     http = observed_http_response(result) if name == HttpRequestSkill.name else None
     if result.get("ok") is not True and http is None:
         reason = str(result.get("error") or "The request did not return a confirmed result.")
         status = result.get("status")
-        if tool_requires_reconciliation(result):
-            status = "delivery_ambiguous"
         approval = result.get("approval")
         return OperationOutput(
             reason, status=status if isinstance(status, str) else "operation_unverified",
@@ -212,11 +216,13 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
             complete = http.succeeded
             if operation == "head" and (http.headers is None or http.headers_limited):
                 complete = False
+            if operation == "get" and len(http.body) > body_limit:
+                complete = False
         text = http.render(
             body_limit=body_limit if read_only and operation != "head" else 0,
             mutation_unverified=not read_only and not complete, show_headers=operation == "head",
         )
-    elif complete and operation == "view_file":
+    elif complete and name == SovereignTerminalSkill.name and operation == "view_file":
         candidate = result.get("terminal_view")
         if (not isinstance(candidate, dict) or candidate.get("path") != arguments.get("target")
                 or not isinstance(candidate.get("text"), str)):
@@ -225,8 +231,12 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
             "path": candidate["path"], "text": candidate["text"],
             "truncated": candidate.get("truncated") is True,
         }
-        text = "The file is open in the terminal view."
-    elif type(result.get("return_code")) is int and result["return_code"] == 0 and isinstance(result.get("stdout"), str):
+        complete = not terminal_view["truncated"]
+        text = ("The file is open in the terminal view." if complete
+                else "The terminal view contains a partial preview of the file.")
+    elif (name == SovereignTerminalSkill.name and operation == "execute"
+          and type(result.get("return_code")) is int and result["return_code"] == 0
+          and isinstance(result.get("stdout"), str)):
         output = result["stdout"]
         text = _literal_output(output) if output.strip() else "The command exited successfully with no output."
         complete = True
