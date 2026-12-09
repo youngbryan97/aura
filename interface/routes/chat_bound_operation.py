@@ -24,6 +24,15 @@ class _OperationReading:
     pending: PendingArguments | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class OperationOutput:
+    text: str
+    complete: bool = False
+    status: str = "bound_operation_observed"
+    terminal_view: dict[str, Any] | None = None
+    approval: dict[str, Any] | None = None
+
+
 def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
     from core.cognition.invoking_herself import (
         bind_registered_command,
@@ -121,17 +130,87 @@ def _read_scoped_operation(name: str, registration: Any, form: type, said: str) 
                              pending[0] if len(pending) == 1 else None)
 
 
+async def execute_bound_operation(said: str, reading: _OperationReading, *, body_limit: int = 12_000) -> OperationOutput:
+    """Execute and serialize one already admitted member, without closing the turn."""
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+    from core.runtime.turn_outcome import current_turn
+    from core.skills.http_request import HttpRequestSkill, observed_http_response
+    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+
+    name, operation, effect_scope, arguments = reading.name, reading.operation, reading.effect_scope, reading.arguments
+    if effect_scope is None or arguments is None:
+        raise ValueError("the operation has no complete execution contract")
+    turn = current_turn()
+    result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
+        "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
+        "authorised_effect_scope": effect_scope, "required_skills": (name,),
+    })
+    http = observed_http_response(result) if name == HttpRequestSkill.name else None
+    if result.get("ok") is not True and http is None:
+        reason = str(result.get("error") or "The request did not return a confirmed result.")
+        status = result.get("status")
+        if tool_requires_reconciliation(result):
+            status = "delivery_ambiguous"
+        approval = result.get("approval")
+        return OperationOutput(
+            reason, status=status if isinstance(status, str) else "operation_unverified",
+            approval=approval if status == "approval_required" and isinstance(approval, dict) else None,
+        )
+
+    complete = result.get("effect_verified") is True
+    terminal_view = None
+    if name == HttpRequestSkill.name:
+        if http is None:
+            return OperationOutput("The request returned without an HTTP status.", status="operation_unverified")
+        read_only = effect_scope == "read_only"
+        if not http.succeeded and turn is not None:
+            turn.record_error(f"HTTP {http.status} response received" + (
+                " with the body limit exceeded" if http.limited else ""
+            ), retryable=read_only and (http.status >= 500 or http.status in {408, 429}))
+        if read_only:
+            complete = http.succeeded
+            if operation == "head" and (http.headers is None or http.headers_limited):
+                complete = False
+        text = http.render(
+            body_limit=body_limit if read_only and operation != "head" else 0,
+            mutation_unverified=not read_only and not complete, show_headers=operation == "head",
+        )
+    elif complete and operation == "view_file":
+        candidate = result.get("terminal_view")
+        if (not isinstance(candidate, dict) or candidate.get("path") != arguments.get("target")
+                or not isinstance(candidate.get("text"), str)):
+            return OperationOutput("The terminal did not return the requested file.", status="operation_output_unavailable")
+        terminal_view = {
+            "path": candidate["path"], "text": candidate["text"],
+            "truncated": candidate.get("truncated") is True,
+        }
+        text = "The file is open in the terminal view."
+    elif type(result.get("return_code")) is int and result["return_code"] == 0 and isinstance(result.get("stdout"), str):
+        output = result["stdout"]
+        fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", output)), default=0) + 1)
+        text = f"{fence}text\n{output.rstrip()}\n{fence}" if output.strip() else "The command exited successfully with no output."
+        complete = True
+    elif complete and result.get("type") == "image":
+        url = result.get("url")
+        if not isinstance(url, str) or not re.fullmatch(r"/data/generated_images/[A-Za-z0-9_-]+[.]png", url):
+            return OperationOutput("The image was produced without an address Aura can display.",
+                                   status="operation_output_unavailable")
+        text = f"![Generated image]({url})"
+    elif complete:
+        text = str(result.get("message") or "The requested action completed and its effect was verified.")
+    else:
+        text = "The capability returned successfully. Its effect is unverified."
+    return OperationOutput(text, complete, terminal_view=terminal_view)
+
+
 async def run_bound_operation(said: str, *, readings: list[_OperationReading] | None = None) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
-    from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
-    from core.skills.http_request import HttpRequestSkill, observed_http_response
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_no_reply, chat_preflight
-    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
     from interface.routes.chat_http_shapes import observed_capability_response
 
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
@@ -174,65 +253,12 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         "utterance_digest": sha256(said.encode()).hexdigest(), "capability": name, "operation": operation,
         "arguments": sorted(key for key, value in arguments.items() if value is not None),
     }, once=True)
-    result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
-        "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
-        "authorised_effect_scope": effect_scope, "required_skills": (name,),
-    })
-    http = observed_http_response(result) if name == HttpRequestSkill.name else None
-    if result.get("ok") is not True and http is None:
-        reason = str(result.get("error") or "The request did not return a confirmed result.")
-        if tool_requires_reconciliation(result):
-            return await notice(reason, "delivery_ambiguous")
-        status = result.get("status")
-        status = status if isinstance(status, str) else "operation_unverified"
-        control = {"approval": result["approval"]} if (
-            status == "approval_required" and isinstance(result.get("approval"), dict)
-        ) else {}
-        return await notice(reason, status, **control)
-
-    complete = result.get("effect_verified") is True
-    terminal_view = None
-    if name == HttpRequestSkill.name:
-        if http is None:
-            return await notice("The request returned without an HTTP status.", "operation_unverified")
-        read_only = effect_scope == "read_only"
-        if not http.succeeded:
-            turn.record_error(f"HTTP {http.status} response received" + (
-                " with the body limit exceeded" if http.limited else ""
-            ), retryable=read_only and (http.status >= 500 or http.status in {408, 429}))
-        if read_only:
-            complete = http.succeeded
-            if operation == "head" and (http.headers is None or http.headers_limited):
-                complete = False
-        text = http.render(
-            body_limit=12_000 if read_only and operation != "head" else 0,
-            mutation_unverified=not read_only and not complete, show_headers=operation == "head",
-        )
-    elif complete and operation == "view_file":
-        candidate = result.get("terminal_view")
-        if (not isinstance(candidate, dict) or candidate.get("path") != arguments.get("target")
-                or not isinstance(candidate.get("text"), str)):
-            return await notice("The terminal did not return the requested file.", "operation_output_unavailable")
-        terminal_view = {
-            "path": candidate["path"], "text": candidate["text"],
-            "truncated": candidate.get("truncated") is True,
-        }
-        text = "The file is open in the terminal view."
-    elif type(result.get("return_code")) is int and result["return_code"] == 0 and isinstance(result.get("stdout"), str):
-        output = result["stdout"]
-        fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", output)), default=0) + 1)
-        text = f"{fence}text\n{output.rstrip()}\n{fence}" if output.strip() else "The command exited successfully with no output."
-        complete = True
-    elif complete and result.get("type") == "image":
-        url = result.get("url")
-        if not isinstance(url, str) or not re.fullmatch(r"/data/generated_images/[A-Za-z0-9_-]+[.]png", url):
-            return await notice("The image was produced without an address Aura can display.", "operation_output_unavailable")
-        text = f"![Generated image]({url})"
-    elif complete:
-        text = str(result.get("message") or "The requested action completed and its effect was verified.")
-    else:
-        text = "The capability returned successfully. Its effect is unverified."
-    status = "bound_operation_observed"
-    record_response_path(status, model_generation=False)
-    await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
-    return observed_capability_response(said, text, status=status, complete=complete, terminal_view=terminal_view)
+    output = await execute_bound_operation(said, reading)
+    if output.status != "bound_operation_observed":
+        control = {"approval": output.approval} if output.approval is not None else {}
+        return await notice(output.text, output.status, **control)
+    record_response_path(output.status, model_generation=False)
+    await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
+    return observed_capability_response(
+        said, output.text, status=output.status, complete=output.complete, terminal_view=output.terminal_view,
+    )

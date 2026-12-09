@@ -186,11 +186,15 @@ class TurnEvidenceCustody:
 
     def claim_capability_dispatch(self, capability: str, call_id: str) -> bool:
         """Admit one native invocation per capability under this turn's identity."""
+        return self.claim_capability_dispatches(frozenset({capability}), call_id)
+
+    def claim_capability_dispatches(self, capabilities: frozenset[str], call_id: str) -> bool:
+        """Reserve all capabilities of one proved request before any member can run."""
         with self._lock:
-            if (self._closed or not self._identity_matches()
-                    or capability in self._capability_dispatches):
+            if (not capabilities or self._closed or not self._identity_matches()
+                    or not capabilities.isdisjoint(self._capability_dispatches)):
                 return False
-            self._capability_dispatches[capability] = call_id
+            self._capability_dispatches.update(dict.fromkeys(capabilities, call_id))
             return True
 
     def release_undispatched_capability(self, capability: str, call_id: str) -> None:

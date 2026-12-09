@@ -367,9 +367,9 @@ async def test_registered_group_keeps_denied_and_incomplete_actions_out_of_dispa
         assert payload["status"] == status
         assert any(receipt["kind"] == "operation_group_withheld" for receipt in turn.receipts())
     execute.assert_not_awaited()
-    assert chat_registered_binding._open_operation_group("I did not measure 'maple panel'.") is None
+    assert chat_registered_binding._read_operation_group("I did not measure 'maple panel'.") is None
     with _owned_turn():
-        assert chat_registered_binding._open_operation_group("Measure 'birch panel' or trim 'cedar panel'.") is None
+        assert chat_registered_binding._read_operation_group("Measure 'birch panel' or trim 'cedar panel'.") is None
 
 
 @pytest.mark.asyncio
@@ -1824,3 +1824,118 @@ def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
     assert bind_exact_operation_request(
         FileOpInput, "Write 'You made progress today' to /tmp/aura/note.txt and send it.", eligible={"write"},
     )[0] is None
+
+
+@pytest.mark.asyncio
+async def test_a_proved_group_keeps_order_and_observations_across_registered_capabilities(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
+
+    skills = {skill.name: skill() for skill in (PanelGeometry, DeviceEnergy)}
+    _registry(monkeypatch, *(_registration(type(skill), "pure_compute") for skill in skills.values()))
+    execution = []
+    exchanges = []
+
+    async def invoke(name, arguments, *, objective, extra_context):
+        skill = skills[name]
+        execution.append((name, dict(arguments), objective, extra_context["authorised_effect_scope"]))
+        return await skill.execute(skill.input_model.model_validate(arguments), extra_context)
+
+    async def log(said, answer, **fields):
+        exchanges.append((said, answer, fields))
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", invoke)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+
+    said = "Measure 'birch panel' and survey 'kiln' and measure 'cedar panel'."
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding(said)
+        replay = await chat_registered_binding.run_registered_binding(said)
+    payload = json.loads(response.body)
+    assert payload["status"] == "bound_operation_group_observed"
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    results = payload["response"]
+    assert results.index('"width_mm": 500') < results.index('"watts": 1200') < results.index('"width_mm": 400')
+    assert [call[0] for call in execution] == [PanelGeometry.name, DeviceEnergy.name, PanelGeometry.name]
+    assert [call[2].rstrip(".") for call in execution] == [
+        "Measure 'birch panel'", "survey 'kiln'", "measure 'cedar panel'",
+    ]
+    assert all(call[3] == "read_only" for call in execution)
+    assert len(exchanges) == 1 and exchanges[0][0] == said
+    assert json.loads(replay.body)["status"] == "operation_attempt_exists"
+    members = [row["payload"] for row in turn.receipts() if row["kind"] == "operation_group_member"]
+    assert [row["ordinal"] for row in members] == [1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_a_group_preserves_an_earlier_result_when_the_next_member_needs_approval(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
+
+    _registry(monkeypatch, _registration(PanelGeometry, "pure_compute"), _registration(DeviceEnergy, "pure_compute"))
+    attempted = []
+
+    async def invoke(name, arguments, **kwargs):
+        attempted.append(name)
+        if name == DeviceEnergy.name:
+            return {"ok": False, "status": "approval_required", "error": "Approval required.",
+                    "approval": {"id": "owned-approval"}}
+        return await PanelGeometry().execute(PanelGeometry.input_model.model_validate(arguments), {})
+
+    async def log(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", invoke)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+    turn = TurnOutcome()
+    said = "Measure 'birch panel' and survey 'kiln' and measure 'cedar panel'."
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding(said)
+    payload = json.loads(response.body)
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert '"width_mm": 500' in payload["response"]
+    assert len(attempted) == 2 and "1 remaining" in payload["response"]
+    assert payload["approval"] == {"id": "owned-approval"}
+
+
+@pytest.mark.asyncio
+async def test_unified_chat_delivers_a_multi_operation_request_once(monkeypatch):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_capability_inventory
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
+
+    skills = {skill.name: skill() for skill in (PanelGeometry, DeviceEnergy)}
+    _registry(monkeypatch, *(_registration(type(skill), "pure_compute") for skill in skills.values()))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    attempted = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        attempted.append(name)
+        skill = skills[name]
+        return await skill.execute(skill.input_model.model_validate(arguments), extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "_restore_owner_session_from_request",
+                        lambda *_args: pytest.fail("a fully bound request should finish before inference"))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"group-{uuid4().hex}"},
+                              client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message="Measure 'birch panel' and survey 'kiln'.")
+    response = await chat.api_chat(body, request, None, None)
+    replay = await chat.api_chat(body, request, None, None)
+    payload = json.loads(response.body)
+    recovered = json.loads(replay.body)
+    assert payload["status"] == "bound_operation_group_observed"
+    assert payload["delivery_state"] == "completed"
+    assert payload["turn_id"] == recovered["turn_id"]
+    assert payload["response"] == recovered["response"]
+    assert attempted == [PanelGeometry.name, DeviceEnergy.name]

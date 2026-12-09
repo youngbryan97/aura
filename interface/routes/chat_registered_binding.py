@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
+from dataclasses import replace
+from hashlib import sha256
 
 from fastapi.responses import JSONResponse
 
@@ -13,8 +16,10 @@ from core.runtime.pending_arguments import PendingArguments
 from core.skills.file_operation import FileOperationSkill
 from core.verify.turn_receipt import record_latency
 from interface.routes.chat_bound_operation import (
+    OperationOutput,
     _OperationReading,
     _read_operations,
+    execute_bound_operation,
     run_bound_operation,
 )
 from interface.routes.chat_file_binding import (
@@ -69,7 +74,12 @@ def _read(said: str) -> tuple[list[_OperationReading], FileReading | None, list[
     return operations, file, inquiries, clarifications
 
 
-def _open_operation_group(said: str) -> tuple[bool, tuple[_OperationReading, ...]] | None:
+# The turn ledger and the delivery envelope both have finite room.
+_MAX_GROUP_MEMBERS = 8
+_MAX_GROUP_SECONDS = 35.0
+
+
+def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationReading], ...]] | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses
 
@@ -77,23 +87,29 @@ def _open_operation_group(said: str) -> tuple[bool, tuple[_OperationReading, ...
     if clauses is None:
         return None
     catalog = dict(discoverable_skills())
+    file_registration = catalog.get(FileOperationSkill.name)
     readings = []
     for part in clauses.parts:
         identified = [item for item in _read_operations(part, catalog)
                       if (item.arguments is not None and item.effect_scope) or item.pending is not None]
         if len(identified) != 1:
             return None
-        readings.append(identified[0])
-    if clauses.denied and readings[0].arguments is not None:
-        return True, tuple(readings)
-    return (False, tuple(readings)) if not clauses.denied and any(item.pending for item in readings) else None
+        file = read_file_operation(part, file_registration) if file_registration is not None else None
+        if (file is not None and (file.arguments is not None or file.pending is not None)
+                or any(item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
+                       for item in _bound_inquiries(part, catalog=catalog))):
+            return None
+        readings.append((part, identified[0]))
+    if clauses.denied and readings[0][1].arguments is None:
+        return None
+    return clauses.denied, tuple(readings)
 
 
-async def _serve_open_operation_group(said: str) -> JSONResponse | None:
+async def _serve_operation_group(said: str) -> JSONResponse | None:
     began = time.monotonic()
     try:
-        with share_registered_argument_schemas():
-            group = await asyncio.to_thread(_open_operation_group, said)
+        with share_registered_argument_schemas(), share_inquiry_sources():
+            group = await asyncio.to_thread(_read_operation_group, said)
     finally:
         record_latency("binding", time.monotonic() - began)
     if group is None:
@@ -102,7 +118,12 @@ async def _serve_open_operation_group(said: str) -> JSONResponse | None:
     from core.runtime.turn_outcome import current_turn
     from interface.routes.chat_no_reply import no_reply_response
 
-    denied, readings = group
+    denied, members = group
+    readings = tuple(reading for _, reading in members)
+    waiting = any(reading.pending for reading in readings)
+    safe_to_compose = all(reading.effect_scope in {"pure_compute", "read_only"} for reading in readings)
+    if not denied and not waiting and safe_to_compose and len(members) <= _MAX_GROUP_MEMBERS:
+        return await _execute_operation_group(said, members)
     if (turn := current_turn()) is not None:
         turn.record_receipt("operation_group_withheld", {
             "denied": denied,
@@ -114,10 +135,99 @@ async def _serve_open_operation_group(said: str) -> JSONResponse | None:
             why=the_runtimes_notice(why="No operation was run."), status="operation_omitted", user_message=said,
         )
     questions = tuple(dict.fromkeys(item.pending.question for item in readings if item.pending is not None))
+    if questions:
+        reason = " ".join(questions)
+    elif len(members) > _MAX_GROUP_MEMBERS:
+        reason = f"This request has more than {_MAX_GROUP_MEMBERS} operations. Split it into smaller requests."
+    else:
+        reason = "This group includes an operation with side effects. Send it separately so its outcome can be tracked."
     return await no_reply_response(
-        why=the_runtimes_notice(why=" ".join(questions)), status="operation_group_open",
+        why=the_runtimes_notice(why=reason), status="operation_group_open",
         user_message=said, awaiting_input=True,
     )
+
+
+async def _execute_operation_group(said: str, members: tuple[tuple[str, _OperationReading], ...]) -> JSONResponse | None:
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.errors import record_degradation
+    from core.runtime.the_turn_clock import time_for_supporting_read
+    from core.runtime.turn_outcome import current_turn
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes import chat_preflight
+    from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
+    from interface.routes.chat_http_shapes import observed_capability_response
+    from interface.routes.chat_no_reply import no_reply_response
+
+    scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
+    if scope is None or custody is None or turn is None or not _active_owner(said):
+        return None
+    catalog = discoverable_skills()
+    if not all(catalog.get(reading.name) is reading.registration for _, reading in members):
+        return await no_reply_response(
+            why="An operation changed before the group started. Send the request again to retry.",
+            status="operation_registration_changed", user_message=said,
+        )
+    names = frozenset(reading.name for _, reading in members)
+    if not custody.claim_capability_dispatches(names, f"{turn.turn_id}:bound-operation-group"):
+        return await no_reply_response(
+            why="This turn already attempted a capability in the group.", status="operation_attempt_exists", user_message=said,
+        )
+    turn.record_receipt("operation_group_bound", {
+        "utterance_digest": sha256(said.encode()).hexdigest(),
+        "members": [{"capability": reading.name, "operation": reading.operation,
+                     "clause_digest": sha256(clause.encode()).hexdigest()} for clause, reading in members],
+    }, once=True)
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + time_for_supporting_read(_MAX_GROUP_SECONDS)
+    outputs: list[OperationOutput] = []
+    body_limit = 12_000 // len(members)
+    for clause, reading in members:
+        if loop.time() >= deadline:
+            break
+        if discoverable_skills().get(reading.name) is not reading.registration:
+            outputs.append(OperationOutput("The registration changed before this operation could run.",
+                                           status="operation_registration_changed"))
+            break
+        try:
+            async with asyncio.timeout_at(deadline):
+                output = await execute_bound_operation(clause, reading, body_limit=body_limit)
+        except TimeoutError:
+            output = OperationOutput("This operation did not return before the group deadline.", status="timeout")
+        except _CHAT_RECOVERABLE_ERRORS as exc:
+            record_degradation("chat.bound_operation_group", exc, enforce_failure_policy=False,
+                               action="retained observations from completed group members")
+            output = OperationOutput("The capability could not return an observation.", status="operation_unverified")
+        if output.terminal_view is not None:
+            terminal = output.terminal_view
+            content = terminal["text"][:body_limit]
+            fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", content)), default=0))
+            truncated = terminal["truncated"] or len(content) < len(terminal["text"])
+            text = f"{fence}text\n{content}\n{fence}"
+            if truncated:
+                text += "\n\nThe displayed preview is truncated."
+            output = replace(output, text=text, complete=output.complete and not truncated, terminal_view=None)
+        outputs.append(output)
+        turn.record_receipt("operation_group_member", {
+            "ordinal": len(outputs), "capability": reading.name, "operation": reading.operation,
+            "status": output.status, "complete": output.complete,
+        }, once=True)
+        if output.status in {"approval_required", "delivery_ambiguous", "timeout"}:
+            break
+
+    lines = [f"**{index}. {reading.operation.replace('_', ' ').capitalize()}**\n\n{output.text}"
+             for index, ((_, reading), output) in enumerate(zip(members, outputs, strict=False), start=1)]
+    if len(outputs) < len(members):
+        lines.append(f"{len(members) - len(outputs)} remaining operations did not run.")
+    complete = len(outputs) == len(members) and all(output.complete for output in outputs)
+    text = "\n\n".join(lines)
+    status = "bound_operation_group_observed"
+    record_response_path(status, model_generation=False)
+    await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
+    approval = outputs[-1].approval if outputs else None
+    return observed_capability_response(said, text, status=status, complete=complete, approval=approval)
 
 
 async def run_registered_binding(said: str) -> JSONResponse | None:
@@ -146,7 +256,7 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
         item for item in inquiries if item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
     ]
     if not (identified_operations or identified_file or identified_inquiries or clarifications):
-        if (group := await _serve_open_operation_group(said)) is not None:
+        if (group := await _serve_operation_group(said)) is not None:
             return group
     if identified_operations or identified_file or identified_inquiries or clarifications:
         operations = identified_operations
