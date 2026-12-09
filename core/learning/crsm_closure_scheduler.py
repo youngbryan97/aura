@@ -21,6 +21,7 @@ from typing import Any
 from core.runtime.atomic_writer import async_atomic_write_text
 from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import record_degradation
+from core.runtime.file_read_gateway import read_stable_bytes
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.state_ownership import state_root
 
@@ -80,6 +81,7 @@ class CRSMClosureScheduler:
         self._running_cycle = False
         self._state_lock = asyncio.Lock()
         self._state_loaded = False
+        self._state_error = ""
         self._last_attempt_at = 0.0
         self._last_status = "never"
         self._last_phase = ""
@@ -161,31 +163,44 @@ class CRSMClosureScheduler:
             await asyncio.sleep(self.check_interval_s)
 
     # -- durable scheduler state -----------------------------------------
-    def _read_state_file(self) -> dict[str, Any]:
-        if not self._state_path.exists():
-            return {}
-        return dict(json.loads(self._state_path.read_text(encoding="utf-8")))
+    def _read_state_file(self) -> dict[str, Any] | None:
+        try:
+            state = json.loads(read_stable_bytes(self._state_path, max_bytes=64 * 1024))
+        except FileNotFoundError:
+            return None
+        if not isinstance(state, dict) or type(state.get("schema_version", 1)) is not int or state.get("schema_version", 1) != 1:
+            raise ValueError("unsupported closure scheduler state")
+        attempt = state.get("last_attempt_at")
+        if (type(attempt) not in (int, float) or not 0 <= attempt <= sys.float_info.max
+                or not isinstance(state.get("last_status"), str)
+                or not isinstance(state.get("last_phase", ""), str)
+                or not isinstance(state.get("last_detail", {}), dict)):
+            raise ValueError("invalid closure attempt record")
+        return state
 
-    async def _ensure_state_loaded(self) -> None:
+    async def _ensure_state_loaded(self) -> bool:
         if self._state_loaded:
-            return
+            return True
         async with self._state_lock:
             if self._state_loaded:
-                return
+                return True
             try:
-                state = await asyncio.to_thread(self._read_state_file)
-            except (OSError, TypeError, ValueError) as exc:
+                state = await asyncio.to_thread(self._read_state_file) or {}
+            except (OSError, RecursionError, TypeError, ValueError) as exc:
+                self._state_error = "closure attempt record is unavailable"
                 record_degradation(
                     SERVICE_NAME,
                     exc,
-                    action="ignored corrupt closure scheduler state and started from a clean cache",
+                    action="held closure while the durable attempt record could not be read",
                 )
-                state = {}
+                return False
             self._last_attempt_at = float(state.get("last_attempt_at", 0.0) or 0.0)
             self._last_status = str(state.get("last_status", "never") or "never")
             self._last_phase = str(state.get("last_phase", "") or "")
             self._last_detail = dict(state.get("last_detail") or {})
             self._state_loaded = True
+            self._state_error = ""
+            return True
 
     def _set_cached_status(
         self,
@@ -205,18 +220,17 @@ class CRSMClosureScheduler:
         phase: str = "",
         detail: dict[str, Any] | None = None,
         starts_cooldown: bool = False,
-    ) -> None:
-        await self._ensure_state_loaded()
+    ) -> bool:
+        if not await self._ensure_state_loaded():
+            return False
         async with self._state_lock:
-            if starts_cooldown:
-                self._last_attempt_at = time.time()
-            self._set_cached_status(status, phase=phase, detail=detail)
+            attempted_at = time.time() if starts_cooldown else self._last_attempt_at
             payload = {
                 "schema_version": 1,
-                "last_attempt_at": self._last_attempt_at,
-                "last_status": self._last_status,
-                "last_phase": self._last_phase,
-                "last_detail": self._last_detail,
+                "last_attempt_at": attempted_at,
+                "last_status": status,
+                "last_phase": phase,
+                "last_detail": dict(detail or {}),
                 "updated_at": time.time(),
             }
             try:
@@ -232,11 +246,17 @@ class CRSMClosureScheduler:
                         json.dumps(payload, sort_keys=True),
                     )
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                self._state_error = "closure attempt record could not be committed"
                 record_degradation(
                     SERVICE_NAME,
                     exc,
-                    action="continued with in-memory closure state after durable state write failed",
+                    action="kept the last durable closure checkpoint after a write failure",
                 )
+                return False
+            self._last_attempt_at = attempted_at
+            self._set_cached_status(status, phase=phase, detail=detail)
+            self._state_error = ""
+            return True
 
     # -- observation and admission --------------------------------------
     async def _read_loop_state(self) -> tuple[Any, dict[str, Any]]:
@@ -386,7 +406,8 @@ class CRSMClosureScheduler:
             return ComponentHealth(None, "the closure scheduler is disabled")
         if self._running_cycle:
             return ComponentHealth(None, "another closure transaction is in progress")
-        await self._ensure_state_loaded()
+        if not await self._ensure_state_loaded():
+            return ComponentHealth(None, self._state_error)
         cooldown = self.retry_s if self._last_status in _RETRY_ATTEMPTS else self.cooldown_s
         if time.time() - self._last_attempt_at < cooldown:
             if self._last_status in _FAILED_ATTEMPTS:
@@ -406,6 +427,10 @@ class CRSMClosureScheduler:
             return ComponentHealth(1.0, "closure deferred by background admission")
         outcome = await self._execute_closure(reason="scheduled_idle")
         status = outcome.get("status")
+        if self._state_error:
+            return ComponentHealth(None, self._state_error)
+        if outcome.get("authority_closure_error"):
+            return ComponentHealth(0.0, "the closure authority receipt could not be finalized")
         if status == "closed":
             return ComponentHealth(1.0, "the learning loop reported verified closure")
         return ComponentHealth(
@@ -431,7 +456,9 @@ class CRSMClosureScheduler:
         decision: Any = None
         outcome: dict[str, Any] = {"status": "execution_failed", "reasons": ["not_started"]}
         try:
-            await self._ensure_state_loaded()
+            if not await self._ensure_state_loaded():
+                outcome = {"status": "deferred", "reasons": ["closure_attempt_record_unavailable"]}
+                return outcome
             monitor, state = await self._read_loop_state()
             observed_state = state.get("state")
             if not isinstance(observed_state, str) or observed_state not in _OBSERVED_LOOP_STATES:
@@ -520,19 +547,24 @@ class CRSMClosureScheduler:
                 )
             return outcome
         finally:
-            if gateway is not None and bool(getattr(decision, "approved", False)):
-                success = outcome.get("status") == "closed"
-                reasons = ";".join(str(item) for item in (outcome.get("reasons") or []))
-                closure = gateway.finalize_tool_execution(
-                    executive_intent_id=getattr(decision, "executive_intent_id", None),
-                    capability_token_id=getattr(decision, "capability_token_id", None),
-                    standing_authority_token=getattr(decision, "standing_authority_token", None),
-                    success=success,
-                    result=outcome,
-                    error="" if success else reasons or str(outcome.get("status")),
-                )
-                outcome["authority_closure"] = closure
-            self._running_cycle = False
+            try:
+                if gateway is not None and bool(getattr(decision, "approved", False)):
+                    success = outcome.get("status") == "closed"
+                    reasons = ";".join(str(item) for item in (outcome.get("reasons") or []))
+                    closure = gateway.finalize_tool_execution(
+                        executive_intent_id=getattr(decision, "executive_intent_id", None),
+                        capability_token_id=getattr(decision, "capability_token_id", None),
+                        standing_authority_token=getattr(decision, "standing_authority_token", None),
+                        success=success,
+                        result=outcome,
+                        error="" if success else reasons or str(outcome.get("status")),
+                    )
+                    outcome["authority_closure"] = closure
+            except _RECOVERABLE as exc:
+                outcome["authority_closure_error"] = type(exc).__name__
+                record_degradation(SERVICE_NAME, exc, action="retained the closure result after authority finalization failed")
+            finally:
+                self._running_cycle = False
 
     async def _run_authorized_pipeline(
         self,
@@ -573,14 +605,12 @@ class CRSMClosureScheduler:
                 self._set_cached_status("deferred", phase=phase, detail={"reason": ram_reason})
                 return {"status": "deferred", "reasons": [ram_reason], "loop": state}
 
-            if not attempt_recorded:
-                await self._persist_status(
-                    "running",
-                    phase=phase,
-                    detail={"reason": reason},
-                    starts_cooldown=True,
-                )
-                attempt_recorded = True
+            if not await self._persist_status(
+                "running", phase=phase, detail={"reason": reason}, starts_cooldown=not attempt_recorded,
+            ):
+                return {"status": "deferred", "reasons": ["closure_checkpoint_unavailable"],
+                        "stages": stages, "loop": state}
+            attempt_recorded = True
 
             try:
                 from core.governance_context import governed_scope
@@ -852,6 +882,8 @@ class CRSMClosureScheduler:
         }
 
     def observe_health(self) -> ComponentHealth:
+        if self.enabled() and self._state_error:
+            return ComponentHealth(None, self._state_error)
         return observe_scheduled_check(
             self._task, expected_to_run=self._active,
             enabled=self.enabled(), observation=self._scheduled_health,
@@ -869,6 +901,7 @@ class CRSMClosureScheduler:
             "min_free_gb": self.min_free_gb,
             "required_free_gb": self._required_free_gb_cache,
             "state_loaded": self._state_loaded,
+            "state_error": self._state_error,
             "last_attempt_at": self._last_attempt_at,
             "last_status": self._last_status,
             "last_phase": self._last_phase,

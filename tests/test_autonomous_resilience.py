@@ -332,6 +332,31 @@ def test_a_legacy_probe_preserves_a_measurement_expiry_and_source():
     assert probe().current(now=20.0).score is None
 
 
+@pytest.mark.parametrize("value", [-1, 1.01, float("inf"), 10**1000])
+def test_health_outside_the_declared_scale_stays_unavailable(value):
+    from core.runtime.component_health import ComponentHealth
+
+    assert ComponentHealth.from_score(value).score is None
+    with pytest.raises(ValueError, match="finite score"):
+        ComponentHealth(value)
+
+
+def test_a_future_health_sample_cannot_replace_fresh_measurement_history():
+    import time
+
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.runtime.component_health import ComponentHealth
+
+    engine = AutopoiesisEngine()
+    engine.register_component("clocked", lambda: None)
+    now = time.monotonic()
+    future = ComponentHealth(1.0, sampled_at=now + 3_600, valid_until=now + 7_200)
+    assert not engine._collect_snapshots({"clocked": future})
+    assert engine._component_observations["clocked"].sampled_at is None
+    actual = ComponentHealth(0.7, sampled_at=now)
+    assert engine._collect_snapshots({"clocked": actual})["clocked"].health == 0.7
+
+
 def test_auto_wiring_never_builds_a_service_on_her_loop():
     """It runs every tick on her event loop. Live, 13 November 2026, resolving every registered name built the semantic
     runtime there; it wires only what is already built, and a service built later on the tick after."""

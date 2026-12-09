@@ -880,13 +880,13 @@ class AutopoiesisEngine:
                     extra={"component": name},
                 )
                 observation = ComponentHealth(None, f"health provider raised {type(exc).__name__}")
+            observation = observation.current()
             previous = self._component_observations.get(name)
             if (
                 previous is not None and previous.sampled_at is not None and observation.sampled_at is not None
                 and observation.sampled_at < previous.sampled_at
             ):
                 continue
-            observation = observation.current()
             self._component_observations[name] = observation
             health = observation.score
             if health is None:

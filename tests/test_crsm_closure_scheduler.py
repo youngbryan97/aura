@@ -396,11 +396,64 @@ async def test_scheduled_path_respects_idle_and_durable_cooldown(monkeypatch, tm
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unreadable", ["{", "{\"last_attempt_at\": NaN, \"last_status\": \"running\"}", "[]"])
+async def test_closure_needs_a_readable_attempt_history(monkeypatch, tmp_path, unreadable) -> None:
+    scheduler = _scheduler(tmp_path)
+    monitor = _FakeMonitor()
+    gateway, calls = _install(monkeypatch, scheduler, monitor)
+    scheduler._state_path.write_text(unreadable)
+
+    assert (await scheduler._maybe_close()).score is None
+    outcome = await scheduler.run_closure_now()
+    assert outcome["status"] == "deferred"
+    assert outcome["reasons"] == ["closure_attempt_record_unavailable"]
+    assert not calls and not gateway.finalizations
+    assert scheduler._state_path.read_text() == unreadable
+
+    scheduler._state_path.write_text(json.dumps({"last_attempt_at": time.time(), "last_status": "closed"}))
+    assert (await scheduler._maybe_close()).score == 1.0
+    assert not calls and scheduler.get_status()["state_error"] == ""
+
+
+@pytest.mark.asyncio
+async def test_closure_does_not_start_a_child_without_a_durable_attempt(monkeypatch, tmp_path) -> None:
+    scheduler = _scheduler(tmp_path)
+    monitor = _FakeMonitor()
+    gateway, calls = _install(monkeypatch, scheduler, monitor)
+
+    async def fail(*_args, **_kwargs):
+        raise OSError("durable state store unavailable")
+
+    monkeypatch.setattr(mod, "async_atomic_write_text", fail)
+    outcome = await scheduler.run_closure_now()
+    assert outcome["status"] == "deferred"
+    assert outcome["reasons"] == ["closure_checkpoint_unavailable"]
+    assert not calls and gateway.finalizations[0]["success"] is False
+    assert scheduler.get_status()["last_attempt_at"] == 0.0
+    assert scheduler.observe_health().score is None
+
+
+@pytest.mark.asyncio
 async def test_single_flight_guard(monkeypatch, tmp_path) -> None:
     scheduler = _scheduler(tmp_path)
     scheduler._running_cycle = True
     out = await scheduler.run_closure_now()
     assert out == {"status": "blocked", "reasons": ["closure_already_running"]}
+
+
+@pytest.mark.asyncio
+async def test_authority_finalization_failure_releases_the_closure_scheduler(monkeypatch, tmp_path) -> None:
+    scheduler = _scheduler(tmp_path)
+    gateway, calls = _install(monkeypatch, scheduler, _FakeMonitor())
+
+    def fail(**_kwargs):
+        raise OSError("authority receipt store unavailable")
+
+    monkeypatch.setattr(gateway, "finalize_tool_execution", fail)
+    outcome = await scheduler.run_closure_now()
+    assert outcome["status"] == "closed" and calls
+    assert outcome["authority_closure_error"] == "OSError"
+    assert scheduler._running_cycle is False
 
 
 @pytest.mark.asyncio

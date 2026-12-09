@@ -26,7 +26,7 @@ class ComponentHealth:
         if self.score is None:
             if not self.reason:
                 raise ValueError("an unavailable health observation requires a reason")
-        elif isinstance(self.score, bool) or not isfinite(self.score) or not 0.0 <= self.score <= 1.0:
+        elif isinstance(self.score, bool) or not isinstance(self.score, Real) or not 0.0 <= self.score <= 1.0:
             raise ValueError("a health observation requires a finite score in [0, 1]")
         if self.sampled_at is not None and not isfinite(self.sampled_at):
             raise ValueError("a health observation requires a finite sample time")
@@ -41,9 +41,11 @@ class ComponentHealth:
 
     def current(self, *, now: float | None = None) -> ComponentHealth:
         """Read the observation within its owner's declared validity window."""
-        if self.score is None or self.valid_until is None:
-            return self
-        if (monotonic() if now is None else now) < self.valid_until:
+        now = monotonic() if now is None else now
+        if self.sampled_at is not None and self.sampled_at > now:
+            return replace(self, score=None, reason="the health sample time is ahead of the runtime clock",
+                           sampled_at=None, valid_until=None)
+        if self.score is None or self.valid_until is None or now < self.valid_until:
             return self
         return replace(self, score=None, reason="the latest health measurement has expired")
 
@@ -51,9 +53,9 @@ class ComponentHealth:
     def from_score(cls, score: object) -> ComponentHealth:
         if isinstance(score, cls):
             return score
-        if isinstance(score, bool) or not isinstance(score, Real) or not isfinite(score):
-            return cls(None, "the health provider returned no finite measurement")
-        return cls(max(0.0, min(1.0, float(score))))
+        if isinstance(score, bool) or not isinstance(score, Real) or not 0.0 <= score <= 1.0:
+            return cls(None, "the health provider returned no finite measurement in [0, 1]")
+        return cls(float(score))
 
 
 def observe_scheduled_check(
