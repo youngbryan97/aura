@@ -822,3 +822,46 @@ def test_offline_search_fallback_keeps_the_library_witness(judge):
     assert offline.origin == "offline reference snapshot"
     assert offline.material_digest == snapshot["document_digest"]
     assert not evidence.read
+
+
+@pytest.mark.asyncio
+async def test_one_search_deadline_does_not_discard_another_completed_read(monkeypatch, judge):
+    from types import SimpleNamespace
+
+    from core.conversation import what_the_world_says as world
+
+    evidence = world.WorldEvidence()
+    fast, slow = "Bam Adebayo's record", "Kobe Bryant's record"
+    monkeypatch.setattr("core.language.search_request.read_search_request", lambda *_args: SimpleNamespace(
+        about_the_world=True, query=f"{fast} and {slow}", decided_by="instruction",
+    ))
+    monkeypatch.setattr(world, "searches_for", lambda _request: [fast, slow])
+    slower_started = asyncio.Event()
+    slower_closed = asyncio.Event()
+
+    async def search(query):
+        if query == fast:
+            return [{"url": "https://example.org/miami", "title": fast, "text": BAM, "evidence_kind": "article_body"}]
+        slower_started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            slower_closed.set()
+
+    task = asyncio.create_task(gather_world_evidence(
+        "Look up both records", store=_Corpus(), search=search, progress=evidence,
+    ))
+    try:
+        async with asyncio.timeout(5):
+            await slower_started.wait()
+            while not any(source.location == "https://example.org/miami" for source in evidence.sources):
+                await asyncio.sleep(0.005)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert slower_closed.is_set()
+    assert "scored 83 points" in evidence.render()
+    assert evidence.searched == [fast, slow]
+    assert evidence.read == ["https://example.org/miami"]

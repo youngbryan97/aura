@@ -630,34 +630,42 @@ async def gather_world_evidence(
     if search is not None and wanted:
         queries = searches_for(asked_for) if asked_for else [question]
 
-        async def one(query: str) -> list[dict]:
+        async def one(index: int, query: str) -> tuple[int, list[dict[str, Any]]]:
             try:
-                return await asyncio.wait_for(search(query), timeout=remaining())
-            except (TimeoutError, OSError, RuntimeError, ValueError):
-                return []
+                return index, await asyncio.wait_for(search(query), timeout=remaining())
+            except (TimeoutError, OSError, RuntimeError, ValueError) as exc:
+                logger.info("Search could not return a reading: %s", type(exc).__name__)
+                return index, []
 
-        # Together, each within what the turn has left: four searches one after another would take four times as long.
-        found = await asyncio.gather(*(one(query) for query in queries))
-        judged: list[list[WorldSource]] = []
-        for query, results in zip(queries, found, strict=True):
-            evidence.searched.append(query)
-            results = [result for result in results if result.get("url") not in excluded]
-            if render is not None:
-                await read_as_shown(results, render, remaining)
-            candidates = []
-            for result in results[: 2 * _PAGES_PER_SEARCH]:
-                source = world_source_from_retrieval(result, terms)
-                if source is None:
-                    continue
-                if result.get("text") and source.evidence_kind not in {"search_snippet", "offline_reference_snapshot"}:
-                    evidence.read.append(source.location)
-                candidates.append(source)
-            relevant = await asyncio.to_thread(_judge, query, candidates, solicited=True)
-            judged.append(within_the_evidence_budget(relevant)[:_PAGES_PER_SEARCH])
-        # The best page of each search first, then the next of each: what the evidence budget keeps covers every
-        # thing the request named, not only the first.
-        for rank in range(_PAGES_PER_SEARCH):
-            evidence.sources.extend(pages[rank] for pages in judged if rank < len(pages))
+        held = list(evidence.sources)
+        judged: dict[int, list[WorldSource]] = {}
+        evidence.searched.extend(queries)
+        searches = [asyncio.create_task(one(index, query)) for index, query in enumerate(queries)]
+        try:
+            for finished in asyncio.as_completed(searches):
+                index, results = await finished
+                results = [result for result in results if result.get("url") not in excluded]
+                if render is not None:
+                    await read_as_shown(results, render, remaining)
+                candidates = []
+                for result in results[: 2 * _PAGES_PER_SEARCH]:
+                    source = world_source_from_retrieval(result, terms)
+                    if source is None:
+                        continue
+                    if result.get("text") and source.evidence_kind not in {"search_snippet", "offline_reference_snapshot"}:
+                        evidence.read.append(source.location)
+                    candidates.append(source)
+                relevant = await asyncio.to_thread(_judge, queries[index], candidates, solicited=True)
+                judged[index] = within_the_evidence_budget(relevant)[:_PAGES_PER_SEARCH]
+                # Publish as each query finishes. Round-robin in request order
+                # keeps faster sources from taking the budget of another topic.
+                ranked = [pages[rank] for rank in range(_PAGES_PER_SEARCH)
+                          for _, pages in sorted(judged.items()) if rank < len(pages)]
+                evidence.sources = within_the_evidence_budget([*held, *ranked])
+        finally:
+            for task in searches:
+                task.cancel()
+            await asyncio.gather(*searches, return_exceptions=True)
         if asked.decided_by == "instruction":
             from core.language.search_request import teach_from_the_floor
 

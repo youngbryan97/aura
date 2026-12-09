@@ -1299,7 +1299,7 @@ async def _what_the_world_says_for_the_turn(
         prior_answer = select_prior_delivered_answer(recent, session_id=session_id)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="info", action="read the request without the one before it")
-    ran: dict[str, Any] = {}
+    ran: dict[str, tuple[dict[str, Any], int]] = {}
 
     async def search(query: str) -> list[dict[str, Any]]:
         result = await _chat_capability_inventory._execute_governed_live_skill(
@@ -1315,8 +1315,9 @@ async def _what_the_world_says_for_the_turn(
                 "recent_days": 7 if current else 0,
             },
         )
-        ran.update(query=query, result=result if isinstance(result, dict) else {"ok": bool(result)})
-        return _pages_from_search(result)
+        pages = _pages_from_search(result)
+        ran[query] = (result if isinstance(result, dict) else {"ok": bool(result)}, len(pages))
+        return pages
 
     # A search contract (an explicit "use web_search to ...") keeps the
     # collector that reads its query, filters its results by subject, saves
@@ -1372,8 +1373,9 @@ async def _what_the_world_says_for_the_turn(
     # November 2026, typed into her window, "Find the two largest Python files under core/brain by line count, ..."
     # was searched on the web whole, and nothing it found bore on her files.
     on_her_disk = not instructed and await asyncio.to_thread(_its_evidence_is_on_her_disk, user_message)
-    if (room := evidence_room()) <= 0:
-        return contracted, effective_user_message
+    room = evidence_room()
+    if room <= 0 and not contracted:
+        return None, effective_user_message
     progress = WorldEvidence()
 
     async def already_read_or_fetch(url: str) -> dict[str, Any] | None:
@@ -1398,8 +1400,9 @@ async def _what_the_world_says_for_the_turn(
         evidence = progress
         evidence.seconds = time.monotonic() - looking_began
     except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("chat.world_evidence", exc, severity="warning", action="answered without looking anything up")
-        return contracted, effective_user_message
+        record_degradation("chat.world_evidence", exc, severity="warning", action="retained completed source readings")
+        evidence = progress
+        evidence.seconds = time.monotonic() - looking_began
     if (room := evidence_room()) > 0:
         try:
             from core.conversation.what_the_world_says import her_check_reads
@@ -1426,8 +1429,7 @@ async def _what_the_world_says_for_the_turn(
         evidence.read.extend(str(page.get("url")) for page in found if page.get("text"))
         # Saved when asked, or kept by the pipeline's own rule (retain=None).
         evidence.saved = bool(contracted.get("memory_saved") or dict(contracted.get("result") or {}).get("retained"))
-    if ran:  # retain above: the pipeline reports whether her memory kept what it read
-        evidence.saved = evidence.saved or bool(ran["result"].get("retained"))
+    evidence.saved = evidence.saved or any(result.get("retained") is True for result, _ in ran.values())
     answer_from_earlier_reading(evidence, user_message, prior_answer)
     evidence.sources = within_the_evidence_budget(evidence.sources)
     tool_during = (receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0) - tool_before
@@ -1442,21 +1444,25 @@ async def _what_the_world_says_for_the_turn(
         record_turn_world_source(source)
     completed = contracted
     if ran:
-        result = ran["result"]
-        try:
-            from core.conversation.surface_disposition import record_tool_receipt
+        finished = [(query, *ran[query]) for query in dict.fromkeys(evidence.searched) if query in ran]
+        for query, result, passages in finished:
+            try:
+                from core.conversation.surface_disposition import record_tool_receipt
 
-            record_tool_receipt(
-                "web_search", action="web_search", object_ref=ran["query"], ok=bool(result.get("ok")),
-                effect_observed=bool(result.get("ok")), verification="result_received" if result.get("ok") else "failed",
-                evidence=_source_retrieval_receipt(len(evidence.sources)),
+                ok = result.get("ok") is True
+                record_tool_receipt(
+                    "web_search", action="web_search", object_ref=query, ok=ok,
+                    effect_observed=ok and passages > 0, verification="result_received" if ok else "failed",
+                    evidence=_source_retrieval_receipt(passages),
+                )
+            except _CHAT_RECOVERABLE_ERRORS as exc:
+                record_degradation("chat.world_evidence", exc, severity="warning", action="kept the search without its receipt")
+        if finished:
+            query, result, _ = next((one for one in finished if one[1].get("ok") is True), finished[0])
+            completed = make_completed_capability_evidence(
+                _SEARCH_SKILL_NAMES, ok=result.get("ok") is True, query=query, result=result, evidence=rendered,
+                memory_saved=evidence.saved, contract=contract.to_dict() if hasattr(contract, "to_dict") else None,
             )
-        except _CHAT_RECOVERABLE_ERRORS as exc:
-            record_degradation("chat.world_evidence", exc, severity="warning", action="kept the search without its receipt")
-        completed = make_completed_capability_evidence(
-            _SEARCH_SKILL_NAMES, ok=bool(result.get("ok")), query=ran["query"], result=result, evidence=rendered,
-            memory_saved=False, contract=contract.to_dict() if hasattr(contract, "to_dict") else None,
-        )
     _beside_the_turn(rendered)
     return completed, effective_user_message
 
