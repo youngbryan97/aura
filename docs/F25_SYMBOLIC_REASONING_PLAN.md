@@ -469,6 +469,21 @@ the computed result. A different conversation, a changed contract, and an extra
 action in the reply leave the operation open. Replaying the same answer returns
 its recorded output once. Desktop adoption still needs a signed-runtime check.
 
+The [unified ingress regression after the boot repair](evidence/F25_BINDER_INGRESS_BOOT_REGRESSION_2026-12-08.json)
+used the inspected 52-request fixture through a single owner chat route, with
+the runtime changes in `ceb8c7871`. Every request reached the expected typed
+handoff or clarification. The download and endpoint-status requests returned in
+0.75 and 0.11 seconds after the intercepted HTTP calls. Their terminal notices
+reported the unavailable conversation lane, so success for those rows is
+limited to argument binding. The receipt digest is
+`43701c6ffc3ef68084caa403e0380a8e4bd4739c2f80164bfffe8d18f0a0c0d9`.
+
+Revision `85cee25d8` restores the answer control with the durable transcript.
+An explicit reply through the same authenticated desktop transcript can resume
+the read or computation under a new runtime-issued epoch. A separately named
+conversation remains a distinct scope. The history regression restores the
+link to the sealed question without treating the runtime notice as speech.
+
 ## Resourcefulness during an open goal
 
 An action can change what a system knows before it changes the target. Tetris players sometimes use physical rotation to resolve a question about a shape more efficiently than reasoning about the rotation internally. People also create external reminders without being instructed, and their confidence can guide whether they do so even when confidence differs from measured ability. Aura needs observable resources and measured reliability for the same reason. [Kirsh and Maglio](https://doi.org/10.1207/s15516709cog1804_1), [Boldt and Gilbert](https://pmc.ncbi.nlm.nih.gov/articles/PMC6889107/).
