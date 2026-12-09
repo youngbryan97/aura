@@ -2185,6 +2185,52 @@ def addressed_text_request(
         return None
     return target, replace(payload, clause_content=ClauseContent.QUOTATION)
 
+def source_of_requested_revision(
+    said: str, kind: ArgumentType, *, predicate: str, revision_kind: str, source_relation: str,
+) -> Held | None:
+    """Keep a revision's source while leaving its destination and content unresolved."""
+    written = _written_in(said)
+    if len(written) != 1:
+        return None
+    plain, positions = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    if (root.lemma_ != predicate or requested_predicates(document) != {root.i}
+            or the_verbs_asked_of_her(document.text) != [predicate]):
+        return None
+    nouns = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ == revision_kind]
+    if len(nouns) != 1:
+        return None
+    revision, = nouns
+    sources = [(edge, token) for edge in revision.children if edge.dep_ == "prep" and edge.lemma_ == source_relation
+               for token in edge.children if token.dep_ == "pobj" and token.idx - ahead in positions]
+    if len(sources) != 1:
+        return None
+    (edge, source), = sources
+    covered = {root.i, revision.i, edge.i, source.i}
+    covered.update(word.i for noun in (revision, source) for word in noun.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    covered.update(word.i for word in revision.children if word.dep_ == "amod" and word.lemma_ == "new"
+                   and not tuple(word.children))
+    covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
+    for recipient in root.children:
+        if recipient.dep_ not in {"dative", "prep"} or recipient.lemma_ != "for":
+            continue
+        people = tuple(recipient.children)
+        if (len(people) == 1 and people[0].dep_ == "pobj" and people[0].pos_ == "PRON"
+                and "1" in people[0].morph.get("Person") and "Sing" in people[0].morph.get("Number")
+                and not tuple(people[0].children)):
+            covered.update((recipient.i, people[0].i))
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
+        return None
+    (sort, value, begin, end), = written
+    held = Held(value, sort, "source of the requested revision", "what was said", (begin, end),
+                utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+    return held if _has_the_semantic_type(held, kind) else None
+
+
 def literal_end_placement(
     said: str, kind: ArgumentType, *, declared_append: str, record_unit: str | None = None,
 ) -> tuple[Held, Held] | None:

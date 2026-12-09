@@ -2035,6 +2035,27 @@ def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
         FileOpInput, "Write 'You made progress today' to /tmp/aura/note.txt and send it.", eligible={"write"},
     )[0] is None
 
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes.chat_file_binding import read_file_operation
+
+    registered = _registration(FileOperationSkill, "state_mutation")
+    for request in (
+        "Write a new version of /tmp/aura/note.txt for me",
+        "Could you write a version of `/tmp/aura/note.txt`?",
+    ):
+        reading = read_file_operation(request, registered)
+        assert reading is not None and reading.arguments is None and reading.pending is not None
+        assert reading.pending.observed == {"action": "write"}
+        assert reading.pending.missing == {"content", "path"}
+        assert "/tmp/aura/note.txt" in reading.pending.question
+    for request in (
+        "Write a copy of /tmp/aura/note.txt for me.",
+        "Write a new version of /tmp/aura/note.txt if I ask later.",
+        "Write a new version of /tmp/aura/note.txt for Jamie.",
+    ):
+        reading = read_file_operation(request, registered)
+        assert reading is None or (reading.arguments is None and reading.pending is None)
+
 
 @pytest.mark.asyncio
 async def test_a_proved_group_keeps_order_and_observations_across_registered_capabilities(monkeypatch):

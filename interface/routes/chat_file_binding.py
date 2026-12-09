@@ -21,7 +21,7 @@ class FileReading:
 
 def read_file_operation(said: str, registration: Any) -> FileReading | None:
     from core.cognition.invoking_herself import bind_scoped_operation_arguments
-    from core.cognition.what_each_input_is import addressed_text_request, has_argument_literal, held_in
+    from core.cognition.what_each_input_is import addressed_text_request, has_argument_literal, held_in, source_of_requested_revision
     from core.runtime.argument_types import ArgumentType
 
     pending: list[PendingArguments] = []
@@ -35,6 +35,13 @@ def read_file_operation(said: str, registration: Any) -> FileReading | None:
     if not gap:
         return None
     if has_argument_literal(said, ArgumentType.FILESYSTEM_PATH):
+        source = source_of_requested_revision(said, ArgumentType.FILESYSTEM_PATH, predicate="write",
+                                             revision_kind="version", source_relation="of")
+        if source is not None:
+            return FileReading(registration, pending=PendingArguments(
+                "write", {"action": "write"}, frozenset({"path", "content"}),
+                f"What should the new version of {source.value} contain? Say whether to replace that file or give a new path.",
+            ))
         content_request = addressed_text_request(said, ArgumentType.FILESYSTEM_PATH, predicate="write", preposition="to")
         if content_request is not None and content_request[1] is None:
             target, _ = content_request
