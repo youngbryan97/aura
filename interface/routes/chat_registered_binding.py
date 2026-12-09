@@ -89,7 +89,7 @@ def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationR
     catalog = dict(discoverable_skills())
     file_registration = catalog.get(FileOperationSkill.name)
     readings = []
-    for part in clauses.parts:
+    for part in clauses.parts[:_MAX_GROUP_MEMBERS + 1]:
         identified = [item for item in _read_operations(part, catalog)
                       if (item.arguments is not None and item.effect_scope) or item.pending is not None]
         if len(identified) != 1:

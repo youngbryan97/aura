@@ -3803,7 +3803,7 @@ def _compose_operation_properties(
             additions[name] = replace(evidence, at=(first + low, first + high),
                                       construction_span=(first, end), utterance_digest=digest)
 
-    anchor, _ = bind_exact_operation_request(form, anchor_text, eligible=eligible)
+    anchor, _ = bind_exact_operation_request(form, anchor_text, eligible=eligible, action_selector=selector)
     if anchor is None:
         return None
     selected = anchor.given.get(selector, form.model_fields[selector].default)
@@ -3816,8 +3816,13 @@ def _compose_operation_properties(
                    | additions)
 
 
+def _operation_selectors(fields: Mapping[str, Any]) -> set[str]:
+    return {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
+
+
 def bind_exact_operation_request(
     form: Any, said: str, *, eligible: Collection[str], admit_declared_default: bool = False,
+    action_selector: str | None = None,
     on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[Inputs | None, str]:
     """Bind a complete single-clause request using only structural observations.
@@ -3827,13 +3832,15 @@ def bind_exact_operation_request(
     observation. An unresolved adjunct or an unbound second operand therefore
     cannot quietly turn into a broader default call.
     """
-    selectors = {
-        rule.selector for info in form.model_fields.values()
-        for rule in info.metadata if isinstance(rule, OperationField)
-    }
+    selectors = _operation_selectors(form.model_fields)
+    if action_selector is not None:
+        selectors.add(action_selector)
     if len(selectors) != 1:
         return None, ""
     selector, = selectors
+    field = form.model_fields.get(selector)
+    if field is None or get_origin(field.annotation) is not Literal:
+        return None, ""
     operations = operation_argument_contracts(form, selector)
     if "{" in said or "[" in said:
         from core.cognition.structured_operation_arguments import bind_written_payload
@@ -3847,7 +3854,7 @@ def bind_exact_operation_request(
         if positive.casefold() not in eligible:
             return None, ""
         result, detail = bind_exact_operation_request(
-            form, clause, eligible={positive.casefold()}, on_pending=on_pending,
+            form, clause, eligible={positive.casefold()}, action_selector=selector, on_pending=on_pending,
         )
         if result is None:
             return None, detail
@@ -3868,7 +3875,7 @@ def bind_exact_operation_request(
         checked_spans = {(operand.source, operand.at) for operand in observed_operands if operand.at is not None}
         evidence = (*(item for item in held_in(said) if (item.source, item.at) not in checked_spans), *observed_operands)
         verified = what_each_input_is(form, evidence, said=said, near=lambda *_: {},
-                                      order=lambda *_: None, operation_effects=forecast)
+                                      order=lambda *_: None, operation_effects=forecast, action_selector=selector)
         if verified.ready:
             return (verified, "") if verified.given.get(selector) in eligible else (None, "")
     if "," in said and getattr(form, "operation_protocol", None):
@@ -3896,7 +3903,7 @@ def bind_exact_operation_request(
     if len(sentences) != 1:
         return None, "The request has unresolved operation clauses" if explicit_default else ""
     if projection is None and "," in said and (requested in eligible or requested == default_predicate):
-        fronted_operand = _fronted_operation_operand(form, said, root, written, ahead, eligible)
+        fronted_operand = _fronted_operation_operand(form, said, root, written, ahead, eligible, selector)
         if fronted_operand is not None:
             return fronted_operand, ""
     options = [option for option in operations
@@ -3917,7 +3924,7 @@ def bind_exact_operation_request(
     observations = held_in(said)
     inputs = what_each_input_is(
         form, observations, said=said, near=lambda _part, _fields: {},
-        order=lambda _one, _other, _first, _second: None,
+        order=lambda _one, _other, _first, _second: None, action_selector=selector,
     )
     if selector in inputs.came_from and not using_default:
         begin = _back(written, root.idx - ahead)
@@ -3984,7 +3991,7 @@ def bind_exact_operation_request(
 
 def _fronted_operation_operand(
     form: Any, said: str, root: Any, written: Sequence[tuple[str, str, int, int]], ahead: int,
-    eligible: Collection[str],
+    eligible: Collection[str], selector: str,
 ) -> Inputs | None:
     """Read a fronted argument by proving its ordinary attachment to one act."""
     if root.i < 2 or root.doc[root.i - 1].text != ",":
@@ -4006,7 +4013,9 @@ def _fronted_operation_operand(
     operation_text = said[operation_begin:].rstrip(" .!?\t\r\n")
     operand_text = said[prefix_begin:prefix_end].rstrip()
     operand_begin = len(operation_text) + 1
-    result, _ = bind_exact_operation_request(form, operation_text + " " + operand_text, eligible=eligible)
+    result, _ = bind_exact_operation_request(
+        form, operation_text + " " + operand_text, eligible=eligible, action_selector=selector,
+    )
     if result is None:
         return None
 
@@ -4674,12 +4683,15 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                        finds_out: bool = False, near: Near | None = None, order: Order | None = None,
                        references: ReferenceFrame | None = None,
                        computations: ArgumentComputations | None = None,
-                       operation_effects: OperationEffectEvidence | None = None) -> Inputs:
+                       operation_effects: OperationEffectEvidence | None = None,
+                       action_selector: str | None = None) -> Inputs:
     """What an ability whose form is ``form`` is to be given, of what she ``has``. ``hers`` are the inputs for her own
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
     find things out, so a question can be what it is given. Optional effect evidence
     must already be grounded for these exact words. It can exclude compatible
     forms by proof and carries no authority to dispatch the result.
+    A dispatch caller can supply the registered action selector for an operation
+    whose fields apply unconditionally.
 
     Literal observations of earlier requests need a current, scoped reference
     before they can supply an input. Separately observed results retain their
@@ -4709,7 +4721,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             has += tuple(observed_operands)
     try:
         return _bind_inputs(form, has, hers=hers, said=said, finds_out=finds_out, near=near, order=order,
-                            references=references, operation_effects=operation_effects)
+                            references=references, operation_effects=operation_effects, action_selector=action_selector)
     except ArgumentOptimizationIncompleteError:
         fields = getattr(form, "model_fields", None) or {}
         return Inputs(open=dict.fromkeys(fields, "the competing argument assignments could not be resolved"),
@@ -4718,7 +4730,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
 
 def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said: str, finds_out: bool,
                  near: Near | None, order: Order | None, references: ReferenceFrame | None,
-                 operation_effects: OperationEffectEvidence | None) -> Inputs:
+                 operation_effects: OperationEffectEvidence | None, action_selector: str | None) -> Inputs:
     fields = dict(getattr(form, "model_fields", None) or {})
     use_batch = near is None
     near, order = near or _by_her_encoder, order or _either_way(said)
@@ -4801,7 +4813,9 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                          for entry in _argument_metadata(fields[name]))]
     has = [one for one in has if not one.address_only
            and not any(one.utterance_digest == span.utterance_digest and _share(one, span) for span in reserved)]
-    selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
+    selectors = _operation_selectors(fields)
+    if action_selector is not None:
+        selectors.add(action_selector)
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
     enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
     operation_mentions = {name: _operation_mentions(said, fields[name], contracts) for name, contracts in operations.items()}

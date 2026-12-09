@@ -605,7 +605,9 @@ def _bind_scoped_operation_arguments(
     observed = bind_operation_observation(form, request, selector=selector, eligible=read_operations) if selector else None
     detail = ""
     if observed is None:
-        observed, detail = bind_exact_operation_request(form, request, eligible=admitted, on_pending=on_pending)
+        observed, detail = bind_exact_operation_request(
+            form, request, eligible=admitted, action_selector=selector or None, on_pending=on_pending,
+        )
     if observed is None:
         return None, detail
     execution_args = getattr(form, "bound_execution_arguments", None)

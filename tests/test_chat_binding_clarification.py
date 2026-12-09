@@ -1939,3 +1939,30 @@ async def test_unified_chat_delivers_a_multi_operation_request_once(monkeypatch)
     assert payload["turn_id"] == recovered["turn_id"]
     assert payload["response"] == recovered["response"]
     assert attempted == [PanelGeometry.name, DeviceEnergy.name]
+
+
+def test_unconditional_arguments_bind_using_the_registered_action_selector():
+    from typing import Annotated, Literal
+
+    from core.runtime.argument_types import ArgumentType, ClauseContent, OperationInput
+    from interface.routes.chat_bound_operation import _read_operations
+
+    class SpecimenInput(OperationInput):
+        foreground_operation_binding = True
+        operation: Literal["weigh", "archive"]
+        specimen: Annotated[str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND]
+
+    class SpecimenScale:
+        name = "specimen_scale"
+        input_model = SpecimenInput
+        ACTION_EFFECT_SCOPES = {"weigh": "pure_compute", "archive": "state_mutation"}
+
+    registration = _registration(SpecimenScale, "state_mutation")
+    catalog = {registration.name: registration}
+    reading, = _read_operations("Weigh 'sample 524'.", catalog)
+    assert reading.arguments == {"operation": "weigh", "specimen": "sample 524"}
+    assert reading.effect_scope == "pure_compute"
+    assert bind_observed_read_arguments(registration, "Weigh 'sample 524'.")[0] == reading.arguments
+    for said in ("Archive 'sample 524'.", "Do not weigh 'sample 524'.",
+                 "Weigh 'sample 524' and ship the result.", "Weigh 'sample 524' before cooling it."):
+        assert all(book.arguments is None for book in _read_operations(said, catalog))
