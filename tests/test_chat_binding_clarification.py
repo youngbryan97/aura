@@ -753,6 +753,22 @@ def test_a_protocol_qualified_operation_can_name_the_request(said, method, spell
         assert bind_exact_operation_request(HttpRequestInput, invalid, eligible={"head", "get"})[0] is None
 
 
+def test_elapsed_limit_is_owned_by_the_fetch_and_survives_document_prefetch():
+    from core.cognition.invoking_herself import document_read_arguments
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.http_request import HttpRequestInput
+
+    endpoint = "https://example.org/river"
+    said = f"Fetch {endpoint} and give up after 15 seconds."
+    proof, detail = bind_exact_operation_request(HttpRequestInput, said, eligible={"get"})
+    assert proof is not None, detail
+    assert HttpRequestInput.model_validate(proof.given).timeout_seconds == 15.0
+    assert said[slice(*proof.came_from["timeout_seconds"].at)] == "15 seconds"
+    assert document_read_arguments(said, endpoint) == {"method": "GET", "url": endpoint, "timeout_seconds": 15.0}
+    for suffix in ("and stop after 12 minutes", "and stop after 15 seconds if alerted", "and send the data on"):
+        assert document_read_arguments(f"Fetch {endpoint} {suffix}", endpoint) is None
+
+
 @pytest.mark.asyncio
 async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monkeypatch):
     from core.cognition import invoking_herself

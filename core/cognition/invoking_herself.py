@@ -390,6 +390,7 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
     )
     from core.runtime.argument_types import ArgumentRole, operation_argument_contracts
     from core.skills.http_request import HttpRequestInput
+    from core.language.what_she_is_asked_to_do import the_verbs_asked_of_her
 
     if address in literals_under_denial(utterance):
         return None
@@ -402,7 +403,8 @@ def document_read_arguments(utterance: str, address: str) -> dict[str, Any] | No
     )
     if proof is not None and proof.given.get("url") == address:
         return {"method": "GET", **proof.given}
-    if mentioned.has_name:
+    actions = the_verbs_asked_of_her(utterance)
+    if mentioned.has_name or (actions and actions[0] == HttpRequestInput.direct_default_predicate):
         return None
     if gap:
         roles = {role.label for name, field in HttpRequestInput.model_fields.items() if name != "method"

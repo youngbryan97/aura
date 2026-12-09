@@ -36,6 +36,7 @@ from core.engineering.units import QuantityInput
 from core.runtime.argument_types import (
     ArgumentRole,
     ClauseContent,
+    OperationDeadline,
     OperationField,
     OperationInput,
     OperationPayload,
@@ -151,7 +152,8 @@ class HttpRequestInput(OperationInput):
         None, description="JSON request body, for methods that take one."
     )
     timeout_seconds: Annotated[
-        float | None, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"), PrepositionalOperand("with", anchor="url"),
+        float | None, QuantityInput("s"), ArgumentRole("timeout", designation="time limit"),
+        PrepositionalOperand("with", anchor="url"), OperationDeadline("give", "up"), OperationDeadline("stop"),
     ] = Field(
         None, gt=0, le=MAX_TIMEOUT_SECONDS, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
     )

@@ -3796,9 +3796,12 @@ def _compose_operation_properties(
                                       construction_span=(first, end), utterance_digest=digest)
 
     anchor, _ = bind_exact_operation_request(form, anchor_text, eligible=eligible)
-    if anchor is None or selector not in anchor.given:
+    if anchor is None:
         return None
-    if additions.keys() & anchor.given.keys() or not additions.keys() <= operations[anchor.given[selector]].optional:
+    selected = anchor.given.get(selector, form.model_fields[selector].default)
+    if selected not in operations or selected.casefold() not in eligible:
+        return None
+    if additions.keys() & anchor.given.keys() or not additions.keys() <= operations[selected].optional:
         return None
     return replace(anchor, given=anchor.given | {name: part.value for name, part in additions.items()},
                    came_from={name: replace(part, utterance_digest=digest) for name, part in anchor.came_from.items()}
@@ -3876,14 +3879,18 @@ def bind_exact_operation_request(
     if parsed is None:
         return None, ""
     sentences = tuple(parsed.sents)
-    if len(sentences) != 1:
+    if not sentences:
         return None, ""
     root = sentences[0].root
     requested = root.lemma_.casefold()
+    default_predicate = getattr(form, "direct_default_predicate", None)
+    explicit_default = requested == default_predicate and root.i in requested_predicates(parsed)
+    if len(sentences) != 1:
+        return None, "The request has unresolved operation clauses" if explicit_default else ""
     options = [option for option in operations
                if option.casefold() == requested and requested in eligible]
     using_default = False
-    if not options and (admit_declared_default or requested == getattr(form, "direct_default_predicate", None)):
+    if not options and (admit_declared_default or explicit_default):
         info = form.model_fields[selector]
         default = info.default
         if (isinstance(default, str) and default in operations and default.casefold() in eligible
@@ -3893,7 +3900,7 @@ def bind_exact_operation_request(
     if (len(options) != 1
             or requested_predicates(parsed) != frozenset({root.i})
             or the_verbs_asked_of_her(plain) != [requested]):
-        return None, ""
+        return None, "The request has unresolved operation clauses" if explicit_default else ""
 
     observations = held_in(said)
     inputs = what_each_input_is(

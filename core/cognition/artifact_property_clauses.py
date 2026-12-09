@@ -26,6 +26,7 @@ from core.runtime.argument_types import (
     ArgumentRole,
     ClauseContent,
     LiteralAction,
+    OperationDeadline,
     PrepositionalOperand,
     QuotedProperty,
     SequenceComponent,
@@ -607,7 +608,21 @@ def read_property_clause(
         cover_article(nominal)
         return True
 
-    if root.lemma_ == "be":
+    deadlines = [(name, rule) for name in permitted for rule in _argument_metadata(fields[name])
+                 if isinstance(rule, OperationDeadline) and rule.predicate == root.lemma_]
+    if deadlines:
+        particles = tuple(word for word in root.children if word.dep_ == "prt")
+        observed_particle = " ".join(word.lemma_ for word in particles)
+        named = [name for name, rule in deadlines if rule.particle == observed_particle]
+        limits = [(edge, unit) for edge in root.children if edge.dep_ == "prep" and edge.lemma_ == "after"
+                  for unit in edge.children if unit.dep_ == "pobj"]
+        if len(named) != 1 or len(limits) != 1 or requested_predicates(document) != {root.i}:
+            return None
+        (edge, unit), = limits
+        if not has_quantity(named[0]) or not add_value(named[0], tuple(unit.subtree)):
+            return None
+        covered.update((edge.i, *(particle.i for particle in particles)))
+    elif root.lemma_ == "be":
         conjunctions = [word for word in root.children if word.dep_ == "cc" and word.lemma_ == "and"]
         joined = [word for word in root.children if word.dep_ == "conj" and word.lemma_ == "be"]
         if len(conjunctions) == len(joined) == 1 and conjunctions[0].i < joined[0].left_edge.i:

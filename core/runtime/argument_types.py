@@ -361,6 +361,18 @@ class SequenceComponent:
 
 
 @dataclass(frozen=True, slots=True)
+class OperationDeadline:
+    """An elapsed-time limit expressed as a stopping clause on an operation."""
+
+    predicate: str
+    particle: str = ""
+
+    def __post_init__(self) -> None:
+        if any(not word.isalpha() or word != word.casefold() for word in (self.predicate, self.particle or self.predicate)):
+            raise ValueError("a deadline requires a canonical stopping predicate")
+
+
+@dataclass(frozen=True, slots=True)
 class OperationPayload:
     """A structured operand introduced by a named, clause-local reference."""
 
