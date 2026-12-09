@@ -518,3 +518,45 @@ def test_work_evidence_reports_that_an_experiment_was_kept(catalogue):
         "What is Little Virtual Computer for?", conversation=SESSION, ledger=ledger, bench=bench,
     ).named
     assert "This project began as an experiment and was kept." in observation.runtime_summary()
+
+
+@pytest.mark.asyncio
+async def test_saved_hold_and_a_settled_attempt_stay_out_of_background_selection(tmp_path, monkeypatch):
+    from core.agency import what_she_could_do
+    from core.understanding import carrying_out, requests_of_her
+    from core.understanding.carrying_out import CameTo
+    from core.understanding.requests_of_her import CUT_SHORT, UNMET
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    bench = Workbench()
+    request = ledger.asked("Find two local entries on glacial geology.", effect="found", conversation="owner")
+    request.stands = CUT_SHORT
+    work = bench.begin(request.id, request.said, request.effect)
+    work.hold()
+    assert request.user_held is None
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(carrying_out, "get_workbench", lambda: bench)
+
+    async def attempt(_request, _tell):
+        return CameTo("checked the local collection",
+                      parts=[Part("Two entries", "unmet")], came_to="the collection only has one", again=False)
+
+    async def carry(current):
+        await carrying_out.carry_out(current, attempt, tell=lambda _words: None, ledger=ledger)
+
+    assert what_she_could_do.left_unmet(carry) == []
+    work.go_on()
+    (offer,) = what_she_could_do.left_unmet(carry)
+    work.hold()
+    assert (await offer.does()).put_down and not request.tries
+    work.go_on()
+    await carry(request)
+    assert request.stands == UNMET and len(request.tries) == 1
+    assert what_she_could_do.left_unmet(carry) == []
+
+    reopened = RequestsOfHer(tmp_path / "requests.json")
+    request = reopened.get(request.id)
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: reopened)
+    assert what_she_could_do.left_unmet(carry) == []
+    request.added.append("One entry will do.")
+    assert [option.id for option in what_she_could_do.left_unmet(carry)] == [f"carry_on:{request.id}"]

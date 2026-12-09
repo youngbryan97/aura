@@ -113,6 +113,14 @@ def is_under_way(request: Request) -> bool:
     return task is not None and not task.done()
 
 
+def is_held(request: Request) -> bool:
+    """Use the request control when present and the saved Work state for older records."""
+    if request.user_held is not None:
+        return request.user_held
+    work = get_workbench().get(request.id)
+    return work is not None and work.state == "held"
+
+
 def stands_by(parts: list[Part]) -> str:
     """How a request stands, by its parts."""
     if not parts:
@@ -131,6 +139,7 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
     while not request.removed_at:
         await ledger.changed(request, stands=WORKING, now="")
         began = time.time()
+        basis = request.retry_basis()
         try:
             came = await carrier(request, tell)
         except asyncio.CancelledError:
@@ -176,6 +185,10 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
                     len(request.parts) - len(missing), len(request.parts), f" {came.came_to}" if came.came_to else "")
         gained = missing_before is None or len(missing) < missing_before
         terminal = not missing or not came.again or not gained
+        if not came.again and missing:
+            request.exhausted_basis = basis
+        elif terminal:
+            request.exhausted_basis = ""
         if came.sandbox_progress is None:
             await ledger.changed(request, stands=stands, now="")
         else:
@@ -259,12 +272,14 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
     what_she_could_do.py). LIVE 30 November 2026 a program of her own was taken up here, and held all the rest of what she
     chooses from for two hours: none of 45 looks at it came to an act."""
     ledger, taken = ledger or get_requests_of_her(), []
-    for request in [one for one in ledger.left_off() if one.conversation != HERSELF]:
+    for request in ledger.left_off():
+        if request.conversation == HERSELF or is_held(request):
+            continue
         while not ready() or any(not task.done() for task in _UNDER_WAY.values()):
             await asyncio.sleep(waits_s)
         await nobody_waiting()
-        if request.stands != CUT_SHORT:
-            continue  # somebody has spoken of it since
+        if request.stands != CUT_SHORT or is_held(request):
+            continue
         if begin(request, tell=tell, told=told, asks=asks, ledger=ledger, by_them=False):
             taken.append(request)
             get_workbench().begin(request.id, _title(request), request.effect).says("I was closed in the middle of this, so I'm going on with it.")
@@ -320,14 +335,10 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     from core.utils.task_tracker import get_task_tracker
 
     carrier = carrier or carriers().get(request.effect)
-    if carrier is None or request.removed_at or request.legacy_model_offer or is_under_way(request) or request.user_held:
+    if carrier is None or request.removed_at or request.legacy_model_offer or is_under_way(request) or is_held(request):
         return False
 
-    workbench = get_workbench()
-    if (request.user_held is None and (previous := workbench.get(request.id)) is not None
-            and previous.state == "held"):
-        return False
-    bench = workbench.begin(request.id, _title(request), request.effect)
+    bench = get_workbench().begin(request.id, _title(request), request.effect)
     bench.when_asked = lambda words, goes_with: _asked_of_them(request, words, goes_with, asks)
     somebody_waits = request.conversation != HERSELF and (by_them or not told_what_it_came_to(request))
     reply = asyncio.get_running_loop().create_future() if wait_for_reply else None

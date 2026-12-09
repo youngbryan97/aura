@@ -101,14 +101,17 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
 
     out = []
     for request in reversed(get_requests_of_her().all()):
-        if request.removed_at or request.stands == SET_ASIDE or request.conversation == HERSELF or request.effect not in carrying_out.carriers() or carrying_out.is_under_way(request):
+        if (request.removed_at or request.stands == SET_ASIDE or request.conversation == HERSELF
+                or request.effect not in carrying_out.carriers() or carrying_out.is_under_way(request)
+                or carrying_out.is_held(request)):
             continue
         holds = _how_much_holds(request)
         short = holds is not None and holds < 1.0
         # A program as far as it goes as it is made is not gone on with again until what makes it changes.
         if short and _at_its_end(request):
             continue
-        if request.stands not in {PARTLY, UNMET, CUT_SHORT} and not short:
+        if not short and (request.stands not in {PARTLY, UNMET, CUT_SHORT}
+                          or request.exhausted_basis == request.retry_basis()):
             continue
         age = time.time() - (request.changed_at or request.opened_at)
         if age > STILL_WANTED_S and not short:
@@ -119,6 +122,8 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
         missing, met = len(request.missing()), sum(1 for p in request.parts if p.stands == "met")
 
         async def does(request: Any = request, met: int = met, missing: int = missing) -> CameOf:
+            if carrying_out.is_held(request):
+                return CameOf(put_down=True, what="The person paused this work.")
             held = await asyncio.to_thread(_how_much_holds, request)
             await carry_on(request)
             # Stopped by somebody, or by her being closed, it has come to nothing yet, which is not having come to nothing.

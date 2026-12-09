@@ -411,7 +411,12 @@
         summary.hidden = !limits;
       } catch (e) { return; }
       const button = document.querySelector('.tab-btn[data-tab="work"]');
-      if (button) { const going = list.some((w) => w.state === 'going' || w.state === 'held'); button.classList.toggle('wb-going', going); button.title = going ? 'She is working on something' : 'Her work'; }
+      if (button) {
+        const going = list.some((w) => w.state === 'going');
+        const held = list.some((w) => w.state === 'held');
+        button.classList.toggle('wb-going', going);
+        button.title = going ? 'She is working on something' : held ? 'Work is paused' : 'Her work';
+      }
       if (!visible()) { if (source) { source.close(); source = null; } return; }
       if (menu && !menu.hidden) drawMenu();
       if (chosen === OWN) own();

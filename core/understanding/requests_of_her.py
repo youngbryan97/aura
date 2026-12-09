@@ -12,6 +12,7 @@ Kept on disk as it changes. Work that was under way when she stopped is read bac
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -134,6 +135,8 @@ class Request:
     installed_copy_left: bool = False
     #: None leaves older work records to the saved Work state.
     user_held: bool | None = None
+    #: Basis of a settled attempt that its carrier says cannot gain by repetition.
+    exhausted_basis: str = ""
     sandbox_progress_frontier: dict[str, CheckRun] = field(default_factory=dict)
     now: str = ""
     opened_at: float = 0.0
@@ -143,6 +146,11 @@ class Request:
     def whole(self) -> str:
         """Everything the person said of it."""
         return "\n".join([self.said, *self.added])
+
+    def retry_basis(self) -> str:
+        """Identify the current request inputs independently of its latest outcome."""
+        basis = (self.effect, self.said, self.added, self.materials, self.theirs)
+        return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode()).hexdigest()
 
     @property
     def what(self) -> str:

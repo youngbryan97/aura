@@ -361,8 +361,61 @@ def told(fits: Sequence[Found], wanted: Wanted) -> str:
     return "\n".join(lines)
 
 
+def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
+    """Read a registered local source under the saved request's owner admission."""
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.conversation.our_shared_past import SharedPastScope
+    from core.runtime.pending_arguments import PendingArguments
+    from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
+
+    # A saved owner request can reopen the local reference catalog. It conveys
+    # no authority to run another capability or substitute another source.
+    scope = SharedPastScope(owner_conversation, "authenticated-local-owner", "owner") if owner_conversation else None
+    args, gap = bind_registered_inquiry_arguments(
+        LocalReferenceSearchSkill, LocalReferenceInput, said, scope=scope, allow_default_source=False,
+    )
+    if args is None and not gap:
+        return None
+    how = "checked the requested local reference source"
+    if args is None or scope is None:
+        why = gap.question if isinstance(gap, PendingArguments) else str(gap)
+        why = why or "This saved request has no owner admission for the local reference source."
+        return CameTo(how, [Part("Read the requested reference source", "unmet", why)],
+                      came_to=why, again=False, made={"told": why, "links": []})
+
+    inputs = LocalReferenceInput.model_validate(args, strict=True, extra="forbid")
+    result = LocalReferenceSearchSkill._lookup(inputs)
+    rows = result.get("results", []) if result.get("success") is True else []
+    parts, entries = [], []
+    observed = set()
+    for row in rows:
+        doc = row.get("doc_id")
+        title = " ".join(str(row.get("title") or "").split())
+        collection = str(row.get("source") or "")
+        digest = str(row.get("document_digest") or "")
+        if (type(doc) is not int or doc in observed or len(digest) != 64 or not title or not collection
+                or row.get("provenance") != "local_corpus" or inputs.collection and inputs.collection != collection):
+            continue
+        observed.add(doc)
+        parts.append(Part(title, "met", f"{collection}, document {doc}, SHA-256 {digest}"))
+        excerpt = " ".join(str(row.get("snippet") or "").split())
+        entries.append(f"**{title}** · {collection}\n{excerpt}".rstrip())
+    count = len(entries)
+    wanted = args.get("limit")
+    if count < (wanted or 1):
+        why = str(result.get("message") or f"The local source returned {count} of {wanted} requested entries.")
+        parts.append(Part("Remaining local entries", "unmet", why))
+    else:
+        why = f"{count} verified local entries."
+    return CameTo(how, parts, {"told": "\n\n".join(entries) or why, "links": []}, why, again=False)
+
+
 async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
     """Find what the request asks for, each checked; what was dropped and why is kept."""
+    local = await asyncio.to_thread(_local_reference_work, request.whole, request.conversation if request.his else "")
+    if local is not None:
+        return local
+
     from core.rebuilding.her_model import patiently
 
     ask = patiently(ask or _ask, tell)
@@ -375,23 +428,36 @@ async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
     until = monotonic_time() + WITHIN_S
     tell(f"Looking for {wanted.one_is}: " + "; ".join(need.what for need in wanted.needs[:6]) + ".")
     queries, written_again = wanted.queries, False
-    while queries and monotonic_time() < until and len(search.fits) < enough:
-        gained = await _look_through(await _hits(queries), search, gave, ask, tell, until=until, enough=enough)
-        if len(search.fits) >= enough or monotonic_time() >= until or (not gained and written_again):
-            break
-        written_again = not gained
-        queries = await _other_queries(search, queries, gave, ask)
+    budget = asyncio.timeout(max(0.0, until - monotonic_time()))
+    try:
+        async with budget:
+            while queries and monotonic_time() < until and len(search.fits) < enough:
+                gained = await _look_through(await _hits(queries), search, gave, ask, tell, until=until, enough=enough)
+                if len(search.fits) >= enough or monotonic_time() >= until or (not gained and written_again):
+                    break
+                written_again = not gained
+                queries = await _other_queries(search, queries, gave, ask)
+    except TimeoutError:
+        if not budget.expired():
+            raise
+    expired = budget.expired() or monotonic_time() >= until
     search.fits.sort(key=lambda found: _order(found, wanted))
     parts = [Part(f"{wanted.one_is}: {found.name}", "met", found.url) for found in search.fits]
     if len(search.fits) < (wanted.how_many or 1):
         short = (wanted.how_many or 1) - len(search.fits)
-        parts.append(Part(f"{short} more {wanted.one_is}" if search.fits else wanted.one_is, "unmet", _why_not(search)))
+        reason = _why_not(search)
+        if expired:
+            reason = f"The search reached its time budget. {reason}"
+        parts.append(Part(f"{short} more {wanted.one_is}" if search.fits else wanted.one_is, "unmet", reason))
     report = told(search.fits, wanted)
     if search.unconfirmed and len(search.fits) < (wanted.how_many or 1):
         candidates = told(search.unconfirmed[:ENOUGH], wanted)
         report = "\n\n".join(section for section in (report, f"**Possible matches**\n\n{candidates}") if section)
+    outcome = f"{len(search.fits)} fit, {len(search.unconfirmed)} unconfirmed, {len(search.dropped)} did not"
+    if expired:
+        outcome += "; search time budget ended"
     return CameTo(how=f"searched, read {search.read} pages and checked each against {len(wanted.needs)} needs",
-                  came_to=f"{len(search.fits)} fit, {len(search.unconfirmed)} unconfirmed, {len(search.dropped)} did not",
+                  came_to=outcome,
                   parts=parts, again=False, made={"told": report, "links": [found.url for found in search.fits]})
 
 

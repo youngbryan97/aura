@@ -321,3 +321,74 @@ def test_files_given_before_are_held_for_the_turns_after(tmp_path):
     assert again.given("c") == ["0123456789abcdef"]
     assert again.given("c", with_words=["Here's my  paper."]) == ["0123456789abcdef"]
     assert again.given("c", with_words=["Something else"]) == [] and again.given("d") == []
+
+
+@pytest.mark.asyncio
+async def test_carried_inquiry_checks_its_named_local_source_and_does_not_use_web(tmp_path, monkeypatch):
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.language.english_grammar import prewarm_english_grammar
+
+    assert prewarm_english_grammar()
+    store = LocalCorpusStore(tmp_path / "field-notes.sqlite3")
+    store.add_documents([
+        ("Drumlins", "Glaciers shaped these hills.", "Landscape Survey"),
+        ("Moraines", "Glaciers left these ridges.", "Landscape Survey"),
+        ("Alpine lakes", "Glaciers carved these basins.", "Watershed Notes"),
+    ])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+
+    async def unexpected(*_args, **_kwargs):
+        pytest.fail("The named source cannot open a web or generation lane.")
+
+    monkeypatch.setattr(finding, "_hits", unexpected)
+    request = _request("In the Landscape Survey, find glaciers. Return two entries.", his=True)
+    result = await find(request, lambda _words: None, ask=unexpected)
+    assert not result.again
+    assert {part.what for part in result.parts if part.stands == "met"} == {"Drumlins", "Moraines"}
+    assert "Alpine lakes" not in result.made["told"]
+    assert all("SHA-256" in part.shown_by for part in result.parts)
+
+    request.added.append("Then read the results aloud.")
+    result = await find(request, lambda _words: None, ask=unexpected)
+    assert not result.again and all(part.stands == "unmet" for part in result.parts)
+
+    request = _request("In the Landscape Survey, find glaciers. Return two entries.")
+    result = await find(request, lambda _words: None, ask=unexpected)
+    assert not result.again and all(part.stands == "unmet" for part in result.parts)
+
+
+@pytest.mark.asyncio
+async def test_work_search_deadline_releases_a_stalled_provider_and_keeps_verified_entries(monkeypatch):
+    completed = asyncio.Event()
+
+    async def understood(_request, _ask):
+        return Wanted(one_is="a reference entry", how_many=2, queries=["estuaries"])
+
+    async def stalled_query(_queries):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            completed.set()
+
+    async def reads(_hits, search, *_args, **_kwargs):
+        search.fits.append(finding.Found("https://example.com/estuary", "Estuary", "Atlas", []))
+        monkeypatch.setattr(finding, "_hits", stalled_query)
+        return True
+
+    async def next_query(*_args):
+        return ["another"]
+
+    async def initial(_queries):
+        return []
+
+    monkeypatch.setattr(finding, "WITHIN_S", 0.015)
+    monkeypatch.setattr(finding, "wanted_by", understood)
+    monkeypatch.setattr(finding, "_look_through", reads)
+    monkeypatch.setattr(finding, "_other_queries", next_query)
+    monkeypatch.setattr(finding, "_hits", initial)
+
+    result = await asyncio.wait_for(find(_request("Find reference entries on estuaries."), lambda _words: None), 2)
+    assert completed.is_set()
+    assert [part.stands for part in result.parts] == ["met", "unmet"]
+    assert "time budget" in result.parts[1].shown_by
+    assert result.made["links"] == ["https://example.com/estuary"] and not result.again
