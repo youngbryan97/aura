@@ -318,7 +318,7 @@ Its SHA-256 remains `f85a90ab34c6df47f975d4a4473fec0448f6eb0ec4ce9c82610b361e7c3
 The [regression receipt](evidence/F25_BINDER_INGRESS_DELIVERY_REGRESSION_2026-12-08.json)
 has SHA-256 `b69ed29b87dc4f2fb54ffc38289903bcebadfdddec3dd92a06b161ebf52e591a`.
 The gate is open. The unchanged grader recorded 30 exact fully specified
-requests, seven incomplete, and three mismatches. Seven of ten incomplete
+requests, seven incomplete, and three mismatches. Seven of ten intentionally underspecified
 requests reached the expected typed gap. There were zero blocked network attempts.
 
 Quoted notification properties and audible delivery passed the cases that had
@@ -326,11 +326,35 @@ previously reached an unavailable conversation lane or stopped short. A now-boun
 directory listing carries a regular-file filter. The fixture predates that input
 and records the additional filter as a mismatch. A separate test ran the listing
 against a directory containing regular files, a subdirectory, and a symbolic
-link. The fitted page contains only regular files, with a visibly partial result
-when more match. The two earlier destination and cache-policy mismatches persist.
-The fixture and grader are unchanged. This run measures the inspected cases in
-isolation. It does not establish live desktop adoption or generalization to a new
-sealed suite.
+link. The page contains only regular files and reports incomplete coverage when more match. The two earlier destination and cache-policy mismatches persist.
+The unchanged fixture and grader measure these inspected cases in isolation.
+Desktop adoption and transfer to a fresh sealed suite require separate evidence.
+
+### Unified ingress regression after named resources and inbox delivery
+
+The owner HTTP ingress ran both unchanged suites with `dba254559` and intercepted
+network effects. The [original suite receipt](evidence/F25_BINDER_INGRESS_UNIFIED_DELIVERY_2026-12-08.json)
+has SHA-256 `37f2b87edde1147ac7cbdf428347e82b981ce01ba5a306ad49ba403eee9044bb`.
+All cases met their expected handoff or open-input contract, including the two
+that required follow-up. The resolved receipt contains 41 exact and 11 open. The suite hash is
+`49999a37e3ee7da617eb5e17b60139d2ead3d414d89029eea09123d0fb06325f`.
+
+The [outside-author regression receipt](evidence/F25_BINDER_INGRESS_OUTSIDE_DELIVERY_2026-12-08.json)
+has SHA-256 `f633892df2e75558dc3ad075a708b72b88dda128ddf8606bbc976db350bdc864`.
+The suite hash remains `f85a90ab34c6df47f975d4a4473fec0448f6eb0ec4ce9c82610b361e7c3c2f8e`.
+Fully specified requests had 34 exact bindings, two incomplete bindings and four
+mismatches. Eight of ten intentionally underspecified requests produced their
+typed gap. Neither replay attempted network access outside the interceptor.
+
+Ordered inbox previews now request all eligible messages when the user asks for
+the most recent emails. The unchanged grader flags the added selection as a
+mismatch because the older inbox check defaulted to unread mail. The separate
+IMAP fixture checks a read-only snapshot, descending UID order, both requested
+selections and a partial preview set. The earlier regular-file filter, copy
+endpoint and strict freshness mismatches remain visible. The outside gate stays
+open. The other gaps are package identity without an available distribution,
+application launch, an unidentified sensor endpoint and a file revision with
+unstated content.
 
 ### Earlier signed desktop verification, 8 December 2026
 
