@@ -302,3 +302,42 @@ def test_summary_reports_engram_dynamics(tmp_path):
     for key in ("avg_fidelity", "reshaped_memories", "total_reconsolidations", "avg_novelty", "indexed_engrams"):
         assert key in summary
     assert summary["avg_fidelity"] <= 1.0
+
+
+def test_concurrent_rehearsal_accumulates_only_its_own_weights_and_skips_superseded_rows(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from threading import Barrier
+
+    mem = _make_memory(tmp_path)
+    episode_id = mem.record_episode("calibration", "measure", "completed", success=True, importance=0.5)
+    first, = mem._fetch_by_ids([episode_id])
+    second, = mem._fetch_by_ids([episode_id])
+    engine = mem._reconsolidation.reconsolidate
+
+    def unchanged_importance(**facts):
+        return replace(engine(**facts), importance=facts["importance"], drifted=False)
+
+    monkeypatch.setattr(mem._reconsolidation, "reconsolidate", unchanged_importance)
+    monkeypatch.setattr(mem, "_plasticity_gain", lambda: 1.0)
+    shared_barrier = Barrier(2)
+
+    def rehearse(candidate, weight):
+        shared_barrier.wait(timeout=5)
+        return mem._register_recall([candidate], competition_weights={episode_id: weight})
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        calls = (workers.submit(rehearse, first, 0.4), workers.submit(rehearse, second, 0.8))
+        assert all(call.result(timeout=10) for call in calls)
+    current, = mem._fetch_by_ids([episode_id])
+    assert current.access_count == first.access_count + 2
+    assert abs(current.importance - (first.importance + 0.03 * (0.4 + 0.8))) < 1e-9
+
+    with mem._get_conn() as conn:
+        conn.execute("UPDATE episodes SET source_authoritative=0, superseded_at=? WHERE episode_id=?",
+                     (time.time(), episode_id))
+    assert mem._register_recall([current], competition_weights={episode_id: 1.0}) == []
+    with mem._get_conn() as conn:
+        persisted = conn.execute("SELECT access_count, importance FROM episodes WHERE episode_id=?",
+                                 (episode_id,)).fetchone()
+    assert (persisted["access_count"], persisted["importance"]) == (current.access_count, current.importance)

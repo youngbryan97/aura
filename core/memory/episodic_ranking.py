@@ -166,7 +166,9 @@ class _RanksWhatToRecall:
             returned_count=returned_count,
         )
 
-    def _competitive_rank(self, episodes: list["Episode"], query: str) -> list["Episode"]:
+    def _competitive_rank(
+        self, episodes: list["Episode"], query: str,
+    ) -> tuple[list["Episode"], dict[str, float]]:
         """Re-rank candidates through the engram plasticity competition field.
 
         Salience for each engram blends query-cue relevance (so the trace that
@@ -180,7 +182,7 @@ class _RanksWhatToRecall:
         )
 
         if len(episodes) < 2 or not is_engram_plasticity_enabled():
-            return self._static_rank(episodes)
+            return self._static_rank(episodes), {}
         try:
             query_cues = set(HippocampalIndex.extract_cues(query or ""))
             assoc_field = (
@@ -214,9 +216,7 @@ class _RanksWhatToRecall:
 
             field = get_engram_plasticity_field()
             result = field.compete(salience, arousal=arousal, valence=valence)
-            # Stash per-engram competitive weights so _register_recall can apply
-            # bounded LTP consolidation to the winners (recall → strengthening).
-            self._last_competition_weights = {
+            weights = {
                 episodes[i].episode_id: float(result.weights[i])
                 for i in range(len(episodes))
                 if 0 <= i < len(result.weights)
@@ -232,11 +232,11 @@ class _RanksWhatToRecall:
             # preserving them as low-priority rather than losing them entirely.
             seen = {id(ep) for ep in ranked}
             ranked.extend(ep for ep in episodes if id(ep) not in seen)
-            return ranked or self._static_rank(episodes)
+            return ranked or self._static_rank(episodes), weights
         except (ValueError, TypeError, AttributeError, KeyError) as exc:
             record_degradation("episodic_memory", exc)
             logger.debug("Competitive rank fell back to static: %s", exc)
-            return self._static_rank(episodes)
+            return self._static_rank(episodes), {}
 
     def _apply_qualia_boost(self, episodes: list[Episode]) -> list[Episode]:
         """Re-rank episodes by qualia congruence with current phenomenal state."""

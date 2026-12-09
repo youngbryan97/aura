@@ -183,9 +183,9 @@ class _RecallsEpisodes:
         # (anti-confabulation). Falls back to the static importance+recency blend.
         took["association"] = time.monotonic() - stage
         stage = time.monotonic()
-        ranked = self._competitive_rank(combined, query)
+        ranked, weights = self._competitive_rank(combined, query)
         self._observe_ranked_recall(ranked, returned_count=limit)
-        recalled = self._register_recall(ranked[:limit])
+        recalled = self._register_recall(ranked[:limit], competition_weights=weights)
         took["ranking"] = time.monotonic() - stage
         whole = time.monotonic() - began
         if whole >= _SLOW_RECALL_S:

@@ -1191,9 +1191,9 @@ async def test_episodic_recall_checks_custody_before_competition_and_rehearsal(m
 
     def rank(episodes, query):
         competed.append([episode.episode_id for episode in episodes])
-        return episodes
+        return episodes, {}
 
-    def rehearse(episodes):
+    def rehearse(episodes, **_):
         rehearsed.append([episode.episode_id for episode in episodes])
         return episodes
 

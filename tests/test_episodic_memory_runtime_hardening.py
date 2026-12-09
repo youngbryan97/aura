@@ -251,18 +251,17 @@ def test_cooldown_does_not_report_an_unpersisted_episode(tmp_path):
 def test_recall_similar_skips_keyword_fallback_when_vector_results_suffice(tmp_path):
     class _VectorMemory:
         def search_similar(self, query, k, filter_metadata=None):
-            return [
-                {"metadata": {"episode_id": "ep-a"}},
-                {"metadata": {"episode_id": "ep-b"}},
-            ]
+            return [{"metadata": {"episode_id": identity}} for identity in identities]
 
-    memory = EpisodicMemory(db_path=str(tmp_path / "episodic.db"), vector_memory=_VectorMemory())
-    episodes = [
-        SimpleNamespace(episode_id="ep-a", importance=0.7, timestamp=time.time()),
-        SimpleNamespace(episode_id="ep-b", importance=0.6, timestamp=time.time() - 1),
+    memory = EpisodicMemory(db_path=str(tmp_path / "episodic.db"))
+    memory._RECORD_COOLDOWN = 0.0
+    memory._approve_memory_write = lambda *_args, **_kwargs: (True, None)
+    identities = [
+        memory.record_episode(summary, "worked", "completed", success=True, importance=importance)
+        for summary, importance in (("continuity audit", 0.7), ("transcript verification", 0.6))
     ]
-
-    memory._fetch_by_ids = lambda episode_ids: [ep for ep in episodes if ep.episode_id in episode_ids]
+    assert all(identities)
+    memory._vector_memory = _VectorMemory()
     memory._keyword_search = lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("keyword fallback should be skipped"))
     observed = {}
     memory._observe_ranked_recall = lambda ranked, *, returned_count: observed.update(
@@ -271,7 +270,7 @@ def test_recall_similar_skips_keyword_fallback_when_vector_results_suffice(tmp_p
 
     result = memory.recall_similar("summarize our recent continuity work", limit=2)
 
-    assert [ep.episode_id for ep in result] == ["ep-a", "ep-b"]
+    assert {ep.episode_id for ep in result} == set(identities)
     assert observed == {"candidates": 2, "returned_count": 2}
 
 

@@ -16,7 +16,7 @@ import logging
 import sqlite3  # noqa: F401  (read at call time by the lifted module)
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from heapq import nlargest
 from itertools import islice
 from pathlib import Path
@@ -242,10 +242,6 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         # reconsolidation engine that rewrites traces as the present seeps in.
         self._hippocampus = HippocampalIndex(self._get_conn)
         self._reconsolidation = ReconsolidationEngine()
-        # Competitive recall weights from the most recent plasticity-resolved
-        # recall, keyed by episode_id. Consumed once by _register_recall to apply
-        # bounded LTP consolidation to the engrams that won competition.
-        self._last_competition_weights: dict[str, float] = {}
         # What the governor put off, kept until it can be made. See
         # core/memory/a_deferral_is_not_a_refusal.py for why this is not the
         # same thing as a refusal.
@@ -1567,11 +1563,16 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             "success": bool(success),
         })
 
-    def _register_recall(self, episodes: list[Episode]) -> list[Episode]:
+    def _register_recall(
+        self, episodes: list[Episode], *, competition_weights: Mapping[str, float] | None = None,
+    ) -> list[Episode]:
         """Recall is not passive read-out.
 
         Bringing a memory to mind bumps its vividness (access) and can return the
         trace to a labile state where the present rewrites it (reconsolidation).
+        The ranking evidence belongs to this recall. Rehearsal reads the
+        current episode under the write transaction so concurrent exposures
+        accumulate and a superseded revision cannot be strengthened.
         Applied once per memory per public recall:
           * neuromodulatory plasticity gain controls lability (impacted-by),
           * content rewrite (drift) passes the constitutional gate (governed),
@@ -1579,15 +1580,25 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         """
         if not episodes:
             return episodes
-        now = time.time()
         current_qualia = self._current_qualia()
         lability = self._plasticity_gain()
         drift_events: list[tuple[Episode, ReconsolidationOutcome]] = []
+        rehearsed: list[Episode] = []
+        weights = competition_weights or {}
 
         try:
             with self._lock:
                 with self._get_conn() as conn:
-                    for ep in episodes:
+                    conn.execute("BEGIN IMMEDIATE")
+                    now = time.time()
+                    for candidate in episodes:
+                        row = conn.execute(
+                            "SELECT * FROM episodes WHERE episode_id=? AND source_authoritative=1 "
+                            "AND COALESCE(superseded_at, 0)=0", (candidate.episode_id,),
+                        ).fetchone()
+                        if row is None:
+                            continue
+                        ep = self._row_to_episode(row)
                         outcome = self._reconsolidation.reconsolidate(
                             now=now,
                             timestamp=ep.timestamp,
@@ -1613,7 +1624,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                         # lability gain — and capped (homeostatic bound) so no
                         # single trace can be rehearsed into runaway dominance.
                         consolidated_importance = outcome.importance
-                        ltp_weight = self._last_competition_weights.get(ep.episode_id, 0.0)
+                        ltp_weight = weights.get(ep.episode_id, 0.0)
                         if ltp_weight > 0.0:
                             ltp_gain = 0.03 * ltp_weight * min(1.5, max(0.0, lability))
                             consolidated_importance = min(0.98, outcome.importance + ltp_gain)
@@ -1646,6 +1657,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                         ep.fidelity = outcome.fidelity
                         ep.reconsolidation_count = outcome.reconsolidation_count
                         ep.last_reconsolidated = outcome.last_reconsolidated
+                        rehearsed.append(ep)
                         if outcome.drifted:
                             drift_events.append((ep, outcome))
                     conn.commit()
@@ -1659,16 +1671,13 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         # Associative learning: engrams recalled together wire together. Drive
         # their slots through the persistent voltage-STDP weight field so the
         # learned association strengthens (and is saved across sessions).
-        if len(episodes) >= 2 and is_engram_association_enabled():
+        if len(rehearsed) >= 2 and is_engram_association_enabled():
             try:
-                cue_groups = [HippocampalIndex.extract_cues(ep.full_description) for ep in episodes]
+                cue_groups = [HippocampalIndex.extract_cues(ep.full_description) for ep in rehearsed]
                 get_engram_association_field().learn(cue_groups)
             except (AttributeError, ValueError, TypeError) as exc:
                 record_degradation("episodic_memory", exc)
-        # Competitive LTP weights are consumed once per recall — clear so they
-        # cannot leak consolidation into a later recall on a different path.
-        self._last_competition_weights = {}
-        return episodes
+        return rehearsed
 
     @staticmethod
     def _rehearsal_only(ep: Episode, outcome: ReconsolidationOutcome, now: float) -> ReconsolidationOutcome:
