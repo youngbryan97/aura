@@ -437,7 +437,23 @@ Revision `32d79d2ac` admits exact operation binding through a capability's input
 declaration and registered effect scopes. A development test uses an independently
 named measurement capability with an operation-dependent physical tolerance. It
 measures binding, unit conversion, and a missing tolerance at the chat reader.
-The frozen transfer run and durable follow-up remain open.
+The [new-schema suite](../tests/fixtures/binder_transfer_sealed_20261208.json)
+and its computation fixtures were pushed in `a262adf29` before the first run.
+The [sealed receipt](evidence/F25_BINDER_TRANSFER_SEALED_2026-12-08.json)
+records execution of panel geometry, device energy, and nested sample analysis
+through the owner chat ingress. The harness validates the dispatch and runs the
+registered local computation inside the replay sandbox. It intercepts other
+effects. The receipt verifies the fixture computations and their displayed
+results. Live desktop authority and durable follow-up still need separate runs.
+
+The first run left the transfer gate open. Each new domain completed local
+computations with no generation. Typed gaps retained the named operand. The
+misses include different grammatical attachments of the same dimensional
+argument, a fronted adjunct, two destination placements around JSON, a property
+question without an operation verb, and requests that reached the conversation
+fallback instead of completing within the replay budget. No wrong dispatch was
+observed. The suite's digest is
+`991c93d3d38168d52da9947a5facda33ed0c536ca9d2bf7b16e6bc8d354657c1`.
 
 ## Resourcefulness during an open goal
 
