@@ -26,70 +26,99 @@ class _OperationReading:
 
 def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
     from core.cognition.invoking_herself import (
-        bind_registered_command, bind_registered_literal_action, bind_registered_located_action,
-        bind_scoped_operation_arguments, form_of,
+        bind_registered_command,
+        bind_registered_literal_action,
+        bind_registered_located_action,
+        form_of,
+        registered_argument_schema,
     )
-    from core.cognition.what_each_input_is import (
-        has_argument_literal, unresolved_endpoint_request, unresolved_named_endpoint_request,
+    from core.skills.action_scope import (
+        declared_action_name,
+        declared_action_scopes,
+        resolve_skill_target,
     )
-    from core.runtime.argument_types import ArgumentType
-    from core.skills.action_scope import declared_action_name, declared_action_scopes, resolve_skill_target
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
-    from core.skills.http_request import HttpRequestSkill
 
     readings = []
-    has_web_address = has_argument_literal(said, ArgumentType.WEB_ADDRESS)
     for name, registration in catalog.items():
         if name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
             continue
+        schema = registered_argument_schema(registration)
+        if isinstance(schema, Mapping) and schema.get("auraForegroundOperationBinding") is True:
+            form = form_of(registration)
+            if getattr(form, "foreground_operation_binding", False) is True:
+                reading = _read_scoped_operation(name, registration, form, said)
+                if reading is not None:
+                    readings.append(reading)
+            continue
         pending: list[PendingArguments] = []
-        if name == HttpRequestSkill.name:
+        arguments, operation, gap = bind_registered_command(registration, said, on_pending=pending.append)
+        if not operation:
+            arguments, operation, gap = bind_registered_literal_action(registration, said, on_pending=pending.append)
+        if not operation or (arguments is None and not pending):
+            located, located_operation, open_request = bind_registered_located_action(registration, said)
+            if located_operation and (not operation or located is not None or open_request is not None):
+                arguments, operation, gap = located, located_operation, ""
+                if open_request is not None:
+                    pending.append(open_request)
+                    gap = open_request.question
+        if not operation:
+            continue
+        scope = effect_scope_of(name, registration)
+        if arguments is not None:
             target = resolve_skill_target(registration)
-            scopes = declared_action_scopes(target)
-            if not has_web_address:
-                form = form_of(registration)
-                if form is None:
-                    continue
-                partial = unresolved_named_endpoint_request(form, said, eligible=scopes)
-                if partial is not None:
-                    readings.append(_OperationReading(name, registration, partial.operation, None,
-                                                      None, partial.question, partial))
-                    continue
-                endpoint = unresolved_endpoint_request(form, said)
-                if endpoint:
-                    operation, field = endpoint
-                    question = f"Which {field.upper()} should Aura check?"
-                    pending_endpoint = PendingArguments(operation, {}, frozenset({field}), question)
-                    readings.append(_OperationReading(name, registration, operation, None, None, question, pending_endpoint))
-                continue
-            arguments, gap = bind_scoped_operation_arguments(
-                registration, said, scopes=frozenset({"read_only", "external_io"}),
-            )
-            if arguments is None and not gap:
-                continue
-            operation = declared_action_name(target, arguments) if arguments else ""
-            scope = scopes.get(operation)
-        else:
-            arguments, operation, gap = bind_registered_command(registration, said, on_pending=pending.append)
-            if not operation:
-                arguments, operation, gap = bind_registered_literal_action(registration, said, on_pending=pending.append)
-            if not operation or (arguments is None and not pending):
-                located, located_operation, open_request = bind_registered_located_action(registration, said)
-                if located_operation and (not operation or located is not None or open_request is not None):
-                    arguments, operation, gap = located, located_operation, ""
-                    if open_request is not None:
-                        pending.append(open_request)
-                        gap = open_request.question
-            if not operation:
-                continue
-            scope = effect_scope_of(name, registration)
-            if arguments is not None:
-                target = resolve_skill_target(registration)
-                scope = declared_action_scopes(target).get(declared_action_name(target, arguments), scope)
+            scope = declared_action_scopes(target).get(declared_action_name(target, arguments), scope)
         readings.append(_OperationReading(
             name, registration, operation, scope, arguments, gap, pending[0] if len(pending) == 1 else None,
         ))
     return readings
+
+
+_SCOPED_OPERATION_EFFECTS = frozenset({"read_only", "pure_compute", "external_io"})
+
+
+def _read_scoped_operation(name: str, registration: Any, form: type, said: str) -> _OperationReading | None:
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments
+    from core.cognition.what_each_input_is import (
+        has_argument_literal,
+        unresolved_endpoint_request,
+        unresolved_named_endpoint_request,
+    )
+    from core.runtime.argument_types import ArgumentType, UnresolvedEndpoint
+    from core.skills.action_scope import (
+        declared_action_name,
+        declared_action_scopes,
+        resolve_skill_target,
+    )
+
+    target = resolve_skill_target(registration)
+    if getattr(target, "input_model", None) is not form:
+        return None
+    scopes = {action: scope for action, scope in declared_action_scopes(target).items()
+              if scope in _SCOPED_OPERATION_EFFECTS}
+    if not scopes:
+        return None
+    endpoint_types = {
+        kind for info in form.model_fields.values()
+        if any(isinstance(entry, UnresolvedEndpoint) for entry in info.metadata)
+        for kind in info.metadata if isinstance(kind, ArgumentType)
+    }
+    if endpoint_types and not any(has_argument_literal(said, kind) for kind in endpoint_types):
+        partial = unresolved_named_endpoint_request(form, said, eligible=scopes)
+        if partial is None and (endpoint := unresolved_endpoint_request(form, said)) is not None:
+            operation, field = endpoint
+            partial = PendingArguments(operation, {}, frozenset({field}), f"Which {field.upper()} should Aura check?")
+        return (_OperationReading(name, registration, partial.operation, None, None, partial.question, partial)
+                if partial is not None else None)
+    pending: list[PendingArguments] = []
+    arguments, gap = bind_scoped_operation_arguments(
+        registration, said, scopes=_SCOPED_OPERATION_EFFECTS, on_pending=pending.append,
+    )
+    if arguments is None and not gap and not pending:
+        return None
+    operation = declared_action_name(target, arguments) if arguments is not None else ""
+    return _OperationReading(name, registration, operation, scopes.get(operation), arguments, gap,
+                             pending[0] if len(pending) == 1 else None)
 
 
 async def run_bound_operation(said: str, *, readings: list[_OperationReading] | None = None) -> JSONResponse | None:

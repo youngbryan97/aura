@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Annotated, Literal, Self, get_args, get_origin
+from typing import Annotated, ClassVar, Literal, Self, get_args, get_origin
 
 from pydantic import BaseModel, GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
@@ -470,6 +470,15 @@ def operation_argument_contracts(form: type, selector: str) -> Mapping[str, Opti
 
 class OperationInput(BaseModel):
     """Validate an instance against the operation contract used by the binder."""
+
+    foreground_operation_binding: ClassVar[bool] = False
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        result = super().__get_pydantic_json_schema__(schema, handler)
+        if cls.foreground_operation_binding:
+            return {**result, "auraForegroundOperationBinding": True}
+        return result
 
     def validate_operation(self, selector: str) -> Self:
         operation = getattr(self, selector)

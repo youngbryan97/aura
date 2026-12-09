@@ -386,6 +386,22 @@ PREFIXES: dict[str, float] = {
     "a": 1e-18,
 }
 
+# SI names compose by the same prefix algebra as symbols. Keeping spellings
+# here gives written quantities and symbolic quantities one conversion path.
+_SI_PREFIX_NAMES = {
+    "yotta": "Y", "zetta": "Z", "exa": "E", "peta": "P", "tera": "T",
+    "giga": "G", "mega": "M", "kilo": "k", "hecto": "h", "deca": "da",
+    "deci": "d", "centi": "c", "milli": "m", "micro": "µ", "nano": "n",
+    "pico": "p", "femto": "f", "atto": "a",
+}
+_SI_UNIT_NAMES = {
+    "metre": "m", "meter": "m", "gram": "g", "second": "s", "ampere": "A",
+    "kelvin": "K", "mole": "mol", "candela": "cd", "litre": "L", "liter": "L",
+    "radian": "rad", "hertz": "Hz", "newton": "N", "pascal": "Pa", "joule": "J",
+    "watt": "W", "coulomb": "C", "volt": "V", "farad": "F", "ohm": "ohm",
+    "siemens": "S", "weber": "Wb", "tesla": "T", "henry": "H", "lumen": "lm",
+}
+
 #: Units whose symbol collides with a prefixed spelling of another unit.
 #: Each is resolved in favour of the whole symbol.
 _WHOLE_SYMBOLS = frozenset(
@@ -398,8 +414,14 @@ def _resolve_symbol(symbol: str) -> tuple[float, Dimension, float]:
     text = symbol.strip()
     if text in UNITS:
         return UNITS[text]
+    if text in _SI_UNIT_NAMES:
+        return UNITS[_SI_UNIT_NAMES[text]]
     if text in _WHOLE_SYMBOLS:
         raise KeyError(text)
+    for name, prefix in _SI_PREFIX_NAMES.items():
+        if text.startswith(name) and (stem := _SI_UNIT_NAMES.get(text[len(name):])):
+            factor, dimension, _ = UNITS[stem]
+            return factor * PREFIXES[prefix], dimension, 0.0
     for prefix, scale in PREFIXES.items():
         if not text.startswith(prefix) or len(text) <= len(prefix):
             continue

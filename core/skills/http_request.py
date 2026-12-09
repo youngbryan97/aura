@@ -111,6 +111,7 @@ def observed_http_response(result: object) -> HttpResponseEvidence | None:
 
 
 class HttpRequestInput(OperationInput):
+    foreground_operation_binding: ClassVar[bool] = True
     direct_default_predicate: ClassVar[str] = "fetch"
     operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "make", "perform", "issue", "send", "use"})
     operation_protocol: ClassVar[str] = "HTTP"

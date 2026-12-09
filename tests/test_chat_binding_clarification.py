@@ -1297,6 +1297,62 @@ def test_mail_draft_keeps_its_subject_and_has_only_the_local_rendering_scope():
     }
 
 
+def test_registered_operation_reader_uses_a_new_capability_contract():
+    from typing import Annotated, Literal
+
+    from pydantic import model_validator
+
+    from core.engineering.units import QuantityInput
+    from core.runtime.argument_types import (
+        ArgumentRole,
+        ArgumentType,
+        ClauseContent,
+        OperationField,
+        OperationInput,
+        PrepositionalOperand,
+    )
+    from interface.routes.chat_bound_operation import _read_operations
+
+    class MeasurementInput(OperationInput):
+        foreground_operation_binding = True
+
+        operation: Literal["inspect", "calibrate", "erase"]
+        specimen: Annotated[str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND]
+        tolerance_mm: Annotated[
+            float | None, QuantityInput("mm"), ArgumentRole("tolerance"),
+            PrepositionalOperand("with", anchor="specimen"),
+            OperationField("operation", frozenset({"calibrate"}), frozenset({"calibrate"})),
+        ] = None
+
+        @model_validator(mode="after")
+        def validate_calibration(self):
+            return self.validate_operation("operation")
+
+    class Measurement:
+        name = "fixture_measurement"
+        input_model = MeasurementInput
+        ACTION_EFFECT_SCOPES = {"inspect": "read_only", "calibrate": "pure_compute", "erase": "privileged_mutation"}
+
+    registration = _registration(Measurement, "privileged_mutation")
+    catalog = {registration.name: registration}
+    (inspection,) = _read_operations("Inspect 'plate A'.", catalog)
+    assert inspection.effect_scope == "read_only"
+    assert inspection.arguments == {"operation": "inspect", "specimen": "plate A", "tolerance_mm": None}
+
+    (calibration,) = _read_operations("Calibrate 'plate A' with a tolerance of 2 millimeters.", catalog)
+    assert calibration.effect_scope == "pure_compute"
+    assert calibration.arguments == {"operation": "calibrate", "specimen": "plate A", "tolerance_mm": 2.0}
+
+    (incomplete,) = _read_operations("Calibrate 'plate A'.", catalog)
+    assert incomplete.arguments is None and incomplete.pending is not None
+    assert incomplete.pending.observed == {"operation": "calibrate", "specimen": "plate A"}
+    assert incomplete.pending.missing == {"tolerance_mm"}
+
+    for request in ("Erase 'plate A'.", "Do not inspect 'plate A'.",
+                    "Inspect 'plate A' if it is scratched.", "Inspect 'plate A' and erase 'plate B'."):
+        assert all(reading.arguments is None for reading in _read_operations(request, catalog))
+
+
 @pytest.mark.parametrize(("instruction", "expected"), [
     ("Generate an image of a ruined stone pier at 640 by 768 pixels.",
      {"prompt": "a ruined stone pier", "width": 640, "height": 768}),
