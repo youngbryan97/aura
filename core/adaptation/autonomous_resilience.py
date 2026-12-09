@@ -560,7 +560,8 @@ class IntegrationAuditor:
                 return RecoveryEffect(effect.target, effect.unit, None, "repair ownership changed during execution")
             return effect
 
-        owner.register_repair_handler(action.strategy, name, perform)
+        measure = self._guarded_probe(owner, wire, action.measure) if action.measure is not None else None
+        owner.register_repair_handler(action.strategy, name, perform, measure=measure)
         wire.repairs[action.strategy] = (action, perform)
         return True
 

@@ -6,6 +6,8 @@ from enum import StrEnum
 from inspect import iscoroutinefunction
 from math import isfinite
 
+from core.runtime.component_health import HealthProbe
+
 
 @dataclass(frozen=True, slots=True)
 class RecoveryEffect:
@@ -59,9 +61,12 @@ class RecoveryAction:
     strategy: RepairStrategy
     perform: Callable[[], Awaitable[RecoveryEffect]]
     target: str | None = None
+    measure: HealthProbe | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.strategy, RepairStrategy) or not iscoroutinefunction(self.perform):
             raise TypeError("a recovery action needs a strategy and an asynchronous handler")
         if self.target is not None and (not self.target or self.target.strip() != self.target):
             raise ValueError("a recovery action target needs a canonical component name")
+        if self.measure is not None and not callable(self.measure):
+            raise TypeError("a recovery measurement needs a callable reader")

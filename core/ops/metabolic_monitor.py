@@ -462,7 +462,27 @@ class MetabolicMonitor:
         ).current()
 
     def recovery_actions(self) -> tuple[RecoveryAction, ...]:
-        return (RecoveryAction(RepairStrategy.REDUCE_LOAD, self.recover_memory_pressure, target="global"),)
+        return (RecoveryAction(
+            RepairStrategy.REDUCE_LOAD, self.recover_memory_pressure, target="global",
+            measure=self._observe_memory_recovery_headroom,
+        ),)
+
+    def _observe_memory_recovery_headroom(self) -> ComponentHealth:
+        """Observe host memory independently of the reported reclamation."""
+        from core.runtime.resource_observation import get_resource_observer
+
+        reading = get_resource_observer().memory(include_process_tree=False)
+        total, available = reading.total_bytes, reading.available_bytes
+        if not reading.available or total <= 0 or not 0 <= available <= total:
+            return ComponentHealth(None, "available host memory could not be measured")
+        provenance = reading.provenance
+        return ComponentHealth(
+            available / total,
+            sampled_at=time.monotonic(),
+            measurement_source=(
+                f"available memory:{provenance.source.value}:{provenance.scenario_id}:{provenance.observer}:{total}"
+            ),
+        )
 
     def reduce_load(self) -> bool:
         """Return whether this call measurably reduced Aura's owned allocation."""

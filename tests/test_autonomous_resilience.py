@@ -570,3 +570,50 @@ def test_metabolism_health_uses_only_a_current_successful_sample():
     monitor._last_snapshot.fault = "sampling did not complete"
     monitor._last_snapshot.sample_valid = False
     assert monitor.observe_health().reason == "sampling did not complete"
+
+
+@pytest.mark.asyncio
+async def test_a_wired_memory_repair_observes_headroom_separately_from_reclaimed_bytes(monkeypatch, tmp_path):
+    from core.adaptation.adaptive_immunity import AdaptiveImmuneSystem
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.ops.metabolic_monitor import MetabolicMonitor
+    from core.runtime.resource_observation import SimulatedResourceObserver
+
+    memory = SimulatedResourceObserver(total_memory_bytes=1024**3, available_memory_bytes=128 * 1024**2)
+    monkeypatch.setattr("core.runtime.resource_observation.get_resource_observer", lambda: memory)
+    engine = AutopoiesisEngine()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    monitor = MetabolicMonitor.__new__(MetabolicMonitor)
+
+    def reclaim():
+        memory.configure_memory(available_bytes=256 * 1024**2)
+        return RecoveryEffect("owned allocation", "bytes", 128 * 1024**2, "Reclaimed allocation.")
+
+    monkeypatch.setattr(monitor, "_measure_reclamation", reclaim)
+    services = {"autopoiesis": engine, "metabolic_monitor": monitor}
+
+    class Container:
+        _services = services
+        @staticmethod
+        def peek(name, default=None):
+            return services.get(name, default)
+
+    auditor = IntegrationAuditor(service_resolver=services.get, container_cls=Container)
+    assert auditor.auto_wire_autopoiesis()["repair_handlers_added"] == ["global:reduce_load"]
+    assert engine.component_health_provider("global") is None
+
+    repair = await engine.request_repair("global", RepairStrategy.REDUCE_LOAD)
+    assert repair.success and repair.effect.change == 128 * 1024**2
+    assert (repair.health_before, repair.health_after) == (0.125, 0.25)
+    held = await engine.observe_recovery_health(repair)
+    assert held is not None and held.score == 0.25 and held.sampled_at > repair.finished_at_monotonic
+
+    immune = AdaptiveImmuneSystem(state_dir=tmp_path)
+    readings = await immune._sample_recovery_health(engine, repair)
+    assert immune._verify_repair_success(
+        raw_success=repair.success, health_before=repair.health_before, health_after=repair.health_after,
+        health_samples=readings,
+    )
+
+    memory.configure_memory(observation_available=False)
+    assert await engine.observe_recovery_health(repair) is None

@@ -280,7 +280,7 @@ class AutopoiesisEngine:
         self._probe_cursor = 0
         self._component_observations: dict[str, ComponentHealth] = {}
         #: For a component nothing monitors, what a repair of it is judged by, read before and after the repair only.
-        self._repair_measures: dict[tuple[RepairStrategy, str], Callable[[], float]] = {}
+        self._repair_measures: dict[tuple[RepairStrategy, str], HealthProbe] = {}
         self._component_snapshots: dict[str, deque[ComponentSnapshot]] = defaultdict(
             lambda: deque(maxlen=self._HEALTH_WINDOW)
         )
@@ -366,7 +366,7 @@ class AutopoiesisEngine:
         component: str,
         handler: Callable[[], Any],
         *,
-        measure: Callable[[], float] | None = None,
+        measure: HealthProbe | None = None,
     ) -> None:
         """Register a callable that performs a specific repair on a component.
 
@@ -378,9 +378,8 @@ class AutopoiesisEngine:
             strategy:  Which repair strategy this handler implements.
             component: Which component this handler is for.
             handler:   An async or sync callable.  If async, it will be awaited.
-            measure:   For a component nothing monitors, a reading from 0.0 to
-                       1.0 that the repair should raise: it is read before and
-                       after the repair, and the component is not monitored.
+            measure:   The action's independent health observation. It is read
+                       around the action and during verification.
         """
         key = (strategy, component)
         changed = self.repair_handler(strategy, component) is not handler or self._repair_measures.get(key) is not measure
