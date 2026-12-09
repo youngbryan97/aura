@@ -1,6 +1,7 @@
 """Prove which typed operand a declared action refers to and where it applies."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from core.cognition.what_each_input_is import (
@@ -12,15 +13,81 @@ from core.cognition.what_each_input_is import (
     _read_as_asked,
     _semantic_type,
     _written_in,
+    Held,
     held_in,
     requested_predicates,
     the_verbs_asked_of_her,
     what_each_input_is,
 )
 from core.runtime.argument_types import (
-    ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty, RecentCollection,
+    ArgumentRole, ArgumentType, DeliveryAudience, LiteralAction, LocatedAction, NamedOperation,
+    PrepositionalOperand, QuotedProperty, RecentCollection,
 )
 from core.runtime.pending_arguments import PendingArguments
+
+
+def read_named_operation(
+    form: Any, said: str, resolve: Callable[[ArgumentType, str], str | None],
+) -> tuple[dict[str, Any] | None, str, str]:
+    """Check one complete nominal operand against the capability's current inventory."""
+    written = _written_in(said)
+    plain, positions = _in_plain_words(said, written)
+    document, ahead = _read_as_asked(plain)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None, "", ""
+    root = next(document.sents).root
+    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
+        return None, "", ""
+    declarations = [(name, info, rule) for name, info in form.model_fields.items()
+                    for rule in _argument_metadata(info) if isinstance(rule, NamedOperation) and rule.predicate == root.lemma_]
+    if len(declarations) != 1:
+        return None, "", ""
+    field, info, action = declarations[0]
+    objects = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+    descriptors = [word for word in objects if word.lemma_ in {action.role, action.designation}]
+    if len(descriptors) > 1:
+        return None, "", ""
+    if descriptors:
+        descriptor, = descriptors
+        subjects = [word for word in objects if word != descriptor]
+        if not subjects:
+            subjects = [word for word in descriptor.children if word.dep_ in {"compound", "amod", "appos"}]
+    else:
+        subjects = objects
+    if not subjects:
+        return None, action.operation, "Which installed resource should Aura use?"
+    # A name may contain several spellings but is one contiguous constituent.
+    name_tokens = sorted({word for subject in subjects for word in subject.subtree
+                          if word.dep_ != "det" or "Art" not in word.morph.get("PronType")}, key=lambda word: word.i)
+    if (not name_tokens or tuple(document[name_tokens[0].i:name_tokens[-1].i + 1]) != tuple(name_tokens)
+            or any(word.pos_ not in {"NOUN", "PROPN", "ADJ", "NUM"} and word.tag_ != "HYPH" for word in name_tokens)):
+        return None, "", ""
+    begin = _back(written, name_tokens[0].idx - ahead)
+    end = _back(written, name_tokens[-1].idx + len(name_tokens[-1].text) - ahead)
+    index = positions.get(name_tokens[0].idx - ahead)
+    if index is not None:
+        sort, value, begin, end = written[index]
+        if sort != "quoted words" or len(name_tokens) != 1 or len(written) != 1:
+            return None, "", ""
+    elif written:
+        return None, "", ""
+    else:
+        value = said[begin:end]
+    covered = {root.i, *(word.i for word in descriptors), *(word.i for word in name_tokens)}
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    covered.update(word.i for word in document if word.head.i in covered and word.dep_ == "det"
+                   and "Art" in word.morph.get("PronType"))
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in document if word.idx >= ahead):
+        return None, "", ""
+    literal = Held(value, "words", action.role, "what was said", (begin, end))
+    valid, _ = _could_be(literal, info, action.operand_type)
+    identity = resolve(action.operand_type, value) if valid else None
+    if identity is None:
+        return None, action.operation, "The named resource could not be verified in the current inventory."
+    valid, accepted = _could_be(Held(identity, "words", action.role, "inventory"), info, action.operand_type)
+    if not valid or action.selector not in form.model_fields or action.selector == field:
+        return None, action.operation, "The observed resource does not fit this operation's contract."
+    return {field: accepted, action.selector: action.operation}, action.operation, ""
 
 
 def _instrumental_literal_action(

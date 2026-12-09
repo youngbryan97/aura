@@ -18,6 +18,7 @@ from core.runtime.argument_types import (
     ClauseContent,
     LiteralAction,
     LocatedAction,
+    NamedOperation,
     PrepositionalOperand,
 )
 from core.runtime.errors import record_degradation
@@ -30,7 +31,6 @@ from core.security.execution_authority import (
 )
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
-from core.utils.task_tracker import task_tracker
 
 logger = logging.getLogger("Skills.SovereignTerminal")
 
@@ -65,6 +65,7 @@ class TerminalInput(BaseModel):
     target: Annotated[
         str | None, LocatedAction("open", "in", "terminal", "view_file", ArgumentType.FILESYSTEM_PATH,
                                   result_format="text"),
+        NamedOperation("open", "app", "application", ArgumentType.ENTITY_NAME, "action", "open_app"),
     ] = Field(None, description="App name or file path (for 'open' actions).")
     cwd: Annotated[
         str | None, ArgumentType.FILESYSTEM_PATH, ArgumentRole("working directory"),
@@ -126,6 +127,13 @@ class SovereignTerminalSkill(BaseSkill):
         # Use workspace root as default CWD if available
         self.default_cwd = str(getattr(config.paths, "base_dir", os.getcwd()))
 
+    @staticmethod
+    def resolve_command_operand(kind: ArgumentType, name: str) -> str | None:
+        from core.runtime.app_target_resolution import exact_installed_app
+
+        app = exact_installed_app(name) if kind is ArgumentType.ENTITY_NAME else None
+        return app.name if app is not None else None
+
     async def execute(self, params: TerminalInput, context: dict[str, Any]) -> dict[str, Any]:
         """Unified entry point for all system operations."""
         if isinstance(params, dict):
@@ -144,7 +152,8 @@ class SovereignTerminalSkill(BaseSkill):
             elif action == "view_file":
                 return await self._view_file(params.target, context or {})
             elif action in ["open_app", "open_file"]:
-                return await self._open_target(params.target, action)
+                bound_app = action == "open_app" and (context or {}).get("route") == "chat.bound_operation"
+                return await self._open_target(params.target, action, bound_app=bound_app)
             elif action == "cd":
                 new_path = str(await asyncio.to_thread(_resolve_terminal_path, cwd, params.target or "."))
                 # Security shortcut: Ensure we stay in workspace if it's strictly enforced (optional for sovereign)
@@ -376,14 +385,27 @@ class SovereignTerminalSkill(BaseSkill):
             summary = f"{summary} ({signal[:140]})"
         return summary[:220]
 
-    async def _open_target(self, target: str, action: str) -> dict[str, Any]:
+    async def _open_target(self, target: str, action: str, *, bound_app: bool = False) -> dict[str, Any]:
         if not target:
             return {"ok": False, "error": "Open action requires a 'target'."}
-        
+
         system = platform.system()
         cmd = []
+        app = None
+        if bound_app:
+            from core.runtime.app_target_resolution import exact_installed_app
+            from core.runtime.desktop_action_gateway import _refuse_if_untrusted_context
+
+            refusal = _refuse_if_untrusted_context("open_app", "sovereign_terminal")
+            if refusal is not None:
+                return {**refusal, "status": "refused", "error": refusal["stderr"]}
+            app = await asyncio.to_thread(exact_installed_app, target, refresh=True)
+            if app is None or system != "Darwin":
+                return {"ok": False, "status": "application_not_found", "error": "The exact app could not be verified before launch."}
         if system == "Darwin":
-            if action == "open_app":
+            if app is not None:
+                cmd = ["open", app.path]
+            elif action == "open_app":
                 cmd = ["open", "-a", target]
             else:
                 cmd = ["open", target]
@@ -407,28 +429,35 @@ class SovereignTerminalSkill(BaseSkill):
 
         logger.info("Launching %s: %s", action, target)
         try:
-            # Tracking open actions too
-            with task_tracker.track("system_open", details={"target": target}):
-                process = await get_subprocess_gateway().spawn_async(
-                    cmd,
-                    source="tool_execution:sovereign_terminal.open",
-                    accelerator_capability="auto",
+            try:
+                result = await get_subprocess_gateway().run_async(
+                    cmd, timeout=10, capture_output=True, source="tool_execution:sovereign_terminal.open",
+                    accelerator_capability="none",
                 )
-                await process.wait()
-                if process.returncode != 0:
-                    return {
-                        "ok": False,
-                        "error": (
-                            f"'{' '.join(cmd)}' exited {process.returncode} — "
-                            f"{target} was NOT opened (missing app or bad target?)."
-                        ),
-                        "governance": verdict.receipt(),
-                    }
-                return {
-                    "ok": True,
-                    "summary": f"Target {target} opened successfully.",
-                    "governance": verdict.receipt(),
-                }
+            except (TimeoutError, subprocess.TimeoutExpired):
+                return {"ok": False, "retry_safe": False, "manual_reconciliation_required": True,
+                        "error": "The open attempt timed out. Check what opened before retrying.",
+                        "governance": verdict.receipt()}
+            if result.returncode != 0:
+                return {"ok": False, "error": f"The system refused to open {target} (exit {result.returncode}).",
+                        "governance": verdict.receipt()}
+            if app is None:
+                return {"ok": True, "summary": f"Target {target} opened successfully.", "governance": verdict.receipt()}
+
+            from core.runtime.app_target_resolution import installed_app_is_running
+
+            deadline = asyncio.get_running_loop().time() + 3.0
+            while True:
+                running = await asyncio.to_thread(installed_app_is_running, app)
+                if running is True:
+                    return {"ok": True, "effect_verified": True, "message": f"{app.name} is open.",
+                            "app_path": app.path, "governance": verdict.receipt()}
+                if running is None or asyncio.get_running_loop().time() >= deadline:
+                    return {"ok": False, "transport_succeeded": True, "retry_safe": False,
+                            "manual_reconciliation_required": True,
+                            "error": "The system accepted the launch. Aura could not verify that the app is running.",
+                            "governance": verdict.receipt()}
+                await asyncio.sleep(0.1)
         except (RuntimeError, TimeoutError, AttributeError) as e:
             record_degradation('sovereign_terminal', e)
             return {"ok": False, "error": f"Failed to open target: {e}"}

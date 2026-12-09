@@ -1922,6 +1922,33 @@ async def test_recent_inbox_reads_a_bounded_snapshot_and_reports_observed_previe
         assert "Showing 1 of 2" in payload["response"]
 
 
+def test_named_app_binding_requires_one_current_inventory_identity(monkeypatch):
+    from core.runtime import app_target_resolution as apps
+    from core.skills.sovereign_terminal import SovereignTerminalSkill
+    from interface.routes.chat_bound_operation import _read_operations
+
+    known = [apps.InstalledApp("Calculator", "/mock/Calculator.app"),
+             apps.InstalledApp("Activity Monitor", "/mock/Activity Monitor.app")]
+    monkeypatch.setattr(apps, "installed_app_inventory", lambda **_: tuple(known))
+    registration = _registration(SovereignTerminalSkill, "privileged_mutation")
+    catalog = {registration.name: registration}
+    for said, expected in (
+        ("Open the Calculator app", "Calculator"),
+        ("Open Activity Monitor", "Activity Monitor"),
+        ('Open the "Activity Monitor" application', "Activity Monitor"),
+    ):
+        (reading,) = _read_operations(said, catalog)
+        assert reading.effect_scope == "privileged_mutation" and reading.operation == "open_app"
+        assert reading.arguments["target"] == expected
+    known.append(apps.InstalledApp("Calculator", "/mock/other/Calculator.app"))
+    for said in (
+        "Open the Calculator app", "Open Calculato", "Open Activity Monitor and Calculator",
+        "Did you open Activity Monitor?", "Open Activity Monitor on a different computer",
+        "Do not open Activity Monitor", "Open Activity Monitor if it is already installed",
+    ):
+        assert not any(item.arguments is not None for item in _read_operations(said, catalog)), said
+
+
 def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monkeypatch):
     from core.cognition.invoking_herself import bind_registered_command
     from core.runtime.argument_types import ArgumentType

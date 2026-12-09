@@ -499,7 +499,9 @@ def bind_registered_command(
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping):
         return None, "", ""
-    if not any(isinstance(value, Mapping) and "auraCommandOperand" in value for value in properties.values()):
+    command_declared = any(isinstance(value, Mapping) and "auraCommandOperand" in value for value in properties.values())
+    identity_declared = any(isinstance(value, Mapping) and "auraNamedOperation" in value for value in properties.values())
+    if not (command_declared or identity_declared):
         return None, "", ""
     if markdown_fences(request) or extract_supplied_material(request).has_material:
         return None, "", ""
@@ -508,7 +510,12 @@ def bind_registered_command(
     form = form_of(meta)
     if not callable(resolve) or form is None:
         return None, "", ""
-    supplied, operation, gap = bind_named_command(form, request, resolve, on_pending=on_pending)
+    supplied, operation, gap = (bind_named_command(form, request, resolve, on_pending=on_pending)
+                                if command_declared else (None, "", ""))
+    if not operation and identity_declared:
+        from core.cognition.located_arguments import read_named_operation
+
+        supplied, operation, gap = read_named_operation(form, request, resolve)
     if supplied is None:
         return None, operation, gap
     validated, detail = _validated_skill_arguments(meta, given=supplied, inquiry="")

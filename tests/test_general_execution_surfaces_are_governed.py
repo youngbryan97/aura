@@ -327,7 +327,7 @@ async def test_opening_an_arbitrary_app_is_authorized(wired, monkeypatch):
     from core.skills import sovereign_terminal
 
     class _Blown:
-        async def spawn_async(self, *a, **k):
+        async def run_async(self, *a, **k):
             raise AssertionError("a refused app launch was executed")
 
     monkeypatch.setattr(
@@ -338,6 +338,47 @@ async def test_opening_an_arbitrary_app_is_authorized(wired, monkeypatch):
     result = await skill._open_target("Calculator", "open_app")
 
     assert result["ok"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("observed", [True, None])
+async def test_bound_app_launch_rechecks_inventory_and_verifies_the_open_bundle(monkeypatch, observed):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from core.runtime import app_target_resolution as apps
+    from core.runtime import desktop_action_gateway as desktop
+    from core.skills import sovereign_terminal as terminal
+
+    app = apps.InstalledApp("Calculator", "/mock/Calculator.app")
+    lookup = Mock(return_value=app)
+    monkeypatch.setattr(apps, "exact_installed_app", lookup)
+    monkeypatch.setattr(apps, "installed_app_is_running", lambda requested: observed if requested == app else False)
+    provenance = Mock(return_value=None)
+    monkeypatch.setattr(desktop, "_refuse_if_untrusted_context", provenance)
+    monkeypatch.setattr(terminal.platform, "system", lambda: "Darwin")
+    verdict = SimpleNamespace(approved=True, receipt=lambda: {"reason": "test grant"})
+    authorize = AsyncMock(return_value=verdict)
+    launch = AsyncMock(return_value=SimpleNamespace(returncode=0))
+    release = Mock()
+    monkeypatch.setattr(terminal, "authorize_execution", authorize)
+    monkeypatch.setattr(terminal, "release_execution", release)
+    monkeypatch.setattr(terminal, "get_subprocess_gateway", lambda: SimpleNamespace(run_async=launch))
+    skill = terminal.SovereignTerminalSkill()
+    parameters = terminal.TerminalInput(action="open_app", target=app.name)
+    outcome = await skill.execute(parameters, {"route": "chat.bound_operation"})
+    lookup.assert_called_once_with(app.name, refresh=True)
+    assert authorize.await_args.args == (terminal.KIND_OPEN, ["open", app.path])
+    assert launch.await_args.args == (["open", app.path],)
+    release.assert_called_once()
+    assert outcome["ok"] is (observed is True)
+    assert outcome.get("effect_verified", False) is (observed is True)
+    assert outcome.get("manual_reconciliation_required", False) is (observed is None)
+
+    provenance.return_value = {"ok": False, "stderr": "Untrusted context", "refused": "untrusted_context"}
+    refused = await skill.execute(parameters, {"route": "chat.bound_operation"})
+    assert refused["status"] == "refused" and refused["ok"] is False
+    assert launch.await_count == authorize.await_count == 1
 
 
 # ─────────────────────────────────────────────── the MCP client actually asks

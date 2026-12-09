@@ -147,6 +147,27 @@ class CommandOperand:
 
 
 @dataclass(frozen=True, slots=True)
+class NamedOperation:
+    """An operation whose complete direct object names an inventory resource."""
+
+    predicate: str
+    role: str
+    designation: str
+    operand_type: ArgumentType
+    selector: str
+    operation: str
+
+    def __post_init__(self) -> None:
+        if any(not term.isalpha() or term != term.casefold() for term in (self.predicate, self.role, self.designation)):
+            raise ValueError("a named operation needs canonical grammatical terms")
+        if not self.selector.isidentifier() or not self.operation.isidentifier():
+            raise ValueError("a named operation needs a declared selector and action")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraNamedOperation": self.operation}
+
+
+@dataclass(frozen=True, slots=True)
 class UnresolvedEndpoint:
     """A request to check a named type of endpoint requires a literal address."""
 

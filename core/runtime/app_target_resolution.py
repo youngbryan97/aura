@@ -13,6 +13,7 @@ import difflib
 import logging
 import os
 import time
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -258,6 +259,35 @@ def _resolve_from_inventory(
     )
 
 
+def exact_installed_app(
+    name: str, *, installed_apps: Iterable[InstalledApp] | None = None, refresh: bool = False,
+) -> InstalledApp | None:
+    """Return one concrete bundle for the stated name without lexical correction."""
+    def spelling(value: str) -> str:
+        return unicodedata.normalize("NFC", value.strip()).casefold().removesuffix(".app")
+
+    wanted = spelling(name)
+    inventory = installed_app_inventory(refresh=refresh) if installed_apps is None else installed_apps
+    matches = {app.path: app for app in inventory if wanted and spelling(app.name) == wanted}
+    return next(iter(matches.values())) if len(matches) == 1 else None
+
+
+def installed_app_is_running(app: InstalledApp) -> bool | None:
+    """Observe the exact bundle among running applications, independently of launch status."""
+    try:
+        from AppKit import NSWorkspace
+
+        expected = Path(app.path).resolve()
+        running_apps = NSWorkspace.sharedWorkspace().runningApplications()
+        for candidate in running_apps or ():
+            url = candidate.bundleURL()
+            if url is not None and not candidate.isTerminated() and Path(str(url.path())).resolve() == expected:
+                return True
+        return False
+    except (ImportError, AttributeError, OSError, RuntimeError, ValueError):
+        return None
+
+
 def resolve_installed_app_target(
     value: str,
     *,
@@ -286,6 +316,8 @@ def resolve_installed_app_target(
 __all__ = [
     "AppTargetResolution",
     "InstalledApp",
+    "exact_installed_app",
     "installed_app_inventory",
+    "installed_app_is_running",
     "resolve_installed_app_target",
 ]
