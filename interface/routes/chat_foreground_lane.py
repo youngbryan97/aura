@@ -244,43 +244,11 @@ def _foreground_timeout_for_lane(
 
 
 def _boot_is_still_in_progress(phases: Any) -> bool:
-    """True only while a boot is demonstrably running and moving.
-
-    "Not ready" is not the same as "booting". A fresh BootPhases that has
-    never transitioned — every unit test, and any process where the boot
-    machinery never ran — reports STARTING forever, and waiting on it would
-    hang the turn for the whole budget. Boot is in progress only when it has
-    actually made a transition, and made one recently.
-    """
-    if phases is None:
-        return False
+    """Wait on an owned boot with recent progress, even before its first organ is ready."""
     try:
-        if phases.ready():
-            return False
-        # NOT `last_change is None`. That field holds a human-readable string
-        # ("organ: starting -> ready") which BootPhases only sets once some
-        # organ has actually transitioned, so it is None during EARLY boot —
-        # exactly the window where a turn most needs to wait.
-        #
-        # LIVE 2026-08-17: the first message typed after launch was answered
-        # with "the live answer lane could not finish preparing", and the
-        # "waiting up to Ns for boot" line was logged ZERO times, because this
-        # predicate returned False before it ever reached the timestamp it
-        # wanted. Ten seconds later the same message served normally.
-        #
-        # The intent — do not wait on machinery that never ran — is carried by
-        # last_transition_at, which BootPhases initialises to started_at and
-        # bumps on every transition. If nothing is running, it is stale, and
-        # the staleness check below already declines to wait.
-        last_transition = float(getattr(phases, "last_transition_at", 0.0) or 0.0)
-    # not a failure: phases that will not report their last transition cannot be
-    # waited on, and the docstring above says the staleness check
-    # declines to wait.
+        return bool(phases is not None and phases.boot_in_progress(stall_s=_BOOT_TRANSITION_STALL_S))
     except _CHAT_RECOVERABLE_ERRORS:
         return False
-    if last_transition <= 0.0:
-        return False
-    return (time.time() - last_transition) < _BOOT_TRANSITION_STALL_S
 
 
 async def _fallback_conversation_messages(text: str) -> list[dict[str, str]]:

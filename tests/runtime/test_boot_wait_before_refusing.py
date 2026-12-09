@@ -1,84 +1,68 @@
-"""A turn typed during boot must wait, not be answered with a refusal.
-
-LIVE 2026-08-17. The first message after launch got "the live answer lane could
-not finish preparing before a reasoning turn began." Ten seconds later the same
-message served normally. The log line that announces a boot wait — "waiting up
-to Ns for boot rather than failing the turn" — appeared ZERO times, so the turn
-never waited at all.
-
-The predicate guarding that wait short-circuited on `last_change is None`.
-BootPhases sets `last_change` to a human-readable string ("organ: a -> b") only
-once some organ has transitioned, so it is None during early boot: the exact
-window the wait exists for. Meanwhile `last_transition_at` was validly set.
-
-The API server accepts chat the moment the port binds — the log says so
-outright, "GUI launchable while boot_phase=conversation_warming ready=False" —
-so this is what a user typing immediately after launch actually hits.
-"""
+"""Chat waits only while the launcher owns a progressing boot."""
 
 from __future__ import annotations
 
-import time
+from types import SimpleNamespace
 
-from interface.routes.chat import _boot_is_still_in_progress
+import pytest
 
-
-class _Phases:
-    def __init__(self, *, ready: bool, last_change, last_transition_at: float) -> None:
-        self._ready = ready
-        self.last_change = last_change
-        self.last_transition_at = last_transition_at
-
-    def ready(self) -> bool:
-        return self._ready
+from core.runtime import boot_phases
+from interface.routes import chat_foreground_lane as lane
 
 
-def test_early_boot_waits_even_before_any_organ_transitions() -> None:
-    """The regression: last_change is None here, and this is when to wait."""
-    phases = _Phases(ready=False, last_change=None, last_transition_at=time.time())
-
-    assert _boot_is_still_in_progress(phases) is True
-
-
-def test_a_transitioning_boot_still_waits() -> None:
-    phases = _Phases(
-        ready=False,
-        last_change="cortex: starting -> warming",
-        last_transition_at=time.time(),
-    )
-
-    assert _boot_is_still_in_progress(phases) is True
+def test_allocating_status_does_not_start_boot() -> None:
+    phases = boot_phases.BootPhases()
+    assert phases.snapshot().state == "starting"
+    phases.note_boot_progress()
+    assert not lane._boot_is_still_in_progress(phases)
 
 
-def test_a_ready_runtime_does_not_wait() -> None:
-    phases = _Phases(ready=True, last_change=None, last_transition_at=time.time())
-
-    assert _boot_is_still_in_progress(phases) is False
-
-
-def test_a_stalled_boot_does_not_hold_the_turn() -> None:
-    """Machinery that never ran must not hang the turn for its whole budget."""
-    phases = _Phases(ready=False, last_change=None, last_transition_at=time.time() - 3600)
-
-    assert _boot_is_still_in_progress(phases) is False
+def test_early_boot_waits_before_an_organ_transitions() -> None:
+    phases = boot_phases.BootPhases()
+    with phases.booting():
+        assert phases.last_change is None
+        assert lane._boot_is_still_in_progress(phases)
+    assert not lane._boot_is_still_in_progress(phases)
 
 
-def test_an_unset_timestamp_does_not_wait() -> None:
-    phases = _Phases(ready=False, last_change=None, last_transition_at=0.0)
+def test_stalled_boot_releases_chat_until_progress_resumes(monkeypatch) -> None:
+    phases = boot_phases.BootPhases()
+    clock = SimpleNamespace(monotonic=lambda: 10.0)
+    monkeypatch.setattr(boot_phases, "time", clock)
+    with phases.booting():
+        clock.monotonic = lambda: 10.0 + lane._BOOT_TRANSITION_STALL_S
+        assert not lane._boot_is_still_in_progress(phases)
+        phases.note_boot_progress()
+        assert lane._boot_is_still_in_progress(phases)
 
-    assert _boot_is_still_in_progress(phases) is False
+
+def test_failed_nested_boot_releases_both_owners() -> None:
+    phases = boot_phases.BootPhases()
+    with pytest.raises(RuntimeError, match="boot failed"), phases.booting():
+        with pytest.raises(RuntimeError, match="boot failed"), phases.booting():
+            raise RuntimeError("boot failed")
+        assert lane._boot_is_still_in_progress(phases)
+        raise RuntimeError("boot failed")
+    assert not lane._boot_is_still_in_progress(phases)
 
 
-def test_no_phases_object_does_not_wait() -> None:
-    assert _boot_is_still_in_progress(None) is False
+@pytest.mark.asyncio
+async def test_chat_waits_for_the_gate_only_during_an_owned_boot(monkeypatch) -> None:
+    phases = boot_phases.BootPhases()
+    monkeypatch.setattr(boot_phases, "get_boot_phases", lambda: phases)
+    gate = SimpleNamespace(ensure_foreground_ready=object())
+    current = None
+    waits = []
 
+    async def wait(seconds: float) -> None:
+        nonlocal current
+        waits.append(seconds)
+        current = gate
 
-def test_a_raising_phases_object_is_safe() -> None:
-    class _Broken:
-        last_change = None
-        last_transition_at = 0.0
-
-        def ready(self):
-            raise RuntimeError("boot machinery down")
-
-    assert _boot_is_still_in_progress(_Broken()) is False
+    monkeypatch.setattr(lane, "resolve_inference_gate", lambda: current)
+    monkeypatch.setattr(lane, "asyncio", SimpleNamespace(sleep=wait))
+    assert await lane._await_foreground_gate(budget_s=1.0) is None
+    assert waits == []
+    with phases.booting():
+        assert await lane._await_foreground_gate(budget_s=1.0) is gate
+    assert len(waits) == 1

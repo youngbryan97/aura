@@ -2256,11 +2256,14 @@ async def boot_aura_runtime(
     except (ImportError, RuntimeError) as _mode_exc:
         record_degradation("aura_main", _mode_exc)
         logger.warning("Runtime mode validation skipped: %s", _mode_exc)
-    return await _boot_runtime_orchestrator(
-        ready_label=resolved_ready_label,
-        readiness_context=readiness_context or f"{profile}_boot",
-        profile=profile,
-        artifact_root=artifact_root,
+    from core.runtime.boot_phases import get_boot_phases
+
+    with get_boot_phases().booting():
+        return await _boot_runtime_orchestrator(
+            ready_label=resolved_ready_label,
+            readiness_context=readiness_context or f"{profile}_boot",
+            profile=profile,
+            artifact_root=artifact_root,
         )
 
 
@@ -2279,8 +2282,10 @@ def _mark_runtime_boot_phase(name: str) -> float:
     """Record one canonical boot segment without risking the boot path."""
 
     try:
+        from core.runtime.boot_phases import get_boot_phases
         from core.runtime.boot_profile import get_boot_profiler
 
+        get_boot_phases().note_boot_progress()
         return float(get_boot_profiler().mark(name))
     except _AURA_MAIN_BOUNDARY_ERRORS:
         return 0.0
@@ -3426,6 +3431,9 @@ async def run_desktop(
         owner.set_observer(_observe_desktop_shutdown)
         owner.install()
 
+        from core.runtime.boot_phases import get_boot_phases
+
+        early_boot = contextlib.ExitStack()
         shutdown_reason = "desktop_exit"
         try:
             if owner.requested:
@@ -3434,6 +3442,7 @@ async def run_desktop(
             # Start the API before the heavy orchestrator boot. A live desktop
             # session must always expose the health/boot surface, even when the
             # mind stack is still warming or a post-boot artifact stalls.
+            early_boot.enter_context(get_boot_phases().booting())
             logger.info("Starting API server before desktop orchestrator boot...")
             api_task = tracker.create_task(_run_api_server(), name="api_server")
             logger.info("API server task created before orchestrator boot.")
@@ -3467,6 +3476,7 @@ async def run_desktop(
                 name="desktop.runtime_boot",
             )
             orchestrator = await boot_task
+            early_boot.close()
             boot_task = None
             if owner.requested:
                 return
@@ -3633,6 +3643,7 @@ async def run_desktop(
                 raise
             logger.info("Desktop boot interrupted by root shutdown request.")
         finally:
+            early_boot.close()
             if owner.first_reason:
                 shutdown_reason = owner.first_reason
             try:

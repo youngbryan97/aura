@@ -25,7 +25,10 @@ input.
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
@@ -63,6 +66,9 @@ class BootSnapshot:
 
 class BootPhases:
     def __init__(self) -> None:
+        self._boot_lock = threading.Lock()
+        self._boot_owners = 0
+        self._boot_progress_at = 0.0
         self.state: BootState = BootState.STARTING
         self.started_at = time.time()
         self.last_transition_at = self.started_at
@@ -74,6 +80,27 @@ class BootPhases:
             "voice": "waiting",
             "autonomy": "paused",
         }
+
+    @contextmanager
+    def booting(self) -> Iterator[None]:
+        """The launcher owns this lifecycle from admission to completion or cancellation."""
+        with self._boot_lock:
+            self._boot_owners += 1
+            self._boot_progress_at = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._boot_lock:
+                self._boot_owners -= 1
+
+    def note_boot_progress(self) -> None:
+        with self._boot_lock:
+            if self._boot_owners:
+                self._boot_progress_at = time.monotonic()
+
+    def boot_in_progress(self, *, stall_s: float) -> bool:
+        with self._boot_lock:
+            return self._boot_owners > 0 and time.monotonic() - self._boot_progress_at < stall_s
 
     def update_organ(self, organ: str, state: str) -> None:
         prev = self.organs.get(organ)
@@ -153,13 +180,15 @@ class BootPhases:
 
 
 _PHASES: Optional[BootPhases] = None
+_PHASES_LOCK = threading.Lock()
 
 
 def get_boot_phases() -> BootPhases:
     global _PHASES
-    if _PHASES is None:
-        _PHASES = BootPhases()
-    return _PHASES
+    with _PHASES_LOCK:
+        if _PHASES is None:
+            _PHASES = BootPhases()
+        return _PHASES
 
 
 __all__ = ["BootState", "BootSnapshot", "BootPhases", "get_boot_phases"]
