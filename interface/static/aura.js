@@ -1860,7 +1860,9 @@ function conversationEntriesToMessages(entries) {
         if (typeof answered === 'string' && answered.trim()) {
             out.push({ role: 'aura', text: answered, metadata: withEntryTimestamp(entry.metadata, entry) });
         } else if (entry.unanswered && typeof entry.notice === 'string' && entry.notice.trim()) {
-            const metadata = withEntryTimestamp({ system: true, diagnostic: true }, entry);
+            const metadata = withEntryTimestamp({
+                system: true, diagnostic: true, bindingReplyTo: entry.binding_reply_to,
+            }, entry);
             if (entry.id) {
                 metadata.historyTurnId = `${entry.id}:notice`;
                 metadata.historyParentId = String(entry.id);
@@ -3384,7 +3386,8 @@ function setChatBindingReply(key) {
 }
 
 function renderBindingReply(node, key) {
-    if (!key || node.querySelector('[data-binding-reply-key]')) return;
+    if (typeof key !== 'string' || !/^[A-Za-z0-9._:-]{1,240}$/.test(key)
+        || node.querySelector('[data-binding-reply-key]')) return;
     const section = document.createElement('div');
     section.className = 'msg-attachments';
     const button = document.createElement('button');

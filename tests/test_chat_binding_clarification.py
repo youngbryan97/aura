@@ -430,6 +430,18 @@ async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(mon
     conflict, _ = await submit("4 seconds.", "continuation-final-answer", reply_to="other-clarification")
     assert conflict == 409 and len(calls) == 1
 
+    # A restarted desktop receives a different runtime-issued epoch on the
+    # same authenticated transcript. It can explicitly answer the held request.
+    desktop_epoch = "test:deadbeef:00000001"
+    monkeypatch.setattr(chat._chat_preflight, "_conversation_session_id", lambda _host: desktop_epoch)
+    desktop_key = "continuation-before-restart"
+    _, desktop_question = await submit("Estimate 'lamp'.", desktop_key, session=None)
+    assert desktop_question["binding_missing"] == ["interval_s"]
+    desktop_epoch = "test:feedbeef:00000002"
+    _, desktop_answer = await submit("3 seconds.", "continuation-after-restart", reply_to=desktop_key, session=None)
+    assert json.loads(desktop_answer["response"]) == {"joules": 60.0}
+    assert len(calls) == 2
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("governed_result", "expected"), [

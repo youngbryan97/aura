@@ -57,6 +57,8 @@ async def ui_conversation_snapshot(
                         metadata = record.get("metadata")
                         if isinstance(metadata, dict) and isinstance(metadata.get("runtime_notice"), str):
                             record["notice"] = metadata["runtime_notice"]
+                            if surface == "owner" and metadata.get("binding_reply_to"):
+                                record["binding_reply_to"] = metadata["binding_reply_to"]
                     visible.append(record)
             return visible[-limit:]
 
@@ -94,6 +96,8 @@ async def ui_conversation_snapshot(
             "session_id": entry.get("session_id", ""),
             "status": "complete",
             **({"unanswered": True, "notice": entry["notice"]} if entry.get("unanswered") else {}),
+            **({"binding_reply_to": entry["binding_reply_to"]}
+               if surface == "owner" and entry.get("unanswered") and entry.get("binding_reply_to") else {}),
             # What she said after it unasked: dropped here, her remarks never reached either window after a restart.
             "said_after": list(entry.get("said_after") or []),
             "said_after_ids": list(entry.get("said_after_ids") or []),

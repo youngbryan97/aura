@@ -59,18 +59,22 @@ async def test_bootstrap_restores_full_exchange_and_original_identity(history_st
 
 
 @pytest.mark.asyncio
-async def test_a_replayed_terminal_notice_restores_the_original_user_message(history_store, monkeypatch):
+@pytest.mark.parametrize("resumable", (False, True))
+async def test_a_replayed_terminal_notice_restores_the_original_user_message(history_store, monkeypatch, resumable):
     from interface.routes import chat_preflight
 
-    history_store.record_turn("user", "What did you try?", session_id=DESKTOP, cid="unanswered:user",
+    exchange_id = "held-operation" if resumable else "unanswered"
+    history_store.record_turn("user", "What did you try?", session_id=DESKTOP, cid=f"{exchange_id}:user",
                               principal_id="owner-a", principal_surface="owner")
     history_store.record_turn("user", "A pending follow-up", session_id=DESKTOP, cid="pending:user",
                               principal_id="owner-a", principal_surface="owner")
     monkeypatch.setattr(chat_preflight, "_conversation_log", chat_memory_state._conversation_log)
-    capture = chat_preflight.TerminalExchangeCapture({"unanswered": {
+    capture = chat_preflight.TerminalExchangeCapture({exchange_id: {
         "session": DESKTOP, "principal": "owner-a", "surface": "owner", "user": "What did you try?",
     }})
     payload = {"response": "", "notice": "No reply formed for that message.", "said_by": "runtime"}
+    if resumable:
+        payload.update(awaiting_input=True, binding_continuation={"operation": "estimate"}, idempotency_key="reply-key")
     wrong_principal = _CHAT_REQUEST_PRINCIPAL.set("owner-b")
     try:
         assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
@@ -80,8 +84,9 @@ async def test_a_replayed_terminal_notice_restores_the_original_user_message(his
     chat_memory_state._conversation_log.clear()
 
     row, = await chat_history.recent_ui_conversation(owner_request())
-    assert row["id"] == "unanswered" and row["user"] == "What did you try?"
+    assert row["id"] == exchange_id and row["user"] == "What did you try?"
     assert row["aura"] == "" and row["unanswered"] is True and row["notice"] == payload["notice"]
+    assert row.get("binding_reply_to") == ("reply-key" if resumable else None)
     assert await chat_memory_state._load_durable_conversation_exchanges(limit=10, session_id=DESKTOP) == []
 
 

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from core.cognition.invoking_herself import _validated_skill_arguments, discoverable_skills, form_of
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.runtime_notice import the_runtimes_notice
+from core.conversation.transcript_scope import desktop_transcript_host, is_desktop_epoch
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.runtime.chat_delivery_journal import (
     ChatDeliveryJournalError,
@@ -35,6 +36,15 @@ from interface.routes.chat_pending_arguments import serve_pending_arguments
 _RESUMABLE_EFFECTS = frozenset({"pure_compute", "read_only"})
 
 
+def _continuation_scope(session_id: str) -> str:
+    """Recognize the durable desktop transcript across runtime-issued epochs."""
+    if is_desktop_epoch(session_id):
+        identity = f"desktop:{desktop_transcript_host(session_id)}"
+    else:
+        identity = f"session:{session_id}"
+    return sha256(identity.encode()).hexdigest()
+
+
 def continuation_receipt(registration: Any, pending: PendingArguments, session_id: str) -> dict[str, Any] | None:
     """Keep only a declared, scoped operation with an established selector."""
     form = form_of(registration, load_class=False) or form_of(registration)
@@ -49,7 +59,7 @@ def continuation_receipt(registration: Any, pending: PendingArguments, session_i
     if operation != pending.operation.casefold() or scope not in _RESUMABLE_EFFECTS:
         return None
     return {
-        "session": sha256(session_id.encode()).hexdigest(),
+        "session": _continuation_scope(session_id),
         "schema": canonical_request_hash(form.model_json_schema()),
         "contract_version": getattr(registration, "contract_version", "1"),
         "implementation": getattr(registration, "source_sha256", ""),
@@ -106,7 +116,7 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
         return await unavailable("The original operation could not be recovered.")
     response = record.response if record is not None and record.state is DeliveryState.COMPLETED else None
     saved = response.get("binding_continuation") if response and response.get("awaiting_input") is True else None
-    if not isinstance(saved, dict) or saved.get("session") != sha256(scope.session_id.encode()).hexdigest():
+    if not isinstance(saved, dict) or saved.get("session") != _continuation_scope(scope.session_id):
         return await unavailable("There is no matching pending operation in this conversation.")
     name = response.get("binding_capability")
     registration = discoverable_skills().get(name) if isinstance(name, str) else None

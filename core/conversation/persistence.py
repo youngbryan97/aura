@@ -79,7 +79,8 @@ CREATE INDEX IF NOT EXISTS idx_sessions_active ON sessions(last_active DESC);
 
 CREATE TABLE IF NOT EXISTS conversation_terminal_notices (
     user_turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
-    notice       TEXT NOT NULL
+    notice       TEXT NOT NULL,
+    binding_reply_to TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS turn_revisions (
@@ -337,6 +338,9 @@ class ConversationPersistence:
         with self._write_lock, connecting(self._connect()) as con:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(_SCHEMA)
+            notice_columns = {str(row[1]) for row in con.execute("PRAGMA table_info(conversation_terminal_notices)")}
+            if "binding_reply_to" not in notice_columns:
+                con.execute("ALTER TABLE conversation_terminal_notices ADD COLUMN binding_reply_to TEXT NOT NULL DEFAULT ''")
             existing_columns = {
                 str(row[1])
                 for row in con.execute("PRAGMA table_info(conversation_memory_outbox)")
@@ -1263,6 +1267,7 @@ class ConversationPersistence:
     def record_terminal_notice(
         self, *, session_id: str, exchange_id: str, user: str, notice: str,
         principal_id: str, principal_surface: str,
+        binding_reply_to: str = "",
     ) -> None:
         """Attach a sealed runtime outcome to its exact authorized user turn."""
         principal, surface = _principal_binding(principal_id, principal_surface)
@@ -1289,13 +1294,20 @@ class ConversationPersistence:
                 return
             turn_id = rows[0]["id"]
             existing = con.execute(
-                "SELECT notice FROM conversation_terminal_notices WHERE user_turn_id = ?", (turn_id,),
+                "SELECT notice, binding_reply_to FROM conversation_terminal_notices WHERE user_turn_id = ?", (turn_id,),
             ).fetchone()
             if existing is not None:
                 if existing["notice"] != notice:
                     raise ValueError("terminal notice differs from the original outcome")
+                if binding_reply_to:
+                    if existing["binding_reply_to"] and existing["binding_reply_to"] != binding_reply_to:
+                        raise ValueError("terminal notice belongs to a different binding")
+                    if not existing["binding_reply_to"]:
+                        con.execute("UPDATE conversation_terminal_notices SET binding_reply_to = ? WHERE user_turn_id = ?",
+                                    (binding_reply_to, turn_id))
+                        self._commit_history(con)
                 return
-            con.execute("INSERT INTO conversation_terminal_notices VALUES (?, ?)", (turn_id, notice))
+            con.execute("INSERT INTO conversation_terminal_notices VALUES (?, ?, ?)", (turn_id, notice, binding_reply_to))
             self._commit_history(con)
 
     def get_session_history(
@@ -1501,7 +1513,7 @@ class ConversationPersistence:
             where += " AND t.origin IS NOT ?"
             parameters = (*parameters, WORK_ORIGIN)
         direction = "ASC" if earliest else "DESC"
-        notice_column = ", n.notice AS terminal_notice " if include_terminal_notices else " "
+        notice_column = ", n.notice AS terminal_notice, n.binding_reply_to " if include_terminal_notices else " "
         notice_join = ("LEFT JOIN conversation_terminal_notices n ON n.user_turn_id = t.id "
                        if include_terminal_notices else "")
         rows = con.execute(
@@ -1525,6 +1537,8 @@ class ConversationPersistence:
             item.pop("history_position")
             if item.get("terminal_notice") is None:
                 item.pop("terminal_notice", None)
+            if not item.get("binding_reply_to"):
+                item.pop("binding_reply_to", None)
             item["metadata"] = _turn_metadata(item.pop("metadata_json", "{}"))
             item["revision"] = int(item.get("revision") or 1)
             item["content_sha256"] = str(

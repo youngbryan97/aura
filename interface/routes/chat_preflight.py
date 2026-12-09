@@ -112,7 +112,7 @@ async def finalize_terminal_exchanges(
 
         # Older terminal records put the runtime text in their response field.
         notice = str(payload.get("notice") or reply).strip()
-        return await close_unanswered_exchanges(capture, {"notice": notice}) if notice else not capture.exchanges
+        return await close_unanswered_exchanges(capture, {**payload, "notice": notice}) if notice else not capture.exchanges
     committed = True
     token = _TERMINAL_EXCHANGES.set(None)
     try:

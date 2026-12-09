@@ -2021,6 +2021,7 @@ def _load_durable_conversation_exchanges_sync(
                     "session_id": str(state.get("session_id") or "")[:64],
                     "unanswered": True,
                     "notice": notice,
+                    **({"binding_reply_to": user_row["binding_reply_to"]} if user_row.get("binding_reply_to") else {}),
                 }))
             continue
         aura_metadata = aura_row.get("metadata")

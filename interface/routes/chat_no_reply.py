@@ -10,6 +10,7 @@ person's words with no reply of hers.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -29,7 +30,7 @@ from interface.routes.chat_common import (
 logger = logging.getLogger("Aura.Server.Chat")
 
 
-async def close_unanswered(exchange_id: str | None, user_message: str, *, notice: str) -> str:
+async def close_unanswered(exchange_id: str | None, user_message: str, *, notice: str, binding_reply_to: str = "") -> str:
     """Keep the person's message as an exchange with no reply of hers.
 
     Under the delivery boundary the exchange is held until the turn is
@@ -63,6 +64,8 @@ async def close_unanswered(exchange_id: str | None, user_message: str, *, notice
             _chat_preflight._conversation_log.append(target)
         metadata = dict(target.get("metadata") or {}) if isinstance(target.get("metadata"), dict) else {}
         metadata["runtime_notice"] = str(notice or "")
+        if binding_reply_to:
+            metadata["binding_reply_to"] = binding_reply_to
         target.update({"aura": "", "status": "complete", "unanswered": True,
                        "completed_at": _chat_preflight._utc_now_iso(), "metadata": metadata})
         _chat_preflight._trim_conversation_log_locked()
@@ -79,7 +82,9 @@ async def close_unanswered(exchange_id: str | None, user_message: str, *, notice
     return state
 
 
-async def _persist_terminal_notice(exchange_id: str, session: str, user: str, notice: str) -> str:
+async def _persist_terminal_notice(
+    exchange_id: str, session: str, user: str, notice: str, *, binding_reply_to: str = "",
+) -> str:
     """Commit the UI record after its user turn settles."""
     scope = _chat_preflight._chat_principal_scope_kwargs()
     if not scope:
@@ -89,6 +94,8 @@ async def _persist_terminal_notice(exchange_id: str, session: str, user: str, no
     if not callable(write):
         return "failed"
     fields = {"exchange_id": exchange_id, "session_id": session, "user": user, "notice": notice, **scope}
+    if binding_reply_to:
+        fields["binding_reply_to"] = binding_reply_to
     record = _chat_preflight._start_durable_conversation_write(
         operation_id=f"{exchange_id}:terminal_notice", payload=fields, operation=lambda: write(**fields),
     )
@@ -98,6 +105,10 @@ async def _persist_terminal_notice(exchange_id: str, session: str, user: str, no
 async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> bool:
     """The delivery boundary's close of a sealed turn that carried a notice and no reply."""
     notice = str(payload.get("notice") or "")
+    key = payload.get("idempotency_key")
+    continuation = payload.get("binding_continuation")
+    reply_key = key if (payload.get("awaiting_input") is True and isinstance(continuation, dict)
+                        and isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,240}", key)) else ""
     token = _chat_preflight._TERMINAL_EXCHANGES.set(None)
     committed = True
     try:
@@ -107,9 +118,12 @@ async def close_unanswered_exchanges(capture: Any, payload: dict[str, Any]) -> b
             session_token = _chat_preflight._CHAT_REQUEST_SESSION.set(entry["session"])
             try:
                 user = str(entry["user"])
-                state = await close_unanswered(exchange_id, user, notice=notice)
+                reply_to = reply_key if entry["surface"] == "owner" else ""
+                state = await close_unanswered(exchange_id, user, notice=notice, binding_reply_to=reply_to)
                 if state == "committed":
-                    state = await _persist_terminal_notice(exchange_id, str(entry["session"]), user, notice)
+                    state = await _persist_terminal_notice(
+                        exchange_id, str(entry["session"]), user, notice, binding_reply_to=reply_to,
+                    )
             finally:
                 _chat_preflight._CHAT_REQUEST_SESSION.reset(session_token)
                 _CHAT_REQUEST_SURFACE.reset(surface_token)
