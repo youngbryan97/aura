@@ -35,6 +35,7 @@ from core.runtime.skill_task_bridge import (
     looks_like_multi_step_skill_request,
     normalize_matched_skills,
 )
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.runtime.what_runs_before_what import AStep, TheOrder
 from core.skills.action_scope import within_scope
 
@@ -672,6 +673,15 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         ]
 
     @staticmethod
+    def _reconciliation_result(plan: TaskPlan, trace_id: str) -> TaskResult:
+        return TaskResult(
+            plan_id=plan.plan_id, goal=plan.goal, succeeded=False, trace_id=trace_id,
+            summary=("A previous action needs reconciliation before this plan can resume. "
+                     + (AutonomousTaskEngine._plan_summary(plan) or "")),
+            steps_completed=len(plan.succeeded_steps), steps_total=len(plan.steps),
+        )
+
+    @staticmethod
     def _plan_summary(plan: TaskPlan) -> str:
         for step in reversed(plan.steps):
             if step.error:
@@ -905,11 +915,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 deferred_reason="plan_already_active",
             )
         if plan is not None and any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
-            return TaskResult(
-                plan_id=plan.plan_id, goal=plan.goal, succeeded=False, trace_id=trace_id,
-                summary="An interrupted action may have taken effect. Its outcome needs reconciliation before this plan can resume.",
-                steps_completed=len(plan.succeeded_steps), steps_total=len(plan.steps),
-            )
+            return self._reconciliation_result(plan, trace_id)
 
         if plan is None:
             plan = await self._decompose_goal(goal, requested_plan_id, context)
@@ -965,7 +971,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return await _worked_by_her(goal, plan.plan_id, trace_id)
 
         if self._plan_needs_grounding_repair(plan, goal, plan.context):
-            repaired = self._build_grounded_fallback_plan(goal, plan.plan_id, plan.context)
+            repaired = await asyncio.to_thread(self._build_grounded_fallback_plan, goal, plan.plan_id, plan.context)
             if repaired is not None:
                 logger.warning(
                     "TaskEngine: replacing under-grounded plan %s with deterministic fallback for '%s'",
@@ -1077,6 +1083,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         await self._execute_plan(plan, on_progress)
 
+        if any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
+            return self._reconciliation_result(plan, trace_id)
         if plan.status == "deferred":
             deferred_reason = str(
                 plan.context.get("execution_deferred_reason", "")
@@ -1238,7 +1246,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 )
                 return bundle_plan
 
-        chain_plan = self._build_tool_chain_fallback_plan(goal, plan_id, context)
+        chain_plan = await asyncio.to_thread(self._build_tool_chain_fallback_plan, goal, plan_id, context)
         if chain_plan is not None:
             logger.info(
                 "TaskEngine: recognized executable tool chain; using deterministic plan for '%s'",
@@ -1253,7 +1261,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             )
             return cognitive_plan
 
-        return _not_planned(self, goal, plan_id, context, "no grounded executable plan was found")
+        return await asyncio.to_thread(_not_planned, self, goal, plan_id, context, "no grounded executable plan was found")
 
     @staticmethod
     def _looks_like_desktop_goal(goal: str) -> bool:
@@ -1640,7 +1648,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                         completed_ids.add(step.step_id)
                     await self._emit_step_progress(step, on_progress, plan)
                 self._persist_plan_state(plan)
-                if plan.status == "deferred":
+                if plan.status in {"deferred", "interrupted"}:
                     return
                 failed_step = next(
                     (step for step in parallel_wave if step.status == StepStatus.FAILED), None
@@ -1671,7 +1679,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             await self._emit_step_progress(step, on_progress, plan)
             self._persist_plan_state(plan)
 
-            if plan.status == "deferred":
+            if plan.status in {"deferred", "interrupted"}:
                 return
 
             if step.status == StepStatus.FAILED:
@@ -1826,6 +1834,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     async def _execute_step_with_retry(self, step: TaskStep, plan: TaskPlan) -> None:
         """Execute a single step with up to MAX_RETRIES retries."""
+        may_have_applied = False
         for attempt in range(self.MAX_RETRIES + 1):
             # Query resilience engine to see if we should persist this tool_execution
             try:
@@ -1881,6 +1890,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 except ValueError as exc:
                     step.error = str(exc)
                     break
+                may_have_applied = not plan.is_shadow and not step.read_only_at_dispatch
                 raw_result = await asyncio.wait_for(
                     self._invoke_tool(
                         step.tool,
@@ -1893,7 +1903,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     timeout=step_timeout,
                 )
 
-                deferred_reason = self._tool_result_deferral_reason(raw_result)
+                requires_reconciliation = tool_requires_reconciliation(raw_result)
+                deferred_reason = self._tool_result_deferral_reason(raw_result) if not requires_reconciliation else ""
                 if deferred_reason:
                     raise TaskExecutionDeferred(deferred_reason)
 
@@ -1919,12 +1930,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     steps_completed=len(plan.succeeded_steps),
                     steps_total=len(plan.steps),
                 )
-                verified = await self._verify_step(step, raw_result)
+                verified = not requires_reconciliation and await self._verify_step(step, raw_result)
                 if verified:
                     try:
                         self._capture_bound_outputs(step, plan, raw_result)
                     except (KeyError, TypeError, ValueError) as exc:
-                        step.error = f"Could not retain a declared verified output: {exc}"
+                        step.error = f"The step verified, but its required output could not be retained: {exc}"
                         break
                     step.status = StepStatus.SUCCEEDED
                     step.verified = True
@@ -1988,14 +1999,18 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
                         logger.debug("Failed to record verification failure: %s", res_err)
 
-                    if not (
+                    if requires_reconciliation:
+                        may_have_applied = True
+                        break
+                    no_effect = (
                         isinstance(raw_result, Mapping)
-                        and raw_result.get("retry_safe") is True
                         and raw_result.get("transport_succeeded") is False
                         and raw_result.get("effect_verified") is False
-                        and raw_result.get("manual_reconciliation_required") is not True
                         and raw_result.get("post_action_receipt_pending") is not True
-                    ):
+                    )
+                    if no_effect:
+                        may_have_applied = False
+                    if not (no_effect and raw_result.get("retry_safe") is True):
                         step.error = "verification failed without evidence that another attempt is safe"
                         break
                     if attempt < self.MAX_RETRIES:
@@ -2061,16 +2076,22 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 # Shutdown/caller cancellation must abort the plan, not be
                 # laundered into another retry-and-fallback cycle that
                 # eventually synthesizes a "result" nobody asked to finish.
+                if may_have_applied:
+                    step.status = StepStatus.RECONCILIATION_REQUIRED
+                    step.completed_at = time.time()
+                    step.error = "The caller cancelled while the action could have been taking effect."
+                    plan.status = "interrupted"
+                    self._persist_plan_state(plan)
                 logger.info(
                     "TaskEngine: step '%s' cancelled; aborting plan.",
                     step.description[:40],
                 )
                 raise
-            except (RuntimeError, AttributeError) as e:
+            except (RuntimeError, AttributeError, OSError) as e:
                 record_degradation(
                     "autonomous_task_engine",
                     e,
-                    action="marked step failed, recorded execution evidence, routed tool failure to resilience, and persisted plan state",
+                    action="retained the action outcome and reported the execution error to resilience",
                     extra={
                         "plan_id": plan.plan_id,
                         "step_id": step.step_id,
@@ -2109,8 +2130,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 self._persist_plan_state(plan)
                 break
 
-        # If all retries fail
-        step.status = StepStatus.FAILED
+        if may_have_applied:
+            step.status = StepStatus.RECONCILIATION_REQUIRED
+            plan.status = "interrupted"
+        else:
+            step.status = StepStatus.FAILED
         step.completed_at = time.time()
         self._persist_plan_state(plan)
 
@@ -2118,7 +2142,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     async def _verify_step(self, step: TaskStep, result: Any) -> bool:
         """Check the result against the execution evidence for this step."""
-        if not result:
+        if not result or tool_requires_reconciliation(result):
             return False
         if isinstance(result, str) and result.startswith(_NOT_AN_ANSWER):
             return False

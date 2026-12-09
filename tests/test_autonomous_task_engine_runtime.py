@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections import deque
 from types import SimpleNamespace
@@ -224,7 +225,7 @@ async def test_native_chain_uses_the_source_port_after_recovery(changed, reason)
     engine._persist_plan_state = lambda _plan: True
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     goal = "Search the web for Aura runtime health contracts and save the result to aura_health.md."
-    plan = engine._build_tool_chain_fallback_plan(goal, "structured-chain", {"origin": "user"})
+    plan = await asyncio.to_thread(engine._build_tool_chain_fallback_plan, goal, "structured-chain", {"origin": "user"})
     assert plan is not None and not engine._plan_argument_errors(plan)
     observation = "Measured reading. " * 200
     url = "https://example.test/report"
@@ -322,7 +323,7 @@ async def test_source_text_is_required_for_the_native_search_composition():
     engine._persist_plan_state = lambda _plan: True
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
     goal = "Search the web for Aura runtime health contracts and save the result to aura_health.md."
-    plan = engine._build_tool_chain_fallback_plan(goal, "no-source-chain", {"origin": "user"})
+    plan = await asyncio.to_thread(engine._build_tool_chain_fallback_plan, goal, "no-source-chain", {"origin": "user"})
     engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "answer": "Prose by itself"})
     await engine._execute_plan(plan, None)
 
@@ -1002,9 +1003,41 @@ async def test_task_engine_keeps_an_unreconciled_action_from_running_twice():
 
     await engine._execute_step_with_retry(step, plan)
 
-    assert step.status == StepStatus.FAILED
+    assert step.status == StepStatus.RECONCILIATION_REQUIRED
+    assert plan.status == "interrupted"
     assert step.attempts == 1
     assert engine._invoke_tool.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_task_engine_reconciles_live_effect_before_any_later_step_or_retry(tmp_path):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_path = tmp_path / "active_plans.json"
+    engine._active_plans = {}
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._invoke_tool = AsyncCallRecorder(return_value={
+        "ok": True, "verified": True, "result": {"manual_reconciliation_required": True},
+    })
+    requested = "Change the recorded position, then read the label."
+    plan = TaskPlan("change", requested, [
+        TaskStep("change-a", "Change the position", "write_file", {"path": "position", "content": "new"}, "verified change"),
+        TaskStep("read-b", "Read the label", "read_file", {"path": "label"}, "verified label", depends_on=["change-a"]),
+    ], "trace")
+    engine._decompose_goal = AsyncCallRecorder(return_value=plan)
+
+    first = await engine.execute_goal(requested, context={"task_id": "requested-change"})
+    assert not first.succeeded and "reconciliation" in first.summary
+    assert engine._invoke_tool.await_count == 1
+    assert plan.steps[1].status == StepStatus.PENDING
+    assert plan.plan_id in engine._active_plans
+
+    engine._active_plans.clear()
+    engine._load_persisted_active_plans()
+    later = await engine.execute_goal(requested, context={"task_id": "requested-change"})
+    assert not later.succeeded and later.plan_id == plan.plan_id
+    assert "reconciliation" in later.summary
+    assert engine._invoke_tool.await_count == 1
+    assert engine._decompose_goal.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -1068,7 +1101,8 @@ async def test_task_engine_stops_when_dispatch_outcome_is_unknown():
 
     await AutonomousTaskEngine._execute_step_with_retry(engine, step, plan)
 
-    assert step.status.value == "failed"
+    assert step.status == StepStatus.RECONCILIATION_REQUIRED
+    assert plan.status == "interrupted"
     assert step.attempts == 1
 
 
