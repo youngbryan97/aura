@@ -264,7 +264,8 @@ def _waiting_draft(her_source, monkeypatch, source, call):  # noqa: F811
     monkeypatch.setattr(heard, "faults_heard", lambda: [fault])
     monkeypatch.setattr(goals, "source_head", lambda: "head-a")
     monkeypatch.setattr(goals, "brought_up", lambda record, head: f"{record.slug}-on-{head}")
-    monkeypatch.setattr(goals, "take_it_herself", lambda slug: taken.append(slug) or {"ok": True})
+    # What her own yes returns when it lands a draft: the commit it landed (her_goal_at_work.approve).
+    monkeypatch.setattr(goals, "take_it_herself", lambda slug: taken.append(slug) or {"ok": True, "commit": "d" * 40})
     return record, taken
 
 

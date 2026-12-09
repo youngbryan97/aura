@@ -135,10 +135,14 @@ def test_formalize_action_requests_deterministic_compute_feedback():
 
 @pytest.mark.asyncio
 async def test_compute_broker_emits_typed_machine_evidence_for_wrong_math():
+    """The request asked "Compute 12 * 13 exactly." until 9 December 2026. Since 5 December (6f9f7e8fa) the exact
+    reader certifies only a request that is the expression and nothing more, and it leaves that one unchecked: a word
+    after the expression may change the value ("twice", "backwards"), and the parse gives "exactly" and those the same
+    part and the same relation, so it cannot tell which leave the value alone."""
     from core.brain.cortex_compute_acquisition import acquire_cognitive_compute
 
     result = await acquire_cognitive_compute(
-        objective="Compute 12 * 13 exactly.",
+        objective="Compute 12 * 13.",
         first_text="The answer is 157.",
         action="formalize",
         timeout_s=2.0,

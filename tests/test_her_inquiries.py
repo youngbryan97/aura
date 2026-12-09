@@ -242,7 +242,8 @@ async def test_only_one_task_reads_an_inquiry_and_its_checked_result_survives_re
 
     restarted = HerOwnTime(chooser, journal)
     remembered, _ = await what_she_could_do._look_into(restarted, no_repeat, key, QUESTION)
-    assert remembered.got == 1.0 and remembered.declined
+    # Retained, it is complete and earns no new progress (bdacabf32): what was found the first time is not found again.
+    assert remembered.got == 0.0 and remembered.declined and remembered.checked_complete
     assert remembered.evidence == completed.evidence
     assert len(restarted.found) == 1
 
