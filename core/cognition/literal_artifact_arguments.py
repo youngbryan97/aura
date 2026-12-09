@@ -1,7 +1,7 @@
 """Bind user-stated properties of a named artifact to a capability's fields."""
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from core.cognition.what_each_input_is import (
@@ -28,7 +28,7 @@ def read_literal_artifact(
     form: Any, said: str, document: Any, ahead: int,
     written: Sequence[tuple[str, str, int, int]], begins: dict[int, int],
     root: Any, content: str, action: LiteralAction, *,
-    on_pending: Callable[[PendingArguments], None] | None = None,
+    action_markers: Collection[int] = (), on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Project independent properties while keeping scope on the requested object."""
     artifacts = [word for word in root.children if word.dep_ in {"dobj", "obj"}
@@ -36,14 +36,14 @@ def read_literal_artifact(
     if len(artifacts) != 1:
         return None, "", ""
     artifact, = artifacts
-    operation = action.predicate
+    operation = " ".join(filter(None, (action.predicate, action.particle)))
     observations = held_in(said)
     fields = form.model_fields
     quoted = {
         word.i: written[index] for word in document if (index := begins.get(word.idx - ahead)) is not None
         and written[index][0] == "quoted words"
     }
-    covered = {root.i, artifact.i}
+    covered = {root.i, artifact.i, *action_markers}
     covered.update(word.i for word in artifact.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     medium = getattr(form, "literal_artifact_medium", None)
     covered.update(word.i for word in artifact.children if word.dep_ in {"amod", "compound"}
@@ -56,6 +56,7 @@ def read_literal_artifact(
             covered.add(word.i)
     nested_owners = {}
     supplied = {}
+    identified_by: set[int] = set()
     for name, info in fields.items():
         metadata = _argument_metadata(info)
         labels = {role.label for role in metadata if isinstance(role, ArgumentRole)}
@@ -117,6 +118,7 @@ def read_literal_artifact(
                 seen_quotes.add(term.i)
                 if identification:
                     nested_owners[term.i] = value
+                    identified_by.add(predicate.i)
                 covered.update((predicate.i, term.i))
                 covered.update(word.i for word in term.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
                 covered.update(word.i for word in predicate.children if word.dep_ == "nsubj"
@@ -127,14 +129,15 @@ def read_literal_artifact(
         locators = {rule.preposition for rule in metadata if isinstance(rule, PrepositionalOperand)}
         for prep in document:
             if (prep.dep_ != "prep" or prep.lemma_ not in locators or prep.i in covered
-                    or (prep.head not in (root, artifact) and prep.head.i not in seen_quotes)):
+                    or (prep.head not in (root, artifact) and prep.head.i not in seen_quotes | identified_by)):
                 continue
             holders = [noun for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ in labels]
             if len(holders) != 1:
                 continue
             holder, = holders
             operands = [word for word in document[holder.i + 1:] if word.i in quoted
-                        and word.head in (holder, prep.head) and word.dep_ in ("appos", "pobj", "oprd")
+                        and ((word.head in (holder, prep.head) and word.dep_ in {"appos", "pobj", "oprd"})
+                             or (word.head == root and word.dep_ in {"obj", "dobj"} and prep.head.i in identified_by))
                         and all(part.dep_ == "det" and part.head == word for part in document[holder.i + 1:word.i])]
             if len(operands) != 1:
                 continue
@@ -152,6 +155,29 @@ def read_literal_artifact(
             covered.update((prep.i, holder.i, word.i))
             covered.update(term.i for term in (*word.children, *holder.children)
                            if term.dep_ == "det" and "Art" in term.morph.get("PronType"))
+    if ClauseContent.QUOTATION in _argument_metadata(fields[content]):
+        closing = [word for word in root.sent if word.i in quoted and word.i not in seen_quotes
+                   and (word.head == artifact and word.dep_ == "appos"
+                        or word.head == root and word.dep_ in {"obj", "dobj"})]
+        # A colon attaches a literal payload to the preceding closed artifact.
+        # Punctuation elsewhere cannot turn a second operand into the content.
+        if len(closing) == 1:
+            word, = closing
+            sort, value, begin, end = quoted[word.i]
+            prefix = said[:begin].rstrip()
+            if prefix.endswith(":") and content not in supplied and all(
+                token.i in covered or token.is_punct or token.is_space
+                or token.dep_ == "det" and token.head == word and "Art" in token.morph.get("PronType")
+                for token in root.sent if ahead <= token.idx < word.idx
+            ):
+                observed = next((item for item in observations if item.sort == sort and item.at == (begin, end)
+                                 and item.value == value and not item.outside), None)
+                valid, accepted = _could_be(observed, fields[content]) if observed is not None else (False, None)
+                if valid:
+                    supplied[content] = accepted
+                    covered.add(word.i)
+                    covered.update(token.i for token in word.children if token.dep_ == "det"
+                                   and "Art" in token.morph.get("PronType"))
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request contains an unverified qualifier."

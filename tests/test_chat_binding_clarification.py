@@ -1410,7 +1410,25 @@ def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects
     assert bind_exact_literal_action(
         NotifyUserInput, "Give me a notification with the Basso sound saying 'The route is open'.",
     ) == ({"sound": "Basso", "message": "The route is open"}, "give", "")
-    assert bind_exact_literal_action(NotifyUserInput, "Give Alice a notification saying 'Test'.")[0] is None
+    for said, arguments, operation in (
+        ("Show a notification: 'The pier is open'.", {"message": "The pier is open"}, "show"),
+        ("Show a notification titled 'Tide': 'The pier is open'.",
+         {"title": "Tide", "message": "The pier is open"}, "show"),
+        ("Send me a desktop notification that says 'The exhibition is open'.",
+         {"message": "The exhibition is open"}, "send"),
+        ("Pop up a notification titled 'Survey' with the message 'The route is open'.",
+         {"title": "Survey", "message": "The route is open"}, "pop up"),
+    ):
+        assert bind_exact_literal_action(NotifyUserInput, said) == (arguments, operation, "")
+    for said in (
+        "Give Alice a notification saying 'Test'.",
+        "Send Alice a desktop notification that says 'Test'.",
+        "Show a notification tomorrow: 'Test'.",
+        "Show a notification that says 'One': 'Two'.",
+        "Show a notification: 'Test' if the rain stops.",
+        "Describe the instruction: show a notification with the text 'Test'.",
+    ):
+        assert bind_exact_literal_action(NotifyUserInput, said)[0] is None
     assert bind_exact_literal_action(
         NotifyUserInput, "Show a notification that says 'Test' next Thursday.",
     )[0] is None

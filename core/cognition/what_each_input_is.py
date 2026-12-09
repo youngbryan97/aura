@@ -4283,7 +4283,10 @@ def bind_exact_literal_action(
     if action.object_kind:
         from core.cognition.literal_artifact_arguments import read_literal_artifact
 
-        return read_literal_artifact(form, said, doc, ahead, written, begins, root, content, action, on_pending=on_pending)
+        return read_literal_artifact(
+            form, said, doc, ahead, written, begins, root, content, action,
+            action_markers={word.i for word in forms}, on_pending=on_pending,
+        )
     observations = held_in(said)
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
     if external_options.keys() & inputs.given.keys():
