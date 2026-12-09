@@ -89,12 +89,24 @@ class _ChecksEachSubsystem:
         if len(tasks) > self.MAX_TASK_COUNT or len(unsupervised) > self.MAX_UNSUPERVISED_TASK_COUNT:
             # The census observes pressure. Only the owner of an operation can
             # decide if interrupting it is safe, including for implicit tasks.
-            by_coroutine = Counter(
-                getattr(task.get_coro(), "__qualname__", type(task.get_coro()).__name__)
-                for task in unsupervised
-            )
-            busiest = ", ".join(f"{name}={count}" for name, count in by_coroutine.most_common(8))
-            detail = f"; unsupervised coroutine counts: {busiest}" if busiest else ""
+            # It names what is waiting among the tasks that are over their
+            # limit: the unsupervised ones when they are, and every task when
+            # only the whole count is. core/utils/asyncio_patch routes every
+            # asyncio.create_task through the tracker, which marks it supervised,
+            # so in her running process the whole count is the usual one over.
+            def busiest(among: tuple[asyncio.Task, ...]) -> str:
+                by_coroutine = Counter(
+                    getattr(task.get_coro(), "__qualname__", type(task.get_coro()).__name__)
+                    for task in among
+                )
+                return ", ".join(f"{name}={count}" for name, count in by_coroutine.most_common(8))
+
+            if len(unsupervised) > self.MAX_UNSUPERVISED_TASK_COUNT:
+                named = busiest(unsupervised)
+                detail = f"; unsupervised coroutine counts: {named}" if named else ""
+            else:
+                named = busiest(tasks)
+                detail = f"; coroutine counts: {named}" if named else ""
             return HealthCheckResult(
                 "asyncio_tasks", False,
                 f"Task pressure: {len(tasks)} tasks ({supervised_count} supervised / "

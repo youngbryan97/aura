@@ -441,12 +441,15 @@ def test_cleanup_terminates_old_native_launcher(monkeypatch, resource_observer):
             )
         ]
     )
-    monkeypatch.setitem(sys.modules, "psutil", FakePsutil)
     monkeypatch.setattr(aura_cleanup, "_verified_live_runtime_pid", lambda: None)
     monkeypatch.setenv("AURA_CLEANUP_RECENT_GRACE_S", "45")
     monkeypatch.delenv("AURA_CLEANUP_FORCE", raising=False)
 
-    aura_cleanup._kill_stale_native_launchers()
+    # The fake psutil holds for the cleanup call only. Left in sys.modules, it was still there when the leak check at
+    # teardown ran the real psutil, whose lazy "from . import _ntuples" then resolved against the fake.
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "psutil", FakePsutil)
+        aura_cleanup._kill_stale_native_launchers()
 
     assert terminated == [4321]
 
@@ -525,10 +528,11 @@ def test_cleanup_targets_exact_runtime_tree_without_matching_shell_text(
         cwd=str(PROJECT_ROOT),
     )
     resource_observer.configure_processes([runtime, worker, shell_probe])
-    monkeypatch.setitem(sys.modules, "psutil", FakePsutil)
     monkeypatch.setattr(aura_cleanup, "_verified_live_runtime_pid", lambda: None)
 
-    aura_cleanup._kill_stale_processes()
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "psutil", FakePsutil)
+        aura_cleanup._kill_stale_processes()
 
     assert terminated == [4322, 4323]
 
@@ -582,9 +586,9 @@ def test_cleanup_revalidates_process_identity_before_signaling(monkeypatch, reso
 
     monkeypatch.setattr(aura_cleanup, "get_resource_observer", ChangingObserver)
     monkeypatch.setattr(aura_cleanup, "_verified_live_runtime_pid", lambda: None)
-    monkeypatch.setitem(sys.modules, "psutil", ForbiddenPsutil)
-
-    aura_cleanup._kill_stale_processes()
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "psutil", ForbiddenPsutil)
+        aura_cleanup._kill_stale_processes()
 
 
 def test_aura_main_supports_gui_window_mode():

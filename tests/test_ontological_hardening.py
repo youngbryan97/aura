@@ -467,7 +467,10 @@ async def test_curiosity_explorer_never_overrides_a_constitutional_denial(monkey
 @pytest.mark.asyncio
 async def test_curiosity_explorer_finishes_receipt_for_approved_external_search(monkeypatch):
     explorer = CuriosityExplorer()
-    execute_tool = AsyncCallRecorder(result={"summary": "A new paper landed today."})
+    # A search is something found only with a passage read from a page (b2f53c9d2), so the search returns one.
+    page = {"title": "Papers", "url": "https://papers.example/today", "text": "A new paper landed today.",
+            "fetched": True, "fetched_at": 10.0, "evidence_kind": "article_body", "document_sha256": "a" * 64}
+    execute_tool = AsyncCallRecorder(result={"ok": True, "summary": "A new paper landed today.", "chunks": [page]})
     execute_skill = AsyncCallRecorder(result={"summary": "A new paper landed today."})
     orchestrator = SimpleNamespace(
         execute_tool=execute_tool,

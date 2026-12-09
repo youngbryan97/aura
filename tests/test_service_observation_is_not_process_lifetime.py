@@ -146,3 +146,25 @@ async def test_task_pressure_preserves_desktop_lifetime_and_pending_operations(m
                 task.cancel()
         await asyncio.gather(root, pending, return_exceptions=True)
         await tree.stop()
+
+
+@pytest.mark.asyncio
+async def test_task_pressure_names_what_waits_when_every_task_is_supervised():
+    """Her runtime routes every asyncio.create_task through the task tracker (core/utils/asyncio_patch), which marks
+    the task supervised. The census named only unsupervised coroutines, so live, over the whole limit, it named none.
+    Found 9 December 2026: the test above failed whenever a test before it in the same process imported the patch."""
+    guardian = StabilityGuardian(orchestrator=None)
+    guardian.MAX_TASK_COUNT = 1
+    release = asyncio.Event()
+    waiting = [asyncio.create_task(release.wait(), name=f"pending-{n}") for n in range(2)]
+    for task in waiting:
+        task._aura_supervised = True
+    try:
+        await asyncio.sleep(0)
+        report = await guardian._check_asyncio_tasks()
+        assert report.healthy is False and "0 unsupervised" in report.message
+        assert "coroutine counts: Event.wait=2" in report.message
+        assert not any(task.cancelling() for task in waiting)
+    finally:
+        release.set()
+        await asyncio.gather(*waiting)

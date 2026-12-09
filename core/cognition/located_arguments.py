@@ -154,7 +154,8 @@ def _unresolved_located_literal(
         return None
     operand, = operands
     articles = {word.i for word in operand.children if word.dep_ == "det" and "Art" in word.morph.get("PronType")}
-    covered = {root.i, operand.i, *articles, *_unresolved_type_modifiers(operand, spec)}
+    kind = _unresolved_type_modifiers(operand, spec)
+    covered = {root.i, operand.i, *articles, *kind}
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     observed = held_in(said)
     arguments = {}
@@ -181,6 +182,10 @@ def _unresolved_located_literal(
         covered.update((locator.i, word.i, *(child.i for child in word.children if child.dep_ == "det")))
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in root.sent if word.idx >= ahead):
+        return None
+    # A bare operand belongs to no one action: "Run a command." could be a game's, a chat's or a terminal's. A declared
+    # kind ("a shell command") or a setting observed for this action ("in '/tmp'") makes it this action's.
+    if not (kind or arguments):
         return None
     return PendingArguments(spec.operation, arguments, frozenset({field}), spec.question)
 

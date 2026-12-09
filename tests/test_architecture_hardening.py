@@ -318,6 +318,7 @@ def test_substrate_authority_constrains_user_memory_write_during_cortisol_crisis
     authority._get_somatic_state = lambda content, source, priority: (0.2, 0.9, True)
     authority._get_neurochemical_constraints = lambda category: (
         "cortisol_crisis",
+        "cortisol",
         ["cortisol=0.91"],
     )
 
@@ -338,6 +339,7 @@ def test_substrate_authority_still_blocks_autonomous_memory_write_during_cortiso
     authority._get_somatic_state = lambda content, source, priority: (0.2, 0.9, True)
     authority._get_neurochemical_constraints = lambda category: (
         "cortisol_crisis",
+        "cortisol",
         ["cortisol=0.91"],
     )
 
