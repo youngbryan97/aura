@@ -4,8 +4,10 @@ import logging
 import os
 import stat
 import tempfile
+from dataclasses import replace
+from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Optional
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Optional, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
@@ -33,6 +35,7 @@ FILE_ACTIONS = tuple(FILE_OPERATION_CONTRACTS)
 _DESTINATION_ACTIONS = frozenset({"move", "copy"})
 _RANGE_ACTIONS = frozenset({"read", "patch"})
 _PATCH = frozenset({"patch"})
+_DirectoryEntryKind = Literal["file", "directory"]
 
 
 _MAX_READ_CHARS = 60_000
@@ -78,6 +81,18 @@ def _read_indexed_text(path: str, first: int | None, last: int | None) -> tuple[
     return "".join(fragments), truncated, bounds
 
 
+def _directory_entries(path: str, kind: _DirectoryEntryKind | None) -> tuple[list[str], bool]:
+    """Read a bounded page from the directory and establish whether more matched."""
+    limit = 50
+    with os.scandir(path) as entries:
+        matches = (
+            entry.name for entry in entries if kind is None
+            or (entry.is_file(follow_symlinks=False) if kind == "file" else entry.is_dir(follow_symlinks=False))
+        )
+        page = list(islice(matches, limit + 1))
+    return page[:limit], len(page) > limit
+
+
 class FileOpInput(OperationInput):
     operation_operand_kinds: ClassVar[dict[str, str]] = {"path": "file"}
 
@@ -110,6 +125,10 @@ class FileOpInput(OperationInput):
     destination_mode: Annotated[
         str | None, ArgumentRole("destination mode", requires_address=True), OperationField("action", _DESTINATION_ACTIONS),
     ] = Field(None, pattern=r"^(?:exact|directory|endpoint)$", description="Whether the destination is an exact path, a directory, or an observed endpoint.")
+    entry_kind: Annotated[
+        _DirectoryEntryKind | None, ArgumentRole("entry kind", requires_address=True),
+        OperationField("action", frozenset({"list"})),
+    ] = Field(None, description="Restrict a directory listing to entries of this kind.")
     start_line: Annotated[Optional[int], IntervalEndpoint("line", "lower"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
         None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
     end_line: Annotated[Optional[int], IntervalEndpoint("line", "upper"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
@@ -141,13 +160,20 @@ class FileOpInput(OperationInput):
                 expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", result.value),))
                 return file_operation_evidence(request, source=operand.source, requested=expected,
                                                observed_arguments={"path": operand.value}), (operand,)
-        container = literal_container_membership(
-            request, ArgumentType.FILESYSTEM_PATH, enumeration="list", location="inside",
+        membership = literal_container_membership(
+            request, ArgumentType.FILESYSTEM_PATH, enumeration="list", locations={"in", "inside"},
+            member_kinds=get_args(_DirectoryEntryKind), container_kind="directory",
         )
-        if container is not None:
+        if membership is not None:
+            container, member = membership
             expected = RequestedEffects(required=(Precondition(FileEffect.RETURNED, "string", FileResult.ENTRIES.value),))
+            arguments = {"path": container.value}
+            evidence = (container,)
+            if member is not None:
+                arguments["entry_kind"] = member.value
+                evidence += (replace(member, role_label="entry kind"),)
             return file_operation_evidence(request, source=container.source, requested=expected,
-                                           observed_arguments={"path": container.value}), (container,)
+                                           observed_arguments=arguments), evidence
         selection = literal_ordered_selection(request, ArgumentType.FILESYSTEM_PATH, unit="line")
         if selection is not None:
             operand, start, end = selection
@@ -556,11 +582,13 @@ class FileOperationSkill(BaseSkill):
                 }
 
             elif action == "list":
-                if await asyncio.to_thread(os.path.isdir, full_path):
-                    files = await asyncio.to_thread(os.listdir, full_path)
-                    return {"ok": True, "files": files[:50], "path": path}
-                else:
+                try:
+                    entries, truncated = await asyncio.to_thread(_directory_entries, full_path, params.entry_kind)
+                except (FileNotFoundError, NotADirectoryError):
                     return {"ok": False, "error": "Path is not a directory", "path": path}
+                except OSError as exc:
+                    return {"ok": False, "error": str(exc), "path": path}
+                return {"ok": True, "files": entries, "truncated": truncated, "path": path}
 
             elif action == "exists":
                 try:

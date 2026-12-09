@@ -1584,9 +1584,10 @@ def literal_existence_question(
 
 
 def literal_container_membership(
-    said: str, kind: ArgumentType, *, enumeration: str, location: str,
-) -> Held | None:
-    """Read the complete membership of a literal container without item filters."""
+    said: str, kind: ArgumentType, *, enumeration: str, locations: Collection[str],
+    member_kinds: Collection[str] = (), container_kind: str = "",
+) -> tuple[Held, Held | None] | None:
+    """Read an enumeration or membership question grounded in one literal container."""
     written = _written_in(said)
     if len(written) != 1:
         return None
@@ -1601,25 +1602,45 @@ def literal_container_membership(
     if doc is None or len(tuple(doc.sents)) != 1:
         return None
     root = next(doc.sents).root
-    if (root.lemma_ != enumeration or requested_predicates(doc) != {root.i}
-            or the_verbs_asked_of_her(plain) != [enumeration]):
+    question = root.lemma_ == "be" and "Pres" in root.morph.get("Tense") and said.rstrip().endswith("?")
+    if not question and (root.lemma_ != enumeration or requested_predicates(doc) != {root.i}
+                         or the_verbs_asked_of_her(plain) != [enumeration]):
         return None
-    quantifiers = [word for word in root.children if word.dep_ in {"obj", "dobj"}
-                   and "Ind" in word.morph.get("PronType") and word.lower_ == "everything"]
-    places = [word for word in doc if word.idx - ahead in offsets and word.dep_ == "pobj"
-              and word.head.dep_ == "prep" and word.head.lemma_ == location]
-    if len(quantifiers) != 1 or len(places) != 1:
+    members = [word for word in root.children if (
+        word.dep_ == "nsubj" and word.lemma_ in member_kinds if question
+        else word.dep_ in {"obj", "dobj"} and (
+            word.lemma_ in member_kinds or ("Ind" in word.morph.get("PronType") and word.lemma_ == "everything")
+        )
+    )]
+    places = [word for word in doc if word.idx - ahead in offsets]
+    if len(members) != 1 or len(places) != 1:
         return None
-    members, place = quantifiers[0], places[0]
-    if place.head.head not in (root, members):
+    (member,), (place,) = members, places
+    enclosing = place.head if (place.dep_ == "compound" and place.head.lemma_ == container_kind) else place
+    locator = enclosing.head
+    if enclosing.dep_ != "pobj" or locator.dep_ != "prep" or locator.lemma_ not in locations:
         return None
-    covered = {root.i, members.i, place.head.i, place.i}
-    covered.update(word.i for word in place.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    if locator.head not in (root, member):
+        return None
+    covered = {root.i, member.i, locator.i, place.i, enclosing.i}
+    if question:
+        interrogatives = [word for word in member.children if word.dep_ == "det" and word.tag_ in {"WP", "WDT"}]
+        if len(interrogatives) != 1:
+            return None
+        covered.add(interrogatives[0].i)
+    covered.update(word.i for noun in (member, place, enclosing) for word in noun.children
+                   if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     if any(word.i not in covered and not (word.is_punct or word.is_space or (
-            word.head == root and word.dep_ in {"nsubj", "aux", "intj"}))
+            not question and word.head == root and word.dep_ in {"nsubj", "aux", "intj"}))
            for word in doc if word.idx >= ahead):
         return None
-    return operand
+    if member.lemma_ not in member_kinds:
+        return operand, None
+    span = (_back(written, member.idx - ahead), _back(written, member.idx + len(member.text) - ahead))
+    return operand, Held(member.lemma_, "words", "kind of member requested", operand.source, span,
+                         utterance_digest=operand.utterance_digest)
+
+
 
 
 def literal_ordered_replacement(
@@ -4799,10 +4820,16 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
 
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
     named_fields = {name: fields[name] for name in names}
+    selectors = _operation_selectors(fields)
+    if action_selector is not None:
+        selectors.add(action_selector)
+    enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
     grouped = [one for one in has if one.result_group is not None]
     if grouped:
         has = [one for one in has if one.result_group is None]
-    addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers, references, finds_out=finds_out)
+    addressed, address_gaps, reserved = _addressed_arguments(
+        said, has, named_fields | enumerated, hers, references, finds_out=finds_out,
+    )
     address_groups: dict[str, frozenset[str]] = {}
     linked_operands = dict.fromkeys(
         rule for info in named_fields.values() for rule in _argument_metadata(info)
@@ -4867,11 +4894,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                          for entry in _argument_metadata(fields[name]))]
     has = [one for one in has if not one.address_only
            and not any(one.utterance_digest == span.utterance_digest and _share(one, span) for span in reserved)]
-    selectors = _operation_selectors(fields)
-    if action_selector is not None:
-        selectors.add(action_selector)
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
-    enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
     operation_mentions = {name: _operation_mentions(said, fields[name], contracts) for name, contracts in operations.items()}
     named_operations = {name: mention.choice for name, mention in operation_mentions.items()}
     if operation_effects is not None:
@@ -4883,7 +4906,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         contracts = operations[selector]
         if operation_effects.forecasts.keys() - contracts.keys():
             return Inputs(open={selector: "an effect forecast names an undeclared operation"}, assignment_complete=False)
-        if operation_effects.argument_inputs.keys() - named_fields.keys():
+        if operation_effects.argument_inputs.keys() - (fields.keys() - selectors):
             return Inputs(open={selector: "an effect forecast refers to an undeclared argument"}, assignment_complete=False)
     excluded_fields = {
         field_name for name, option in named_operations.items() if option is not None
@@ -5066,6 +5089,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
             why[name] = ambiguous[name] = "the computed value does not fit the input's type or limits"
 
     for name, info in enumerated.items():
+        if name in given or name in ambiguous or any(
+            isinstance(rule, ArgumentRole) and rule.requires_address for rule in _argument_metadata(info)
+        ):
+            continue
         chosen, may_default = _one_of(said, info, near)
         if chosen is not None:
             given[name] = chosen

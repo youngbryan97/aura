@@ -119,15 +119,18 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
         return await notice(reason, status, **control)
 
     text = result.get("summary")
+    truncated = read_only and bool(result.get("truncated"))
     if read_only and operation == "read":
         text = result.get("content") or result.get("note") or "The requested file read returned no text."
-        if result.get("truncated"):
+        if truncated:
             text += "\n\nThe file reader reached its output limit."
     elif read_only and operation == "list":
         files = result.get("files") or []
-        text = "\n".join(files) if files else "The directory contains no entries."
+        text = "\n".join(files) if files else "No matching entries were found in the directory."
+        if truncated:
+            text += "\n\nMore entries matched than fit in this listing."
     text = str(text or "The requested file operation was verified.")
     status = "bound_file_observed" if read_only else "bound_file_effect_verified"
     record_response_path(status, model_generation=False)
     await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
-    return observed_capability_response(said, text, status=status, complete=True)
+    return observed_capability_response(said, text, status=status, complete=not truncated)

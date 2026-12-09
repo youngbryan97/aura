@@ -1087,6 +1087,66 @@ def test_complete_membership_uses_the_container_as_the_file_operand():
     assert bind("List something inside `/tmp/aura/reviews`.") is None
     assert bind("Don't list everything inside `/tmp/aura/reviews`.") is None
 
+    for said, kind, words in (
+        ("What files are in the /tmp/aura/reviews directory?", "file", "files"),
+        ("What directories are inside `/tmp/aura/reviews`?", "directory", "directories"),
+    ):
+        proof = bind(said)
+        assert proof is not None and proof.given == {"action": "list", "path": "/tmp/aura/reviews", "entry_kind": kind}
+        assert said[slice(*proof.came_from["entry_kind"].at)] == words
+    for said in (
+        "What hidden files are inside `/tmp/aura/reviews`?",
+        "Are there files in the `/tmp/aura/reviews` directory?",
+        "What files were in the `/tmp/aura/reviews` directory?",
+        "What files or directories are in the `/tmp/aura/reviews` directory?",
+    ):
+        assert bind(said) is None, said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("file_count", [2, 51])
+async def test_bound_directory_lists_only_requested_entries_and_marks_partial_coverage(monkeypatch, tmp_path, file_count):
+    from unittest.mock import AsyncMock
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    folder = tmp_path / "inventory"
+    folder.mkdir()
+    names = {f"record-{number}.txt" for number in range(file_count)}
+    for name in names:
+        (folder / name).touch()
+    (folder / "subfolder").mkdir()
+    (folder / "alias").symlink_to(folder / "record-0.txt")
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+
+    async def execute(name, arguments, **_):
+        assert name == FileOperationSkill.name
+        assert arguments["entry_kind"] == "file"
+        return await skill.execute(arguments)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("directory read reached model reading")))
+    said = f"What files are in the `{folder}` directory?"
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"directory-list-{file_count}"},
+                              client=SimpleNamespace(host="test"))
+    response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
+    payload = json.loads(response.body)
+    assert payload["status"] == "bound_file_observed", payload
+    listed, _, note = payload["response"].partition("\n\n")
+    assert len(set(listed.splitlines())) == min(file_count, 50)
+    assert set(listed.splitlines()) <= names
+    assert bool(note) == (file_count > 50)
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] == (file_count <= 50)
+
 
 @pytest.mark.asyncio
 async def test_registered_command_checks_current_identity_before_governed_dispatch(monkeypatch):

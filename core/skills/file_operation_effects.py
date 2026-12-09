@@ -90,7 +90,7 @@ def file_operation_evidence(
     """Bind independently requested effects to this request and its observed arguments."""
     from core.cognition.semantic_argument_options import OperationEffectEvidence
 
-    known = {"path", "destination", "content", "start_line", "end_line"}
+    known = {"path", "destination", "content", "start_line", "end_line", "entry_kind"}
     if not request.strip() or not observed_arguments.get("path") or observed_arguments.keys() - known:
         raise ValueError("file operation evidence requires the request and an observed path")
     if source_present is not None and type(source_present) is not bool:
