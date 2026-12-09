@@ -9,6 +9,7 @@ and recent exception/degradation events.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import threading
@@ -24,6 +25,7 @@ except ImportError:
 from core.runtime.degradation_habituation import get_habituation, signature_for
 from core.runtime.errors import get_degradation_tracker
 from core.runtime.resource_observation import get_resource_observer
+from core.runtime.service_registry import get_runtime_service
 
 logger = logging.getLogger("Consciousness.ExistentialStakes")
 
@@ -112,7 +114,8 @@ class ExistentialStakes:
         self._threat = 0.0
         
         # State tracking
-        self._last_update_time: Optional[float] = None
+        self._lag_sample_at: float | None = None
+        self._lag_sample_fresh = False
         self._rolling_loop_lag = 0.0
         self._rolling_cpu_load = 0.0
         self._total_ticks = 0
@@ -298,8 +301,27 @@ class ExistentialStakes:
             return True
         return False
 
+    @staticmethod
+    def _measured_loop_lag() -> tuple[float, float] | None:
+        """A fresh sample from the event loop's own scheduling instrument."""
+        try:
+            monitor = get_runtime_service("event_loop_monitor", default=None)
+            status_reader = getattr(monitor, "get_status", None)
+            if not callable(status_reader):
+                return None
+            status = status_reader()
+            if status.get("sample_fresh") is not True:
+                return None
+            sampled_at, lag = float(status["last_sample_at_unix"]), float(status["last_lag_s"])
+            if math.isfinite(sampled_at) and sampled_at > 0.0 and math.isfinite(lag) and lag >= 0.0:
+                return sampled_at, lag
+        except _EXISTENTIAL_STAKES_RECOVERABLE_ERRORS as exc:
+            logger.debug("Failed to read measured loop lag: %s", exc)
+        return None
+
     def update(self) -> float:
         """Tick measurements, compute sub-threats, and return the combined threat."""
+        lag_sample = self._measured_loop_lag()
         with self._lock:
             now = time.time()
             self._total_ticks += 1
@@ -317,20 +339,16 @@ class ExistentialStakes:
             else:
                 self._memory_threat = 0.0
 
-            # 2. Event Loop Lag Threat
-            # We measure scheduling delay: how long it actually took compared to the 
-            # expected tick rate (nominally 1.0s for the heartbeat).
-            if self._last_update_time is not None:
-                dt = now - self._last_update_time
-                # Lag is anything exceeding 1.1s (allowing small scheduler jitter)
-                lag = max(0.0, dt - 1.1)
-                # EMA filter for lag (slow rise, fast fall)
-                alpha = 0.2 if lag > self._rolling_loop_lag else 0.4
-                self._rolling_loop_lag = (1 - alpha) * self._rolling_loop_lag + alpha * lag
-            self._last_update_time = now
-
-            # Lag of 3.0 seconds or more is considered critical threat
-            self._lag_threat = min(1.0, self._rolling_loop_lag / 3.0)
+            # Heartbeat cadence can change by design. Only new monitor
+            # samples update the filter, and stale data has no current vote.
+            self._lag_sample_fresh = lag_sample is not None
+            if lag_sample is not None:
+                sampled_at, lag = lag_sample
+                if sampled_at != self._lag_sample_at:
+                    alpha = 0.2 if lag > self._rolling_loop_lag else 0.4
+                    self._rolling_loop_lag += alpha * (lag - self._rolling_loop_lag)
+                    self._lag_sample_at = sampled_at
+            self._lag_threat = min(1.0, self._rolling_loop_lag / 3.0) if self._lag_sample_fresh else 0.0
 
             # 3. CPU Load Threat
             cpu = 0.0
@@ -544,6 +562,8 @@ class ExistentialStakes:
                 "recent_degradation_weight": round(self._recent_degradation_weight, 4),
                 "total_ticks": self._total_ticks,
                 "rolling_loop_lag_s": round(self._rolling_loop_lag, 3),
+                "loop_lag_sample_fresh": self._lag_sample_fresh,
+                "loop_lag_sample_at_unix": self._lag_sample_at,
             }
 
     def get_context_block(self) -> str:

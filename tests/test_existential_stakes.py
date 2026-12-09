@@ -68,22 +68,35 @@ def test_memory_threat_trigger():
     assert status["existential_threat"] == 1.0
 
 
-def test_lag_threat_trigger():
-    # Large delay between updates triggers loop lag threat
-    stakes = ExistentialStakes(memory_limit_bytes=10**12)  # Huge limit so memory threat is ~0
-    
-    # First tick sets last_update_time
-    stakes.update()
-    
-    # Set last_update_time to 5 seconds ago to exercise lag scoring.
-    with stakes._lock:
-        stakes._last_update_time = time.time() - 5.0
+def test_lag_threat_uses_each_fresh_monitor_sample_once(monkeypatch):
+    from types import SimpleNamespace
 
-    threat = stakes.update()
-    status = stakes.get_status()
-    assert status["rolling_loop_lag_s"] > 0.0
-    assert status["lag_threat"] > 0.0
-    assert threat > 0.0
+    from core.consciousness import existential_stakes as module
+
+    status = {"sample_fresh": False, "last_sample_at_unix": 20.0, "last_lag_s": 5.0}
+    monitor = SimpleNamespace(get_status=lambda: status)
+    monkeypatch.setattr(module, "get_runtime_service", lambda name, default=None: monitor)
+    stakes = ExistentialStakes(memory_limit_bytes=10**12)
+    for _ in range(3):
+        stakes.update()
+    assert not stakes.get_status()["loop_lag_sample_fresh"]
+    assert stakes.get_status()["lag_threat"] == 0.0
+
+    status["sample_fresh"] = True
+    stakes.update()
+    assert stakes.get_status()["rolling_loop_lag_s"] == 1.0
+    assert stakes.get_status()["loop_lag_sample_at_unix"] == 20.0
+    for _ in range(5):
+        stakes.update()
+    assert stakes.get_status()["rolling_loop_lag_s"] == 1.0
+
+    status.update(last_sample_at_unix=21.0, last_lag_s=0.0)
+    stakes.update()
+    assert stakes.get_status()["rolling_loop_lag_s"] == 0.6
+    status["sample_fresh"] = False
+    stakes.update()
+    assert stakes.get_status()["lag_threat"] == 0.0
+    assert stakes.get_status()["rolling_loop_lag_s"] == 0.6
 
 
 def test_will_gating_under_threat():
