@@ -14,6 +14,12 @@ An answer supersedes another answer. It does not supersede an event.
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
 import interface.event_bridge as eb
 from core.conversation.closed_answer import adds_nothing_to_the_question
 from core.conversation.surface_delivery import note_turn_started, route_answer_supersedes
@@ -84,16 +90,34 @@ def test_the_narration_marker_survives_to_the_surface():
     assert shaped["metadata"].get("narration") is True
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to exercise the shipped socket handler")
 def test_the_chat_window_does_not_deduplicate_a_commentary():
-    """Read from the surface itself, so a rule kept only in Python is not
-    mistaken for a rule the browser follows."""
-    from pathlib import Path
-
-    surface = Path("interface/static/aura.js").read_text(encoding="utf-8")
-    where = surface.index("} else if (type === 'aura_message'")
-    handler = surface[where : where + 1200]
-    assert "if (!meta.narration)" in handler
-    assert "rememberMessageFingerprint" in handler
+    surface = (Path(__file__).resolve().parents[1] / "interface/static/aura.js").read_text(encoding="utf-8")
+    start = surface.index("} else if (type === 'aura_message' || type === 'chat_response') {")
+    start = surface.index("\n", start)
+    end = surface.index("} else if (type === 'skill_status') {", start)
+    program = "function receive(type, data) {" + surface[start:end] + "}" + """
+    const assert = require('node:assert/strict');
+    const seen = new Set();
+    const rendered = [];
+    function rememberMessageFingerprint(fingerprint) {
+        const exists = seen.has(fingerprint);
+        seen.add(fingerprint);
+        return exists;
+    }
+    function appendMsg(role, message, _, meta) { rendered.push(meta.narration === true); }
+    const $ = () => ({classList: {remove() {}}});
+    const setChatPanelState = () => {};
+    const triggerVoiceOrb = () => {};
+    const message = 'Moved the panel.';
+    receive('chat_response', {message});
+    receive('chat_response', {message});
+    receive('aura_message', {message, metadata: {narration: true}});
+    receive('aura_message', {message, metadata: {narration: true}});
+    assert.deepEqual(rendered, [false, true, true]);
+    """
+    result = subprocess.run(["node", "-e", program], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
 
 
 def test_the_bridge_asks_whether_this_is_an_answer_at_all():

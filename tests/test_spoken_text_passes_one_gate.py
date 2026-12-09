@@ -130,9 +130,24 @@ class TestTheBridgeStillScreensInternalText:
             {"type": "aura_message", "message": "ROUTER_ERROR: unknown (at all_failed)"}
         )
 
+    def test_a_completed_guard_refusal_does_not_report_a_bridge_fault_or_log_the_payload(self, monkeypatch, caplog):
+        from interface import event_bridge
+
+        faults = []
+        monkeypatch.setattr(event_bridge, "record_degradation", lambda *args, **kw: faults.append((args, kw)))
+        body = "ROUTER_ERROR: unknown (at all_failed)"
+        assert _suppress_internal_leak({"type": "aura_message", "message": body})
+        assert not faults
+        assert "withheld aura_message carrying internal text" in caplog.text
+        assert body not in caplog.text
+        assert not _suppress_internal_leak({"type": "aura_message", "message": "The latest result is ready."})
+
     def test_bridge_quarantines_spoken_text_when_gate_itself_raises(self, monkeypatch):
         import core.conversation.response_reliability as reliability
+        from interface import event_bridge
 
+        faults = []
+        monkeypatch.setattr(event_bridge, "record_degradation", lambda *args, **kw: faults.append((args, kw)))
         monkeypatch.setattr(
             reliability,
             "internal_leak_reasons",
@@ -142,3 +157,8 @@ class TestTheBridgeStillScreensInternalText:
         assert _suppress_internal_leak(
             {"type": "aura_message", "message": "This message cannot be verified."}
         )
+        assert len(faults) == 1
+        (subsystem, error), properties = faults[0]
+        assert subsystem == "event_bridge.integrity_gate"
+        assert isinstance(error, RuntimeError) and str(error) == "gate down"
+        assert properties["enforce_failure_policy"] is False

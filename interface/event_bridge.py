@@ -43,9 +43,10 @@ def _suppress_internal_leak(ws_msg: dict[str, Any]) -> bool:
     This is the one seam every such publisher passes through, so the check
     belongs here rather than in each of them.
     """
+    message_type = str(ws_msg.get("type", ""))
+    if message_type not in _SPOKEN_WS_TYPES:
+        return False
     try:
-        if str(ws_msg.get("type", "")) not in _SPOKEN_WS_TYPES:
-            return False
         body = str(ws_msg.get("message") or ws_msg.get("content") or "")
         if not body.strip():
             return False
@@ -69,17 +70,13 @@ def _suppress_internal_leak(ws_msg: dict[str, Any]) -> bool:
             body,
             conversation_id=conversation_id,
             turn_id=turn_id,
-            unprompted=str(ws_msg.get("type", "")) != "chat_response",
+            unprompted=message_type != "chat_response",
             # A commentary the person asked for is not competing to answer
             # their question. It is what is happening while the answer is
             # being worked out, and the turn is open for the whole of it.
             answering=not bool(metadata.get("narration")),
         ):
-            logger.warning(
-                "EventBridge: withheld a second answer to a turn the route "
-                "already answered: %r",
-                body[:160],
-            )
+            logger.info("EventBridge: withheld a second answer to a turn the route already answered")
             return True
 
         from core.conversation.response_reliability import internal_leak_reasons
@@ -87,18 +84,9 @@ def _suppress_internal_leak(ws_msg: dict[str, Any]) -> bool:
         reasons = internal_leak_reasons(body)
         if not reasons:
             return False
-        record_degradation(
-            "event_bridge",
-            RuntimeError("internal_text_suppressed:" + ",".join(reasons)),
-            severity="warning",
-            action="withheld an unsolicited message that was internal machinery, not speech",
-        )
-        logger.warning(
-            "EventBridge: withheld %s carrying internal text (%s): %r",
-            ws_msg.get("type", "unknown"),
-            ",".join(reasons),
-            body[:160],
-        )
+        # A completed guard decision is not a failure of the bridge. Keep
+        # the disposition visible without re-publishing the withheld payload.
+        logger.warning("EventBridge: withheld %s carrying internal text (%s)", message_type, ",".join(reasons))
         return True
     except (ImportError, RuntimeError, TypeError, ValueError) as exc:
         # This is user-visible autonomous egress. Treating an unavailable
@@ -113,7 +101,7 @@ def _suppress_internal_leak(ws_msg: dict[str, Any]) -> bool:
             enforce_failure_policy=False,
         )
         logger.warning("EventBridge integrity gate unavailable; message quarantined: %s", exc)
-        return str(ws_msg.get("type", "")) in _SPOKEN_WS_TYPES
+        return True
 
 
 def _complete_spoken_tail(ws_msg: dict[str, Any]) -> None:
