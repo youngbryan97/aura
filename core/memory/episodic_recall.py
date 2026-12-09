@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,6 +27,42 @@ class _RecallsEpisodes:
     async def recall_similar_async(self, query: str, limit: int = 5) -> list[Episode]:
 
         return await asyncio.to_thread(self.recall_similar, query, limit)
+
+    async def recall_similar_admitted_async(
+        self, query: str, limit: int, admits: Callable[[Episode], bool],
+    ) -> list[Episode]:
+        """Retrieve and rehearse only episodes the caller may read."""
+        return await asyncio.to_thread(self.recall_similar, query, limit, admits=admits)
+
+    def pattern_complete(
+        self, cue: str | list[str], limit: int = 5, *, admits: Callable[[Episode], bool] | None = None,
+    ) -> list[Episode]:
+        """Complete and rehearse engrams only inside the supplied evidence scope."""
+        from .episodic_memory import HippocampalIndex, record_degradation, sqlite3
+
+        cues = HippocampalIndex.extract_cues(cue) if isinstance(cue, str) else [str(c).lower() for c in (cue or [])]
+        try:
+            return self._register_recall(self._associated_episodes(cues, limit, admits=admits))
+        except (sqlite3.Error, AttributeError, TypeError, ValueError) as exc:
+            record_degradation("episodic_memory", exc)
+            return []
+
+    def _associated_episodes(
+        self, cues: list[str], limit: int, *, exclude_ids: set[str] | None = None,
+        admits: Callable[[Episode], bool] | None = None,
+    ) -> list[Episode]:
+        accepted = {}
+
+        def admit_batch(identities: list[str]) -> set[str]:
+            batch = {
+                episode.episode_id: episode for episode in self._fetch_by_ids(identities)
+                if admits is None or admits(episode)
+            }
+            accepted.update(batch)
+            return set(batch)
+
+        matches = self._hippocampus.pattern_complete(cues, limit=limit, exclude_ids=exclude_ids, admit_batch=admit_batch)
+        return [accepted[eid] for eid, _ in matches]
 
     async def recall_failures_async(self, limit: int = 10) -> list[Episode]:
 
@@ -62,7 +99,9 @@ class _RecallsEpisodes:
         self._observe_ranked_recall(alive, returned_count=limit)
         return self._register_recall(alive[:limit])
 
-    def recall_similar(self, query: str, limit: int = 5) -> list[Episode]:
+    def recall_similar(
+        self, query: str, limit: int = 5, *, admits: Callable[[Episode], bool] | None = None,
+    ) -> list[Episode]:
         """Hybrid search: combines vector similarity with keyword matching.
 
         Mood-Congruent Recall: Episodes formed in a similar qualia state
@@ -97,6 +136,8 @@ class _RecallsEpisodes:
                 episode_ids = [eid for eid in episode_ids if eid]
                 if episode_ids:
                     episodes = self._fetch_by_ids(episode_ids)
+                    if admits is not None:
+                        episodes = [episode for episode in episodes if admits(episode)]
                     episodes = self._apply_qualia_boost(episodes)
                     for ep in episodes:
                         if ep.episode_id not in seen_ids:
@@ -112,7 +153,8 @@ class _RecallsEpisodes:
         stage = time.monotonic()
         if len(combined) < limit or self._query_needs_keyword_fallback(query):
             try:
-                keyword_results = self._keyword_search(query, limit)
+                keyword_results = (self._keyword_search(query, limit) if admits is None
+                                   else self._keyword_search(query, limit, admits=admits))
                 for ep in keyword_results:
                     if ep.episode_id not in seen_ids:
                         seen_ids.add(ep.episode_id)
@@ -129,12 +171,7 @@ class _RecallsEpisodes:
         if len(combined) < limit:
             try:
                 cues = HippocampalIndex.extract_cues(query)
-                pc = self._hippocampus.pattern_complete(cues, limit=limit, exclude_ids=seen_ids)
-                if pc:
-                    for ep in self._fetch_by_ids([eid for eid, _ in pc]):
-                        if ep.episode_id not in seen_ids:
-                            seen_ids.add(ep.episode_id)
-                            combined.append(ep)
+                combined.extend(self._associated_episodes(cues, limit, exclude_ids=seen_ids, admits=admits))
             except (sqlite3.Error, AttributeError, TypeError, ValueError) as e:
                 record_degradation('episodic_memory', e)
                 logger.debug("Pattern-completion recall path failed: %s", e)

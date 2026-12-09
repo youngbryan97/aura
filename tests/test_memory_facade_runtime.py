@@ -1158,3 +1158,53 @@ def test_old_conversation_reply_needs_its_transcript_even_without_a_marker():
     assert recall_matches_transcript(old, "original")
     assert not recall_matches_transcript(old, "other-transcript")
     assert recall_matches_transcript({"action": "observe"}, "other-transcript")
+
+
+async def test_episodic_recall_checks_custody_before_competition_and_rehearsal(monkeypatch, tmp_path):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.memory.episodic_memory import EpisodicMemory
+
+    memory = EpisodicMemory(db_path=str(tmp_path / "scope-episodes.sqlite"))
+    memory._RECORD_COOLDOWN = 0.0
+    monkeypatch.setattr(memory, "_approve_memory_write", lambda *args, **kwargs: (True, None))
+    facade = MemoryFacade()
+    facade._episodic = memory
+    facade._vector = facade._graph = None
+    monkeypatch.setattr(facade, "_search_gateway_records", AsyncCallFixture([]))
+    scope = SharedPastScope("own-session", "paired-device:a", "paired_device")
+
+    def ingest(identity, principal, session, text):
+        return memory.record_episode(
+            context=text, action="conversation_reply", outcome=f"{identity} record", success=True,
+            source="chat_turn_logger", idempotency_key=identity,
+            metadata={"principal_id": principal, "principal_surface": "paired_device",
+                      "session_id": session, "conversation_turn": True, "conversation_exchange_id": identity},
+        )
+
+    own = ingest("admitted-append", scope.principal_id, scope.session_id, "calibration spindle")
+    assert own
+    for index in range(20):
+        principal = scope.principal_id if index % 2 else "paired-device:other"
+        assert ingest(f"outside-{index}", principal, "other-session", "calibration spindle vane")
+
+    competed, rehearsed = [], []
+
+    def rank(episodes, query):
+        competed.append([episode.episode_id for episode in episodes])
+        return episodes
+
+    def rehearse(episodes):
+        rehearsed.append([episode.episode_id for episode in episodes])
+        return episodes
+
+    monkeypatch.setattr(memory, "_competitive_rank", rank)
+    monkeypatch.setattr(memory, "_register_recall", rehearse)
+    with bind_shared_past_scope(scope):
+        # Every newer candidate matches; none is in the active conversation.
+        result = await facade.search("calibration spindle", limit=1, principal_id=scope.principal_id,
+                                     principal_surface=scope.principal_surface, conversation_session_id=scope.session_id)
+        [completed] = await facade.pattern_complete(["calibration", "spindle", "vane"], limit=1)
+    assert [row["id"] for row in result] == [own]
+    assert completed.episode_id == own
+    assert competed == [[own]]
+    assert rehearsed == [[own], [own]]

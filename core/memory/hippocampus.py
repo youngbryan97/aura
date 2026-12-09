@@ -176,6 +176,7 @@ class HippocampalIndex:
         *,
         min_overlap: int = 1,
         exclude_ids: Iterable[str] | None = None,
+        admit_batch: Callable[[list[str]], set[str]] | None = None,
     ) -> list[tuple[str, float]]:
         """Complete an assembly from a partial cue set.
 
@@ -183,13 +184,15 @@ class HippocampalIndex:
         query cues that the episode's engram shares — ranked highest first.
         """
         cue_list = [c for c in dict.fromkeys(cues) if c]
-        if not cue_list:
+        if not cue_list or limit <= 0:
             return []
         exclude = set(exclude_ids or ())
+        denominator = len(cue_list)
+        scored: list[tuple[str, float]] = []
         try:
             with self._conn_factory() as conn:
                 placeholders = ",".join("?" for _ in cue_list)
-                rows = conn.execute(
+                cursor = conn.execute(
                     f"""
                     SELECT episode_id, COUNT(*) AS overlap
                     FROM engram_cues
@@ -197,22 +200,20 @@ class HippocampalIndex:
                     GROUP BY episode_id
                     HAVING overlap >= ?
                     ORDER BY overlap DESC
-                    LIMIT ?
                     """,
-                    [*cue_list, max(1, min_overlap), limit * 4],
-                ).fetchall()
+                    [*cue_list, max(1, min_overlap)],
+                )
+                while len(scored) < limit:
+                    rows = cursor.fetchmany(max(16, limit))
+                    if not rows:
+                        break
+                    identities = [row[0] for row in rows if row[0] not in exclude]
+                    accepted = admit_batch(identities) if admit_batch is not None else set(identities)
+                    scored.extend((identity, overlap / denominator) for identity, overlap in rows
+                                  if identity in accepted and identity not in exclude)
         except sqlite3.Error as exc:
             logger.debug("Pattern completion failed: %s", exc)
             return []
-
-        denom = float(len(cue_list))
-        scored: list[tuple[str, float]] = []
-        for row in rows:
-            eid = row[0]
-            if eid in exclude:
-                continue
-            scored.append((eid, row[1] / denom))
-        scored.sort(key=lambda item: item[1], reverse=True)
         return scored[:limit]
 
     def stats(self) -> dict[str, int]:

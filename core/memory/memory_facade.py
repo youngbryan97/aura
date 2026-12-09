@@ -270,8 +270,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         ep = self._episodic
         if ep is None or not hasattr(ep, "pattern_complete"):
             return []
+        def admitted(episode: Any) -> bool:
+            metadata = self._episode_recall_metadata(episode)
+            return self._hot_memory_visible(metadata) and not _probe_harness_reason(episode.full_description, metadata)
+
         try:
-            return await asyncio.to_thread(ep.pattern_complete, cue, limit)
+            return await asyncio.to_thread(ep.pattern_complete, cue, self._normalize_search_limit(limit), admits=admitted)
         except (RuntimeError, AttributeError, TypeError, ValueError) as e:
             record_degradation('memory_facade', e)
             logger.debug("pattern_complete via facade failed: %s", e)
@@ -1230,6 +1234,20 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                                                    principal_surface=scope.principal_surface)
                 and recall_matches_transcript(metadata, scope.session_id, desktop_host=scope.desktop_host))
 
+    def _episode_recall_metadata(self, episode: Any) -> dict[str, Any]:
+        metadata = self._safe_metadata(getattr(episode, "source_metadata", {}))
+        metadata.update({
+            "source": "episodic_memory",
+            "memory_type": "episode",
+            "timestamp": getattr(episode, "timestamp", None),
+            "session_id": getattr(episode, "source_session_id", "") or metadata.get("session_id", ""),
+            "exchange_id": getattr(episode, "source_exchange_id", "") or metadata.get("exchange_id", ""),
+            "source_ref": getattr(episode, "source_ref", ""),
+        })
+        if getattr(episode, "is_dialogue", False) or getattr(episode, "action", "") == "conversation_reply":
+            metadata["conversation_turn"] = True
+        return metadata
+
     @staticmethod
     def _interaction_time(episode: Any) -> float:
         raw = episode.get("timestamp") if isinstance(episode, dict) else getattr(episode, "timestamp", None)
@@ -1401,23 +1419,22 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         # Pass it through the same principal filter and verification as every
         # other backend; historical revisions must not reappear as current.
         recall = getattr(self.episodic, "recall_similar_async", None)
-        if callable(recall):
+        scoped_recall = getattr(self.episodic, "recall_similar_admitted_async", None)
+
+        def admitted_episode(episode: Any) -> bool:
+            return (
+                getattr(episode, "source_authoritative", True) and not getattr(episode, "superseded_at", 0)
+                and admitted(getattr(episode, "full_description", ""), self._episode_recall_metadata(episode))
+            )
+
+        if callable(scoped_recall) or callable(recall):
             try:
-                episodes = await self._call_maybe_async(recall, query, limit=backend_limit)
+                episodes = (await scoped_recall(query, limit, admitted_episode) if callable(scoped_recall)
+                            else await self._call_maybe_async(recall, query, limit=backend_limit))
                 for episode in episodes or []:
-                    if not getattr(episode, "source_authoritative", True) or getattr(episode, "superseded_at", 0):
+                    if not admitted_episode(episode):
                         continue
-                    metadata = self._safe_metadata(getattr(episode, "source_metadata", {}))
-                    metadata.update({
-                        "source": "episodic_memory",
-                        "memory_type": "episode",
-                        "timestamp": getattr(episode, "timestamp", None),
-                        "session_id": getattr(episode, "source_session_id", ""),
-                        "exchange_id": getattr(episode, "source_exchange_id", ""),
-                        "source_ref": getattr(episode, "source_ref", ""),
-                    })
-                    if getattr(episode, "is_dialogue", False) or getattr(episode, "action", "") == "conversation_reply":
-                        metadata["conversation_turn"] = True
+                    metadata = self._episode_recall_metadata(episode)
                     _append({
                         "id": getattr(episode, "episode_id", ""),
                         "content": getattr(episode, "full_description", ""),

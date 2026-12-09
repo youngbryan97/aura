@@ -16,6 +16,9 @@ import logging
 import sqlite3  # noqa: F401  (read at call time by the lifted module)
 import threading
 import time
+from collections.abc import Callable
+from heapq import nlargest
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -1742,31 +1745,6 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             "note": outcome.note,
         })
 
-    def pattern_complete(self, cue: "str | list[str]", limit: int = 5) -> list[Episode]:
-        """Associative recall: complete an episode from a partial cue set.
-
-        Re-presenting part of an engram reinstates the whole (hippocampal pattern
-        completion) — complementary to vector similarity and keyword search.
-        ``cue`` may be free text or an explicit list of cue tokens.
-        """
-        if isinstance(cue, str):
-            cues = HippocampalIndex.extract_cues(cue)
-        else:
-            cues = [str(c).lower() for c in (cue or [])]
-        if not cues:
-            return []
-        try:
-            matches = self._hippocampus.pattern_complete(cues, limit=limit)
-        except (sqlite3.Error, AttributeError, TypeError, ValueError) as exc:
-            record_degradation('episodic_memory', exc)
-            return []
-        if not matches:
-            return []
-        episodes = self._fetch_by_ids([eid for eid, _ in matches])
-        order = {eid: i for i, (eid, _score) in enumerate(matches)}
-        episodes.sort(key=lambda e: order.get(e.episode_id, 999))
-        return self._register_recall(episodes[:limit])
-
     def reconsolidate_memory_in_context(
         self,
         episode_id: str,
@@ -1933,7 +1911,9 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             ).fetchone()
         return dict(row)
 
-    def _keyword_search(self, query: str, limit: int) -> list[Episode]:
+    def _keyword_search(
+        self, query: str, limit: int, *, admits: Callable[[Episode], bool] | None = None,
+    ) -> list[Episode]:
         """Keyword search across context + action + outcome.
 
         Strategy (progressive relaxation so natural-language LLM queries can
@@ -1962,65 +1942,55 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         if not words:
             return []
 
-        and_conditions = " AND ".join(
-            "(LOWER(context) LIKE ? OR LOWER(action) LIKE ? OR LOWER(outcome) LIKE ?)"
-            for _ in words
-        )
+        conditions = ["(LOWER(context) LIKE ? OR LOWER(action) LIKE ? OR LOWER(outcome) LIKE ?)"] * len(words)
+        and_conditions = " AND ".join(conditions)
         params: list[str] = []
         for w in words:
             pattern = f"%{w}%"
             params.extend([pattern, pattern, pattern])
         recent_scan_limit = max(self.KEYWORD_SEARCH_SCAN_LIMIT, limit * 60)
+
+        def episodes(rows: sqlite3.Cursor):
+            for row in rows:
+                episode = self._row_to_episode(row)
+                if admits is None or admits(episode):
+                    yield episode
+
         with self._get_conn() as conn:
-            # 1. Strict AND on recent slice
+            recent = (
+                "SELECT * FROM (SELECT * FROM episodes WHERE source_authoritative=1 "
+                "ORDER BY timestamp DESC LIMIT ?) "
+            )
+            all_episodes = "SELECT * FROM episodes WHERE source_authoritative=1 AND "
+            newest = " ORDER BY timestamp DESC"
+            # Restrict the SQL result only when the SQL view already contains
+            # exactly the candidates the caller can read.
+            take = " LIMIT ?" if admits is None else ""
+            limit_args = [limit] if admits is None else []
             rows = conn.execute(
-                f"""
-                SELECT * FROM (
-                    SELECT * FROM episodes WHERE source_authoritative=1
-                    ORDER BY timestamp DESC LIMIT ?
-                )
-                WHERE {and_conditions}
-                ORDER BY timestamp DESC
-                LIMIT ?
-                """,
-                [recent_scan_limit, *params, limit],
-            ).fetchall()
-            # 2. Strict AND across the full table
-            if not rows:
-                rows = conn.execute(
-                    f"SELECT * FROM episodes WHERE source_authoritative=1 "
-                    f"AND {and_conditions} ORDER BY timestamp DESC LIMIT ?",
-                    [*params, limit],
-                ).fetchall()
-            if rows:
-                return [self._row_to_episode(r) for r in rows]
-
-            # 3. OR fallback ranked by match count.
-            or_conditions = " OR ".join(
-                "(LOWER(context) LIKE ? OR LOWER(action) LIKE ? OR LOWER(outcome) LIKE ?)"
-                for _ in words
+                recent + " WHERE " + and_conditions + newest + take,
+                [recent_scan_limit, *params, *limit_args],
             )
-            or_rows = conn.execute(
-                f"""
-                SELECT * FROM (
-                    SELECT * FROM episodes WHERE source_authoritative=1
-                    ORDER BY timestamp DESC LIMIT ?
-                )
-                WHERE {or_conditions}
-                """,
-                [recent_scan_limit, *params],
-            ).fetchall()
+            accepted = list(islice(episodes(rows), limit))
+            if not accepted:
+                rows = conn.execute(all_episodes + and_conditions + newest + take, [*params, *limit_args])
+                accepted = list(islice(episodes(rows), limit))
+            if accepted:
+                return accepted
 
-        def _match_score(row) -> int:
-            haystack = " ".join(
-                str(row[k] or "").lower() for k in ("context", "action", "outcome")
-            )
-            return sum(1 for w in words if w in haystack)
+            or_conditions = " OR ".join(conditions)
+            if admits is None:
+                rows = conn.execute(recent + " WHERE " + or_conditions, [recent_scan_limit, *params])
+            else:
+                rows = conn.execute(all_episodes + "(" + or_conditions + ")", params)
 
-        scored = [(row, _match_score(row)) for row in or_rows]
-        scored = [item for item in scored if item[1] > 0]
-        scored.sort(key=lambda item: (item[1], item[0]["timestamp"]), reverse=True)
-        return [self._row_to_episode(row) for row, _ in scored[:limit]]
+            def scored_episodes():
+                for episode in episodes(rows):
+                    haystack = " ".join((episode.context, episode.action, episode.outcome)).lower()
+                    if (matched := sum(word in haystack for word in words)) > 0:
+                        yield matched, episode.timestamp, episode
+
+            return [episode for _, _, episode in nlargest(limit, scored_episodes(), key=lambda row: row[:2])]
 
     @staticmethod
     def _query_needs_keyword_fallback(query: str) -> bool:
