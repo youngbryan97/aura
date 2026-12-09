@@ -3357,6 +3357,7 @@ function renderBindingChoices(node, choices) {
             // A real selection adopts only this restatement. It still waits
             // in the regular composer for the person to send or change it.
             if (!input.value.trim() || input.value === staged) {
+                setChatBindingReply('');
                 staged = choice.message;
                 input.value = staged;
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -3369,6 +3370,43 @@ function renderBindingChoices(node, choices) {
     if (section.childElementCount) node.querySelector('.msg-content')?.append(section);
 }
 
+function setChatBindingReply(key) {
+    const input = $('chat-input');
+    if (!input) return;
+    input.dataset.bindingReplyTo = key;
+    input.dataset.conversationPlaceholder ??= input.placeholder;
+    input.placeholder = key ? 'Answer the pending question…' : input.dataset.conversationPlaceholder;
+    for (const button of document.querySelectorAll('[data-binding-reply-key]')) {
+        const selected = button.dataset.bindingReplyKey === key;
+        button.setAttribute('aria-pressed', String(selected));
+        button.textContent = selected ? 'Cancel reply' : 'Answer question';
+    }
+}
+
+function renderBindingReply(node, key) {
+    if (!key || node.querySelector('[data-binding-reply-key]')) return;
+    const section = document.createElement('div');
+    section.className = 'msg-attachments';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'hdr-btn';
+    button.dataset.bindingReplyKey = key;
+    button.setAttribute('aria-pressed', 'false');
+    button.textContent = 'Answer question';
+    button.addEventListener('click', event => {
+        const input = $('chat-input');
+        if (!event.isTrusted || !input) return;
+        if (input.dataset.bindingReplyTo === key) {
+            setChatBindingReply('');
+        } else if (!input.value.trim()) {
+            setChatBindingReply(key);
+        }
+        input.focus();
+    });
+    section.append(button);
+    node.querySelector('.msg-content')?.append(section);
+}
+
 async function renderChatDeliveryAnswer(item, data) {
     const messages = DOM.messages || $('messages');
     const formed = chatFormingBubble(item, messages);
@@ -3376,6 +3414,7 @@ async function renderChatDeliveryAnswer(item, data) {
     const candidate = String(data.history_exchange_id || '');
     const exchangeId = /^[0-9a-f]{32}$/.test(candidate) ? candidate : '';
     const notice = !String(data.response || '').trim() && String(data.notice || '').trim();
+    const bindingReplyTo = notice && data.binding_continuation ? item.idempotencyKey : '';
     const role = notice ? 'system' : 'aura';
     const historyId = exchangeId && (notice ? `${exchangeId}:notice` : exchangeId);
     let user = chatUserBubble(item, messages);
@@ -3395,12 +3434,15 @@ async function renderChatDeliveryAnswer(item, data) {
         || (historyId && node.dataset.historyTurnId === historyId && node.dataset.historyRole === role));
     if (existing) {
         if (!notice) markReplyConfidence(existing, data.response_confidence);
-        if (notice) renderBindingChoices(existing, data.binding_choices);
+        if (notice) {
+            renderBindingChoices(existing, data.binding_choices);
+            renderBindingReply(existing, bindingReplyTo);
+        }
         discardChatDraft(item);
         return;
     }
     const metadata = { deliveryTurnId: identity, historyTurnId: historyId, formed: Boolean(formed || item.streamDiv) };
-    if (notice) Object.assign(metadata, { system: true, diagnostic: true, bindingChoices: data.binding_choices });
+    if (notice) Object.assign(metadata, { system: true, diagnostic: true, bindingChoices: data.binding_choices, bindingReplyTo });
     if (data.thought) metadata.thought = data.thought;
     if (data.response_confidence) metadata.responseConfidence = data.response_confidence;
     // A file the turn wrote out of her reply is shown beneath her words.
@@ -5852,6 +5894,7 @@ function sendMessage(message) {
     const input = $('chat-input');
     const form = $('chat-form');
     if (!input || !form || !message) return;
+    setChatBindingReply('');
     input.value = message;
     resizeChatComposer(input);
     form.requestSubmit();
@@ -5913,6 +5956,7 @@ function normalizeChatQueueItem(value, { rendered = null } = {}) {
             .slice(0, ATTACHMENTS_PER_MESSAGE),
         // Which parts of it were pasted, or null where that is not known, which is never the same as none.
         pasted: Array.isArray(source.pasted) ? source.pasted : null,
+        bindingReplyTo: /^[A-Za-z0-9._:-]{1,240}$/.test(source.bindingReplyTo || '') ? source.bindingReplyTo : '',
         deliveryState: [
             'queued',
             'submitting',
@@ -5940,6 +5984,7 @@ function chatQueueItemSnapshot(value) {
         handoffScope: item.handoffScope,
         attachments: item.attachments,
         pasted: item.pasted,
+        bindingReplyTo: item.bindingReplyTo,
     };
 }
 
@@ -6256,6 +6301,7 @@ async function postChatDelivery(item, message) {
                 message,
                 ...(item.attachments && item.attachments.length ? { attachments: item.attachments } : {}),
                 ...(Array.isArray(item.pasted) ? { pasted: item.pasted } : {}),
+                ...(item.bindingReplyTo ? { binding_reply_to: item.bindingReplyTo } : {}),
             }),
             signal: controller.signal,
         });
@@ -6900,6 +6946,7 @@ $('chat-form').onsubmit = async e => {
         rendered: true,
         attachments: attached.map(entry => entry.id),
         pasted: pastedInTheBox ? pastedInTheBox.look().ofTheMessage() : null,
+        bindingReplyTo: msgInput.dataset.bindingReplyTo,
     });
     if (!item) return;
     flushTypingSignal({ submitted: true, messageCharsOverride: msg.length });
@@ -6919,6 +6966,7 @@ $('chat-form').onsubmit = async e => {
     }
 
     msgInput.value = '';
+    setChatBindingReply('');
     if (pastedInTheBox) pastedInTheBox.look();
     msgInput.style.height = 'auto';
     msgInput.focus();
@@ -7132,7 +7180,10 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
             div.innerHTML = `<div class="msg-content">` + render(text) + attached + `</div><div class="msg-meta" data-timestamp="${tsStr}"><span class="msg-timestamp">${tsStr}</span></div>`;
         }
         if (isAura) window.AuraConversationVisuals?.enhance(div.querySelector('.msg-content'));
-        if (role === 'system') renderBindingChoices(div, metadata.bindingChoices);
+        if (role === 'system') {
+            renderBindingChoices(div, metadata.bindingChoices);
+            renderBindingReply(div, metadata.bindingReplyTo);
+        }
         div.classList.remove('typing');
         if (!state.userScrolledUp) messages.scrollTop = messages.scrollHeight;
     };

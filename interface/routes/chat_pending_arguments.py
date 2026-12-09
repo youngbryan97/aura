@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from typing import Any
 
 from fastapi.responses import JSONResponse
 
@@ -10,6 +11,7 @@ from core.runtime.pending_arguments import PendingArguments
 
 async def serve_pending_arguments(
     skill: str, request: PendingArguments, *, said: str, status: str = "operation_arguments_open",
+    continuation: dict[str, Any] | None = None,
 ) -> JSONResponse:
     from core.conversation.runtime_notice import the_runtimes_notice
     from core.runtime.turn_outcome import current_turn
@@ -27,4 +29,5 @@ async def serve_pending_arguments(
         why=the_runtimes_notice(why=request.question),
         status=status, user_message=said, awaiting_input=True, binding_capability=skill,
         binding_operation=request.operation, binding_missing=sorted(request.missing),
+        **({"binding_continuation": continuation} if continuation is not None else {}),
     )

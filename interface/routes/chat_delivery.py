@@ -263,6 +263,8 @@ def _chat_delivery_request_contract(
         material["attachments"] = attachment_ids
     if pasted is not None:
         material["pasted"] = pasted
+    if (binding_reply_to := getattr(body, "binding_reply_to", None)) is not None:
+        material["binding_reply_to"] = binding_reply_to
     request_hash = canonical_request_hash(
         {
             "schema": "aura.chat.delivery.request.v1",

@@ -346,6 +346,65 @@ async def test_owner_chat_delivers_the_choices_before_entering_cognition(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(monkeypatch):
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
+
+    capability = DeviceEnergy()
+    registration = _registration(capability, "pure_compute")
+    registry = _registry(monkeypatch, registration)
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: registry)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience", lambda: SimpleNamespace(
+        evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE),
+    ))
+    calls = []
+
+    async def execute(name, arguments, **context):
+        calls.append((name, arguments, context["extra_context"]["authorised_effect_scope"]))
+        return await capability.execute(capability.input_model.model_validate(arguments, strict=True), {})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+
+    async def submit(text, key, *, reply_to=None, session="typed-continuation"):
+        request = SimpleNamespace(headers={"X-Idempotency-Key": key}, client=SimpleNamespace(host="test"))
+        body = chat.ChatRequest(message=text, session_id=session, binding_reply_to=reply_to)
+        response = await chat.api_chat(body, request, None, None)
+        return response.status_code, json.loads(response.body)
+
+    first_key = "continuation-first-question"
+    _, pending = await submit("Estimate 'pump'.", first_key)
+    assert pending["binding_continuation"]["observed"] == {"command": "estimate", "device": "pump"}
+    assert pending["binding_missing"] == ["interval_s"] and calls == []
+
+    journal_path = get_chat_delivery_journal().db_path
+    monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
+    _, unrelated = await submit("4 seconds.", "continuation-other-conversation", reply_to=first_key, session="another-chat")
+    assert unrelated["status"] == "binding_reply_unavailable" and calls == []
+
+    _, competing = await submit("4 seconds and survey 'lamp'.", "continuation-extra-action", reply_to=first_key)
+    assert competing["binding_missing"] == ["interval_s"] and calls == []
+
+    with monkeypatch.context() as changed:
+        changed.setattr(registration, "contract_version", "2", raising=False)
+        _, stale = await submit("4 seconds.", "continuation-changed-schema", reply_to=first_key)
+        assert stale["status"] == "binding_reply_unavailable" and calls == []
+
+    status, answered = await submit("4 seconds.", "continuation-final-answer", reply_to=first_key)
+    assert status == 200 and answered["status"] == "bound_operation_observed", answered
+    assert json.loads(answered["response"]) == {"joules": 320.0}
+    assert calls == [(capability.name, {"command": "estimate", "device": "pump", "interval_s": 4.0}, "pure_compute")]
+    _, replayed = await submit("4 seconds.", "continuation-final-answer", reply_to=first_key)
+    assert replayed["turn_id"] == answered["turn_id"] and len(calls) == 1
+    conflict, _ = await submit("4 seconds.", "continuation-final-answer", reply_to="other-clarification")
+    assert conflict == 409 and len(calls) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("governed_result", "expected"), [
     ({"ok": True, "effect_verified": True, "summary": "The rename was verified."}, "bound_file_effect_verified"),
     ({"ok": True}, "file_effect_unverified"),

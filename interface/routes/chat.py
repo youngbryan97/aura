@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.brain.live_mind_contract import (
     append_text_mutation,
@@ -759,6 +759,7 @@ class ChatRequest(BaseModel):
     #: Where in the message text was pasted, as pairs of where each part starts and ends; none where nothing was, and
     #: None where the surface does not say, which is not the same (interface/static/pasted_text.js).
     pasted: list[tuple[int, int]] | None = None
+    binding_reply_to: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,240}$")
 
 
 class CheatCodeRequest(BaseModel):
@@ -7960,10 +7961,22 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         from interface.routes.chat_registered_binding import run_registered_binding
 
         with share_held_observations():
+            if body.binding_reply_to is not None:
+                from interface.routes.chat_operation_continuation import resume_operation
+
+                return await resume_operation(
+                    _semantic_user_message, reply_to=body.binding_reply_to,
+                    delivery_session=_chat_delivery._chat_turn_session_key(request, body),
+                )
             if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
                 return self_description
             if (registered_result := await run_registered_binding(_semantic_user_message)) is not None:
                 return registered_result
+    if body.binding_reply_to is not None:
+        return _early_chat_json_response(
+            {"status": "binding_reply_unavailable", "error": "This request cannot answer a pending operation."},
+            status_code=403,
+        )
 
     read_started = time.monotonic()
     calculation = None

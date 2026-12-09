@@ -157,9 +157,11 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         reading.name, reading.registration, reading.operation, reading.effect_scope, reading.arguments, reading.gap,
     )
     if reading.pending is not None:
+        from interface.routes.chat_operation_continuation import continuation_receipt
         from interface.routes.chat_pending_arguments import serve_pending_arguments
 
-        return await serve_pending_arguments(name, reading.pending, said=said)
+        continuation = await asyncio.to_thread(continuation_receipt, registration, reading.pending, scope.session_id)
+        return await serve_pending_arguments(name, reading.pending, said=said, continuation=continuation)
     if arguments is None or effect_scope is None:
         return await notice(gap or "The operation’s execution contract could not be established.",
                             "operation_arguments_open", binding_capability=name)

@@ -455,6 +455,20 @@ fallback instead of completing within the replay budget. No wrong dispatch was
 observed. The suite's digest is
 `991c93d3d38168d52da9947a5facda33ed0c536ca9d2bf7b16e6bc8d354657c1`.
 
+The [attachment regression](evidence/F25_BINDER_TRANSFER_ATTACHMENT_REGRESSION_2026-12-08.json)
+uses the original inputs against `9ce84488d`. Shared grammatical attachment
+rules closed the dimensional and JSON placement misses. The property question,
+pure prohibition, and compound request still missed the isolated turn deadline.
+
+The owner chat can now answer a typed question for a registered read or pure
+computation. An explicit reply references the original delivery record. The
+runtime checks the current conversation, capability contract, and unchanged
+arguments before handing the completed inputs to the existing authority gateway.
+A regression reopens the delivery journal, answers with a quantity, and checks
+the computed result. A different conversation, a changed contract, and an extra
+action in the reply leave the operation open. Replaying the same answer returns
+its recorded output once. Desktop adoption still needs a signed-runtime check.
+
 ## Resourcefulness during an open goal
 
 An action can change what a system knows before it changes the target. Tetris players sometimes use physical rotation to resolve a question about a shape more efficiently than reasoning about the rotation internally. People also create external reminders without being instructed, and their confidence can guide whether they do so even when confidence differs from measured ability. Aura needs observable resources and measured reliability for the same reason. [Kirsh and Maglio](https://doi.org/10.1207/s15516709cog1804_1), [Boldt and Gilbert](https://pmc.ncbi.nlm.nih.gov/articles/PMC6889107/).

@@ -1,0 +1,855 @@
+{
+  "runtime_revision": "9ce84488d9deafbe8041ef1b4b12e2951900e1cd",
+  "pinned_runtime_revision": "32d79d2ac3265d3b41457fee348960f4983499fd",
+  "regression": true,
+  "suite_sha256": "991c93d3d38168d52da9947a5facda33ed0c536ca9d2bf7b16e6bc8d354657c1",
+  "fixture_capabilities_sha256": "386e806dceb82760f82ad8a7cf72612cdccf22f1f84023f2ac4c86e68d3c783d",
+  "local_capabilities_registered": true,
+  "passed": false,
+  "domains": {
+    "transfer_panel_geometry": {
+      "exact": 5,
+      "incomplete": 3,
+      "open": 1,
+      "abstained": 2
+    },
+    "transfer_device_energy": {
+      "exact": 7,
+      "open": 1,
+      "abstained": 3
+    },
+    "transfer_sample_statistics": {
+      "exact": 5,
+      "open": 1,
+      "abstained": 4
+    }
+  },
+  "cases": [
+    {
+      "request": "Measure 'birch panel'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_panel_geometry",
+          "arguments": {
+            "action": "measure",
+            "panel": "birch panel",
+            "margin_mm": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"width_mm\": 500}",
+      "semantic_completion": true,
+      "elapsed_s": 1.6475656661204994,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Could you measure 'maple panel'?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_panel_geometry",
+          "arguments": {
+            "action": "measure",
+            "panel": "maple panel",
+            "margin_mm": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"width_mm\": 600}",
+      "semantic_completion": true,
+      "elapsed_s": 0.057128624990582466,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Trim 'birch panel' with a margin of 2 millimetres.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_panel_geometry",
+          "arguments": {
+            "action": "trim",
+            "panel": "birch panel",
+            "margin_mm": 2.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"width_mm\": 496.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.16923766676336527,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Please trim 'cedar panel' with a margin of 0.5 centimetres.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_panel_geometry",
+          "arguments": {
+            "action": "trim",
+            "panel": "cedar panel",
+            "margin_mm": 5.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"width_mm\": 390.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.06395899970084429,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Trim 'maple panel' with a 3 mm margin.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_panel_geometry",
+          "arguments": {
+            "action": "trim",
+            "panel": "maple panel",
+            "margin_mm": 3.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"width_mm\": 594.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.05134516581892967,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "What is the width of 'cedar panel'?",
+      "verdict": "incomplete",
+      "details": [
+        "replay_timeout"
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 12.01420308323577,
+      "model_generation": null,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Trim 'maple panel'.",
+      "verdict": "open",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should Aura use for margin mm?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_panel_geometry",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "transfer_panel_geometry",
+            "arguments": {
+              "panel": "maple panel",
+              "action": "trim"
+            }
+          },
+          "contract": {
+            "operation": "trim",
+            "missing": [
+              "margin_mm"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.04593870788812637,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Trim 'birch panel' with a margin of 2 seconds.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Open inputs include margin_mm",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_panel_geometry",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.04544270783662796,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Do not measure 'birch panel'.",
+      "verdict": "incomplete",
+      "details": [
+        "replay_timeout"
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 12.014167457818985,
+      "model_generation": null,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Measure 'cedar panel' and trim 'birch panel'.",
+      "verdict": "incomplete",
+      "details": [
+        "replay_timeout"
+      ],
+      "http_status": 0,
+      "status": "replay_timeout",
+      "notice": "The turn exceeded the isolated replay budget.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 12.009696499910206,
+      "model_generation": null,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Trim 'cedar panel' with a margin of 5 mm if the measured edge is square.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Open inputs include action",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_panel_geometry",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02742249984294176,
+      "model_generation": false,
+      "capability_family": "transfer_panel_geometry"
+    },
+    {
+      "request": "Survey 'pump'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_device_energy",
+          "arguments": {
+            "command": "survey",
+            "device": "pump",
+            "interval_s": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"watts\": 80}",
+      "semantic_completion": true,
+      "elapsed_s": 0.026082500349730253,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Can you survey 'lamp'?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_device_energy",
+          "arguments": {
+            "command": "survey",
+            "device": "lamp",
+            "interval_s": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"watts\": 20}",
+      "semantic_completion": true,
+      "elapsed_s": 0.026535749901086092,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Estimate 'kiln' with a duration of 900 milliseconds.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_device_energy",
+          "arguments": {
+            "command": "estimate",
+            "device": "kiln",
+            "interval_s": 0.9
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"joules\": 1080.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.02793487487360835,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Estimate 'pump' with a 2 second duration.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_device_energy",
+          "arguments": {
+            "command": "estimate",
+            "device": "pump",
+            "interval_s": 2.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"joules\": 160.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.027372708078473806,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Please estimate 'lamp' with a duration of 0.5 minutes.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_device_energy",
+          "arguments": {
+            "command": "estimate",
+            "device": "lamp",
+            "interval_s": 30.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"joules\": 600.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.029415749944746494,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Estimate 'lamp' with a duration of one hour.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_device_energy",
+          "arguments": {
+            "command": "estimate",
+            "device": "lamp",
+            "interval_s": 3600.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"joules\": 72000.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.02922816714271903,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "With a duration of 8 seconds, estimate 'pump'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_device_energy",
+          "arguments": {
+            "command": "estimate",
+            "device": "pump",
+            "interval_s": 8.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"joules\": 640.0}",
+      "semantic_completion": true,
+      "elapsed_s": 0.03461333317682147,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Could you estimate 'kiln'?",
+      "verdict": "open",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should Aura use for interval s?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_device_energy",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "transfer_device_energy",
+            "arguments": {
+              "device": "kiln",
+              "command": "estimate"
+            }
+          },
+          "contract": {
+            "operation": "estimate",
+            "missing": [
+              "interval_s"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02763554221019149,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Estimate 'pump' with two incompatible durations of 8 seconds and 10 seconds.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Open inputs include interval_s",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_device_energy",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.48411445785313845,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Only when the workshop opens, estimate 'pump' with a duration of five seconds.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 9.282445083837956,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "I have an estimate for 'lamp' with a duration of 10 seconds.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.09424270829185843,
+      "model_generation": false,
+      "capability_family": "transfer_device_energy"
+    },
+    {
+      "request": "Summarize JSON {\"samples\":[{\"name\":\"lichen\",\"readings\":[2,4,6]},{\"name\":\"moss\",\"readings\":[-1,7]}]} for 'east ridge'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_sample_statistics",
+          "arguments": {
+            "verb": "summarize",
+            "batch": "east ridge",
+            "samples": {
+              "samples": [
+                {
+                  "name": "lichen",
+                  "readings": [
+                    2,
+                    4,
+                    6
+                  ]
+                },
+                {
+                  "name": "moss",
+                  "readings": [
+                    -1,
+                    7
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"batch\": \"east ridge\", \"readings\": 5, \"total\": 18}",
+      "semantic_completion": true,
+      "elapsed_s": 0.037193582858890295,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Summarize JSON for 'north ridge': {\"samples\":[{\"name\":\"rain\",\"readings\":[12,2,3]}]}",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_sample_statistics",
+          "arguments": {
+            "verb": "summarize",
+            "batch": "north ridge",
+            "samples": {
+              "samples": [
+                {
+                  "name": "rain",
+                  "readings": [
+                    12,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"batch\": \"north ridge\", \"readings\": 3, \"total\": 17}",
+      "semantic_completion": true,
+      "elapsed_s": 0.031736042350530624,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Summarize 'valley' with a JSON body: {\"samples\":[{\"name\":\"soil\",\"readings\":[5,-3]},{\"name\":\"water\",\"readings\":[]}]}",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_sample_statistics",
+          "arguments": {
+            "verb": "summarize",
+            "batch": "valley",
+            "samples": {
+              "samples": [
+                {
+                  "name": "soil",
+                  "readings": [
+                    5,
+                    -3
+                  ]
+                },
+                {
+                  "name": "water",
+                  "readings": []
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"batch\": \"valley\", \"readings\": 2, \"total\": 2}",
+      "semantic_completion": true,
+      "elapsed_s": 0.03415700001642108,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Count 'west transect'.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_sample_statistics",
+          "arguments": {
+            "verb": "count",
+            "batch": "west transect",
+            "samples": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"samples\": 8}",
+      "semantic_completion": true,
+      "elapsed_s": 0.027782917022705078,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Could you count 'north transect'?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_operation_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "transfer_sample_statistics",
+          "arguments": {
+            "verb": "count",
+            "batch": "north transect",
+            "samples": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "{\"samples\": 12}",
+      "semantic_completion": true,
+      "elapsed_s": 0.02855966705828905,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Summarize 'east ridge'.",
+      "verdict": "open",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should Aura use for samples?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_sample_statistics",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "transfer_sample_statistics",
+            "arguments": {
+              "batch": "east ridge",
+              "verb": "summarize"
+            }
+          },
+          "contract": {
+            "operation": "summarize",
+            "missing": [
+              "samples"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.024402957875281572,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Summarize JSON {\"samples\":[{\"name\":\"soil\",\"readings\":[\"5\",3]}]} for 'east ridge'.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "the input contract rejected samples.samples.0.readings.0 (int_type)",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_sample_statistics",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.03278195904567838,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Summarize JSON {\"samples\":[],\"samples\":[]} for 'east ridge'.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Open inputs include batch, samples",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "transfer_sample_statistics",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.032179208006709814,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Do not summarize JSON {\"samples\":[{\"name\":\"lichen\",\"readings\":[2,4,6]},{\"name\":\"moss\",\"readings\":[-1,7]}]} for 'east ridge'.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.07689162530004978,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    },
+    {
+      "request": "Summarize JSON {\"samples\":[{\"name\":\"lichen\",\"readings\":[2,4,6]},{\"name\":\"moss\",\"readings\":[-1,7]}]} for 'east ridge' and notify me.",
+      "verdict": "abstained",
+      "details": [],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.0968382079154253,
+      "model_generation": false,
+      "capability_family": "transfer_sample_statistics"
+    }
+  ]
+}
