@@ -408,6 +408,37 @@ the tested paths and leave the sealed binding gate and broader specialist covera
 | VIII. Integrate with the runtime | Typed procedures, a separate worker, explicit chat ingress, proof activity records, and the binder's grounded effect checks use the shared computation. | Connect ordinary language ingress, durable learning and goal selection to these results under measured resource budgets. |
 | IX. Measure generality and limits | Generated games and signed-product intersections have exhaustive small references. Wide policy, binder, and factor tests measure the compact paths. | Run held-out ordinary tasks across domains, compare complete pipelines, and document where each proof fragment stops. |
 
+## Measuring binder transfer
+
+Freeze the runtime revision, installed grammar asset, case input, gold expectations, and
+execution fixtures before the first run. Keep three independently reported tracks.
+
+| Track | What the test changes | What counts as evidence |
+| --- | --- | --- |
+| Familiar capabilities | Fresh speakers, paraphrases, operand order, distractors, conditions, negation, compound requests, and corrections | The same owner chat ingress resolves the same meaning across paraphrases and distinguishes neighboring requests with different effects. |
+| New capability contracts | Register unseen service schemas with their own field names, inventories, conditional requirements, nested operands, and units. Leave the binder revision unchanged. | Strict argument validation, attributable source spans, correct capability and action selection, verified outcomes, and an exact typed gap when evidence is missing. |
+| Runtime behavior | Complete bounded actions in an isolated state store. Exercise unavailable resources, concurrent turns, retries, and a new session. | Independent state or output observations prove the effect, scoped follow-ups preserve established inputs, and mismatched sessions, ambiguous requests, and denied effects dispatch nothing. |
+
+Retain the scope of every test and report exactness per domain and per construction.
+Measure dispatch attempts, validation, completion, model calls, and cold and warm
+latency separately. A transfer claim requires correct execution or the specified
+safe open state on the declared cases, with zero unauthorized or wrong dispatches.
+Each missed case remains in the sealed receipt. A run with changes informed by that
+receipt belongs in the regression track.
+
+The Berkeley Function Calling Leaderboard distinguishes argument matching, relevance,
+execution, and multi-turn cases. Schema-Guided Dialogue holds back services and domains
+to test transfer from a new schema. JSON Schema conditionals give concrete forms of
+required, excluded, and dependent properties to exercise. [BFCL](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2025/31680.html),
+[Schema-Guided Dialogue](https://cdn.aaai.org/ojs/6394/6394-13-9619-1-10-20200517.pdf),
+[JSON Schema conditional validation](https://json-schema.org/understanding-json-schema/reference/conditionals).
+
+Revision `32d79d2ac` admits exact operation binding through a capability's input
+declaration and registered effect scopes. A development test uses an independently
+named measurement capability with an operation-dependent physical tolerance. It
+measures binding, unit conversion, and a missing tolerance at the chat reader.
+The frozen transfer run and durable follow-up remain open.
+
 ## Resourcefulness during an open goal
 
 An action can change what a system knows before it changes the target. Tetris players sometimes use physical rotation to resolve a question about a shape more efficiently than reasoning about the rotation internally. People also create external reminders without being instructed, and their confidence can guide whether they do so even when confidence differs from measured ability. Aura needs observable resources and measured reliability for the same reason. [Kirsh and Maglio](https://doi.org/10.1207/s15516709cog1804_1), [Boldt and Gilbert](https://pmc.ncbi.nlm.nih.gov/articles/PMC6889107/).
