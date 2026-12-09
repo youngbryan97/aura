@@ -484,6 +484,30 @@ the read or computation under a new runtime-issued epoch. A separately named
 conversation remains a distinct scope. The history regression restores the
 link to the sealed question without treating the runtime notice as speech.
 
+### New-schema transfer regression with durable groups
+
+The [regression receipt](evidence/F25_BINDER_TRANSFER_DURABLE_GROUP_REGRESSION_2026-12-08.json)
+records revision `6f250f7ecbdecfcebdc26782dfd03f90fa46b7ce` against the original
+sealed suite and unchanged capability declarations. It records 17 exact
+computations, three expected typed gaps, 11 expected non-dispatches and one
+incomplete property question, with zero wrong dispatches. The receipt SHA-256
+is `8129068f567200da7c39879ca05395cdc68f11eb87bb0843b3a60249d71a24c7`.
+The panel registration in that fixture exposes the measurement command. Its
+schema lacks the observation that links a question about width to that command.
+A separate cross-domain test checks property questions on schemas that declare
+the observed property and its operand.
+
+The owner chat now composes fully bound read and compute clauses across
+registrations. Each member retains its own argument and effect scope.
+A partial result can carry earlier observations when a later member is held.
+The durable clarification checks every saved operation against its current
+registration before running any member. The regression reopens the delivery
+journal, supplies two missing quantities in separate turns, and observes all
+three requested computations in order with zero model generation. The original
+suite was written before grouped continuation existed and its compound case
+tests only non-dispatch. Signed desktop adoption and independently specified
+group effects remain separate checks.
+
 ## Resourcefulness during an open goal
 
 An action can change what a system knows before it changes the target. Tetris players sometimes use physical rotation to resolve a question about a shape more efficiently than reasoning about the rotation internally. People also create external reminders without being instructed, and their confidence can guide whether they do so even when confidence differs from measured ability. Aura needs observable resources and measured reliability for the same reason. [Kirsh and Maglio](https://doi.org/10.1207/s15516709cog1804_1), [Boldt and Gilbert](https://pmc.ncbi.nlm.nih.gov/articles/PMC6889107/).
