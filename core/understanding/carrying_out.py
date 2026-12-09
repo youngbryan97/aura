@@ -2,9 +2,9 @@
 
 A carrier does one kind of thing (core/understanding/carriers) and answers with the parts the request came to and whether
 each is so, as the world shows it. What stands is decided from those parts here and never from a carrier's returning: met
-when every part is, partly when some are, unmet when none is. While a try leaves fewer parts missing than the one before
-it, another is made, handed what is missing and why. When a try gains nothing the work stops and every missing part is
-named with its reason.
+when every part is, partly when some are, unmet when none is. After an initial retry, another try needs new verified
+progress on the same obligations or a recorded trial of another capability in the same plan. A settled attempt stays
+settled on the tested inputs.
 
 It runs on her own time after the turn that asked is answered, so the conversation goes on beside it, and a person's turn
 comes before any part of it. What it comes to is told in the conversation when it is known.
@@ -21,7 +21,7 @@ from typing import Any
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
 from core.runtime.foreground_guard import foreground_activity_reason
-from core.runtime.matched_progress import MatchedProgress
+from core.runtime.matched_progress import MatchedProgress, matched_completion_fraction
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.wall_clock import monotonic_time
 from core.understanding.her_model_between_turns import nobody_waiting
@@ -129,17 +129,42 @@ def stands_by(parts: list[Part]) -> str:
     return MET if met == len(parts) else PARTLY if met else UNMET
 
 
+def _tried_capabilities(request: Request) -> frozenset[tuple[int, str, tuple[int, ...], str]]:
+    return frozenset(
+        (position, step.do, tuple(step.goes_on_from), capability)
+        for position, step in enumerate(request.steps)
+        for capability in step.tried
+        if capability
+    )
+
+
+def retry_basis(request: Request) -> str:
+    """Bind a settled build to the version of the engine that tried it."""
+    basis = request.retry_basis()
+    if request.effect in {"program", "program_changed"}:
+        from core.making.maker import engine
+
+        return f"{basis}:{engine()}"
+    return basis
+
+
+def part_outcomes(parts: list[Part]) -> tuple[tuple[str, bool], ...]:
+    return tuple((part.what, part.stands == MET) for part in parts)
+
+
 async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: RequestsOfHer | None = None) -> Request:
     """Try, check, and try again for what is missing while that gains anything; what it came to is on the request."""
     from core.rebuilding.her_model import HerModelIsAwayError
 
     ledger = ledger or get_requests_of_her()
-    missing_before: int | None = None
+    prior_checks: tuple[tuple[str, bool], ...] | None = None
+    prior_basis = ""
     away = 0
     while not request.removed_at:
         await ledger.changed(request, stands=WORKING, now="")
         began = time.time()
-        basis = request.retry_basis()
+        basis = await asyncio.to_thread(retry_basis, request)
+        tried_before = _tried_capabilities(request)
         try:
             came = await carrier(request, tell)
         except asyncio.CancelledError:
@@ -183,12 +208,15 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         stands = stands_by(request.parts)
         logger.info("Request %s (%s): %s; %d of %d parts are so.%s", request.id, request.effect, stands,
                     len(request.parts) - len(missing), len(request.parts), f" {came.came_to}" if came.came_to else "")
-        gained = missing_before is None or len(missing) < missing_before
-        terminal = not missing or not came.again or not gained
-        if not came.again and missing:
-            request.exhausted_basis = basis
-        elif terminal:
-            request.exhausted_basis = ""
+        checks = part_outcomes(request.parts)
+        advanced = (
+            prior_checks is None or basis != prior_basis
+            or bool(matched_completion_fraction(prior_checks, checks))
+            or tried_before < _tried_capabilities(request)
+        )
+        terminal = not missing or not came.again or not advanced
+        if terminal:
+            request.exhausted_basis = basis if missing else ""
         if came.sandbox_progress is None:
             await ledger.changed(request, stands=stands, now="")
         else:
@@ -197,7 +225,8 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
                 await _appraise_sandbox_progress(request.id, progress)
         if terminal:
             return request
-        missing_before = len(missing)
+        prior_checks = checks
+        prior_basis = basis
         tell("Trying again for what is missing." if came.private
              else f"Trying again for what is missing: {'; '.join(part.what for part in missing[:6])}.")
 

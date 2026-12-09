@@ -2768,6 +2768,7 @@ class _Maker:
         record = {"title": design.name, "accent": design.look.accent, "asked": self.asked, "design": design.model_dump(),
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
                             "cases": self.parts.cases}, "built": self.has, **({"her_view": self.last_view} if self.last_view else {}),
+                  "check_engine": stood["engine"],
                   "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self._in_page.get(code, []), *self.trial.rules]],
                   # What mending it has found and tried, and where it stood, kept with it: going on with it begins from them.
                   "mending": {"diagnosed": self._diagnosed, "tried": {name: tries[-3:] for name, tries in self._tried_for.items()}, "stood": stood}}

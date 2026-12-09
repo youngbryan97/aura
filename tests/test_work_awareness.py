@@ -521,7 +521,8 @@ def test_work_evidence_reports_that_an_experiment_was_kept(catalogue):
 
 
 @pytest.mark.asyncio
-async def test_saved_hold_and_a_settled_attempt_stay_out_of_background_selection(tmp_path, monkeypatch):
+@pytest.mark.parametrize("again", [False, True])
+async def test_saved_hold_and_a_settled_attempt_stay_out_of_background_selection(tmp_path, monkeypatch, again):
     from core.agency import what_she_could_do
     from core.understanding import carrying_out, requests_of_her
     from core.understanding.carrying_out import CameTo
@@ -539,7 +540,7 @@ async def test_saved_hold_and_a_settled_attempt_stay_out_of_background_selection
 
     async def attempt(_request, _tell):
         return CameTo("checked the local collection",
-                      parts=[Part("Two entries", "unmet")], came_to="the collection only has one", again=False)
+                      parts=[Part("Two entries", "unmet")], came_to="the collection only has one", again=again)
 
     async def carry(current):
         await carrying_out.carry_out(current, attempt, tell=lambda _words: None, ledger=ledger)
@@ -551,8 +552,10 @@ async def test_saved_hold_and_a_settled_attempt_stay_out_of_background_selection
     assert (await offer.does()).put_down and not request.tries
     work.go_on()
     await carry(request)
-    assert request.stands == UNMET and len(request.tries) == 1
+    attempts = 2 if again else 1
+    assert request.stands == UNMET and len(request.tries) == attempts
     assert what_she_could_do.left_unmet(carry) == []
+    assert (await offer.does()).put_down and len(request.tries) == attempts
 
     reopened = RequestsOfHer(tmp_path / "requests.json")
     request = reopened.get(request.id)
@@ -560,3 +563,23 @@ async def test_saved_hold_and_a_settled_attempt_stay_out_of_background_selection
     assert what_she_could_do.left_unmet(carry) == []
     request.added.append("One entry will do.")
     assert [option.id for option in what_she_could_do.left_unmet(carry)] == [f"carry_on:{request.id}"]
+
+
+@pytest.mark.asyncio
+async def test_work_retry_requires_progress_on_the_same_checks(tmp_path):
+    from core.understanding.carrying_out import CameTo, carry_out
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    request = ledger.asked("Verify the technical constraints.", effect="found", conversation="owner")
+    runs = iter([
+        [Part("a", "met"), Part("b", "unmet"), Part("c", "unmet"), Part("d", "unmet")],
+        [Part("a", "unmet"), Part("b", "met"), Part("c", "met"), Part("d", "met")],
+    ])
+
+    async def attempt(_request, _tell):
+        return CameTo("compared the observations", parts=next(runs))
+
+    await carry_out(request, attempt, tell=lambda _: None, ledger=ledger)
+    assert len(request.tries) == 2
+    assert request.exhausted_basis == request.retry_basis()
+    assert [part.what for part in request.missing()] == ["a"]

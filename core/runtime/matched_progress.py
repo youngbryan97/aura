@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -54,3 +55,21 @@ class MatchedProgress:
     @property
     def gain(self) -> float:
         return (len(self.gained) - len(self.lost)) / len(self.after.outcomes)
+
+
+def matched_completion_fraction(
+    before: Sequence[tuple[str, bool]], after: Sequence[tuple[str, bool]],
+) -> float | None:
+    """Measure satisfied outstanding checks. An incomparable run or a regression has no credit."""
+    prior, current = dict(before), dict(after)
+    if len(prior) != len(before) or len(current) != len(after) or prior.keys() != current.keys():
+        return None
+    if any(not name or type(passed) is not bool for checks in (before, after) for name, passed in checks):
+        return None
+    passed_before = {name for name, passed in prior.items() if passed}
+    passed_after = {name for name, passed in current.items() if passed}
+    if passed_before - passed_after:
+        return None
+    if passed_before == passed_after:
+        return 0.0
+    return len(passed_after - passed_before) / (len(prior) - len(passed_before))

@@ -22,6 +22,7 @@ from typing import Any
 from core.agency.her_inquiries import Answered, Inquiry, NotNowError
 from core.agency.her_own_time import HERSELF, HerOwnTime, recorded_action_account
 from core.agency.what_she_does_next import CameOf, Option
+from core.runtime.matched_progress import matched_completion_fraction
 
 __all__ = ["OBJECTIVE", "act_of_a_goal", "begin_her_own_time", "doers_of_her_objectives", "goals_of_hers", "her_own_makes", "left_unmet",
            "reading_into", "things_to_find_out", "things_to_make", "things_to_tell"]
@@ -110,8 +111,9 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
         # A program as far as it goes as it is made is not gone on with again until what makes it changes.
         if short and _at_its_end(request):
             continue
-        if not short and (request.stands not in {PARTLY, UNMET, CUT_SHORT}
-                          or request.exhausted_basis == request.retry_basis()):
+        if not short and request.stands not in {PARTLY, UNMET, CUT_SHORT}:
+            continue
+        if request.exhausted_basis and request.exhausted_basis == carrying_out.retry_basis(request):
             continue
         age = time.time() - (request.changed_at or request.opened_at)
         if age > STILL_WANTED_S and not short:
@@ -121,18 +123,38 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
             continue
         missing, met = len(request.missing()), sum(1 for p in request.parts if p.stands == "met")
 
-        async def does(request: Any = request, met: int = met, missing: int = missing) -> CameOf:
+        async def does(request: Any = request) -> CameOf:
             if carrying_out.is_held(request):
                 return CameOf(put_down=True, what="The person paused this work.")
-            held = await asyncio.to_thread(_how_much_holds, request)
+            environment, checks_before = await asyncio.to_thread(_program_check_outcomes, request)
+            held = _checks_fraction(checks_before)
+            basis = await asyncio.to_thread(carrying_out.retry_basis, request)
+            if carrying_out.is_held(request):
+                return CameOf(put_down=True, what="The person paused this work.")
+            if request.exhausted_basis == basis:
+                return CameOf(put_down=True, what="The saved checks already settled these inputs.")
+            before = carrying_out.part_outcomes(request.parts)
             await carry_on(request)
-            # Stopped by somebody, or by her being closed, it has come to nothing yet, which is not having come to nothing.
+            if carrying_out.is_under_way(request):
+                return CameOf(put_down=True, what="Work was still running when its observation window ended.")
+            # An interruption carries its own disposition. Changed inputs or
+            # changed test sets cannot supply credit for the old objective.
             if request.stands in {CUT_SHORT, SET_ASIDE}:
                 return CameOf(put_down=True, what="it was put down before it came to anything")
-            now, holds = sum(1 for p in request.parts if p.stands == "met"), await asyncio.to_thread(_how_much_holds, request)
-            further = 0.0 if held is None or holds is None or held >= 1.0 else (holds - held) / (1.0 - held)
-            return CameOf(got=max(0.0, min(1.0, max((now - met) / max(1, missing), further))),
-                          what=f"{now} of {len(request.parts)} things asked of it are so, and {met} were" + (f"; {holds:.0%} of what it is tried by holds, and {held:.0%} did" if held is not None and holds is not None else ""))
+            next_environment, checks_after = await asyncio.to_thread(_program_check_outcomes, request)
+            holds = _checks_fraction(checks_after)
+            after = carrying_out.part_outcomes(request.parts)
+            got = 0.0
+            if await asyncio.to_thread(carrying_out.retry_basis, request) == basis and environment == next_environment:
+                parts_gain = matched_completion_fraction(before, after) if before else 0.0
+                checks_gain = (
+                    matched_completion_fraction(checks_before, checks_after) if environment else 0.0
+                )
+                if parts_gain is not None and checks_gain is not None:
+                    got = max(parts_gain, checks_gain)
+            now, met = sum(passed for _, passed in after), sum(passed for _, passed in before)
+            return CameOf(got=got,
+                          what=f"{now} of {len(after)} things asked of it are so, and {met} were" + (f"; {holds:.0%} of what it is tried by holds, and {held:.0%} did" if held is not None and holds is not None else ""))
 
         why = f"{holds:.0%} of what it is tried by holds" if short and not missing else f"{missing} of what they asked is not so yet"
         # Named by the work, or by the whole of what was asked: never cut off. LIVE 4 December 2026 a request cut at "and it…" was
@@ -167,16 +189,42 @@ def _at_its_end(request: Any) -> bool:
         return False
 
 
-def _how_much_holds(request: Any) -> float | None:
-    """How much of what a program of somebody's is tried by holds as it was last kept; None where it is no program, or none is
-    kept. What is asked of it is said to be so or not once it is done; this is how far it has come meanwhile."""
+def _program_check_outcomes(request: Any) -> tuple[str, tuple[tuple[str, bool], ...]]:
+    """Read the last complete test record with the identities used to compare trials."""
+    from core.runtime.file_read_gateway import open_stable_readonly_binary
+
     page = str(request.made.get("page") or "")
+    if not page:
+        return "", ()
     try:
-        tried = json.loads((Path(page).parent / "program.json").read_text(encoding="utf-8")).get("tried") if page else None
-    # not a failure: with nothing kept beside it there is nothing to measure it by.
-    except (OSError, ValueError, AttributeError):
-        return None
-    return sum(1 for one in tried if one.get("ok")) / len(tried) if tried else None
+        with open_stable_readonly_binary(Path(page).parent / "program.json", max_bytes=2 * 1024**2) as (source, _):
+            manifest = json.load(source)
+    except (OSError, ValueError):
+        return "", ()
+    tried = manifest.get("tried") if isinstance(manifest, dict) else None
+    if not isinstance(tried, list) or not all(
+        isinstance(row, dict) and type(row.get("ok")) is bool for row in tried
+    ):
+        return "", ()
+    # Legacy trials describe how many passed. Their names alone do not
+    # identify which tests were actually run.
+    parts = manifest.get("parts")
+    design = manifest.get("design")
+    environment = ""
+    if isinstance(parts, dict) and isinstance(design, dict) and ("tests" in parts or "cases" in parts):
+        material = (design, parts.get("tests"), parts.get("cases"), manifest.get("check_engine"))
+        environment = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+    return environment, tuple(
+        (row["name"] if isinstance(row.get("name"), str) else "", row["ok"]) for row in tried
+    )
+
+
+def _checks_fraction(outcomes: tuple[tuple[str, bool], ...]) -> float | None:
+    return sum(passed for _, passed in outcomes) / len(outcomes) if outcomes else None
+
+
+def _how_much_holds(request: Any) -> float | None:
+    return _checks_fraction(_program_check_outcomes(request)[1])
 
 
 async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) -> tuple[CameOf, Inquiry]:

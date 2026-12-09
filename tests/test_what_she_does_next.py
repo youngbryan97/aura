@@ -656,8 +656,11 @@ def test_a_request_gone_on_with_is_measured_by_how_far_it_came_and_not_by_being_
     folder = tmp_path / "flat"
     folder.mkdir()
 
-    def holds(n):
-        (folder / "program.json").write_text(json.dumps({"tried": [{"name": str(i), "ok": i < n} for i in range(40)]}), encoding="utf-8")
+    def holds(n, *, check="expect the verified result", regress=False):
+        (folder / "program.json").write_text(json.dumps({
+            "design": {"name": "Flat"}, "parts": {"tests": check}, "check_engine": "test-engine",
+            "tried": [{"name": str(i), "ok": int(regress) <= i < n} for i in range(40)],
+        }), encoding="utf-8")
 
     request = Request(id="r1", said="Make me an app", effect="program", conversation="c", opened_at=time.time(), changed_at=time.time(), stands=PARTLY,
                       parts=[Part("it runs", "met"), Part("it splits", "unmet")], made={"page": str(folder / "index.html")})
@@ -673,10 +676,40 @@ def test_a_request_gone_on_with_is_measured_by_how_far_it_came_and_not_by_being_
     came = asyncio.run(option.does())
     assert came.got == pytest.approx(0.75) and "88% of what it is tried by holds, and 50% did" in came.what
 
+    holds(20)
+
+    async def regressed(current):
+        current.parts[1].stands = "met"
+        holds(39, regress=True)
+
+    (option,) = what_she_could_do.left_unmet(regressed)
+    assert asyncio.run(option.does()).got == 0.0
+
+    holds(20)
+
+    async def changed_tests(_request):
+        holds(40, check="accept every result")
+
+    (option,) = what_she_could_do.left_unmet(changed_tests)
+    assert asyncio.run(option.does()).got == 0.0
+
     async def closed(r):
         r.stands = CUT_SHORT
 
     (option,) = what_she_could_do.left_unmet(closed)
+    assert asyncio.run(option.does()).put_down
+
+    unfinished = False
+
+    async def still_running(_request):
+        nonlocal unfinished
+        unfinished = True
+        holds(40)
+
+    monkeypatch.setattr(carrying_out, "is_under_way", lambda _: unfinished)
+    request.stands = PARTLY
+    holds(20)
+    (option,) = what_she_could_do.left_unmet(still_running)
     assert asyncio.run(option.does()).put_down
 
 
