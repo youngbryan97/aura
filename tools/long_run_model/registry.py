@@ -165,6 +165,7 @@ class RuntimeRegistry:
     phi_deliberate: float
     phi_ignition: float
     dual_writer_guard_active: bool
+    will_owned_budgets: List[str] = field(default_factory=list)
     source_signature: Dict[str, Any] = field(default_factory=dict)
     known_issues: List[KnownIssue] = field(default_factory=list)
     repair_capabilities: List[RepairCapability] = field(default_factory=list)
@@ -304,8 +305,14 @@ def build_registry() -> RuntimeRegistry:
     episodic_eval_interval = _extract_literal(episodic_path, r"next_eval = now \+ ([0-9]+)", float, 21600.0)
     vector_soft_prune_days = _extract_literal(orchestrator_main_path, r"threshold_days=([0-9]+)", int, 14)
 
-    dual_writer_guard_active = "legacy_metabolism_active and name in {\"energy\", \"curiosity\"}" in motivation_source
-    will_engine_still_mutates_curiosity = "motivation.budgets.setdefault(\"curiosity\"" in will_engine_source
+    # The hazard is two writers on one budget: the will engine sets a budget's level each tick, and the motivation phase
+    # would decay the same budget. The guard holds when the phase skips every budget the will engine writes. Read as
+    # sets, so a budget that changes hands changes the reading instead of leaving a stale literal unmatched.
+    will_written_budgets = sorted(set(re.findall(r'motivation\.budgets\.setdefault\("(\w+)"', will_engine_source)))
+    phase_skipped_budgets = set(re.findall(r'legacy_metabolism_active and name == "(\w+)"', motivation_source))
+    for listed in re.findall(r"legacy_metabolism_active and name in \{([^}]*)\}", motivation_source):
+        phase_skipped_budgets.update(re.findall(r'"(\w+)"', listed))
+    dual_writer_guard_active = bool(will_written_budgets) and set(will_written_budgets) <= phase_skipped_budgets
     backup_wired = (
         "BackupManager" in core_baseline_source
         # Registration may go through the container or the registry seam.
@@ -373,14 +380,15 @@ def build_registry() -> RuntimeRegistry:
             recommendation="Keep the interval environment/config-driven for dev overrides only.",
         ))
 
-    if not dual_writer_guard_active or not will_engine_still_mutates_curiosity:
+    if not dual_writer_guard_active:
+        unguarded = sorted(set(will_written_budgets) - phase_skipped_budgets) or ["unreadable"]
         known_issues.append(KnownIssue(
             issue_id="motivation_dual_writer",
             severity="warning",
             title="Motivation dual-writer hazard may still be active",
             status="active",
-            evidence="kernel and legacy metabolic paths both touch motivation budgets",
-            recommendation="Ensure only one path owns energy/curiosity budget mutation.",
+            evidence=f"the motivation phase also decays budgets the will engine writes: {', '.join(unguarded)}",
+            recommendation="Ensure only one path owns each budget the will engine writes.",
         ))
     else:
         known_issues.append(KnownIssue(
@@ -388,7 +396,8 @@ def build_registry() -> RuntimeRegistry:
             severity="info",
             title="Motivation dual-writer hazard guarded",
             status="resolved",
-            evidence="kernel phase now skips energy/curiosity budgets when WillEngine is active",
+            evidence=(f"the motivation phase skips {', '.join(will_written_budgets)} while the will engine, "
+                      "which writes them, is active"),
             recommendation="Keep the ownership split explicit in tests and registry output.",
         ))
 
@@ -571,6 +580,7 @@ def build_registry() -> RuntimeRegistry:
         phi_deliberate=float(phi_consciousness.PHI_DELIBERATE),
         phi_ignition=float(phi_consciousness.PHI_IGNITION),
         dual_writer_guard_active=bool(dual_writer_guard_active),
+        will_owned_budgets=list(will_written_budgets) if dual_writer_guard_active else [],
         source_signature={**source_signature, "hash": _sha256_dict(source_signature)},
         known_issues=known_issues,
         repair_capabilities=repair_capabilities,

@@ -3,7 +3,6 @@
   "unclassified": [
     "affect.momentum",
     "affect.mood_baselines",
-    "cognition.active_thread_id",
     "cold.concept_graph",
     "cold.known_entities",
     "cold.long_term_memory",
@@ -11,14 +10,13 @@
     "cold.training_curriculum",
     "identity.concept_graph",
     "identity.formation_timestamp",
-    "motivation.latent_interests",
     "soma.expressive",
     "soma.motors",
     "soma.qpos",
     "soma.qvel",
     "world.spatial_context"
   ],
-  "count": 16,
-  "owned": 59,
+  "count": 14,
+  "owned": 121,
   "out_of_reach": 18
 }

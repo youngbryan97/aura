@@ -829,6 +829,7 @@ class CanonicalSelfEngine:
             "timestamp": s.timestamp,
             "identity": {
                 "name": s.identity.name,
+                "pronouns": s.identity.pronouns,
                 "core_values": s.identity.core_values,
                 "narrative": s.identity.current_narrative[:500] if s.identity.current_narrative else "",
                 "stability": s.identity.stability,
@@ -899,6 +900,9 @@ class CanonicalSelfEngine:
             # Restore identity fields
             id_data = data.get("identity", {})
             self._current.identity.name = id_data.get("name", "Aura Luna")
+            # What she is called by when spoken of (3806a4029). Her saved self did not keep it, so it was never more
+            # than the default in code; a record saved before 9 December 2026 has none and keeps that default.
+            self._current.identity.pronouns = id_data.get("pronouns") or IdentityKernel.pronouns
             self._current.identity.core_values = id_data.get("core_values", [])
             self._current.identity.current_narrative = id_data.get("narrative", "")
             self._current.identity.stability = id_data.get("stability", 1.0)

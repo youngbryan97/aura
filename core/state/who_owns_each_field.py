@@ -201,6 +201,7 @@ def _who_assigns(root: Path) -> dict[str, frozenset[str]]:
     question fourteen times over.
     """
     nested = {one for one in every_field() if one.count(".") == 1}
+    organs = {one.split(".", 1)[0] for one in nested}
     found: dict[str, set[str]] = defaultdict(set)
     for path in sorted((root / "core").rglob("*.py")):
         if "__pycache__" in str(path):
@@ -210,6 +211,16 @@ def _who_assigns(root: Path) -> dict[str, frozenset[str]]:
         except (SyntaxError, OSError, ValueError):
             continue
         rel = str(path.relative_to(root))
+        # A local that holds an organ under another name: `cog = new_state.cognition` and then `cog.discourse_topic =
+        # ...` is how the conversation phase writes five fields, and a chain read only by the local's own name counted
+        # them as written by nothing (9 December 2026).
+        holds = {
+            target.id: node.value.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Attribute) and node.value.attr in organs
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
         for node in ast.walk(tree):
             if not isinstance(node, (ast.Assign, ast.AugAssign)):
                 continue
@@ -230,7 +241,7 @@ def _who_assigns(root: Path) -> dict[str, frozenset[str]]:
                 # that stopped at the attribute counted none of them: eighteen
                 # fields that one module assigns read as assigned by nothing.
                 if isinstance(cursor, ast.Name):
-                    parts.append(cursor.id)
+                    parts.append(holds.get(cursor.id, cursor.id) if len(parts) == 1 else cursor.id)
                 parts.reverse()
                 if len(parts) < 2:
                     continue

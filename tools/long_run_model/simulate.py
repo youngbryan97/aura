@@ -113,7 +113,6 @@ class _SimState:
     social_budget: float = 90.0
     integrity_budget: float = 95.0
     growth_budget: float = 50.0
-    v_curiosity: float = 0.8
     v_energy: float = 1.0
     phi: float = 0.52
     task_count: float = 42.0
@@ -211,24 +210,17 @@ def _is_idle_window(profile: SimulationProfile, elapsed_s: int, step_s: int) -> 
 
 
 def _update_will_engine(state: _SimState, arousal: float, step_s: int) -> None:
+    """As core/self/will_engine.py does: curiosity is read from her budget, which the motivation phase owns, and only
+    energy is written."""
     tau = 12.5
     cycles = max(1, step_s // 60)
+    curiosity = max(0.0, min(1.0, state.curiosity_budget / 100.0))
+    flow_state = max(0.0, min(1.0, curiosity * arousal))
+    dt = 2.0 * (1.0 + (flow_state * 2.0))
     for _ in range(cycles):
-        flow_state = max(0.0, min(1.0, state.v_curiosity * arousal))
-        temporal_gain = 1.0 + (flow_state * 2.0)
-        dt = 2.0 * temporal_gain
-        v = state.v_curiosity
         w = state.v_energy
-        dv = v - (v ** 3 / 3.0) - w + 0.5
-        dw = (v + 0.7 - 0.8 * w) / tau
-        new_curiosity = max(0.0, min(1.0, v + (dv * dt)))
-        new_energy = max(0.1, min(1.0, w + (dw * dt)))
-        if new_energy <= 0.15:
-            new_curiosity = min(1.0, new_curiosity + 0.3)
-        state.v_curiosity = new_curiosity
-        state.v_energy = new_energy
-
-    state.curiosity_budget = state.v_curiosity * 100.0
+        dw = (curiosity + 0.7 - 0.8 * w) / tau
+        state.v_energy = max(0.1, min(1.0, w + (dw * dt)))
     state.energy_budget = state.v_energy * 100.0
 
 
@@ -236,7 +228,7 @@ def _apply_motivation_decay(state: _SimState, registry: RuntimeRegistry, step_s:
     dt = min(step_s, int(registry.motivation_kernel_dt_cap_s))
     social_decay_multiplier = max(0.1, 1.0 - conversation_energy) if conversation_energy > 0.5 else 1.0
     for name, budget in registry.motivation_budgets.items():
-        if name in {"energy", "curiosity"} and registry.dual_writer_guard_active:
+        if name in registry.will_owned_budgets:
             continue
         decay = float(budget.get("decay", 0.0))
         level = getattr(state, f"{name}_budget")

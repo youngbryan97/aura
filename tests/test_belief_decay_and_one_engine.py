@@ -150,16 +150,14 @@ def test_the_legacy_accessor_tolerates_its_old_signature():
     assert get_belief_engine(knowledge_graph=object(), brain=object()) is not None
 
 
-def test_the_system_prompt_claim_about_beliefs_has_a_live_producer():
-    """context_assembler tells the model its beliefs carry a confidence.
+def test_the_engine_her_beliefs_come_from_is_the_one_booted():
+    """The canonical engine is the one boot wires, not the unreachable duplicate.
 
-    That instruction is about the canonical engine. Pinned because it was
-    accurate for the wired engine and would have been quietly wrong had the
-    unreachable duplicate been the one adopted.
+    This also pinned an instruction in context_assembler telling her model that its beliefs carry a confidence. The
+    instruction went on 6 December 2026 (6b4502719) with the rest of the prompt's rules, as an instruction to her model
+    must; what stays true is which engine boot wires.
     """
     from pathlib import Path
 
-    prompt = family_text_at(Path('core/brain/llm/context_assembler.py'))
-    assert "carry a confidence" in prompt
     boot = family_text_at(Path('core/orchestrator/mixins/boot/boot_autonomy.py'))
     assert "from core.epistemics.belief_revision import" in boot

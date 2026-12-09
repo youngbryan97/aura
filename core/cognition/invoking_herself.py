@@ -990,7 +990,16 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
     logger.info("she turns to %s for %s%s; %.0f s to spare", way.name, concern.kind,
                 "" if concern.private else f" ({concern.what[:160]})", left)
     situation = getattr(getattr(heard, "asked", None), "situation", {})
-    history = situation.get("timing_history") or {}
+    history = situation.get("timing_history")
+    if history is None:
+        # No snapshot came with what she heard: her kept record, read off the loop as the snapshot is (919754699), and
+        # as "the time she has" reads it. An empty one left her no view of the chance, and what she foretold went
+        # unrecorded.
+        try:
+            history = await asyncio.to_thread(times_taken)
+        except (OSError, TypeError, ValueError, IndexError) as exc:
+            logger.warning("Could not read faculty timing history: %s", type(exc).__name__)
+            history = {}
     started = time.monotonic()
     chance = _chance_in_time(way.name, max(0.0, deadline - started), history=history)
     try:
