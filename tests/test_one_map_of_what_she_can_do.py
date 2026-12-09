@@ -457,3 +457,49 @@ def test_self_knowledge_uses_the_registered_skill_owners_availability(hers, monk
     obsolete = engine.skills["tides"]
     engine.skills["tides"] = _skill("tides")
     assert engine.read_skill_availability("tides", obsolete) == (None, "registration changed while reading it")
+
+
+def test_property_reads_are_shared_by_self_knowledge_and_invocation(hers, monkeypatch):
+    from typing import Annotated, Literal
+
+    from core.cognition import what_fits
+    from core.conversation.her_operational_self import _current_capability_evidence
+    from core.runtime.argument_types import ArgumentType, OperationInput, OperationObservation
+
+    class SpecimenInput(OperationInput):
+        mode: Literal["measure", "archive"] = "measure"
+        specimen: Annotated[
+            str, ArgumentType.QUOTED_TEXT, OperationObservation("diameter", "measure"),
+            OperationObservation("archive status", "archive"),
+        ]
+
+    target = SimpleNamespace(input_model=SpecimenInput, ACTION_EFFECT_SCOPES={
+        "measure": "pure_compute", "archive": "state_mutation",
+    })
+    meta = _skill("inspect_specimen", takes=SpecimenInput, skill_class=target, effect_scope="state_mutation")
+    hers.skills[meta.name] = meta
+
+    record = what_she_can_do()[f"{SKILL}:{meta.name}"]
+    measure = ("mode", "measure")
+    assert record.operations == {measure: "Observes diameter."}
+    assert record.operation_scopes[measure] == "pure_compute"
+
+    def fit(questions, purposes):
+        return {question: {key: 10.0 for key, purpose in purposes.items() if "diameter of specimen" in purpose}
+                for question in questions}
+
+    monkeypatch.setattr(what_fits, "how_parts_fit", fit)
+    description, = _current_capability_evidence("Could you tell the diameter of a specimen?", {record.key: record})
+    assert "mode=measure" in description and "diameter of a supplied specimen (string)" in description
+
+    said = "What is the diameter of 'sample alpha'?"
+    arguments, detail = invoking.bind_observed_read_arguments(meta, said)
+    assert arguments == {"mode": "measure", "specimen": "sample alpha"} and detail == ""
+    ways, _ = invoking.available_ways(invoking.Concern(said, "an observation", observed_request=said))
+    assert len(ways) == 1 and ways[0].name == meta.name and ways[0].observed_inputs
+    assert invoking.bind_observed_read_arguments(meta, "What is the archive status of 'sample alpha'?")[0] is None
+
+    # A change to authority is reflected by both consumers of the registration.
+    target.ACTION_EFFECT_SCOPES["measure"] = "state_mutation"
+    assert not what_she_can_do()[record.key].operation_observations
+    assert invoking.bind_observed_read_arguments(meta, said)[0] is None

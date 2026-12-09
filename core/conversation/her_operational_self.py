@@ -440,6 +440,12 @@ def _capability_details(card: Can, operation: tuple[str, str] | None = None) -> 
             details.append("This operation also requires " + ", ".join(required) + ".")
         if inactive:
             details.append("Inputs for other operations include " + ", ".join(inactive) + ".")
+        for operand, observation in card.operation_observations.get(operation, ()):
+            kind = (card.takes or {}).get(operand, "value")
+            details.append(
+                f"A question about the {observation.label} {observation.relation} a supplied {operand} "
+                f"({kind}) can bind to this operation."
+            )
     if card.usable is False:
         details.append("Unavailable" + (": " + ". ".join(card.why_not) if card.why_not else "."))
     elif card.usable is None:
@@ -522,7 +528,11 @@ def _current_capability_evidence(objective: str, cards: Mapping[str, Can]) -> li
     for key, card in cards.items():
         for (field, value), purpose in card.operations.items():
             operation_key = f"{key} [{field}={value}]"
-            purposes[operation_key] = f"{card.name} {purpose}"
+            observed = (
+                f"{rule.label} {rule.relation} {operand}"
+                for operand, rule in card.operation_observations.get((field, value), ())
+            )
+            purposes[operation_key] = " ".join((card.name, purpose, *observed))
             operations[operation_key] = (key, (field, value))
             explicit[operation_key] = (f"{card.name}.{value}",)
     named = named_referents(request, explicit)

@@ -21,13 +21,27 @@ from core.cognition.what_each_input_is import (
 from core.runtime.argument_types import OperationObservation, operation_argument_contracts
 
 
+def declared_operation_observations(
+    form: type, selector: str, eligible: Collection[str],
+) -> tuple[tuple[str, OperationObservation], ...]:
+    """Project the property questions supported by this read contract."""
+    declarations = tuple(
+        (name, rule) for name, info in form.model_fields.items() for rule in _argument_metadata(info)
+        if isinstance(rule, OperationObservation) and rule.operation.casefold() in eligible
+    )
+    if not declarations:
+        return ()
+    contracts = operation_argument_contracts(form, selector)
+    return tuple(
+        (field, rule) for field, rule in declarations
+        if (contract := contracts.get(rule.operation)) is not None
+        and not contract.required - {field} and field not in contract.inactive
+    )
+
+
 def bind_operation_observation(form: type, said: str, *, selector: str, eligible: Collection[str]) -> Inputs | None:
     """Read the present property of one literally named operand."""
-    fields = form.model_fields
-    declarations = [
-        (name, rule) for name, info in fields.items() for rule in _argument_metadata(info)
-        if isinstance(rule, OperationObservation) and rule.operation.casefold() in eligible
-    ]
+    declarations = declared_operation_observations(form, selector, eligible)
     if not declarations:
         return None
     written = _written_in(said)
@@ -62,13 +76,11 @@ def bind_operation_observation(form: type, said: str, *, selector: str, eligible
     )
     if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document if word.idx >= ahead):
         return None
-    contract = operation_argument_contracts(form, selector).get(rule.operation)
-    if contract is None or contract.required - {field} or field in contract.inactive:
-        return None
     sort, literal, begin, end = written[position]
     digest = hashlib.sha256(said.encode()).hexdigest()
     observed = Held(literal, sort, "operand of an observed property", "what was said", (begin, end), utterance_digest=digest)
-    valid, value = _could_be(observed, fields[field], _semantic_type(fields[field]))
+    info = form.model_fields[field]
+    valid, value = _could_be(observed, info, _semantic_type(info))
     if not valid:
         return None
     property_span = (_back(written, property_words[0].idx - ahead), _back(written, subject.idx + len(subject.text) - ahead))

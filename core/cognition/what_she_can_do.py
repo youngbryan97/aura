@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from core.cognition.procedure import Signature
+    from core.runtime.argument_types import OperationObservation
 
 logger = logging.getLogger("Aura.Cognition.WhatSheCanDo")
 
@@ -104,6 +105,7 @@ class Can:
     operation_scopes: Mapping[tuple[str, str], str] = field(default_factory=dict)
     operation_fields: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     source_owner: str = ""
+    operation_observations: Mapping[tuple[str, str], tuple[tuple[str, OperationObservation], ...]] = field(default_factory=dict)
 
     def how_it_does(self, task: str | None = None) -> Done:
         """How it did at ``task``, or at all of them."""
@@ -163,6 +165,23 @@ def _usable(name: str, meta: Any, read_availability: Any) -> tuple[bool | None, 
     return (True, ()) if met and availability else (False, ("its requirements are not met",))
 
 
+def _skill_operation_observations(
+    target: Any, scopes: Mapping[str, str],
+) -> dict[tuple[str, str], tuple[tuple[str, OperationObservation], ...]]:
+    from core.cognition.operation_observations import declared_operation_observations
+    from core.skills.action_scope import action_field_and_default
+
+    form = getattr(target, "input_model", None)
+    selector, _ = action_field_and_default(target)
+    if not selector or form is None:
+        return {}
+    readable = {operation for operation, scope in scopes.items() if scope in {"read_only", "pure_compute"}}
+    by_operation: dict[tuple[str, str], list[tuple[str, OperationObservation]]] = {}
+    for operand, observation in declared_operation_observations(form, selector, readable):
+        by_operation.setdefault((selector, observation.operation), []).append((operand, observation))
+    return {operation: tuple(fields) for operation, fields in by_operation.items()}
+
+
 def _skills(
     did: Mapping[str, Any], took: Mapping[str, Any], *, named_skills: Sequence[str] = (),
 ) -> list[Can]:
@@ -199,10 +218,18 @@ def _skills(
         owner = ".".join(str(value) for value in (module, symbol) if value)
         reaches = _read("what it reaches", lambda name=name, meta=meta: effect_scope_of(str(name), meta), None, unread)
         operations = describe_operations(given) if isinstance(given, Mapping) else {}
-        scopes = (
-            _read("operation scopes", lambda meta=meta: declared_action_scopes(resolve_skill_target(meta)), None, unread)
-            if operations else {}
-        )
+        can_observe = any(isinstance(rule, Mapping) and rule.get("auraOperationObservations") for rule in fields.values())
+        target = None
+        scopes = {}
+        observations = {}
+        if operations or can_observe:
+            target = _read("operation owner", lambda: resolve_skill_target(meta), None, unread)
+            if target is not None:
+                scopes = _read("operation scopes", lambda: declared_action_scopes(target), None, unread)
+        if can_observe and scopes:
+            observations = _read("operation observations", lambda: _skill_operation_observations(target, scopes), {}, unread)
+            for key, effects in observations.items():
+                operations.setdefault(key, "Observes " + ", ".join(effect.label for _, effect in effects) + ".")
         operation_scopes = {
             key: scope for key in operations if (scope := scopes.get(key[1].casefold(), reaches))
         } if scopes is not None else {}
@@ -211,6 +238,7 @@ def _skills(
             takes=_in(given) if given else None, needs=tuple(str(one) for one in (given.get("required") or ()) if isinstance(given, Mapping)) if given else (),
             operations=operations,
             operation_scopes=operation_scopes,
+            operation_observations=observations,
             operation_fields={field: rule["auraOperationField"] for field, rule in fields.items()
                               if isinstance(rule, Mapping) and isinstance(rule.get("auraOperationField"), Mapping)},
             source_owner=owner,

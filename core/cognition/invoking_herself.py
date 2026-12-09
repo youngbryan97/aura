@@ -435,7 +435,9 @@ def observe_read_arguments(
         properties = [field for field in fields.values() if isinstance(field, Mapping)]
         source_contract = any("auraInquirySource" in field for field in properties)
         optional_source_contract = any("auraOptionalInquirySource" in field for field in properties)
-        operation_contract = any("auraOperationField" in field for field in properties)
+        operation_contract = schema.get("auraForegroundOperationBinding") is True or any(
+            "auraOperationField" in field or "auraOperationObservations" in field for field in properties
+        )
         if not (source_contract or operation_contract or optional_source_contract):
             return None, ""
     # Do not reinterpret carried material as part of the command. Keep inline
