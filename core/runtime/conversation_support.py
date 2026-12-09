@@ -855,13 +855,12 @@ async def record_conversation_experience(
         agent_id=exact_agent_id,
     )
 
+    def record_coding_turn() -> None:
+        get_coding_session_memory().record_conversation_turn(user_input, aura_response, analysis=analysis)
+
     try:
-        get_coding_session_memory().record_conversation_turn(
-            user_input,
-            aura_response,
-            analysis=analysis,
-        )
-    except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        await asyncio.to_thread(record_coding_turn)
+    except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
         _record_conversation_degradation(
             exc,
             action="skipped coding session turn recording for this exchange",

@@ -1052,7 +1052,10 @@ async def _run_chat_turn_memory_log_item(
             from core.runtime.principal_context import relational_principal_scope
 
             # The worker can drain turns from a different request than the one that started it.
-            scope = SharedPastScope(session_id, user_id, principal_surface)
+            scope = SharedPastScope(
+                session_id, user_id, principal_surface,
+                desktop_continuity=principal_surface == "owner",
+            )
             with bind_shared_past_scope(scope), relational_principal_scope(user_id):
                 await record_conversation_experience(
                     user_message, aura_response, principal_id=user_id, tool_receipts=receipts,

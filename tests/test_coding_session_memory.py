@@ -25,6 +25,41 @@ class AsyncCallFixture:
         return self.return_value
 
 
+def test_working_set_follows_the_transcript_across_runtime_epochs(tmp_path, monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.runtime import coding_session_memory as coding
+
+    monkeypatch.setattr(coding, "config", SimpleNamespace(paths=SimpleNamespace(data_dir=tmp_path)))
+    monkeypatch.setattr(coding, "_MAX_RESIDENT_WORKING_SETS", 1)
+    first = SharedPastScope("127.0.0.1:aaaaaaaa:aaaaaaaa", "owner", "owner", True)
+    restarted = SharedPastScope("127.0.0.1:bbbbbbbb:bbbbbbbb", "owner", "owner", True)
+    unrelated_session = SharedPastScope("another-workstream", "owner", "owner")
+    other_principal = SharedPastScope(first.session_id, "different-owner", "owner", True)
+    other_surface = SharedPastScope(first.session_id, "owner", "paired_device")
+    request = "Debug the failing test in tests/test_calibration.py."
+
+    coding.reset_coding_session_memory_for_tests()
+    try:
+        with bind_shared_past_scope(first):
+            owner_memory = coding.get_coding_session_memory()
+            owner_memory.record_conversation_turn(request, "Calibration fails at the sensor boundary.")
+        for outsider in (unrelated_session, other_principal, other_surface):
+            with bind_shared_past_scope(outsider):
+                assert not coding.get_coding_route_hints(request)["active_coding_thread"]
+                assert "sensor boundary" not in coding.build_coding_context_block(request)
+        with bind_shared_past_scope(restarted):
+            # Eviction cannot make an active writer own a second copy.
+            assert coding.get_coding_session_memory() is owner_memory
+
+        coding.reset_coding_session_memory_for_tests()
+        with bind_shared_past_scope(restarted):
+            assert coding.get_coding_session_memory() is not owner_memory
+            assert "Calibration fails at the sensor boundary" in coding.build_coding_context_block(request)
+        assert "sensor boundary" not in coding.build_coding_context_block(request)
+    finally:
+        coding.reset_coding_session_memory_for_tests()
+
+
 def test_coding_session_memory_builds_context_block_for_technical_thread(tmp_path):
     memory = CodingSessionMemory(tmp_path / "coding_session_memory.json")
 

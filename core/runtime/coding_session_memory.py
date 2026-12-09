@@ -2,14 +2,17 @@ from __future__ import annotations
 from core.runtime.errors import record_degradation
 
 
+import hashlib
 import json
 import logging
 import re
 import time
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import RLock
 from typing import Any
+from weakref import WeakValueDictionary
 
 from core.config import config
 from core.conversation.word_markers import names_any
@@ -691,14 +694,39 @@ class CodingSessionMemory:
 
 _INSTANCE: CodingSessionMemory | None = None
 _INSTANCE_LOCK = RLock()
+_SCOPED_INSTANCES: WeakValueDictionary[Path, CodingSessionMemory] = WeakValueDictionary()
+_RECENT_INSTANCES: OrderedDict[Path, CodingSessionMemory] = OrderedDict()
+_MAX_RESIDENT_WORKING_SETS = 32
 
 
 def get_coding_session_memory() -> CodingSessionMemory:
+    """Use the working set belonging to the admitted transcript, including its desktop epochs."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+
     global _INSTANCE
+    scope = current_shared_past_scope()
+    if scope is None:
+        with _INSTANCE_LOCK:
+            if _INSTANCE is None:
+                _INSTANCE = CodingSessionMemory()
+            return _INSTANCE
+
+    host = scope.desktop_host
+    identity = (scope.principal_id, scope.principal_surface, ("desktop", host) if host else ("session", scope.session_id))
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    path = config.paths.data_dir / "runtime" / "coding_working_sets" / f"{digest}.json"
     with _INSTANCE_LOCK:
-        if _INSTANCE is None:
-            _INSTANCE = CodingSessionMemory()
-        return _INSTANCE
+        memory = _SCOPED_INSTANCES.get(path)
+        if memory is None:
+            memory = CodingSessionMemory(path)
+            _SCOPED_INSTANCES[path] = memory
+        # A working set can still be in use after leaving the hot cache. Keep
+        # using that same object so active writes share its serialization lock.
+        _RECENT_INSTANCES[path] = memory
+        _RECENT_INSTANCES.move_to_end(path)
+        if len(_RECENT_INSTANCES) > _MAX_RESIDENT_WORKING_SETS:
+            _RECENT_INSTANCES.popitem(last=False)
+        return memory
 
 
 def build_coding_context_block(objective: str = "") -> str:
@@ -713,3 +741,5 @@ def reset_coding_session_memory_for_tests() -> None:
     global _INSTANCE
     with _INSTANCE_LOCK:
         _INSTANCE = None
+        _RECENT_INSTANCES.clear()
+        _SCOPED_INSTANCES.clear()
