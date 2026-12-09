@@ -87,9 +87,11 @@ def test_the_wait_reads_the_clock_rather_than_the_admitted_budget() -> None:
     nothing did.
     """
     body = Path("interface/routes/chat.py").read_text(encoding="utf-8")
+    # To its return, whatever floor that return takes: a floor of its own came in on 3 December 2026 (d5d23f0b6).
     helper = re.search(
-        r"def _remaining_foreground_budget\(.*?\n(?:.*?\n)*?        return max\(2\.0,",
+        r"def _remaining_foreground_budget\(.*?\n(?:.*?\n)*?        return max\(",
         body,
     )
     assert helper is not None, "the route's remaining-budget helper moved"
     assert "the_turn_clock" in helper.group(0)
+    assert "granted = max(granted, clock.budget())" in helper.group(0)

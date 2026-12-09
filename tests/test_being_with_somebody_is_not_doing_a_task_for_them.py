@@ -785,7 +785,9 @@ def _watching_with_ines(monkeypatch, *, said_since=True, interest_of=0.9):
     ] if said_since else []
 
     class Store:
-        def get_recent_history(self, limit=256):
+        def get_recent_history(self, limit=256, *, include_work_notices=True):
+            # A remark is weighed against what was said, and a Work notice was not said to anybody (4b7480613).
+            assert include_work_notices is False
             return stored
 
     monkeypatch.setattr(persistence, "get_persistence", lambda: Store())

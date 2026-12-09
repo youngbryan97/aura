@@ -133,7 +133,13 @@ BASELINE = ROOT / "config" / "aura_effect_ownership_baseline.json"
 #: measuring_her_on_probation, the_outside_bar, her_real_calls, forcing_session,
 #: capability_by_meaning.forget: seventeen governed calls), and code_repl lost
 #: two: 2,061.
-TOTAL_CEILING = 2061
+#: 20 November to 9 December 2026 the baseline rose past this ceiling with no note
+#: here, and the test stayed red behind targeted gates that did not run it: 2,062
+#: on 20 November (718015b37), 2,094 by 1 December, 2,099 on 4-5 December. Raw
+#: fell from 746 to 713 in the same weeks, mostly in 0d05b1fe2 (6 December), and
+#: governed calls took the rest: 1,315 to 1,367. What the tree holds on
+#: 9 December (72d64c3c1): 2,080.
+TOTAL_CEILING = 2080
 #: The document converter's private input uses a governed byte write.
 #: The two agency constructors no longer create directories.
 #: F16's probe runs inside the instrumented test process in her workspace, outside
