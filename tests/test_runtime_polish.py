@@ -873,7 +873,16 @@ def test_desktop_shell_renders_tool_results_without_inline_html_handlers():
     call = aura_js.index("appendMsg(role, msg, false,")
     assert "...meta" in aura_js[call : call + 120]
     assert "if (role === 'aura') triggerVoiceOrb('speaking');" in aura_js
-    assert "appendMsg('system', failureText, false, { system: true, diagnostic: true });" in aura_js
+    # A failed turn is drawn as the runtime's, never as hers. Since 90ce00ce5 a turn with only a notice goes through the
+    # answer renderer, which keeps it on its chat turn and draws it as a system diagnostic.
+    failed = aura_js.index("if (!outcome.ok) {")
+    branch = aura_js[failed : aura_js.index("return;", failed)]
+    assert "appendMsg('system', data.response || 'Communication error. Check connection.', false," in branch
+    assert "{ system: true, diagnostic: true }" in branch and "appendMsg('aura'" not in branch
+    renderer = aura_js[aura_js.index("async function renderChatDeliveryAnswer") :]
+    renderer = renderer[: renderer.index("\n}\n")]
+    assert "const role = notice ? 'system' : 'aura';" in renderer
+    assert "if (notice) Object.assign(metadata, { system: true, diagnostic: true" in renderer
     assert "appendMsg('aura', data.response)" not in aura_js
     assert "appendMsg('aura', msg, false, { autonomic: isAutonomic })" in aura_js
     assert "onclick=\"saveImageToDevice" not in aura_js

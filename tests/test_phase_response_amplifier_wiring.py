@@ -113,7 +113,9 @@ async def test_structured_live_task_gets_executable_budget_and_draft_incumbent(m
 
 
 @pytest.mark.asyncio
-async def test_live_phase_adopts_consensus_without_calling_it_exact_verification(monkeypatch):
+async def test_live_phase_keeps_the_draft_over_an_unchecked_consensus(monkeypatch):
+    """An agreeing majority of executable candidates replaced the draft until 4 December 2026 (3e9caeaca). It is
+    no check of the answer, so the draft stands and the consensus is not called verification."""
     from core.brain.reasoning_amplifier_v2 import AmplifiedAnswer, ReasoningReceipt
 
     async def fake_amplify_turn(objective, generate, **kwargs):
@@ -155,17 +157,19 @@ async def test_live_phase_adopts_consensus_without_calling_it_exact_verification
         proof_or_benchmark=False,
     )
 
-    assert out == "The independently computed answer is 42."
+    assert out == "INCUMBENT"
 
 
 @pytest.mark.asyncio
 async def test_phase_amplifies_verified_math_turn():
+    # The request states its values: since 4 December 2026 (3e9caeaca) only a check that reaches the answer replaces
+    # a draft, and "the product of the two given values" names no values a check could reach.
     llm = _StubLLM("The product: 12 * 12 = 144")
     state = _state_stub()
     me = _self_stub()
     out = await UnitaryResponsePhase._maybe_amplify_response(
         me,
-        objective="compute the product of the two given values",
+        objective="What is 12 * 12?",
         draft="The product is 12 * 12 = 150",  # wrong first draft
         llm=llm,
         state=state,
@@ -282,12 +286,14 @@ async def test_phase_respects_env_disable(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_active_response_generation_phase_amplifies_verified_math_turn():
+    # The request states its values: since 4 December 2026 (3e9caeaca) only a check that reaches the answer replaces
+    # a draft, and "the product of the two given values" names no values a check could reach.
     router = _StubRouter("The product: 12 * 12 = 144")
     state = AuraState.default()
     phase = _phase_stub()
 
     out = await phase._maybe_amplify_response(
-        objective="compute the product of the two given values",
+        objective="What is 12 * 12?",
         draft="The product is 12 * 12 = 150",
         router=router,
         state=state,
@@ -373,7 +379,8 @@ async def test_active_phase_funds_structured_execution_and_keeps_draft_incumbent
 
 
 @pytest.mark.asyncio
-async def test_active_phase_surfaces_consensus_bearing_answer(monkeypatch):
+async def test_active_phase_keeps_the_draft_over_an_unchecked_consensus(monkeypatch):
+    """As above, for the active phase: the consensus is recorded as not adopted and as no authority."""
     from core.brain.reasoning_amplifier_v2 import AmplifiedAnswer, ReasoningReceipt
 
     async def fake_amplify_turn(objective, generate, **kwargs):
@@ -419,10 +426,9 @@ async def test_active_phase_surfaces_consensus_bearing_answer(monkeypatch):
         proof_or_benchmark=False,
     )
 
-    assert str(out) == "FINAL_ANSWER: 42"
-    assert state.response_modifiers["reasoning_amplifier_v2_active_phase"][
-        "promotion_authority"
-    ] == "independent_executable_consensus"
+    assert str(out) == "INCUMBENT"
+    record = state.response_modifiers["reasoning_amplifier_v2_active_phase"]
+    assert record["adopted"] is False and record["promotion_authority"] == "none"
 
 
 @pytest.mark.asyncio

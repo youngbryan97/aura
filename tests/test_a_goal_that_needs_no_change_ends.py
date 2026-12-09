@@ -117,12 +117,20 @@ def test_a_draft_doubted_behind_a_change_on_probation_waits_without_asking_its_g
     standing = work.GoalRecord(goal="A change on probation", slug="on-probation")
     standing.status, standing.offer = work.MERGED, {"on_probation": True, "commit": "c" * 40}
     asyncio.run(work.save(standing))
+    # The draft is a real commit on her source, so its revision reads: since 6 December 2026 (4c1ad7586) a draft whose
+    # revision cannot be read is asked of no gate.
+    head = work.source_head()
+    work._git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "draft",
+              cwd=her_source)
+    drafted = work.source_head()
+    work._git("reset", "-q", "--hard", head, cwd=her_source)
     draft = work.GoalRecord(goal="A doubted draft", slug="doubted-draft")
-    draft.status, draft.offer = work.OFFERED, {"commit": "d" * 40, "files": ["core/notes.py"], "waited_behind": "on-probation"}
+    draft.status, draft.offer = work.OFFERED, {"commit": drafted, "files": ["core/notes.py"], "waited_behind": "on-probation"}
     asyncio.run(work.save(draft))
     asked: list[str] = []
     monkeypatch.setattr(work, "the_gates_her_yes_asks", lambda record: asked.append(record.slug) or {})
-    monkeypatch.setattr(work, "source_head", lambda: "")
+    monkeypatch.setattr(work, "what_the_outside_bar_says", lambda: "")
+    monkeypatch.setattr(work, "approve", lambda slug, **_: {"ok": True, "slug": slug})
     waited = work.take_it_herself("doubted-draft")
     assert not waited["ok"] and "on probation" in waited["why"] and not asked
     standing.offer = {**standing.offer, "probation_over": 1.0}

@@ -331,7 +331,8 @@ class TestLocalCorpusExistenceGuard:
         assert "document_count()" not in source, (
             "retention guard must use has_documents() inside the off-loop worker"
         )
-        assert "has_documents" in source and "to_thread(_corpus_writeback)" in source
+        worker = source.index("def write_passages")
+        assert worker < source.index("has_documents()") < source.index("to_thread(write_passages)")
 
 
 class TestCrsmDigestCache:

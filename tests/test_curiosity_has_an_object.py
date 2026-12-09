@@ -28,9 +28,11 @@ def explorer(monkeypatch):
 
 
 class TestPlaceholderTopicsAreRefused:
-    @pytest.mark.parametrize(
-        "topic", ["something new", "current interests", "unknown", "N/A", "  ", None]
-    )
+    # "something new", "current interests", "unknown" and "N/A" were refused by a list of those strings until
+    # 5 December 2026 (0ea5db519), which a word list may not be. The cause was a caller writing one when it had no
+    # objective, and no caller writes one now: the only caller (core/evolution/singularity_loops.py) passes the
+    # confusions it observed as the questions. What the explorer can tell by itself is a topic with no words.
+    @pytest.mark.parametrize("topic", ["", "  ", None])
     def test_a_placeholder_produces_no_exploration(self, explorer, topic):
         explorer.tick(curiosity=0.9, active_topic=topic)
         assert explorer._queue == []

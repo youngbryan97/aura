@@ -35,15 +35,14 @@ class _Recorder(ConversationalDynamicsEngine):
 
 
 def _role_for(origin: str) -> str:
+    """The role the engine hears, through the phase's own door: since 7 December 2026 (60c50f26c) the analysis
+    method serves only the person's turns, and `execute` sends hers to `_note_her_own_turn`."""
     phase = ConversationalDynamicsPhase(None)
     engine = _Recorder()
+    phase._get_engine = lambda: engine
     state = AuraState.default()
     state.cognition.current_origin = origin
-    asyncio.run(
-        phase._execute_compute_dynamics_latest(
-            "somebody", engine, state, "an objective", state
-        )
-    )
+    asyncio.run(phase.execute(state, "an objective", origin=origin))
     return engine.roles[-1]
 
 

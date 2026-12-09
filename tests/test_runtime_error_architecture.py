@@ -1835,13 +1835,15 @@ def test_runtime_registry_batch_four_boot_sensory_health_seams():
         consciousness_phase,
         executive_closure,
         presence_integration,
-        response_policy,
         sensory_instincts,
         system_monitor,
         interface_helpers,
         interaction_signals,
     ):
         _assert_reaches_services_through_the_registry(module)
+    # It reached the drive engine to pay a fixed reward until d7dc441f2, and reaches no service now.
+    policy = inspect.getsource(response_policy)
+    assert "ServiceContainer" not in policy and "get_runtime_service" not in policy
 
 
 def test_runtime_registry_provider_lifetime_bridge_removes_container_imports():
@@ -2559,7 +2561,8 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
         assert tracker.get_status() == {"turn_count": 0, "last_topic": None}
 
         narrative = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=None))
-        assert "Aura learned" in narrative.get_narrative_context()
+        # The evidence that survived, and a new engine has none: "Aura learned ..." was a sentence written for it.
+        assert narrative.get_narrative_context() == ""
 
         snapshot = evidence_engine.ConsciousnessEvidenceEngine().snapshot()
         assert snapshot["subjectivity_evidence"] > 0.0
@@ -2600,7 +2603,6 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
         affective_resonance,
         deep_deliberation,
         integrity_guard,
-        discourse_tracker,
         autonomy_guardian,
         evidence_engine,
         cognitive_background,
@@ -2628,6 +2630,9 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
             module,
             forbid_names=("ServiceContainer", "ServiceLifetime", "get_container"),
         )
+    # It reads the topic the dynamics phase observed, and reaches no service, since 9e088e10b.
+    tracker_source = inspect.getsource(discourse_tracker)
+    assert not any(name in tracker_source for name in ("ServiceContainer", "get_container", "get_runtime_service"))
 
 
 @pytest.mark.asyncio

@@ -517,15 +517,18 @@ def test_crsm_affect_observations_keep_their_turn_without_training_a_draft(monke
 
     records = []
 
-    def retain(_path, payload, **_):
-        records.extend(json.loads(line) for line in payload.splitlines())
-        return True
+    # Since 9c73515e3 each snapshot is the whole buffer, rewritten through the gateway (at once here, with no loop
+    # running), and what the file holds is the last snapshot written.
+    class _Gateway:
+        def write_text(self, _path, payload, **_):
+            records[:] = [json.loads(line) for line in payload.splitlines()]
+            return True
 
     async def forbidden(*_args, **_kwargs):
         raise AssertionError("affect supplied no outcome verifier")
 
     monkeypatch.setattr(bridge_mod, "PERSIST_PATH", tmp_path / "crsm_buffer.jsonl")
-    monkeypatch.setattr(file_write_gateway, "write_text_behind", retain)
+    monkeypatch.setattr(file_write_gateway, "get_file_write_gateway", lambda: _Gateway())
     monkeypatch.setattr(FinetunePipe, "register_success", forbidden)
     bridge = bridge_mod.CRSMLoraBridge()
     bridge.pre_inference_capture(

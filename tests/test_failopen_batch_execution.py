@@ -260,20 +260,28 @@ class TestTracesRetireOnlyOnAConfirmedFeed:
     trace marked fed is never offered again, so a feed that silently did
     nothing discarded the work permanently while reporting success."""
 
+    # A durable feed confirms itself, the count it took and the cohort it took. A bare True, a count under another
+    # name and a "queued" counted as confirmed until the feed began naming its cohort; none of them says the offered
+    # examples were written.
+    COHORT = "c" * 64
+
     def _accepted(self, result, expected=5):
         from core.brain.reasoning_self_improvement import _feed_was_accepted
 
-        return _feed_was_accepted(result, expected=expected)[0]
+        return _feed_was_accepted(result, expected=expected, cohort_sha256=self.COHORT)[0]
 
     @pytest.mark.parametrize(
-        "result", [None, False, {"error": "boom"}, {"ok": False}, {"accepted": 2}],
+        "result",
+        [None, False, True, {"error": "boom"}, {"ok": False}, {"accepted": 2}, {"status": "queued"},
+         {"ok": True, "accepted": 5}, {"ok": True, "fed": 4, "cohort_sha256": "c" * 64},
+         {"ok": True, "fed": 5, "cohort_sha256": "d" * 64}, {"ok": True, "fed": 5.0, "cohort_sha256": "c" * 64},
+         {"ok": True, "fed": 5, "cohort_sha256": "c" * 64, "error": "late"}],
     )
     def test_unconfirmed_feeds_do_not_retire_traces(self, result):
         assert self._accepted(result) is False
 
-    @pytest.mark.parametrize("result", [True, {"ok": True, "accepted": 5}, {"status": "queued"}])
-    def test_confirmed_feeds_do(self, result):
-        assert self._accepted(result) is True
+    def test_confirmed_feeds_do(self):
+        assert self._accepted({"ok": True, "fed": 5, "cohort_sha256": self.COHORT}) is True
 
     def test_the_caller_reports_unconfirmed(self):
         from core.brain import reasoning_self_improvement as mod

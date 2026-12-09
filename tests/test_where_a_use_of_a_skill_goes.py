@@ -481,9 +481,13 @@ def test_only_words_somebody_hears_or_is_shown_are_for_her_to_say():
 
     found = {name: set(cls.own_words) for name, where in _declared_classes().items()
              if (cls := _import_class(*where)) is not None and getattr(cls, "own_words", None)}
+    # A picture's prompt and a search's query became hers on 6 December 2026 (cf45f067e); the search and image skills
+    # are each registered under more than one name.
+    searches = {name: {"query"} for name in ("search_the_web", "search_web", "web_search", "free_search", "grounded_search")}
+    pictures = {name: {"prompt", "negative_prompt"} for name in ("image_gen", "sovereign_imagination")}
     assert found == {"notify_user": {"title", "message"}, "messages": {"body"}, "email_adapter": {"subject", "body"},
                      "speak": {"text"}, "reddit_adapter": {"title", "body"}, "web_interlocutor": {"opening_message"},
-                     "search_the_web": {"query"}}
+                     **searches, **pictures}
     for name, words in found.items():
         form = getattr(_import_class(*_declared_classes()[name]), "input_model", None)
         assert form is None or words <= set(form.model_fields), name

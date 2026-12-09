@@ -174,8 +174,11 @@ async def test_online_lora_governor_collects_without_false_update_status(
 
     receipt = await governor.maybe_update_from_reflection("I noticed a repair pattern.")
 
-    assert receipt.status == "queued_collect_only"
-    assert "no canonical learning owner" in receipt.reason
+    # Recorded and not trained: since 5 December 2026 (cc339bf59) a reflection waits for an outcome checked apart from
+    # it, and nothing reports an update.
+    assert receipt.status == "awaiting_verified_outcome"
+    assert "no independently verified outcome" in receipt.reason
+    assert receipt.optimizer_result == {"ok": False, "signal_source": "self_reflection", "externally_validated": False}
 
 
 @pytest.mark.asyncio

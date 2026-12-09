@@ -169,9 +169,9 @@ def test_a_receipt_opened_on_the_loop_is_written_by_the_writer_thread(tmp_path):
     # A reader sees the row: the reader flushes before it reads.
     ledger.resolve(rid, 0.9)
     assert ledger.measured_action_stats()["act"]["n"] == 1.0
-    assert writers[0] == "outcome-ledger-writer"
-    # The resolve above ran off the loop: inline, on this thread, after the queue.
-    assert writers[-1] == threading.current_thread().name
+    # Off the loop too the write is the writer's, and the caller waits for it: since 4aa3fcb97 a receipt is kept until
+    # SQLite commits it, by the one thread that commits.
+    assert set(writers) == {"outcome-ledger-writer"}
 
 
 def test_the_reference_store_guard_is_an_existence_check():

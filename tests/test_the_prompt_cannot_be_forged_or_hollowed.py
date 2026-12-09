@@ -90,11 +90,15 @@ def test_a_user_message_is_never_grounding():
 
 
 def test_the_real_producers_stamp_their_evidence():
+    """The unitary phase stamped its own grounding until its system text stopped being dispatched on her turns; what
+    she is given is now put together, and stamped, in core/brain/what_she_is_given.py, which the gate calls."""
+    import core.brain.inference_gate as gate
+    import core.brain.what_she_is_given as given
     import core.phases.response_generation as rg
-    import core.phases.response_generation_unitary as rgu
 
     assert "stamp_grounding(" in family_text(rg)
-    assert family_text(rgu).count("stamp_grounding(") >= 2
+    assert family_text(given).count("stamp_grounding(") >= 2
+    assert "from core.brain.what_she_is_given import for_her_model" in family_text(gate)
 
 
 def test_volatile_grounding_is_stamped_before_insertion():

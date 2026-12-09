@@ -452,10 +452,6 @@ class TestApprovalGate:
             "core.agency.autonomous_task_engine.get_safety_registry",
             lambda: DependencyProbe(),
         )
-        monkeypatch.setattr(
-            "core.agency.autonomous_task_engine.get_mycelial",
-            lambda: DependencyProbe(),
-        )
         engine = AutonomousTaskEngine(kernel)
 
         plan_id = "test_approval_plan"
