@@ -29,7 +29,7 @@ from core.cognition.what_each_input_is import (
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.english_grammar import parse
-from core.runtime.argument_types import ArgumentType, InquiryContent, InquiryResultCount
+from core.runtime.argument_types import ArgumentType, InquiryContent, InquiryModifier, InquiryResultCount
 from core.runtime.inquiry_source_contract import InquirySource
 from core.runtime.named_referents import name_key
 from core.runtime.pending_arguments import PendingArguments
@@ -272,6 +272,13 @@ def _read_direct_source(
     sources = None
     readings = []
     unresolved_source = False
+    modes = [(name, rule.adjective) for name, info in form.model_fields.items() for rule in info.metadata
+             if isinstance(rule, InquiryModifier) and info.annotation is bool]
+    topic_relations = {"for"}
+    for info in form.model_fields.values():
+        for rule in info.metadata:
+            if isinstance(rule, InquiryResultCount):
+                topic_relations.update((rule.topic_relation, *rule.topic_aliases))
 
     def span(start: Any, end: Any) -> tuple[int, int]:
         return _back(written, start.idx - ahead), _back(written, end.idx + len(end.text) - ahead)
@@ -299,7 +306,15 @@ def _read_direct_source(
             nominal = governing_act != operation and noun.lemma_.casefold() == operation
             if governing_act in carriers and not nominal:
                 continue
-            attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ == "for")
+            topics_for_noun = topic_relations if nominal else {"for"}
+            qualifications = [(word, name) for word in noun.children if nominal and word.dep_ == "amod"
+                              and word.pos_ == "ADJ" and not tuple(word.children)
+                              for name, adjective in modes if word.lemma_ == adjective]
+            chosen_modes = {name: True for _, name in qualifications}
+            mode_tokens = {word for word, _ in qualifications}
+            if len(chosen_modes) != len(qualifications) or len(mode_tokens) != len(qualifications):
+                return None, "The requested inquiry settings are ambiguous."
+            attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ in topics_for_noun)
             if len(attached) > 1:
                 continue
             before = len(readings)
@@ -307,11 +322,12 @@ def _read_direct_source(
             for locator in (None, *attached):
                 excluded = frozenset(locator.subtree) if locator is not None else frozenset()
                 mention = " ".join(text(*span(word, word)) for word in noun.subtree
-                                   if word not in excluded and (word.dep_ != "det" or word.head != noun)
+                                   if word not in excluded and word not in mode_tokens
+                                   and (word.dep_ != "det" or word.head != noun)
                                    and (not nominal or word != noun))
                 matches = _matching_sources(mention, sources)
                 if matches:
-                    readings.append((predicate, noun, source_locator, locator, matches))
+                    readings.append((predicate, noun, source_locator, locator, matches, chosen_modes, topics_for_noun))
                 elif contract.source_identity and _matching_sources(mention, sources, scope_only=True):
                     possible_scope = True
             unresolved_source |= possible_scope and len(readings) == before
@@ -321,7 +337,7 @@ def _read_direct_source(
         return None, ""
     if len(readings) != 1 or len(readings[0][4]) != 1:
         return None, "Which registered source should Aura search?"
-    predicate, noun, source_locator, attached_locator, matched = readings[0]
+    predicate, noun, source_locator, attached_locator, matched, chosen_modes, topic_markers = readings[0]
     source, = matched
     if not source.available:
         return None, "The named inquiry source is currently unavailable."
@@ -333,9 +349,9 @@ def _read_direct_source(
     # unresolved qualifiers prevent this reader from establishing the effect.
     locators = tuple(predicate.children) + ((attached_locator,) if attached_locator is not None else ())
     complements = [(edge, child) for edge in locators
-                   if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "for"
+                   if edge != source_locator and edge.dep_ in {"prep", "dative"} and edge.lemma_ in topic_markers
                    for child in edge.children if child.dep_ in {"pobj", "pcomp"}]
-    beneficiaries = {(edge, person) for edge, person in complements if edge.head == predicate
+    beneficiaries = {(edge, person) for edge, person in complements if edge.head == predicate and edge.lemma_ == "for"
                      and person.pos_ == "PRON" and "1" in person.morph.get("Person")
                      and "Sing" in person.morph.get("Number") and not tuple(person.children)}
     settings = {(edge, value) for edge, value in complements
@@ -343,6 +359,9 @@ def _read_direct_source(
                 and all(word == value or word.dep_ == "det" and word.head == value for word in value.subtree)}
     topics = [pair for pair in complements if pair[0].dep_ == "prep" and pair not in beneficiaries | settings]
     fixed = dict(source.parameters)
+    if fixed.keys() & chosen_modes.keys():
+        return None, "The requested settings conflict with the source's scope."
+    fixed.update(chosen_modes)
     remaining = requested - {predicate.i}
     if remaining or acts.count(predicate.lemma_.casefold()) != 1:
         if not topics and acts == [operation]:

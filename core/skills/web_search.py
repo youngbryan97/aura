@@ -7,7 +7,7 @@ from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import InquiryContent, InquiryResultCount
+from core.runtime.argument_types import InquiryContent, InquiryModifier, InquiryResultCount
 from core.runtime.errors import record_degradation
 from core.runtime.inquiry_source_contract import InquirySource
 from core.search import ResearchSearchPipeline
@@ -23,7 +23,9 @@ class WebSearchInput(BaseModel):
     query: Annotated[str, InquiryContent(qualified_source_identity="public_web")] = Field(
         ..., description="The search query to look up on the web.",
     )
-    deep: bool = Field(False, description="If True, open up to the requested number of result pages.")
+    deep: Annotated[bool, InquiryModifier("deep")] = Field(
+        False, description="If True, open up to the requested number of result pages.",
+    )
     num_results: Annotated[int, InquiryResultCount(
         "article", "on", delivery="return", unit_aliases=frozenset({"result"}),
         topic_aliases=frozenset({"for"}), delivery_to_caller="give",
@@ -57,7 +59,7 @@ class EnhancedWebSearchSkill(BaseSkill):
     default_inquiry_source: ClassVar[str] = "public_web"
     inquiry_locator: ClassVar[str] = "on"
     inquiry_object_operation: ClassVar[str] = "search"
-    inquiry_operation_carriers: ClassVar[frozenset[str]] = frozenset({"run", "perform"})
+    inquiry_operation_carriers: ClassVar[frozenset[str]] = frozenset({"do", "run", "perform"})
     inquiry_source_selection: ClassVar[str] = "use"
     inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"search", "find", "look"})
     # Page reads use the caller's count and share the search owner's work bounds.

@@ -22,6 +22,22 @@ def _registration():
                            schema_def=LocalReferenceInput.model_json_schema())
 
 
+def test_inquiry_mode_belongs_to_the_action_and_composes_with_a_result_count():
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput,
+        "Do a deep web search on wetlands restoration and give me 6 results.", scope=scope,
+    )
+    assert not problem and bound == {"query": "wetlands restoration", "deep": True, "num_results": 6}
+    bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, "Search the web for deep ocean currents.", scope=scope,
+    )
+    assert not problem and bound == {"query": "deep ocean currents"}
+
+
 def test_direct_source_object_can_keep_a_collection_even_when_the_topic_is_missing(tmp_path, monkeypatch):
     from core.cognition.invoking_herself import observe_read_arguments
     from core.runtime.pending_arguments import PendingArguments

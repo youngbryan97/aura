@@ -85,6 +85,17 @@ class InquiryContent:
 
 
 @dataclass(frozen=True, slots=True)
+class InquiryModifier:
+    """A setting supplied by an adjective on the inquiry action itself."""
+
+    adjective: str
+
+    def __post_init__(self) -> None:
+        if not self.adjective.isalpha() or self.adjective != self.adjective.casefold():
+            raise ValueError("an inquiry setting needs a canonical adjective")
+
+
+@dataclass(frozen=True, slots=True)
 class InquiryResultCount:
     """The resource unit counted by a bound inquiry result limit."""
 
