@@ -63,6 +63,18 @@ async def test_the_grant_sends_nothing_but_her_reply(bryan_lets_her, args, origi
     assert not (decision.approved and decision.grant_id == MAIL_REPLY_GRANT)
 
 
+def test_a_reply_with_every_default_of_the_adapters_input_is_still_her_reply(bryan_lets_her):
+    """The engine passes the adapter's whole input, defaults and all, so a field added for reading mail reaches every
+    reply she sends. ed58245bf added one, and her replies were refused from then on."""
+    from core.executive.her_own_passes import her_passes_allow
+    from core.skills.email_adapter import EmailInput
+
+    carried = EmailInput(**REPLY).model_dump()
+    assert her_passes_allow("her_mail_reply", "email_adapter", carried) == (True, "her_mail_reply")
+    for its_own in ({"to": "someone-else@example.com"}, {"subject": "Something else"}):
+        assert her_passes_allow("her_mail_reply", "email_adapter", {**carried, **its_own})[0] is False
+
+
 @pytest.mark.asyncio
 async def test_his_yes_opens_email_for_her_reply_and_only_with_its_lease(bryan_lets_her, monkeypatch):
     manager = _manager()

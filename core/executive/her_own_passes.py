@@ -78,9 +78,11 @@ DESK_COMPANY_ORIGIN = "her_desk_company"
 DESK_COMPANY_GRANT = "aura.desk-company"
 #: Her replies to people who wrote to her (core/skills/her_replies_to_mail.py), sent by her mail round: the tool,
 #: what a reply takes (the rest are the adapter's own defaults, filled in before a call is rated), the round's origin
-#: when it sends, and the grant that is Bryan's standing yes to them.
+#: when it sends, and the grant that is Bryan's standing yes to them. ``mailbox_selection`` is read by "check" alone;
+#: from 8 December until it was listed here, its default refused every reply she sent.
 MAIL_REPLY_TOOLS = frozenset({"email_adapter"})
-_MAIL_REPLY_ARGUMENTS = frozenset({"mode", "uid", "body", "in_reply_to", "references", "limit", "query"})
+_MAIL_REPLY_ARGUMENTS = frozenset(
+    {"mode", "uid", "body", "in_reply_to", "references", "limit", "query", "mailbox_selection"})
 MAIL_REPLY_ORIGIN = "her_mail_reply"
 MAIL_REPLY_GRANT = "aura.own-mail-replies"
 #: A reminder a person asked for, come due (core/agency/reminders_delivered.py): it goes to their desktop as a
