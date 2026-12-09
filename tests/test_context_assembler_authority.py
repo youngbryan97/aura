@@ -205,30 +205,45 @@ def test_attention_gate_unusable_output_is_rejected(monkeypatch):
     assert messages[-1]["role"] == "user"
 
 
-def test_oversized_system_prompt_preserves_active_commitment_tail(monkeypatch):
-    from types import SimpleNamespace
-
-    from core.agency import commitment_engine
+def test_oversized_prompt_preserves_the_referenced_task_only(monkeypatch, tmp_path):
+    from core.agency import task_commitment_verifier as tasks
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 
     state = AuraState.default()
-    state.cognition.current_objective = "Review the remaining architecture work and describe the open issues."
-    commitment = "The restore experiment is awaiting its first observation."
-    monkeypatch.setattr(
-        commitment_engine,
-        "get_commitment_engine",
-        lambda: SimpleNamespace(get_context_block=lambda: commitment),
-    )
+    state.cognition.current_objective = "Did you finish the lighthouse renderer?"
+    verifier = tasks.TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "tasks.json")
+    monkeypatch.setattr(verifier, "_get_task_engine", lambda: None)
+    monkeypatch.setattr(tasks, "existing_task_commitment_verifier", lambda: verifier)
     monkeypatch.setattr(
         ContextAssembler,
         "_build_identity_rag_context",
         staticmethod(lambda _state, _objective: "IDENTITY-RAG " * 20_000),
     )
 
-    prompt = ContextAssembler.build_system_prompt(state)
+    owner = SharedPastScope("desktop", "owner", "owner")
+    visitor = SharedPastScope("desktop", "visitor", "guest")
+    with bind_shared_past_scope(visitor):
+        verifier._store_task_entry("private", {
+            "objective": "the restore experiment", "status": "running", "summary": "PRIVATE_RESTORE",
+        })
+    with bind_shared_past_scope(owner):
+        verifier._store_task_entry("lighthouse", {"objective": "the lighthouse renderer", "status": "running"})
+        verifier._store_task_entry("restore", {
+            "objective": "the restore experiment", "status": "running", "summary": "Recorded its first observation",
+        })
+        prompt = ContextAssembler.build_system_prompt(state, turn_text="Did you finish the restore experiment?")
+        unrelated = ContextAssembler.build_system_prompt(state, turn_text="Why do satellites stay in orbit?")
+        cached = ContextAssembler.build_system_prompt(state)
+        ambiguous = ContextAssembler.build_system_prompt(state, turn_text="Did you finish?")
 
     assert "[... mid-prompt trimmed for latency ...]" in prompt
     assert "Aura Luna is the local cognitive runtime." in prompt
-    assert commitment in prompt
+    assert "Recorded its first observation" in prompt
+    assert "PRIVATE_RESTORE" not in prompt
+    assert "[lighthouse]" not in prompt
+    for assembled in (unrelated, cached, ambiguous):
+        assert "TASK CONTINUITY" not in assembled
+        assert "PRIVATE_RESTORE" not in assembled
 
 
 def test_json_instruction_does_not_request_internal_chain_of_thought():

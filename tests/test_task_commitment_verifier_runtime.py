@@ -553,10 +553,14 @@ async def test_task_commitment_verifier_resumes_recovered_task_engine_plan(monke
 
 
 def test_task_commitment_verifier_context_block_surfaces_relevant_status(tmp_path):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
     verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "task_commitment_state.json")
+    scope = SharedPastScope("desktop", "owner", "owner")
     verifier._active_tasks = {
         "task-a": {
             "task_id": "task-a",
+            "task_scope": ["owner", "desktop", "owner"],
             "objective": "Fix the failing pytest in core/runtime/conversation_support.py",
             "status": "running_async",
             "started_at": 10.0,
@@ -571,7 +575,12 @@ def test_task_commitment_verifier_context_block_surfaces_relevant_status(tmp_pat
         },
     }
 
-    block = verifier.get_context_block("Are you done fixing the failing pytest in core/runtime/conversation_support.py?")
+    request = "Are you done fixing the failing pytest in core/runtime/conversation_support.py?"
+    assert verifier.get_context_block(request) == ""
+    with bind_shared_past_scope(scope):
+        block = verifier.get_context_block(request)
+        assert "Fix the failing pytest" in verifier.get_context_block("Can you continue it?")
+        assert verifier.get_context_block("Do not continue.") == ""
 
     assert "## TASK CONTINUITY" in block
     assert "[task-a]" in block

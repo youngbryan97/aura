@@ -1241,7 +1241,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             lines.append("- Attributed accounts in the same scope disagree. The evidence leaves the cause open.")
         return "\n".join(["## PRAGMATIC EVIDENCE", *lines]) if lines else ""
 
-    def _build_compact_router_system_prompt(self, state: AuraState) -> str:
+    def _build_compact_router_system_prompt(self, state: AuraState, objective: str = "") -> str:
         phenomenal = self._integrated_phenomenal_claim(state, limit=220)
         user_model = " ".join(
             str(state.cognition.modifiers.get("social_context", "") or "").split()
@@ -1250,7 +1250,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         rolling_summary = " ".join(
             str(getattr(state.cognition, "rolling_summary", "") or "").split()
         )[:260]
-        continuity = dict(state.cognition.modifiers.get("continuity_obligations", {}) or {})
         contract = state.response_modifiers.get("response_contract", {}) or {}
         requires_search = bool(self._response_contract_attr(contract, "requires_search", False))
         requires_memory_grounding = bool(
@@ -1298,13 +1297,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             parts.append(f"Narrative anchor: {narrative}")
         if needs_continuity_context and rolling_summary:
             parts.append(f"Continuity summary: {rolling_summary}")
-        if needs_continuity_context and continuity:
-            active_goals = ", ".join((continuity.get("active_goals", []) or [])[:3]) or "none"
-            pending = ", ".join((continuity.get("pending_initiatives", []) or [])[:3]) or "none"
-            prior_objective = " ".join(str(continuity.get("current_objective") or "").split())[:140]
-            parts.append(f"Active goals: {active_goals}. Pending initiatives: {pending}.")
-            if prior_objective:
-                parts.append(f"Carried-forward thread: {prior_objective}")
         recalled_context: list[str] = []
         if needs_continuity_context:
             for item in list(getattr(state.cognition, "long_term_memory", []) or [])[:3]:
@@ -1321,8 +1313,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         try:
             from core.runtime.conversation_support import build_conversational_context_blocks
 
-            live_user_text = getattr(state.cognition, "current_objective", "") or ""
-            context_blocks = build_conversational_context_blocks(state, objective=live_user_text)
+            context_blocks = build_conversational_context_blocks(state, objective=objective)
             context_limit = 2 if (needs_continuity_context or requires_search) else 0
             for block in context_blocks[:context_limit]:
                 normalized_block = self._normalize_text(block, 320)
@@ -4794,7 +4785,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     history_limit=1,
                 )
             elif use_compact_router_payload:
-                system_prompt = self._build_compact_router_system_prompt(new_state)
+                system_prompt = self._build_compact_router_system_prompt(new_state, objective)
                 history_limit = (
                     2
                     if is_deep_probe_objective

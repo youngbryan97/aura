@@ -459,64 +459,24 @@ class _BuildsThePromptBlocks:
         return ledger_block, self_preference_block
 
     @staticmethod
-    def _build_system_prompt_part_4(
-        continuity_block: str,
-        continuity_obligations: dict[str, Any],
-        elasticity: Any,
-    ) -> tuple[str, Any]:
-        from .context_assembler import (
-            logger,
-            record_degradation,
+    def _render_temporal_continuity(obligations: dict[str, Any], elasticity: int) -> str:
+        if not obligations:
+            return ""
+        identity = (
+            "mismatch detected — reconcile before asserting full continuity"
+            if obligations.get("identity_mismatch") else "stable"
         )
-
-        if continuity_obligations:
-            commitments = ", ".join((continuity_obligations.get("active_commitments", []) or [])[:3]) or "none"
-            pending = ", ".join((continuity_obligations.get("pending_initiatives", []) or [])[:3]) or "none"
-            active_goals = ", ".join((continuity_obligations.get("active_goals", []) or [])[:3]) or "none"
-            identity_mismatch = bool(continuity_obligations.get("identity_mismatch", False))
-            continuity_status = (
-                "mismatch detected — reconcile before asserting full continuity"
-                if identity_mismatch else
-                "stable"
-            )
-            if elasticity >= 3:
-                continuity_block = (
-                    "## TEMPORAL OBLIGATIONS\n"
-                    f"Identity={continuity_status}; previous objective="
-                    f"{continuity_obligations.get('current_objective') or 'none'}; "
-                    f"commitments={commitments}; subject="
-                    f"{continuity_obligations.get('subject_thread') or 'none'}.\n\n"
-                )
-            else:
-                continuity_block = (
-                    "## TEMPORAL OBLIGATIONS\n"
-                    f"- Session continuity: #{continuity_obligations.get('session_count', 0)}\n"
-                    f"- Identity continuity: {continuity_status}\n"
-                    f"- Gap carried forward: {float(continuity_obligations.get('gap_seconds', 0.0) or 0.0) / 3600.0:.2f} hours\n"
-                    f"- Continuity pressure: {float(continuity_obligations.get('continuity_pressure', 0.0) or 0.0):.2f}\n"
-                    f"- Re-entry burden: {continuity_obligations.get('continuity_scar') or 'light_trace'}\n"
-                    f"- Previous objective: {continuity_obligations.get('current_objective') or 'none'}\n"
-                    f"- Active commitments: {commitments}\n"
-                    f"- Pending initiatives: {pending}\n"
-                    f"- Active goals: {active_goals}\n"
-                    f"- Contradictions carried forward: {continuity_obligations.get('contradiction_count', 0)}\n"
-                    f"- Subject thread: {continuity_obligations.get('subject_thread') or 'none'}\n\n"
-                )
-
-        goal_execution_block = ""
-        try:
-            from core.runtime.service_access import resolve_goal_engine
-
-            goal_engine = resolve_goal_engine()
-            if goal_engine and hasattr(goal_engine, "get_context_block"):
-                goal_execution_block = f"{goal_engine.get_context_block(limit=3)}\n\n"
-                # Hard cap: prevent goal context from eating the prompt budget
-                if len(goal_execution_block) > 1200:
-                    goal_execution_block = goal_execution_block[:1200] + "\n...\n\n"
-        except (ImportError, AttributeError, RuntimeError) as _e:
-            record_degradation('context_assembler', _e)
-            logger.debug("GoalEngine context injection skipped: %s", _e)
-        return continuity_block, goal_execution_block
+        if elasticity >= 3:
+            return f"## TEMPORAL OBLIGATIONS\nIdentity={identity}.\n\n"
+        return (
+            "## TEMPORAL OBLIGATIONS\n"
+            f"- Session continuity: #{obligations.get('session_count', 0)}\n"
+            f"- Identity continuity: {identity}\n"
+            f"- Gap carried forward: {float(obligations.get('gap_seconds', 0.0) or 0.0) / 3600.0:.2f} hours\n"
+            f"- Continuity pressure: {float(obligations.get('continuity_pressure', 0.0) or 0.0):.2f}\n"
+            f"- Re-entry burden: {obligations.get('continuity_scar') or 'light_trace'}\n"
+            f"- Contradictions carried forward: {obligations.get('contradiction_count', 0)}\n\n"
+        )
 
     @staticmethod
     def _build_system_prompt_part_5(state: AuraState, temporal_finitude_block: Any) -> Any:
@@ -869,47 +829,6 @@ class _BuildsThePromptBlocks:
         return base
 
     @staticmethod
-    def _build_system_prompt_active_commitments_inject(base: Any, is_casual: Any) -> tuple[Any, Any]:
-        # 6b. Active Commitments — inject so Aura knows what tasks are in-flight
-        from .context_assembler import (
-            logger,
-            record_degradation,
-        )
-
-        try:
-            from core.agency.commitment_engine import get_commitment_engine
-            ce = get_commitment_engine()
-            commitment_block = ce.get_context_block()
-            if commitment_block:
-                base += f"\n{commitment_block}\n"
-        except (ImportError, AttributeError, RuntimeError) as _e:
-            record_degradation('context_assembler', _e)
-            logger.debug("Commitment context injection failed (non-critical): %s", _e)
-
-        # 6c. Running tasks — inject live task statuses from TaskCommitmentVerifier
-        try:
-            from core.agency.task_commitment_verifier import get_task_commitment_verifier
-            verifier = get_task_commitment_verifier()
-            active_tasks = verifier.get_all_active()
-            if active_tasks:
-                task_lines = ["## TASKS CURRENTLY RUNNING"]
-                for t in active_tasks[:4]:
-                    task_lines.append(
-                        f"  - [{t['task_id']}] {t['objective'][:80]} — status: {t['status']}"
-                    )
-                base += "\n" + "\n".join(task_lines) + "\n"
-        except (ImportError, AttributeError, RuntimeError) as _e:
-            record_degradation('context_assembler', _e)
-            logger.debug("Active task injection failed (non-critical): %s", _e)
-
-        # M5 / 64GB optimized: We have plenty of context window and fast prompt eval.
-        # Allow rich living-mind context without premature truncation.
-        casual_cap = 16000
-        deliberate_cap = 64000
-        cap = casual_cap if is_casual else deliberate_cap
-        return base, cap
-
-    @staticmethod
     def _build_identity_rag_context(state: AuraState, objective: str) -> str:
         """Retrieve durable identity facts relevant to the current turn.
 
@@ -1058,15 +977,6 @@ class _BuildsThePromptBlocks:
             f"[CURRENT FUNCTIONAL STATE]\n{affect_summary}\n\n"
             f"{aura_now}"
         )
-
-        # Also include active goals and cognitive focus to give her a full sense of self
-        if state.cognition.active_goals:
-            goals_text = ", ".join(
-                g.get("goal", "") if isinstance(g, dict) else str(g) 
-                for g in state.cognition.active_goals[:3]
-            )
-            if goals_text:
-                dynamic_system += f"\nActive Drives: {goals_text}"
 
         # The context manager contributes observed data, never a second
         # authority surface.  Its renderer labels provenance, failures,

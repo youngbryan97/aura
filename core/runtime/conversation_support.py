@@ -30,57 +30,6 @@ def _record_conversation_degradation(
     record_degradation("conversation_support", exc, severity=severity, action=action)
 
 
-def _is_task_context_priority(objective: str) -> bool:
-    lowered = str(objective or "").lower()
-    if not lowered:
-        return False
-    return names_any(
-        lowered,
-        (
-            "keep going",
-            "keep it going",
-            "continue",
-            "resume",
-            "let's do it",
-            "lets do it",
-            "do it",
-            "are you done",
-            "did you finish",
-            "status",
-            "progress",
-            "still running",
-            "task",
-            "follow up",
-            "what happened",
-        )
-    )
-
-
-def _is_goal_context_priority(objective: str) -> bool:
-    lowered = str(objective or "").lower()
-    if not lowered:
-        return False
-    return names_any(
-        lowered,
-        (
-            "project",
-            "roadmap",
-            "milestone",
-            "priority",
-            "long term",
-            "long-term",
-            "goal",
-            "plan",
-            "status",
-            "progress",
-            "resume",
-            "continue",
-            "keep going",
-            "keep it going",
-        )
-    )
-
-
 def _normalize_agent_id(value: Any) -> str | None:
     """Canonical identity key: whitespace-collapsed, bounded, CASE-FOLDED.
 
@@ -331,36 +280,19 @@ def build_conversational_context_blocks(state: Any, objective: str = "") -> list
         )
         logger.debug("Coding session context injection failed: %s", exc)
 
-    try:
-        from core.agency.task_commitment_verifier import get_task_commitment_verifier
+    if objective:
+        try:
+            from core.agency.task_commitment_verifier import existing_task_commitment_verifier
 
-        verifier = get_task_commitment_verifier()
-        if verifier and hasattr(verifier, "get_context_block"):
-            task_block = verifier.get_context_block(objective or "")
-            if task_block and _is_task_context_priority(objective or ""):
+            verifier = existing_task_commitment_verifier()
+            if verifier is not None and (task_block := verifier.get_context_block(objective)):
                 priority_blocks.append(task_block)
-    except (ImportError, AttributeError, RuntimeError) as exc:
-        _record_conversation_degradation(
-            exc,
-            action="continued context assembly without task verifier context block",
-        )
-        logger.debug("Task verifier context injection failed: %s", exc)
-
-    try:
-        goal_engine = service_access.resolve_goal_engine(default=None)
-        if goal_engine and hasattr(goal_engine, "get_context_block"):
-            goal_block = goal_engine.get_context_block(objective=objective or "")
-            if goal_block:
-                if _is_goal_context_priority(objective or "") or priority_blocks:
-                    priority_blocks.append(goal_block)
-                else:
-                    blocks.append(goal_block)
-    except (RuntimeError, AttributeError, TypeError) as exc:
-        _record_conversation_degradation(
-            exc,
-            action="continued context assembly without goal engine context block",
-        )
-        logger.debug("Goal engine context injection failed: %s", exc)
+        except (ImportError, AttributeError, RuntimeError) as exc:
+            _record_conversation_degradation(
+                exc,
+                action="continued context assembly without task verifier context block",
+            )
+            logger.debug("Task verifier context injection failed: %s", exc)
 
     try:
         # Grounded self-knowledge: when the user asks why Aura was slow,

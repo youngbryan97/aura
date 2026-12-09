@@ -123,7 +123,7 @@ def test_proving_suite_consciousness_proxy_prompt_exposes_temporal_and_internal_
     assert "Identity continuity: mismatch detected" in prompt
     assert "Continuity pressure:" in prompt
     assert "Re-entry burden:" in prompt
-    assert "Previous objective: Protect continuity" in prompt
+    assert "Previous objective: Protect continuity" not in prompt
     assert "Contradictions carried forward: 1" in prompt
     assert "## COGNITIVE TELEMETRY" in prompt
     assert "Valence: -0.22" in prompt

@@ -918,6 +918,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
         state: AuraState,
         *,
         aura_now_sample: tuple[Any, Any] | None = None,
+        turn_text: str = "",
     ) -> str:
         is_casual, objective = ContextAssembler._build_system_prompt_part_1(state)
         depth = ContextAssembler._conversation_depth(state)
@@ -1031,10 +1032,9 @@ class ContextAssembler(_BuildsThePromptBlocks):
 
         ledger_block, self_preference_block = ContextAssembler._build_system_prompt_ledger_non_decaying(continuity_budget, state)
 
-        continuity_block = ""
         continuity_obligations = mods.get("continuity_obligations", {}) or {}
         system_failure = mods.get("system_failure_state", {}) or {}
-        continuity_block, goal_execution_block = ContextAssembler._build_system_prompt_part_4(continuity_block, continuity_obligations, elasticity)
+        continuity_block = ContextAssembler._render_temporal_continuity(continuity_obligations, elasticity)
 
         # 3.7 Temporal Finitude & Meta-Qualia (Research additions)
         # Skip at elasticity >= 1 — these are nice but not essential for conversation.
@@ -1195,7 +1195,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
                 f"{state_section}"
                 f"{personality_block}"
                 f"{continuity_group}"
-                f"{goal_execution_block}"
                 f"{temporal_finitude_block}"
                 f"{meta_qualia_block}"
                 f"{personhood_group}"
@@ -1334,9 +1333,9 @@ class ContextAssembler(_BuildsThePromptBlocks):
             record_degradation('context_assembler', _e)
             logger.debug("DiscourseState injection failed (non-critical): %s", _e)
 
-        live_user_text = objective or ContextAssembler._latest_user_message(state)
+        # A cached identity prompt has no current utterance to bind work to.
         for index, block in enumerate(
-            build_conversational_context_blocks(state, objective=live_user_text)
+            build_conversational_context_blocks(state, objective=turn_text)
         ):
             base += "\n" + envelope.wrap(
                 f"CONVERSATION_SUPPORT_{index}", str(block or ""), trust=Trust.UNTRUSTED
@@ -1397,7 +1396,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
             record_degradation('context_assembler', _e)
             logger.debug("Skill catalog injection failed (non-critical): %s", _e)
 
-        base, cap = ContextAssembler._build_system_prompt_active_commitments_inject(base, is_casual)
+        cap = 16000 if is_casual else 64000
         if len(base) > cap:
             trim_notice = "\n\n[... mid-prompt trimmed for latency ...]\n\n"
 
@@ -1673,34 +1672,8 @@ class ContextAssembler(_BuildsThePromptBlocks):
         if state.cognition.long_term_memory:
             mem_text = "\n## RECALLED CONTEXT\n" + "\n".join(state.cognition.long_term_memory[:3])
             
-        # Add directives or active goals
-        goal_text = ""
-        try:
-            from core.runtime.service_access import resolve_goal_engine
-
-            goal_engine = resolve_goal_engine()
-            if goal_engine and hasattr(goal_engine, "get_context_block"):
-                goal_text = "\n" + str(goal_engine.get_context_block(limit=4) or "").strip()
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('context_assembler', e)
-            logger.debug("GoalEngine prompt injection skipped: %s", e)
-
-        if (not goal_text) and state.cognition.active_goals:
-            from core.continuity import is_evaluation_contamination
-
-            lived_goals = [
-                g.get("description", str(g))
-                for g in state.cognition.active_goals
-                if not is_evaluation_contamination(
-                    g.get("description", "") if isinstance(g, dict) else g
-                )
-            ]
-            if lived_goals:
-                goal_text = "\n## ACTIVE GOALS\n" + "\n".join(lived_goals)
-
         return (
             f"{mem_text}\n"
-            f"{goal_text}\n"
             f"## CONVERSATION\n{hist_text}\n"
             f"User: {objective}\n"
             f"Aura:"
@@ -1753,7 +1726,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
         # two different focal objects as Aura's state right now.
         aura_now_sample = ContextAssembler._sample_aura_now(state, objective)
         system_prompt = ContextAssembler.build_system_prompt(
-            state, aura_now_sample=aura_now_sample
+            state, aura_now_sample=aura_now_sample, turn_text=objective_text
         )
         if cls._black_box_steering_enabled(state):
             dynamic_system = system_prompt

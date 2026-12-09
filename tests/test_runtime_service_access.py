@@ -162,7 +162,7 @@ def test_build_conversational_context_blocks_prioritizes_coding_and_task_context
         lambda objective: "## CODING WORKING SET\n- Files in play: core/runtime/conversation_support.py",
     )
     monkeypatch.setattr(
-        "core.agency.task_commitment_verifier.get_task_commitment_verifier",
+        "core.agency.task_commitment_verifier.existing_task_commitment_verifier",
         lambda: SimpleNamespace(
             get_context_block=lambda objective="": "## TASK CONTINUITY\n- [task-1] Fix failing pytest — status: running_async"
         ),
@@ -212,7 +212,7 @@ def test_unconsented_profile_is_not_injected(service_container):
     assert all("PRIVATE_PROFILE_LEAK" not in block for block in blocks)
 
 
-def test_build_conversational_context_blocks_includes_goal_engine_state(monkeypatch, service_container):
+def test_conversational_context_does_not_read_global_goals(service_container):
     state = AuraState.default()
     state.world.known_entities = {"Bryan": {"name": "Bryan"}}
 
@@ -229,7 +229,7 @@ def test_build_conversational_context_blocks_includes_goal_engine_state(monkeypa
         objective="Keep going on the project roadmap",
     )
 
-    assert any(block.startswith("## GOAL EXECUTION STATE") for block in blocks)
+    assert all("GOAL EXECUTION STATE" not in block for block in blocks)
 
 
 @pytest.mark.asyncio

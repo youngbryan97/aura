@@ -387,7 +387,9 @@ def test_deep_conversation_keeps_compact_continuity():
     assert "## CONTINUITY SUMMARY" not in prompt
     assert "canonical desktop path" not in prompt
     assert "## TEMPORAL OBLIGATIONS" in prompt
-    assert "Harden live context assembly" in prompt
+    assert "Harden live context assembly" not in prompt
+    assert "keep the live path coherent" not in prompt
+    assert "desktop reliability" not in prompt
 
 
 def test_context_assembler_excludes_proof_fixture_from_lived_continuity():

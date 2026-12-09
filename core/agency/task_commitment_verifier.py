@@ -422,36 +422,33 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             return self._render_payload_status_reply(entry, objective)
         return self._render_entry_status_reply(entry, objective)
 
-    def get_context_block(self, objective: str = "", limit: int = 4) -> str:
-        """Compact prompt-facing task continuity block."""
-        entries_by_id = self._scoped_task_entries()
+    def get_context_block(self, objective: str = "") -> str:
+        """Project only an unambiguously referenced task into this conversation."""
+        scope = current_task_scope()
+        if not objective or len(scope) < 2 or not all(scope[:2]):
+            return ""
         target = task_status_target(objective)
         if target is not None:
-            entries = self._task_status_matches(target, entries_by_id)
+            entries = self._task_status_matches(target, self._scoped_task_entries())
+            entry = entries[0] if len(entries) == 1 else None
+        elif self.is_continuation_request(objective):
+            entry = self._continuable_task()
         else:
-            entries = [entry for entry in entries_by_id.values() if entry.get("objective") == objective]
-        entries = entries[:limit]
-        if not entries:
+            entry = None
+        if entry is None:
             return ""
 
-        lines = ["## TASK CONTINUITY"]
-        for entry in entries:
-            status = str(entry.get("status", "unknown") or "unknown")
-            objective_text = str(entry.get("objective", "") or "").strip()
-            summary = str(entry.get("summary", "") or entry.get("error", "") or "").strip()
-            task_id = str(entry.get("task_id", "") or "").strip()
-            progress = ""
-            steps_total = int(entry.get("steps_total", 0) or 0)
-            steps_completed = int(entry.get("steps_completed", 0) or 0)
-            if steps_total > 0:
-                progress = f" — progress: {steps_completed}/{steps_total}"
-            rendered = f"- [{task_id}] {objective_text[:90]} — status: {status}{progress}"
-            if summary:
-                rendered += f" — {summary[:140]}"
-            lines.append(rendered)
-
-        lines.append("Use task state to answer progress/follow-up questions from real execution status, not guesses.")
-        return "\n".join(lines)
+        status = str(entry.get("status") or "unknown")
+        label = " ".join(str(entry.get("objective") or "").split())
+        summary = " ".join(str(entry.get("summary") or entry.get("error") or "").split())
+        task_id = str(entry.get("task_id") or "")
+        progress = ""
+        steps_total = int(entry.get("steps_total", 0) or 0)
+        steps_completed = int(entry.get("steps_completed", 0) or 0)
+        if steps_total > 0:
+            progress = f" — progress: {steps_completed}/{steps_total}"
+        detail = f" — {summary[:140]}" if summary else ""
+        return f"## TASK CONTINUITY\n- [{task_id}] {label[:90]} — status: {status}{progress}{detail}"
 
     # ── Internal helpers ─────────────────────────────────────────────────────
 

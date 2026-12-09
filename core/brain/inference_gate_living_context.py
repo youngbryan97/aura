@@ -871,9 +871,8 @@ class _BuildsTheLivingContext:
             logger.debug("HedoniGradient injection unavailable: %s", exc)
 
     @staticmethod
-    def _build_living_mind_context_hierarchical_goals(
+    def _build_living_mind_context_temporal_state(
         advance_state: bool,
-        prompt: str,
         segments: Any,
     ) -> None:
         from .inference_gate import (
@@ -881,38 +880,6 @@ class _BuildsTheLivingContext:
             _record_inference_degradation,
             logger,
         )
-
-        # ── Hierarchical Goals ────────────────────────────────────────────────
-        try:
-            from core.agi.hierarchical_planner import get_hierarchical_planner
-
-            _hp = get_hierarchical_planner()
-            _hp_block = _hp.get_context_block()
-            if _hp_block:
-                segments.add("hierarchical_plan", _hp_block)
-        except _INFERENCE_RECOVERABLE_ERRORS as exc:
-            segments.omit("hierarchical_plan", exc)
-            _record_inference_degradation(
-                exc,
-                action="omitted unavailable living-mind context signal and continued prompt assembly",
-            )
-            logger.debug("HierarchicalPlanner injection unavailable: %s", exc)
-
-        # ── Active Commitments ────────────────────────────────────────────────
-        try:
-            from core.agency.commitment_engine import get_commitment_engine
-
-            _ce = get_commitment_engine()
-            _ce_block = _ce.get_context_block()
-            if _ce_block:
-                segments.add("commitments", _ce_block)
-        except _INFERENCE_RECOVERABLE_ERRORS as exc:
-            segments.omit("commitments", exc)
-            _record_inference_degradation(
-                exc,
-                action="omitted unavailable living-mind context signal and continued prompt assembly",
-            )
-            logger.debug("CommitmentEngine injection unavailable: %s", exc)
 
         # ── Circadian Rhythm ──────────────────────────────────────────────────
         try:
@@ -1256,22 +1223,7 @@ class _BuildsTheLivingContext:
             logger.debug("Affect snapshot unavailable: %s", _exc)
         self._build_living_mind_context_part_4(_affect_observed, _shared_arousal, _shared_curiosity, _shared_energy, _shared_valence, advance_state, segments)
 
-        # ── Hierarchical Goals ────────────────────────────────────────────────
-        try:
-            goal_engine = ServiceContainer.get("goal_engine", default=None)
-            if goal_engine and hasattr(goal_engine, "get_context_block"):
-                goal_block = goal_engine.get_context_block(limit=5)
-                if goal_block:
-                    segments.add("goals", goal_block)
-        except _INFERENCE_RECOVERABLE_ERRORS as exc:
-            segments.omit("goals", exc)
-            _record_inference_degradation(
-                exc,
-                action="omitted unavailable living-mind context signal and continued prompt assembly",
-            )
-            logger.debug("GoalEngine injection unavailable: %s", exc)
-
-        self._build_living_mind_context_hierarchical_goals(advance_state, prompt, segments)
+        self._build_living_mind_context_temporal_state(advance_state, segments)
 
         # ══════════════════════════════════════════════════════════════════
         # DEEPENED CONSCIOUSNESS CONTEXT BLOCKS
