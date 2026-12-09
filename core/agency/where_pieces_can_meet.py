@@ -7,12 +7,23 @@ of it (core/agency/how_the_pieces_move.py).
 """
 from __future__ import annotations
 
+from collections.abc import Hashable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from core.agency.pieces_by_their_kind import Family, Position, _reach, attacked
-from core.cognition.where_forces_can_meet import Mover, intended, time_to_reach_safely
+from core.cognition.where_each_can_be import Overlay, overlay
+from core.cognition.where_forces_can_meet import (
+    Mover,
+    held_in_place,
+    intended,
+    opened_by_moving,
+    time_to_reach,
+    time_to_reach_safely,
+)
 
-__all__ = ["intended_on_a_board", "movers_of", "places_that_matter", "safe_ways_on_a_board"]
+__all__ = ["BoardSeen", "intended_on_a_board", "movers_of", "places_that_matter", "safe_ways_on_a_board",
+           "what_she_sees_on_a_board"]
 
 
 def movers_of(position: Position) -> list[Mover]:
@@ -94,3 +105,39 @@ def safe_ways_on_a_board(family: Family, position: Position, square: tuple[int, 
     mover = Mover(name=square, side=side, at=square)
     return time_to_reach_safely(mover, _reach_on(family, position), position.cells, horizon,
                                 _safe_on(family, position))
+
+
+@dataclass(frozen=True)
+class BoardSeen:
+    """What a side sees of a board before it moves (core/cognition/where_each_can_be.py): each piece's field, the moves
+    it needs to each square, and the overlay of the two sides'; the pieces of either side held where they stand by
+    what they stand in the way of, and the pieces of hers whose leaving opens a way for another of hers."""
+
+    fields: Mapping[Hashable, Mapping[Hashable, float]]
+    seen: Overlay
+    held: Mapping[Hashable, tuple[Hashable, Hashable]]
+    opened: Mapping[Hashable, tuple[Hashable, frozenset]]
+
+
+def what_she_sees_on_a_board(family: Family, position: Position, side: int, *, horizon: int = 2,
+                             worth: Mapping[str, float] | None = None) -> BoardSeen:
+    """For ``side``: where each piece can go in up to ``horizon`` of its own moves, whose pieces can be first where,
+    which of hers stand where theirs can be and how soon, the squares hers reach before any of theirs, the pieces held
+    in place by what they stand in the way of, and the pieces of hers whose leaving opens a way. A piece of theirs is
+    taken to cost her wherever it can be, as on a board one can be taken where the other can go. ``worth`` is what each
+    kind is worth, where it is known (what is kept safe weighed as the most)."""
+    worth = dict(worth or {})
+    top = max(worth.values(), default=1.0) + 1.0
+    movers = []
+    for square, (owner, letter) in position.cells.items():
+        kind = family.kinds.get(letter)
+        value = top if kind is not None and kind.royal else worth.get(letter, 1.0)
+        movers.append(Mover(name=square, side=owner, at=square, worth=value))
+    reach = _reach_on(family, position)
+    occupied = frozenset(position.cells)
+    fields = {m.name: {place: float(t) for place, t in time_to_reach(m, reach, occupied, horizon).items()}
+              for m in movers}
+    mine = {m.name: fields[m.name] for m in movers if m.side == side}
+    theirs = {m.name: fields[m.name] for m in movers if m.side != side}
+    seen = overlay(mine, {m.name: m.at for m in movers if m.side == side}, theirs, costly=theirs, within=horizon)
+    return BoardSeen(fields, seen, held_in_place(movers, reach), opened_by_moving(movers, reach, side))

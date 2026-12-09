@@ -1,0 +1,78 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Volley</title></head><body>
+<script src="world.js"></script>
+<script>
+// An open field with turrets on its edges. Each fires a shot now and then straight across, and a shot fades after a
+// set distance, so the far side of a turret's line is safe and the near side is not. Two guards walk short rounds back
+// and forth. Coins show one at a time. A coin is a point; a shot or a guard touched costs a life. The words say only
+// how to move: how far a shot goes, where it comes from, and how far a guard walks are hers to find.
+const SIZE = 16, RUN = 140, SHOT = 220, SHOT_GOES = 190, ROUND = 70, GUARD = 45;
+const game = {
+  title: "VOLLEY", rules: ["Arrow keys move."],
+  reset(world) {
+    this.me = { x: 232, y: 152, w: SIZE, h: SIZE };
+    const W = world.W, H = world.H;
+    const lane = () => 40 + world.rand() * (H - 100), file = () => 40 + world.rand() * (W - 100);
+    this.turrets = [
+      { x: 0, y: lane(), w: 20, h: 20, vx: 1, vy: 0, wait: 0.5 + world.rand() },
+      { x: W - 20, y: lane(), w: 20, h: 20, vx: -1, vy: 0, wait: 0.5 + world.rand() },
+      { x: file(), y: 0, w: 20, h: 20, vx: 0, vy: 1, wait: 0.5 + world.rand() },
+    ];
+    this.shots = [];
+    this.guards = [0, 1].map(() => {
+      const x = 60 + world.rand() * (W - 200), y = 50 + world.rand() * (H - 110);
+      return { x, y, w: 18, h: 18, from: x, way: 1 };
+    });
+    this.coin = null; this.nextCoin = 0.5;
+    world.coins = 0; world.shot = 0; world.walkedInto = 0;
+  },
+  step(dt, world) {
+    const me = this.me;
+    if (world.held.has("ArrowLeft")) me.x -= RUN * dt;
+    if (world.held.has("ArrowRight")) me.x += RUN * dt;
+    if (world.held.has("ArrowUp")) me.y -= RUN * dt;
+    if (world.held.has("ArrowDown")) me.y += RUN * dt;
+    me.x = Math.max(0, Math.min(world.W - SIZE, me.x));
+    me.y = Math.max(0, Math.min(world.H - SIZE, me.y));
+    for (const t of this.turrets) {
+      t.wait -= dt;
+      if (t.wait > 0) continue;
+      t.wait = 1.2 + world.rand() * 0.8;
+      const x = t.x + (t.w - 8) / 2 + t.vx * (t.w / 2 + 4), y = t.y + (t.h - 8) / 2 + t.vy * (t.h / 2 + 4);
+      this.shots.push({ x, y, w: 8, h: 8, vx: t.vx * SHOT, vy: t.vy * SHOT, gone: 0 });
+    }
+    for (const s of this.shots) { s.x += s.vx * dt; s.y += s.vy * dt; s.gone += SHOT * dt; }
+    this.shots = this.shots.filter(s => s.gone < SHOT_GOES);
+    for (const g of this.guards) {
+      g.x += g.way * GUARD * dt;
+      if (g.x > g.from + ROUND) { g.x = g.from + ROUND; g.way = -1; }
+      if (g.x < g.from) { g.x = g.from; g.way = 1; }
+    }
+    if (!this.coin) {
+      this.nextCoin -= dt;
+      if (this.nextCoin <= 0) this.coin = { x: 30 + world.rand() * (world.W - 70), y: 30 + world.rand() * (world.H - 70), w: 12, h: 12 };
+    } else if (hits(this.coin, me)) {
+      this.coin = null; this.nextCoin = 0.5 + world.rand(); world.score += 1; world.coins += 1;
+    }
+    for (const s of this.shots) {
+      if (!hits(s, me)) continue;
+      world.shot += 1; world.lose(); s.gone = SHOT_GOES;
+    }
+    for (const g of this.guards) {
+      if (!hits(g, me) || this.bumped > 0) continue;
+      world.walkedInto += 1; world.lose(); this.bumped = 1.0;
+    }
+    this.bumped = (this.bumped || 0) - dt;
+  },
+  backdrop(ctx) { ctx.fillStyle = "#1d2228"; ctx.fillRect(0, 0, 480, 320); },
+  draw(ctx) {
+    if (this.coin) { ctx.fillStyle = "#f2d230"; ctx.fillRect(this.coin.x, this.coin.y, 12, 12); }
+    for (const t of this.turrets) { ctx.fillStyle = "#8a96a6"; ctx.fillRect(t.x, t.y, t.w, t.h); }
+    for (const s of this.shots) { ctx.fillStyle = "#f05a3c"; ctx.fillRect(s.x, s.y, s.w, s.h); }
+    for (const g of this.guards) { ctx.fillStyle = "#a04ad0"; ctx.fillRect(g.x, g.y, g.w, g.h); }
+    ctx.fillStyle = "#3ac8e0"; ctx.fillRect(this.me.x, this.me.y, SIZE, SIZE);
+  },
+  readouts(ctx, world) { scoreAndLives(ctx, world); },
+};
+game.lives = 30;
+playWorld(game);
+</script></body></html>

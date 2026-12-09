@@ -717,3 +717,14 @@ its passages, so an interrupted check can resume from the retained evidence. Res
 separate from proving the answer. Own-time goals and desktop math use the same Floor worker. The
 inquiry journal retains the sealed Floor receipt and checks it against the original question before granting
 completion after a restart. The task engine consumes the recorded completion and evidence addresses. A narrow passage checker can resolve a direct assertion when independent publications carry it and retained evidence does not contradict it. The procedure planner exposes missing observations and incompatible inputs of partial plans. During execution a measured goal obligation constrains the next step, including at the exit of a nested procedure. The result retains the measurement if it contradicts the plan. Composition with the experiment chooser, repurposing tools from observed effects, learning higher-level strategies across domains, and iterative consultation through an explicitly authorized resource still need end-to-end evidence. Evaluate the closed loop by removing the easiest resource, changing available tools during pursuit, and comparing the selected actions and eventual goal outcome with a fixed procedure under the same budget.
+
+
+### Signed desktop library reconciliation
+
+The signed desktop at `fe03034df` displayed and durably completed the
+one-entry local-library glaciers request with status `bound_inquiry_observed`.
+It showed one entry from the installed Wikipedia corpus. Delivery took 16.21
+seconds during startup recovery. The Work isolation regression exercises
+unrelated and ambiguous references across tasks and principals. Project
+recovery reopens the same durable experiment when its objective was interrupted
+before it could record the handoff.

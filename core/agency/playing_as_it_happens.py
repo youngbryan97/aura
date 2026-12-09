@@ -399,6 +399,14 @@ class _Run:
     settings: Any = None
     #: Each choice she makes, with its reason, craft, what it counts on and what it came to (a_choice_and_its_reasons.py).
     choices: Any = None
+    #: What the way she chose last meets, and what would meet her were she to do nothing: the things whose way she is
+    #: in (core/agency/imagining_ahead.py ``Crossing``).
+    in_her_way: tuple = ()
+    in_its_way: tuple = ()
+    #: Where she and each thing could be over the last moment imagined, and the places her thing has stood still on
+    #: (core/agency/the_ways_each_can_go.py).
+    seen: Any = None
+    stood: deque = field(default_factory=lambda: deque(maxlen=400))
     #: What the place does to her whatever she does (core/agency/what_the_place_does_to_her.py), and the thing she is
     #: going for, kept to until there is a reason to let it go (core/agency/a_thing_gone_for.py).
     pressures: Any = None
@@ -1289,6 +1297,12 @@ async def _play_as_it_happens(
                                  reach=run.reach)
             choosing.signs, choosing.at, choosing.situations, choosing.ground = run.signs, at, situations, ground
             choosing.watched = keep.get("watched")
+            if choosing.mine is not None:
+                from core.agency.the_ways_each_can_go import STILL_BELOW
+
+                if math.hypot(float(choosing.mine.vx), float(choosing.mine.vy)) < STILL_BELOW:
+                    run.stood.append((float(choosing.mine.x), float(choosing.mine.y)))
+            choosing.seen_before, choosing.stood = run.seen, run.stood
             choosing.caution *= caution_of(situations)
             _what_the_place_does(run, choosing, moves, hers, meeting, at)
             _what_she_plays_for(run, choosing, moves, hers, meeting, at, say)
@@ -1302,6 +1316,11 @@ async def _play_as_it_happens(
             run.timing.saw(moves.things.values())
             _found_by_her_presses(run, moves, hers, at)
             await _let_go_of_presses(hands, run, at)
+            if choosing.mine is not None:
+                # Above and below a thing are against and with the world's pull, as she measured it.
+                from core.agency.how_a_meeting_comes import down_by_the_pull
+
+                meeting.approaches.down = down_by_the_pull(physics, choosing.mine.kind)
             meeting.saw(moves, hers, happened, at, choosing.line() if choosing.mine is not None else None)
             read_the_signs(run.signs, moves, choosing.mine, meeting.verdicts, at,
                            lambda line, at=at: _say(run, say, line, at, once=line),
@@ -1336,6 +1355,10 @@ async def _play_as_it_happens(
                                                      picture=picture, at=at, deadline=began + seconds):
                     continue
                 await _act(hands, run, moves, hers, meeting, choosing, at, say=say, rules=rules)
+                planned = getattr(choosing, "planned", None)
+                if planned is not None:
+                    run.in_her_way, run.in_its_way = planned.crossings, planned.in_its_way
+                    run.seen = planned.seen
             context.check()
             if not reflexive:
                 await use_controls_on_things(hands, run, moves, hers, happened, at,
@@ -2005,4 +2028,38 @@ def _what_it_came_to(run: _Run, moves: WhatMoves, hers: WhichIsHers, meeting: Wh
         "said": list(run.lines),
         "words_seen": sorted(_the_words_of_play(run, ended)),
         "choices": run.choices.summary() if run.choices is not None else {},
+        # Kinds whose meeting turns on a term, and the term: how it comes (core/agency/how_a_meeting_comes.py), what
+        # was met before it or what she is (core/agency/meeting_by_what_she_is.py); and, at the last choice, what her
+        # way met and whose way she stood in.
+        "meeting_turns_on": _meeting_turns_on(moves, meeting),
+        "in_her_way": [_crossing_said(moves, crossing) for crossing in run.in_her_way],
+        "in_its_way": [_crossing_said(moves, crossing) for crossing in run.in_its_way],
+        # Over the last moment imagined: what could be where she stood and how soon, what could be nowhere she could,
+        # and how much of where she could be was hers first (core/agency/the_ways_each_can_go.py).
+        "where_each_could_be": _where_each_could_be(moves, run.seen),
     }
+
+
+def _where_each_could_be(moves: WhatMoves, seen: Any) -> dict[str, Any]:
+    from core.agency.the_ways_each_can_go import said_of
+
+    def named(number: int) -> str:
+        thing = moves.things.get(number)
+        return describe(moves, thing.kind) if thing is not None and thing.kind < len(moves.kinds) else str(number)
+
+    return said_of(seen, named)
+
+
+def _meeting_turns_on(moves: WhatMoves, meeting: WhatMeetingDoes) -> dict[str, dict[str, Any]]:
+    found = {}
+    for kind in list(meeting.by_what_she_is.meetings):
+        split = meeting.by_what_she_is.split(kind)
+        if split is not None and kind < len(moves.kinds):
+            term, pays_with_it = split
+            found[describe(moves, kind)] = {"term": term, "pays_with_it": pays_with_it}
+    return found
+
+
+def _crossing_said(moves: WhatMoves, crossing: Any) -> dict[str, Any]:
+    return {"what": describe(moves, crossing.kind) if crossing.kind < len(moves.kinds) else str(crossing.kind),
+            "after_s": round(crossing.after_s, 2), "how": sorted(crossing.how), "comes_to": crossing.comes_to}

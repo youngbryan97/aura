@@ -27,6 +27,7 @@ imagining. Nothing here knows a game.
 """
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 from collections.abc import Callable, Sequence
@@ -40,7 +41,7 @@ from core.agency.a_requested_region_in_a_plan import RelationForecast, RelationI
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HORIZON_S", "Plan", "best_plan", "plans_to_imagine"]
+__all__ = ["HORIZON_S", "Crossing", "Plan", "best_plan", "plans_to_imagine"]
 
 #: How far ahead she imagines, and in what steps, in seconds.
 HORIZON_S = 1.2
@@ -99,6 +100,19 @@ class Plan:
         return next((key for when, key in self.presses if when <= 0.0), None)
 
 
+@dataclass(frozen=True)
+class Crossing:
+    """A thing whose way crosses hers in the moment she imagines: which thing, how soon they would first meet, how the
+    meeting would come (core/agency/how_a_meeting_comes.py), and what she judges it would come to: "gain", "cost", or
+    "nothing" where she holds it to count for neither."""
+
+    number: int
+    kind: int
+    after_s: float
+    how: frozenset[str]
+    comes_to: str
+
+
 @dataclass
 class Imagined:
     """What a plan came to: its worth, and what it met."""
@@ -113,6 +127,14 @@ class Imagined:
     #: Whether the plans imagined differ in what they meet: where none does, imagining has nothing to choose between.
     decides: bool = False
     relation: RelationForecast | None = None
+    #: What the plan's way meets, soonest first; and what would meet her were she to do nothing: the things whose way
+    #: she stands in.
+    crossings: tuple[Crossing, ...] = ()
+    in_its_way: tuple[Crossing, ...] = ()
+    #: Where her middle goes under the plan, step by step (across, then down).
+    path: tuple[np.ndarray, np.ndarray] | None = field(default=None, repr=False)
+    #: Where she and each thing can be over the moment, from every plan imagined (core/agency/the_ways_each_can_go.py).
+    seen: Any = field(default=None, repr=False)
 
 
 @dataclass
@@ -160,6 +182,19 @@ class _Scene:
     #: turning), and the fastest it goes.
     chase_turn: np.ndarray = field(default_factory=lambda: np.zeros(0))
     chase_top: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    #: Which things are of a kind whose meetings turn on a term (core/agency/meeting_by_what_she_is.py): how the
+    #: meeting comes (core/agency/how_a_meeting_comes.py), or what was met before it; each thing's kind and number,
+    #: and what meeting a kind comes to with given terms (``WhatMeetingDoes.stance_of_a_meeting``).
+    by_terms: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
+    kinds: tuple[int, ...] = ()
+    numbers: tuple[int, ...] = ()
+    met_as: Callable[[int, frozenset], str | None] | None = None
+    #: The way the world pulls her, which above and below a thing are told by (``down_by_the_pull``).
+    down: tuple[float, float] = (0.0, 1.0)
+    #: For each thing, the share of its swerve that can turn it across and down (core/agency/the_ways_each_can_go.py).
+    swerve_shares: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    #: The things run forward, in the order of their columns.
+    things: tuple = ()
 
 
 def plans_to_imagine(choices: Sequence[str], presses: Sequence[str], held: str, *, every: float = 0.0) -> list[Plan]:
@@ -228,7 +263,34 @@ def best_plan(choosing: Any, held: str, goal: tuple[float | None, float | None],
                 and (one.gets, one.costs, one.covers) == (best.gets, best.costs, best.covers)]
         best = min(tied, key=lambda one: (len(one.plan.held)+len(one.plan.presses), one.plan.first != held))
     best.decides = bool(arrival) or scene.relation is not None or len({(one.gets, one.costs, one.covers) for one in imagined}) > 1
+    best.crossings = _crossings(scene, best.plan, choosing.caution)
+    best.in_its_way = _crossings(scene, Plan(((0.0, ""),)), choosing.caution)
+    best.seen = _what_she_sees(choosing, scene, imagined)
     return best
+
+
+def _what_she_sees(choosing: Any, scene: _Scene, imagined: Sequence[Imagined]) -> Any:
+    """Where she and each thing can be over the moment, from the paths of every plan imagined
+    (core/agency/the_ways_each_can_go.py)."""
+    from core.agency.the_ways_each_can_go import what_she_sees
+    from core.agency.what_meeting_things_does import AVOID, SHOOT
+
+    costly = [number for number, worth in zip(scene.numbers, scene.worth.tolist(), strict=False) if worth < 0]
+    costly_kinds = {int(thing.kind) for thing in scene.things if int(thing.number) in set(costly)}
+    stance = getattr(getattr(choosing, "meeting", None), "stance", None)
+
+    def costs(kind: int) -> bool:
+        """Whether meeting a thing of ``kind`` costs her: as one in sight does, else as her record of the kind says."""
+        return kind in costly_kinds or (callable(stance) and stance(kind) in (AVOID, SHOOT))
+
+    try:
+        return what_she_sees(scene.size, scene.start, scene.times, [one.path for one in imagined if one.path is not None],
+                             scene.things, costly, getattr(choosing, "physics", None),
+                             tuple(getattr(getattr(choosing, "moves", None), "shape", ())[:2]) or None, costs,
+                             around=list(choosing.others()) if hasattr(choosing, "others") else ())
+    except (TypeError, ValueError, AttributeError) as exc:
+        logger.debug("Where she and each thing can be was not seen: %s", exc)
+        return None
 
 
 def _the_scene(choosing: Any, horizon: float, *, goal: tuple | None = None) -> _Scene | None:
@@ -292,7 +354,8 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
     worth_of = {MEET: GAIN, CLICK: GAIN, AVOID: -LOSS, SHOOT: -LOSS}
     # A kind that costs her as much getting by her as touching her is nothing to keep clear of (what_meeting_things_does).
     anyway = getattr(getattr(choosing, "meeting", None), "lands_anyway", ())
-    things = [(t, 0.0 if int(t.kind) in anyway else worth_of.get(choosing.stance(t), 0.0)) for t in choosing.others()]
+    stances = [(t, choosing.stance(t)) for t in choosing.others()]
+    things = [(t, 0.0 if int(t.kind) in anyway else worth_of.get(stance, 0.0)) for t, stance in stances]
     binding = getattr(choosing, 'goal_binding', None)
     if (binding is not None and getattr(getattr(binding, 'request', None), 'relation', None) in ('on', 'inside')
             and getattr(getattr(choosing, 'meeting', None), 'spatial_request', None) == binding.request):
@@ -305,9 +368,10 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
     # cannot come within her reach in the time imagined cannot change her route, and is left out before planning; of
     # the rest, what could reach her soonest is imagined first. A fast thing from far off outranks a near one going away.
     fastest = max((math.hypot(*way) for way in scene.ways.values()), default=0.0)
+    around = [t for t, _stance in stances]
     construed = []
     for thing, worth in things:
-        path = _its_path(physics, thing, float(scene.times[-1]) * max(PACES) + scene.delay)
+        path = _its_path(physics, thing, float(scene.times[-1]) * max(PACES) + scene.delay, among=around)
         if scene.delay:
             def delayed(after, original=path):
                 return original(after + scene.delay)
@@ -332,8 +396,35 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
     scene.where, scene.there = where, there
     scene.sizes = np.array([[float(t.w), float(t.h)] for t, _w in things]).reshape(count, 2)
     scene.worth = np.array([w for _t, w in things])
+    meeting = getattr(choosing, "meeting", None)
+    split = getattr(meeting, "split_by_a_term", None)
+    scene.kinds = tuple(int(t.kind) for t, _w in things)
+    scene.numbers = tuple(int(getattr(t, "number", column)) for column, (t, _w) in enumerate(things))
+    scene.things = tuple(t for t, _w in things)
+    # Only what her record of meeting its kind alone says of a thing is judged meeting by meeting: not what a tell
+    # shown, a reach that cost her or a request said of it (``judged_by_its_meetings``).
+    judged = getattr(choosing, "judged_by_its_meetings", None)
+    record = getattr(meeting, "stance", None)
+    stance_of = dict((id(t), stance) for t, stance in stances)
+
+    def by_its_meetings(thing: Any) -> bool:
+        if callable(judged):
+            return bool(judged(thing))
+        return not callable(record) or stance_of.get(id(thing)) == record(int(thing.kind))
+
+    scene.by_terms = np.array([bool(callable(split) and split(int(t.kind)) and by_its_meetings(t)) for t, _w in things],
+                              dtype=bool).reshape(count)
+    scene.met_as = getattr(meeting, "stance_of_a_meeting", None) if scene.by_terms.any() else None
+    if scene.met_as is not None:
+        from core.agency.how_a_meeting_comes import down_by_the_pull
+
+        scene.down = down_by_the_pull(getattr(choosing, "physics", None), getattr(getattr(choosing, "mine", None), "kind", None))
     swerve = getattr(choosing, "swerve", None)
     scene.swerves = np.array([float(swerve(t)) if callable(swerve) else 0.0 for t, _w in things])
+    if scene.swerves.any() and getattr(choosing, "physics", None) is not None:
+        from core.agency.the_ways_each_can_go import swerve_shares
+
+        scene.swerve_shares = swerve_shares(choosing.physics, [t for t, _w in things])
     scene.answer_s = float(choosing.answer_s()) if hasattr(choosing, "answer_s") else 0.0
     # Where she answers slowly, what comes for her turns toward her before she can see it do so, and is imagined
     # turning; where quickly, what it does next is seen in time, and imagined going on as it goes.
@@ -374,13 +465,17 @@ def _soonest_within_reach(path: Callable[[float], tuple[float, float] | None], s
     return None
 
 
-def _its_path(physics: Any, thing: Any, seconds: float) -> Callable[[float], tuple[float, float] | None]:
-    """Where a thing will be after so many seconds, under the world's physics as learned where they are known, else
-    along its going; None once it has left."""
+def _its_path(physics: Any, thing: Any, seconds: float, *, among: Any = ()) -> Callable[[float], tuple[float, float] | None]:
+    """Where a thing will be after so many seconds: by the program its kind was found to go by, where one foretells it
+    better than the world's physics (core/cognition/how_each_kind_is_made_to_go.py); else under the world's physics as
+    learned where they are known, else along its going; None once it has left."""
+    told = _told_ahead(physics, thing, seconds)
+    if told is not None:
+        return told
     imagined = None
     if physics is not None and getattr(thing, "moved", False):
         try:
-            imagined = physics.imagine(thing, seconds, step=STEP_S)
+            imagined = physics.imagine(thing, seconds, step=STEP_S, among=among)
         except (AttributeError, TypeError, ValueError, ZeroDivisionError) as exc:
             logger.debug("Its physics could not imagine the thing ahead: %s", exc)
             imagined = None
@@ -399,9 +494,39 @@ def _its_path(physics: Any, thing: Any, seconds: float) -> Callable[[float], tup
     return at
 
 
-def _run(scene: _Scene, plan: Plan, goal: tuple[float | None, float | None], held: str, caution: float) -> Imagined:
-    """Her thing run under ``plan``, held against the world as it goes, and what that comes to."""
+def _told_ahead(physics: Any, thing: Any, seconds: float) -> Callable[[float], tuple[float, float]] | None:
+    """Where a thing will be after so many seconds by the program kept for its kind, a step at a time; None where no
+    program is kept for it."""
+    told = getattr(physics, "how_each_goes", None)
+    as_seen = getattr(physics, "as_seen", None)
+    if told is None or not callable(as_seen) or not getattr(thing, "moved", False):
+        return None
+    after = np.arange(1, int(round(seconds / STEP_S)) + 1) * STEP_S
+    if not len(after):
+        return None
+    try:
+        places = told.ahead(int(thing.kind), int(thing.number), as_seen(thing, float(thing.seen)), after)
+    except (AttributeError, TypeError, ValueError, ZeroDivisionError) as exc:
+        logger.debug("The program kept for its kind could not foretell it: %s", exc)
+        return None
+    if places is None:
+        return None
+
+    def at(when: float) -> tuple[float, float]:
+        if when <= 0.0:
+            return float(thing.x), float(thing.y)
+        index = min(len(after) - 1, max(0, int(round(when / STEP_S)) - 1))
+        return float(places[index][0]), float(places[index][1])
+
+    return at
+
+
+def _her_path(scene: _Scene, plan: Plan) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, float],
+                                                   tuple[float, float]]:
+    """Where her thing goes under ``plan``, step by step, and how fast at each; how a carried body is going at the
+    end, and the way she last went."""
     times = scene.times
+    vx, vy = scene.rest
     xs, ys = np.empty(len(times)), np.empty(len(times))
     speeds = np.zeros(len(times))
     x, y = scene.start
@@ -434,6 +559,13 @@ def _run(scene: _Scene, plan: Plan, goal: tuple[float | None, float | None], hel
                 dx, dy = path(float(when) - at)
                 xs[index] += dx
                 ys[index] += dy
+    return xs, ys, speeds, going, (vx, vy)
+
+
+def _run(scene: _Scene, plan: Plan, goal: tuple[float | None, float | None], held: str, caution: float) -> Imagined:
+    """Her thing run under ``plan``, held against the world as it goes, and what that comes to."""
+    times = scene.times
+    xs, ys, speeds, going, (vx, vy) = _her_path(scene, plan)
     worth, gets, costs = 0.0, 0, 0
     if scene.worth.size:
         # The plan held against the world at each pace, and what it comes to taken over all of them.
@@ -483,7 +615,8 @@ def _run(scene: _Scene, plan: Plan, goal: tuple[float | None, float | None], hel
             worth -= CHANGING
         if not plan.first and len(plan.held) > 1:
             worth -= WAITING * plan.held[1][0]
-    return Imagined(plan, worth, gets, costs, (float(xs[-1]), float(ys[-1])), covers, relation=relation_forecast)
+    return Imagined(plan, worth, gets, costs, (float(xs[-1]), float(ys[-1])), covers, relation=relation_forecast,
+                    path=(xs, ys))
 
 
 def _chased(scene: _Scene, layer: int, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
@@ -538,13 +671,8 @@ def _what_it_meets(scene: _Scene, layer: int, xs: np.ndarray, ys: np.ndarray, ca
     reach_x = (scene.sizes[:, 0][None, :] + scene.size[0]) / 2
     reach_y = (scene.sizes[:, 1][None, :] + scene.size[1]) / 2
     costly = scene.worth < 0
-    # What costs her is given a berth, the wider the lower she is; and as wide again as it could swerve off its going in
-    # the time before she can answer it, which no plan made now can see coming.
-    berth = np.where(costly, 2.0 * caution, 0.0)[None, :]
-    if scene.swerves.size == costly.size and scene.swerves.any():
-        unsure = np.minimum(scene.times, scene.answer_s)[:, None] * scene.swerves[None, :]
-        berth = berth + np.where(costly[None, :], unsure, 0.0)
-    meets = (apart_x <= reach_x + berth) & (apart_y <= reach_y + berth) & there
+    berth = np.broadcast_to(_berth(scene, caution, costly), (*apart_x.shape, 2))
+    meets = (apart_x <= reach_x + berth[..., 0]) & (apart_y <= reach_y + berth[..., 1]) & there
     worth, gets, costs, lost_at = 0.0, 0, 0, len(xs)
     firsts = [int(hits[0]) if hits.size else -1 for hits in (np.flatnonzero(meets[:, c]) for c in range(scene.worth.size))]
     if scene.pushes is not None and speeds is not None and scene.gentle.size:
@@ -555,6 +683,10 @@ def _what_it_meets(scene: _Scene, layer: int, xs: np.ndarray, ys: np.ndarray, ca
             if first >= 0 and not costly[column] and through_step[first] > scene.gentle[column]:
                 costly = costly.copy()
                 costly[column] = True
+    value = scene.worth
+    if scene.met_as is not None and scene.by_terms.size == costly.size and scene.by_terms.any():
+        firsts, costly, value = _as_each_would_be_met(scene, where, there, xs, ys, apart_x, apart_y, reach_x, reach_y,
+                                                      berth, firsts, costly)
     for column, first in enumerate(firsts):
         if first >= 0 and costly[column]:
             costs += 1
@@ -564,8 +696,128 @@ def _what_it_meets(scene: _Scene, layer: int, xs: np.ndarray, ys: np.ndarray, ca
         # What is got after she has been hit is not got.
         if first >= 0 and not costly[column] and first < lost_at:
             gets += 1
-            worth += scene.worth[column] * (SOONER ** first)
+            worth += value[column] * (SOONER ** first)
     return worth, gets, costs
+
+
+def _berth(scene: _Scene, caution: float, costly: np.ndarray) -> np.ndarray:
+    """What costs her is given a berth, the wider the lower she is; and as wide again as it could swerve off its going in
+    the time before she can answer it, which no plan made now can see coming, along the ways it can go: a thing never
+    seen to go up cannot swerve up (core/agency/the_ways_each_can_go.py). By step (or one for every step), thing, and
+    across then down."""
+    base = np.where(costly, 2.0 * caution, 0.0)[None, :, None]
+    if not (scene.swerves.size == costly.size and scene.swerves.any()):
+        return np.repeat(base, 2, axis=2)
+    unsure = np.minimum(scene.times, scene.answer_s)[:, None] * scene.swerves[None, :]
+    unsure = np.where(costly[None, :], unsure, 0.0)
+    shares = scene.swerve_shares if scene.swerve_shares.shape == (costly.size, 2) else np.ones((costly.size, 2))
+    return base + unsure[:, :, None] * shares[None, :, :]
+
+
+def _crossings(scene: _Scene, plan: Plan, caution: float) -> tuple[Crossing, ...]:
+    """What her way under ``plan`` meets at the pace she measured the world going, soonest first: each thing, when, how
+    the meeting would come, and what she judges it would come to (``Crossing``)."""
+    if not scene.worth.size:
+        return ()
+    xs, ys, _speeds, _going, _last = _her_path(scene, plan)
+    layer = PACES.index(1.0)
+    where = _chased(scene, layer, xs, ys) if scene.chasing.any() else scene.where[layer]
+    there = scene.there[layer]
+    apart_x = np.abs(where[:, :, 0] - xs[:, None])
+    apart_y = np.abs(where[:, :, 1] - ys[:, None])
+    reach_x = (scene.sizes[:, 0][None, :] + scene.size[0]) / 2
+    reach_y = (scene.sizes[:, 1][None, :] + scene.size[1]) / 2
+    berth = np.broadcast_to(_berth(scene, caution, scene.worth < 0), (*apart_x.shape, 2))
+    meets = (apart_x <= reach_x + berth[..., 0]) & (apart_y <= reach_y + berth[..., 1]) & there
+    firsts = [int(hits[0]) if hits.size else -1 for hits in (np.flatnonzero(meets[:, c]) for c in range(scene.worth.size))]
+    costly, value = scene.worth < 0, scene.worth
+    if scene.met_as is not None and scene.by_terms.size == costly.size and scene.by_terms.any():
+        firsts, costly, value = _as_each_would_be_met(scene, where, there, xs, ys, apart_x, apart_y, reach_x, reach_y,
+                                                      berth, firsts, costly)
+    found = []
+    for column, first in enumerate(firsts):
+        if first < 0:
+            continue
+        how = _how_they_would_meet(scene, where, xs, ys, column, first,
+                                   tuple(berth[first, column].tolist()) if costly[column] else (0.0, 0.0))
+        comes_to = "cost" if costly[column] else "gain" if value[column] > 0 else "nothing"
+        found.append(Crossing(scene.numbers[column] if column < len(scene.numbers) else column, scene.kinds[column],
+                              float(scene.times[first]), how, comes_to))
+    return tuple(sorted(found, key=lambda crossing: crossing.after_s))
+
+
+def _how_they_would_meet(scene: _Scene, where: np.ndarray, xs: np.ndarray, ys: np.ndarray, column: int,
+                         step: int, grown: tuple[float, float] = (0.0, 0.0)) -> frozenset[str]:
+    """How her imagined path and a thing's would meet at ``step``, told from the step before it as a meeting seen is
+    told from the picture before it (core/agency/how_a_meeting_comes.py). ``grown`` is the berth the thing is given
+    on each side, across and down: a meeting within it is told as the thing that large would be met."""
+    from core.agency.how_a_meeting_comes import how_it_met
+
+    if step > 0:
+        before, then = step - 1, float(scene.times[step - 1])
+        her_before = (float(xs[before]), float(ys[before]))
+        its_before = (float(where[before, column, 0]), float(where[before, column, 1]))
+    else:
+        then = 0.0
+        her_before = scene.start
+        # Where it stood as the plan began: its first step taken back along its going.
+        ahead = where[min(1, len(scene.times) - 1), column]
+        its_before = (float(2 * where[0, column, 0] - ahead[0]), float(2 * where[0, column, 1] - ahead[1]))
+    span = max(float(scene.times[step]) - then, STEP_S / 2)
+    her_going = ((float(xs[step]) - her_before[0]) / span, (float(ys[step]) - her_before[1]) / span)
+    its_going = ((float(where[step, column, 0]) - its_before[0]) / span,
+                 (float(where[step, column, 1]) - its_before[1]) / span)
+    size = (float(scene.sizes[column, 0]) + 2 * grown[0], float(scene.sizes[column, 1]) + 2 * grown[1])
+    return how_it_met(her_before, scene.size, her_going, its_before, size, its_going, scene.down)
+
+
+def _as_each_would_be_met(scene: _Scene, where: np.ndarray, there: np.ndarray, xs: np.ndarray, ys: np.ndarray,
+                          apart_x: np.ndarray, apart_y: np.ndarray, reach_x: np.ndarray, reach_y: np.ndarray,
+                          berth: np.ndarray, firsts: list[int], costly: np.ndarray
+                          ) -> tuple[list[int], np.ndarray, np.ndarray]:
+    """For things whose meeting turns on a term (core/agency/meeting_by_what_she_is.py), what this path's meeting with
+    each would come to, taken in the order the path meets them.
+
+    How each would be met is a term (core/agency/how_a_meeting_comes.py), and so is what the path met before it: a
+    thing met after another, within the moment imagined, is met "after" that kind, as a ghost met after the thing that
+    turns the tables is met. Come within its berth the way that costs, it costs there, as any costly thing does. Come
+    within it the way that pays, what counts is whether the path then touches it, and how: a path that goes over a
+    thing without touching it meets nothing."""
+    from core.agency.what_meeting_things_does import MEET
+
+    firsts, costly, value = list(firsts), costly.copy(), scene.worth.astype(float).copy()
+    # What the path touches, and when, taken in the order it happens: what a costly thing's berth is entered at is not
+    # a meeting of it, and whatever a path that enters it comes to, it costs.
+    met_before: list[tuple[int, int]] = []
+    coming = [(first, column, False) for column, first in enumerate(firsts) if first >= 0]
+    heapq.heapify(coming)
+    while coming:
+        step, column, touched = heapq.heappop(coming)
+        kind = scene.kinds[column]
+        if not scene.by_terms[column]:
+            if not costly[column]:
+                met_before.append((step, kind))
+            continue
+        after = frozenset(f"after {k}" for at, k in met_before if at < step and k != kind)
+        if not touched:
+            grown = tuple(berth[step, column].tolist())
+            if scene.met_as(kind, _how_they_would_meet(scene, where, xs, ys, column, step, grown) | after) != MEET:
+                costly[column] = True
+                continue
+            touching = ((apart_x[:, column] <= reach_x[0, column]) & (apart_y[:, column] <= reach_y[0, column])
+                        & there[:, column])
+            touches = np.flatnonzero(touching)
+            firsts[column] = int(touches[0]) if touches.size else -1
+            if touches.size:
+                heapq.heappush(coming, (firsts[column], column, True))
+            continue
+        if scene.met_as(kind, _how_they_would_meet(scene, where, xs, ys, column, step) | after) == MEET:
+            costly[column] = False
+            value[column] = GAIN
+            met_before.append((step, kind))
+        else:
+            costly[column] = True
+    return firsts, costly, value
 
 
 def _barred(barred: Any, x: float, y: float) -> bool:

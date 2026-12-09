@@ -1,0 +1,108 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Posts</title></head><body>
+<script src="world.js"></script>
+<script>
+// A yard with walls in it. Guards stand at posts and come for her only once she is near and they can see her, past no
+// wall; they give up when she is far or out of sight a while, and walk back. Balls bounce about off the walls and the
+// edges. Walls stop her, the guards and the balls alike. Coins show one at a time. A coin is a point; a guard or a ball
+// touched costs a life. The words say only how to move: what stops what, how near wakes a guard and how a ball bounces
+// are hers to find.
+const SIZE = 16, RUN = 140, GUARD = 70, SEES = 110, GIVES_UP = 200, BALL = 120;
+const game = {
+  title: "POSTS", rules: ["Arrow keys move."],
+  reset(world) {
+    const W = world.W, H = world.H;
+    this.walls = [];
+    for (let i = 0; i < 4; i++) {
+      const long = 60 + world.rand() * 70, across = world.rand() < 0.5;
+      const w = across ? long : 14, h = across ? 14 : long;
+      this.walls.push({ x: 50 + world.rand() * (W - 100 - w), y: 40 + world.rand() * (H - 80 - h), w, h });
+    }
+    this.me = this.free(world, SIZE);
+    this.guards = [0, 1, 2].map(() => {
+      const at = this.free(world, 18, this.me, 120);
+      return { x: at.x, y: at.y, w: 18, h: 18, post: { x: at.x, y: at.y }, awake: false, unseen: 0 };
+    });
+    this.balls = [0, 1].map(() => {
+      const at = this.free(world, 10, this.me, 100), a = world.rand() * Math.PI * 2;
+      return { x: at.x, y: at.y, w: 10, h: 10, vx: Math.cos(a) * BALL, vy: Math.sin(a) * BALL };
+    });
+    this.coin = null; this.nextCoin = 0.5;
+    world.coins = 0; world.caught = 0; world.hitByBall = 0;
+  },
+  free(world, size, awayFrom, by) {
+    for (let tries = 0; tries < 200; tries++) {
+      const at = { x: 10 + world.rand() * (world.W - 20 - size), y: 10 + world.rand() * (world.H - 20 - size), w: size, h: size };
+      if (this.walls.some(w => hits(w, { x: at.x - 4, y: at.y - 4, w: size + 8, h: size + 8 }))) continue;
+      if (awayFrom && Math.hypot(at.x - awayFrom.x, at.y - awayFrom.y) < by) continue;
+      return at;
+    }
+    return { x: 10, y: 10, w: size, h: size };
+  },
+  // Moves a box by dx, dy, one way at a time, stopping it against any wall; says which ways it was stopped.
+  slide(box, dx, dy, world) {
+    const stopped = { x: false, y: false };
+    box.x += dx;
+    for (const w of this.walls) if (hits(w, box)) { box.x = dx > 0 ? w.x - box.w : w.x + w.w; stopped.x = true; }
+    if (box.x < 0 || box.x > world.W - box.w) { box.x = Math.max(0, Math.min(world.W - box.w, box.x)); stopped.x = true; }
+    box.y += dy;
+    for (const w of this.walls) if (hits(w, box)) { box.y = dy > 0 ? w.y - box.h : w.y + w.h; stopped.y = true; }
+    if (box.y < 0 || box.y > world.H - box.h) { box.y = Math.max(0, Math.min(world.H - box.h, box.y)); stopped.y = true; }
+    return stopped;
+  },
+  sees(a, b) {
+    const ax = a.x + a.w / 2, ay = a.y + a.h / 2, bx = b.x + b.w / 2, by = b.y + b.h / 2;
+    for (let i = 1; i < 24; i++) {
+      const p = { x: ax + (bx - ax) * i / 24, y: ay + (by - ay) * i / 24, w: 1, h: 1 };
+      if (this.walls.some(w => hits(w, p))) return false;
+    }
+    return true;
+  },
+  step(dt, world) {
+    const me = this.me;
+    let dx = 0, dy = 0;
+    if (world.held.has("ArrowLeft")) dx -= RUN * dt;
+    if (world.held.has("ArrowRight")) dx += RUN * dt;
+    if (world.held.has("ArrowUp")) dy -= RUN * dt;
+    if (world.held.has("ArrowDown")) dy += RUN * dt;
+    this.slide(me, dx, dy, world);
+    for (const g of this.guards) {
+      const far = Math.hypot(me.x - g.x, me.y - g.y), seen = this.sees(g, me);
+      if (!g.awake && far < SEES && seen) { g.awake = true; g.unseen = 0; }
+      if (g.awake) {
+        g.unseen = seen ? 0 : g.unseen + dt;
+        if (far > GIVES_UP || g.unseen > 1.5) g.awake = false;
+      }
+      const to = g.awake ? me : g.post, tx = to.x - g.x, ty = to.y - g.y, d = Math.hypot(tx, ty);
+      if (d > 1) this.slide(g, tx / d * GUARD * dt, ty / d * GUARD * dt, world);
+    }
+    for (const b of this.balls) {
+      const stopped = this.slide(b, b.vx * dt, b.vy * dt, world);
+      if (stopped.x) b.vx = -b.vx;
+      if (stopped.y) b.vy = -b.vy;
+    }
+    if (!this.coin) {
+      this.nextCoin -= dt;
+      if (this.nextCoin <= 0) this.coin = this.free(world, 12);
+    } else if (hits(this.coin, me)) {
+      this.coin = null; this.nextCoin = 0.5 + world.rand(); world.score += 1; world.coins += 1;
+    }
+    this.bumped = (this.bumped || 0) - dt;
+    if (this.bumped > 0) return;
+    for (const g of this.guards) if (hits(g, me)) { world.caught += 1; world.lose(); this.bumped = 1.0; return; }
+    for (const b of this.balls) if (hits(b, me)) { world.hitByBall += 1; world.lose(); this.bumped = 1.0; return; }
+  },
+  backdrop(ctx) {
+    ctx.fillStyle = "#23261f"; ctx.fillRect(0, 0, 480, 320);
+    ctx.fillStyle = "#7d7a70"; for (const w of this.walls || []) ctx.fillRect(w.x, w.y, w.w, w.h);
+  },
+  draw(ctx) {
+    if (this.coin) { ctx.fillStyle = "#f2d230"; ctx.fillRect(this.coin.x, this.coin.y, 12, 12); }
+    for (const g of this.guards) { ctx.fillStyle = "#c0503a"; ctx.fillRect(g.x, g.y, g.w, g.h); }
+    for (const b of this.balls) { ctx.fillStyle = "#e8e8e8"; ctx.fillRect(b.x, b.y, b.w, b.h); }
+    ctx.fillStyle = "#3ac8e0"; ctx.fillRect(this.me.x, this.me.y, SIZE, SIZE);
+  },
+  readouts(ctx, world) { scoreAndLives(ctx, world); },
+};
+game.lives = 30;
+playWorld(game);
+</script></body></html>

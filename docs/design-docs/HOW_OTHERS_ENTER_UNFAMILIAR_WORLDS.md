@@ -42,6 +42,18 @@ was what hurt most: the agent failed games whose ends needed a chain of steps.
   each kind did, and a kind she has not met is one to meet unless what it looks
   like says it is trouble (`what_things_are.py`); her fast loop goes to a known
   good thing before a still one she has not met.
+- How a meeting comes: landed on from above a walker is beaten and walked into
+  it costs; a knight is caught from behind and not from in front of its shield.
+  Each meeting is kept with the side she came from, whether she was ahead of
+  its going or behind it, and which of them closed the gap
+  (`core/agency/how_a_meeting_comes.py`). A term that splits a kind's meetings
+  into gains and losses is found from her own record, and each way she imagines
+  is judged meeting by meeting, in the order it meets things: a thing that pays
+  only after another is gone for by way of the other.
+- Where each can go: every thing's ways are read from the goings its kind has
+  shown, and hers from the plans she imagines. Laid over each other, they show
+  who can be where first, what could be where she stands and how soon, and
+  which places keep her ways out ([WHERE_EACH_CAN_GO.md](WHERE_EACH_CAN_GO.md)).
 - Hypotheses held and overturned by play: the evidence tiers of
   `core/cognition/what_this_place_is.py` (a name, then what is seen, said,
   and played).

@@ -346,6 +346,11 @@ class WhatMeetingDoes:
         from core.agency.meeting_by_what_she_is import MeetingByWhatSheIs
 
         self.by_what_she_is = MeetingByWhatSheIs()
+        self.by_what_she_is.alike = self._alike
+        #: How each thing near her was coming, at the last picture before it met her (core/agency/how_a_meeting_comes.py).
+        from core.agency.how_a_meeting_comes import Approaches
+
+        self.approaches = Approaches()
         self._her_colours: list[tuple[int, int, int]] = []
         self._now = 0.0
 
@@ -458,6 +463,7 @@ class WhatMeetingDoes:
         """The picture's things are numbered from one again: forget what was kept of each by its number."""
         for kept in (self._touching, self._met, self._beside, self._side, self.writing, self._clicks):
             kept.clear()
+        self.approaches.forget()
 
     def begin_run(self) -> None:
         """Keep learned effects; start counters and pending events afresh."""
@@ -488,6 +494,8 @@ class WhatMeetingDoes:
         if mine is not None and line is not None:
             self._passes(moves, mine, hers, at, line)
         self._settle(at)
+        # After the meetings of this picture are told: what is apart from her now is how the next meeting comes.
+        self.approaches.saw(mine, getattr(moves, "things", {}).values())
 
     def _note(self, what: str, thing: Any, at: float, mine: Any = None) -> None:
         # How hard she met it: her going against its, as they met.
@@ -495,7 +503,7 @@ class WhatMeetingDoes:
                 if mine is not None and what == "touched" else None)
         event = {"what": what, "kind": thing.kind, "at": at, "hard": hard}
         if what == "touched":
-            event["terms"] = self._what_she_is_to(thing.kind, at)
+            event["terms"] = self._what_she_is_to(thing.kind, at) | self.approaches.terms(thing.number, mine, thing)
             self.by_what_she_is.met(thing.kind, at)
         self._open.append(event)
         kept = self.evidence[thing.kind]
@@ -569,7 +577,13 @@ class WhatMeetingDoes:
                 # court's edge was filed as met, every point lost after it
                 # was laid on meeting the ball, and she learned to dodge it.
                 what = "passed" if _at_an_edge(event, moves.shape) and _behind(mine, event, moves.shape) else "touched"
-                self._open.append({"what": what, "kind": event["kind"], "at": at})
+                gone_at = {"what": what, "kind": event["kind"], "at": at}
+                if what == "touched":
+                    # Gone as it met her, it is told by how it came and by what she was, as one still in the picture is.
+                    gone_at["terms"] = (self._what_she_is_to(event["kind"], at)
+                                        | self.approaches.terms(event["thing"]))
+                    self.by_what_she_is.met(event["kind"], at)
+                self._open.append(gone_at)
                 if what == "passed":
                     self.evidence[event["kind"]].passed += 1
                 else:
@@ -635,6 +649,29 @@ class WhatMeetingDoes:
             return IGNORE
         return MEET
 
+    def split_by_a_term(self, kind: int) -> bool:
+        """Whether what meeting ``kind`` does turns on a term: how the meeting comes, what was met before it, or what
+        she is (core/agency/meeting_by_what_she_is.py)."""
+        return self.by_what_she_is.split(kind) is not None
+
+    def side_that_pays(self, kind: int) -> str | None:
+        """The term of how a meeting comes that, holding, makes meeting ``kind`` pay where nothing else does
+        (core/agency/how_a_meeting_comes.py): from above it, behind it. None where no such term splits its meetings."""
+        from core.agency.how_a_meeting_comes import HOW_MET
+
+        split = self.by_what_she_is.split(kind)
+        if split is None or split[0] not in HOW_MET or not split[1]:
+            return None
+        return split[0]
+
+    def stance_of_a_meeting(self, kind: int, how: frozenset[str]) -> str | None:
+        """Meet or keep clear of ``kind`` where she would meet it as ``how`` says (terms of how_a_meeting_comes), as
+        she is now; None where its meetings do not split by any term."""
+        found = self.by_what_she_is.stance(kind, self._what_she_is_to(kind, self._now) | how)
+        if found is None:
+            return None
+        return MEET if found == "meet" else AVOID
+
     def _what_she_is_to(self, kind: int, at: float) -> frozenset[str]:
         """The terms that hold of her for a thing of ``kind`` now (core/agency/meeting_by_what_she_is.py)."""
         from core.agency.meeting_by_what_she_is import what_she_is
@@ -647,15 +684,19 @@ class WhatMeetingDoes:
         """What was found of the kind most like this one, where this one has not been met: the next block that comes is
         judged by the last, whatever number the picture gave it (offline 2026-10-09, each block a new kind, each met
         as if never seen, and a runner that had learned the blocks cost her ran into them again)."""
+        alike = [(kept.settled(), other) for other in self._alike(kind)
+                 if (kept := self.evidence.get(other)) is not None and kept.settled()]
+        return self.evidence[max(alike)[1]] if alike else None
+
+    def _alike(self, kind: int) -> list[int]:
+        """The other kinds that look like ``kind``: near enough the same colour, and size."""
         looks = self._looks.get(kind)
         if looks is None:
-            return None
+            return []
         colour, size = looks
-        alike = [(kept.settled(), other) for other, kept in self.evidence.items()
-                 if other in self._looks and kept.settled()
-                 and max(abs(a - b) for a, b in zip(colour, self._looks[other][0], strict=True)) <= ALIKE_COLOUR
-                 and max(size, self._looks[other][1]) / max(1e-6, min(size, self._looks[other][1])) < ALIKE_SIZE]
-        return self.evidence[max(alike)[1]] if alike else None
+        return [other for other, (its_colour, its_size) in self._looks.items() if other != kind
+                and max(abs(a - b) for a, b in zip(colour, its_colour, strict=True)) <= ALIKE_COLOUR
+                and max(size, its_size) / max(1e-6, min(size, its_size)) < ALIKE_SIZE]
 
     def gentle_below(self, kind: int) -> float | None:
         """The speed under which a kind is to be met, where meeting it fast is what cost (``_Evidence.gentle_below``)."""

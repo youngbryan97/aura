@@ -1,0 +1,69 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Shields</title></head><body>
+<script src="world.js"></script>
+<script>
+// Seen from above. Knights walk straight, turning at the walls and now and then of their own accord, each with a shield
+// on the side it walks toward. Touched from behind, a knight is beaten, a point, and another comes in a moment later;
+// met from the front or the side, it costs her a life. The arrows move her. The words say nothing of how to meet them.
+const SIZE = 18, RUN = 140, KNIGHT = 22;
+const WAYS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const game = {
+  title: "SHIELDS", rules: ["Arrow keys move."],
+  reset(world) {
+    this.me = { x: 230, y: 160, w: SIZE, h: SIZE };
+    this.knights = []; this.safe = 0; this.coming = [];
+    for (let i = 0; i < 3; i++) this.knights.push(this.knight(world));
+    world.beaten = 0; world.blocked = 0;
+  },
+  knight(world) {
+    const way = WAYS[Math.floor(world.rand() * 4)], speed = 45 + world.rand() * 30;
+    return { x: 30 + world.rand() * 400, y: 50 + world.rand() * 230, w: KNIGHT, h: KNIGHT,
+             vx: way[0] * speed, vy: way[1] * speed, turn: 1.5 + world.rand() * 2.5 };
+  },
+  step(dt, world) {
+    const me = this.me, v = RUN * dt;
+    if (world.held.has("ArrowLeft")) me.x -= v;
+    if (world.held.has("ArrowRight")) me.x += v;
+    if (world.held.has("ArrowUp")) me.y -= v;
+    if (world.held.has("ArrowDown")) me.y += v;
+    me.x = Math.max(0, Math.min(world.W - SIZE, me.x)); me.y = Math.max(36, Math.min(world.H - SIZE, me.y));
+    this.safe -= dt;
+    for (const c of this.coming) c.t -= dt;
+    for (const c of this.coming.filter((c) => c.t <= 0)) this.knights.push(this.knight(world));
+    this.coming = this.coming.filter((c) => c.t > 0);
+    for (const k of this.knights) {
+      k.x += k.vx * dt; k.y += k.vy * dt;
+      if (k.x < 0 || k.x > world.W - k.w) { k.vx = -k.vx; k.x = Math.max(0, Math.min(world.W - k.w, k.x)); }
+      if (k.y < 36 || k.y > world.H - k.h) { k.vy = -k.vy; k.y = Math.max(36, Math.min(world.H - k.h, k.y)); }
+      k.turn -= dt;
+      if (k.turn <= 0) {
+        const speed = Math.hypot(k.vx, k.vy), way = WAYS[Math.floor(world.rand() * 4)];
+        k.vx = way[0] * speed; k.vy = way[1] * speed; k.turn = 1.5 + world.rand() * 2.5;
+      }
+      if (k.gone || !hits(k, me)) continue;
+      const dx = (me.x + SIZE / 2) - (k.x + k.w / 2), dy = (me.y + SIZE / 2) - (k.y + k.h / 2);
+      if (dx * k.vx + dy * k.vy < 0) {
+        k.gone = true; world.score += 1; world.beaten += 1; this.coming.push({ t: 1.0 });
+      } else if (this.safe <= 0) {
+        world.blocked += 1; world.lose(); this.safe = 1.2;
+      }
+    }
+    this.knights = this.knights.filter((k) => !k.gone);
+  },
+  backdrop(ctx) {
+    ctx.fillStyle = "#cfc6a8"; ctx.fillRect(0, 0, 480, 320);
+  },
+  draw(ctx) {
+    for (const k of this.knights) {
+      ctx.fillStyle = "#3a4a8a"; ctx.fillRect(k.x, k.y, k.w, k.h);
+      const s = Math.hypot(k.vx, k.vy) || 1, fx = k.vx / s, fy = k.vy / s;
+      ctx.fillStyle = "#e8e8f0";
+      if (fx) ctx.fillRect(fx > 0 ? k.x + k.w - 4 : k.x, k.y, 4, k.h);
+      else ctx.fillRect(k.x, fy > 0 ? k.y + k.h - 4 : k.y, k.w, 4);
+    }
+    ctx.fillStyle = this.safe > 0 ? "#e09090" : "#c02020"; ctx.fillRect(this.me.x, this.me.y, SIZE, SIZE);
+  },
+  readouts(ctx, world) { scoreAndLives(ctx, world); },
+};
+game.lives = 30;
+playWorld(game);
+</script></body></html>

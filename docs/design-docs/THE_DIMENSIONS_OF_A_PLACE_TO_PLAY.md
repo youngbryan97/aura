@@ -36,7 +36,8 @@ Eight values were answered on 11 October, each by a module shown working in a
 world of its own and then joined to her play: the pull, the clock, more and
 faster and urgency (`core/agency/what_the_place_does_to_her.py`), a thing gone
 for (`core/agency/a_thing_gone_for.py`), meeting by what she is now
-(`core/agency/meeting_by_what_she_is.py`), what comes for her
+(`core/agency/meeting_by_what_she_is.py`), meeting by how it comes, from above or beside, ahead of a thing's going
+or behind it, and which of the two closed the gap (`core/agency/how_a_meeting_comes.py`, 9 December 2026), what comes for her
 (`core/agency/what_comes_for_her.py`) and keys that turn her
 (`core/agency/which_way_she_faces.py`). Where a falling piece goes was answered the same day (`core/agency/playing_a_well.py`): a well known by what it
 shows, her keys known by what each does to a piece, every landing tried, and what clears learned from what goes.

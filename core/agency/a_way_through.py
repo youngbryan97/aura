@@ -18,6 +18,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.cognition.swept_boxes import SweptBoxes
+
 __all__ = ["AWayThrough", "goes_every_way"]
 
 Cell = tuple[int, int]
@@ -38,10 +40,12 @@ class AWayThrough:
     wall_colours: list[tuple[int, int, int]] = field(default_factory=list)
     #: The way she is keeping to, cell by cell to where she is going, and how many walls were known when it was taken.
     _path: list = field(default_factory=list, repr=False)
-    _path_walls: int = -1
+    _path_walls: frozenset[Cell] = field(default_factory=frozenset)
 
     def new_screen(self) -> None:
         self.walls.clear()
+        self._field = None
+        self._path.clear()
 
     def a_floor(self, ways: dict[str, tuple[float, float]]) -> bool:
         """Whether this is a floor seen from above: once her keys have taken her every way, it stays one."""
@@ -140,7 +144,8 @@ class AWayThrough:
         self.cell = self.cell or max(8.0, max(size))
         self.walls |= self._ahead(x, y, way, size)
 
-    def next_step(self, x: float, y: float, to_x: float, to_y: float, wide: float, tall: float) -> tuple[float, float] | None:
+    def next_step(self, x: float, y: float, to_x: float, to_y: float, wide: float, tall: float,
+                  *, size: tuple[float, float] | None = None) -> tuple[float, float] | None:
         """Where to make for next, on the shortest way from (x, y) to (to_x, to_y) round the walls found: the furthest
         cell along it that can be gone to in a straight line through open cells. None where no wall is known, where she
         is there already, or where there is no way."""
@@ -153,16 +158,29 @@ class AWayThrough:
         path = self._kept_or_new(start, goal, self._shortest(start, goal, columns, rows))
         if not path:
             return None
-        furthest = path[0]
         here = (x / self.cell, y / self.cell)
+        body = (1.0, 1.0) if size is None else (size[0] / self.cell, size[1] / self.cell)
+        obstacles = SweptBoxes((((cx + 0.5, cy + 0.5), (1.0, 1.0)) for cx, cy in self.walls), body)
+        furthest = None
         for cell in path:
-            if self._clear(here, (cell[0] + 0.5, cell[1] + 0.5)):
-                furthest = cell
-            else:
+            middle = (cell[0] + 0.5, cell[1] + 0.5)
+            if not obstacles.clear(here, middle, observed_free_start=True):
                 break
-        if furthest == goal:
-            return to_x, to_y
-        return (furthest[0] + 0.5) * self.cell, (furthest[1] + 0.5) * self.cell
+            furthest = middle
+            if cell == goal and obstacles.clear(
+                here, (to_x / self.cell, to_y / self.cell), observed_free_start=True,
+            ):
+                return to_x, to_y
+        if furthest is None:
+            # The current pose need not be at its cell's center. If the
+            # planned diagonal is blocked from here, align with the next
+            # waypoint one coordinate at a time before trying it again.
+            next_center = (path[0][0] + 0.5, path[0][1] + 0.5)
+            alignments = ((next_center[0], here[1]), (here[0], next_center[1]))
+            clear = [point for point in alignments if point != here
+                     and obstacles.clear(here, point, observed_free_start=True)]
+            furthest = min(clear, key=lambda point: math.dist(point, next_center), default=None)
+        return (furthest[0] * self.cell, furthest[1] * self.cell) if furthest is not None else None
 
     def way_length(self, x: float, y: float, to_x: float, to_y: float, wide: float, tall: float) -> float:
         """How far, in pixels, the shortest way round the walls found is from (x, y) to (to_x, to_y): the straight
@@ -179,7 +197,7 @@ class AWayThrough:
 
     def _distances(self, start: Cell, columns: int, rows: int) -> dict[Cell, float]:
         """How far every cell is from ``start``, eight ways round the walls, a corner not cut between two walls."""
-        key = (start, len(self.walls), columns, rows)
+        key = (start, frozenset(self.walls), columns, rows)
         if self._field is not None and self._field[0] == key:
             return self._field[1]
         far: dict[Cell, float] = {start: 0.0}
@@ -209,7 +227,8 @@ class AWayThrough:
         and it is not plainly longer than the shortest. Two ways of about one length, chosen afresh each picture, turn
         her back and forth between them and she goes neither (offline 2026-10-11, up and down at the foot of a wall).
         A wall found anywhere, by being stopped or by seeing it, and the way is chosen again."""
-        if self._path and new and self._path[-1] == goal and self._path_walls == len(self.walls):
+        walls = frozenset(self.walls)
+        if self._path and new and self._path[-1] == goal and self._path_walls == walls:
             near = [i for i, cell in enumerate(self._path) if max(abs(cell[0] - start[0]), abs(cell[1] - start[1])) <= 1]
             if near:
                 rest = self._path[near[0]:]
@@ -217,7 +236,7 @@ class AWayThrough:
                 if _length([start, *rest]) <= KEEP_TO_A_WAY * _length([start, *new]):
                     self._path = rest
                     return rest
-        self._path, self._path_walls = new, len(self.walls)
+        self._path, self._path_walls = new, walls
         return new
 
     def _at(self, x: float, y: float) -> Cell:
@@ -252,21 +271,6 @@ class AWayThrough:
             path.append(at)
             at = came[at]
         return path[::-1]
-
-    def _clear(self, a: tuple[float, float], b: tuple[float, float]) -> bool:
-        """Whether her body, a cell across, goes from ``a`` to ``b`` (in cells, from the corner of the picture) in a
-        straight line without touching a wall: every cell under her at every step of the way is open. A line checked
-        along its middle alone let her side catch a wall's corner on the way to a place a cell up and over."""
-        reach = 0.45
-        steps = max(1, int(math.ceil(max(abs(b[0] - a[0]), abs(b[1] - a[1])) * 4)))
-        for i in range(steps + 1):
-            t = i / steps
-            px, py = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-            for cx in {math.floor(px - reach), math.floor(px + reach)}:
-                for cy in {math.floor(py - reach), math.floor(py + reach)}:
-                    if (cx, cy) in self.walls:
-                        return False
-        return True
 
 
 #: How much longer than the shortest the way she keeps to may be before she takes the shorter.

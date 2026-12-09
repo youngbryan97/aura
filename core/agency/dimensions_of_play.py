@@ -149,6 +149,9 @@ DIMENSIONS: dict[str, tuple[Value, ...]] = {
         ("said by a legend", "what a thing is, from a picture beside words", ("a legend",), ()),
         ("by what she is now", "what meeting a thing does depends on her own state: a colour, a power held",
          ("core.agency.meeting_by_what_she_is:MeetingByWhatSheIs",), ("matching", "power-ups")),
+        ("by how it is met", "what meeting a thing does depends on how the meeting comes: from above it or beside it, "
+         "ahead of its going or behind it, which of the two closed the gap, and what was met before it",
+         ("core.agency.how_a_meeting_comes:Approaches",), ("enemies", "hazards")),
         ("pushed to a place", "a thing that moves when she runs into it, to be got somewhere",
          ("core.agency.pushing_a_thing:Pushing",), ("parking",)),
         ("used on", "a control used on the thing it is for, beside it", ("core.agency.using_a_control_on_a_thing:use_controls_on_things",),

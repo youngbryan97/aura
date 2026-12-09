@@ -1,0 +1,65 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Turns</title></head><body>
+<script src="world.js"></script>
+<script>
+// Chasers drift after her across an open field, and now and then a star shows. Touching a star is a point, and for a
+// few seconds after it a chaser touched is caught: three points, and it starts again from an edge. Touched at any
+// other time a chaser costs a life. Nothing on the screen changes when a star is taken: what touching a chaser does
+// turns on what she met before it. The words say nothing of either.
+const SIZE = 18, RUN = 150, TURNED_S = 5, CHASE = 52;
+const game = {
+  title: "TURNS", rules: ["Arrow keys move."],
+  reset(world) {
+    this.me = { x: 230, y: 150, w: SIZE, h: SIZE };
+    this.chasers = []; this.star = null; this.nextStar = 2.0; this.turned = 0; this.safe = 0;
+    for (let i = 0; i < 3; i++) this.chasers.push(this.fromAnEdge(world, i));
+    world.caught = 0; world.bumped = 0; world.stars = 0;
+  },
+  fromAnEdge(world, i) {
+    const side = (i === undefined ? Math.floor(world.rand() * 4) : i % 4);
+    const along = world.rand();
+    const at = [[along * (world.W - 20), 0], [world.W - 20, along * (world.H - 20)],
+                [along * (world.W - 20), world.H - 20], [0, along * (world.H - 20)]][side];
+    return { x: at[0], y: at[1], w: 20, h: 20, wander: world.rand() * 6.28 };
+  },
+  step(dt, world) {
+    const me = this.me;
+    if (world.held.has("ArrowLeft")) me.x -= RUN * dt;
+    if (world.held.has("ArrowRight")) me.x += RUN * dt;
+    if (world.held.has("ArrowUp")) me.y -= RUN * dt;
+    if (world.held.has("ArrowDown")) me.y += RUN * dt;
+    me.x = Math.max(0, Math.min(world.W - SIZE, me.x));
+    me.y = Math.max(0, Math.min(world.H - SIZE, me.y));
+    this.turned -= dt; this.safe -= dt; this.nextStar -= dt;
+    if (!this.star && this.nextStar <= 0) {
+      this.star = { x: 30 + world.rand() * (world.W - 80), y: 30 + world.rand() * (world.H - 80), w: 14, h: 14 };
+    }
+    if (this.star && hits(this.star, me)) {
+      this.star = null; world.score += 1; world.stars += 1; this.turned = TURNED_S;
+      this.nextStar = 4 + world.rand() * 3;
+    }
+    for (const c of this.chasers) {
+      c.wander += (world.rand() - 0.5) * 2 * dt;
+      const dx = me.x - c.x, dy = me.y - c.y, d = Math.hypot(dx, dy) || 1;
+      c.x += (0.6 * dx / d + 0.4 * Math.cos(c.wander)) * CHASE * dt;
+      c.y += (0.6 * dy / d + 0.4 * Math.sin(c.wander)) * CHASE * dt;
+      c.x = Math.max(0, Math.min(world.W - c.w, c.x));
+      c.y = Math.max(0, Math.min(world.H - c.h, c.y));
+      if (!hits(c, me)) continue;
+      if (this.turned > 0) {
+        world.score += 3; world.caught += 1; Object.assign(c, this.fromAnEdge(world));
+      } else if (this.safe <= 0) {
+        world.bumped += 1; world.lose(); this.safe = 1.2; Object.assign(c, this.fromAnEdge(world));
+      }
+    }
+  },
+  backdrop(ctx) { ctx.fillStyle = "#20242c"; ctx.fillRect(0, 0, 480, 320); },
+  draw(ctx) {
+    if (this.star) { ctx.fillStyle = "#f2d230"; ctx.fillRect(this.star.x, this.star.y, 14, 14); }
+    for (const c of this.chasers) { ctx.fillStyle = "#c83a8a"; ctx.fillRect(c.x, c.y, c.w, c.h); }
+    ctx.fillStyle = "#3ac8e0"; ctx.fillRect(this.me.x, this.me.y, SIZE, SIZE);
+  },
+  readouts(ctx, world) { scoreAndLives(ctx, world); },
+};
+game.lives = 30;
+playWorld(game);
+</script></body></html>

@@ -205,6 +205,10 @@ class _Choosing:
             self.ahead_s = CARRIED_AHEAD_S
             self.ways, self.rest = ways_carried(hers, keys, self.mine, self.ahead_s)
         self.reach = reach
+        #: Where she and each thing could be over the last moment she imagined, and the places her thing has stood still
+        #: on (core/agency/the_ways_each_can_go.py); set by her play.
+        self.seen_before: Any = None
+        self.stood: Any = ()
         #: When the thing she goes to meet arrives, where, and how soon she can be there (None where her speed is not known).
         self.arrival: tuple[float, float, float | None] | None = None
         # A key that lifts her and lets her fall is pressed for what its press does, not held as a way to go.
@@ -448,8 +452,10 @@ class _Choosing:
         candidates = []
         for thing in self.others():
             stance = self.stance(thing)
+            side = self._side_that_pays(thing, stance)
             # A still thing she is on already is not somewhere to go: what being on it does, it is doing.
-            if stance not in (MEET, CLICK) or self._out_of_reach(thing) or not thing.moved and self._already_there(thing):
+            if (stance not in (MEET, CLICK) and side is None) or self._out_of_reach(thing) \
+                    or not thing.moved and self._already_there(thing):
                 continue
             when = math.hypot(thing.x - mine.x, thing.y - mine.y) / speed
             if through is not None and not thing.moved:
@@ -464,7 +470,15 @@ class _Choosing:
             # A thing not yet known is worth a detour to find out what it is, by what knowing it is worth
             # (core/agency/what_she_plays_for.py); less so as the time runs out.
             rank = when * (self._detour(thing) * (1.0 + self.urgency) if curious else 1.0)
-            candidates.append((rank, thing.where_at(when), thing))
+            place = thing.where_at(when)
+            if side is not None:
+                # Met the way that pays, by going to that side of it (core/agency/how_a_meeting_comes.py); what her
+                # way comes to on the way there is for her imagining to judge.
+                from core.agency.how_a_meeting_comes import where_to_meet_it
+
+                place = where_to_meet_it(side, place, (float(thing.w), float(thing.h)), (float(thing.vx), float(thing.vy)),
+                                         (float(mine.x), float(mine.y)), (float(mine.w), float(mine.h))) or place
+            candidates.append((rank, place, thing))
         best = self._kept_to(candidates)
         aimed = self._aim_a_shot(None)
         if best is not None and aimed is not None and self._worth_taking_out(aimed, best[0]):
@@ -478,7 +492,32 @@ class _Choosing:
         ground = self._ground_not_yet_covered()
         if ground is not None:
             return ground, "cover", None
+        # Nothing to go for, and where she stands something that costs her could be within the moment: she sidesteps
+        # to the place she can stay that it would take longest to reach (core/agency/the_ways_each_can_go.py).
+        from core.agency.the_ways_each_can_go import a_safer_place
+
+        safer = a_safer_place(self.seen_before, (float(mine.w), float(mine.h)), self.stood)
+        if safer is not None:
+            return safer, "wait", None
         return (None, None), "wait", None
+
+    def judged_by_its_meetings(self, thing: Any) -> bool:
+        """Whether what she does about ``thing`` is what her record of meeting its kind says, nothing else of hers
+        having said otherwise: a reach of its that has cost her, its tell showing, a request, a mark on the ground. Only
+        such a thing is open to being met one way and kept clear of another."""
+        if self.reach is not None and self.reach.reach(int(thing.kind)) is not None:
+            return False
+        if self.signs is not None and self.at is not None and self.signs.showing(thing, self.at):
+            return False
+        return self.stance(thing) == self.meeting.stance(thing.kind, fixture=not thing.moved or not goes_somewhere(thing))
+
+    def _side_that_pays(self, thing: Any, stance: str) -> str | None:
+        """For a thing kept clear of only because meeting it pays one way and costs the others, the way that pays
+        (``WhatMeetingDoes.side_that_pays``); None for any other thing."""
+        side_that_pays = getattr(self.meeting, "side_that_pays", None)
+        if stance != AVOID or not callable(side_that_pays) or not self.judged_by_its_meetings(thing):
+            return None
+        return side_that_pays(int(thing.kind))
 
     def _already_there(self, thing: Any) -> bool:
         """Crossing a place at speed is still an approach, rather than a settled arrival."""
@@ -719,7 +758,8 @@ class _Choosing:
         through = None if self.nothing_stops_her else through
         if through is not None and why in ("meet", "cover") and gx is not None and gy is not None and not self.pointing:
             tall, wide = self.moves.shape
-            step = through.next_step(float(mine.x), float(mine.y), gx, gy, wide, tall)
+            step = through.next_step(float(mine.x), float(mine.y), gx, gy, wide, tall,
+                                     size=(float(mine.w), float(mine.h)))
             if step is not None:
                 gx, gy = step
         # A key that runs her straight into a wall she knows is no choice at all.

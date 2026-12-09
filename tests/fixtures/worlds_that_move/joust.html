@@ -1,0 +1,61 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Joust</title></head><body>
+<script src="world.js"></script>
+<script>
+// Riders fly across at their own heights, bobbing as they go. Where she and a rider meet, the one riding higher wins:
+// higher than the rider, she beats it, a point; level with it or lower, it costs her a life. The arrows move her
+// sideways, space beats her wings, and the world pulls her down to the floor. The words say nothing of how to meet them.
+const FLOOR = 286, SIZE = 20, RUN = 140, FLAP = 300, PULL = 700;
+const game = {
+  title: "JOUST", rules: ["Arrow keys move.", "Press SPACE to flap."],
+  reset(world) {
+    this.me = { x: 230, y: FLOOR - SIZE, vy: 0, w: SIZE, h: SIZE };
+    this.riders = []; this.next = 1.0; this.side = 0; this.safe = 0; this.flapped = 0;
+    world.won = 0; world.lost = 0;
+  },
+  step(dt, world) {
+    const me = this.me;
+    if (world.held.has("ArrowLeft")) me.x -= RUN * dt;
+    if (world.held.has("ArrowRight")) me.x += RUN * dt;
+    me.x = Math.max(0, Math.min(world.W - SIZE, me.x));
+    this.flapped -= dt;
+    if (world.held.has(" ") && this.flapped <= 0) { me.vy = -FLAP; this.flapped = 0.22; }
+    me.vy += PULL * dt; me.y += me.vy * dt;
+    if (me.y >= FLOOR - SIZE) { me.y = FLOOR - SIZE; me.vy = 0; }
+    if (me.y < 34) { me.y = 34; me.vy = Math.max(me.vy, 0); }
+    this.safe -= dt;
+    this.next -= dt;
+    if (this.next <= 0) {
+      const left = this.side++ % 2 === 0;
+      const speed = 55 + world.rand() * 45;
+      const height = 90 + world.rand() * 160;
+      this.riders.push({ x: left ? -24 : world.W + 2, base: height, y: height, w: 24, h: 18, v: left ? speed : -speed,
+                         phase: world.rand() * 6.28, t: 0 });
+      this.next = 1.6 + world.rand() * 1.4;
+    }
+    for (const r of this.riders) {
+      r.t += dt; r.x += r.v * dt; r.y = r.base + 14 * Math.sin(r.phase + r.t * 2.2);
+      if (r.gone || !hits(r, me)) continue;
+      if (me.y + SIZE / 2 < r.y + r.h / 2 - 4) {
+        r.gone = true; world.score += 1; world.won += 1; me.vy = -FLAP * 0.5;
+      } else if (this.safe <= 0) {
+        r.gone = true; world.lost += 1; world.lose(); this.safe = 1.0;
+      }
+    }
+    this.riders = this.riders.filter((r) => !r.gone && r.x > -40 && r.x < world.W + 40);
+  },
+  backdrop(ctx) {
+    ctx.fillStyle = "#2a2440"; ctx.fillRect(0, 0, 480, 320);
+    ctx.fillStyle = "#8a3a1a"; ctx.fillRect(0, FLOOR, 480, 320 - FLOOR);
+  },
+  draw(ctx) {
+    for (const r of this.riders) {
+      ctx.fillStyle = "#40c070"; ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = "#e0e0e0"; ctx.fillRect(r.x + (r.v > 0 ? r.w : -8), r.y + 4, 8, 3);
+    }
+    ctx.fillStyle = "#f0d040"; ctx.fillRect(this.me.x, this.me.y, SIZE, SIZE);
+  },
+  readouts(ctx, world) { scoreAndLives(ctx, world); },
+};
+game.lives = 30;
+playWorld(game);
+</script></body></html>

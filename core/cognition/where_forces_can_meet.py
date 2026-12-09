@@ -28,6 +28,11 @@ says matters (where a thing to be kept safe stands, a depot, a gate).
 - ``intended``: her moves that serve converging where she can be stronger, that reach for a defender with too much to
   hold, or that keep what she must keep safe where hers can gather sooner than theirs, each with a share; for a caller
   that looks at what it intends first.
+- ``in_the_way``: what stands in a mover's way, and the places it keeps the mover from: the places the mover would
+  reach in one move were that one not there. ``held_in_place`` and ``opened_by_moving`` read it for each side: a mover
+  that cannot leave without opening a way onto something of its own side worth more (a pin), and a mover of one's own
+  whose leaving opens one's own way onto theirs (a discovered line). On roads it is the one car between a lane and an
+  exit.
 """
 from __future__ import annotations
 
@@ -35,8 +40,8 @@ from collections import deque
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-__all__ = ["Mover", "arrivals", "balance", "intended", "nearer", "overloaded", "time_to_reach",
-           "time_to_reach_safely"]
+__all__ = ["Mover", "arrivals", "balance", "held_in_place", "in_the_way", "intended", "nearer", "opened_by_moving",
+           "overloaded", "time_to_reach", "time_to_reach_safely"]
 
 Place = Hashable
 
@@ -239,3 +244,53 @@ def intended(movers: Sequence[Mover], reach: Reach, side: int, matters: Mapping[
                         scores[(mover.at, there)] = scores.get((mover.at, there), 0.0) + (now - left)
     total = sum(scores.values())
     return {move: score / total for move, score in scores.items()} if total else {}
+
+
+def in_the_way(mover: Mover, reach: Reach, occupied: Iterable[Place]) -> dict[Place, frozenset]:
+    """For each place another stands on, the places ``mover`` would reach in one move were that one not there, and
+    cannot now: what it stands in the way of. Its own side's as much as the other's, though it may not end a move on
+    them. A place whose leaving opens the mover nothing is left out."""
+    standing = frozenset(occupied) - {mover.at}
+    now = set(reach(mover, mover.at, standing))
+    found = {}
+    for blocker in sorted(standing, key=repr):
+        opened = frozenset(reach(mover, mover.at, standing - {blocker})) - now - {blocker}
+        if opened:
+            found[blocker] = opened
+    return found
+
+
+def held_in_place(movers: Sequence[Mover], reach: Reach) -> dict[Hashable, tuple[Hashable, Hashable]]:
+    """The movers that cannot leave where they stand without opening a way for one of the other side onto one of their
+    own worth more than they are: each, with the mover whose way it stands in and the one that way would open onto."""
+    occupied = frozenset(m.at for m in movers)
+    at = {m.at: m for m in movers}
+    found: dict[Hashable, tuple[Hashable, Hashable]] = {}
+    for mover in movers:
+        for blocker, opened in in_the_way(mover, reach, occupied).items():
+            held = at.get(blocker)
+            if held is None or held.side == mover.side:
+                continue
+            behind = [at[p] for p in opened if p in at and at[p].side == held.side and at[p].worth > held.worth]
+            if behind and held.name not in found:
+                found[held.name] = (mover.name, max(behind, key=lambda m: m.worth).name)
+    return found
+
+
+def opened_by_moving(movers: Sequence[Mover], reach: Reach, side: int) -> dict[Hashable, tuple[Hashable, frozenset]]:
+    """The movers of ``side`` whose leaving would open a way for another of ``side`` onto movers of the other side: each,
+    with the mover its leaving lets through and the names of what that one could then reach."""
+    occupied = frozenset(m.at for m in movers)
+    at = {m.at: m for m in movers}
+    found: dict[Hashable, tuple[Hashable, frozenset]] = {}
+    for mover in movers:
+        if mover.side != side:
+            continue
+        for blocker, opened in in_the_way(mover, reach, occupied).items():
+            own = at.get(blocker)
+            if own is None or own.side != side:
+                continue
+            onto = frozenset(at[p].name for p in opened if p in at and at[p].side != side)
+            if onto:
+                found.setdefault(own.name, (mover.name, onto))
+    return found

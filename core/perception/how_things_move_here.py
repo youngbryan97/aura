@@ -34,7 +34,13 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
+
+from core.cognition.how_each_kind_is_made_to_go import HowEachKindGoes, Seen
+from core.cognition.what_a_meeting_does_to_a_going import MeetingsSeen, met_along
+from core.cognition.what_each_was_seen_to_cover import TravelSeen
 from core.perception.translation_from_visible_support import motion_was_measured
+from core.perception.what_moves_in_the_picture import ONE_GOING_PX
 
 __all__ = ["HowThingsMoveHere", "Imagined"]
 
@@ -46,6 +52,14 @@ STILL_AIR = 25.0
 
 #: How close to an edge, as a share of the picture, a turn has to be to be the edge's.
 NEAR_AN_EDGE = 0.15
+
+#: How a thing's going is read (core/perception/what_moves_in_the_picture.py): a straight line fitted through its last
+#: five places within this long.
+FITTED_OVER_S = 0.15
+_FITTED_AT = np.linspace(0.0, FITTED_OVER_S, 5)
+#: How fast a thing standing still can seem to go: two standard errors of that line's slope, where each place is read
+#: to the nearest working pixel (the spread of a rounding to the nearest pixel is one over the square root of twelve).
+STILL_BELOW = 2.0 * (ONE_GOING_PX / math.sqrt(12.0)) / math.sqrt(float(((_FITTED_AT - _FITTED_AT.mean()) ** 2).sum()))
 
 
 @dataclass
@@ -66,6 +80,9 @@ class _Edge:
 class _Kind:
     accelerations: deque = field(default_factory=lambda: deque(maxlen=200))
     speeds: deque = field(default_factory=lambda: deque(maxlen=200))
+    #: The goings it has been seen to have, across and down: which ways it goes, not only how fast
+    #: (core/cognition/where_each_can_be.py).
+    goings: deque = field(default_factory=lambda: deque(maxlen=200))
     edges: dict[str, _Edge] = field(default_factory=lambda: defaultdict(_Edge))
     #: (where along her thing it met, -1 at one end to 1 at the other; angle it left at; speed ratio)
     meetings: list[tuple[float, float, float]] = field(default_factory=list)
@@ -73,6 +90,13 @@ class _Kind:
 
 def _near(thing: Any, other: Any, margin: float) -> bool:
     return abs(thing.x - other.x) < (thing.w + other.w) / 2 + margin and abs(thing.y - other.y) < (thing.h + other.h) / 2 + margin
+
+
+@dataclass(frozen=True)
+class _OfKind:
+    """A thing known only by its kind, for running one on from a sighting."""
+
+    kind: int
 
 
 @dataclass
@@ -98,12 +122,29 @@ class HowThingsMoveHere:
         #: and answered afresh each time they were most of a picture's work
         #: (LIVE-like profile 2026-10-04, 18 s of 100).
         self._this_picture: dict[tuple[Any, ...], Any] = {}
+        #: Where each thing was over time, and what was born out of what: how far each kind gets in each span of time,
+        #: and what it sends (core/cognition/what_each_was_seen_to_cover.py).
+        self.travel = TravelSeen()
+        self._previous_at: float | None = None
+        #: How each kind is made to go, told from what it does: the programs games move things with, each scored on
+        #: what it foretells against what this physics foretells (core/cognition/how_each_kind_is_made_to_go.py).
+        self.how_each_goes = HowEachKindGoes(still_below=STILL_BELOW)
+        #: Her thing as last seen: where, and how it was going.
+        self.hers_now: tuple[np.ndarray, np.ndarray] | None = None
+        #: What meeting a thing of one kind does to the going of one of another, and the meetings waiting to be read:
+        #: a thing's going is fitted over a stretch, so what a meeting did shows that long after it
+        #: (core/cognition/what_a_meeting_does_to_a_going.py).
+        self.meetings = MeetingsSeen()
+        self._meeting: dict[int, list[tuple[float, int, int, float, int]]] = {}
 
     # -- learning --------------------------------------------------------------
 
     def numbered_afresh(self) -> None:
         """The picture's things are numbered from one again: forget what was kept of each by its number."""
         self._last.clear()
+        self.travel.forget_names()
+        self.how_each_goes.forget_names()
+        self._meeting.clear()
 
     def saw(self, moves: Any, hers: Any, happened: list[dict[str, Any]], at: float) -> None:
         """One picture's worth of motion."""
@@ -111,6 +152,15 @@ class HowThingsMoveHere:
         self.shape = moves.shape
         mine = hers.thing(moves)
         seen = set()
+        if mine is not None:
+            self.hers_now = (np.array([mine.x, mine.y], dtype=float), np.array([mine.vx, mine.vy], dtype=float))
+        if self.travel.windows:
+            self.how_each_goes.ask(self.travel.windows)
+        if self._previous_at is not None:
+            for thing in moves.things.values():
+                if self._previous_at < getattr(thing, "born", -math.inf) <= at:
+                    self._a_birth(thing, moves)
+        self._previous_at = at
         for thing in moves.things.values():
             if not motion_was_measured(thing, at) or not thing.moved or (mine is not None and thing.number == mine.number):
                 continue
@@ -120,12 +170,82 @@ class HowThingsMoveHere:
             kind = self.kinds[thing.kind]
             self.looks[thing.kind] = (tuple(int(c) for c in thing.colour), float(thing.size))
             kind.speeds.append(math.hypot(thing.vx, thing.vy))
+            kind.goings.append((float(thing.vx), float(thing.vy)))
+            self.travel.saw(thing.kind, thing.number, at, (thing.x, thing.y), (thing.vx, thing.vy))
+            self.how_each_goes.saw(thing.kind, thing.number, self.as_seen(thing, at), self._as_it_would_go(thing.kind))
+            self._what_meeting_did(thing, at, before, [t for t in moves.things.values() if t.number != thing.number
+                                                       and (mine is None or t.number != mine.number)])
             if before is None or not 0.0 < at - before[0] < 0.12:
                 continue
             others = [t for t in moves.things.values() if t.number != thing.number and (mine is None or t.number != mine.number)]
             self._learn_a_step(thing, before, at, kind, mine, others)
         self._learn_the_edges(moves, happened)
         self._last = {n: v for n, v in self._last.items() if n in seen}
+        # A thing gone while a meeting of it waited to be read went no further: it kept none of its going.
+        for number in [n for n in self._meeting if n not in moves.things]:
+            for _began, other_kind, _along, toward, kind in self._meeting.pop(number):
+                self.meetings.met(kind, other_kind, toward, 0.0)
+
+    def as_seen(self, thing: Any, at: float) -> Seen:
+        """A thing as seen at ``at``, with her thing as last seen."""
+        hers, her_going = self.hers_now if self.hers_now is not None else (None, None)
+        return Seen(at, np.array([thing.x, thing.y], dtype=float), np.array([thing.vx, thing.vy], dtype=float), hers,
+                    her_going)
+
+    def _as_it_would_go(self, kind: int) -> Any:
+        """What this physics foretells of a thing of ``kind``: where it would be after each of so many seconds, run on
+        from a sighting under the pull and the edges as learned."""
+
+        def foretold(start: Seen, after: np.ndarray) -> np.ndarray:
+            imagined = self.imagine(_OfKind(kind), float(after.max()), start=(float(start.place[0]),
+                                    float(start.place[1]), float(start.going[0]), float(start.going[1])))
+            when = np.array([step[0] for step in imagined.path])
+            return np.stack([np.interp(after, when, [step[1] for step in imagined.path]),
+                             np.interp(after, when, [step[2] for step in imagined.path])], axis=1)
+
+        return foretold
+
+    def _what_meeting_did(self, thing: Any, at: float, before: tuple | None, others: list[Any]) -> None:
+        """Meetings of ``thing`` with others: each kept with its going toward the other along the way they met, and
+        read a fitted stretch later against its going along that way then."""
+        waiting = self._meeting.get(thing.number, [])
+        going = (float(thing.vx), float(thing.vy))
+        still = []
+        for began, other_kind, along, toward, kind in waiting:
+            if at - began >= FITTED_OVER_S:
+                self.meetings.met(kind, other_kind, toward, going[along])
+            else:
+                still.append((began, other_kind, along, toward, kind))
+        if before is not None and 0.0 < at - before[0] < 0.12:
+            dt = at - before[0]
+            met_now = {(kind, along) for _b, kind, along, _t, _k in still}
+            for other in others:
+                moved = ((thing.x - before[1]) / dt, (thing.y - before[2]) / dt)
+                along = met_along((thing.x, thing.y), (thing.w, thing.h), moved, (other.x, other.y),
+                                  (other.w, other.h), dt)
+                if along is None:
+                    continue
+                toward = (before[3], before[4])[along]
+                side = (other.x, other.y)[along] - (thing.x, thing.y)[along]
+                # Only a meeting it went into: going toward the other along that way, faster than standing still.
+                if toward * side <= 0.0 or abs(toward) < STILL_BELOW or (other.kind, along) in met_now:
+                    continue
+                still.append((at, other.kind, along, toward, thing.kind))
+        if still:
+            self._meeting[thing.number] = still
+        else:
+            self._meeting.pop(thing.number, None)
+
+    def _a_birth(self, thing: Any, moves: Any) -> None:
+        """A thing born since the last picture, and the older thing it was born touching, if any, as its sender."""
+        touching = [other for other in moves.things.values()
+                    if other.number != thing.number and getattr(other, "born", math.inf) < thing.born
+                    and _near(thing, other, 0.0)]
+        sender = min(touching, key=lambda other: math.hypot(other.x - thing.x, other.y - thing.y), default=None)
+        if sender is None:
+            self.travel.born(thing.kind)
+        else:
+            self.travel.born(thing.kind, sender.kind, (thing.x - sender.x, thing.y - sender.y))
 
     def _learn_a_step(self, thing: Any, before: tuple, at: float, kind: _Kind, mine: Any, others: list[Any]) -> None:
         dt = at - before[0]
@@ -201,6 +321,11 @@ class HowThingsMoveHere:
 
     # -- what it has learned ---------------------------------------------------
 
+    def alike_kinds(self, kind: int) -> tuple[int, ...]:
+        """This kind and the kinds that look like it, by number."""
+        records = {id(record) for record in self.alike(kind)}
+        return tuple(number for number, record in self.kinds.items() if id(record) in records) or (kind,)
+
     def alike(self, kind: int) -> list[_Kind]:
         """This kind and the kinds that look like it: one ball seen as two kinds is one ball's physics."""
         known = self._this_picture.get(("alike", kind))
@@ -251,6 +376,10 @@ class HowThingsMoveHere:
         kept = statistics.median(pooled.kept) if len(pooled.kept) >= 2 else 1.0
         return pooled.does(), where, kept
 
+    def goings(self, kind: int) -> list[tuple[float, float]]:
+        """The goings things of ``kind``, and of kinds that look like it, have been seen to have."""
+        return [going for record in self.alike(kind) for going in record.goings]
+
     def fastest(self, kind: int) -> float:
         speeds = sorted(s for record in self.alike(kind) for s in record.speeds)
         return speeds[int(len(speeds) * 0.95)] if len(speeds) >= ENOUGH else 0.0
@@ -280,17 +409,30 @@ class HowThingsMoveHere:
     # -- running it forward ----------------------------------------------------
 
     def imagine(self, thing: Any, seconds: float, *, start: tuple[float, float, float, float] | None = None,
-                step: float = 1 / 60) -> Imagined:
-        """Run a thing forward under this world's physics as learned so far."""
+                step: float = 1 / 60, among: Any = ()) -> Imagined:
+        """Run a thing forward under this world's physics as learned so far. Where ``among`` gives the things around
+        it, it stops or turns back at those of kinds it has been seen not to go through, keeping the share of its going
+        it was seen to keep."""
         tall, wide = self.shape
         x, y, vx, vy = start if start is not None else (thing.x, thing.y, thing.vx, thing.vy)
         ax, ay = self.gravity(thing.kind)
+        solid = self.meetings.solid_to(thing.kind)
+        size = (float(getattr(thing, "w", 0.0)), float(getattr(thing, "h", 0.0)))
+        walls = [(float(o.x), float(o.y), float(o.w), float(o.h), solid[o.kind]) for o in among
+                 if o.kind in solid and getattr(o, "number", None) != getattr(thing, "number", None)
+                 and not getattr(o, "moved", False)]
         path = [(0.0, x, y)]
         elapsed = 0.0
         while elapsed < seconds:
             elapsed += step
             vx, vy = vx + ax * step, vy + ay * step
             x, y = x + vx * step, y + vy * step
+            for wx, wy, ww, wh, keeps in walls:
+                along = met_along((x, y), size, (vx, vy), (wx, wy), (ww, wh), step)
+                if along == 0:
+                    x, vx = x - vx * step, vx * keeps
+                elif along == 1:
+                    y, vy = y - vy * step, vy * keeps
             for axis, low_name, high_name, limit in ((0, "left", "right", wide), (1, "top", "bottom", tall)):
                 position = x if axis == 0 else y
                 for name, beyond in ((low_name, position < 0.0), (high_name, position > limit)):
