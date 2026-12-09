@@ -366,6 +366,8 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
     monkeypatch.setattr(what_she_wants, "get_what_she_wants", lambda: Record())
     hers = _hers(tmp_path)
     stands = iter(["answered", "open", "open", "deferred", None])
+    first_question = Question("Where do limpets go?", "limpets homing")
+    second_question = Question("When do limpets move?", "limpets movement")
 
     async def looks(inquiry, seen):
         assert inquiry.about == "limpets"
@@ -374,10 +376,13 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
             raise NotNowError("its lane is held")
         if stood is None:
             return None
-        question = Question("Where do limpets go?", "limpets homing", stood, "They home." if stood != "open" else "", "they home", "https://a.example" if stood != "open" else "")
+        if not inquiry.questions:
+            inquiry.questions.extend((first_question, second_question))
+        question = first_question if stood == "answered" else second_question
+        question.stands = stood
         if stood == "answered":
+            question.answer, question.where = "They home.", "https://a.example"
             question.evidence = AnswerEvidence(question.question, question.answer, (Reading(question.where, "checked"),))
-        inquiry.questions.append(question)
         seen(["https://a.example", "https://b.example"])
         return Answered(question, ("https://a.example", "https://b.example"))
 
@@ -388,11 +393,29 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
     assert went == ["subject:limpets"] * 3 and failed == ["subject:limpets"] * 2, "a deferred pass is not a failed pass"
     assert [f["where"] for f in hers.found] == ["https://a.example"] and hers.found[0]["about"] == "Where do limpets go?"
     (again,) = what_she_could_do.things_to_find_out(hers, looks)
-    assert option.known["new"] == 0.25 and option.known["answered"] == 0.0 and again.known["answered"] == 1 / 3
+    assert option.known["new"] == 0.25 and option.known["answered"] == 0.0 and again.known["answered"] == 1 / 2
     for question in hers.inquiries["want:subject:limpets"].questions:
         if not question.verified:
             question.stands = "let go"
     assert what_she_could_do.things_to_find_out(hers, looks) == []
+
+
+@pytest.mark.asyncio
+async def test_a_retained_checked_answer_remains_complete_without_new_progress(tmp_path):
+    from core.agency.what_she_could_do import _look_into
+
+    hers = _hers(tmp_path)
+    question = Question("What shapes a tidal flat?", "tidal sediment", "answered")
+    question.evidence = AnswerEvidence(question.question, "Deposited sediment.",
+                                       (Reading("https://example.com/tides", "checked"),))
+    hers.inquiry("tidal-flat", "Tidal flats").questions.append(question)
+
+    async def never(*_args):
+        pytest.fail("a checked inquiry does not need another acquisition")
+
+    first, _ = await _look_into(hers, never, "tidal-flat", "Tidal flats")
+    assert first.got == 0.0 and first.declined and first.checked_complete
+    assert first.evidence == ("https://example.com/tides",)
 
 
 def test_what_somebody_asked_and_did_not_get_is_gone_on_with(tmp_path, monkeypatch):

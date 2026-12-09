@@ -189,7 +189,7 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
         inquiry = hers.inquiry(of, about)
         if inquiry.is_done:
             return CameOf(
-                got=1.0, declined=True, what="its checked answer was retained",
+                declined=True, what="its checked answer was retained",
                 evidence=tuple(_inquiry_addresses(inquiry)), checked_complete=True,
             ), inquiry
         new: list[str] = []

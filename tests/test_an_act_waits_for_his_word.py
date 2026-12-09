@@ -231,20 +231,24 @@ DONE_NOW = {"ok": True, "summary": "it came back done"}
 def test_for_her_or_for_him_all_is_done_unasked_but_what_cannot_be_told(monkeypatch):
     """Bryan, 30 November 2026: "My yes should only be needed for a very select few things"; and, asked whether she should
     also run commands, install software and change the system without asking: "Yes to the question"."""
-    _engine_, used = _engine(monkeypatch, **SCOPES)
+    from pydantic import BaseModel
+
+    class NoInputs(BaseModel):
+        pass
+
+    engine, used = _engine(monkeypatch, **SCOPES)
+    for registration in engine.skills.values():
+        registration.input_model = NoInputs
     asked = []
 
     async def hold(*act):
         asked.append(act)
         return "held"
 
-    async def not_asked(*_how):
-        raise AssertionError("there is nothing to put into a form, and whether it is used is not asked of her model")
-
     monkeypatch.setattr(invoking, "_surely_for", lambda *_of: True)
 
     def turn_to(name, **how):
-        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, ask=not_asked, **how)))
+        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, **how)))
 
     unasked = ["reads", "keeps", "changes", "desktop", "sends", "system"]
     assert [turn_to(name) for name in unasked] == [DONE_NOW] * 6 and asked == []
