@@ -27,7 +27,6 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from core.brain.llm.deferral_record import record_deferral
-from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.brain.llm.llm_tier import (  # noqa: F401  (re-exported: they were defined here)
     LLMTier,
     LLMTierAlias,
@@ -44,6 +43,7 @@ from core.brain.llm.runtime_wiring import (
     prepare_runtime_payload,
     should_force_tool_handoff,
 )
+from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.conversation.word_markers import names_any
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.service_access import resolve_inference_gate

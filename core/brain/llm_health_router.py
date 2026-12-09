@@ -32,9 +32,7 @@ from typing import Any
 import httpx  # noqa: F401  (read at call time by the lifted module)
 
 from core.brain.generation_provenance import attributed_text
-from core.runtime.who_asks_her_model import an_ask_of_her_model
 from core.brain.llm.chat_format import format_chatml_messages
-from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.brain.llm.deferral_record import (
     record_deferral,  # noqa: F401  (read at call time by the lifted module)
 )
@@ -53,6 +51,7 @@ from core.brain.llm.runtime_wiring import (
     prepare_runtime_payload,
     should_force_tool_handoff,
 )
+from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.brain.llm_health_router_waiting import (  # noqa: F401  (re-exported: they were defined here)
     _A_TURNS_ANSWER_TOKENS,
     _A_TURNS_PROMPT_CHARS,
@@ -79,6 +78,7 @@ from core.runtime.proof_policy import (
 )
 from core.runtime.turn_analysis import analyze_turn
 from core.runtime.what_stops_it import interruptible_operation
+from core.runtime.who_asks_her_model import an_ask_of_her_model
 from core.utils.concurrency import RobustLock
 from core.utils.task_tracker import (
     get_task_tracker,  # noqa: F401  (read at call time by the lifted module)
