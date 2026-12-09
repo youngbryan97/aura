@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -438,14 +439,18 @@ async def execute_bound_inquiry(
     """Run one admitted inquiry without settling its enclosing turn."""
     from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
     from core.consciousness.broadcast_consumers import INQUIRY_OBSERVATION_SOURCE, InquiryObservation
-    from core.runtime.turn_outcome import current_turn
+    from core.runtime.turn_outcome import VerificationGrade, current_turn
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
     turn = current_turn()
     if turn is None:
         raise ValueError("the inquiry requires turn custody")
+    utterance_digest = sha256(said.encode()).hexdigest()
+    binding_digest = sha256(json.dumps(
+        (utterance_digest, name, identity, arguments), sort_keys=True, allow_nan=False,
+    ).encode()).hexdigest()
     turn.record_receipt("inquiry_arguments_bound", {
-        "utterance_digest": sha256(said.encode()).hexdigest(), "source": identity,
+        "utterance_digest": utterance_digest, "binding_digest": binding_digest, "source": identity,
         "capability": name, "arguments": sorted(arguments),
         **({"query_from_exchange": reference_exchange} if reference_exchange else {}),
     }, once=True)
@@ -454,7 +459,7 @@ async def execute_bound_inquiry(
     require_pages = identity == "public_web" and requested is not None
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": route, "authorised_effect_scope": "read_only",
-        "evidence_only": True, "required_inquiry_source": identity,
+        "evidence_only": True, "supporting_evidence_read": True, "required_inquiry_source": identity,
         "a_person_is_waiting": True, "read_result_pages": require_pages,
     })
     if tool_requires_reconciliation(result):
@@ -487,8 +492,21 @@ async def execute_bound_inquiry(
         text += "\n\nSome observed entries exceed the display budget."
     status = "bound_inquiry_observed" if complete else "bound_inquiry_partial"
     turn.record_receipt("inquiry_result_observed", {
-        "capability": name, "source": identity, "requested_count": requested, "observed_count": len(entries),
+        "capability": name, "source": identity, "binding_digest": binding_digest,
+        "requested_count": requested, "observed_count": len(entries), "displayed_count": len(displayed),
     }, once=True)
+    retrieval = f"inquiry:{binding_digest}:source"
+    delivery = f"inquiry:{binding_digest}:coverage"
+    turn.declare_effect(retrieval, "Observe the requested source")
+    turn.declare_effect(delivery, "Deliver the requested entries")
+    turn.observe_effect(
+        retrieval, f"Recorded {len(entries)} attributable entries from {identity}",
+        verification=VerificationGrade.OBSERVED if entries else VerificationGrade.ASSERTED,
+    )
+    turn.observe_effect(
+        delivery, f"Prepared {len(displayed)} entries for delivery",
+        verification=VerificationGrade.OBSERVED if complete else VerificationGrade.ASSERTED,
+    )
     if observation.observed_count:
         offer_activity(INQUIRY_OBSERVATION_SOURCE, observation.workspace_payload(),
                        "Observed entries from the requested source")

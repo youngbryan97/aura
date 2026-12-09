@@ -416,6 +416,30 @@ and count and no topic returned a typed missing query. The history bootstrap ret
 completed exchanges and the clarification. These are signed-app probes of the selected paths.
 The sealed unified assessment was open at this earlier revision.
 
+### Signed desktop replay of the understanding question, 9 December 2026
+
+On revision `2108e9fa8a16696d60ce37b7662b1214f5ceb6a2`, a desktop turn
+asking about Aura's understanding of the user's words and her own words
+settled in 148.56 seconds. Its reply gave the result of an unrelated
+belief-history check. The final correction had been permitted to select
+that answer from a claim in the draft.
+
+The signed desktop verified revision `652128bebc8df3280d9db07ac203982fd30592a8`.
+The same question, typed into the desktop composer, settled in 1.47 seconds
+with `operational_state_serialization`, verified reply authority, and zero
+model generation. The runtime bound the two questions to incoming language
+interpretation and verification of its own outgoing claims. The signed chat
+also proved a maximum of 15 at x = 3 in 0.60 seconds. The message displayed
+both multiplication operators, and the explicit shortcuts button opened a
+dialog that Escape closed. The earlier library reply was still visible after
+the relaunch.
+
+The procedure composer now checks joint prerequisites of a single observed
+value before registering a chain. Two incompatible reads of that value can
+only appear in a valid plan when the chain observes or writes it anew between
+the reads. The tests cover rejection within a three-step budget and verify
+that a second observation makes the four-step plan executable.
+
 ### Binding repairs from the next development pass
 
 The foreground reader now keeps a named source's scope while it asks for a missing topic.

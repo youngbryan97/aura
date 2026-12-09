@@ -1463,6 +1463,7 @@ async def test_counted_inquiry_separates_topic_and_counts_only_read_documents(mo
 
     async def dispatch(name, arguments, *, extra_context, **_context):
         assert name == web.name and extra_context["read_result_pages"] is True
+        assert extra_context["supporting_evidence_read"] is True
         calls.append(arguments)
         return {
             "ok": True,
@@ -1484,7 +1485,7 @@ async def test_counted_inquiry_separates_topic_and_counts_only_read_documents(mo
 
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
     monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
-    with _owned_turn(), bind_turn(TurnOutcome()):
+    with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
         assert bind_observed_read_arguments(web, "Look up 40 articles on dune erosion.")[0] is None
         assert bind_observed_read_arguments(web, "Look up seven new articles on dune erosion.")[0] is None
         response = await clarification.run_bound_inquiry("Look up seven articles on dune erosion.")
@@ -1493,6 +1494,9 @@ async def test_counted_inquiry_separates_topic_and_counts_only_read_documents(mo
     assert payload["status"] == "bound_inquiry_partial"
     assert "1 of 7 requested entries found" in payload["response"]
     assert "A candidate title" not in payload["response"]
+    assert [effect.is_confirmed for effect in outcome.effects()] == [True, False]
+    outcome.mark_served(payload["response"])
+    assert outcome.finalize().status.value == "partially_succeeded"
 
 
 def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects():
