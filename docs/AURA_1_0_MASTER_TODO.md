@@ -9948,6 +9948,8 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The next [sealed unified ingress assessment](F25_SYMBOLIC_REASONING_PLAN.md#passing-post-repair-unified-binding-assessment-8-december-2026) passed the agreed gate. Signed desktop fetch, draft and clarification probes also passed. The receipt retains the remaining short and timed-out cases for development.
   - The [outside-author transport regression](F25_SYMBOLIC_REASONING_PLAN.md#transport-clarification-on-the-unchanged-outside-author-suite)
     preserves the failed gate, the held target and the exact clarification returned by owner HTTP ingress.
+  - The [mixed capability regression](F25_SYMBOLIC_REASONING_PLAN.md#outside-author-regression-after-mixed-capability-groups)
+    keeps the outside-author gate open and records the owner-ingress round trip for composed reads and calculations.
   - The [new-schema transfer regression](F25_SYMBOLIC_REASONING_PLAN.md#new-schema-transfer-regression-with-durable-groups)
     records the remaining property declaration gap and verified owner-ingress group continuation.
   - The general natural-language input binder is measured offline. Foreground chat and Work can dispatch a single

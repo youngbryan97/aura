@@ -392,6 +392,18 @@ its transport and endpoint. It completed that clarification with no model
 generation, capability dispatch, or network attempt. The sealed expectation
 assumes HTTP and asks for a URL alone. The grader preserves that mismatch.
 
+### Outside-author regression after mixed capability groups
+
+The unchanged outside-author suite ran at `a7541295a9d4b3f1676e886ffa629084d7557b13`
+through the isolated owner HTTP route. The [raw receipt](evidence/F25_BINDER_INGRESS_MIXED_GROUP_REGRESSION_2026-12-09.json)
+has SHA-256 `8e28ec291a6295c52f2c72c039573cccff6f337a02bfdf1aff11e612addb7d40`.
+The suite hash and verdicts are unchanged. Fully specified requests recorded
+35 exact, four mismatched, and one incomplete. Eight of the ten deliberately
+open requests matched. The gate remains open. The replay intercepted external
+effects and logged zero blocked network attempts. The separate regression for
+mixed groups checks a local file, a local reference corpus, and a calculation
+in one request and tests completed source bindings across clarification turns.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
