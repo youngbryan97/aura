@@ -1865,6 +1865,17 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         registration, "Please run `pip install plotkit` to install the distribution.",
     ) == ({"package_name": "plotkit"}, "install", "")
     for said in (
+        "Install the plotkit package, please.",
+        "Can you get the plotkit package installed?",
+        "I need the plotkit library installed.",
+    ):
+        assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
+    for said in (
+        "I needed the plotkit library installed.",
+        "She needs the plotkit library installed.",
+        "Can you get the plotkit package installed on a different machine?",
+        "Can you get the plotkit package installed if the test passes?",
+        "Can you get the unavailable package installed?",
         "Get the plotkit package set up and send it to me.",
         "Get the plotkit package set up on the remote host.",
         "Set up the plotkit package for Java.",

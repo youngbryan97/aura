@@ -166,9 +166,10 @@ class CommandOutcome:
     particle: str
     carrier: str
     environment: tuple[str, str] | None = None
+    owner_requirement: bool = False
 
     def __post_init__(self) -> None:
-        terms = (self.predicate, self.particle, self.carrier, *(self.environment or ()))
+        terms = (self.predicate, self.particle or self.predicate, self.carrier, *(self.environment or ()))
         if any(not term.isalpha() or term != term.casefold() for term in terms):
             raise ValueError("a command outcome needs canonical grammatical terms")
 

@@ -2476,6 +2476,28 @@ def _wrapped_command(said: str, command: CommandOperand, role: ArgumentRole) -> 
     return replace(operand, at=(left + begin + 1, right + begin + 1))
 
 
+def _prenominal_resource_name(
+    said: str, noun: Any, written: Sequence[tuple[str, str, int, int]], ahead: int, kind: ArgumentType | None,
+) -> tuple[Held, set[int]] | None:
+    """Read a complete literal name in the identifying constituent of a typed resource."""
+    modifiers = [word for word in noun.children if word.dep_ in {"compound", "amod"} and word.i < noun.i]
+    if not modifiers or kind is None:
+        return None
+    first = min(word.left_edge.i for word in modifiers)
+    phrase = tuple(noun.doc[first:noun.i])
+    owned = {word.i for modifier in modifiers for word in modifier.subtree}
+    if {word.i for word in phrase} != owned or any(
+        word.pos_ not in {"NOUN", "PROPN", "ADJ", "NUM", "PUNCT"} for word in phrase
+    ):
+        return None
+    begin = _back(written, phrase[0].idx - ahead)
+    end = _back(written, noun.idx - ahead)
+    value = said[begin:end].rstrip()
+    observation = Held(value, "words", "declared resource name", "what was said", (begin, begin + len(value)),
+                       utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+    return (observation, owned) if _has_the_semantic_type(observation, kind) else None
+
+
 def _declared_resource_operand(
     said: str, operation: str, role: ArgumentRole, info: Any,
 ) -> tuple[Held | None, bool]:
@@ -2508,15 +2530,21 @@ def _declared_resource_operand(
              if (index := begins.get(word.idx - ahead)) is not None and written[index][0] == "quoted words"
              and word.head in {root, noun} and word.dep_ in {"appos", "dobj", "obj", "oprd"}
              and word.i > noun.i and all(child.dep_ == "det" and child.head == word for child in doc[noun.i + 1:word.i])]
-    if len(names) != 1:
-        # The resource was specified by type alone. Its identity is still open.
+    if len(names) == 1:
+        word, (_, value, begin, end) = names[0]
+        covered.update((word.i, *(part.i for part in word.children if part.dep_ == "det")))
+        observation = Held(value, "words", "declared resource name", "what was said", (begin, end),
+                           utterance_digest=hashlib.sha256(said.encode()).hexdigest())
+    elif not names and (reading := _prenominal_resource_name(said, noun, written, ahead, _semantic_type(info))):
+        observation, name_terms = reading
+        if covered & name_terms:
+            return None, True
+        covered.update(name_terms)
+    else:
         return None, True
-    word, (_, value, begin, end) = names[0]
-    covered.update((word.i, *(part.i for part in word.children if part.dep_ == "det")))
     if any(part.i not in covered and not (part.is_space or part.is_punct) for part in doc if part.idx >= ahead):
         return None, True
-    return Held(value, "words", "declared resource name", "what was said", (begin, end),
-                utterance_digest=hashlib.sha256(said.encode()).hexdigest()), True
+    return observation, True
 
 
 def bind_named_command(
@@ -2610,6 +2638,9 @@ def bind_named_command(
 
 def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | None:
     """Find a named resource whose stated postcondition matches a command."""
+    from core.language.concepts import object_class_of
+    from core.language.word_forms import same_lexeme_inflected
+
     outcomes = [option for option in _argument_metadata(info) if isinstance(option, CommandOutcome)]
     if not outcomes:
         return None
@@ -2619,29 +2650,37 @@ def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | N
     if document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
-    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(plain) != [root.lemma_.casefold()]:
-        return None
-    resources = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
-    if len(resources) != 1:
-        return None
-    resource, = resources
+    asked = requested_predicates(document) == {root.i} and the_verbs_asked_of_her(plain) == [root.lemma_.casefold()]
+    roles = (object_class_of(role.label) or {role.label}) | {role.designation}
+    objects = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+    subjects = [word for word in root.children if word.dep_ == "nsubj"]
+    owner_requirement = (len(subjects) == 1 and subjects[0].pos_ == "PRON"
+                           and "1" in subjects[0].morph.get("Person") and "Sing" in subjects[0].morph.get("Number")
+                           and "Pres" in root.morph.get("Tense")
+                           and not any(word.dep_ in {"neg", "aux"} for word in root.children))
     matches = []
     for outcome in outcomes:
-        if root.lemma_ == outcome.predicate:
-            predicates = [root]
-        elif root.lemma_ == outcome.carrier and resource.lemma_ == role.label:
-            predicates = [word for word in resource.children if word.dep_ == "acl"
-                          and word.tag_ == "VBN" and word.lemma_ == outcome.predicate]
+        if asked and root.lemma_ == outcome.predicate and len(objects) == 1:
+            placements = [(root, objects[0])]
+        elif root.lemma_ == outcome.carrier and (asked or outcome.owner_requirement and owner_requirement):
+            placements = [(predicate, resource) for resource in objects if resource.lemma_ in roles
+                          for predicate in resource.children if predicate.dep_ == "acl" and predicate.tag_ == "VBN"]
+            placements.extend((predicate, resource) for predicate in root.children
+                              if predicate.dep_ == "ccomp" and predicate.tag_ == "VBN"
+                              for resource in predicate.children
+                              if resource.dep_ in {"nsubj", "nsubjpass"} and resource.lemma_ in roles)
         else:
             continue
-        for predicate in predicates:
-            particles = [word for word in predicate.children if word.dep_ == "prt" and word.lemma_ == outcome.particle]
-            if len(particles) == 1:
-                matches.append((outcome, predicate, particles[0]))
+        for predicate, resource in placements:
+            if not same_lexeme_inflected(predicate.text, outcome.predicate):
+                continue
+            particles = [word for word in predicate.children if word.dep_ == "prt"]
+            if tuple(word.lemma_ for word in particles) == ((outcome.particle,) if outcome.particle else ()):
+                matches.append((outcome, predicate, resource, particles))
     if len(matches) != 1:
         return None
-    (outcome, predicate, particle), = matches
-    covered = {root.i, resource.i, predicate.i, particle.i}
+    (outcome, predicate, resource, particles), = matches
+    covered = {root.i, resource.i, predicate.i, *(word.i for word in particles)}
     covered.update(word.i for word in resource.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
     environment = None
@@ -2655,8 +2694,14 @@ def _named_command_outcome(said: str, info: Any, role: ArgumentRole) -> Held | N
             environment = owners[0]
             covered.update((environment.i, environment.head.i))
     observed = [item for item in held_in(said) if item.at is not None and not (item.outside or item.asks or item.reference)]
-    if resource.lemma_ == role.label:
-        names = [item for item in observed if item.role_label == role.label]
+    if resource.lemma_ in roles:
+        reading = _prenominal_resource_name(said, resource, written, ahead, _semantic_type(info))
+        if reading is not None:
+            observation, name_terms = reading
+            covered.update(name_terms)
+            names = [observation]
+        else:
+            names = [item for item in observed if item.role_label == role.label]
     else:
         # The named environment gives a bare object its resource type. The
         # command still has to resolve the complete name in that inventory.
