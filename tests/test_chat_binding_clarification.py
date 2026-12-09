@@ -828,6 +828,48 @@ def test_elapsed_limit_is_owned_by_the_fetch_and_survives_document_prefetch():
         assert document_read_arguments(f"Fetch {endpoint} {suffix}", endpoint) is None
 
 
+def test_property_questions_use_registered_observations_across_domains():
+    from typing import Annotated
+
+    from core.runtime.argument_types import ArgumentType, ClauseContent, OperationObservation
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes.chat_bound_operation import _read_operations
+    from tests.fixtures.binder_transfer_capabilities import MaterialCut, PanelGeometry
+
+    class PanelObservation(MaterialCut):
+        panel: Annotated[
+            str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, OperationObservation("width", "measure"),
+        ]
+
+    class PanelWithObservation(PanelGeometry):
+        input_model = PanelObservation
+
+    registrations = (_registration(HttpRequestSkill, "external_io"), _registration(PanelWithObservation, "pure_compute"))
+    catalog = {registration.name: registration for registration in registrations}
+    resource = "https://status.example.com/custody"
+    for said, capability, args in (
+        (f"What are the headers of {resource}?", HttpRequestSkill.name, {"method": "HEAD", "url": resource}),
+        ("What is the width of 'cedar panel'?", PanelWithObservation.name, {"action": "measure", "panel": "cedar panel"}),
+    ):
+        (reading,) = _read_operations(said, catalog)
+        assert reading.name == capability and reading.effect_scope == "read_only"
+        assert args.items() <= reading.arguments.items()
+    for said in (
+        f"What were the headers of {resource}?",
+        f"What are the headers of {resource} and {resource}/alternate?",
+        f"What are the headers of {resource} if it is up?",
+        f"What is the body of {resource}?",
+        "What is the width of 'cedar panel' after trimming it?",
+    ):
+        assert all(reading.arguments is None for reading in _read_operations(said, catalog))
+
+    class PanelWithEffect(PanelWithObservation):
+        ACTION_EFFECT_SCOPES = PanelWithObservation.ACTION_EFFECT_SCOPES | {"measure": "external_io"}
+
+    unsafe = _registration(PanelWithEffect, "external_io")
+    assert not _read_operations("What is the width of 'cedar panel'?", {unsafe.name: unsafe})
+
+
 @pytest.mark.asyncio
 async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monkeypatch):
     from core.cognition import invoking_herself

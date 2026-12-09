@@ -587,8 +587,9 @@ def _bind_scoped_operation_arguments(
     meta: Any, target: Any, request: str, scopes: frozenset[str], *,
     on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
+    from core.cognition.operation_observations import bind_operation_observation
     from core.cognition.what_each_input_is import bind_exact_operation_request
-    from core.skills.action_scope import declared_action_name, declared_action_scopes
+    from core.skills.action_scope import action_field_and_default, declared_action_name, declared_action_scopes
 
     declared = declared_action_scopes(target)
     admitted = {operation for operation, scope in declared.items() if scope in scopes}
@@ -597,7 +598,12 @@ def _bind_scoped_operation_arguments(
     form = form_of(meta)
     if form is None:
         return None, ""
-    observed, detail = bind_exact_operation_request(form, request, eligible=admitted, on_pending=on_pending)
+    selector, _ = action_field_and_default(target)
+    read_operations = {action for action in admitted if declared[action] in {"read_only", "pure_compute"}}
+    observed = bind_operation_observation(form, request, selector=selector, eligible=read_operations) if selector else None
+    detail = ""
+    if observed is None:
+        observed, detail = bind_exact_operation_request(form, request, eligible=admitted, on_pending=on_pending)
     if observed is None:
         return None, detail
     execution_args = getattr(form, "bound_execution_arguments", None)

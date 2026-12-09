@@ -373,6 +373,29 @@ class OperationDeadline:
 
 
 @dataclass(frozen=True, slots=True)
+class OperationObservation:
+    """A property that an observation operation can establish about its operand."""
+
+    label: str
+    operation: str
+    relation: str = "of"
+
+    def __post_init__(self) -> None:
+        if (not self.operation or not self.relation.isalpha() or not self.label
+                or " ".join(self.label.split()) != self.label
+                or any(not word.isalpha() or word.casefold() != word for word in self.label.split())
+                or self.relation.casefold() != self.relation):
+            raise ValueError("an observation requires a canonical property and operand relation")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        result = handler(schema)
+        observations = [*result.get("auraOperationObservations", ()), {
+            "property": self.label, "operation": self.operation, "relation": self.relation,
+        }]
+        return {**result, "auraOperationObservations": observations}
+
+
+@dataclass(frozen=True, slots=True)
 class OperationPayload:
     """A structured operand introduced by a named, clause-local reference."""
 

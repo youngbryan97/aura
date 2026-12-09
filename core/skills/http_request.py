@@ -39,6 +39,7 @@ from core.runtime.argument_types import (
     OperationDeadline,
     OperationField,
     OperationInput,
+    OperationObservation,
     OperationPayload,
     PrepositionalOperand,
     UnresolvedEndpoint,
@@ -127,6 +128,7 @@ class HttpRequestInput(OperationInput):
         WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on"), PrepositionalOperand("to"),
         PrepositionalOperand("against"), PrepositionalOperand("for"),
         UnresolvedEndpoint("ping", "api"), UnresolvedEndpoint("ping", "endpoint"),
+        OperationObservation("header", "HEAD"),
     ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )
