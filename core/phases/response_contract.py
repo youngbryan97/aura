@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
-from core.runtime.capability_turn import skill_result_is_current
+from core.runtime.capability_turn import current_task_result, skill_result_is_current
 from core.runtime.desktop_objective_intent import looks_like_desktop_objective
 from core.runtime.self_state_intent import asks_about_own_runtime
 from core.runtime.structured_input import (
@@ -867,7 +867,7 @@ def has_tool_evidence(state: AuraState) -> bool:
         and isinstance(modifiers.get("last_skill_result_payload"), dict)
     ):
         return True
-    if isinstance(modifiers.get("last_task_result_payload"), dict):
+    if current_task_result(modifiers):
         return True
 
     marker = modifiers.get("evidence_turn_marker")

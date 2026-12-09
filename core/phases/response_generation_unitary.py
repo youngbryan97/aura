@@ -47,7 +47,7 @@ from core.phases.response_contract import (
     extract_search_query_focus,
 )
 from core.runtime import background_policy, response_policy
-from core.runtime.capability_turn import skill_result_is_current
+from core.runtime.capability_turn import current_task_result, skill_result_is_current, task_result_is_current
 from core.runtime.errors import record_degradation
 from core.runtime.flags import (
     FlagKind as _FlagKind,
@@ -2697,7 +2697,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             return ""
 
         modifiers = dict(getattr(state, "response_modifiers", {}) or {})
-        last_payload = modifiers.get("last_task_result_payload")
+        last_payload = current_task_result(modifiers)
         if looks_like_learning_resource_bundle(objective) and isinstance(last_payload, dict):
             status = str(last_payload.get("status", "") or "").strip().lower()
             if status == "completed":
@@ -3328,7 +3328,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
     def _build_technical_recovery_reply(cls, state: AuraState, objective: str) -> str:
         modifiers = dict(getattr(state, "response_modifiers", {}) or {})
         route_hints = dict(modifiers.get("coding_route_hints", {}) or {})
-        last_task = modifiers.get("last_task_result_payload")
+        last_task = current_task_result(modifiers)
         last_skill = modifiers.get("last_skill_result_payload")
         coding_request = bool(modifiers.get("coding_request"))
         followup_coding = bool(route_hints.get("followup_coding"))
@@ -3673,7 +3673,8 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         # If outcome="started", the task engine is running in background.
         # Do NOT generate a normal response claiming actions are being taken;
         # instead acknowledge the background work and skip misleading LLM generation.
-        last_task_outcome = new_state.response_modifiers.get("last_task_outcome", "")
+        modifiers = new_state.response_modifiers
+        last_task_outcome = modifiers.get("last_task_outcome", "") if task_result_is_current(modifiers) else ""
         if last_task_outcome == "deferred":
             # Nothing was launched, so nothing is promised. The turn answers
             # the way any other turn would, which for a request to build
@@ -3683,7 +3684,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 "promising work that has not started."
             )
         if last_task_outcome == "started":
-            last_task_payload = new_state.response_modifiers.get("last_task_result_payload", {})
+            last_task_payload = current_task_result(modifiers)
             if isinstance(last_task_payload, dict):
                 task_summary = str(last_task_payload.get("summary", "")).strip()
                 task_id = str(last_task_payload.get("task_id", "") or "").strip()
@@ -4012,13 +4013,12 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 )
                 deterministic_task_reply = ""
                 pre_model_task_status_reply = False
-                last_task_payload = new_state.response_modifiers.get("last_task_result_payload")
-                if is_user_facing and isinstance(last_task_payload, dict):
+                if is_user_facing:
                     try:
                         from core.agency.task_commitment_verifier import TaskCommitmentVerifier
 
-                        pre_model_task_status_reply = (
-                            TaskCommitmentVerifier.is_status_followup_request(objective)
+                        pre_model_task_status_reply = await asyncio.to_thread(
+                            TaskCommitmentVerifier.is_status_followup_request, objective,
                         )
                     except _RESPONSE_RECOVERABLE_ERRORS as task_status_exc:
                         _record_response_degradation(
@@ -4034,12 +4034,14 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     or pre_model_task_status_reply
                 )
                 if allow_task_fast_path:
-                    deterministic_task_reply = self._build_deterministic_task_reply(
-                        new_state,
+                    deterministic_task_reply = await asyncio.to_thread(
+                        self._build_deterministic_task_reply, new_state,
                         objective,
                         contract,
                     )
-                elif self._build_deterministic_task_reply(new_state, objective, contract):
+                elif await asyncio.to_thread(
+                    self._build_deterministic_task_reply, new_state, objective, contract,
+                ):
                     new_state.response_modifiers["pre_model_deterministic_task_reply_skipped"] = True
             if deterministic_task_reply:
                 logger.info("UnitaryResponse: answered directly from task state.")

@@ -1170,6 +1170,8 @@ class AuraKernel(_TicksAndShutsDown):
 
     async def _trace_the_tick(self, objective: str, response: Any) -> None:
         """Issue #42: the structured thought trace for one tick, graded by what happened."""
+        from core.runtime.capability_turn import task_result_is_current
+
         try:
             trace_response = response
             trace_outcome = "SUCCESS" if self.state else "FAILURE"
@@ -1177,7 +1179,8 @@ class AuraKernel(_TicksAndShutsDown):
             modifiers = (
                 dict(getattr(self.state, "response_modifiers", {}) or {}) if self.state else {}
             )
-            task_outcome = str(modifiers.get("last_task_outcome", "") or "").strip().lower()
+            task_outcome = (str(modifiers.get("last_task_outcome") or "").strip().lower()
+                            if task_result_is_current(modifiers) else "")
             if task_outcome == "started":
                 trace_outcome = "IN_PROGRESS"
             elif task_outcome in {"failed", "capability_gap", "denied"}:

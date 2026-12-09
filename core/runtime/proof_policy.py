@@ -60,6 +60,7 @@ TRANSIENT_RESPONSE_MODIFIER_KEYS = frozenset(
         "last_task_id",
         "last_task_outcome",
         "last_task_result_payload",
+        "last_task_turn_marker",
         "matched_skills",
         "metacognitive_strategy",
         "model_tier",

@@ -1065,6 +1065,7 @@ class GodModeToolPhase(Phase):
             from core.agency.task_commitment_verifier import get_task_commitment_verifier
 
             verifier = get_task_commitment_verifier(kernel=self.kernel)
+            marker = state.response_modifiers.get("evidence_turn_marker")
             acceptance = await verifier.verify_and_dispatch(objective, state)
             state.cognition.working_memory.append(
                 {
@@ -1073,12 +1074,14 @@ class GodModeToolPhase(Phase):
                     "timestamp": time.time(),
                     "metadata": {
                         "type": "task_result",
+                        "turn_marker": marker,
                         "outcome": acceptance.outcome.value,
                         "task_id": acceptance.task_id,
                     },
                 }
             )
             state.response_modifiers["last_task_outcome"] = acceptance.outcome.value
+            state.response_modifiers["last_task_turn_marker"] = marker
             state.response_modifiers["last_task_id"] = acceptance.task_id
             result_data = acceptance.result_data
             state.response_modifiers["last_task_result_payload"] = compact_result_payload(

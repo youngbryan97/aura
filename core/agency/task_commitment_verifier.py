@@ -48,6 +48,7 @@ from typing import Any, Dict, List, Optional
 from core.config import config
 from core.continuity import is_evaluation_contamination
 from core.conversation.word_markers import names_any
+from core.language.what_she_is_asked_to_do import matches_task_status_target, task_status_target
 from core.runtime.errors import record_degradation
 from core.agency.commitment_engine import a_place_for_its_commitment
 from core.agency.task_recovery import current_task_scope
@@ -58,41 +59,6 @@ from core.runtime.structured_input import looks_like_learning_resource_bundle
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.TaskCommitmentVerifier")
-_STATUS_FOLLOWUP_MARKERS = (
-    "keep going",
-    "keep it going",
-    "continue",
-    "resume",
-    "let's do it",
-    "lets do it",
-    "do it",
-    "carry on",
-    "pick it back up",
-    "go ahead",
-    "finish it",
-    "fix it",
-    "patch it",
-    "are you done",
-    "did you finish",
-    "still running",
-    "progress",
-    "status",
-    "what happened",
-    "follow up",
-    "task",
-)
-_STATUS_QUERY_MARKERS = (
-    "are you done",
-    "did you finish",
-    "still running",
-    "progress",
-    "status",
-    "what happened",
-    "follow up",
-    "did it work",
-    "how did it go",
-    "where are you on",
-)
 _TERMINAL_TASK_STATUSES = {"completed", "failed", "cancelled", "capability_gap", "denied"}
 _RUNNING_TASK_STATUSES = {"running", "running_async"}
 _ACTIVE_TASK_STATUSES = _RUNNING_TASK_STATUSES | {"interrupted"}
@@ -432,35 +398,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
 
         return asks_to_continue_unnamed_work(objective)
 
-    @classmethod
-    def is_status_followup_request(cls, objective: str) -> bool:
-        lowered = str(objective or "").lower()
-        if not lowered:
-            return False
-
-        # FAST BYPASS: If this is an embodied contract, sensory feed, or massive
-        # system directive, it is NEVER a conversational status query. 
-        # Conversational status queries (e.g. 'how's the progress?') are short.
-        if (
-            len(objective) > 400
-            or "[embodied control contract]" in lowered
-            or "[sensory feed" in lowered
-            or "[environmental context" in lowered
-            or "core directive:" in lowered
-        ):
-            return False
-
-        # [STABILITY v54] Strict token check for complex sentences.
-        # If the sentence is long and the marker is a common word like 'progress' or 'task',
-        # do not trigger unless it's clearly a query.
-        tokens = re.findall(r"[a-z0-9_./-]+", lowered)
-        if len(tokens) > 8:
-            # For longer sentences, only trigger on highly specific markers
-            specific_markers = ("are you done", "did you finish", "still running", "what happened", "follow up", "did it work", "pick it back up")
-            if not any(marker in lowered for marker in specific_markers):
-                return False
-
-        return any(marker in lowered for marker in _STATUS_QUERY_MARKERS)
+    @staticmethod
+    def is_status_followup_request(objective: str) -> bool:
+        return task_status_target(objective) is not None
 
     def build_status_reply(
         self,
@@ -468,22 +408,29 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         *,
         last_result_payload: Optional[Dict[str, Any]] = None,
     ) -> str:
-        if not self.is_status_followup_request(objective):
+        target = task_status_target(objective)
+        if target is None:
             return ""
-
-        entry = self._resolve_relevant_entry(objective)
-        if entry:
-            reply = self._render_entry_status_reply(entry, objective)
-            if reply:
-                return reply
-
-        if isinstance(last_result_payload, dict):
-            return self._render_payload_status_reply(last_result_payload, objective)
-        return ""
+        entries = self._scoped_task_entries()
+        if last_result_payload and (task_id := last_result_payload.get("task_id")) and task_id not in entries:
+            entries[task_id] = {**last_result_payload, "_current_result": True}
+        candidates = self._task_status_matches(target, entries)
+        if len(candidates) != 1:
+            return ""
+        entry, = candidates
+        if entry.get("_current_result"):
+            return self._render_payload_status_reply(entry, objective)
+        return self._render_entry_status_reply(entry, objective)
 
     def get_context_block(self, objective: str = "", limit: int = 4) -> str:
         """Compact prompt-facing task continuity block."""
-        entries = self._relevant_entries(objective, limit=limit)
+        entries_by_id = self._scoped_task_entries()
+        target = task_status_target(objective)
+        if target is not None:
+            entries = self._task_status_matches(target, entries_by_id)
+        else:
+            entries = [entry for entry in entries_by_id.values() if entry.get("objective") == objective]
+        entries = entries[:limit]
         if not entries:
             return ""
 
@@ -644,7 +591,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             task_id,
             {
                 "task_id": task_id,
-                "objective": objective[:120],
+                "objective": objective,
                 "requested_objective": requested_objective[:120] if requested_objective and requested_objective != objective else "",
                 "continued_from_task_id": continued_from_task_id,
                 "status": "running",
@@ -819,7 +766,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             task_id,
             {
                 "task_id": task_id,
-                "objective": objective[:120],
+                "objective": objective,
                 "requested_objective": requested_objective[:120] if requested_objective and requested_objective != objective else "",
                 "continued_from_task_id": continued_from_task_id,
                 "commitment_id": commitment_id,
@@ -1408,89 +1355,35 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 entries.append(entry)
         return entries
 
-    @staticmethod
-    def _token_overlap_score(text: str, objective: str) -> float:
-        text_tokens = set(re.findall(r"[a-z0-9_]+", str(text or "").lower()))
-        objective_tokens = set(re.findall(r"[a-z0-9_]+", str(objective or "").lower()))
-        if not text_tokens or not objective_tokens:
-            return 0.0
-        overlap = text_tokens & objective_tokens
-        return len(overlap) / max(1, len(objective_tokens))
-
-    def _relevant_entries(self, objective: str, *, limit: int) -> List[Dict]:
-        with self._lock:
-            records = [
-                dict(item)
-                for item in self._active_tasks.values()
-                if not self._is_evaluation_task(item)
-            ]
-        scope = current_task_scope()
-        records = [entry for entry in records if entry.get("task_scope", []) == scope]
-        external_records = [entry for entry in self._task_engine_entries() if entry["task_scope"] == scope]
-
-        lowered = str(objective or "").lower()
-        followup_query = names_any(lowered, _STATUS_FOLLOWUP_MARKERS)
-
-        def _score(entry: Dict[str, Any]) -> tuple[float, float]:
-            status = str(entry.get("status", "") or "")
-            overlap = self._token_overlap_score(entry.get("objective", ""), objective)
-            terminal = status in {"completed", "failed", "cancelled"}
-            recency = float(entry.get("completed_at") or entry.get("started_at") or 0.0)
-            score = overlap
-            if status == "running_async":
-                score += 0.45
-            elif status == "running":
-                score += 0.4
-            elif followup_query and terminal:
-                score += 0.25
-            if overlap > 0:
-                score += 0.2
-            if not objective and not terminal:
-                score += 0.1
-            return (score, recency)
-
-        ordered = sorted(records, key=_score, reverse=True)
-        if objective:
-            filtered = [entry for entry in ordered if _score(entry)[0] > 0.0]
-            if filtered:
-                return filtered[:limit]
-        if ordered and not objective:
-            return ordered[:limit]
-
-        if not external_records:
-            return ordered[:limit]
-
-        ordered_external = sorted(external_records, key=_score, reverse=True)
-        if objective:
-            filtered_external = [entry for entry in ordered_external if _score(entry)[0] > 0.0]
-            if filtered_external:
-                return filtered_external[:limit]
-        return (ordered or ordered_external)[:limit]
-
-    def _continuable_task(self) -> Optional[Dict[str, Any]]:
-        """An unnamed continuation can refer to only one task in its conversation."""
+    def _scoped_task_entries(self) -> dict[str, Dict[str, Any]]:
         scope = current_task_scope()
         with self._lock:
             records = {
                 task_id: dict(entry) for task_id, entry in self._active_tasks.items()
-                if entry.get("task_scope", []) == scope
-                and entry.get("status") in _RUNNING_TASK_STATUSES | {"completed"}
-                and not self._is_evaluation_task(entry)
+                if entry.get("task_scope", []) == scope and not self._is_evaluation_task(entry)
             }
         for entry in self._task_engine_entries():
-            if entry["task_scope"] == scope and entry["status"] in {
-                "starting", "waiting_for_approval", "running", "interrupted", "deferred",
-            }:
+            if entry["task_scope"] == scope:
                 records[entry["task_id"]] = entry
-        open_tasks = [entry for entry in records.values() if entry.get("status") != "completed"]
-        candidates = open_tasks or list(records.values())
-        return candidates[0] if len(candidates) == 1 else None
+        return records
 
-    def _resolve_relevant_entry(self, objective: str) -> Optional[Dict[str, Any]]:
-        entries = self._relevant_entries(objective, limit=1)
-        if entries:
-            return dict(entries[0])
-        return None
+    @staticmethod
+    def _task_status_matches(target: str, entries: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        if not target:
+            return list(entries.values())
+        return [entry for task_id, entry in entries.items()
+                if target in (task_id, entry.get("plan_id")) or matches_task_status_target(target, entry.get("objective", ""))]
+
+    def _continuable_task(self) -> Optional[Dict[str, Any]]:
+        """An unnamed continuation can refer to only one task in its conversation."""
+        records = [
+            entry for entry in self._scoped_task_entries().values()
+            if entry.get("status") in _RUNNING_TASK_STATUSES | {"completed", "starting", "waiting_for_approval"}
+            or (entry.get("status") in {"interrupted", "deferred"} and entry.get("plan_id"))
+        ]
+        open_tasks = [entry for entry in records if entry["status"] != "completed"]
+        candidates = open_tasks or records
+        return candidates[0] if len(candidates) == 1 else None
 
     def _build_continuation_reuse_acceptance(
         self,

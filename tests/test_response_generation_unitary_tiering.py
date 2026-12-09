@@ -266,6 +266,8 @@ Wall-E - Andrew Stanton: A robot learning to care for something small.
 
 def test_deterministic_task_reply_narrates_completed_learning_bundle():
     state = AuraState.default()
+    state.response_modifiers["evidence_turn_marker"] = "admitted-test-turn"
+    state.response_modifiers["last_task_turn_marker"] = "admitted-test-turn"
     state.response_modifiers["last_task_result_payload"] = {
         "status": "completed",
         "steps_completed": 4,
@@ -1158,6 +1160,8 @@ async def test_unitary_response_answers_task_status_from_tracked_state_without_l
     state = AuraState()
     state.cognition.current_origin = "api"
     state.cognition.current_objective = "Are you done fixing the failing pytest in core/runtime/conversation_support.py?"
+    state.response_modifiers["evidence_turn_marker"] = "admitted-test-turn"
+    state.response_modifiers["last_task_turn_marker"] = "admitted-test-turn"
     state.response_modifiers["last_task_result_payload"] = {
         "status": "started",
         "objective": "Fix the failing pytest in core/runtime/conversation_support.py",
@@ -1202,6 +1206,8 @@ async def test_unitary_response_uses_grounded_technical_recovery_when_generation
         "repair_attempts": 1,
         "execution_phase": "verifying",
     }
+    state.response_modifiers["evidence_turn_marker"] = "admitted-test-turn"
+    state.response_modifiers["last_task_turn_marker"] = "admitted-test-turn"
     state.response_modifiers["last_task_result_payload"] = {
         "status": "started",
         "summary": "pytest is still failing with AssertionError: expected coding block.",
@@ -1253,6 +1259,8 @@ async def test_unitary_response_does_not_leak_stale_technical_recovery_into_non_
         "execution_phase": "verifying",
         "followup_coding": False,
     }
+    state.response_modifiers["evidence_turn_marker"] = "admitted-test-turn"
+    state.response_modifiers["last_task_turn_marker"] = "admitted-test-turn"
     state.response_modifiers["last_task_result_payload"] = {
         "status": "started",
         "summary": (
@@ -1299,6 +1307,8 @@ async def test_unitary_response_started_task_ack_is_evidence_bounded_without_llm
     state.cognition.current_origin = "api"
     state.cognition.current_objective = "Open Notes, write a timestamped summary, and export it as a PDF."
     state.response_modifiers["last_task_outcome"] = "started"
+    state.response_modifiers["evidence_turn_marker"] = "admitted-test-turn"
+    state.response_modifiers["last_task_turn_marker"] = "admitted-test-turn"
     state.response_modifiers["last_task_result_payload"] = {
         "status": "started",
         "summary": "Queued desktop_task through governed task execution.",
@@ -1333,12 +1343,34 @@ async def test_unitary_response_started_task_ack_is_evidence_bounded_without_llm
     assert "i'll" not in reply.lower()
 
 
+def test_previous_task_cannot_claim_the_current_turn_after_receipt_boundary():
+    from core.phases.response_contract import has_tool_evidence
+    from core.runtime.capability_turn import begin_capability_turn
+
+    state = AuraState.default()
+    state.response_modifiers.update({
+        "evidence_turn_marker": "new-turn",
+        "last_task_turn_marker": "old-turn",
+        "last_task_outcome": "started",
+        "last_task_id": "old-task",
+        "last_task_result_payload": {"status": "started", "task_id": "old-task", "summary": "Lighthouse preview"},
+    })
+    phase = UnitaryResponsePhase(SimpleNamespace(organs={}))
+
+    assert not has_tool_evidence(state)
+    assert phase._respond_to_dispatch_status(state, "How much did you understand the physics?", False) is None
+    begin_capability_turn(state.response_modifiers)
+    assert not any(key.startswith("last_task") for key in state.response_modifiers)
+
+
 @pytest.mark.asyncio
 async def test_unitary_response_started_task_missing_payload_fails_closed(monkeypatch):
     state = AuraState()
     state.cognition.current_origin = "api"
     state.cognition.current_objective = "Keep working on the desktop task."
     state.response_modifiers["last_task_outcome"] = "started"
+    state.response_modifiers["evidence_turn_marker"] = "admitted-test-turn"
+    state.response_modifiers["last_task_turn_marker"] = "admitted-test-turn"
     state.response_modifiers["last_task_result_payload"] = {}
 
     llm = SimpleNamespace(think=AsyncCallProbe(return_value="I should not be called."))

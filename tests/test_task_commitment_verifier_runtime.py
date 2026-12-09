@@ -735,6 +735,27 @@ def test_task_commitment_verifier_builds_grounded_status_reply(tmp_path):
     assert "conversation_support.py" in reply
 
 
+def test_status_reply_compares_exact_named_operands_and_preserves_ambiguity(tmp_path):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "task_commitment_state.json")
+    verifier._get_task_engine = lambda: None
+    with bind_shared_past_scope(SharedPastScope("requested", "owner", "owner")):
+        verifier._store_task_entry("a", {"status": "completed", "objective": "Build a lighthouse game",
+                                        "summary": "Lighthouse preview passed."})
+        verifier._store_task_entry("b", {"status": "running", "objective": "Build a hedgehog game",
+                                        "summary": "Hedgehog animation is still running."})
+
+        assert "Lighthouse preview passed." in verifier.build_status_reply("Did you finish the lighthouse game?")
+        assert "Hedgehog animation" not in verifier.build_status_reply("Did you finish the lighthouse game?")
+        assert verifier.build_status_reply("Did you finish the physics simulation?") == ""
+        assert verifier.build_status_reply("Are you done?") == ""
+        assert verifier.build_status_reply("How much do you understand the progress in physics?") == ""
+
+    with bind_shared_past_scope(SharedPastScope("different", "owner", "owner")):
+        assert verifier.build_status_reply("Did you finish the lighthouse game?") == ""
+
+
 @pytest.mark.asyncio
 async def test_async_failure_breaks_commitment_instead_of_leaving_it_active(monkeypatch, tmp_path):
     verifier = TaskCommitmentVerifier(kernel=None, persist_path=tmp_path / "task_commitment_state.json")

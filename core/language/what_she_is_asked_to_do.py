@@ -365,6 +365,83 @@ def asks_to_continue_unnamed_work(text: str) -> bool:
     return False
 
 
+def task_status_target(text: str) -> str | None:
+    """Read the complete reference in a question about an observed task outcome."""
+    document = _parse(text.strip()) if text.strip() else None
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    sentence = next(document.sents)
+    root = sentence.root
+    subject = _subject(root)
+    if (subject is None or not _interrogative(sentence, root)
+            or any(child.tag_ == "MD" for child in root.children)
+            or _told_not_to(root)):
+        return None
+
+    completion = root.lemma_ == "finish" or (root.lemma_ == "do" and root.tag_ == "VBN")
+    outcome = root.lemma_ == "work" or (root.lemma_ == "go" and sentence[0].lemma_ == "how")
+    progress = (root.lemma_ == "be" and sentence[0].lemma_ == "where"
+                and any(child.dep_ == "prep" and child.lemma_ == "on" for child in root.children))
+    if not (completion or outcome or progress):
+        return None
+    operands = [child for child in root.children if not child.is_punct and child != subject
+                and child.dep_ not in {"aux", "auxpass"}
+                and not (child.dep_ == "advmod" and child == sentence[0] and (outcome or progress))]
+    target = None
+    if operands:
+        if len(operands) != 1 or not _the_addressee(subject):
+            return None
+        operand, = operands
+        if operand.dep_ in {"dobj", "obj", "xcomp", "advcl"} and completion:
+            target = operand
+        elif progress and operand.dep_ == "prep" and operand.lemma_ == "on":
+            targets = tuple(child for child in operand.children if child.dep_ in {"pcomp", "pobj"})
+            if len(targets) == 1:
+                target, = targets
+        if target is None:
+            return None
+    elif _the_addressee(subject) and completion and not tuple(subject.children):
+        return ""
+    else:
+        target = subject
+
+    if target.pos_ == "PRON":
+        return "" if not tuple(target.children) and (
+            "Neut" in target.morph.get("Gender") or "Dem" in target.morph.get("PronType")
+        ) else None
+    return document[target.left_edge.i:target.right_edge.i + 1].text
+
+
+def matches_task_status_target(target: str, goal: str) -> bool:
+    """Compare an observed reference to an objective or its complete direct operand."""
+    if target == goal:
+        return True
+    target_doc, goal_doc = _parse(target), _parse(goal)
+    if target_doc is None or goal_doc is None:
+        return False
+    target_sentences, goal_sentences = tuple(target_doc.sents), tuple(goal_doc.sents)
+    if len(target_sentences) != 1 or len(goal_sentences) != 1:
+        return False
+    reference, objective = target_sentences[0].root, goal_sentences[0].root
+    if objective.pos_ != "VERB":
+        return False
+
+    def form(node: Any) -> tuple[str, ...]:
+        return tuple(
+            word.lemma_ if word == node and word.pos_ == "VERB" else word.text
+            for word in node.subtree if not (word.text in {".", "?", "!"} and word == node.right_edge)
+            and not (word.head == node and word.dep_ == "det")
+        )
+
+    if reference.lemma_ == objective.lemma_ and form(reference) == form(objective):
+        return True
+    if any(child.dep_ not in {"dobj", "obj", "punct", "intj", "aux", "nsubj"}
+           for child in objective.children):
+        return False
+    objects = tuple(child for child in objective.children if child.dep_ in {"dobj", "obj"})
+    return len(objects) == 1 and form(reference) == form(objects[0])
+
+
 @dataclass(frozen=True, slots=True)
 class JointActionQuestion:
     """The exact action and participants in a direct question."""
