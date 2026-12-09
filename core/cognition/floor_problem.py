@@ -20,7 +20,8 @@ from core.cognition.floor_regime import (
     FloorRegimeReading, FloorTransitionModel, _if, _membership, check_floor_regime, synthesize_floor_regime,
 )
 from core.cognition.integer_possibilities import (
-    IntegerChoices, IntegerPossibilities, IntegerProgressions, choices_size, integer_choices,
+    IntegerAffineFrame, IntegerChoices, IntegerPossibilities, IntegerProgressions,
+    affine_predecessors, choices_size, integer_choices,
 )
 from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, V, build, written_down
 
@@ -258,6 +259,14 @@ def _domain(choices: IntegerChoices) -> dict[str, Any]:
     return {"values": sorted(choices)}
 
 
+def _extremes(axis: IntegerChoices) -> tuple[int, ...]:
+    if isinstance(axis, IntegerProgressions):
+        return axis.pieces[0][0], axis.pieces[-1][-1]
+    if isinstance(axis, range):
+        return axis[0], axis[-1]
+    return (min(axis), max(axis)) if axis else ()
+
+
 def _population(count: int) -> str | None:
     return str(count) if count.bit_length() < 12_000 else None
 
@@ -485,34 +494,49 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
 
     initial = worlds.count()
     retained = worlds
+    frame = None
     for index, (changes, sources, observed) in enumerate(steps):
-        image = retained.transition_affine(changes, sources=sources, max_work=request.fuel - work)
-        work += image.work
-        if image.worlds is None:
-            return unresolved(image.reason)
-        advanced = image.worlds
+        if frame is None:
+            predecessors = affine_predecessors(known, changes, sources)
+            if len(set(predecessors.values())) != len(predecessors):
+                frame = IntegerAffineFrame.from_worlds(retained)
+        if frame is None:
+            image = retained.transition_affine(changes, sources=sources, max_work=request.fuel - work)
+            work += image.work
+            if image.worlds is None:
+                return unresolved(image.reason)
+            advanced, bindings = image.worlds, observed
+            values = (value for axis in advanced.unknowns.values() for value in _extremes(axis))
+        else:
+            frame, spent, reason = frame.advance(changes, sources, max_work=request.fuel - work)
+            work += spent
+            if frame is None:
+                return unresolved(reason)
+            advanced, bindings = frame.worlds, frame.observation_bindings(observed)
+            values = (
+                value for axis in frame.coordinates.values()
+                for value in (axis.scale, axis.offset, *(
+                    axis.scale * bound + axis.offset
+                    for bound in (() if axis.source is None else _extremes(advanced.unknowns[axis.source]))
+                ))
+            )
         cost = advanced.representation_work
         if work + 4 * cost > request.fuel:
             return unresolved("transition observations exceeded the computation budget")
         work += 4 * cost
-        for axis in advanced.unknowns.values():
-            if isinstance(axis, IntegerProgressions):
-                extremes = axis.pieces[0][0], axis.pieces[-1][-1]
-            elif isinstance(axis, range):
-                extremes = axis[0], axis[-1]
-            else:
-                extremes = axis
-            if any(value.bit_length() > _MAX_BITS for value in extremes):
-                return unresolved("the transition state exceeded the Floor integer budget")
+        if any(value.bit_length() > _MAX_BITS for value in values):
+            return unresolved("the transition state exceeded the Floor integer budget")
         after = advanced.count()
-        if observed and (any(value not in advanced.unknowns[name] for name, value in observed.items())
-                         or not advanced.count(**observed)):
+        if observed and (bindings is None or any(value not in advanced.unknowns[name] for name, value in bindings.items())
+                         or not advanced.count(**bindings)):
             return {
                 "status": "refuted", "reason": "the supplied observation has no predecessor in the specified state",
                 "source_count": _population(initial), "transition_count": _population(after), "retained_count": "0",
                 "observations": dict(observed), "work": work, "conflict_step": index + 1, "completed_steps": trace,
             }
-        retained = advanced.conditioned(observed) if observed else advanced
+        retained = advanced.conditioned(bindings) if bindings else advanced
+        if frame is not None:
+            frame = replace(frame, worlds=retained)
         trace.append({"transition_count": _population(after), "retained_count": _population(retained.count())})
 
     domain, products = retained.retained_worlds_key()
@@ -524,7 +548,13 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
         {"weight": weight, "axes": {name: _domain(axis) for name, axis in product if axis != retained.unknowns[name]}}
         for product, weight in products
     ]
-    support = {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
+    support: dict[str, Any] = {"envelope": {name: _domain(axis) for name, axis in domain}, "signed_products": terms}
+    if frame is not None:
+        support["schema"] = "aura.floor_affine_support.v1"
+        support["coordinates"] = {
+            name: {"source": axis.source, "scale": axis.scale, "offset": axis.offset}
+            for name, axis in frame.coordinates.items()
+        }
     size = 0
     for chunk in json.JSONEncoder(separators=(",", ":")).iterencode(support):
         size += len(chunk)

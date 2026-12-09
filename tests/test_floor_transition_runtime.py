@@ -107,6 +107,54 @@ def test_same_axis_requests_retain_their_earlier_receipt_identity():
     assert solve_floor_problem(FloorProblemRequest.model_validate(raw))["request_sha256"] == previous
 
 
+async def test_a_shared_predecessor_keeps_relations_through_later_affine_steps():
+    extent = 10**30
+    raw = {
+        "schema": "aura.floor_problem.v1", "fuel": 1500,
+        "problem": {
+            "kind": "transition", "state_space": {
+                "x": {"start": 0, "stop": extent}, "y": [0, 1], "z": [0, 1, 2],
+            },
+            "changes": {"y": {"source": "x", "scale": -2, "offset": 5}},
+            "refutations": [{"where": {"x": [1], "z": [2]}, "because": "ruled out predecessor"}],
+            "following": [{
+                "changes": {
+                    "x": {"scale": 0, "offset": 0}, "z": {"scale": 0, "offset": 0},
+                    "y": {"scale": 3, "offset": -2},
+                },
+                "observations": {"y": 1, "x": 0, "z": 0},
+            }],
+        },
+    }
+    with recording_turn("shared-predecessor", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_proved"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert receipt["completed_steps"] == [
+        {"transition_count": str(3 * extent - 1), "retained_count": str(3 * extent - 1)},
+        {"transition_count": str(extent), "retained_count": "1"},
+    ]
+    assert receipt["support"]["schema"] == "aura.floor_affine_support.v1"
+    assert receipt["support"]["coordinates"] == {
+        "x": {"source": None, "scale": 0, "offset": 0},
+        "y": {"source": "x", "scale": -6, "offset": 13},
+        "z": {"source": None, "scale": 0, "offset": 0},
+    }
+    assert set(receipt["support"]["envelope"]) == {"x"}
+    assert not turn.model_generation
+
+    for observed in ({"x": 3, "y": 1}, {"x": 1, "z": 2}, {"y": 2}):
+        raw["problem"]["observations"] = observed
+        conflict = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+        assert conflict["status"] == "refuted" and conflict["conflict_step"] == 1
+
+    raw["problem"].pop("observations")
+    raw["problem"]["following"][0]["observations"]["x"] = 1
+    conflict = solve_floor_problem(FloorProblemRequest.model_validate(raw))
+    assert conflict["status"] == "refuted" and conflict["conflict_step"] == 2
+
+
 def test_transition_leaves_oversized_intermediate_states_unresolved():
     raw = _raw()
     raw["problem"]["following"] = [

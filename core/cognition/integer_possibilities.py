@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from itertools import chain
 from types import MappingProxyType
@@ -189,6 +189,24 @@ class _ProjectionLimit(Exception):
 
 def _volume(domain: Domain) -> int:
     return math.prod(choices_size(choices) for _, choices in domain)
+
+
+def affine_predecessors(
+    names: Iterable[str], changes: Mapping[str, tuple[int, int]], sources: Mapping[str, str],
+) -> dict[str, str]:
+    return {name: sources.get(name, name) for name in names if changes.get(name, (1, 0))[0]}
+
+
+def _validate_affine_transition(
+    names: Set[str], changes: Mapping[str, tuple[int, int]], sources: Mapping[str, str], max_work: int,
+) -> None:
+    if (changes.keys() | sources.keys() | set(sources.values())) - names:
+        raise KeyError("the transition belongs to a different coordinate space")
+    if type(max_work) is not int or max_work < 0:
+        raise ValueError("transition work must be a nonnegative integer")
+    if any(type(pair) is not tuple or len(pair) != 2 or any(type(value) is not int for value in pair)
+           for pair in changes.values()):
+        raise ValueError("affine transitions require integer scales and offsets: (scale, offset)")
 
 
 class IntegerPossibilities:
@@ -489,15 +507,9 @@ class IntegerPossibilities:
     ) -> IntegerProjection:
         """Apply simultaneous affine routing from distinct predecessor axes."""
         sources = {} if sources is None else sources
-        if (changes.keys() | sources.keys() | set(sources.values())) - self.unknowns.keys():
-            raise KeyError("the transition belongs to a different possibility space")
-        if type(max_work) is not int or max_work < 0:
-            raise ValueError("transition work must be a nonnegative integer")
-        if any(type(pair) is not tuple or len(pair) != 2 or any(type(value) is not int for value in pair)
-               for pair in changes.values()):
-            raise ValueError("affine transitions require integer scales and offsets: (scale, offset)")
+        _validate_affine_transition(self.unknowns.keys(), changes, sources, max_work)
         fixed = {name: frozenset((offset,)) for name, (scale, offset) in changes.items() if not scale}
-        predecessors = {name: sources.get(name, name) for name in self.unknowns if name not in fixed}
+        predecessors = affine_predecessors(self.unknowns, changes, sources)
         used = set(predecessors.values())
         if len(used) != len(predecessors):
             return IntegerProjection(None, 0, "multiple outputs depend on one predecessor axis")
@@ -635,3 +647,66 @@ class IntegerPossibilities:
             deferred.pop(refutation, None)
         self._deferred = tuple(deferred)
         return total
+
+
+@dataclass(frozen=True, slots=True)
+class IntegerAffineCoordinate:
+    source: str | None
+    scale: int
+    offset: int
+
+    def then(self, scale: int, offset: int) -> IntegerAffineCoordinate:
+        composed_scale = self.scale * scale
+        return IntegerAffineCoordinate(self.source if composed_scale else None, composed_scale,
+                                       self.offset * scale + offset)
+
+
+@dataclass(frozen=True, slots=True)
+class IntegerAffineFrame:
+    """A joint state where several visible coordinates can share a free axis.
+
+    Every retained free axis appears in at least one injective coordinate, so
+    counting the retained tuples of free axes counts distinct visible states.
+    """
+
+    worlds: IntegerPossibilities
+    coordinates: Mapping[str, IntegerAffineCoordinate]
+
+    @classmethod
+    def from_worlds(cls, worlds: IntegerPossibilities) -> IntegerAffineFrame:
+        return cls(worlds, MappingProxyType({name: IntegerAffineCoordinate(name, 1, 0) for name in worlds.unknowns}))
+
+    def advance(
+        self, changes: Mapping[str, tuple[int, int]], sources: Mapping[str, str], *, max_work: int,
+    ) -> tuple[IntegerAffineFrame | None, int, str]:
+        _validate_affine_transition(self.coordinates.keys(), changes, sources, max_work)
+        work = 1 + 3 * len(self.coordinates)
+        if work > max_work:
+            return None, 0, "coordinate composition exceeded the computation budget"
+        coordinates = {
+            name: self.coordinates[sources.get(name, name)].then(*changes.get(name, (1, 0)))
+            for name in self.coordinates
+        }
+        used = {axis.source for axis in coordinates.values() if axis.source is not None}
+        worlds = self.worlds
+        if used != worlds.unknowns.keys():
+            projected = worlds.project(used, max_work=max_work - work)
+            work += projected.work
+            if projected.worlds is None:
+                return None, work, projected.reason
+            worlds = projected.worlds
+        return IntegerAffineFrame(worlds, MappingProxyType(coordinates)), work, ""
+
+    def observation_bindings(self, observed: Mapping[str, int]) -> dict[str, int] | None:
+        bound: dict[str, int] = {}
+        for name, observed_value in observed.items():
+            axis = self.coordinates[name]
+            if axis.source is None:
+                if observed_value != axis.offset:
+                    return None
+                continue
+            value, remainder = divmod(observed_value - axis.offset, axis.scale)
+            if remainder or (axis.source in bound and bound[axis.source] != value):
+                return None
+            bound[axis.source] = value
+        return bound
