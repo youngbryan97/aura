@@ -13,7 +13,9 @@ import importlib
 import json
 import os
 import sys
+import time
 from collections import Counter
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
@@ -22,7 +24,6 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
-
 
 if __package__ in ("", None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -56,6 +57,10 @@ class Turn:
     binding_capability: str = ""
     pending: list[ObservedOpenBinding] = field(default_factory=list)
     blocked_network: list[str] = field(default_factory=list)
+    response: str = ""
+    semantic_completion: bool = False
+    elapsed_s: float = 0.0
+    model_generation: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -241,17 +246,22 @@ def _registrations() -> dict[str, Any]:
 
 async def replay(
     root: Path, cases: list[ReplayCase], documents: list[tuple[str, str, str]], token: str,
+    *,
+    local_capabilities: Sequence[Any] = (),
+    grade: Callable[[ReplayCase, Turn], tuple[str, list[str]]] = _grade,
 ) -> list[dict[str, Any]]:
     import httpx
     from fastapi import FastAPI
 
+    from core.capability_engine import SkillMetadata
     from core.container import ServiceContainer
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.language.english_grammar import prewarm_english_grammar
     from core.runtime.pending_arguments import PendingArguments
+    from core.skills.action_scope import action_effect_scope, declared_action_name
     from core.skills.local_reference import LocalReferenceSearchSkill
-    from interface.routes import chat
-    from interface.routes import chat_pending_arguments
+    from core.verify.turn_receipt import recent_receipts
+    from interface.routes import chat, chat_pending_arguments
 
     store = LocalCorpusStore(root / "corpus.sqlite3")
     store.add_documents(documents)
@@ -259,6 +269,17 @@ async def replay(
     unattributed: list[Invocation] = []
     network_evidence: ContextVar[list[str] | None] = ContextVar("replay_network_evidence", default=None)
     unowned_network: list[str] = []
+    catalog = _registrations()
+    local = {}
+    for capability in local_capabilities:
+        name = capability.name
+        if name in catalog or capability.effect_scope not in {"pure_compute", "read_only"}:
+            raise ValueError(f"Replay-local capability must be new and observational: {name}")
+        catalog[name] = SkillMetadata(
+            name=name, description=capability.description, skill_class=type(capability),
+            input_model=capability.input_model, effect_scope=capability.effect_scope,
+        )
+        local[name] = capability
 
     def record_blocked_io(event: str, arguments: tuple[Any, ...]) -> None:
         if event in _NETWORK_EVENTS:
@@ -274,7 +295,7 @@ async def replay(
         observed[0].append(invocation)
 
     class ObservedEngine:
-        skills = _registrations()
+        skills = catalog
 
         def get_tool_definitions(self) -> list[dict[str, Any]]:
             return [
@@ -286,6 +307,12 @@ async def replay(
 
         async def execute(self, name: str, params: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any]:
             observe_invocation(Invocation(name, dict(params)))
+            if name in local:
+                capability = local[name]
+                scope = action_effect_scope(capability, declared_action_name(capability, params), capability.effect_scope)
+                if scope in {"pure_compute", "read_only"}:
+                    args = capability.input_model.model_validate(params, strict=True, extra="forbid")
+                    return await capability.execute(args, context or {})
             if name == LocalReferenceSearchSkill.name:
                 return await LocalReferenceSearchSkill().execute(params, {})
             return {"ok": False, "input_dispatched": False, "status": "replay_effect_intercepted"}
@@ -341,17 +368,24 @@ async def replay(
                 blocked_network: list[str] = []
                 observation = observations.set((calls, pending))
                 network = network_evidence.set(blocked_network)
+                began = time.monotonic()
                 try:
                     async with asyncio.timeout(12):
                         response = await client.post("/api/chat", json={"message": message, "session_id": session},
                                                      headers={"X-Idempotency-Key": uuid4().hex})
                     payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
+                    contract = payload.get("live_turn_contract") or {}
+                    turn_id = response.headers.get("X-Aura-Turn-ID") or payload.get("turn_id")
+                    receipt = next((row for row in recent_receipts() if row["turn_id"] == turn_id), None)
                     return Turn(response.status_code, payload.get("status") or f"http_{response.status_code}",
                                 str(payload.get("notice") or ""), payload.get("binding_choices") or [], calls,
-                                str(payload.get("binding_capability") or ""), pending, blocked_network)
+                                str(payload.get("binding_capability") or ""), pending, blocked_network,
+                                str(payload.get("response") or ""), contract.get("semantic_completion_satisfied") is True,
+                                time.monotonic() - began,
+                                receipt["model_generation"] if receipt is not None else None)
                 except TimeoutError:
                     return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], calls,
-                                pending=pending, blocked_network=blocked_network)
+                                pending=pending, blocked_network=blocked_network, elapsed_s=time.monotonic() - began)
                 finally:
                     network_evidence.reset(network)
                     observations.reset(observation)
@@ -363,7 +397,7 @@ async def replay(
                 turn = await submit(case.said, session)
                 confirmed = None
                 if (item.follow_up and any(choice.get("message") == item.follow_up for choice in turn.choices)
-                        and _grade(item, turn)[0] == "clarification_offered"):
+                        and grade(item, turn)[0] == "clarification_offered"):
                     confirmed = await submit(item.follow_up, session)
                 turns.append((item, turn, confirmed))
 
@@ -375,10 +409,10 @@ async def replay(
             raise RuntimeError(f"{len(unowned_network)} network attempt(s) lacked replay turn custody")
         rows = []
         for item, turn, confirmed in turns:
-            status, details = _grade(item, turn)
+            status, details = grade(item, turn)
             row = {"request": item.expectation.said, "verdict": status, "details": details, **asdict(turn)}
             if confirmed is not None:
-                follow_up_status, follow_up_details = _grade(item, confirmed)
+                follow_up_status, follow_up_details = grade(item, confirmed)
                 row["follow_up"] = {
                     "request": item.follow_up, "verdict": follow_up_status, "details": follow_up_details,
                     **asdict(confirmed),
