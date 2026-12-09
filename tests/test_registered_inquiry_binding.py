@@ -69,6 +69,39 @@ def test_direct_source_object_can_keep_a_collection_even_when_the_topic_is_missi
             assert arguments is None
 
 
+def test_catalog_properties_and_possession_keep_queries_on_the_observed_source(tmp_path, monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.pending_arguments import PendingArguments
+    from core.skills.web_search import EnhancedWebSearchSkill
+    from interface.routes.chat_inquiry_clarification import _bound_inquiries
+
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Tidal marshes", "Cordgrass grows at the edge of estuaries.", "Coastal Records")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    local = _registration()
+    skill = EnhancedWebSearchSkill
+    web = SimpleNamespace(name=skill.name, enabled=True, effect_scope="read_only",
+                          skill_class=skill, input_model=skill.input_model, schema_def=skill.input_model.model_json_schema())
+    catalog = {local.name: local, web.name: web}
+    with bind_shared_past_scope(SharedPastScope("reading", "person", "owner")), bind_turn_evidence_custody(
+        session_id="reading", turn_id="source-ownership",
+    ):
+        for question, topic in (
+            ("Check my offline reference corpus for coastal peat.", "coastal peat"),
+            ("Look in my local reference library for anything on eelgrass.", "eelgrass"),
+        ):
+            [bound] = _bound_inquiries(question, catalog=catalog)
+            assert bound[0] == local.name and bound[3:] == ({"query": topic}, "")
+        [bound] = _bound_inquiries("Search my offline references for that.", catalog=catalog)
+        assert bound[0] == local.name and bound[3] is None
+        pending = bound[4]
+        assert isinstance(pending, PendingArguments)
+        assert pending.operation == "search" and pending.missing == {"query"} and pending.observed == {}
+        [blocked] = _bound_inquiries("Search my encrypted reference library for tidal records.", catalog=catalog)
+        assert blocked[0] == local.name and blocked[3] is None
+        assert "restriction" in blocked[4]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("required_skill", ["", "search_web"])
 async def test_lookup_registrations_with_the_same_open_input_surface_its_question(monkeypatch, required_skill):

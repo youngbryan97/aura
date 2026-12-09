@@ -11,6 +11,8 @@ class InquirySource:
 
     The label comes from the resource owner and serves as its canonical name.
     A shelf can carry extra parameters to restrict execution to that shelf.
+    Access and record kind are declared properties of the source. A
+    principal-owned source may be addressed as the caller's resource.
     """
 
     identity: str
@@ -20,6 +22,9 @@ class InquirySource:
     available: bool = True
     aliases: tuple[str, ...] = ()
     adverbial_labels: tuple[str, ...] = ()
+    access: str = ""
+    record_kind: str = ""
+    principal_owned: bool = False
 
     def __post_init__(self) -> None:
         if not all(isinstance(value, str) and value.strip() for value in (self.identity, self.label, self.root)):

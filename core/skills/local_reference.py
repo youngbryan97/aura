@@ -68,6 +68,7 @@ class LocalReferenceSearchSkill(BaseSkill):
     #: clauses. The binder will only recognize these in the observed role.
     inquiry_source_predicate: ClassVar[str] = "say"
     inquiry_object_operation: ClassVar[str] = "search"
+    inquiry_source_selection: ClassVar[str] = "check"
     inquiry_locator_predicates: ClassVar[frozenset[str]] = frozenset({"find", "look", inquiry_object_operation})
     inquiry_locator: ClassVar[str] = "in"
 
@@ -80,9 +81,11 @@ class LocalReferenceSearchSkill(BaseSkill):
         library = InquirySource(
             "local_corpus", "Local Reference Library", "local_corpus:documents",
             available=populated, aliases=("Local Reference Corpus", "Saved Library"),
+            access="offline", record_kind="reference", principal_owned=True,
         )
         return (library, *(InquirySource("local_corpus", collection, "local_corpus:collection_metadata",
-                                        (("collection", collection),)) for collection in collections))
+                                        (("collection", collection),), access=library.access,
+                                        principal_owned=library.principal_owned) for collection in collections))
 
     async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         if isinstance(params, dict):

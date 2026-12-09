@@ -69,10 +69,11 @@ class _OwnedSourceDescription:
     name: str
     kind: str
     modifiers: frozenset[str]
+    speaker_owned: bool
 
 
 def _owned_source_description(mention: str) -> _OwnedSourceDescription | None:
-    """Read a nominal source restricted to a resource held by the addressee."""
+    """Read a source described as held by a participant in this turn."""
     # The source originally filled a nominal slot in the clause. Keep that
     # constraint when reading the detached span, where a noun like “books”
     # can otherwise be read as a finite verb.
@@ -86,7 +87,8 @@ def _owned_source_description(mention: str) -> _OwnedSourceDescription | None:
         return None
     head, = nominal
     possessors = [word for word in head.children if word.dep_ == "poss"]
-    if (head.pos_ not in {"NOUN", "PROPN"} or len(possessors) != 1 or "2" not in possessors[0].morph.get("Person")
+    if (head.pos_ not in {"NOUN", "PROPN"} or len(possessors) != 1
+            or not {"1", "2"}.intersection(possessors[0].morph.get("Person"))
             or any(word.dep_ == "conj" or (word.pos_ in {"VERB", "AUX"}
                    and not (word.dep_ == "amod" and word.head == head and "Part" in word.morph.get("VerbForm")))
                    for word in head.subtree)):
@@ -94,14 +96,19 @@ def _owned_source_description(mention: str) -> _OwnedSourceDescription | None:
     name_words = [word for word in head.subtree if word not in possessors]
     name = " ".join(word.text for word in name_words)
     expressed = frozenset(word.lemma_.casefold() for word in name_words if word != head)
-    return _OwnedSourceDescription(name, head.lemma_.casefold(), expressed)
+    return _OwnedSourceDescription(name, head.lemma_.casefold(), expressed, "1" in possessors[0].morph.get("Person"))
 
 
-def _source_name_matches(mention_key: str, owned: _OwnedSourceDescription | None, label: str) -> bool:
+def _source_name_matches(
+    mention_key: str, owned: _OwnedSourceDescription | None, source: InquirySource, label: str, *,
+    scope_only: bool = False,
+) -> bool:
     label_key = name_key(label)
     if mention_key == label_key:
         return True
     if owned is None:
+        return False
+    if owned.speaker_owned and not source.principal_owned:
         return False
     if name_key(owned.name) == label_key:
         return True
@@ -112,10 +119,12 @@ def _source_name_matches(mention_key: str, owned: _OwnedSourceDescription | None
     if len(labels) != 1:
         return False
     named = labels[0].root
-    if named.lemma_.casefold() != owned.kind:
+    if owned.kind not in {named.lemma_.casefold(), source.record_kind}:
         return False
     observed = {word.lemma_.casefold() for word in named.subtree if word.i != named.i}
-    return owned.modifiers <= observed
+    if source.access:
+        observed.add(source.access)
+    return scope_only or owned.modifiers <= observed
 
 
 def _source_parameter(mention: str) -> tuple[str, str] | None:
@@ -132,7 +141,7 @@ def _source_parameter(mention: str) -> tuple[str, str] | None:
     return kind.lemma_, name_key(name)
 
 
-def _matching_sources(mention: str, sources: Iterable[InquirySource]) -> set[InquirySource]:
+def _matching_sources(mention: str, sources: Iterable[InquirySource], *, scope_only: bool = False) -> set[InquirySource]:
     """Read the reference once before comparing it to the current holdings."""
     candidates = tuple(sources)
     if not candidates:
@@ -142,7 +151,8 @@ def _matching_sources(mention: str, sources: Iterable[InquirySource]) -> set[Inq
     parameter = _source_parameter(mention) if any(source.parameters for source in candidates) else None
     return {
         source for source in candidates
-        if any(_source_name_matches(key, owned, label) for label in (source.label, *source.aliases))
+        if any(_source_name_matches(key, owned, source, label, scope_only=scope_only)
+               for label in (source.label, *source.aliases))
         or (parameter is not None and any(field == parameter[0] and name_key(value) == parameter[1]
                                           for field, value in source.parameters))
     }
@@ -236,7 +246,7 @@ def _read_direct_source(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None,
 ) -> tuple[dict[str, Any] | None, str | PendingArguments]:
-    """Bind a source used as the direct object of its declared inquiry act."""
+    """Bind a direct source object or a source location with a separate topic."""
     operation = getattr(owner, "inquiry_object_operation", None)
     if operation is None:
         return None, ""
@@ -248,11 +258,13 @@ def _read_direct_source(
     acts = the_verbs_asked_of_her(document.text)
     carriers = getattr(owner, "inquiry_operation_carriers", frozenset())
     selection = getattr(owner, "inquiry_source_selection", None)
-    if not acts or not ({operation, selection} | carriers).intersection(acts):
+    location_acts = getattr(owner, "inquiry_locator_predicates", frozenset())
+    if not acts or not ({operation, selection} | carriers | location_acts).intersection(acts):
         return None, ""
     requested = requested_predicates(document)
     sources = None
     readings = []
+    unresolved_source = False
 
     def span(start: Any, end: Any) -> tuple[int, int]:
         return _back(written, start.idx - ahead), _back(written, end.idx + len(end.text) - ahead)
@@ -264,10 +276,15 @@ def _read_direct_source(
     for position in requested:
         predicate = document[position]
         governing_act = predicate.lemma_.casefold()
-        if governing_act not in {operation, selection} and governing_act not in carriers:
-            continue
-        for noun in predicate.children:
-            if noun.dep_ not in {"dobj", "obj"} or noun.pos_ not in {"NOUN", "PROPN"}:
+        children = tuple(predicate.children)
+        nouns = [(noun, None) for noun in children if noun.dep_ in {"dobj", "obj"}
+                 and governing_act in ({operation, selection} | carriers)]
+        if any(edge.dep_ == "prep" and edge.lemma_ == "for" for edge in children):
+            nouns.extend((noun, edge) for edge in children if edge.dep_ == "prep"
+                         and admits_inquiry_relation(owner, ("", governing_act, edge.lemma_))
+                         for noun in edge.children if noun.dep_ == "pobj")
+        for noun, source_locator in nouns:
+            if noun.pos_ not in {"NOUN", "PROPN"}:
                 continue
             if sources is None:
                 identity = contract.source_identity or contract.qualified_source_identity
@@ -278,6 +295,8 @@ def _read_direct_source(
             attached = tuple(edge for edge in noun.children if edge.dep_ == "prep" and edge.lemma_ == "for")
             if len(attached) > 1:
                 continue
+            before = len(readings)
+            possible_scope = False
             for locator in (None, *attached):
                 excluded = frozenset(locator.subtree) if locator is not None else frozenset()
                 mention = " ".join(text(*span(word, word)) for word in noun.subtree
@@ -285,12 +304,17 @@ def _read_direct_source(
                                    and (not nominal or word != noun))
                 matches = _matching_sources(mention, sources)
                 if matches:
-                    readings.append((predicate, noun, locator, matches))
+                    readings.append((predicate, noun, source_locator, locator, matches))
+                elif contract.source_identity and _matching_sources(mention, sources, scope_only=True):
+                    possible_scope = True
+            unresolved_source |= possible_scope and len(readings) == before
+    if unresolved_source:
+        return None, "The source description has a restriction the catalog could not verify."
     if not readings:
         return None, ""
-    if len(readings) != 1 or len(readings[0][3]) != 1:
+    if len(readings) != 1 or len(readings[0][4]) != 1:
         return None, "Which registered source should Aura search?"
-    predicate, noun, attached_locator, matched = readings[0]
+    predicate, noun, source_locator, attached_locator, matched = readings[0]
     source, = matched
     if not source.available:
         return None, "The named inquiry source is currently unavailable."
@@ -323,6 +347,8 @@ def _read_direct_source(
     if len(topics) > 1:
         return None, "More information is needed to bind the topic to that source."
     covered = {predicate.i, *(word.i for word in noun.subtree)}
+    if source_locator is not None:
+        covered.add(source_locator.i)
     covered.update(word.i for pair in beneficiaries for word in pair)
     covered.update(word.i for edge, _ in settings for word in edge.subtree)
     if topics:
@@ -338,6 +364,17 @@ def _read_direct_source(
         return None, PendingArguments(operation, fixed, frozenset({field}),
                                       "What should Aura look up in that source?")
     _, topic = topics[0]
+    # An indefinite result object can carry the actual subject as its sole
+    # modifier. Its grammatical role asks for any matching record.
+    modifiers = tuple(topic.children)
+    if topic.pos_ == "PRON" and topic.morph.get("PronType") == ["Ind"] and len(modifiers) == 1:
+        modifier, = modifiers
+        subjects = [word for word in modifier.children if word.dep_ in {"pobj", "pcomp"}]
+        if len(subjects) == 1 and modifier.dep_ == "prep" and any(
+            rule.marks_topic(modifier.lemma_) for info in form.model_fields.values()
+            for rule in info.metadata if isinstance(rule, InquiryResultCount)
+        ):
+            topic, = subjects
     exclusions = _source_exclusion(topic, source)
     if exclusions is None:
         return None, "The request contrasts the topic with a source that could not be excluded."
