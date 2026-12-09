@@ -207,12 +207,13 @@ class EmailInput(BaseModel):
                       question="What subject and message should Aura put in the draft?"),
     ] = Field(None, description="Recipient email address (for 'send' mode)")
     subject: Annotated[
-        str | None, ArgumentRole("subject line", designation="subject"), QuotedProperty("use"),
+        str | None, ArgumentRole("subject line", designation="subject"), QuotedProperty("use"), QuotedProperty("title", identifies=True),
     ] = Field(None, description="Email subject (for 'send' mode)")
     body: Annotated[
         str | None, ArgumentType.QUOTED_TEXT, ArgumentRole("text", designation="body"),
-        ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND,
+        ClauseContent.QUOTATION, ClauseContent.DIRECT_OPERAND, QuotedProperty("say"),
         LiteralAction("send", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
+        LiteralAction("send", object_kind="email", fixed_input=("mode", "send"), required_inputs=("subject", "body"), recipient="to"),
         LiteralAction("email", requires_option="to", fixed_input=("mode", "send"), required_inputs=("subject", "body")),
         LiteralAction("draft", requires_option="to", fixed_input=("mode", "draft"), required_inputs=("subject", "body")),
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")

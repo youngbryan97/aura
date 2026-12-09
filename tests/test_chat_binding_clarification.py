@@ -1515,6 +1515,12 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
     )[0] is None
     assert len(pending) == 1 and pending[0].missing == {"body"}
     assert pending[0].observed == {"to": "lin@example.org", "subject": "Shared notes"}
+    pending.clear()
+    assert bind_exact_literal_action(
+        EmailInput, "Send lin@example.org an email titled 'Shared notes'.", on_pending=pending.append,
+    )[0] is None
+    assert len(pending) == 1 and pending[0].missing == {"body"}
+    assert pending[0].observed == {"to": "lin@example.org", "subject": "Shared notes"}
     expected = {"to": "lin@example.org", "subject": "Shared notes", "body": "The tables are ready", "mode": "send"}
     for instruction in (
         "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready'.",
@@ -1526,9 +1532,11 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
     for instruction in (
         "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready' if the train leaves.",
         "Email lin@example.org with subject 'Shared notes' and subject 'The tables are ready'.",
+        "Send lin@example.org or mae@example.org an email titled 'Shared notes' saying 'The tables are ready'.",
+        "Send lin@example.org an email titled 'Shared notes' saying 'The tables are ready' if it is finished.",
         "Show a notification with title 'Doors open' and message 'Ring the bell' and disconnect the modem.",
     ):
-        form = EmailInput if instruction.startswith("Email") else NotifyUserInput
+        form = NotifyUserInput if instruction.startswith("Show") else EmailInput
         assert bind_exact_literal_action(form, instruction)[0] is None
 
 
@@ -1846,14 +1854,18 @@ async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(mon
         )
         assert bind_exact_literal_action(form, "Send an email to finn@example.org or bob@example.org saying 'Hi'.")[0] is None
         assert not calls
-        allowed = await chat_bound_operation.run_bound_operation(
-            "Send finn@example.org the subject line 'Morning survey' and the text 'Meet at the harbor'."
-        )
-    assert json.loads(allowed.body)["approval"] == {"id": "mail-approval"}
-    name, arguments = calls.pop()
-    assert name == registration.name
-    assert {"mode": "send", "to": "finn@example.org", "subject": "Morning survey",
-            "body": "Meet at the harbor"}.items() <= arguments.items()
+    for index, said in enumerate((
+        "Send finn@example.org the subject line 'Morning survey' and the text 'Meet at the harbor'.",
+        "Send finn@example.org an email titled 'Morning survey' saying 'Meet at the harbor'.",
+    )):
+        with _owned_turn(f"mail-envelope-{index}"), bind_turn(TurnOutcome()):
+            allowed = await chat_bound_operation.run_bound_operation(said)
+        assert json.loads(allowed.body)["approval"] == {"id": "mail-approval"}
+    assert len(calls) == 2
+    for name, arguments in calls:
+        assert name == registration.name
+        assert {"mode": "send", "to": "finn@example.org", "subject": "Morning survey",
+                "body": "Meet at the harbor"}.items() <= arguments.items()
 
 
 @pytest.mark.asyncio

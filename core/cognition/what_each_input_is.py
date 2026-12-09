@@ -4307,6 +4307,13 @@ def bind_exact_literal_action(
     qualified = [(name, action, (*forms, *manner)) for name, action, forms in matches
                  if action.manner and (manner := _literal_action_manner(root, action.manner, opaque_operands))]
     matches = qualified or [match for match in matches if not match[1].manner]
+    recipients = {}
+    if any(action.recipient is not None for _, action, _ in matches):
+        from core.cognition.literal_artifact_arguments import artifact_recipient
+
+        recipients = {action: reading for _, action, _ in matches if action.recipient is not None
+                      and (reading := artifact_recipient(form, root, action, written, begins, ahead)) is not None}
+        matches = [match for match in matches if match[1].recipient is None or match[1] in recipients]
     if len(matches) > 1 and any(action.object_kind for _, action, _ in matches):
         from core.language.concepts import object_class_of
 
@@ -4335,7 +4342,7 @@ def bind_exact_literal_action(
 
         return read_literal_artifact(
             form, said, doc, ahead, written, begins, root, content, action,
-            action_markers={word.i for word in forms}, on_pending=on_pending,
+            action_markers={word.i for word in forms}, recipient=recipients.get(action), on_pending=on_pending,
         )
     observations = held_in(said)
     inputs = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)

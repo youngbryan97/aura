@@ -9,6 +9,7 @@ from core.cognition.what_each_input_is import (
     _argument_metadata,
     _back,
     _could_be,
+    _semantic_type,
     held_in,
     what_each_input_is,
 )
@@ -24,11 +25,42 @@ from core.runtime.argument_types import (
 from core.runtime.pending_arguments import PendingArguments
 
 
+def artifact_recipient(
+    form: Any, root: Any, action: LiteralAction, written: Sequence[tuple[str, str, int, int]],
+    begins: dict[int, int], ahead: int,
+) -> tuple[Any, Any] | None:
+    """Resolve a typed recipient in the double-object construction of one delivery."""
+    info = form.model_fields.get(action.recipient)
+    if info is None or ClauseContent.DIRECT_OPERAND not in _argument_metadata(info):
+        return None
+    kind = _semantic_type(info)
+    if kind is None:
+        return None
+    artifacts = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.lemma_ == action.object_kind]
+    if len(artifacts) != 1:
+        return None
+    artifact, = artifacts
+    recipients = []
+    for word in root.children:
+        if word.i >= artifact.i or word.dep_ not in {"dobj", "obj", "iobj", "dative"}:
+            continue
+        index = begins.get(word.idx - ahead)
+        if index is None:
+            continue
+        sort, value, begin, end = written[index]
+        literal = Held(value, sort, "recipient of the named artifact", "what was said", (begin, end))
+        valid, bound = _could_be(literal, info, kind)
+        if valid:
+            recipients.append((bound, word))
+    return recipients[0] if len(recipients) == 1 else None
+
+
 def read_literal_artifact(
     form: Any, said: str, document: Any, ahead: int,
     written: Sequence[tuple[str, str, int, int]], begins: dict[int, int],
     root: Any, content: str, action: LiteralAction, *,
-    action_markers: Collection[int] = (), on_pending: Callable[[PendingArguments], None] | None = None,
+    action_markers: Collection[int] = (), recipient: tuple[Any, Any] | None = None,
+    on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Project independent properties while keeping scope on the requested object."""
     artifacts = [word for word in root.children if word.dep_ in {"dobj", "obj"}
@@ -56,6 +88,14 @@ def read_literal_artifact(
             covered.add(word.i)
     nested_owners = {}
     supplied = {}
+    if action.recipient is not None:
+        if recipient is None:
+            return None, operation, "The artifact needs one proven recipient."
+        value, address = recipient
+        supplied[action.recipient] = value
+        covered.add(address.i)
+        covered.update(word.i for word in address.children
+                       if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     identified_by: set[int] = set()
     for name, info in fields.items():
         metadata = _argument_metadata(info)
@@ -181,11 +221,18 @@ def read_literal_artifact(
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request contains an unverified qualifier."
-    if content not in supplied:
-        question = getattr(form, "literal_content_question", "What exact words should the artifact carry?")
+    missing = frozenset({content, *action.required_inputs}) - supplied.keys()
+    if missing:
+        question = (getattr(form, "literal_content_question", "What exact words should the artifact carry?")
+                    if missing == {content} else "The request still needs " + ", ".join(sorted(missing)) + ".")
         if on_pending is not None:
-            on_pending(PendingArguments(operation, supplied, frozenset({content}), question))
+            on_pending(PendingArguments(operation, supplied, missing, question))
         return None, operation, question
+    if action.fixed_input is not None:
+        field, value = action.fixed_input
+        if field not in fields or field in supplied and supplied[field] != value:
+            return None, operation, "The request has a conflicting action selector."
+        supplied[field] = value
     return supplied, operation, ""
 
 

@@ -186,6 +186,7 @@ class LiteralAction:
     fixed_input: tuple[str, str] | None = None
     required_inputs: tuple[str, ...] = ()
     manner: tuple[str, ...] = ()
+    recipient: str | None = None
 
     def __post_init__(self) -> None:
         for name in (self.predicate, self.particle or self.predicate, *self.manner):
@@ -203,6 +204,8 @@ class LiteralAction:
             raise ValueError("a literal action selector needs a field and a fixed value")
         if any(not name.isidentifier() for name in self.required_inputs):
             raise ValueError("a literal action requirement must name an input field")
+        if self.recipient is not None and (not self.object_kind or not self.recipient.isidentifier() or self.to_caller):
+            raise ValueError("an addressed artifact needs one declared recipient field")
 
     @property
     def option_fields(self) -> tuple[str, ...]:
@@ -218,6 +221,7 @@ class LiteralAction:
             "requiresOption": self.requires_option, "objectKind": self.object_kind, "fixedInput": self.fixed_input,
             "requiredInputs": self.required_inputs,
             **({"manner": self.manner} if self.manner else {}),
+            **({"recipient": self.recipient} if self.recipient is not None else {}),
         }]}
 
 
