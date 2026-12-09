@@ -1048,8 +1048,15 @@ async def _run_chat_turn_memory_log_item(
         from core.runtime.conversation_support import record_conversation_experience
 
         if not bool(payload.get("experience_recorded")):
-            await record_conversation_experience(user_message, aura_response, principal_id=user_id or None,
-                                                 tool_receipts=receipts)
+            from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+            from core.runtime.principal_context import relational_principal_scope
+
+            # The worker can drain turns from a different request than the one that started it.
+            scope = SharedPastScope(session_id, user_id, principal_surface)
+            with bind_shared_past_scope(scope), relational_principal_scope(user_id):
+                await record_conversation_experience(
+                    user_message, aura_response, principal_id=user_id, tool_receipts=receipts,
+                )
             watch_a_typed_exchange(user_id, user_message, aura_response)  # her model of them: a typed turn runs no phase
             await asyncio.to_thread(hear_what_she_said_she_cannot, user_message, aura_response, receipts)
             if admission.ok and not local_rejection and relational is not None and len(window) > 1:

@@ -749,7 +749,9 @@ async def record_conversation_experience(
             is_self_condition_turn,
         )
 
-        learning_admission = assess_conversation_learning_admission(user_input, aura_response, tool_receipts=tool_receipts)
+        learning_admission = await asyncio.to_thread(
+            assess_conversation_learning_admission, user_input, aura_response, tool_receipts=tool_receipts,
+        )
         if not learning_admission.ok:
             logger.warning(
                 "Not learning from this reply (%s); recording the exchange for "
@@ -809,7 +811,7 @@ async def record_conversation_experience(
                 reasons=learning_admission.reasons,
             )
             return
-        self_condition_grounded = bool(is_self_condition_turn(user_input))
+        self_condition_grounded = await asyncio.to_thread(is_self_condition_turn, user_input)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         _record_conversation_degradation(
             exc,
@@ -948,6 +950,15 @@ async def record_conversation_experience(
         try:
             episodic = service_access.optional_service("episodic_memory", default=None)
             if episodic and hasattr(episodic, "record_episode_async"):
+                from core.conversation.our_shared_past import current_shared_past_scope
+
+                scope = current_shared_past_scope()
+                metadata = {"conversation_turn": True, "principal_id": user_id}
+                if scope is not None:
+                    metadata.update(
+                        session_id=scope.session_id, principal_id=scope.principal_id,
+                        principal_surface=scope.principal_surface,
+                    )
                 await episodic.record_episode_async(
                     context=f"User said: {str(user_input).strip()}",
                     action=f"Aura replied: {str(aura_response).strip()}",
@@ -960,6 +971,7 @@ async def record_conversation_experience(
                         "Conversational exchanges should remain available as lived context, not just transcript data.",
                     ],
                     importance=importance,
+                    metadata=metadata,
                 )
         except (RuntimeError, AttributeError, TypeError) as exc:
             _record_conversation_degradation(

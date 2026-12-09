@@ -14214,12 +14214,23 @@ async def test_memory_outbox_applies_complete_conversation_experience_once(monke
     import threading
 
     from core.conversation import response_reliability
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope, current_shared_past_scope
+    from core.runtime.principal_context import current_relational_principal, relational_principal_scope
     from core.memory import chat_turn_logger
     from core.runtime import conversation_support
     from interface.routes import chat as chat_routes
 
     logged = AsyncCallFixture(return_value=True)
-    experience = AsyncCallFixture()
+    outer = SharedPastScope("other-session", "someone-else", "paired_device")
+
+    def check_experience(*_args, **_kwargs):
+        scope = current_shared_past_scope()
+        assert (scope.session_id, scope.principal_id, scope.principal_surface) == (
+            "durable-effects", "bryan", "owner",
+        )
+        assert current_relational_principal() == "bryan"
+
+    experience = AsyncCallFixture(side_effect=check_experience)
     loop_thread = threading.get_ident()
     receipts = [{"tool": "get_status", "ok": True, "summary": "Worker ready"}]
     read_admission = response_reliability.assess_conversation_learning_admission
@@ -14245,20 +14256,24 @@ async def test_memory_outbox_applies_complete_conversation_experience_once(monke
         _coordinator,
     )
 
-    outcome, error = await chat_routes._run_chat_turn_memory_log_item(
-        {
-            "user_content": "Carry this turn into the rest of the system.",
-            "aura_content": "I will apply it through one durable post-turn owner.",
-            "session_id": "durable-effects",
-            "origin": "desktop_ui",
-            "principal_id": "bryan",
-            "principal_surface": "owner",
-            "operation_id": "durable-effects:exchange:r1",
-            "exchange_id": "exchange",
-            "revision": 1,
-            "tool_receipts_json": json.dumps(receipts),
-        }
-    )
+    with bind_shared_past_scope(outer), relational_principal_scope(outer.principal_id):
+        outcome, error = await chat_routes._run_chat_turn_memory_log_item(
+            {
+                "user_content": "Carry this turn into the rest of the system.",
+                "aura_content": "I will apply it through one durable post-turn owner.",
+                "session_id": "durable-effects",
+                "origin": "desktop_ui",
+                "principal_id": "bryan",
+                "principal_surface": "owner",
+                "operation_id": "durable-effects:exchange:r1",
+                "exchange_id": "exchange",
+                "revision": 1,
+                "tool_receipts_json": json.dumps(receipts),
+            }
+        )
+
+        assert current_shared_past_scope() is outer
+        assert current_relational_principal() == outer.principal_id
 
     assert (outcome, error) == ("completed", "")
     logged.assert_awaited_once()

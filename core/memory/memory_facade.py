@@ -1579,6 +1579,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
     ) -> bool:
         """Compatibility API for legacy callers expecting async long-term memory writes."""
         payload = self._merge_unity_metadata(metadata)
+        scope = current_shared_past_scope()
+        if scope is not None and (payload.get("conversation_turn") or payload.get("conversation_lane")):
+            payload.update(
+                principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+                session_id=scope.session_id,
+            )
 
         payload = self._stamp_welfare_context(payload)
         payload = _stamp_felt(payload)

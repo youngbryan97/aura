@@ -1086,10 +1086,21 @@ async def test_legacy_query_reads_committed_records_with_exact_metadata_and_cust
         {"id": "legacy", "text": "The fern grew a new leaf.", "metadata": {**own, "timestamp": 5.0}},
         {"id": "unrelated", "text": "Different chat.", "metadata": {**own, "session_id": "other", "timestamp": 40.0}},
     ])
-    with bind_shared_past_scope(scope):
-        assert await facade.add_memory("Watered the fern.", {**own, "record_id": "kept", "timestamp": 10.0})
+    foreign = SharedPastScope(scope.session_id, "guest", "paired_device")
+    with bind_shared_past_scope(foreign):
+        # Durable custody follows the admitted turn even if payload claims the owner's scope.
         assert await facade.add_memory(
-            "Foreign fern entry.", {**own, "record_id": "foreign", "principal_id": "guest", "timestamp": 30.0},
+            "Foreign fern entry.", {**own, "record_id": "foreign", "timestamp": 30.0},
+        )
+        [record] = await facade.query_memory("type:narrative_journal", limit=5)
+        assert record["id"] == "foreign"
+        assert record["metadata"]["principal_id"] == foreign.principal_id
+        assert record["metadata"]["principal_surface"] == foreign.principal_surface
+    with bind_shared_past_scope(scope):
+        assert await facade.add_memory(
+            "Watered the fern.", {
+                "type": "narrative_journal", "conversation_turn": True, "record_id": "kept", "timestamp": 10.0,
+            },
         )
         assert await facade.add_memory(
             "Narrative journal is mentioned here.", {
