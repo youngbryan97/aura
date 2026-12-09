@@ -167,16 +167,10 @@ def test_executive_receipt_failure_preserves_user_response_lane(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_parallel_branch_failure_keeps_deliberate_route_foreground(monkeypatch):
+def test_a_deliberate_route_runs_nothing_beside_the_turn():
+    """Routing used to start a parallel branch that had her model write three hypotheses beside each deliberate turn,
+    and nothing read them (removed in ff2471fa8, 6 December 2026). The route is still deliberate, and no branch runs."""
     async def scenario():
-        original_sleep = asyncio.sleep
-
-        async def no_delay(_seconds):
-            await original_sleep(0)
-
-        tracker = get_degradation_tracker()
-        tracker.reset()
-        monkeypatch.setattr(routing_module.asyncio, "sleep", no_delay)
         phase = CognitiveRoutingPhase(RouteContainer())
         phase.parallel_stream = ParallelStreamFails()
 
@@ -186,18 +180,10 @@ def test_parallel_branch_failure_keeps_deliberate_route_foreground(monkeypatch):
                 "trace the root cause, and propose a durable fix across the routing path."
             )
         )
-        for _ in range(3):
-            await original_sleep(0)
-            if phase.parallel_stream.calls:
-                break
+        await asyncio.sleep(0)
 
-        assert phase.parallel_stream.calls == 1
+        assert phase.parallel_stream.calls == 0
         assert result.cognition.current_mode == CognitiveMode.DELIBERATE
-        assert any(
-            "parallel thought branch failure" in record.action
-            for record in tracker.recent(subsystem="cognitive_routing")
-        )
-        tracker.reset()
 
     asyncio.run(scenario())
 

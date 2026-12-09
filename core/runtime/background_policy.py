@@ -149,6 +149,17 @@ _USER_FACING_ORIGIN_TOKENS = frozenset({
     "test",
 })
 
+#: Origins of a cycle that carries no request: her phases run over her state and nothing is asked or answered.
+#: With no words such a cycle has nothing to route and nothing to reply to, and the last message in working memory,
+#: which a phase would otherwise take up in its place, belongs to an earlier turn.
+ASKS_NOTHING_ORIGINS = frozenset({"resting_cycle"})
+
+
+def asks_nothing(origin: Any) -> bool:
+    """Whether ``origin`` is a cycle that carries no request (see ``ASKS_NOTHING_ORIGINS``)."""
+    return normalize_origin(origin) in ASKS_NOTHING_ORIGINS
+
+
 _BACKGROUND_ORIGIN_HINTS = frozenset({
     "affect",
     "autonomous",

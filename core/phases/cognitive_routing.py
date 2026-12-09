@@ -5,6 +5,7 @@ from typing import Any
 
 from core.conversation.request_mood import assess_request_mood
 from core.language.semantic_work import build_semantic_work_contract
+from core.runtime.background_policy import asks_nothing
 from core.runtime.cognitive_execution_scope import (
     CognitiveExecutionScope,
     bound_cognitive_execution_scope,
@@ -414,6 +415,10 @@ class CognitiveRoutingPhase(BasePhase):
 
         last_msg, user_origins = self._execute_last_msg(state)
         active_objective = state.cognition.current_objective or objective
+        if not active_objective and asks_nothing(state.cognition.current_origin):
+            # A resting cycle has no words. Without this the text below falls back to the last message in working
+            # memory and takes that message's origin, so a person's last request was routed again, as theirs.
+            return state
         active_origin = (
             (state.cognition.current_origin if active_objective else None)
             or (last_msg.get("origin") if last_msg else None)

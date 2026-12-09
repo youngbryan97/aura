@@ -87,3 +87,30 @@ def test_the_catalog_still_conforms_after_a_scope_reload():
     assert inspect.isclass(skill) and issubclass(skill, ReloadedBase), (
         "this is the exact check the capability engine fail-closed on"
     )
+
+
+def test_a_module_whose_class_the_container_holds_an_instance_of_is_refused(monkeypatch):
+    """6 December 2026: a reload of every module left the container holding an ExecutiveAuthority from the old class,
+    and every isinstance check against the new one failed until restart."""
+    import sys
+    import types
+
+    from core.container import ServiceContainer
+
+    module = types.ModuleType("aura_reload_probe_held")
+
+    class HeldByTheContainer:
+        """Stands for a service class: built once, held by the container, outliving any reload of its module."""
+
+    HeldByTheContainer.__module__ = module.__name__
+    module.HeldByTheContainer = HeldByTheContainer
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    ServiceContainer.register_instance("aura_reload_probe_held", HeldByTheContainer(), required=False)
+    try:
+        reloader = HotReloader()
+        reason = reloader._anchor_reason(module.__name__, reloader._held_by_the_container())
+        assert "aura_reload_probe_held" in reason and "HeldByTheContainer" in reason
+        assert reloader._anchor_reason("aura_reload_probe_elsewhere", reloader._held_by_the_container()) == ""
+    finally:
+        ServiceContainer.unregister("aura_reload_probe_held")
+    assert HotReloader()._held_by_the_container().get(module.__name__) is None

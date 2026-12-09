@@ -269,6 +269,40 @@ class HotReloader:
                     )
         return ""
 
+    @staticmethod
+    def _held_by_the_container() -> Dict[str, str]:
+        """Why each module that built an instance the service container holds may not be reloaded, by module.
+
+        MEASURED live 6 December 2026: ``HotReload[all]`` reloaded 755 modules at 09:48, and from 09:50 every call
+        to ``get_executive_authority`` failed ``isinstance(held, ExecutiveAuthority)``. The container still held the
+        instance built from the old class; the name now meant the new one. Each call built a throwaway authority and
+        the container refused it, 125 times an error in her log by 9 December, and her decisions ran on objects no
+        one kept. Reloading the module bought nothing for that instance either: it keeps the old class's methods.
+
+        The subclass check cannot see this. ``ExecutiveAuthority`` has no subclasses; what outlives the reload is an
+        instance, and the service container is where her long-lived instances are held. Read once per reload.
+        """
+
+        try:
+            from core.container import ServiceContainer
+
+            rows = ServiceContainer.describe_registrations()
+        except (ImportError, AttributeError, RuntimeError, TypeError) as exc:
+            logger.debug("the container could not say what it holds (%s: %s)", type(exc).__name__, exc)
+            return {}
+        held: Dict[str, str] = {}
+        for row in rows:
+            if row.get("implementation_kind") == "instance_class" and row.get("module"):
+                held.setdefault(
+                    str(row["module"]),
+                    f"the service container holds '{row['name']}', a {row.get('implementation')} built from it",
+                )
+        return held
+
+    def _anchor_reason(self, module_name: str, held: Dict[str, str]) -> str:
+        """Why reloading this module would leave something bound to a class it replaces, or "" when nothing is."""
+        return self._inheritance_anchor_reason(module_name) or held.get(module_name, "")
+
     def _unmatched_prefixes(self, scopes: tuple[str, ...] | List[str]) -> List[str]:
         """Declared prefixes that name a module which does not exist.
 
@@ -371,6 +405,7 @@ class HotReloader:
             len(modules),
         )
 
+        held = self._held_by_the_container()
         for module_name in modules:
             if self._is_protected(module_name):
                 result.skipped.append(module_name)
@@ -381,15 +416,15 @@ class HotReloader:
                 result.skipped.append(module_name)
                 continue
 
-            anchor = self._inheritance_anchor_reason(module_name)
+            anchor = self._anchor_reason(module_name, held)
             if anchor:
                 result.skipped.append(module_name)
                 result.orphan_risks.append({"module": module_name, "reason": anchor})
                 logger.warning(
                     "HotReload: refusing to reload %s — %s. Reloading it "
-                    "would leave every existing subclass bound to the old "
-                    "class object, and identity checks against the new one "
-                    "would fail until restart.",
+                    "would leave that bound to the old class object, and "
+                    "identity checks against the new one would fail until "
+                    "restart.",
                     module_name,
                     anchor,
                 )
@@ -480,7 +515,7 @@ class HotReloader:
         # likely way to reach a base class deliberately, and it is exactly as
         # destructive: `core/skills/base_skill.py` reloaded alone orphans all
         # 84 skills and fails every capability check until restart.
-        anchor = self._inheritance_anchor_reason(module_name)
+        anchor = self._anchor_reason(module_name, self._held_by_the_container())
         if anchor:
             result.skipped.append(module_name)
             result.orphan_risks.append({"module": module_name, "reason": anchor})

@@ -17,9 +17,11 @@ from core.runtime import background_policy, response_policy
 class _Brain:
     def __init__(self):
         self.calls = []
+        self.objectives = []
 
     async def think(self, objective=None, context=None, mode=None, origin=None, **kwargs):
         self.calls.append(origin)
+        self.objectives.append(objective)
         cognitive_engine.note_thought_committed()
         return SimpleNamespace(content="")
 
@@ -66,3 +68,24 @@ def test_a_resting_cycle_asks_nothing_of_her_model():
         resting_rhythm.RESTING_OBJECTIVE, origin="resting_cycle") == "resting_cycle"
     assert not background_policy.is_background_origin("resting_cycle")
     assert not background_policy.is_user_facing_origin("resting_cycle")
+
+
+def test_a_resting_cycle_is_handed_no_words(monkeypatch):
+    """A sentence handed to the cycle was searched for in her memory every five minutes, as if she had thought it."""
+    rhythm, brain = _rhythm(monkeypatch)
+    assert asyncio.run(rhythm.maybe_rest()) is True
+    assert brain.objectives == [""]
+
+
+def test_a_cycle_with_no_words_routes_nothing_from_an_earlier_turn():
+    """Routing fell back to the last message when it had no objective, and took that message's origin with it."""
+    from core.phases.cognitive_routing import CognitiveRoutingPhase
+    from core.state.aura_state import AuraState
+
+    state = AuraState.default()
+    state.cognition.working_memory.append({"role": "user", "content": "Delete the drafts folder.", "origin": "user"})
+    state.cognition.current_objective = ""
+    state.cognition.current_origin = "resting_cycle"
+    routed = asyncio.run(CognitiveRoutingPhase(SimpleNamespace(get=lambda *a, **k: None)).execute(state, objective=""))
+    assert routed is state
+    assert routed.cognition.current_objective == "" and routed.cognition.current_origin == "resting_cycle"

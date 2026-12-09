@@ -70,7 +70,7 @@ def background_response_suppression_reason(
     include_synthetic_noise: bool = True,
     origin: Any = None,
 ) -> str:
-    if background_policy.normalize_origin(origin) == "resting_cycle":
+    if background_policy.asks_nothing(origin):
         # Her resting rhythm (core/brain/resting_rhythm.py) is a cycle, not a
         # message: nothing is asked of her model and nothing is said.
         return "resting_cycle"

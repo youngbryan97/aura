@@ -13,6 +13,12 @@ her model (the response step says nothing for this origin). It is a cycle, not a
 nothing is written but her state. It is admitted as her other background thought is (memory and failure pressure, a
 person's turn in flight), except that it needs no person present. It never runs in a proof or evaluation runtime, and
 only where her journal runs: the live desktop runtime, not the subject harnesses experiments drive her through.
+
+It is handed no words. It used to be handed a sentence addressed to her model ("A quiet moment with nothing asked of
+you..."), and her phases read that sentence as what she was thinking about: memory retrieval searched her memory for
+it every five minutes, 9.0 s of recall on 9 December 2026 to find what matched a line nobody said. With no words, the
+phases that read words have nothing to read and stop there (routing, retrieval, which falls back to what she perceives),
+and the phases that read her state still run, which is all the cycle was for.
 """
 from __future__ import annotations
 
@@ -28,10 +34,8 @@ RESTING_ORIGIN = "resting_cycle"
 RESTING_INTERVAL_S = 300.0
 #: How often the rhythm looks.
 _LOOK_EVERY_S = 60.0
-RESTING_OBJECTIVE = (
-    "A quiet moment with nothing asked of you. Nothing needs saying; let what has happened since your last "
-    "thought settle."
-)
+#: Nothing is asked: a resting cycle reads her state, not a sentence.
+RESTING_OBJECTIVE = ""
 
 
 class RestingRhythm:
