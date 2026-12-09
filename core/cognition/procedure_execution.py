@@ -27,7 +27,7 @@ from core.cognition.procedure import (
 )
 from core.cognition.tool_plan import Execution, Executor, Op, Plan, PlanFailed, Step
 from core.cognition.procedure_trace import ObservedProcedureInputs, ProcedureTrace
-from core.runtime.evidence_ancestry import UNKNOWN_ROOT, note_evidence, observe_evidence
+from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, note_evidence, observe_evidence
 from core.verify.invariants import invariant
 
 
@@ -52,6 +52,9 @@ class ProcedureStepResult:
     event_id: int = 0
     trace_errors: tuple[str, ...] = ()
     evidence_roots: frozenset[str] = frozenset()
+    state_reads: tuple[str, ...] = ()
+    context_reads: tuple[str, ...] = ()
+    input_writers: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +66,7 @@ class ProcedureExecution:
     steps: tuple[ProcedureStepResult, ...]
     execution: Execution
     closed_types_checked: bool = False
+    state_sources: dict[str, frozenset[str]] | None = None
 
     @property
     def completed(self) -> bool:
@@ -184,6 +188,7 @@ def execute_procedure(
     state_sources: Mapping[str, frozenset[str]] | None = None,
     context_sources: Mapping[str, frozenset[str]] | None = None,
     step_postconditions: Sequence[tuple[Precondition, ...]] = (),
+    require_owned_inputs: bool = False,
 ) -> ProcedureExecution:
     """Run a registered composition with caller-supplied backend capabilities.
 
@@ -191,10 +196,13 @@ The call budget equals the finite program's leaf count. No elapsed timer
 truncates it. Backend resource limits and cancellation remain in force.
 Execution completion is not a correctness observation for ``record_use``.
 External effects cannot be rolled back by discarding the local state.
+Owned-input execution exposes only declared state and caller-owned context.
 """
 
     if type(closed_types) is not bool:
         raise ValueError("closed type mode must be boolean")
+    if type(require_owned_inputs) is not bool:
+        raise ValueError("owned input mode must be boolean")
     handlers = dict(backends)
     events = _events(registry, procedure_id, handlers, checks=len(step_postconditions))
     if closed_types:
@@ -216,19 +224,32 @@ External effects cannot be rolled back by discarding the local state.
     instructions: list[Step] = []
     trace = ProcedureTrace(event_graph if event_graph is not None else get_event_graph(), parent_events)
 
+    def dependency_reads(state_view: ObservedProcedureInputs, context_view: ObservedProcedureInputs) -> dict[str, Any]:
+        keys = tuple(sorted(state_view.keys_read))
+        return {
+            "state_reads": keys,
+            "context_reads": tuple(sorted(context_view.keys_read)),
+            "input_writers": tuple((key, trace.writers[key]) for key in keys if key in trace.writers),
+        }
+
     def invoke(procedure: Procedure, state: Mapping[str, Any]) -> dict[str, Any]:
         nonlocal current
         started = time.monotonic()
+        allowed = procedure.signature.keys
+        inputs = {key: value for key, value in state.items() if key in allowed} if require_owned_inputs else dict(state)
         observed_state = ObservedProcedureInputs(
-            deepcopy(dict(state)), namespace="procedure:state:", owner=procedure.procedure_id,
+            deepcopy(inputs), namespace="procedure:state:", owner=procedure.procedure_id,
             source_roots=state_roots,
+            allowed_keys=allowed if require_owned_inputs else None,
         )
         context_snapshot = {
             key: deepcopy(value) if key in request_roots else value for key, value in request_context.items()
+            if not require_owned_inputs or _known_non_model_roots(request_roots.get(key))
         }
         observed_context = ObservedProcedureInputs(
             context_snapshot, namespace="procedure:context:", owner=procedure.procedure_id,
             source_roots=request_roots,
+            allowed_keys=frozenset(context_snapshot) if require_owned_inputs else None,
         )
         ancestry = None
         try:
@@ -238,8 +259,14 @@ External effects cannot be rolled back by discarding the local state.
                 note_evidence(frozenset(value_roots))
                 if not procedure.signature.matches(observed_state):
                     raise PlanFailed(f"{procedure.procedure_id}: preconditions do not match")
+                if require_owned_inputs and allowed and not _known_non_model_roots(ancestry.snapshot()):
+                    raise PlanFailed(f"{procedure.procedure_id}: preconditions lack owned evidence")
                 result = handlers[procedure.backend](procedure, observed_state, observed_context)
             roots = ancestry.snapshot() or frozenset({UNKNOWN_ROOT})
+            if require_owned_inputs and (MODEL_ROOT in roots or (
+                UNKNOWN_ROOT in roots and (observed_state.keys_read or observed_context.keys_read)
+            )):
+                raise PlanFailed(f"{procedure.procedure_id}: result depends on an unavailable or unowned input")
             if not isinstance(result, BackendResult) or not isinstance(result.outputs, Mapping):
                 raise TypeError("procedure backend must return explicit BackendResult outputs")
             outputs = deepcopy(dict(result.outputs))
@@ -247,6 +274,7 @@ External effects cannot be rolled back by discarding the local state.
             if outputs.keys() - declared:
                 raise PlanFailed(f"{procedure.procedure_id}: undeclared output writes")
             _check_effects(procedure, outputs)
+            dependencies = dependency_reads(observed_state, observed_context)
             current = {**state, **outputs}
             state_roots.update(dict.fromkeys(outputs, roots))
             trace_result = trace.record(
@@ -256,6 +284,7 @@ External effects cannot be rolled back by discarding the local state.
             records.append(ProcedureStepResult(
                 procedure.procedure_id, procedure.backend, tuple(outputs), result.evidence,
                 event_id=trace_result.event_id, trace_errors=trace_result.errors, evidence_roots=roots,
+                **dependencies,
             ))
             return current
         except Exception as exc:
@@ -268,6 +297,7 @@ External effects cannot be rolled back by discarding the local state.
             records.append(ProcedureStepResult(
                 procedure.procedure_id, procedure.backend, error=error,
                 event_id=trace_result.event_id, trace_errors=trace_result.errors, evidence_roots=roots,
+                **dependency_reads(observed_state, observed_context),
             ))
             raise
 
@@ -278,7 +308,10 @@ External effects cannot be rolled back by discarding the local state.
         with observe_evidence(propagate=False) as ancestry:
             matches = procedure.signature.matches(observed)
         if matches:
-            guard_roots.append(ancestry.snapshot())
+            roots = ancestry.snapshot()
+            if require_owned_inputs and procedure.signature.keys and not _known_non_model_roots(roots):
+                raise PlanFailed(f"{procedure.procedure_id}: composition preconditions lack owned evidence")
+            guard_roots.append(roots)
         return matches
 
     def validates(state: Mapping[str, Any], procedure: Procedure, items: tuple[Precondition, ...]) -> bool:
@@ -319,7 +352,11 @@ External effects cannot be rolled back by discarding the local state.
     execution = Executor().run(
         plan, tools=tools, permitted=frozenset(tools), bindings={"state": current},
     )
-    return ProcedureExecution(procedure_id, current, tuple(records), execution, closed_types)
+    return ProcedureExecution(procedure_id, current, tuple(records), execution, closed_types, state_roots)
+
+
+def _known_non_model_roots(roots: frozenset[str] | None) -> bool:
+    return bool(roots and MODEL_ROOT not in roots and UNKNOWN_ROOT not in roots)
 
 
 @invariant(

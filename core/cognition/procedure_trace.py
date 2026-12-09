@@ -42,11 +42,13 @@ class ObservedProcedureInputs(Mapping[str, Any]):
     def __init__(
         self, values: Mapping[str, Any], *, namespace: str, owner: str,
         source_roots: Mapping[str, frozenset[str]] | None = None,
+        allowed_keys: frozenset[str] | None = None,
     ) -> None:
         self._values = values
         self._source_roots = source_roots or {}
         self._namespace = namespace
         self._owner = owner
+        self._allowed_keys = allowed_keys
         self.dependencies: dict[str, ReadDependency] = {}
         self.keys_read: set[str] = set()
         self.errors: set[str] = set()
@@ -71,6 +73,9 @@ class ObservedProcedureInputs(Mapping[str, Any]):
 
     def __getitem__(self, key: str) -> Any:
         self.keys_read.add(key)
+        if self._allowed_keys is not None and key not in self._allowed_keys:
+            self._record(key, None, present=False)
+            raise PermissionError(f"{self._owner}: an input is outside the delegated contract")
         if key not in self._values:
             self._record(key, None, present=False)
             raise KeyError(key)

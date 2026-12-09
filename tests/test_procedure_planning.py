@@ -216,6 +216,62 @@ def test_already_satisfied_goal_is_rechecked_against_execution_state():
     assert not execute_procedure_plan(registry, plan, {}, backends={}).completed
 
 
+def test_owned_procedure_chain_delegates_only_declared_inputs_and_retains_actual_writers(tmp_path):
+    from core.runtime.evidence_ancestry import MODEL_ROOT
+
+    registry = ProcedureRegistry()
+    source = tmp_path / "readings.txt"
+    source.write_text("4\n7\n")
+    fetch = _register(registry, "read observations", (Precondition("source", "string"),),
+                      (Effect("observations", "integer_sequence"),))
+    summarize = _register(registry, "sum observations", (Precondition("observations", "integer_sequence"),),
+                          (Effect("answer", "integer"),), backend=Backend.FLOOR)
+    initial = {"source": str(source), "private": "outside the delegated task"}
+    task = (Precondition("answer", "integer", 11),)
+    plan = _plan(registry, initial, task)
+    executed = []
+
+    def read(procedure, state, _context):
+        executed.append(procedure.procedure_id)
+        assert tuple(state) == ("source",)
+        assert state["source"] == str(source)
+        return BackendResult({"observations": [int(line) for line in source.read_text().splitlines()]})
+
+    def sum_values(procedure, state, _context):
+        executed.append(procedure.procedure_id)
+        return BackendResult({"answer": sum(state["observations"])})
+
+    backends = {Backend.TOOL: read, Backend.FLOOR: sum_values}
+    owned = {"source": frozenset({"owner-observation"}), "private": frozenset({MODEL_ROOT})}
+    run = execute_procedure_plan(registry, plan, initial, backends=backends, state_sources=owned,
+                                 closed_types=True, require_owned_inputs=True)
+    assert run.completed and executed == [fetch.procedure_id, summarize.procedure_id]
+    first, second = run.execution.steps
+    assert first.state_reads == ("source",) and not first.input_writers
+    assert second.state_reads == ("observations",)
+    assert second.input_writers == (("observations", first.event_id),) and first.event_id
+    assert run.execution.state_sources["answer"] == owned["source"]
+
+    executed.clear()
+    unowned = execute_procedure_plan(registry, plan, initial, backends=backends, require_owned_inputs=True)
+    assert not unowned.completed and not executed
+
+    def reach_for_private(_procedure, state, _context):
+        state.get("private")
+        pytest.fail("backend read state outside its delegation")
+
+    backends[Backend.FLOOR] = reach_for_private
+    refused = execute_procedure_plan(registry, plan, initial, backends=backends, state_sources=owned,
+                                     require_owned_inputs=True)
+    assert not refused.completed and "answer" not in refused.execution.resulting_state
+    assert "outside the delegated contract" in refused.execution.steps[-1].error
+
+    prefilled = {"answer": 11}
+    already = _plan(registry, prefilled, task)
+    assert not execute_procedure_plan(registry, already, prefilled, backends={},
+                                      require_owned_inputs=True).completed
+
+
 def test_registry_refresh_supplies_recently_learned_procedures():
     registry = ProcedureRegistry()
     registry.keep_current_with(lambda: _register(registry, "new", writes=(Effect("answer", "integer"),)))

@@ -515,6 +515,24 @@ its display budget carries an explicit partial result. The completion field is
 bound to the response digest and checked at outer delivery. Literal body data
 stays inside the code block even when it contains shorter Markdown fences.
 
+### Composition and delegation
+
+One owner-chat request can group a distinct file read and registered
+computations. Each member retains its capability contract, exact clause,
+and effect scope. The runtime reserves the group before running members and
+records each outcome. A group containing a write stays open before any
+member runs. The owner-ingress test uses a temporary file and a registered
+calculation, and retrying the exchange replays the result once.
+
+The shared procedure executor also supports a narrower delegation contract
+for dependent chains, now used by Floor. A backend receives only declared
+state inputs and context with known non-model evidence. The procedure records
+which keys it read and which earlier execution wrote them. An outcome must
+carry owned evidence before it can satisfy a goal in this mode. A controlled
+file-to-computation chain verifies transitive evidence and blocks an
+undeclared input. Automatically composing new provider chains for ordinary
+chat still requires further integration.
+
 ## Coverage of the symbolic architecture
 
 | Phase | Exercised capability | Work still open |

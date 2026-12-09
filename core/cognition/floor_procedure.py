@@ -87,6 +87,7 @@ def analyze_observed_floor_problem(
     worked = execute_procedure_plan(
         registry, plan, initial, backends=backends, closed_types=True,
         state_sources={FLOOR_REQUEST: roots},
+        require_owned_inputs=True,
     )
     if worked.execution is None:
         unprovided = ", ".join(item.key for item in plan.requirements_without_provider())

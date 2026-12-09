@@ -28,6 +28,7 @@ from core.cognition.procedure_execution import (
     BackendResult,
     ProcedureExecution,
     _executable_procedure_ids,
+    _known_non_model_roots,
     execute_procedure,
 )
 from core.verify.invariants import invariant
@@ -377,6 +378,7 @@ def execute_procedure_plan(
     closed_types: bool = False,
     state_sources: Mapping[str, frozenset[str]] | None = None,
     context_sources: Mapping[str, frozenset[str]] | None = None,
+    require_owned_inputs: bool = False,
 ) -> ProcedureGoalExecution:
     """Run through the shared executor and check the task's actual final state.
 
@@ -386,6 +388,13 @@ def execute_procedure_plan(
 
     if type(closed_types) is not bool:
         raise ValueError("closed type mode must be boolean")
+    if type(require_owned_inputs) is not bool:
+        raise ValueError("owned input mode must be boolean")
+
+    def established(values: Mapping[str, Any], sources: Mapping[str, frozenset[str]] | None) -> bool:
+        return all(item.satisfied_by(values) and (
+            not require_owned_inputs or _known_non_model_roots((sources or {}).get(item.key))
+        ) for item in plan.requirements)
     if closed_types:
         for item in plan.requirements:
             validate_structural_declaration(item.kind, item.equals)
@@ -393,7 +402,7 @@ def execute_procedure_plan(
         return ProcedureGoalExecution(plan, None, False)
     if not plan.procedure_ids:
         return ProcedureGoalExecution(
-            plan, None, all(item.satisfied_by(state) for item in plan.requirements),
+            plan, None, established(state, state_sources),
         )
     plan.verify_bindings(registry)
     parts = [registry.get(identity) for identity in plan.procedure_ids]
@@ -404,10 +413,11 @@ def execute_procedure_plan(
         registry, procedure.procedure_id, state, backends=backends, context=context,
         closed_types=closed_types, state_sources=state_sources, context_sources=context_sources,
         step_postconditions=_checkpoints(plan, parts),
+        require_owned_inputs=require_owned_inputs,
     )
     return ProcedureGoalExecution(
         plan, execution,
-        all(item.satisfied_by(execution.resulting_state) for item in plan.requirements),
+        established(execution.resulting_state, execution.state_sources),
     )
 
 
