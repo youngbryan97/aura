@@ -430,6 +430,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                     source_metadata TEXT DEFAULT '{}',
                     source_session_id TEXT DEFAULT '',
                     source_exchange_id TEXT DEFAULT '',
+                    source_conversation_scope TEXT NOT NULL DEFAULT '',
                     source_authoritative INTEGER NOT NULL DEFAULT 1,
                     superseded_at REAL DEFAULT 0.0,
                     superseded_by TEXT DEFAULT ''
@@ -463,6 +464,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                 ("source_metadata", "TEXT DEFAULT '{}'"),
                 ("source_session_id", "TEXT DEFAULT ''"),
                 ("source_exchange_id", "TEXT DEFAULT ''"),
+                ("source_conversation_scope", "TEXT NOT NULL DEFAULT ''"),
                 ("source_authoritative", "INTEGER NOT NULL DEFAULT 1"),
                 ("superseded_at", "REAL DEFAULT 0.0"),
                 ("superseded_by", "TEXT DEFAULT ''"),
@@ -483,15 +485,16 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                     logger.info("Schema migration: added %s column", col_name)
                     existing_columns.add(col_name)
 
-            self._migrate_conversation_revision_authority(conn)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_next_decay ON episodes (next_decay_eval)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ep_timestamp ON episodes (timestamp DESC)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ep_importance ON episodes (importance DESC)")
             conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_ep_source_revision ON episodes "
-                "(source, source_session_id, source_exchange_id, source_revision DESC)"
+                "CREATE INDEX IF NOT EXISTS idx_ep_scoped_source_revision ON episodes "
+                "(source, source_session_id, source_exchange_id, "
+                "source_conversation_scope, source_revision DESC)"
             )
             conn.commit()
+            self._migrate_conversation_revision_authority(conn)
             try:
                 conn.execute("PRAGMA wal_checkpoint(FULL)")
                 conn.commit()
@@ -506,22 +509,71 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         return conn
 
     @staticmethod
-    def _migrate_conversation_revision_authority(conn: sqlite3.Connection) -> None:
+    def _conversation_scope(metadata: Mapping[str, Any]) -> str:
+        principal = " ".join(
+            str(metadata.get("principal_id") or metadata.get("user_id") or "").split()
+        )[:160]
+        surface = str(metadata.get("principal_surface") or "").strip().casefold()[:32]
+        return json.dumps([principal, surface]) if principal or surface else ""
+
+    @staticmethod
+    def _episode_metadata(raw: Any) -> dict[str, Any]:
+        try:
+            decoded = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+
+    @classmethod
+    def _existing_episode(
+        cls,
+        conn: sqlite3.Connection,
+        episode_id: str,
+        payload: tuple[str, str, str, bool],
+        *,
+        source: str,
+        source_ref: str,
+        source_revision: int,
+        source_metadata: Mapping[str, Any],
+    ) -> sqlite3.Row | None:
+        row = conn.execute(
+            "SELECT context, action, outcome, success, source, source_ref, "
+            "source_revision, source_metadata, source_authoritative "
+            "FROM episodes WHERE episode_id=?",
+            (episode_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        metadata = cls._episode_metadata(row["source_metadata"])
+        identity_fields = ("session_id", "conversation_exchange_id", "visibility")
+        if (
+            (row["context"], row["action"], row["outcome"], bool(row["success"])) != payload
+            or row["source"] != source
+            or row["source_ref"] != source_ref
+            or int(row["source_revision"] or 0) != source_revision
+            or cls._conversation_scope(metadata) != cls._conversation_scope(source_metadata)
+            or any(metadata.get(key) != source_metadata.get(key) for key in identity_fields)
+        ):
+            raise ValueError("episodic idempotency identity collision")
+        return row
+
+    @classmethod
+    def _migrate_conversation_revision_authority(cls, conn: sqlite3.Connection) -> None:
         """Backfill CP359 chat rows and normalize one winner per exchange."""
 
+        conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
             "SELECT episode_id, timestamp, source_ref, source_revision, "
-            "source_metadata, source_session_id, source_exchange_id "
+            "source_metadata, source_session_id, source_exchange_id, "
+            "source_conversation_scope, source_authoritative, superseded_by "
             "FROM episodes WHERE source='chat_turn_logger'"
         ).fetchall()
-        groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
+        groups: dict[tuple[str, str, str], list[sqlite3.Row]] = {}
         for row in rows:
             session_id = str(row["source_session_id"] or "")[:64]
             exchange_id = str(row["source_exchange_id"] or "")[:128]
-            try:
-                metadata = json.loads(str(row["source_metadata"] or "{}"))
-            except (json.JSONDecodeError, TypeError, ValueError):
-                metadata = {}
+            metadata = cls._episode_metadata(row["source_metadata"])
+            scope = cls._conversation_scope(metadata)
             if not session_id:
                 session_id = str(metadata.get("session_id") or "")[:64]
             if not exchange_id:
@@ -541,14 +593,17 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                 exchange_id = source_ref[len(prefix) : -len(suffix)][:128]
             if not session_id or not exchange_id or revision <= 0:
                 continue
-            conn.execute(
-                "UPDATE episodes SET source_session_id=?, source_exchange_id=? "
-                "WHERE episode_id=?",
-                (session_id, exchange_id, str(row["episode_id"])),
-            )
-            groups.setdefault((session_id, exchange_id), []).append(row)
+            if (session_id, exchange_id, scope) != (
+                row["source_session_id"], row["source_exchange_id"], row["source_conversation_scope"]
+            ):
+                conn.execute(
+                    "UPDATE episodes SET source_session_id=?, source_exchange_id=?, "
+                    "source_conversation_scope=? WHERE episode_id=?",
+                    (session_id, exchange_id, scope, row["episode_id"]),
+                )
+            groups.setdefault((session_id, exchange_id, scope), []).append(row)
 
-        for (session_id, exchange_id), revisions in groups.items():
+        for (session_id, exchange_id, scope), revisions in groups.items():
             winner = max(
                 revisions,
                 key=lambda item: (
@@ -558,13 +613,19 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                 ),
             )
             winner_id = str(winner["episode_id"])
+            if all(
+                bool(row["source_authoritative"]) == (row["episode_id"] == winner_id)
+                and row["superseded_by"] == ("" if row["episode_id"] == winner_id else winner_id)
+                for row in revisions
+            ):
+                continue
             winner_at = float(winner["timestamp"] or 0.0)
             conn.execute(
                 "UPDATE episodes SET source_authoritative=CASE WHEN episode_id=? "
                 "THEN 1 ELSE 0 END, superseded_at=CASE WHEN episode_id=? THEN 0.0 "
                 "ELSE ? END, superseded_by=CASE WHEN episode_id=? THEN '' ELSE ? END "
                 "WHERE source='chat_turn_logger' AND source_session_id=? "
-                "AND source_exchange_id=?",
+                "AND source_exchange_id=? AND source_conversation_scope=?",
                 (
                     winner_id,
                     winner_id,
@@ -573,6 +634,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                     winner_id,
                     session_id,
                     exchange_id,
+                    scope,
                 ),
             )
         conn.commit()
@@ -719,6 +781,9 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         if not context and not action and not outcome:
             return ""
         episode_metadata = dict(metadata or {})
+        source = str(source or "episodic_memory")[:64]
+        source_revision = int(episode_metadata.get("conversation_revision") or 0)
+        payload = (context, action, outcome, bool(success))
         stable_key = str(
             idempotency_key
             or episode_metadata.get("memory_log_operation_id")
@@ -729,20 +794,11 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                 stable_key.encode("utf-8")
             ).hexdigest()[:24]
             with self._get_conn() as conn:
-                existing = conn.execute(
-                    "SELECT context, action, outcome, success, source_authoritative "
-                    "FROM episodes "
-                    "WHERE episode_id = ?",
-                    (episode_id,),
-                ).fetchone()
+                existing = self._existing_episode(
+                    conn, episode_id, payload, source=source, source_ref=stable_key[:160],
+                    source_revision=source_revision, source_metadata=episode_metadata,
+                )
             if existing is not None:
-                if (
-                    str(existing["context"] or "") != context
-                    or str(existing["action"] or "") != action
-                    or str(existing["outcome"] or "") != outcome
-                    or bool(existing["success"]) != bool(success)
-                ):
-                    raise ValueError("episodic idempotency identity collision")
                 return episode_id
         else:
             import uuid
@@ -799,19 +855,23 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                 governance_decision,
             )
             return ""
-        # Rate limiting — prevent flood during rapid tool loops
-        # ISSUE 31 fix: Capture constant timestamp for storage consistency
+        # Debounce unscoped legacy events. A distinct operation or a scoped
+        # record can carry the same words and still represent a separate event.
         now_mono = time.monotonic()
-        if not stable_key and now_mono - self._last_record_time < self._RECORD_COOLDOWN:
-            return ""
-            
-        # Deduplication — check against last episode content (read-only peek)
-        last_episode = self._peek_recent(limit=1)
-        if last_episode:
-            le = last_episode[0]
-            if le.context == context and le.action == action and le.outcome == outcome:
-                return le.episode_id
-                
+        scoped = bool(self._conversation_scope(episode_metadata) or episode_metadata.get("session_id"))
+        if not stable_key and not scoped:
+            if now_mono - self._last_record_time < self._RECORD_COOLDOWN:
+                return ""
+            for previous in self._peek_recent(limit=1):
+                if (
+                    not previous.source_ref
+                    and previous.source == source
+                    and previous.source_revision == source_revision
+                    and previous.source_metadata == episode_metadata
+                    and (previous.context, previous.action, previous.outcome, previous.success) == payload
+                ):
+                    return previous.episode_id
+
         self._last_record_time = now_mono
         now = time.time()  # Epoch timestamp for DB storage
 
@@ -869,9 +929,7 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                 novelty=novelty,
                 source=source,
                 source_ref=stable_key,
-                source_revision=int(
-                    episode_metadata.get("conversation_revision") or 0
-                ),
+                source_revision=source_revision,
                 source_metadata=episode_metadata,
             )
 
@@ -928,35 +986,29 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         lives in exactly one place.
         """
         with self._lock:
-            with self._get_conn() as conn:
-                existing = conn.execute(
-                    "SELECT context, action, outcome, success, source_authoritative "
-                    "FROM episodes "
-                    "WHERE episode_id = ?",
-                    (episode_id,),
-                ).fetchone()
-            if existing is not None:
-                if (
-                    str(existing["context"] or "") != context
-                    or str(existing["action"] or "") != action
-                    or str(existing["outcome"] or "") != outcome
-                    or bool(existing["success"]) != bool(success)
-                ):
-                    raise ValueError("episodic episode identity collision")
-                return False, bool(existing["source_authoritative"])
             max_retries = 3
-            inserted_here = False
+            source_scope = self._conversation_scope(source_metadata)
             source_session_id = str(source_metadata.get("session_id") or "")[:64]
             source_exchange_id = str(
                 source_metadata.get("conversation_exchange_id") or ""
             )[:128]
-            authoritative = True
+            exchange_key = (source_session_id, source_exchange_id, source_scope)
+            source_ref = source_ref[:160]
+            payload = (context, action, outcome, bool(success))
             for attempt in range(max_retries):
+                authoritative = True
+                latest = None
                 try:
                     with self._get_conn() as conn:
                         conn.execute("BEGIN IMMEDIATE")
+                        existing = self._existing_episode(
+                            conn, episode_id, payload, source=source, source_ref=source_ref,
+                            source_revision=source_revision, source_metadata=source_metadata,
+                        )
+                        if existing is not None:
+                            return False, bool(existing["source_authoritative"])
                         if (
-                            str(source or "") == "chat_turn_logger"
+                            source == "chat_turn_logger"
                             and source_session_id
                             and source_exchange_id
                             and source_revision > 0
@@ -965,8 +1017,9 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                                 "SELECT episode_id, source_revision FROM episodes "
                                 "WHERE source='chat_turn_logger' "
                                 "AND source_session_id=? AND source_exchange_id=? "
+                                "AND source_conversation_scope=? "
                                 "ORDER BY source_revision DESC, timestamp DESC LIMIT 1",
-                                (source_session_id, source_exchange_id),
+                                exchange_key,
                             ).fetchone()
                             if latest is not None:
                                 latest_revision = int(latest["source_revision"] or 0)
@@ -982,17 +1035,12 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                                         "superseded_at=?, superseded_by=? "
                                         "WHERE source='chat_turn_logger' "
                                         "AND source_session_id=? AND source_exchange_id=? "
+                                        "AND source_conversation_scope=? "
                                         "AND source_revision < ? AND source_authoritative=1",
-                                        (
-                                            now,
-                                            episode_id,
-                                            source_session_id,
-                                            source_exchange_id,
-                                            source_revision,
-                                        ),
+                                        (now, episode_id, *exchange_key, source_revision),
                                     )
-                        cursor = conn.execute(
-                            """INSERT OR IGNORE INTO episodes
+                        conn.execute(
+                            """INSERT INTO episodes
                                (episode_id, timestamp, context, action, outcome, success,
                                 emotional_valence, arousal, importance, participants,
                                 tools_used, lessons, tags, linked_semantic_ids, decay_rate,
@@ -1000,9 +1048,9 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                                 fidelity, original_valence, reconsolidation_count,
                                 last_reconsolidated, novelty, source, source_ref,
                                 source_revision, source_metadata, source_session_id,
-                                source_exchange_id, source_authoritative, superseded_at,
-                                superseded_by)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                source_exchange_id, source_conversation_scope, source_authoritative,
+                                superseded_at, superseded_by)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (
                                 episode_id, now, context, action, outcome,
                                 int(success), emotional_valence, 0.5, importance,
@@ -1012,35 +1060,16 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                                 json.dumps(qualia_snapshot, cls=_SafeEncoder),
                                 now + 21600,  # First decay evaluation in 6 hours
                                 1.0, original_valence, 0, 0.0, novelty,
-                                str(source or "episodic_memory")[:64],
-                                str(source_ref or "")[:160],
+                                source,
+                                source_ref,
                                 int(source_revision),
                                 json.dumps(source_metadata, cls=_SafeEncoder),
-                                source_session_id,
-                                source_exchange_id,
+                                *exchange_key,
                                 int(authoritative),
                                 0.0 if authoritative else now,
                                 "" if authoritative else str(latest["episode_id"]),
                             ),
                         )
-                        inserted_here = cursor.rowcount == 1
-                        if not inserted_here:
-                            existing = conn.execute(
-                                "SELECT context, action, outcome, success FROM episodes "
-                                "WHERE episode_id = ?",
-                                (episode_id,),
-                            ).fetchone()
-                            if existing is None:
-                                raise RuntimeError(
-                                    "episodic idempotent insert was ignored without an existing row"
-                                )
-                            if (
-                                str(existing["context"] or "") != context
-                                or str(existing["action"] or "") != action
-                                or str(existing["outcome"] or "") != outcome
-                                or bool(existing["success"]) != bool(success)
-                            ):
-                                raise ValueError("episodic episode identity collision")
                     break
                 except sqlite3.OperationalError as e:
                     if "locked" in str(e) and attempt < max_retries - 1:
@@ -1048,9 +1077,6 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
                         time.sleep(0.5 * (2 ** attempt))
                     else:
                         raise
-
-            if not inserted_here:
-                return False, authoritative
 
             if not authoritative:
                 return True, False
@@ -1329,8 +1355,9 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
         source: str,
         session_id: str,
         exchange_id: str,
+        metadata: Mapping[str, Any] | None = None,
     ) -> tuple[str, ...]:
-        """Return audit rows displaced by the current source revision."""
+        """Return audit rows displaced within the same authenticated exchange."""
 
         safe_source = str(source or "")[:64]
         safe_session = str(session_id or "")[:64]
@@ -1341,8 +1368,9 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
             rows = conn.execute(
                 "SELECT episode_id FROM episodes WHERE source=? "
                 "AND source_session_id=? AND source_exchange_id=? "
+                "AND source_conversation_scope=? "
                 "AND source_authoritative=0 ORDER BY source_revision ASC",
-                (safe_source, safe_session, safe_exchange),
+                (safe_source, safe_session, safe_exchange, self._conversation_scope(metadata or {})),
             ).fetchall()
         return tuple(str(row["episode_id"]) for row in rows)
 

@@ -348,6 +348,7 @@ class ChatTurnLogger:
                             exchange_id=str(
                                 episode_metadata.get("conversation_exchange_id") or ""
                             ),
+                            metadata=episode_metadata,
                         )
                     )
                 interpersonal_kwargs = {

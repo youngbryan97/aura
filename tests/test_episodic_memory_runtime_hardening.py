@@ -44,7 +44,8 @@ def test_idempotent_episode_retry_returns_same_committed_row(tmp_path):
     assert json.loads(row["source_metadata"])["origin"] == "desktop_ui"
 
 
-def test_idempotent_episode_insert_is_atomic_across_memory_instances(tmp_path):
+@pytest.mark.parametrize("source", ["episodic_memory", "chat_turn_logger"])
+def test_idempotent_episode_insert_is_atomic_across_memory_instances(tmp_path, source):
     db_path = str(tmp_path / "episodic-concurrent.db")
     first_memory = EpisodicMemory(db_path=db_path)
     second_memory = EpisodicMemory(db_path=db_path)
@@ -62,6 +63,14 @@ def test_idempotent_episode_insert_is_atomic_across_memory_instances(tmp_path):
         "outcome": "Only one durable row may exist.",
         "success": True,
         "idempotency_key": "session:concurrent:r1",
+        "source": source,
+        "metadata": {
+            "session_id": "session",
+            "conversation_exchange_id": "concurrent",
+            "conversation_revision": 1,
+            "principal_id": "alice",
+            "principal_surface": "owner",
+        },
     }
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -101,6 +110,72 @@ def _record_conversation_revision(
         },
         idempotency_key=operation_id,
     )
+
+
+def test_identical_words_keep_distinct_durable_turns_and_revisions(tmp_path):
+    memory = EpisodicMemory(db_path=str(tmp_path / "identical.db"))
+    memory._approve_memory_write = lambda *args, **kwargs: (True, None)
+
+    def record(exchange_id, revision):
+        return memory.record_episode(
+            "Repeat that", "Answer in session", "The same answer", True,
+            source="chat_turn_logger",
+            idempotency_key=f"session:{exchange_id}:r{revision}",
+            metadata={
+                "session_id": "session",
+                "conversation_exchange_id": exchange_id,
+                "conversation_revision": revision,
+            },
+        )
+
+    first = record("first", 1)
+    second = record("second", 1)
+    revision = record("first", 2)
+
+    assert len({first, second, revision}) == 3
+    assert record("first", 1) == first
+    assert {episode.episode_id for episode in memory._peek_recent(limit=4)} == {second, revision}
+
+
+def test_chat_episode_revision_authority_stays_with_its_principal_after_migration(tmp_path):
+    db_path = str(tmp_path / "scoped.db")
+    memory = EpisodicMemory(db_path=db_path)
+    memory._approve_memory_write = lambda *args, **kwargs: (True, None)
+
+    def record(principal, revision, operation):
+        return memory.record_episode(
+            "Question", "Answer in session", "Identical reply", True,
+            source="chat_turn_logger",
+            idempotency_key=operation,
+            metadata={
+                "session_id": "session",
+                "conversation_exchange_id": "exchange",
+                "conversation_revision": revision,
+                "principal_id": principal,
+                "principal_surface": "owner",
+            },
+        )
+
+    alice_first = record("alice", 1, "alice-first")
+    bob_first = record("bob", 1, "bob-first")
+    alice_second = record("alice", 2, "alice-second")
+    with pytest.raises(ValueError, match="idempotency identity collision"):
+        record("bob", 2, "alice-second")
+
+    with memory._get_conn() as conn:
+        conn.execute(
+            "UPDATE episodes SET source_conversation_scope='', source_authoritative=0, "
+            "superseded_by=?", (alice_second,)
+        )
+    reopened = EpisodicMemory(db_path=db_path)
+    assert {episode.episode_id for episode in reopened._peek_recent(limit=4)} == {
+        alice_second, bob_first,
+    }
+    for principal, expected in [("alice", (alice_first,)), ("bob", ())]:
+        assert reopened.superseded_source_episode_ids(
+            source="chat_turn_logger", session_id="session", exchange_id="exchange",
+            metadata={"principal_id": principal, "principal_surface": "owner"},
+        ) == expected
 
 
 @pytest.mark.parametrize("arrival_order", [(1, 2), (2, 1)])
