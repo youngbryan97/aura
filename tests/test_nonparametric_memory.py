@@ -212,16 +212,22 @@ def test_inconsistent_persistence_metadata_fails_closed(tmp_path):
 def test_a_corrupt_saved_generation_never_publishes_rows(tmp_path, bad_field):
     import json
 
+    from core.brain.nonparametric_memory_store import _SNAPSHOT_FOOTER, _SNAPSHOT_MAGIC
+
     path = tmp_path / "store"
     memory = NonParametricMemory(dim=3, path=path)
     key = np.array([1.0, 0, 0])
     assert memory.add(key, token_id=7, provenance=entry_provenance())
     assert memory.persist()
-    manifest = path.with_suffix(".meta.json")
-    row = json.loads(manifest.read_text())
+    snapshot = path.with_suffix(".snapshot.npy")
+    raw = snapshot.read_bytes()
+    length, _ = _SNAPSHOT_FOOTER.unpack(raw[-_SNAPSHOT_FOOTER.size:])
+    boundary = len(raw) - _SNAPSHOT_FOOTER.size - length
+    row = json.loads(raw[boundary:-_SNAPSHOT_FOOTER.size])
     row["exact_tolerance"] = 0.01
     row[bad_field] = "" if bad_field == "keys_sha256" else "not a count"
-    manifest.write_text(json.dumps(row))
+    manifest = json.dumps(row).encode("utf-8")
+    snapshot.write_bytes(raw[:boundary] + manifest + _SNAPSHOT_FOOTER.pack(len(manifest), _SNAPSHOT_MAGIC))
     restored = NonParametricMemory(dim=3, path=path)
     assert len(restored) == 0
     assert restored.query(key) == []
@@ -504,3 +510,29 @@ class TestRecallPathsShareTheConfidenceGate:
                 f"{name} does not gate on the threshold its similarity was computed against"
             )
         assert isinstance(store.min_similarity(), float)
+
+
+def test_interrupted_publication_keeps_the_last_complete_snapshot(tmp_path, monkeypatch):
+    from core.brain import nonparametric_memory_store as store
+
+    path = tmp_path / "durable-store"
+    key = np.array([1.0, 0, 0])
+    memory = NonParametricMemory(dim=3, path=path)
+    memory.add(key, token_id=7, token="seven", provenance=entry_provenance())
+    assert memory.persist()
+    memory.add(-key, token_id=8, token="eight", provenance=entry_provenance())
+    replace = store.os.replace
+
+    def interrupt_pending_snapshot(source, target, *args, **kwargs):
+        if target == path.with_suffix(".snapshot.npy"):
+            raise OSError("stopped before snapshot publication")
+        return replace(source, target, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.os, "replace", interrupt_pending_snapshot)
+        assert not memory.persist()
+    recovered = NonParametricMemory(dim=3, path=path)
+    assert len(recovered) == 1 and recovered.query(key)[0].token == "seven"
+    assert memory.persist()
+    recovered = NonParametricMemory(dim=3, path=path)
+    assert len(recovered) == 2 and recovered.query(-key)[0].token == "eight"

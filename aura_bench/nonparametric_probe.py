@@ -76,6 +76,7 @@ def _run_probe(model_path: str) -> int:
     probe_root = Path(tempfile.gettempdir()) / "aura_npm_probe"
     seen_path = Path(tempfile.gettempdir()) / "aura_npm_seen.json"
     for _f in (
+        str(probe_root.with_suffix(".snapshot.npy")),
         str(probe_root.with_suffix(".keys.npy")),
         str(probe_root.with_suffix(".meta.json")),
         str(seen_path),

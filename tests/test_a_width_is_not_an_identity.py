@@ -184,12 +184,22 @@ def test_a_principal_can_be_forgotten(tmp_path):
 # ── b8b9656b: one generation, or none ───────────────────────────────────────
 
 
+def _read_saved_parts(tmp_path):
+    from core.brain.nonparametric_memory_store import _SNAPSHOT_FOOTER, _SNAPSHOT_MAGIC
+
+    raw = (tmp_path / "s.snapshot.npy").read_bytes()
+    size, magic = _SNAPSHOT_FOOTER.unpack(raw[-_SNAPSHOT_FOOTER.size:])
+    assert magic == _SNAPSHOT_MAGIC
+    boundary = len(raw) - _SNAPSHOT_FOOTER.size - size
+    return raw[:boundary], json.loads(raw[boundary:-_SNAPSHOT_FOOTER.size])
+
+
 def test_the_manifest_pins_the_keys_it_describes(tmp_path):
     store = _store(tmp_path)
     store.add(_vec(1), 7, "seven", provenance=EntryProvenance(source_id="s"))
     assert store.persist()
 
-    meta = json.loads((tmp_path / "s.meta.json").read_text())
+    _, meta = _read_saved_parts(tmp_path)
     assert meta["schema_version"] >= 3
     assert len(meta["keys_sha256"]) == 64
     assert "generation" in meta
@@ -200,14 +210,16 @@ def test_metadata_paired_with_the_wrong_keys_is_refused(tmp_path):
     store.add(_vec(1), 7, "seven", provenance=EntryProvenance(source_id="s"))
     store.persist()
 
-    # A keys file from another generation, as a torn publish would leave.
-    np.save(tmp_path / "s.keys.npy", np.ones((1, DIM), dtype=np.float32))
+    keys, meta = _read_saved_parts(tmp_path)
+    (tmp_path / "s.snapshot.npy").unlink()
+    (tmp_path / "s.meta.json").write_text(json.dumps({**meta, "schema_version": 3}))
+    keys_path = tmp_path / "s.keys.npy"
+    keys_path.write_bytes(keys)
+    assert len(_store(tmp_path)) == 1
 
-    reloaded = _store(tmp_path)
-    assert len(reloaded) == 0, (
-        "vectors from one generation were paired with token metadata from "
-        "another, with nothing able to detect it"
-    )
+    # A legacy pair from an interrupted write must still fail verification.
+    np.save(keys_path, np.ones((1, DIM), dtype=np.float32))
+    assert len(_store(tmp_path)) == 0
 
 
 def test_a_failed_write_leaves_no_temporary_files(tmp_path, monkeypatch):
@@ -230,9 +242,12 @@ def _corrupt(tmp_path, mutate) -> NonParametricMemory:
     for seed in range(3):
         store.add(_vec(seed), seed + 1, "t", provenance=EntryProvenance(source_id="s"))
     store.persist()
-    meta = json.loads((tmp_path / "s.meta.json").read_text())
+    from core.brain.nonparametric_memory_store import _SNAPSHOT_FOOTER, _SNAPSHOT_MAGIC
+
+    keys, meta = _read_saved_parts(tmp_path)
     mutate(meta)
-    (tmp_path / "s.meta.json").write_text(json.dumps(meta))
+    encoded = json.dumps(meta).encode("utf-8")
+    (tmp_path / "s.snapshot.npy").write_bytes(keys + encoded + _SNAPSHOT_FOOTER.pack(len(encoded), _SNAPSHOT_MAGIC))
     return _store(tmp_path)
 
 

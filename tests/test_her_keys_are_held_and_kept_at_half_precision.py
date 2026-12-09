@@ -47,7 +47,7 @@ def test_the_file_is_half_the_size_and_reads_back_as_it_was_held(tmp_path) -> No
     queries = _keys(20, seed=9)
     before = _decisions(memory, queries)
     assert memory.persist()
-    kept = np.load(tmp_path / "store.keys.npy")
+    kept = np.load(tmp_path / "store.snapshot.npy")
     assert kept.dtype == np.float16 and kept.nbytes == keys.nbytes // 2
     again = NonParametricMemory(DIM, tmp_path / "store", max_entries=256)
     assert len(again) == 200
@@ -80,7 +80,7 @@ def test_a_key_beyond_half_precision_is_kept_whole_and_so_is_the_file(tmp_path) 
     for i, key in enumerate([*_keys(5), wide]):
         memory.add(key, i, f"t{i}", provenance=EntryProvenance(source_id="s", principal="her"))
     assert memory.persist()
-    assert np.load(tmp_path / "store.keys.npy").dtype == np.float32
+    assert np.load(tmp_path / "store.snapshot.npy").dtype == np.float32
 
 
 def test_a_file_kept_at_full_precision_before_reads_unchanged_but_held_at_half(tmp_path) -> None:
@@ -89,7 +89,7 @@ def test_a_file_kept_at_full_precision_before_reads_unchanged_but_held_at_half(t
     memory._keys[:30] = keys
     memory.MAX_KEY_NORM = float("inf")
     assert memory.persist()
-    assert np.load(tmp_path / "store.keys.npy").dtype == np.float32, "keys not at half precision are kept whole"
+    assert np.load(tmp_path / "store.snapshot.npy").dtype == np.float32, "keys not at half precision are kept whole"
     again = NonParametricMemory(DIM, tmp_path / "store", max_entries=256)
     assert len(again) == 30
     assert _by_token(again) == {i: key.tobytes() for i, key in enumerate(at_half_precision(keys))}

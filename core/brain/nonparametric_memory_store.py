@@ -10,9 +10,44 @@ import hashlib
 import json
 import math
 import os
+import struct
 import time
 from pathlib import Path
 from typing import Any
+
+from core.runtime.atomic_writer import durable_replace
+
+
+_SNAPSHOT_FOOTER = struct.Struct(">Q8s")
+_SNAPSHOT_MAGIC = b"AURAKNN4"
+
+
+def _read_snapshot(handle: Any, np: Any) -> tuple[dict[str, Any], Any]:
+    """Read metadata and map its matrix through one open file description."""
+    handle.seek(-_SNAPSHOT_FOOTER.size, os.SEEK_END)
+    footer = handle.tell()
+    raw_footer = handle.read(_SNAPSHOT_FOOTER.size)
+    if len(raw_footer) != _SNAPSHOT_FOOTER.size:
+        raise ValueError("non-parametric snapshot ended while reading its footer")
+    size, magic = _SNAPSHOT_FOOTER.unpack(raw_footer)
+    if magic != _SNAPSHOT_MAGIC or not 0 < size < footer:
+        raise ValueError("non-parametric snapshot footer is invalid")
+    metadata_offset = footer - size
+    handle.seek(0)
+    if np.lib.format.read_magic(handle) != (2, 0):
+        raise ValueError("non-parametric snapshot matrix has an unsupported format")
+    shape, fortran_order, dtype = np.lib.format.read_array_header_2_0(handle)
+    offset = handle.tell()
+    if (fortran_order or len(shape) != 2 or not all(dimension >= 0 for dimension in shape)
+            or dtype not in (np.dtype(np.float16), np.dtype(np.float32))
+            or offset + math.prod(shape) * dtype.itemsize != metadata_offset):
+        raise ValueError("non-parametric snapshot matrix disagrees with its manifest")
+    handle.seek(metadata_offset)
+    metadata = json.loads(handle.read(size))
+    if not isinstance(metadata, dict) or metadata.get("schema_version") != 4:
+        raise ValueError("non-parametric snapshot has an unsupported manifest")
+    keys = np.memmap(handle, dtype=dtype, mode="r", offset=offset, shape=shape)
+    return metadata, keys
 
 
 class _StoreChangedDuringPersistence(RuntimeError):
@@ -71,15 +106,9 @@ class _KeepsItsStoreOnDiskAndInBounds:
     def _load(self) -> None:
         """Read a persisted generation, or start fresh. Never a hybrid.
 
-        Two findings meet here.
-
-        ``b8b9656b`` — keys and metadata were published with two independent
-        ``os.replace`` calls, so a crash between them, or two writers
-        interleaving, paired vectors from one generation with token metadata
-        from another. There was no generation id, no manifest checksum, no
-        keys fsync and no directory fsync. Both files now carry the same
-        generation id and the metadata carries the keys' digest; a pair that
-        does not agree is refused rather than mixed.
+        A snapshot places its matrix and manifest in the same file and
+        replaces them together. Older paired saves remain readable when their
+        manifest proves which keys they belong to.
 
         ``848cf532`` — the loader trusted the files after checking rank,
         width and list lengths. Everything else is validated now: schema,
@@ -100,12 +129,19 @@ class _KeepsItsStoreOnDiskAndInBounds:
             record_degradation,
         )
 
-        keys_p, meta_p = self._path.with_suffix(".keys.npy"), self._path.with_suffix(".meta.json")
-        if not (keys_p.exists() and meta_p.exists()):
-            return
+        snapshot_path = self._path.with_suffix(".snapshot.npy")
+        keys_path, metadata_path = self._path.with_suffix(".keys.npy"), self._path.with_suffix(".meta.json")
         keys = None
         try:
-            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            try:
+                snapshot = snapshot_path.open("rb")
+            except FileNotFoundError:
+                if not (keys_path.exists() and metadata_path.exists()):
+                    return
+                meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+            else:
+                with snapshot:
+                    meta, keys = _read_snapshot(snapshot, np)
             if not isinstance(meta, dict):
                 raise ValueError("non-parametric memory metadata is not an object")
             if int(meta.get("schema_version", 0) or 0) < 3:
@@ -136,7 +172,8 @@ class _KeepsItsStoreOnDiskAndInBounds:
                 return
 
             # Memory-mapped, so the cap applies before the allocation.
-            keys = np.load(keys_p, mmap_mode="r")
+            if keys is None:
+                keys = np.load(keys_path, mmap_mode="r")
             if keys.ndim != 2 or keys.shape[1] != self._dim:
                 raise ValueError("persisted keys do not have the declared shape")
             if keys.dtype not in (np.dtype(np.float16), np.dtype(np.float32)):
@@ -285,15 +322,13 @@ class _KeepsItsStoreOnDiskAndInBounds:
     def persist(self) -> bool:
         """Write one checked generation in bounded blocks, or defer to the in-flight writer."""
         from .nonparametric_memory import (
-            _fsync_directory,
             held_at_half_precision,
             np,
             record_degradation,
             tempfile,
         )
 
-        temporary_keys: Path | None = None
-        temporary_meta: Path | None = None
+        temporary_snapshot: Path | None = None
         with self._persist_lock:
             if self._persisting:
                 return False
@@ -305,7 +340,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
                 generation = int(self._content_generation)
                 provenance = tuple(self._provenance)
                 meta = {
-                    "schema_version": 3,
+                    "schema_version": 4,
                     "generation": generation,
                     "dim": self._dim,
                     "identity": self._identity.to_dict(),
@@ -335,12 +370,9 @@ class _KeepsItsStoreOnDiskAndInBounds:
             compact = all(held_at_half_precision(read_block(i)) for i in starts)
             dtype = np.dtype(np.float16 if compact else np.float32)
             digest = hashlib.sha256()
-            keys_path = self._path.with_suffix(".keys.npy")
-            meta_path = self._path.with_suffix(".meta.json")
-            with tempfile.NamedTemporaryFile(
-                dir=self._path.parent, suffix=".npy", delete=False
-            ) as handle:
-                temporary_keys = Path(handle.name)
+            snapshot_path = self._path.with_suffix(".snapshot.npy")
+            with tempfile.NamedTemporaryFile(dir=self._path.parent, suffix=".npy", delete=False) as handle:
+                temporary_snapshot = Path(handle.name)
                 np.lib.format.write_array_header_2_0(handle, {
                     "descr": np.lib.format.dtype_to_descr(dtype), "fortran_order": False, "shape": shape,
                 })
@@ -348,24 +380,16 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     block = read_block(i)
                     digest.update(memoryview(block).cast("B"))
                     handle.write(memoryview(np.asarray(block, dtype=dtype)).cast("B"))
-                handle.flush()
-                os.fsync(handle.fileno())
-            meta["keys_sha256"] = digest.hexdigest()
-            with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=self._path.parent,
-                suffix=".json", delete=False
-            ) as handle:
-                temporary_meta = Path(handle.name)
-                json.dump(meta, handle, separators=(",", ":"))
+                meta["keys_sha256"] = digest.hexdigest()
+                encoded = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+                handle.write(encoded)
+                handle.write(_SNAPSHOT_FOOTER.pack(len(encoded), _SNAPSHOT_MAGIC))
                 handle.flush()
                 os.fsync(handle.fileno())
             with self._lock:
                 check_generation()
-            os.replace(temporary_keys, keys_path)
-            temporary_keys = None
-            os.replace(temporary_meta, meta_path)
-            temporary_meta = None
-            _fsync_directory(self._path.parent)
+            durable_replace(temporary_snapshot, snapshot_path)
+            temporary_snapshot = None
             return True
         except _StoreChangedDuringPersistence as exc:
             record_degradation("nonparametric_memory_persist", exc, severity="info",
@@ -378,9 +402,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
             with self._persist_lock:
                 self._persisting = False
             # A failed write left its temporary file behind every time.
-            for leftover in (temporary_keys, temporary_meta):
-                if leftover is None:
-                    continue
+            if temporary_snapshot is not None:
                 try:
                     # Through the gateway: this is a file this process
                     # created and must remove, and the gateway is where
@@ -388,7 +410,7 @@ class _KeepsItsStoreOnDiskAndInBounds:
                     from core.runtime.file_write_gateway import get_file_write_gateway
 
                     get_file_write_gateway().delete_file(
-                        leftover, source="brain.nonparametric_memory.persist_cleanup"
+                        temporary_snapshot, source="brain.nonparametric_memory.persist_cleanup"
                     )
                 except (ImportError, OSError, RuntimeError, ValueError) as cleanup_exc:
                     record_degradation(

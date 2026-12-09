@@ -665,6 +665,14 @@
       "scope": "<module>.NonParametricIngestor._save_seen"
     },
     {
+      "callee": "core.runtime.atomic_writer.durable_replace",
+      "canonical_owner": false,
+      "category": "direct_atomic_file_write",
+      "count": 1,
+      "path": "core/brain/nonparametric_memory_store.py",
+      "scope": "<module>._KeepsItsStoreOnDiskAndInBounds.persist"
+    },
+    {
       "callee": "core.runtime.atomic_writer.atomic_write_bytes",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
@@ -10441,14 +10449,6 @@
       "scope": "<module>._publish_shadow_pointer_locked"
     },
     {
-      "callee": "os.replace",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 2,
-      "path": "core/brain/nonparametric_memory_store.py",
-      "scope": "<module>._KeepsItsStoreOnDiskAndInBounds.persist"
-    },
-    {
       "callee": "self._path.parent.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17682,6 +17682,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "836f7b4cc7239a65d27c9b7b89a66ca6440462c0f69bbd6520ff874fc53a0a71",
+  "inventory_sha256": "162fca21550b034331167e6a1d1e21ee34e8326789a0ec48740ef8ca872db0f6",
   "schema_version": 1
 }

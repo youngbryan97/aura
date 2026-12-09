@@ -226,7 +226,8 @@ def _run_proof_with_lane(model_path, load, MLXEncoder, NonParametricMemory,
     if background_store:
         import shutil
 
-        for suffix in (".keys.npy", ".meta.json"):
+        suffixes = (".snapshot.npy",) if Path(background_store + ".snapshot.npy").exists() else (".keys.npy", ".meta.json")
+        for suffix in suffixes:
             shutil.copy2(background_store + suffix, str(store) + suffix)
         background_entries = len(NonParametricMemory(dim=encoder.dim, path=store, max_entries=10_000_000))
     # Room for every position the facts will add, so the store evicts nothing the trial asks about. It held the
@@ -334,7 +335,7 @@ def main() -> int:
     parser.add_argument("--out", default="")
     parser.add_argument("--model-path", default="", help="defaults to the reflex model")
     parser.add_argument("--background-store", default="",
-                        help="a datastore path prefix (without .keys.npy) whose entries the facts must be found among")
+                        help="a datastore path prefix (without .snapshot.npy or .keys.npy) whose entries the facts must be found among")
     parser.add_argument("--facts", type=int, default=0,
                         help="the paired trial: this many invented facts and the 24 ordinary controls")
     parser.add_argument("--seed", type=int, default=20261110)

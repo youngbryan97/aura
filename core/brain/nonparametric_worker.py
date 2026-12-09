@@ -248,7 +248,7 @@ def _quarantine_unusable_datastore(memory: Any, reason: str) -> str:
     base = pathlib.Path(raw_path).expanduser()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     moved: list[str] = []
-    for suffix in (".keys.npy", ".meta.json"):
+    for suffix in (".snapshot.npy", ".keys.npy", ".meta.json"):
         source = base.with_name(base.name + suffix)
         if not source.exists():
             continue

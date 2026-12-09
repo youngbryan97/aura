@@ -184,22 +184,6 @@ def _keys_digest(keys: np.ndarray) -> str:
     return hashlib.sha256(memoryview(contiguous).cast("B")).hexdigest()
 
 
-def _fsync_directory(directory: Path) -> None:
-    try:
-        fd = os.open(str(directory), os.O_RDONLY)
-    # not a failure: a directory that will not open has nothing to fsync.
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    # not a failure: an fsync that refuses on this filesystem leaves the write where
-    # the OS put it, which is the same as before this call existed.
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
-
-
 @dataclass
 class Neighbor:
     token_id: int
@@ -1015,7 +999,7 @@ class NonParametricMemory(_KeepsItsStoreOnDiskAndInBounds):
                 "identity": self._identity.to_dict(),
                 "store": self._identity.slug(),
                 "last_recall_reason": self._last_receipt.get("reason", "never_called"),
-                "persisted": bool(self._path.with_suffix(".meta.json").exists()),
+                "persisted": any(self._path.with_suffix(suffix).exists() for suffix in (".snapshot.npy", ".meta.json")),
             }
 
     def identity_receipt_with_work(self) -> tuple[dict[str, Any], int]:
