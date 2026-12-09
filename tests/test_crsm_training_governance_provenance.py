@@ -240,3 +240,44 @@ def test_untrained_selection_overflow_cannot_close_loop(monkeypatch, tmp_path) -
             source="training.train_and_fuse.crsm_delta",
             required=True,
         )
+
+
+def test_replaced_manifest_cannot_relabel_a_completed_training_run(monkeypatch, tmp_path):
+    dataset = tmp_path / "captures.jsonl"
+    dataset.write_text("{}\n", encoding="utf-8")
+    manifest_path = tmp_path / "manifest.json"
+    _write_current_manifest(dataset, manifest_path)
+    sealed = json.loads(manifest_path.read_text(encoding="utf-8"))
+    dataset.write_text("[]\n", encoding="utf-8")
+    _write_current_manifest(dataset, manifest_path)
+    monkeypatch.setattr(train_and_fuse, "CRSM_DATASET", dataset)
+
+    with pytest.raises(SystemExit, match="manifest changed after training admission"):
+        train_and_fuse.mark_crsm_loop_consumed_after_training(
+            tmp_path / "fused", manifest_path=manifest_path, required=True, sealed_manifest=sealed,
+        )
+
+
+def test_capture_change_between_training_check_and_marker_write_is_refused(monkeypatch, tmp_path):
+    from core.consciousness import crsm_loop_monitor
+
+    dataset = tmp_path / "captures.jsonl"
+    dataset.write_text("{}\n", encoding="utf-8")
+    manifest_path = tmp_path / "manifest.json"
+    _write_current_manifest(dataset, manifest_path)
+    monitor = crsm_loop_monitor.CRSMLoopMonitor(dataset_path=dataset)
+    verify_then_replace = train_and_fuse._jsonl_file_stats
+
+    def replaced(path):
+        observed = verify_then_replace(path)
+        path.write_text("[]\n", encoding="utf-8")
+        return observed
+
+    monkeypatch.setattr(train_and_fuse, "CRSM_DATASET", dataset)
+    monkeypatch.setattr(train_and_fuse, "_jsonl_file_stats", replaced)
+    monkeypatch.setattr(crsm_loop_monitor, "get_crsm_loop_monitor", lambda: monitor)
+    with pytest.raises(SystemExit, match="final consumed marker was not committed"):
+        train_and_fuse.mark_crsm_loop_consumed_after_training(
+            tmp_path / "fused", manifest_path=manifest_path,
+        )
+    assert not monitor.marker_path.exists()

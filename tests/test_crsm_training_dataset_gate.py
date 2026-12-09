@@ -125,5 +125,6 @@ def test_train_and_fuse_marks_crsm_consumed_only_from_current_manifest(tmp_path,
             "rejected_lines": 1,
             "manifest_path": str(manifest),
             "source": "training.train_and_fuse",
+            "expected_dataset_sha256": hashlib.sha256(dataset_bytes).hexdigest(),
         }
     ]

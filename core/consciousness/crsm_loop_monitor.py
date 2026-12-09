@@ -297,6 +297,7 @@ class CRSMLoopMonitor:
         source: str | None = None,
         governance_receipt_id: str | None = None,
         authority_intent_id: str | None = None,
+        expected_dataset_sha256: str | None = None,
     ) -> bool:
         """Record that a training run ingested the dataset — call after LoRA training.
 
@@ -305,6 +306,10 @@ class CRSMLoopMonitor:
         """
         dataset = self.dataset_state()
         if not dataset["available"]:
+            return False
+        if expected_dataset_sha256 is not None and (
+            dataset.get("sha256") != expected_dataset_sha256 or dataset.get("lines") != lines_consumed
+        ):
             return False
         if lines_consumed is None:
             lines_consumed = int(dataset.get("lines", 0))

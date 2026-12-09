@@ -925,6 +925,7 @@ def mark_crsm_loop_consumed_after_training(
     manifest_path: Path | None = None,
     source: str = "training.train_and_fuse",
     required: bool = False,
+    sealed_manifest: dict[str, Any] | None = None,
 ) -> bool:
     """Close the CRSM→LoRA monitor only after real train/fuse evidence exists."""
     def _reject(reason: str) -> bool:
@@ -938,8 +939,10 @@ def mark_crsm_loop_consumed_after_training(
     if not CRSM_DATASET.exists():
         return _reject(f"capture dataset is missing: {CRSM_DATASET}")
     manifest = _read_json(manifest_path)
-    if not manifest:
+    if not isinstance(manifest, dict) or not manifest:
         return _reject(f"missing {manifest_path}; rebuild the dataset before training")
+    if sealed_manifest is not None and manifest != sealed_manifest:
+        return _reject("integration manifest changed after training admission")
 
     try:
         dataset_state = _jsonl_file_stats(CRSM_DATASET)
@@ -964,6 +967,8 @@ def mark_crsm_loop_consumed_after_training(
     rejected_by_reason = dict(manifest.get("rejected_by_reason") or {})
     if int(rejected_by_reason.get("over_max_examples", 0) or 0) > 0:
         return _reject("eligible captures exceeded the bounded dataset selection and remain untrained")
+    if rejected_by_reason.get("read_error") or not 0 < accepted <= source_lines:
+        return _reject("the integration manifest does not prove a complete eligible selection")
 
     from core.consciousness.crsm_loop_monitor import get_crsm_loop_monitor
 
@@ -975,6 +980,7 @@ def mark_crsm_loop_consumed_after_training(
         "rejected_lines": rejected,
         "manifest_path": str(manifest_path),
         "source": source,
+        "expected_dataset_sha256": source_sha256,
     }
     if governance:
         marker_payload.update(
@@ -1130,9 +1136,10 @@ def main() -> None:
     crsm_marker_manifest = CRSM_INTEGRATION_MANIFEST
     crsm_marker_source = "training.train_and_fuse"
     crsm_delta_adapter_dir: Path | None = None
+    sealed_manifest: dict[str, Any] | None = None
 
     if args.crsm_delta:
-        build_crsm_delta_dataset(
+        sealed_manifest = build_crsm_delta_dataset(
             max_crsm_examples=args.crsm_delta_max_examples,
             retention_examples=args.crsm_delta_retention_examples,
         )
@@ -1149,6 +1156,7 @@ def main() -> None:
     elif not args.skip_dataset:
         build_dataset()
     if not args.crsm_delta and not args.skip_train:
+        sealed_manifest = _read_json(crsm_marker_manifest)
         train_lora(
             base_model=base_model,
             model_basis=model_basis,
@@ -1181,6 +1189,7 @@ def main() -> None:
             manifest_path=crsm_marker_manifest,
             source=crsm_marker_source,
             required=args.crsm_delta,
+            sealed_manifest=sealed_manifest,
         )
 
 
