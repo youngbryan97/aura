@@ -25,13 +25,14 @@ input.
 from __future__ import annotations
 
 import logging
-import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
+
+from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.BootPhases")
 
@@ -66,7 +67,7 @@ class BootSnapshot:
 
 class BootPhases:
     def __init__(self) -> None:
-        self._boot_lock = threading.Lock()
+        self._boot_lock = checked_lock("core.runtime.boot_phases.boot")
         self._boot_owners = 0
         self._boot_progress_at = 0.0
         self.state: BootState = BootState.STARTING
@@ -180,7 +181,7 @@ class BootPhases:
 
 
 _PHASES: Optional[BootPhases] = None
-_PHASES_LOCK = threading.Lock()
+_PHASES_LOCK = checked_lock("core.runtime.boot_phases.phases")
 
 
 def get_boot_phases() -> BootPhases:
