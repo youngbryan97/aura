@@ -14,21 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Memory.ChatTurnLogger")
-
-_CHAT_TURN_ERROR_MARKERS = (
-    "i'm still with you",
-    "i'm still here",
-    "i'm having trouble",
-    "please try again",
-    "failed to process",
-    "error:",
-)
 
 _CHAT_TURN_RECOVERABLE_ERRORS = (
     ImportError,
@@ -52,16 +44,10 @@ def local_chat_turn_learning_rejection_reason(
     retried instead of being mislabeled as permanently inadmissible content.
     """
 
-    if len(str(user_message or "").strip()) < 5:
-        return "user_message_too_short_for_learned_memory"
-    response = str(aura_response or "").strip()
-    if len(response) < 10:
-        return "aura_response_too_short_for_learned_memory"
-    response_lower = response.casefold()
-    if len(response) < 50 and any(
-        marker in response_lower for marker in _CHAT_TURN_ERROR_MARKERS
-    ):
-        return "short_error_response"
+    if not str(user_message or "").strip():
+        return "user_message_missing_for_learned_memory"
+    if not str(aura_response or "").strip():
+        return "aura_response_missing_for_learned_memory"
     return ""
 
 
@@ -107,7 +93,9 @@ class ChatTurnLogger:
             record_degradation("chat_turn_logger", e)
             logger.warning("ChatTurnLogger initialization incomplete: %s", e)
     
-    def _is_meaningful_turn(self, user_message: str, aura_response: str) -> bool:
+    def _is_meaningful_turn(
+        self, user_message: str, aura_response: str, *, tool_receipts: Iterable[Any] | None = None,
+    ) -> bool:
         """Admit only semantically valid turns to learned memory."""
         if local_chat_turn_learning_rejection_reason(user_message, aura_response):
             return False
@@ -120,6 +108,7 @@ class ChatTurnLogger:
             assessment = assess_conversation_learning_admission(
                 user_message,
                 aura_response,
+                tool_receipts=tool_receipts,
             )
             if not assessment.ok:
                 logger.warning(
@@ -260,6 +249,8 @@ class ChatTurnLogger:
         session_id: str = "default",
         emotional_valence: float = 0.0,
         metadata: dict[str, Any] | None = None,
+        *,
+        tool_receipts: Iterable[Any] | None = None,
     ) -> bool:
         """Log a complete chat turn to episodic memory.
         
@@ -269,13 +260,16 @@ class ChatTurnLogger:
             session_id: Current session identifier
             emotional_valence: Emotional tone (-1.0 to +1.0)
             metadata: Additional context (entity mentions, etc.)
+            tool_receipts: The delivered turn's retained observations.
             
         Returns:
             True if successfully logged, False otherwise
         """
         # Quality filter
-        if not self._is_meaningful_turn(user_message, aura_response):
-            logger.debug("Skipping hollow turn (too short or error response)")
+        if not await asyncio.to_thread(
+            self._is_meaningful_turn, user_message, aura_response, tool_receipts=tool_receipts,
+        ):
+            logger.debug("Skipping turn that did not meet learning admission")
             return False
 
         episode_metadata = dict(metadata or {})
@@ -286,8 +280,8 @@ class ChatTurnLogger:
         try:
             from core.conversation.response_reliability import is_self_condition_turn
 
-            episode_metadata["self_condition_grounded"] = bool(
-                is_self_condition_turn(user_message)
+            episode_metadata["self_condition_grounded"] = await asyncio.to_thread(
+                is_self_condition_turn, user_message,
             )
         except _CHAT_TURN_RECOVERABLE_ERRORS as exc:
             logger.debug(
@@ -318,7 +312,8 @@ class ChatTurnLogger:
             
             # Record with metadata
             # Let episodic memory detect relational significance
-            episode_id = self._episodic_memory.record_episode(
+            episode_id = await asyncio.to_thread(
+                self._episodic_memory.record_episode,
                 context=context,
                 action=action,
                 outcome=outcome,
@@ -341,16 +336,13 @@ class ChatTurnLogger:
                     None,
                 )
                 if callable(source_episode_ids):
-                    superseded_episode_ids = tuple(
-                        source_episode_ids(
-                            source="chat_turn_logger",
-                            session_id=session_id,
-                            exchange_id=str(
-                                episode_metadata.get("conversation_exchange_id") or ""
-                            ),
-                            metadata=episode_metadata,
-                        )
-                    )
+                    superseded_episode_ids = tuple(await asyncio.to_thread(
+                        source_episode_ids,
+                        source="chat_turn_logger",
+                        session_id=session_id,
+                        exchange_id=str(episode_metadata.get("conversation_exchange_id") or ""),
+                        metadata=episode_metadata,
+                    ))
                 interpersonal_kwargs = {
                     "user_id": profile_user_id,
                     "user_message": user_message,
@@ -414,6 +406,8 @@ async def log_chat_turn_auto(
     session_id: str = "default",
     emotional_valence: float = 0.0,
     metadata: dict[str, Any] | None = None,
+    *,
+    tool_receipts: Iterable[Any] | None = None,
 ) -> bool:
     """Convenience function to log a chat turn."""
     try:
@@ -424,6 +418,7 @@ async def log_chat_turn_auto(
             session_id=session_id,
             emotional_valence=emotional_valence,
             metadata=metadata,
+            tool_receipts=tool_receipts,
         )
     except _CHAT_TURN_RECOVERABLE_ERRORS as e:
         record_degradation("chat_turn_logger", e)

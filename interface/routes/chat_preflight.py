@@ -1035,6 +1035,7 @@ async def _run_chat_turn_memory_log_item(
                         "conversation_revision": revision,
                         "conversation_exchange_id": exchange_id,
                     },
+                    tool_receipts=receipts,
                 ),
                 timeout=_CHAT_TURN_MEMORY_LOG_TIMEOUT_S,
             )

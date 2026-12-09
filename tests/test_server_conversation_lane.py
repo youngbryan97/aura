@@ -5156,13 +5156,13 @@ async def test_chat_turn_memory_log_outbox_rejects_permanent_local_filter(monkey
             "session_id": "session",
             "exchange_id": "short",
             "revision": 1,
-            "user_content": "Hi",
+            "user_content": "  ",
             "aura_content": "Hello",
         }
     )
 
     assert outcome == "rejected"
-    assert reason == "user_message_too_short_for_learned_memory"
+    assert reason == "user_message_missing_for_learned_memory"
 
 
 @pytest.mark.asyncio
@@ -14221,10 +14221,12 @@ async def test_memory_outbox_applies_complete_conversation_experience_once(monke
     logged = AsyncCallFixture(return_value=True)
     experience = AsyncCallFixture()
     loop_thread = threading.get_ident()
+    receipts = [{"tool": "get_status", "ok": True, "summary": "Worker ready"}]
     read_admission = response_reliability.assess_conversation_learning_admission
 
     def check_admission(*args, **kwargs):
         assert threading.get_ident() != loop_thread
+        assert kwargs["tool_receipts"] == receipts
         return read_admission(*args, **kwargs)
 
     monkeypatch.setattr(response_reliability, "assess_conversation_learning_admission", check_admission)
@@ -14254,14 +14256,15 @@ async def test_memory_outbox_applies_complete_conversation_experience_once(monke
             "operation_id": "durable-effects:exchange:r1",
             "exchange_id": "exchange",
             "revision": 1,
+            "tool_receipts_json": json.dumps(receipts),
         }
     )
 
     assert (outcome, error) == ("completed", "")
     logged.assert_awaited_once()
     experience.assert_awaited_once()
-    # The turn's receipts travel with the queued item; this one was queued without any.
-    assert experience.await_args[1] == {"principal_id": "bryan", "tool_receipts": None}
+    assert logged.await_args[1]["tool_receipts"] == receipts
+    assert experience.await_args[1] == {"principal_id": "bryan", "tool_receipts": receipts}
 
 
 @pytest.mark.asyncio

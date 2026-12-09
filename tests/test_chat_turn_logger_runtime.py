@@ -1,4 +1,5 @@
 import asyncio
+import threading
 
 import pytest
 
@@ -16,9 +17,11 @@ class _ClosingTracker:
 async def test_chat_turn_logger_rebinds_episodic_memory_after_late_boot(monkeypatch):
     services = {}
     recorded = {}
+    loop_thread = threading.get_ident()
 
     class _EpisodicMemory:
         def record_episode(self, **kwargs):
+            assert threading.get_ident() != loop_thread
             recorded.update(kwargs)
             return "episode-late-boot"
 
@@ -44,6 +47,13 @@ async def test_chat_turn_logger_rebinds_episodic_memory_after_late_boot(monkeypa
     assert recorded["metadata"]["session_id"] == "desktop-session"
     assert recorded["metadata"]["conversation_lane"] is True
     assert recorded["metadata"]["learning_admission"] == "verified"
+
+
+def test_local_memory_admission_keeps_brief_complete_turns():
+    assert chat_turn_logger.local_chat_turn_learning_rejection_reason("Yes", "Okay.") == ""
+    assert chat_turn_logger.local_chat_turn_learning_rejection_reason(
+        "Are you with me?", "I'm still here.",
+    ) == ""
 
 
 @pytest.mark.asyncio
