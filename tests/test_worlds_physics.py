@@ -646,3 +646,30 @@ def test_world_forge_is_discovered_by_the_skill_catalog():
 
     catalog = build_skill_catalog(try_rust=False)
     assert "world_forge" in {declaration.name for declaration in catalog.accepted}
+
+
+def test_axis_aligned_body_cannot_tunnel_through_a_thin_static_wall():
+    world = PhysicsWorld(gravity=0.0, dt=0.1)
+    world.add_body(Body("thin", "box", (0, 0, 0), (0, 0, 0), mass=0.0,
+                        half_extents=(0.01, 5, 5), restitution=0.25))
+    body = world.add_body(Body("traveler", "box", (-5, 0, 0), (100, 0, 0),
+                               half_extents=(0.1, 0.1, 0.1), restitution=0.25))
+    world.step()
+    assert body.position[0] == pytest.approx(-0.11)
+    assert body.velocity[0] == pytest.approx(-25.0)
+    assert {(hit.body_a, hit.body_b) for hit in world.last_contacts} == {("traveler", "thin")}
+    world.step()
+    assert body.position[0] < -0.11
+
+
+def test_a_single_tick_resolves_simultaneous_new_contacts_in_three_dimensions():
+    world = PhysicsWorld(gravity=0.0, dt=0.1)
+    for axis, extent in enumerate(((0.01, 5, 5), (5, 0.01, 5))):
+        world.add_body(Body(f"wall-{axis}", "box", (0, 0, 0), (0, 0, 0), mass=0.0,
+                            half_extents=extent, restitution=0.0, friction=0.0))
+    body = world.add_body(Body("traveler", "box", (-4, -4, 0), (80, 80, 0),
+                               half_extents=(0.1, 0.1, 0.1), restitution=0.0, friction=0.0))
+    world.step()
+    assert body.position == pytest.approx((-0.11, -0.11, 0.0))
+    assert body.velocity == pytest.approx((0.0, 0.0, 0.0))
+    assert {hit.body_b for hit in world.last_contacts} == {"wall-0", "wall-1"}

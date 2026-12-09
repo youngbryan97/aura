@@ -38,6 +38,8 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
+from core.cognition.swept_boxes import SweptBoxes
+
 _SLEEP_SPEED = 5e-3
 _SLEEP_TICKS = 30
 _PENETRATION_SLOP = 1e-4
@@ -296,8 +298,13 @@ class PhysicsWorld:
         if ticks < 1:
             raise PhysicsError("ticks must be >= 1")
         for _ in range(ticks):
-            self._integrate()
+            swept = self._integrate()
             contacts = self._detect_contacts()
+            if swept:
+                pairs = {frozenset((hit.body_a, hit.body_b)) for hit in swept}
+                contacts = [hit for hit in contacts if frozenset((hit.body_a, hit.body_b)) not in pairs]
+                contacts.extend(swept)
+                contacts.sort(key=lambda hit: (hit.body_a, hit.body_b, hit.manifold_index))
             self._resolve_contacts(contacts)
             self._update_sleep_state(contacts)
             self.last_contacts = contacts
@@ -310,12 +317,37 @@ class PhysicsWorld:
             if not self.bodies[key].is_static
         ]
 
-    def _integrate(self) -> None:
+    def _integrate(self) -> list[Contact]:
+        static_boxes = sorted(
+            (body for body in self.bodies.values() if body.is_static and body.shape == "box" and not body.oriented),
+            key=lambda body: body.body_id,
+        )
+        geometry = [(body.position, 2.0 * body.half_extents) for body in static_boxes]
+        casts: dict[tuple[float, ...], SweptBoxes] = {}
+        contacts: list[Contact] = []
         for body in self._dynamic_bodies():
             if body.sleeping:
                 continue
             body.velocity = body.velocity + self.gravity * self.dt
-            body.position = body.position + body.velocity * self.dt
+            travel = body.velocity * self.dt
+            target = body.position + travel
+            if static_boxes and body.shape == "box" and not body.oriented:
+                extent = tuple(float(width) for width in 2.0 * body.half_extents)
+                if extent not in casts:
+                    casts[extent] = SweptBoxes(geometry, extent)
+                entries = casts[extent].first_entries(body.position, target)
+                if entries:
+                    # Stop the proposed displacement at contact. The impulse
+                    # solver determines the next velocity from the observed faces.
+                    target = body.position + travel * entries[0].fraction
+                    for entry in entries:
+                        obstacle = static_boxes[entry.box_index]
+                        for axis in entry.axes:
+                            normal = np.zeros(3)
+                            normal[axis] = math.copysign(1.0, float(travel[axis]))
+                            contacts.append(Contact(body.body_id, obstacle.body_id, normal, 0.0,
+                                                    manifold_index=axis))
+            body.position = target
             if body.rotates and float(
                 body.angular_velocity @ body.angular_velocity
             ) > 0.0:
@@ -330,6 +362,7 @@ class PhysicsWorld:
                 ])
                 body.orientation = body.orientation + delta
                 body.orientation /= float(np.linalg.norm(body.orientation))
+        return contacts
 
     # ── collision detection ────────────────────────────────────
 

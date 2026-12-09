@@ -8,8 +8,18 @@ and contact at one instant does not count as penetration.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 import numpy as np
+
+
+@dataclass(frozen=True, slots=True)
+class SweepEntry:
+    """Entry into one obstacle, measured as a fraction of the proposed motion."""
+
+    box_index: int
+    fraction: float
+    axes: tuple[int, ...]
 
 
 class SweptBoxes:
@@ -48,12 +58,7 @@ class SweptBoxes:
         face or move parallel to it. It may never move deeper toward its center.
         Only callers with an observed free pose may use this contact model.
         """
-        a, b = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
-        if (a.shape != (self._dims,) or b.shape != a.shape
-                or not np.isfinite(a).all() or not np.isfinite(b).all()):
-            raise ValueError("the segment must be finite and in the box coordinate frame")
-        # Swept envelope excludes boxes before solving entry and exit times.
-        candidates = ((np.minimum(a, b) < self._upper) & (np.maximum(a, b) > self._lower)).all(axis=1)
+        a, b, candidates = self._sweep(start, end)
         if observed_free_start:
             inside = ((self._lower < a) & (a < self._upper)).all(axis=1)
             if inside.any():
@@ -67,12 +72,52 @@ class SweptBoxes:
                 candidates &= ~inside
         if not candidates.any():
             return True
-        moving = a != b
-        if not moving.any():
+        if (a == b).all():
             return False
-        delta = b[moving] - a[moving]
-        one = (self._lower[candidates][:, moving] - a[moving]) / delta
-        other = (self._upper[candidates][:, moving] - a[moving]) / delta
-        enter = np.maximum(np.minimum(one, other).max(axis=1), 0.0)
-        leave = np.minimum(np.maximum(one, other).min(axis=1), 1.0)
+        enter, leave, _ = self._slabs(a, b, candidates)
         return not bool((enter < leave).any())
+
+    def first_entries(self, start: Sequence[float], end: Sequence[float]) -> tuple[SweepEntry, ...]:
+        """First new contacts, including simultaneous faces and obstacles.
+
+        A box already intersecting the start is a current overlap for the
+        caller's contact solver. An exact tangent does not enter an interior.
+        """
+        a, b, candidates = self._sweep(start, end)
+        candidates &= ~((self._lower < a) & (a < self._upper)).all(axis=1)
+        if not candidates.any() or (a == b).all():
+            return ()
+        enter, leave, near = self._slabs(a, b, candidates)
+        earliest = np.where(enter < leave, enter, np.inf).min()
+        if not np.isfinite(earliest):
+            return ()
+        boxes = np.flatnonzero(candidates)
+        axes = np.flatnonzero(a != b)
+        return tuple(
+            SweepEntry(int(boxes[row]), float(earliest),
+                       tuple(int(axis) for axis in axes[near[row] == earliest]))
+            for row in np.flatnonzero((enter == earliest) & (enter < leave))
+        )
+
+    def _sweep(
+        self, start: Sequence[float], end: Sequence[float],
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        a, b = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
+        if (a.shape != (self._dims,) or b.shape != a.shape
+                or not np.isfinite(a).all() or not np.isfinite(b).all()):
+            raise ValueError("the segment must be finite and in the box coordinate frame")
+        candidates = ((np.minimum(a, b) < self._upper) & (np.maximum(a, b) > self._lower)).all(axis=1)
+        return a, b, candidates
+
+    def _slabs(
+        self, a: np.ndarray, b: np.ndarray, candidates: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        moving = a != b
+        delta = b[moving] - a[moving]
+        with np.errstate(over="ignore"):
+            one = (self._lower[candidates][:, moving] - a[moving]) / delta
+            other = (self._upper[candidates][:, moving] - a[moving]) / delta
+        near = np.minimum(one, other)
+        enter = np.maximum(near.max(axis=1), 0.0)
+        leave = np.minimum(np.maximum(one, other).min(axis=1), 1.0)
+        return enter, leave, near
