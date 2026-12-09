@@ -558,17 +558,20 @@ class MetabolicMonitor:
                 return self._reclamation_effect(None, "Memory pressure controls are between samples")
             self._last_pressure_action_at = now
             outcome = get_resource_governor().reclaim(tier)
+            reclaimed = outcome.reclaimed_bytes
             self._pressure_actions_total += 1
             logger.log(
                 logging.INFO if self._mitigating else logging.WARNING,
-                "Metabolic pressure checked: state=%s tier=%s organ_attempts=%d reclaimed_bytes=%d",
-                snapshot.pressure_state, tier.value, len(outcome.attempts), outcome.reclaimed_bytes,
+                "Metabolic pressure checked: state=%s tier=%s organ_attempts=%d reclaimed_bytes=%s",
+                snapshot.pressure_state, tier.value, len(outcome.attempts), reclaimed,
             )
             self._mitigating = True
             if not outcome.attempts:
                 return self._reclamation_effect(None, "The pressure pass returned no organ receipts")
+            unknown = sum(event.freed_bytes is None for event in outcome.attempts)
             return self._reclamation_effect(
-                outcome.reclaimed_bytes, f"{len(outcome.attempts)} organ reclamation receipts",
+                reclaimed,
+                f"{len(outcome.attempts) - unknown} of {len(outcome.attempts)} organ attempts measured",
             )
         except _METABOLIC_ERRORS as exc:
             _record_metabolic_degradation(

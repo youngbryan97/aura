@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -523,21 +523,22 @@ def _safe_call(fn: Callable[[], int], name: str, action: str) -> int:
         return 0
 
 
-def _bytes_probe(candidate: Evictable) -> Callable[[], int] | None:
+def _bytes_probe(candidate: Evictable) -> Callable[[], int | None] | None:
     if candidate.usage is None:
         return None
 
-    def probe() -> int:
+    def probe() -> int | None:
         try:
-            usage = candidate.usage() or {}
+            usage = candidate.usage()
         except Exception:  # noqa: BLE001
             logger.debug(
                 "memory usage probe failed for eviction candidate %s",
                 candidate.name,
                 exc_info=True,
             )
-            return 0
-        return int(usage.get("memory_bytes", 0) or 0)
+            return None
+        observed = usage.get("memory_bytes") if isinstance(usage, Mapping) else None
+        return observed if type(observed) is int and observed >= 0 else None
 
     return probe
 

@@ -5768,10 +5768,9 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         """
         return max(0, int(getattr(self, "_last_prompt_cache_bytes", 0) or 0))
 
-    def shed_memory(self) -> int:
-        """Drop the worker's prompt cache; return bytes actually freed."""
+    def shed_memory(self) -> int | None:
+        """Drop the worker's prompt cache and read its measured release."""
         before = self.memory_footprint_bytes()
-        freed = 0
         try:
             result = self._send_worker_control_action("clear_cache", timeout_s=10.0)
         except _MLX_CLIENT_RECOVERABLE_ERRORS as exc:
@@ -5780,16 +5779,15 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 action="left the prompt cache in place after a shed request failed",
                 severity="warning",
             )
-            return 0
-        if isinstance(result, dict):
-            try:
-                freed = int(result.get("prompt_cache_bytes_freed") or 0)
-            except (TypeError, ValueError) as exc:
-                logger.debug("prompt_cache_bytes_freed is not an integer, reporting none freed: %s", exc)
-                freed = 0
-            self._last_prompt_cache_bytes = max(
-                0, int(result.get("prompt_cache_bytes") or 0)
-            )
+            return None
+        if (not isinstance(result, dict) or result.get("status") != "ok"
+                or result.get("prompt_cache_cleared") is not True):
+            return None
+        freed = result.get("prompt_cache_bytes_freed")
+        retained = result.get("prompt_cache_bytes")
+        if type(freed) is not int or freed < 0 or type(retained) is not int or retained < 0:
+            return None
+        self._last_prompt_cache_bytes = retained
         # Never claim more than was known to be held: an unverified reclaim
         # number is how a ladder reports progress it did not make.
         return max(0, min(freed, before) if before else freed)

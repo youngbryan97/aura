@@ -66,15 +66,15 @@ class OrganPolicy:
     name: str
     oom_score_adj: int
     #: Returns the organ's current footprint in bytes, best effort.
-    footprint: Callable[[], int]
-    #: Frees the organ's memory. Returns bytes actually released (best
-    #: effort) — a shed that frees nothing must say so, or the loop below
-    #: will keep asking it.
-    shed: Callable[[], int] | None
+    footprint: Callable[[], int | None] | None
+    #: Returns bytes released, or None when the release is unobserved.
+    shed: Callable[[], int | None] | None
     #: Human sentence for the shed log and the incident narrator.
     rationale: str
     #: True when the organ can be brought back after shedding.
     recoverable: bool
+    #: Only used to rank a candidate when an actual footprint is unavailable.
+    nominal_bytes: int = 0
 
     @property
     def immune(self) -> bool:
@@ -86,9 +86,13 @@ class ShedEvent:
     at: float
     victim: str
     badness: int
-    freed_bytes: int
+    freed_bytes: int | None
     reason: str
     table: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def reclaimed(self) -> bool:
+        return self.freed_bytes is not None and self.freed_bytes > 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -96,7 +100,7 @@ class ShedEvent:
             "victim": self.victim,
             "badness": self.badness,
             "freed_bytes": self.freed_bytes,
-            "reclaimed": self.freed_bytes > 0,
+            "reclaimed": self.reclaimed,
             "reason": self.reason,
             "table": self.table,
         }
@@ -118,8 +122,8 @@ class OomPolicy:
         name: str,
         *,
         oom_score_adj: int = 0,
-        footprint: Callable[[], int] | None = None,
-        shed: Callable[[], int] | None = None,
+        footprint: Callable[[], int | None] | None = None,
+        shed: Callable[[], int | None] | None = None,
         rationale: str = "",
         recoverable: bool = True,
         nominal_bytes: int = 0,
@@ -133,14 +137,14 @@ class OomPolicy:
         speculative background work large positives.
         """
         adj = max(OOM_SCORE_ADJ_MIN, min(OOM_SCORE_ADJ_MAX, int(oom_score_adj)))
-        provider = footprint or (lambda: int(nominal_bytes))
         policy = OrganPolicy(
             name=name,
             oom_score_adj=adj,
-            footprint=provider,
+            footprint=footprint,
             shed=shed,
             rationale=rationale or f"{name} registered without a stated rationale",
             recoverable=recoverable,
+            nominal_bytes=max(0, int(nominal_bytes)),
         )
         with self._lock:
             self._organs[name] = policy
@@ -152,12 +156,15 @@ class OomPolicy:
 
     # ── scoring ───────────────────────────────────────────────────────
     @staticmethod
-    def _safe_footprint(policy: OrganPolicy) -> int:
+    def _observe_footprint(policy: OrganPolicy) -> int | None:
+        if policy.footprint is None:
+            return None
         try:
-            return max(0, int(policy.footprint()))
+            observed = policy.footprint()
         except Exception:  # noqa: BLE001 — a broken probe must not block shedding
             logger.debug("footprint probe failed for %s", policy.name, exc_info=True)
-            return 0
+            return None
+        return observed if type(observed) is int and observed >= 0 else None
 
     def badness(
         self, policy: OrganPolicy, total_bytes: int, *, footprint_bytes: int | None = None
@@ -173,7 +180,9 @@ class OomPolicy:
             return OOM_SCORE_ADJ_MIN
         if total_bytes <= 0:
             return policy.oom_score_adj
-        footprint = self._safe_footprint(policy) if footprint_bytes is None else footprint_bytes
+        footprint = self._observe_footprint(policy) if footprint_bytes is None else footprint_bytes
+        if footprint is None:
+            footprint = policy.nominal_bytes
         share = footprint / float(total_bytes)
         return int(round(share * BADNESS_SCALE)) + policy.oom_score_adj
 
@@ -184,11 +193,13 @@ class OomPolicy:
             organs = list(self._organs.values())
         rows = []
         for p in organs:
-            footprint = self._safe_footprint(p)
+            footprint = self._observe_footprint(p)
+            ranked_bytes = p.nominal_bytes if footprint is None else footprint
             rows.append({
                 "organ": p.name,
-                "badness": self.badness(p, total, footprint_bytes=footprint),
+                "badness": self.badness(p, total, footprint_bytes=ranked_bytes),
                 "footprint_bytes": footprint,
+                "ranked_bytes": ranked_bytes,
                 "oom_score_adj": p.oom_score_adj,
                 "sheddable": p.shed is not None,
                 "immune": p.immune,
@@ -214,6 +225,22 @@ class OomPolicy:
         return max(candidates, key=lambda p: (self.badness(p, total), p.name))
 
     # ── shedding ──────────────────────────────────────────────────────
+    def _measure_shed(self, victim: OrganPolicy) -> int | None:
+        if victim.shed is None:
+            return None
+        before = self._observe_footprint(victim)
+        try:
+            released = victim.shed()
+        except Exception as exc:  # noqa: BLE001 — organ callbacks are external boundaries
+            logger.error("OOM shed of %s failed: %s", victim.name, exc)
+            return None
+        if type(released) is not int or released < 0:
+            return None
+        if released > 0:
+            return released
+        after = self._observe_footprint(victim)
+        return max(0, before - after) if before is not None and after is not None else None
+
     def shed_until(
         self,
         *,
@@ -265,15 +292,7 @@ class OomPolicy:
                 break
             table = self.scoring_table(total)
             badness = self.badness(victim, total)
-            before = self._safe_footprint(victim)
-            freed = 0
-            try:
-                freed = int(victim.shed() or 0) if victim.shed else 0
-            except Exception as exc:  # noqa: BLE001 — organ callbacks are external boundaries
-                logger.error("OOM shed of %s failed: %s", victim.name, exc)
-                freed = 0
-            if freed <= 0:
-                freed = max(0, before - self._safe_footprint(victim))
+            freed = self._measure_shed(victim)
 
             event = ShedEvent(
                 at=time.time(),
@@ -288,7 +307,7 @@ class OomPolicy:
                 self._events.append(event)
                 if len(self._events) > 256:
                     del self._events[:-256]
-            if freed > 0:
+            if freed is not None and freed > 0:
                 logger.warning(
                     "OOM shed: %s (badness=%d) freed %.1fMB — %s",
                     victim.name, badness, freed / 1e6, reason,
@@ -300,7 +319,7 @@ class OomPolicy:
                 )
             else:
                 attempted.add(victim.name)
-                logger.info("OOM reclaim attempt: %s released no measured bytes — %s", victim.name, reason)
+                logger.info("OOM reclaim attempt: %s released_bytes=%s — %s", victim.name, freed, reason)
             _append_shed_log(event)
         return events
 
@@ -310,7 +329,7 @@ class OomPolicy:
             if self._pass_active:
                 return False
         victim = self.select_victim(
-            attempted=(event.victim for event in attempts if event.freed_bytes <= 0),
+            attempted=(event.victim for event in attempts if not event.reclaimed),
         )
         with self._lock:
             return victim is None and not self._pass_active
@@ -455,8 +474,8 @@ def register_organ(
     name: str,
     *,
     oom_score_adj: int = 0,
-    footprint: Callable[[], int] | None = None,
-    shed: Callable[[], int] | None = None,
+    footprint: Callable[[], int | None] | None = None,
+    shed: Callable[[], int | None] | None = None,
     rationale: str = "",
     recoverable: bool = True,
     nominal_bytes: int = 0,

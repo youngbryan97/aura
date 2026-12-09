@@ -2405,7 +2405,7 @@ def test_mlx_client_arms_the_oom_ladder_with_the_prompt_cache():
 
     # With no live worker, shedding frees nothing and must not raise into the
     # ladder — a shed loop that explodes under pressure is worse than no rung.
-    assert client.shed_memory() == 0
+    assert client.shed_memory() is None
 
 
 def test_shed_memory_never_claims_more_than_was_held(monkeypatch):
@@ -2422,6 +2422,7 @@ def test_shed_memory_never_claims_more_than_was_held(monkeypatch):
         "_send_worker_control_action",
         lambda action, timeout_s=10.0: {
             "status": "ok",
+            "prompt_cache_cleared": True,
             "prompt_cache_bytes_freed": 999_999_999,  # worker over-reports
             "prompt_cache_bytes": 0,
         },
@@ -2429,12 +2430,26 @@ def test_shed_memory_never_claims_more_than_was_held(monkeypatch):
     assert client.shed_memory() == 1000, "must be clamped to what was known held"
     assert client.memory_footprint_bytes() == 0, "footprint must follow the shed"
 
-    # A control message that fails is reported as zero reclaimed, not as success.
+    # A failed control leaves the reclamation unobserved.
     def _boom(action, timeout_s=10.0):
         raise BrokenPipeError("worker gone")
 
     monkeypatch.setattr(client, "_send_worker_control_action", _boom)
-    assert client.shed_memory() == 0
+    assert client.shed_memory() is None
+
+
+def test_a_partial_prompt_cache_receipt_cannot_erase_the_last_reading(monkeypatch):
+    from core.brain.llm.mlx_client import MLXLocalClient
+
+    client = MLXLocalClient("Aura-32B-crsm-closeout-jul1-20260701-215118")
+    client._record_surface_control_receipt_from_response({"prompt_cache_bytes": 1000})
+    client._record_surface_control_receipt_from_response({"prompt_cache_bytes": None})
+    assert client.memory_footprint_bytes() == 1000
+    monkeypatch.setattr(client, "_send_worker_control_action", lambda *_args, **_kwargs: {
+        "status": "ok", "prompt_cache_cleared": True, "prompt_cache_bytes_freed": 0,
+    })
+    assert client.shed_memory() is None
+    assert client.memory_footprint_bytes() == 1000
 
 
 def test_prompt_cache_registers_itself_on_the_oom_ladder_at_construction():

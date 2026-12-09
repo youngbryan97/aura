@@ -54,8 +54,15 @@ class EvictionOutcome:
     attempts: tuple[ShedEvent, ...]
 
     @property
-    def reclaimed_bytes(self) -> int:
-        return sum(max(0, event.freed_bytes) for event in self.attempts)
+    def reclaimed_bytes(self) -> int | None:
+        """Confirmed bytes, even if other attempts in the pass are unmeasured."""
+        measured = [event.freed_bytes for event in self.attempts if event.freed_bytes is not None]
+        if not measured:
+            return None
+        total = sum(measured)
+        if total == 0 and len(measured) != len(self.attempts):
+            return None
+        return total
 
 
 @dataclass
@@ -518,7 +525,7 @@ class ResourceGovernor:
         outcome = EvictionOutcome(invoked, self._shed_the_order(tier))
         logger.log(
             logging.WARNING if tier != getattr(self, "_tier_reported", None) else logging.INFO,
-            "ResourceGovernor: Eviction tier=%s, callbacks=%d, organ attempts=%d, reclaimed_bytes=%d",
+            "ResourceGovernor: Eviction tier=%s, callbacks=%d, organ attempts=%d, reclaimed_bytes=%s",
             tier.value, invoked, len(outcome.attempts), outcome.reclaimed_bytes,
         )
         self._tier_reported = tier

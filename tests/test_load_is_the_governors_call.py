@@ -17,6 +17,7 @@ from core.adaptation.adaptive_immunity import (
 )
 from core.ops.metabolic_monitor import MetabolicMonitor, MetabolismSnapshot
 from core.resource import resource_governor
+from core.runtime import oom_policy
 
 
 def _loaded_antigen() -> Antigen:
@@ -73,7 +74,8 @@ async def test_memory_repair_uses_fresh_memory_tier_and_measures_its_effect(monk
 
     def reclaim(tier):
         actions.append(tier)
-        return SimpleNamespace(attempts=("organ receipt",), reclaimed_bytes=8192)
+        receipt = oom_policy.ShedEvent(time.time(), "owned cache", 1, 8192, "simulated pressure")
+        return resource_governor.EvictionOutcome(0, (receipt,))
 
     monkeypatch.setattr(resource_governor, "get_resource_governor", lambda: SimpleNamespace(reclaim=reclaim))
     monkeypatch.setattr(monitor, "_sample_now", lambda *, apply_pressure: _reading(90.0))
@@ -83,3 +85,62 @@ async def test_memory_repair_uses_fresh_memory_tier_and_measures_its_effect(monk
     monkeypatch.setattr(monitor, "_sample_now", lambda *, apply_pressure: _reading(82.0))
     assert (await monitor.recover_memory_pressure()).change is None
     assert actions == [resource_governor.EvictionTier.MODERATE]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("footprint_after", "reported_release", "expected_release"),
+    [(None, 0, None), ("failed", 0, None), (4096, 0, 0), (0, 0, 4096), (None, 1024, 1024)],
+)
+async def test_repair_credit_keeps_missing_organ_measurements_distinct(
+    monkeypatch, footprint_after, reported_release, expected_release,
+):
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.runtime.resource_observation import SimulatedResourceObserver
+    from core.runtime.taint import TaintFlag
+
+    memory = SimulatedResourceObserver(total_memory_bytes=2**30, available_memory_bytes=2**26)
+    monkeypatch.setattr("core.runtime.resource_observation.get_resource_observer", lambda: memory)
+    governor = resource_governor.ResourceGovernor(observer=memory)
+    monkeypatch.setattr(resource_governor, "get_resource_governor", lambda: governor)
+    policy = oom_policy.OomPolicy()
+    monkeypatch.setattr(oom_policy, "get_oom_policy", lambda: policy)
+    monkeypatch.setattr(oom_policy, "_append_shed_log", lambda _event: None)
+    flags = []
+    monkeypatch.setattr(oom_policy, "taint", lambda flag, *_args, **_kwargs: flags.append(flag))
+    attempted = False
+
+    def footprint():
+        if not attempted:
+            return 4096
+        if footprint_after == "failed":
+            raise OSError("allocation observer lost")
+        return footprint_after
+
+    def shed():
+        nonlocal attempted
+        if attempted:
+            return 0
+        attempted = True
+        return reported_release
+
+    policy.register("owned cache", footprint=footprint, shed=shed)
+    monitor = MetabolicMonitor(ram_threshold_mb=40_000)
+    monkeypatch.setattr(monitor, "_sample_now", lambda *, apply_pressure: _reading(90.0))
+    engine = AutopoiesisEngine()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_args: True)
+    (action,) = monitor.recovery_actions()
+    engine.register_repair_handler(action.strategy, action.target, action.perform, measure=action.measure)
+
+    repair = await engine.request_repair(action.target, action.strategy)
+
+    receipt, *follow_ups = policy.events()
+    improved = expected_release is not None and expected_release > 0
+    assert receipt.to_dict()["freed_bytes"] == expected_release
+    assert receipt.reclaimed is improved
+    assert not any(event.reclaimed for event in follow_ups)
+    assert flags == ([TaintFlag.OOM_SHED] if improved else [])
+    assert repair.effect is not None and repair.effect.change == expected_release
+    assert repair.success is improved
+    assert repair.evidence_unavailable is (expected_release is None)
+    assert engine._strategy_success[action.strategy] == ([] if expected_release is None else [improved])

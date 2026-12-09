@@ -283,7 +283,7 @@ class MemorySentinel:
             free_bytes_now=free_bytes_now,
             reason=reason,
         )
-        self.sheds += sum(event.freed_bytes > 0 for event in events)
+        self.sheds += sum(event.reclaimed for event in events)
 
         after = self._sample_memory()
         if (after is not None and after[0] / float(after[1]) <= HARD_PRESSURE_AVAILABLE_FRACTION

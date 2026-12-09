@@ -258,13 +258,9 @@ class _RecordsWhatTheWorkerDid:
             logger,
         )
 
-        if isinstance(response, dict) and "prompt_cache_bytes" in response:
-            try:
-                self._last_prompt_cache_bytes = max(
-                    0, int(response.get("prompt_cache_bytes") or 0)
-                )
-            except (TypeError, ValueError, OverflowError) as exc:
-                logger.debug("prompt_cache_bytes is not an integer, leaving the last reading: %s", exc)
+        retained = response.get("prompt_cache_bytes") if isinstance(response, dict) else None
+        if type(retained) is int and retained >= 0:
+            self._last_prompt_cache_bytes = retained
         if isinstance(response, dict) and isinstance(response.get("mlx_memory"), dict):
             # What MLX held in the worker when it answered: in use, and buffers kept for reuse.
             self._last_mlx_memory = dict(response["mlx_memory"])
