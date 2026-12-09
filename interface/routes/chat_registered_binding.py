@@ -69,6 +69,57 @@ def _read(said: str) -> tuple[list[_OperationReading], FileReading | None, list[
     return operations, file, inquiries, clarifications
 
 
+def _open_operation_group(said: str) -> tuple[bool, tuple[_OperationReading, ...]] | None:
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.cognition.operation_requests import operation_clauses
+
+    clauses = operation_clauses(said)
+    if clauses is None:
+        return None
+    catalog = dict(discoverable_skills())
+    readings = []
+    for part in clauses.parts:
+        identified = [item for item in _read_operations(part, catalog)
+                      if (item.arguments is not None and item.effect_scope) or item.pending is not None]
+        if len(identified) != 1:
+            return None
+        readings.append(identified[0])
+    if clauses.denied and readings[0].arguments is not None:
+        return True, tuple(readings)
+    return (False, tuple(readings)) if not clauses.denied and any(item.pending for item in readings) else None
+
+
+async def _serve_open_operation_group(said: str) -> JSONResponse | None:
+    began = time.monotonic()
+    try:
+        with share_registered_argument_schemas():
+            group = await asyncio.to_thread(_open_operation_group, said)
+    finally:
+        record_latency("binding", time.monotonic() - began)
+    if group is None:
+        return None
+    from core.conversation.runtime_notice import the_runtimes_notice
+    from core.runtime.turn_outcome import current_turn
+    from interface.routes.chat_no_reply import no_reply_response
+
+    denied, readings = group
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("operation_group_withheld", {
+            "denied": denied,
+            "operations": [{"capability": item.name, "operation": item.operation or item.pending.operation,
+                            "missing": sorted(item.pending.missing) if item.pending else []} for item in readings],
+        }, once=True)
+    if denied:
+        return await no_reply_response(
+            why=the_runtimes_notice(why="No operation was run."), status="operation_omitted", user_message=said,
+        )
+    questions = tuple(dict.fromkeys(item.pending.question for item in readings if item.pending is not None))
+    return await no_reply_response(
+        why=the_runtimes_notice(why=" ".join(questions)), status="operation_group_open",
+        user_message=said, awaiting_input=True,
+    )
+
+
 async def run_registered_binding(said: str) -> JSONResponse | None:
     if not _active_owner(said):
         return None
@@ -94,6 +145,9 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     identified_inquiries = [
         item for item in inquiries if item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
     ]
+    if not (identified_operations or identified_file or identified_inquiries or clarifications):
+        if (group := await _serve_open_operation_group(said)) is not None:
+            return group
     if identified_operations or identified_file or identified_inquiries or clarifications:
         operations = identified_operations
         file = file if identified_file else None

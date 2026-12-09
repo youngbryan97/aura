@@ -346,6 +346,33 @@ async def test_owner_chat_delivers_the_choices_before_entering_cognition(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_registered_group_keeps_denied_and_incomplete_actions_out_of_dispatch(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_registered_binding
+    from tests.fixtures.binder_transfer_capabilities import PanelGeometry
+
+    _registry(monkeypatch, _registration(PanelGeometry, "pure_compute"))
+    execute = AsyncMock()
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    for said, status in (
+        ("Do not measure 'maple panel'.", "operation_omitted"),
+        ("Measure 'birch panel' and trim 'cedar panel'.", "operation_group_open"),
+    ):
+        turn = TurnOutcome()
+        with _owned_turn(turn.turn_id), bind_turn(turn):
+            response = await chat_registered_binding.run_registered_binding(said)
+        payload = json.loads(response.body)
+        assert payload["status"] == status
+        assert any(receipt["kind"] == "operation_group_withheld" for receipt in turn.receipts())
+    execute.assert_not_awaited()
+    assert chat_registered_binding._open_operation_group("I did not measure 'maple panel'.") is None
+    with _owned_turn():
+        assert chat_registered_binding._open_operation_group("Measure 'birch panel' or trim 'cedar panel'.") is None
+
+
+@pytest.mark.asyncio
 async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(monkeypatch):
     from core.ethics.conscience import Verdict
     from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
