@@ -108,8 +108,12 @@ async def lending_the_gate() -> AsyncIterator[None]:
                     _LOANS.pop(lease, None)
 
 
+class BorrowedGateWaitExpired(TimeoutError):
+    """The caller's budget ended while another borrower held the slot."""
+
+
 @asynccontextmanager
-async def borrowing_the_gate() -> AsyncIterator[int | None]:
+async def borrowing_the_gate(wait_s: float = 180.0) -> AsyncIterator[int | None]:
     """The lease of the place lent to this request, held while it generates; None where there is none to borrow, and it
     waits at the gate as any other does."""
     from .llm_health_router import (
@@ -123,7 +127,13 @@ async def borrowing_the_gate() -> AsyncIterator[int | None]:
         yield None
         return
     mine = False
-    await loan.one_at_a_time.acquire()
+    if wait_s <= 0.0:
+        raise BorrowedGateWaitExpired
+    try:
+        async with asyncio.timeout(wait_s):
+            await loan.one_at_a_time.acquire()
+    except TimeoutError as exc:
+        raise BorrowedGateWaitExpired from exc
     try:
         with _GENERATION_GATE_STATE_LOCK:
             mine = loan.open and not loan.let_go and loan.lease in _GENERATION_GATE_ACTIVE_LEASES

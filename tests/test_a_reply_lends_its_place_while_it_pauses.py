@@ -297,6 +297,34 @@ def test_one_that_is_not_lent_it_holds_nothing_of_the_loan_while_it_waits(her):
     assert asyncio.run(_reply(her, pause))["came"] == (None, False)
 
 
+def test_a_borrower_leaves_on_its_own_deadline_while_the_holder_is_still_running(her):
+    async def pause():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def first():
+            with _generating(her):
+                started.set()
+                await release.wait()
+            return {"ok": True}
+
+        async with owners.lending_the_gate():
+            task = asyncio.create_task(_ask(her, "first", does=first))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=1.0)
+                second = await asyncio.wait_for(her.generate_with_metadata(
+                    "second", None, 0.03, origin="a_test", purpose="a_test", foreground_request=True,
+                ), timeout=1.0)
+                assert second["reason"] == "borrowed_gate_wait_timeout" and second["retryable"] is True
+                assert not task.done() and her.now == 1
+            finally:
+                release.set()
+                await task
+            return await _ask(her, "third")
+
+    assert asyncio.run(_reply(her, pause))["came"]["ok"]
+    assert her.ran == ["third"] and her.most == 1 and her.gate.free and not owners._LOANS
+
+
 def test_what_borrows_it_lends_nothing_on_and_does_not_wait_for_itself(her):
     async def pause():
         async def borrows():

@@ -85,6 +85,7 @@ from core.utils.task_tracker import (
 
 from .llm_health_router_endpoint_call import _CallsTheEndpoint
 from .llm_health_router_gate_owners import (  # noqa: F401  (re-exported: they were defined here)
+    BorrowedGateWaitExpired,
     _a_person_waits,
     _background_generation_gate_deferred_result,
     _declared_background_deferral_reason,
@@ -1922,17 +1923,24 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
             return early_deferral
 
         # Whatever paused lends its own place (gate_owners). Background work in somebody's reply was refused above.
-        asked_at = time.monotonic()
-        async with borrowing_the_gate() as lent:
-            if lent is not None:
-                try:
-                    left = float(timeout) - (time.monotonic() - asked_at)
-                except (TypeError, ValueError):
-                    left = 180.0
-                if left <= 0.0:
-                    return _generation_gate_busy_result("another that was lent the same place")
-                return await self._generate_with_metadata_gated(prompt, system_prompt=system_prompt, timeout=left,
-                                                                prefer_tier=prefer_tier, schema=schema, **kwargs)
+        try:
+            total_budget = float(timeout)
+        except (TypeError, ValueError, OverflowError):
+            total_budget = 180.0
+        if not math.isfinite(total_budget) or total_budget <= 0.0:
+            total_budget = 180.0
+        deadline = admission_started + total_budget
+        try:
+            async with borrowing_the_gate(deadline - time.monotonic()) as lent:
+                if lent is not None:
+                    left = deadline - time.monotonic()
+                    if left <= 0.0:
+                        raise BorrowedGateWaitExpired
+                    return await self._generate_with_metadata_gated(prompt, system_prompt=system_prompt, timeout=left,
+                                                                    prefer_tier=prefer_tier, schema=schema, **kwargs)
+        except BorrowedGateWaitExpired:
+            return {**_generation_gate_busy_result("another borrower of the same slot"),
+                    "reason": "borrowed_gate_wait_timeout", "retryable": True}
 
         if request_is_background:
             # From inside a kernel phase the wait would hold the kernel's lock
@@ -2049,14 +2057,8 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
             # remaining-wait, abort-retry) already consumed part of the
             # caller's budget — the downstream dispatch must not receive the
             # UNCHANGED timeout on top of it.
-            try:
-                total_budget = float(timeout)
-            except (TypeError, ValueError):
-                total_budget = 180.0
-            if not math.isfinite(total_budget) or total_budget <= 0.0:
-                total_budget = 180.0
-            admission_elapsed = time.monotonic() - admission_started
-            remaining_budget = total_budget - admission_elapsed
+            remaining_budget = deadline - time.monotonic()
+            admission_elapsed = total_budget - remaining_budget
             if remaining_budget <= 0.0:
                 record_degradation(
                     "llm_health_router",
