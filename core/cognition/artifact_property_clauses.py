@@ -64,6 +64,79 @@ def declared_product(form: type, words: str, begin: int, *, group: str | None = 
     return result
 
 
+def trailing_named_sequence(
+    form: type, root: Any, artifact: Any, offset: Callable[[Any], tuple[int, int]],
+) -> tuple[dict[str, int], set[int]] | None:
+    """Bind a delimited coordinate group whose modifiers belong to the artifact."""
+    groups: dict[str, dict[str, str]] = {}
+    for name, info in form.model_fields.items():
+        for component in _argument_metadata(info):
+            if isinstance(component, SequenceComponent) and component.adjective:
+                names = groups.setdefault(component.group, {})
+                if component.adjective in names:
+                    raise ValueError("duplicate names for a sequence component")
+                names[component.adjective] = name
+    axes = set().union(*groups.values())
+    if not axes:
+        return None
+    for delimiter in root.sent:
+        if delimiter.text != "," or delimiter.i <= artifact.i or delimiter.head not in (root, artifact):
+            continue
+        words = list(root.doc[delimiter.i + 1:root.sent.end])
+        if words and words[-1].is_sent_end and words[-1].is_punct:
+            words.pop()
+        if len(words) < 2 or not words[0].like_num or words[1].lemma_ not in axes:
+            continue
+        terms = {word.i for word in words}
+        pairs = list(zip(words[::3], words[1::3], strict=False))
+        labels = {axis.lemma_ for _, axis in pairs}
+        matches = [names for names in groups.values() if names.keys() == labels]
+        if (len(words) != 3 * len(pairs) - 1 or len(labels) != len(pairs) or len(matches) != 1
+                or any(word.dep_ != "cc" or word.lemma_ != "and" for word in words[2::3])
+                or any(word.head.i not in terms and word.head not in (root, artifact) for word in words)):
+            return {}, terms
+        names, = matches
+        result = {}
+        for amount, axis in pairs:
+            if not amount.like_num or axis.pos_ not in {"ADJ", "ADV"}:
+                return {}, terms
+            field = names[axis.lemma_]
+            valid, value = _could_be(Held(amount.text, "number", axis.lemma_, "what was said", offset(amount)),
+                                     form.model_fields[field])
+            if not valid or type(value) is not int:
+                return {}, terms
+            result[field] = value
+        return result, terms
+    return None
+
+
+def product_governed_by_artifact(
+    form: type, said: str, root: Any, offset: Callable[[Any], tuple[int, int]],
+) -> tuple[Any, dict[str, int], set[int]] | None:
+    """Recover a product where parsing put the numeral in the object slot."""
+    starts = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.like_num]
+    if len(starts) != 1:
+        return None
+    start, = starts
+    candidates = []
+    for relation in root.children:
+        if relation.dep_ != "prep" or relation.i != start.i + 1:
+            continue
+        for noun in relation.children:
+            if noun.dep_ != "pobj" or noun.pos_ not in {"NOUN", "PROPN"}:
+                continue
+            terms = tuple(root.doc[start.i:noun.i])
+            if len(terms) < 3 or terms[-1].head != noun:
+                continue
+            begin, end = offset(start)[0], offset(terms[-1])[1]
+            if _COMPONENT_PRODUCT.fullmatch(said[begin:end]) is None:
+                continue
+            covered = {word.i for word in terms}
+            covered.update(word.i for word in start.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+            candidates.append((noun, declared_product(form, said[begin:end], begin), covered))
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def _counted_units(noun: Any, unit: str, per_unit: str) -> tuple[Any, set[int]] | None:
     if noun.lemma_ != unit:
         return None

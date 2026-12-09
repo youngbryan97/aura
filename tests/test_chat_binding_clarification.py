@@ -1282,6 +1282,12 @@ def test_mail_draft_keeps_its_subject_and_has_only_the_local_rendering_scope():
     ("Make an image of 'a red roof in snowfall'.", {"prompt": "a red roof in snowfall"}),
     ("Draw an image of a malachite beetle.", {"prompt": "a malachite beetle"}),
     ("Create an image of a lark at sunset in a garden.", {"prompt": "a lark at sunset in a garden"}),
+    ("Make a 768 by 512 picture of a fox beside a creek.",
+     {"prompt": "a fox beside a creek", "width": 768, "height": 512}),
+    ("Create an image of a hillside in fog, 960 wide and 768 tall.",
+     {"prompt": "a hillside in fog", "width": 960, "height": 768}),
+    ("Create an image of a hillside in fog, 768 tall and 960 wide.",
+     {"prompt": "a hillside in fog", "width": 960, "height": 768}),
     ("Draw a picture.", None),
 ])
 def test_artifact_subject_and_measured_options_have_separate_original_spans(instruction, expected):
@@ -1304,6 +1310,8 @@ def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
     for said in (
         "Draw an image of 'a silver anchor' at 99999 by 768 pixels.",
         "Draw an image of 'a silver anchor' for the shipwright.",
+        "Create an image of a hillside in fog, 960 wide and 50000 tall.",
+        "Create an image of a hillside in fog, 960 wide.",
     ):
         assert bind_exact_literal_action(ImageGenInput, said)[0] is None
 

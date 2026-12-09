@@ -330,12 +330,15 @@ class SequenceComponent:
     group: str
     index: int
     written_as: Literal["product"] | None = None
+    adjective: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.group) is not str or not self.group.strip() or type(self.index) is not int or self.index < 0:
             raise ValueError("a sequence component needs a group and a nonnegative index")
         if self.written_as not in (None, "product"):
             raise ValueError("a sequence component needs a supported notation")
+        if self.adjective is not None and (not self.adjective.isalpha() or self.adjective != self.adjective.casefold()):
+            raise ValueError("a named sequence component requires its grammatical adjective")
 
 
 @dataclass(frozen=True, slots=True)

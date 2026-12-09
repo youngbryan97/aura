@@ -174,10 +174,24 @@ def read_artifact_description(
     on_pending: Callable[[PendingArguments], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Own the content span separately from quantities, style and exclusions."""
+    from core.cognition.artifact_property_clauses import (
+        declared_product, product_governed_by_artifact, trailing_named_sequence,
+    )
+
     operation = action.predicate
     if any(word.dep_ == "advcl" and word.head == root for word in root.children):
         return None, "", ""
     objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
+    def bounds(token: Any) -> tuple[int, int]:
+        return (_back(written, token.idx - ahead), _back(written, token.idx + len(token.text) - ahead))
+
+    recovered_options: dict[str, int] = {}
+    recovered_terms: set[int] = set()
+    if not objects and action.object_kind and (recovered := product_governed_by_artifact(form, said, root, bounds)):
+        artifact, recovered_options, recovered_terms = recovered
+        if not recovered_options:
+            return None, operation, "The dimensions are outside the artifact’s input contract."
+        objects = [artifact]
     unspecified = any(word.dep_ in {"dobj", "obj"} and "Ind" in word.morph.get("PronType")
                       and not any(not child.is_punct for child in word.children) for word in root.children)
     question = getattr(form, "literal_content_question", "What should the artifact depict?")
@@ -203,9 +217,6 @@ def read_artifact_description(
     if bound.open.keys() - {content} or not bound.assignment_complete:
         return None, operation, "Some artifact settings could not both be established."
 
-    def bounds(token: Any) -> tuple[int, int]:
-        return (_back(written, token.idx - ahead), _back(written, token.idx + len(token.text) - ahead))
-
     covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})}
     for word in root.children:
         if word.dep_ not in {"dative", "prep"}:
@@ -219,11 +230,20 @@ def read_artifact_description(
                     and not tuple(recipients[0].children)):
                 covered.update((word.i, recipients[0].i))
     arguments = dict(bound.given)
-    option_terms: set[int] = set()
+    if recovered_options.keys() & arguments.keys():
+        return None, operation, "More than one expression supplies the same dimensions."
+    arguments.update(recovered_options)
+    option_terms = recovered_terms
     if action.object_kind:
-        from core.cognition.artifact_property_clauses import declared_product
+        if coordinates := trailing_named_sequence(form, root, artifact, bounds):
+            sizes, occupied = coordinates
+            if not sizes or sizes.keys() & arguments.keys():
+                return None, operation, "The artifact dimensions could not all be established."
+            arguments.update(sizes)
+            option_terms.update(occupied)
 
-        modifiers = [word for word in artifact.subtree if word.i < artifact.i and word.dep_ != "det"]
+        modifiers = [word for word in artifact.subtree
+                     if word.i < artifact.i and word.dep_ != "det" and word.i not in option_terms]
         if modifiers and not any(word.dep_ == "neg" or word.is_punct for word in modifiers):
             start, stop = bounds(modifiers[0])[0], bounds(modifiers[-1])[1]
             product = declared_product(form, said[start:stop], start)
