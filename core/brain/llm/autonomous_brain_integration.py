@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.config import config
 from core.container import get_container
 from core.runtime import service_access
@@ -1084,7 +1085,7 @@ class AutonomousCognitiveEngine:
                         request.objective,
                         request.system_prompt,
                         tools=tools,
-                        context=request.context,
+                        context=written_by(request.context, time.monotonic() + request.deadline_s),
                         max_turns=request.max_turns,
                         **kwargs,
                     ),

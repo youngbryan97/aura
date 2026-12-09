@@ -5,7 +5,20 @@ and the time ran out before anything was written. The person got no answer, thou
 """
 from __future__ import annotations
 
-__all__ = ["this_pass_writes"]
+from collections.abc import Mapping
+from typing import Any
+
+__all__ = ["this_pass_writes", "written_by"]
+
+
+def written_by(context: Mapping[str, Any] | None, deadline: float) -> dict[str, Any]:
+    """``context`` with the time by which the loop must be writing: the deadline its caller cuts it off at, or an earlier
+    one the context already carries. Each caller awaits the loop under ``wait_for``; a loop that does not know that
+    deadline is cut off mid-pass and writes nothing. Monotonic clock, as ``this_pass_writes`` reads it."""
+    given = dict(context or {})
+    held = float(given.get("write_by") or 0.0)
+    given["write_by"] = min(held, deadline) if held > 0.0 else deadline
+    return given
 
 
 def this_pass_writes(turn: int, max_turns: int, write_by: float, longest_pass_s: float, now: float) -> bool:

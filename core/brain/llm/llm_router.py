@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from core.brain.llm.deferral_record import record_deferral
+from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.brain.llm.llm_tier import (  # noqa: F401  (re-exported: they were defined here)
     LLMTier,
     LLMTierAlias,
@@ -2387,7 +2388,7 @@ class IntelligentLLMRouter:
                             system_prompt=system_prompt,
                             tools=tools,
                             max_turns=max_turns,
-                            context=agent_context,
+                            context=written_by(agent_context, time.monotonic() + agent_budget),
                             **kwargs,
                         ),
                         timeout=agent_budget,

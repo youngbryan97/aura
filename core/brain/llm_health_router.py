@@ -34,6 +34,7 @@ import httpx  # noqa: F401  (read at call time by the lifted module)
 from core.brain.generation_provenance import attributed_text
 from core.runtime.who_asks_her_model import an_ask_of_her_model
 from core.brain.llm.chat_format import format_chatml_messages
+from core.brain.llm.the_tool_loops_last_pass import written_by
 from core.brain.llm.deferral_record import (
     record_deferral,  # noqa: F401  (read at call time by the lifted module)
 )
@@ -2623,7 +2624,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                             system_prompt=system_prompt,
                             tools=tools,
                             max_turns=max_turns,
-                            context=agent_context,
+                            context=written_by(agent_context, route_deadline),
                             **_call_kwargs(client.think_and_act),
                         ),
                         timeout=remaining_s,

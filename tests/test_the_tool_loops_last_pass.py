@@ -41,8 +41,27 @@ def test_a_loop_is_given_what_a_waiting_person_is_given_not_one_generations_budg
     ceiling = a_waiting_persons_ceiling()
     assert ceiling >= USER_FACING_COMPLETION_DEADLINE_MAX_S
     assert this_pass_writes(1, 10, 1000.0 + ceiling, 82.0, 1082.0) is False, "one call in, there is room for another"
-    source = Path("core/brain/inference_gate_living_context.py").read_text(encoding="utf-8")
-    assert 'max(loop_budget_s, a_waiting_persons_ceiling())' in source
+
+
+def test_each_caller_tells_the_loop_the_deadline_it_cuts_it_off_at():
+    """The foreground loop that set ``write_by`` went with native dispatch (73a3b1607, 2 December 2026). Each caller
+    still awaits the loop under ``wait_for``, and a loop that did not know that deadline was cut off mid-pass and wrote
+    nothing: the 18 November failure again."""
+    from core.brain.llm.the_tool_loops_last_pass import written_by
+
+    assert written_by(None, 500.0) == {"write_by": 500.0}
+    assert written_by({"write_by": 400.0, "origin": "user"}, 500.0) == {"write_by": 400.0, "origin": "user"}
+    assert written_by({"write_by": 900.0}, 500.0)["write_by"] == 500.0
+    held = {"origin": "user"}
+    written_by(held, 500.0)
+    assert held == {"origin": "user"}, "the caller's context is not changed"
+    for path, deadline in (
+        ("core/brain/llm_health_router.py", "context=written_by(agent_context, route_deadline)"),
+        ("core/brain/llm/llm_router.py", "context=written_by(agent_context, time.monotonic() + agent_budget)"),
+        ("core/brain/llm/autonomous_brain_integration.py",
+         "context=written_by(request.context, time.monotonic() + request.deadline_s)"),
+    ):
+        assert deadline in Path(path).read_text(encoding="utf-8"), path
 
 
 def _a_loop(monkeypatch, replies, context=None, max_turns=3):
