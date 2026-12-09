@@ -144,9 +144,39 @@ async def test_completion_during_disk_read_uses_newest_live_state(history_store,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unanswered", [False, True])
+async def test_a_stale_live_bubble_cannot_hide_a_durable_terminal_turn(history_store, unanswered):
+    current = {"id": "recovered", "session_id": DESKTOP, "user": "Original question", "status": "pending"}
+    principal = {"principal_id": "owner-a", "principal_surface": "owner"}
+    chat_memory_state._conversation_log.append(current)
+    if unanswered:
+        history_store.record_turn(
+            "user", current["user"], session_id=DESKTOP, cid="recovered:user", **principal,
+        )
+        history_store.record_terminal_notice(
+            session_id=DESKTOP, exchange_id="recovered", user=current["user"],
+            notice="Which interval should Aura use?", binding_reply_to="continue-recovered", **principal,
+        )
+    else:
+        record(history_store, "recovered", user=current["user"], answer="It took four seconds.")
+
+    [recovered] = await chat_history.recent_ui_conversation(owner_request(), limit=1)
+    assert recovered["id"] == "recovered" and recovered["status"] == "complete"
+    if unanswered:
+        assert recovered["notice"] == "Which interval should Aura use?"
+        assert recovered["binding_reply_to"] == "continue-recovered"
+    else:
+        assert recovered["aura"] == "It took four seconds."
+    assert current["status"] == "pending"
+
+
+@pytest.mark.asyncio
 async def test_full_live_window_needs_no_disk_read(history_store, monkeypatch):
     count = chat_history.UI_CONVERSATION_EXCHANGES + 5
-    chat_memory_state._conversation_log.extend({"id": str(i), "session_id": DESKTOP, "user": "question", "status": "running"} for i in range(count))
+    chat_memory_state._conversation_log.extend(
+        {"id": str(i), "session_id": DESKTOP, "user": "question", "aura": "answer", "status": "complete"}
+        for i in range(count)
+    )
 
     async def forbidden(**kwargs):
         pytest.fail("a full live window should not read older disk history")

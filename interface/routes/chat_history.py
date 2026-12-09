@@ -13,6 +13,12 @@ from interface.routes.chat_memory_state import ConversationHistorySnapshot
 UI_CONVERSATION_EXCHANGES = 100
 
 
+def _has_terminal_message(entry: dict[str, Any]) -> bool:
+    return entry.get("status") == "complete" and bool(
+        entry.get("aura") or (entry.get("unanswered") and entry.get("notice"))
+    )
+
+
 async def recent_ui_conversation(
     request: Request | None, *, limit: int = UI_CONVERSATION_EXCHANGES,
 ) -> list[dict[str, Any]]:
@@ -63,7 +69,7 @@ async def ui_conversation_snapshot(
             return visible[-limit:]
 
     live = await live_snapshot()
-    if len(live) >= limit:
+    if len(live) >= limit and all(_has_terminal_message(entry) for entry in live):
         return ConversationHistorySnapshot(live, "ready")
     principal_token = _CHAT_REQUEST_PRINCIPAL.set(principal)
     surface_token = _CHAT_REQUEST_SURFACE.set(surface)
@@ -79,16 +85,22 @@ async def ui_conversation_snapshot(
 
     # A turn can finish while disk is read. Reconcile against the newer state.
     live = await live_snapshot()
-    ids = {str(entry.get("id")) for entry in live if entry.get("id")}
+    live_positions = {str(entry["id"]): position for position, entry in enumerate(live) if entry.get("id")}
     restored = []
+    restored_ids = set()
     for entry in durable.exchanges:
         exchange_id = str(entry.get("exchange_id") or "")
-        if exchange_id and exchange_id in ids:
+        if exchange_id in restored_ids:
             continue
-        if exchange_id:
-            ids.add(exchange_id)
+        position = live_positions.get(exchange_id)
+        current = live[position] if position is not None else None
+        if current is not None and (
+            _has_terminal_message(current)
+            or str(entry.get("session_id") or "") != str(current.get("session_id") or "")
+        ):
+            continue
         # Runtime attestation and private reasoning metadata are not UI data.
-        restored.append({
+        stored = {
             "id": exchange_id,
             "user": entry.get("user", ""),
             "aura": entry.get("aura", ""),
@@ -98,11 +110,18 @@ async def ui_conversation_snapshot(
             **({"unanswered": True, "notice": entry["notice"]} if entry.get("unanswered") else {}),
             **({"binding_reply_to": entry["binding_reply_to"]}
                if surface == "owner" and entry.get("unanswered") and entry.get("binding_reply_to") else {}),
-            # What she said after it unasked: dropped here, her remarks never reached either window after a restart.
             "said_after": list(entry.get("said_after") or []),
             "said_after_ids": list(entry.get("said_after_ids") or []),
-        })
+        }
+        if position is None:
+            restored.append(stored)
+            if exchange_id:
+                restored_ids.add(exchange_id)
+        else:
+            # Recovery can seal the transcript independently of the task
+            # that opened the in-memory bubble. Keep its place in the list.
+            live[position] = stored
     return ConversationHistorySnapshot(
         (restored + live)[-limit:],
-        "ready" if len(live) >= limit else durable.status,
+        "ready" if len(live) >= limit and all(_has_terminal_message(entry) for entry in live) else durable.status,
     )
