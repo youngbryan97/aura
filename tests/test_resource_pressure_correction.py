@@ -80,13 +80,13 @@ def test_process_tree_reports_missing_members_and_keeps_its_measured_lower_bound
     monkeypatch.setattr(memory_governor, "process_memory_bytes", measure)
     sample = governor._sample_rss_sync()
     assert calls == [42, 1, 2]
-    assert sample == ProcessMemorySample(2048.0, 20 * 1024.0, 22 * 1024.0)
+    assert sample == ProcessMemorySample(2048.0, 20 * 1024.0, 22 * 1024.0, frozenset())
     assert sample.complete
 
     del readings[2]
     partial = governor._sample_rss_sync()
     assert not partial.complete
-    assert partial == ProcessMemorySample(2048.0, None, 13 * 1024.0)
+    assert partial == ProcessMemorySample(2048.0, None, 13 * 1024.0, frozenset())
 
 
 def test_unavailable_process_inventory_preserves_last_observed_worker_set(monkeypatch):
@@ -104,16 +104,43 @@ def test_unavailable_process_inventory_preserves_last_observed_worker_set(monkey
     governor._proc = SimpleNamespace(pid=42, children=children)
     governor._worker_pids_in_the_tree = lambda children: frozenset(p.pid for p in children)
     monkeypatch.setattr(memory_governor, "process_memory_bytes", lambda pid: 2**30)
-    assert governor._sample_rss_sync().complete
-    assert governor._sampled_worker_pids == {worker.pid}
+    sample = governor._sample_rss_sync()
+    assert sample.complete and sample.worker_pids == {worker.pid}
+    assert governor._sampled_worker_pids == set()
+    governor._update_runaway_lifecycle(1.0, worker_pids=sample.worker_pids)
 
     inventory = None
-    assert not governor._sample_rss_sync().complete
+    missing = governor._sample_rss_sync()
+    assert not missing.complete and missing.worker_pids is None
+    governor._update_runaway_lifecycle(2.0, worker_pids=missing.worker_pids)
     assert governor._sampled_worker_pids == {worker.pid}
 
     inventory = []
-    assert governor._sample_rss_sync().complete
+    empty = governor._sample_rss_sync()
+    assert empty.complete and empty.worker_pids == set()
+    assert governor._sampled_worker_pids == {worker.pid}
+    governor._update_runaway_lifecycle(3.0, worker_pids=empty.worker_pids)
     assert governor._sampled_worker_pids == set()
+
+
+def test_a_worker_missing_during_the_sample_contributes_no_allocation():
+    from core.resilience import memory_governor
+
+    governor = MemoryGovernor(SimpleNamespace())
+    worker = _Process(81)
+    governor._proc = SimpleNamespace(pid=42, children=lambda **_: [worker])
+    governor._worker_pids_in_the_tree = lambda _: frozenset({81})
+
+    def measure(pid):
+        if pid == worker.pid:
+            raise memory_governor.psutil.NoSuchProcess(pid)
+        return 2**30
+
+    from unittest.mock import patch
+
+    with patch.object(memory_governor, "process_memory_bytes", measure):
+        sample = governor._sample_rss_sync()
+    assert sample == ProcessMemorySample(1024.0, 0.0, 1024.0, frozenset())
 
 
 @pytest.mark.asyncio

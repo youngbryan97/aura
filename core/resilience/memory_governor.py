@@ -72,6 +72,7 @@ class ProcessMemorySample:
     core_mb: float | None
     children_mb: float | None
     measured_lower_bound_mb: float
+    worker_pids: frozenset[int] | None = None
 
     @property
     def complete(self) -> bool:
@@ -400,7 +401,11 @@ class MemoryGovernor:
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
             return {"state": "cold", "load_active": False}
 
-    def _update_runaway_lifecycle(self, now: float) -> tuple[str, bool]:
+    def _update_runaway_lifecycle(
+        self, now: float, *, worker_pids: frozenset[int] | None = None,
+    ) -> tuple[str, bool]:
+        if worker_pids is not None:
+            self._sampled_worker_pids = worker_pids
         snapshot = self._model_lifecycle_snapshot()
         reported = str(snapshot.get("state") or "cold").lower()
         identity = tuple(snapshot.get("allocation_identity") or ()) + tuple(
@@ -617,6 +622,8 @@ class MemoryGovernor:
 
         children_mb = 0.0
         complete = True
+        worker_pids = None
+        exited = set()
         seen = {root_pid}
         try:
             children = tuple(self._proc.children(recursive=True))
@@ -626,7 +633,7 @@ class MemoryGovernor:
             complete = False
         else:
             try:
-                self._sampled_worker_pids = self._worker_pids_in_the_tree(children)
+                worker_pids = self._worker_pids_in_the_tree(children)
             except _RSS_SAMPLE_ERRORS as exc:
                 logger.debug("Worker inventory unavailable: %s", type(exc).__name__)
 
@@ -642,12 +649,16 @@ class MemoryGovernor:
                     children_mb += child_bytes / 2**20
             except psutil.NoSuchProcess:
                 # The process exited during the walk, so it has no resident pages.
+                exited.add(child.pid)
                 continue
             except _RSS_SAMPLE_ERRORS as exc:
                 complete = False
                 logger.debug("Child memory observation unavailable: %s", type(exc).__name__)
 
-        return ProcessMemorySample(core_mb, children_mb if complete else None, (core_mb or 0.) + children_mb)
+        return ProcessMemorySample(
+            core_mb, children_mb if complete else None, (core_mb or 0.0) + children_mb,
+            worker_pids=worker_pids - exited if worker_pids is not None else None,
+        )
 
     async def _enforce_policy(self):
         """Serialize asynchronous callers through one pressure decision and effect."""
@@ -672,7 +683,7 @@ class MemoryGovernor:
             "sampled_at": time.time(),
         }
 
-        lifecycle_state, trend_provisional = self._update_runaway_lifecycle(now)
+        lifecycle_state, trend_provisional = self._update_runaway_lifecycle(now, worker_pids=sample.worker_pids)
         policy_sample["resource_lifecycle"] = lifecycle_state
         policy_sample["trend_provisional"] = trend_provisional
 
