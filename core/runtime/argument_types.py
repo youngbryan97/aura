@@ -184,9 +184,10 @@ class LiteralAction:
     object_kind: str | None = None
     fixed_input: tuple[str, str] | None = None
     required_inputs: tuple[str, ...] = ()
+    manner: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        for name in (self.predicate, self.particle or self.predicate):
+        for name in (self.predicate, self.particle or self.predicate, *self.manner):
             if not name.isalpha() or name != name.casefold():
                 raise ValueError("a literal action needs canonical grammatical lemmas")
         if self.requires_option is not None and (not self.option_fields or any(
@@ -215,6 +216,7 @@ class LiteralAction:
             "predicate": self.predicate, "particle": self.particle, "to_caller": self.to_caller,
             "requiresOption": self.requires_option, "objectKind": self.object_kind, "fixedInput": self.fixed_input,
             "requiredInputs": self.required_inputs,
+            **({"manner": self.manner} if self.manner else {}),
         }]}
 
 

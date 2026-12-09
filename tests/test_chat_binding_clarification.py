@@ -1296,6 +1296,15 @@ async def test_literal_delivery_selects_its_capability_without_composing_content
         await chat_bound_operation.run_bound_operation("Notify me: 'The meeting moved'.")
     with _owned_turn("speech"), bind_turn(TurnOutcome()):
         await chat_bound_operation.run_bound_operation("Say 'The meeting moved' with Alex’s voice at rate 95.")
+    for index, said in enumerate((
+        'Out loud, say "The meeting moved".',
+        'say "The gallery is open" out loud',
+        'Did you say "The meeting moved" out loud?',
+        'Out loud, do not say "The meeting moved".',
+        'Out loud, say "The meeting moved" if they ask.',
+    )):
+        with _owned_turn(f"speech-manner-{index}"), bind_turn(TurnOutcome()):
+            await chat_bound_operation.run_bound_operation(said)
     with _owned_turn("speech-counted-rate"), bind_turn(TurnOutcome()):
         await chat_bound_operation.run_bound_operation(
             'Please read out "The pier is open." at a rate of 145 words per minute.',
@@ -1309,8 +1318,12 @@ async def test_literal_delivery_selects_its_capability_without_composing_content
         await chat_bound_operation.run_bound_operation("Use the Karen voice to speak 'Ready' with Alex’s voice.")
     assert originated[0][0] == "notify_user" and originated[0][1]["message"] == "The meeting moved"
     assert originated[1] == ("speak", {"text": "The meeting moved", "voice": "Alex", "rate": 95})
-    assert originated[2] == ("speak", {"text": "The pier is open.", "voice": None, "rate": 145})
-    assert originated[3:] == [("speak", {"text": "The gallery is open", "voice": "Karen", "rate": 185})]
+    assert originated[2:] == [
+        ("speak", {"text": "The meeting moved", "voice": None, "rate": 185}),
+        ("speak", {"text": "The gallery is open", "voice": None, "rate": 185}),
+        ("speak", {"text": "The pier is open.", "voice": None, "rate": 145}),
+        ("speak", {"text": "The gallery is open", "voice": "Karen", "rate": 185}),
+    ]
 
 
 def test_count_rates_use_the_schema_units_and_require_one_observed_value():

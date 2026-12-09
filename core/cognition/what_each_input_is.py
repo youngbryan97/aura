@@ -4257,6 +4257,11 @@ def bind_exact_literal_action(
     matches = [(name, action, forms) for name, action, forms in matches
                if (action.particle and len(forms) == 1 and all(particle in forms for particle in particles))
                or (not action.particle and not particles)]
+    opaque_operands = tuple(word for word in root.children if word.dep_ in {"dobj", "obj"}
+                            and (index := begins.get(word.idx - ahead)) is not None and written[index][0] == "quoted words")
+    qualified = [(name, action, (*forms, *manner)) for name, action, forms in matches
+                 if action.manner and (manner := _literal_action_manner(root, action.manner, opaque_operands))]
+    matches = qualified or [match for match in matches if not match[1].manner]
     if len(matches) > 1 and any(action.object_kind for _, action, _ in matches):
         from core.language.concepts import object_class_of
 
@@ -4397,17 +4402,37 @@ def bind_exact_literal_action(
     return arguments, operation, ""
 
 
+def _literal_action_manner(
+    root: Any, terms: tuple[str, ...], opaque_operands: Sequence[Any] = (),
+) -> tuple[Any, ...]:
+    """Read a closed modifier of the action or of its opaque quoted operand."""
+    matches = []
+    for owner in (root, *opaque_operands):
+        for word in owner.children:
+            if word.dep_ != "advmod":
+                continue
+            phrase = tuple(word.subtree)
+            if (tuple(item.lemma_.casefold() for item in phrase) == terms
+                    and all(item.pos_ == "ADV" and item.dep_ == "advmod" for item in phrase)
+                    and tuple(root.doc[phrase[0].i:phrase[-1].i + 1]) == phrase):
+                matches.append(phrase)
+    return matches[0] if len(matches) == 1 else ()
+
+
 def _fronted_literal_option(
     form: Any, said: str, written: Sequence[tuple[str, str, int, int]], root: Any, ahead: int,
 ) -> str:
     """Reparse a fronted declared adjunct without changing its operands."""
     leading = [word for word in root.sent if word.idx >= ahead and word.i < root.i and not word.is_space]
-    if len(leading) < 3 or leading[-1].text != "," or leading[0].dep_ != "prep" or leading[0].head != root:
+    if len(leading) < 2 or leading[-1].text != "," or any(word.pos_ in {"VERB", "AUX"} for word in leading):
         return ""
-    if any(word.pos_ in {"VERB", "AUX"} for word in leading):
-        return ""
-    if not any(isinstance(rule, PrepositionalOperand) and rule.preposition == leading[0].lemma_
-               for info in form.model_fields.values() for rule in _argument_metadata(info)):
+    rules = tuple(rule for info in form.model_fields.values() for rule in _argument_metadata(info))
+    prepositional = (leading[0].dep_ == "prep" and leading[0].head == root
+                     and any(isinstance(rule, PrepositionalOperand) and rule.preposition == leading[0].lemma_
+                             for rule in rules))
+    manner = any(isinstance(rule, LiteralAction) and rule.predicate == root.lemma_.casefold() and rule.manner
+                 and _literal_action_manner(root, rule.manner) == tuple(leading[:-1]) for rule in rules)
+    if not prepositional and not manner:
         return ""
     cut = _back(written, leading[-1].idx - ahead)
     start = _back(written, root.idx - ahead)
@@ -4416,7 +4441,12 @@ def _fronted_literal_option(
     last = list(root.sent)[-1]
     end = _back(written, last.idx - ahead) if last.is_punct else len(said)
     prefix = said[:cut].strip()
-    return f"{said[start:end].strip()} {prefix[0].lower()}{prefix[1:]}{said[end:]}"
+    clause = said[start:end].strip()
+    if not clause:
+        return ""
+    if manner:
+        clause = clause[0].upper() + clause[1:]
+    return f"{clause} {prefix[0].lower()}{prefix[1:]}{said[end:]}"
 
 
 def _literal_option_tokens(
