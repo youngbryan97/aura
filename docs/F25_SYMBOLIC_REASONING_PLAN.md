@@ -290,6 +290,26 @@ many ordinary paraphrases of them. The 90% result holds for the suite it was
 measured on. Repairs aimed at these cases would make this suite non-blind as
 well, so a later blind measure needs another newly sealed suite.
 
+### Outside-author regression after destination and freshness binding
+
+The [unchanged outside-author suite](../tests/fixtures/binder_ingress_outside_author_20261208.json)
+ran through the owner HTTP ingress at `16c068837d5d083dfcd9a30e34b751e567deb3e7`.
+Its SHA-256 is `f85a90ab34c6df47f975d4a4473fec0448f6eb0ec4ce9c82610b361e7c3c2f8e`.
+The [regression receipt](evidence/F25_BINDER_INGRESS_OUTSIDE_AUTHOR_REGRESSION_2026-12-08.json)
+has SHA-256 `485c33203697c28ce13a1575956e1dfeaf47a1da2be38c383d11762cfc030071`.
+
+The unchanged grader recorded 22 exact, 19 incomplete, two mismatches, and
+seven expected open bindings. The gate remains open. The two mismatches are
+a copy whose expected arguments require an exact destination upfront and
+a web request whose expected arguments specify a refresh preference. The
+copy now binds a filesystem endpoint. Its observed kind determines the
+exact destination under the effect owner. The web request now binds a
+requirement for uncached retrieval. This carries through artifact lookup,
+candidate discovery, and provider failure. The original fixture and its
+grade remain intact. Separate tests verify actual copies to confirmed file
+and directory destinations, refusal of an absent required directory, and
+rejection of retained results during a strict web request.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
