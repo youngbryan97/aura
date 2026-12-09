@@ -548,6 +548,13 @@ file-to-computation chain verifies transitive evidence and blocks an
 undeclared input. Automatically composing new provider chains for ordinary
 chat still requires further integration.
 
+The autonomous task engine checks a retained result before passing it to a
+dependent step. A new receipt binds the producer's attempt, request arguments,
+input bindings, and versioned output contract to the captured value. Recovery
+tests alter those fields independently and confirm that the consumer never
+dispatches. Prior receipts without this evidence need a new observation before
+their result can feed a dependent step.
+
 ## Coverage of the symbolic architecture
 
 | Phase | Exercised capability | Work still open |

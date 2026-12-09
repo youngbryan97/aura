@@ -213,8 +213,13 @@ async def test_task_engine_builds_deterministic_search_file_memory_chain():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("valid_receipt", [True, False])
-async def test_native_chain_uses_the_source_port_after_recovery(valid_receipt):
+@pytest.mark.parametrize(("changed", "reason"), [
+    (None, ""), ("value", "different result"), ("attempt", "different result"), ("request", "different result"),
+    ("contract", "no longer has its admitted output contract"),
+])
+async def test_native_chain_uses_the_source_port_after_recovery(changed, reason):
+    from dataclasses import replace
+
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._persist_plan_state = lambda _plan: True
     engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
@@ -231,19 +236,26 @@ async def test_native_chain_uses_the_source_port_after_recovery(valid_receipt):
     assert observation.strip() not in plan.steps[0].result_summary
 
     recovered = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
-    if not valid_receipt:
+    if changed == "value":
         recovered.steps[0].observed_outputs["source_text"] = "changed after verification"
+    elif changed == "attempt":
+        recovered.steps[0].attempts += 1
+    elif changed == "request":
+        recovered.steps[0].args["query"] = "a different inquiry"
+    elif changed == "contract":
+        ports = engine._tool_registry["web_search"].result_ports
+        ports["source_text"] = replace(ports["source_text"], contract_version="2")
     engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "verified": True})
     await engine._execute_plan(recovered, None)
 
-    if valid_receipt:
+    if changed is None:
         assert recovered.all_succeeded
         assert engine._invoke_tool.await_args_list[0][0][1] == {
             "path": "aura_health.md", "content": f"{url}\n{observation.strip()}",
         }
     else:
         assert recovered.steps[1].status == StepStatus.SKIPPED
-        assert "different result" in recovered.steps[1].error
+        assert reason in recovered.steps[1].error
         engine._invoke_tool.assert_not_awaited()
 
 

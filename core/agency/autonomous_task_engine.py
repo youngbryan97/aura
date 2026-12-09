@@ -136,6 +136,7 @@ class TaskStep:
     read_only_at_dispatch: bool | None = None
     result_bindings: dict[str, ResultBinding] = field(default_factory=dict)
     observed_outputs: dict[str, Any] = field(default_factory=dict)
+    observed_output_ports: dict[str, str] = field(default_factory=dict)
     observed_output_digest: str = ""
 
     def to_dict(self) -> dict:
@@ -167,6 +168,7 @@ class TaskStep:
                 "completed_at": self.completed_at,
                 "read_only_at_dispatch": self.read_only_at_dispatch,
                 "observed_outputs": self.observed_outputs,
+                "observed_output_ports": self.observed_output_ports,
                 "observed_output_digest": self.observed_output_digest,
             }
         )
@@ -193,6 +195,7 @@ class TaskStep:
             result_bindings={name: ResultBinding(**binding)
                              for name, binding in payload.get("result_bindings", {}).items()},
             observed_outputs=dict(payload.get("observed_outputs") or {}),
+            observed_output_ports=dict(payload.get("observed_output_ports") or {}),
             observed_output_digest=str(payload.get("observed_output_digest") or ""),
             parallel_safe=bool(payload.get("parallel_safe", False)),
             status=status,
@@ -1809,9 +1812,15 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 continue
             if source.status != StepStatus.SUCCEEDED or not source.verified or binding.output not in source.observed_outputs:
                 raise ValueError(f"Step input {field!r} has no verified output from its dependency")
-            digest = output_digest(plan.plan_id, source.step_id, source.tool, source.observed_outputs)
+            digest = output_digest(
+                plan.plan_id, source.step_id, source.tool, source.attempts,
+                arguments=source.args, inputs=source.result_bindings,
+                outputs=source.observed_outputs, ports=source.observed_output_ports,
+            )
             if digest != source.observed_output_digest:
                 raise ValueError(f"Step input {field!r} has a different result from the one recorded")
+            if source.observed_output_ports.get(binding.output) != port.identity():
+                raise ValueError(f"Step input {field!r} no longer has its admitted output contract")
             resolved[field] = port.restore(source.observed_outputs[binding.output])
         return resolved
 
@@ -1828,8 +1837,13 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             key: ports[key].capture(result, max_bytes=self.MAX_BOUND_RESULT_BYTES)
             for key in sorted(uses)
         }
-        step.observed_output_digest = output_digest(plan.plan_id, step.step_id, step.tool, values)
+        contracts = {key: ports[key].identity() for key in values}
+        step.observed_output_digest = output_digest(
+            plan.plan_id, step.step_id, step.tool, step.attempts,
+            arguments=step.args, inputs=step.result_bindings, outputs=values, ports=contracts,
+        )
         step.observed_outputs = values
+        step.observed_output_ports = contracts
 
     async def _execute_step_with_retry(self, step: TaskStep, plan: TaskPlan) -> None:
         """Execute a single step with up to MAX_RETRIES retries."""
@@ -1852,6 +1866,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             step.completed_at = None
             step.verified = False
             step.observed_outputs.clear()
+            step.observed_output_ports.clear()
             step.observed_output_digest = ""
             self._record_coding_execution(
                 "record_execution_step",

@@ -29,6 +29,21 @@ class ResultPort:
 
     annotation: Any
     observe: Callable[[Any], Any]
+    contract_version: str = "1"
+
+    def identity(self) -> str:
+        """Include the nominal type and the producer's versioned projection."""
+        annotation = self.annotation
+        nominal = (
+            getattr(annotation, "__module__", ""),
+            getattr(annotation, "__qualname__", str(annotation)),
+        )
+        projection = (
+            getattr(self.observe, "__module__", ""),
+            getattr(self.observe, "__qualname__", type(self.observe).__qualname__),
+        )
+        schema = TypeAdapter(annotation).json_schema()
+        return _digest((nominal, projection, self.contract_version, schema))
 
     def capture(self, result: Any, *, max_bytes: int) -> Any:
         adapter = TypeAdapter(self.annotation)
@@ -60,10 +75,18 @@ def unique_result_binding(
     return next(iter(compatible)) if len(compatible) == 1 else None
 
 
-def output_digest(plan_id: str, step_id: str, tool: str, outputs: Mapping[str, Any]) -> str:
-    encoded = json.dumps([plan_id, step_id, tool, outputs], sort_keys=True, separators=(",", ":"),
-                         ensure_ascii=False, allow_nan=False).encode()
+def _digest(body: Any) -> str:
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def output_digest(
+    plan_id: str, step_id: str, tool: str, attempt: int,
+    *, arguments: Mapping[str, Any], inputs: Mapping[str, ResultBinding],
+    outputs: Mapping[str, Any], ports: Mapping[str, str],
+) -> str:
+    bindings = {key: (binding.source_step, binding.output) for key, binding in inputs.items()}
+    return _digest(("aura.task_output.v2", plan_id, step_id, tool, attempt, arguments, bindings, outputs, ports))
 
 
 def search_source_text(result: Any) -> AttributedSourceText:
