@@ -17137,7 +17137,7 @@
       "scope": "<module>.SovereignNetworkSkill._perform_scan"
     },
     {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
       "count": 1,
@@ -17698,6 +17698,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "b325e2ae6c0089547cabdc7d5832d837c6716aafa7a017518a1e36d799633d48",
+  "inventory_sha256": "4f63ae32c29c6f2d5f85f366d47efcc0785cee921d5a72de4e7960d527f1c689",
   "schema_version": 1
 }
