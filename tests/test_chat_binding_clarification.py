@@ -1288,6 +1288,12 @@ def test_mail_draft_keeps_its_subject_and_has_only_the_local_rendering_scope():
      {"prompt": "a hillside in fog", "width": 960, "height": 768}),
     ("Create an image of a hillside in fog, 768 tall and 960 wide.",
      {"prompt": "a hillside in fog", "width": 960, "height": 768}),
+    ("Draw a marina full of rowboats using seed 94.",
+     {"prompt": "a marina full of rowboats", "seed": 94}),
+    ("Illustrate a row of glass lanterns with seed 115.",
+     {"prompt": "a row of glass lanterns", "seed": 115}),
+    ("Generate an image of a swimmer using a kickboard.",
+     {"prompt": "a swimmer using a kickboard"}),
     ("Draw a picture.", None),
 ])
 def test_artifact_subject_and_measured_options_have_separate_original_spans(instruction, expected):
@@ -1312,6 +1318,8 @@ def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
         "Draw an image of 'a silver anchor' for the shipwright.",
         "Create an image of a hillside in fog, 960 wide and 50000 tall.",
         "Create an image of a hillside in fog, 960 wide.",
+        "Draw a marina using seed 94 and seed 95.",
+        "Draw a marina using seed 94 if the tide rises.",
     ):
         assert bind_exact_literal_action(ImageGenInput, said)[0] is None
 

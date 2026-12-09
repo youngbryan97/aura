@@ -4151,7 +4151,7 @@ def bind_exact_literal_action(
     if external_options.keys() & inputs.given.keys():
         return None, operation, "More than one expression supplies the same option."
     given = inputs.given | external_options
-    if action.requires_option and action.requires_option not in given:
+    if action.option_fields and not any(name in given for name in action.option_fields):
         return None, "", ""
     missing = frozenset(action.required_inputs) - given.keys()
     other_gaps = inputs.open.keys() - missing - external_options.keys()

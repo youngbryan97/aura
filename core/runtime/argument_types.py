@@ -157,7 +157,7 @@ class LiteralAction:
     predicate: str
     particle: str = ""
     to_caller: bool = False
-    requires_option: str | None = None
+    requires_option: str | tuple[str, ...] | None = None
     object_kind: str | None = None
     fixed_input: tuple[str, str] | None = None
     required_inputs: tuple[str, ...] = ()
@@ -166,7 +166,9 @@ class LiteralAction:
         for name in (self.predicate, self.particle or self.predicate):
             if not name.isalpha() or name != name.casefold():
                 raise ValueError("a literal action needs canonical grammatical lemmas")
-        if self.requires_option is not None and not self.requires_option.isidentifier():
+        if self.requires_option is not None and (not self.option_fields or any(
+            not name.isidentifier() for name in self.option_fields
+        )):
             raise ValueError("a literal delivery option must name an input field")
         if self.object_kind is not None and (not self.object_kind.isalpha() or self.object_kind != self.object_kind.casefold()):
             raise ValueError("a literal artifact needs a canonical object kind")
@@ -176,6 +178,12 @@ class LiteralAction:
             raise ValueError("a literal action selector needs a field and a fixed value")
         if any(not name.isidentifier() for name in self.required_inputs):
             raise ValueError("a literal action requirement must name an input field")
+
+    @property
+    def option_fields(self) -> tuple[str, ...]:
+        if isinstance(self.requires_option, str):
+            return (self.requires_option,)
+        return self.requires_option or ()
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         result = handler(schema)

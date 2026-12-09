@@ -175,12 +175,10 @@ def read_artifact_description(
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Own the content span separately from quantities, style and exclusions."""
     from core.cognition.artifact_property_clauses import (
-        declared_product, product_governed_by_artifact, trailing_named_sequence,
+        attached_instruments, declared_product, product_governed_by_artifact, trailing_named_sequence,
     )
 
     operation = action.predicate
-    if any(word.dep_ == "advcl" and word.head == root for word in root.children):
-        return None, "", ""
     objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
     def bounds(token: Any) -> tuple[int, int]:
         return (_back(written, token.idx - ahead), _back(written, token.idx + len(token.text) - ahead))
@@ -211,9 +209,18 @@ def read_artifact_description(
         if artifact.lemma_.casefold() not in kinds:
             return None, "", ""
 
-    bound = what_each_input_is(form, held_in(said), said=said, near=lambda *_: {}, order=lambda *_: None)
-    if action.requires_option and action.requires_option not in bound.given:
+    after = next((word.i for word in root.sent if word.i > artifact.i and word.dep_ == "prep"
+                  and word.lemma_ == description.relation), artifact.i) if action.object_kind else artifact.i
+    attached = attached_instruments(form, said, root, artifact, content, bounds, after=after)
+    if attached is None:
+        return None, operation, "An artifact option could not be resolved."
+    instruments, instrument_terms, instrument_spans = attached
+    if any(word.dep_ == "advcl" and word.i not in instrument_terms for word in root.children):
         return None, "", ""
+    observations = [held for held in held_in(said) if held.at is None or not any(
+        begin <= held.at[0] <= held.at[1] <= end for begin, end in instrument_spans
+    )]
+    bound = what_each_input_is(form, observations, said=said, near=lambda *_: {}, order=lambda *_: None)
     if bound.open.keys() - {content} or not bound.assignment_complete:
         return None, operation, "Some artifact settings could not both be established."
 
@@ -230,10 +237,13 @@ def read_artifact_description(
                     and not tuple(recipients[0].children)):
                 covered.update((word.i, recipients[0].i))
     arguments = dict(bound.given)
+    if instruments.keys() & arguments.keys():
+        return None, operation, "More than one expression supplies the same option."
+    arguments.update(instruments)
     if recovered_options.keys() & arguments.keys():
         return None, operation, "More than one expression supplies the same dimensions."
     arguments.update(recovered_options)
-    option_terms = recovered_terms
+    option_terms = recovered_terms | instrument_terms
     if action.object_kind:
         if coordinates := trailing_named_sequence(form, root, artifact, bounds):
             sizes, occupied = coordinates
@@ -308,6 +318,8 @@ def read_artifact_description(
             option_terms.update((noun.i, noun.head.i, *tokens))
             option_terms.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
 
+    if action.option_fields and not any(name in arguments for name in action.option_fields):
+        return None, "", ""
     if action.object_kind:
         locators = [
             word for word in document if word.lemma_ == description.relation and word.dep_ == "prep"

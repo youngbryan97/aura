@@ -335,6 +335,58 @@ def literal_instrument(
     return said[start:], {name: held.value for name, held in observed.items()}
 
 
+def attached_instruments(
+    form: type, said: str, root: Any, artifact: Any, content: str,
+    offset: Callable[[Any], tuple[int, int]], *, after: int,
+) -> tuple[dict[str, Any], set[int], list[tuple[int, int]]] | None:
+    """Resolve addressed adjuncts whose literal setting is distinct from the subject."""
+    addresses: dict[tuple[str, str], set[str]] = {}
+    for name, info in form.model_fields.items():
+        metadata = _argument_metadata(info)
+        for label in (rule.label for rule in metadata if isinstance(rule, ArgumentRole) and rule.adjunct):
+            for rule in metadata:
+                if isinstance(rule, PrepositionalOperand) and rule.anchor in (None, content):
+                    addresses.setdefault((rule.preposition, label), set()).add(name)
+    allowed_heads = {root.i, *(word.i for word in artifact.subtree)}
+    supplied: dict[str, Any] = {}
+    covered: set[int] = set()
+    spans: list[tuple[int, int]] = []
+    if not addresses:
+        return supplied, covered, spans
+    for marker in root.sent:
+        if marker.i <= after or marker.head.i not in allowed_heads or marker.i in covered:
+            continue
+        if marker.dep_ == "prep":
+            relation = marker.lemma_
+            targets = [word for word in marker.children if word.dep_ == "pobj"]
+        elif marker.dep_ in {"advcl", "acl"} and marker.tag_ == "VBG" and marker.lemma_ == "use":
+            # A participial instrument and an adpositional instrument express the same relation.
+            relation = "with"
+            targets = [word for word in marker.children if word.dep_ in {"dobj", "obj"}]
+        else:
+            continue
+        possible = [(word, addresses.get((relation, _role_label(word)), set())) for word in targets]
+        addressed = [(word, fields) for word, fields in possible if fields]
+        if not addressed:
+            continue
+        if len(addressed) != 1 or len(targets) != 1:
+            return None
+        (noun, fields), = addressed
+        operand = tuple(word for word in noun.subtree if not word.is_punct)
+        if (not operand or operand[0].i != marker.i + 1
+                or tuple(root.doc[operand[0].i:operand[-1].i + 1]) != operand
+                or any(word != marker and word not in operand and not word.is_punct for word in marker.subtree)):
+            return None
+        begin, end = offset(operand[0])[0], offset(operand[-1])[1]
+        reading = read_property_clause(form, "Use " + said[begin:end], allowed_fields=fields)
+        if not reading or reading.keys() & supplied.keys():
+            return None
+        supplied.update({name: held.value for name, held in reading.items()})
+        covered.update((marker.i, *(word.i for word in operand)))
+        spans.append((offset(marker)[0], end))
+    return supplied, covered, spans
+
+
 def compose_artifact_request(
     form: type,
     said: str,
@@ -504,6 +556,11 @@ def read_property_clause(
             if len(options) != 1:
                 return False
             covered.add(carrier.i)
+        if not options and not carriers and nominal.head == root and root.lemma_ == "use":
+            # Some bare quantities attach to the governing verb. A quantity
+            # immediately after its role noun is still a typed nominal setting.
+            options = [word for word in root.children if word.dep_ == "npadvmod" and word.like_num
+                       and word.i == nominal.right_edge.i + 1]
         words = [part for word in options for part in word.subtree
                  if not (part.dep_ == "det" and "Art" in part.morph.get("PronType"))]
         if has_quantity(field) and len(options) == 1 and options[0].dep_ == "appos":
