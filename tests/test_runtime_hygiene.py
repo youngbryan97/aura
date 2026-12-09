@@ -1078,14 +1078,12 @@ async def test_finetune_pipe_flush_writes_inside_a_governed_scope(tmp_path, monk
 
     observed: dict = {}
 
+    # A flush keeps candidates for review, rewritten whole under their own lock; the verified dataset is written only
+    # when separately admitted examples are published.
     class _GatewayStub:
-        def append_text(self, path, payload, source=""):
+        def write_text(self, path, payload, source=""):
             observed["governed"] = get_active_governance() is not None
             observed["source"] = source
-            Path(str(path)).write_text(payload)
-
-        def write_text(self, path, payload, source=""):
-            observed["rotate_governed"] = get_active_governance() is not None
             Path(str(path)).write_text(payload)
 
     monkeypatch.setattr(pipe_module, "get_file_write_gateway", lambda: _GatewayStub())
@@ -1093,13 +1091,15 @@ async def test_finetune_pipe_flush_writes_inside_a_governed_scope(tmp_path, monk
     pipe._batch = [{"text": "sample"}]
     pipe._flush_lock = asyncio.Lock()
     pipe.dataset_path = tmp_path / "dataset.jsonl"
+    pipe.candidates_path = tmp_path / "reasoning_candidates.jsonl"
 
     await pipe.flush()
 
-    assert observed.get("source") == "adaptation.finetune_pipe.dataset"
+    assert observed.get("source") == "adaptation.finetune_pipe.candidates"
     assert observed.get("governed") is True, (
-        "the dataset append must run inside local_internal_governed_scope"
+        "the candidates write must run inside local_internal_governed_scope"
     )
+    assert pipe.candidates_path.read_text().strip() == '{"text": "sample"}'
 
 
 def test_a_direct_child_too_young_to_read_is_not_yet_rogue(resource_observer, monkeypatch):

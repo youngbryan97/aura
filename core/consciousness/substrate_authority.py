@@ -63,7 +63,6 @@ if this list grows an entry nobody wired:
   - core/executive/authority_gateway.py — effect authorization
   - core/consciousness/consciousness_bridge.py — GWT candidate submission
   - core/consciousness/liquid_substrate.py — substrate-driven action
-  - core/orchestrator/mixins/message_pipeline.py — the message pipeline
   - core/senses/sensory_instincts.py — instinctive sensory response
   - interface/routes/chat_foreground_lane.py — the chat turn
 
