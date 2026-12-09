@@ -56,9 +56,11 @@ class TerminalInput(BaseModel):
         LocatedAction("run", "in", "terminal", "execute", ArgumentType.QUOTED_TEXT),
         LocatedAction("execute", "in", "terminal", "execute", ArgumentType.QUOTED_TEXT),
         LocatedAction("run", "in", "terminal", "execute", missing=("command",),
-                      question="What exact command should Aura run?", unresolved_nominal="command"),
+                      question="What exact command should Aura run?", unresolved_nominal="command",
+                      unresolved_modifiers=("shell",)),
         LocatedAction("execute", "in", "terminal", "execute", missing=("command",),
-                      question="What exact command should Aura run?", unresolved_nominal="command"),
+                      question="What exact command should Aura run?", unresolved_nominal="command",
+                      unresolved_modifiers=("shell",)),
     ] = Field(None, description="Shell command to run (for 'execute').")
     target: Annotated[
         str | None, LocatedAction("open", "in", "terminal", "view_file", ArgumentType.FILESYSTEM_PATH,

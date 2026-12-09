@@ -67,6 +67,11 @@ def _instrumental_literal_action(
     return {name: value for name, value in bound.items() if name != selector[0]}, contract.operation, None
 
 
+def _unresolved_type_modifiers(operand: Any, spec: LocatedAction) -> set[int]:
+    return {word.i for word in operand.children if word.lemma_ in spec.unresolved_modifiers
+            and word.dep_ in {"compound", "amod"} and not tuple(word.children)}
+
+
 def _unresolved_located_literal(
     form: Any, said: str, root: Any, ahead: int, written: list[tuple[str, str, int, int]],
     begins: dict[int, int], declarations: list[tuple[str, Any, LocatedAction]],
@@ -81,8 +86,8 @@ def _unresolved_located_literal(
     if len(operands) != 1:
         return None
     operand, = operands
-    modifiers = [word for word in operand.children if word.dep_ in {"amod", "compound", "det"}]
-    covered = {root.i, operand.i, *(word.i for word in modifiers)}
+    articles = {word.i for word in operand.children if word.dep_ == "det" and "Art" in word.morph.get("PronType")}
+    covered = {root.i, operand.i, *articles, *_unresolved_type_modifiers(operand, spec)}
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     observed = held_in(said)
     arguments = {}
@@ -107,8 +112,8 @@ def _unresolved_located_literal(
             return None
         arguments[name] = valid[0]
         covered.update((locator.i, word.i, *(child.i for child in word.children if child.dep_ == "det")))
-    if not arguments or any(word.i not in covered and not (word.is_space or word.is_punct)
-                            for word in root.sent if word.idx >= ahead):
+    if any(word.i not in covered and not (word.is_space or word.is_punct)
+           for word in root.sent if word.idx >= ahead):
         return None
     return PendingArguments(spec.operation, arguments, frozenset({field}), spec.question)
 
@@ -173,6 +178,8 @@ def read_located_action(
         elif index is None:
             continue
         covered = {root.i, object_.i, prep.i, noun.i}
+        if contract.unresolved_nominal:
+            covered.update(_unresolved_type_modifiers(value, contract))
         covered.update(word.i for pair in formats for word in pair)
         covered.update(child.i for word in (object_, noun) for child in word.children
                        if child.dep_ == "det" and "Art" in child.morph.get("PronType"))

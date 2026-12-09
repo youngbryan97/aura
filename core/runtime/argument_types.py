@@ -236,6 +236,7 @@ class LocatedAction:
     question: str = ""
     unresolved_nominal: str = ""
     result_format: str = ""
+    unresolved_modifiers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if any(not term.isalpha() or term != term.casefold()
@@ -253,6 +254,10 @@ class LocatedAction:
             or not self.missing
         ):
             raise ValueError("an unresolved nominal needs a canonical noun and typed requirements")
+        if self.unresolved_modifiers and (not self.unresolved_nominal or any(
+            not term.isalpha() or term != term.casefold() for term in self.unresolved_modifiers
+        )):
+            raise ValueError("unresolved modifiers describe a declared nominal operand")
         if sum((self.caller, self.operand_type is not None, bool(self.unresolved_nominal))) != 1:
             raise ValueError("a located action needs one kind of operand")
         if self.result_format and (

@@ -1483,6 +1483,14 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     assert binding.arguments is None and binding.pending is not None
     assert binding.pending.observed == {"cwd": path} and binding.pending.missing == {"command"}
 
+    for said in ("Execute a shell command.", "Run a command in the terminal.", "Execute a shell command in the terminal."):
+        (binding,) = _read_operations(said, catalog)
+        assert binding.registration is terminal and binding.arguments is None and binding.pending is not None
+        assert binding.pending.operation == "execute" and binding.pending.missing == {"command"}
+        assert binding.pending.observed == {}
+    for said in ("Execute a remote shell command.", "Execute a shell command if the host accepts it."):
+        assert not any(one.arguments is not None or one.pending is not None for one in _read_operations(said, catalog))
+
     (binding,) = _read_operations("Speak 'The archive is open' to everyone.", catalog)
     assert binding.registration is speech and binding.arguments is None and binding.pending is not None
     assert binding.pending.observed == {"text": "The archive is open"} and binding.pending.missing == {"audience"}
