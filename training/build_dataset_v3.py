@@ -25,6 +25,9 @@ from pathlib import Path
 from typing import Any
 
 # ── Imports from sibling modules ──────────────────────────────────────────
+REPO_DIR = Path(__file__).resolve().parent.parent
+if str(REPO_DIR) not in sys.path:
+    sys.path.insert(0, str(REPO_DIR))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from personality_spec_v2 import get_dpo_pairs, get_personality_prompt, get_training_pairs
@@ -45,7 +48,6 @@ from theory_knowledge import get_all_theory_pairs
 
 OUTPUT_DIR = Path(__file__).parent / "data"
 RAW_DATA_DIR = Path(__file__).parent / "raw_data"
-REPO_DIR = Path(__file__).resolve().parent.parent
 CRSM_DATASET_PATH = REPO_DIR / "data" / "synthetic_training" / "lora_dataset.jsonl"
 CRSM_MANIFEST_PATH = OUTPUT_DIR / "crsm_integration_manifest.json"
 SYSTEM_PROMPT = get_personality_prompt()
@@ -263,11 +265,13 @@ def build_crsm_experience_examples(
     captures into training examples only when they are user-facing, substantive,
     deduplicated, and free of internal scratchpad/proof-control text.
     """
+    from core.runtime.file_read_gateway import StableFileIdentity, open_stable_readonly_binary
+
     variants = system_variants or SYSTEM_VARIANTS
     max_examples = _max_crsm_examples() if max_examples is None else max(0, int(max_examples))
     manifest: dict[str, Any] = {
         "source_path": str(dataset_path),
-        "source_exists": dataset_path.exists(),
+        "source_exists": False,
         "source_lines": 0,
         "source_size": 0,
         "source_mtime": 0.0,
@@ -276,28 +280,32 @@ def build_crsm_experience_examples(
         "max_examples": max_examples,
         "rejected_by_reason": {},
     }
-    if not dataset_path.exists():
-        return [], manifest
-
-    try:
-        source_lines, source_size, source_mtime, source_sha256 = _jsonl_source_stats(dataset_path)
-        manifest["source_lines"] = source_lines
-        manifest["source_size"] = source_size
-        manifest["source_mtime"] = source_mtime
-        manifest["source_sha256"] = source_sha256
-    except OSError:
-        return [], manifest
-
     examples: list[dict[str, Any]] = []
     seen: set[str] = set()
     rejected = manifest["rejected_by_reason"]
-
+    digest = hashlib.sha256()
+    lines = 0
     try:
-        with dataset_path.open("r", encoding="utf-8") as fh:
-            for line in fh:
+        info = dataset_path.lstat()
+    except FileNotFoundError:
+        return [], manifest
+    except OSError:
+        manifest["source_exists"] = None
+        rejected["read_error"] = 1
+        return [], manifest
+
+    manifest["source_exists"] = True
+    identity = StableFileIdentity.from_stat(info)
+    try:
+        with open_stable_readonly_binary(dataset_path, max_bytes=identity.size) as (source, opened):
+            if opened != identity:
+                raise OSError("the capture dataset changed before it could be read")
+            for raw in source:
+                lines += 1
+                digest.update(raw)
                 try:
-                    payload = json.loads(line)
-                except json.JSONDecodeError:
+                    payload = json.loads(raw.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     rejected["invalid_json"] = rejected.get("invalid_json", 0) + 1
                     continue
                 text = payload.get("text") if isinstance(payload, dict) else None
@@ -321,10 +329,18 @@ def build_crsm_experience_examples(
                 examples.append(
                     build_chat_example(user_msg, aura_msg, random.choice(variants))
                 )
+        if StableFileIdentity.from_stat(dataset_path.lstat()) != identity:
+            raise OSError("the capture dataset changed before its manifest could be established")
     except OSError:
-        rejected["read_error"] = rejected.get("read_error", 0) + 1
+        return [], {**manifest, "deduplicated": 0, "rejected_by_reason": {"read_error": 1}}
 
-    manifest["accepted"] = len(examples)
+    manifest.update(
+        source_lines=lines,
+        source_size=identity.size,
+        source_mtime=info.st_mtime,
+        source_sha256=digest.hexdigest(),
+        accepted=len(examples),
+    )
     return examples, manifest
 
 

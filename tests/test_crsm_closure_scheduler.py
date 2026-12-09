@@ -471,6 +471,27 @@ async def test_scheduled_health_uses_observed_closure_without_claiming_training_
 
 
 @pytest.mark.asyncio
+async def test_closure_health_rejects_unknown_evidence_and_preserves_failed_attempts(monkeypatch, tmp_path):
+    scheduler = _scheduler(tmp_path)
+    monitor = _FakeMonitor()
+    monitor.state = "unavailable"
+    _gateway, calls = _install(monkeypatch, scheduler, monitor)
+    observed = await scheduler._maybe_close()
+    assert observed.score is None
+    outcome = await scheduler.run_closure_now(reason="manual")
+    assert outcome["reasons"] == ["loop_observation_unavailable"] and calls == []
+
+    monitor.state = "open"
+    scheduler._last_status = "train_failed"
+    scheduler._last_attempt_at = time.time()
+    assert (await scheduler._maybe_close()).score == 0.0
+    scheduler._last_attempt_at -= scheduler.retry_s + 1
+    monkeypatch.setattr(scheduler, "_idle_allows", lambda: False)
+    assert (await scheduler._maybe_close()).score == 0.0
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_state_and_monitor_reads_are_offloaded(monkeypatch, tmp_path) -> None:
     scheduler = _scheduler(tmp_path)
     monitor = _FakeMonitor()

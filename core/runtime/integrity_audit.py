@@ -302,6 +302,8 @@ def run_integrity_audit(*, log: bool = True) -> dict[str, Any]:
         crsm_loop = get_crsm_loop_monitor().loop_state()
         if crsm_loop.get("state") == "open":
             advisory.append(f"CRSM→LoRA loop OPEN ({crsm_loop.get('unconsumed')} captures untrained)")
+        elif crsm_loop.get("state") == "unavailable":
+            advisory.append(f"CRSM→LoRA evidence unavailable: {crsm_loop.get('reason', 'capture state unreadable')}")
     except (ImportError, AttributeError, RuntimeError, TypeError):
         crsm_loop = {}
 

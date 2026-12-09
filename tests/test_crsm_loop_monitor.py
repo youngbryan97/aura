@@ -380,3 +380,38 @@ def test_eligible_count_cached_by_dataset_sha(tmp_path):
     # dataset grows -> recompute
     _write_lines(m.dataset_path, 60)
     assert m.eligible_capture_count() == 60
+
+
+def test_unreadable_dataset_is_not_idle_and_cannot_supply_a_consumption_marker(tmp_path, monkeypatch):
+    monitor = _monitor(tmp_path)
+    _write_lines(monitor.dataset_path, 35)
+
+    def unreadable(_path):
+        raise PermissionError("capture file cannot be read")
+
+    monkeypatch.setattr(monitor, "_digest_file", unreadable)
+    state = monitor.loop_state()
+    assert state["state"] == "unavailable" and state["dataset_lines"] is None
+    assert state["eligible_captures"] is None and state["next_action"]["required"] is False
+    assert monitor.mark_dataset_consumed(model_path="/models/new", lines_consumed=35) is False
+    assert not monitor.marker_path.exists()
+
+
+def test_partial_eligibility_cannot_authorize_training_or_poison_the_cache(tmp_path, monkeypatch):
+    import training.build_dataset_v3 as builder
+
+    monitor = _monitor(tmp_path)
+    _write_lines(monitor.dataset_path, 35)
+    observed = monitor.dataset_state()
+    with monkeypatch.context() as failing:
+        def partial(*_args, **_kwargs):
+            return [{}], {"source_sha256": observed["sha256"], "rejected_by_reason": {"read_error": 1}}
+
+        failing.setattr(builder, "build_crsm_experience_examples", partial)
+        state = monitor.loop_state()
+        assert state["state"] == "unavailable"
+        assert state["dataset_lines"] == 35 and state["eligible_captures"] is None
+        assert state["next_action"]["required"] is False
+
+    state = monitor.loop_state()
+    assert state["state"] == "open" and state["eligible_captures"] == 35

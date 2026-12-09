@@ -48,11 +48,35 @@ def test_crsm_experience_gate_rejects_internal_control_captures(tmp_path):
 
     assert len(examples) == 1
     assert manifest["source_lines"] == 3
+    assert manifest["source_sha256"] == hashlib.sha256(dataset.read_bytes()).hexdigest()
     assert manifest["accepted"] == 1
     assert manifest["deduplicated"] == 1
     assert manifest["rejected_by_reason"]["internal_control_capture"] == 1
     assert examples[0]["messages"][1]["content"] == "What did you learn from the failed desktop task?"
     assert "verify the focused field" in examples[0]["messages"][2]["content"]
+
+
+def test_replacing_the_capture_file_during_ingestion_discards_partial_examples(tmp_path, monkeypatch):
+    from training import build_dataset_v3
+
+    dataset = tmp_path / "lora_dataset.jsonl"
+    dataset.write_text(json.dumps({
+        "text": "User: Can you check the calibration?\nAura: I verified the calibrated value from the trace.",
+    }) + "\n")
+    replacement = tmp_path / "replacement.jsonl"
+    replacement.write_text('{"text": "a different source"}\n')
+    parse = build_dataset_v3.parse_crsm_capture_text
+
+    def replace_after_observation(text):
+        pair = parse(text)
+        replacement.replace(dataset)
+        return pair
+
+    monkeypatch.setattr(build_dataset_v3, "parse_crsm_capture_text", replace_after_observation)
+    examples, manifest = build_crsm_experience_examples(dataset)
+    assert examples == [] and manifest["accepted"] == 0
+    assert manifest["rejected_by_reason"] == {"read_error": 1}
+    assert "source_sha256" not in manifest
 
 
 def test_train_and_fuse_marks_crsm_consumed_only_from_current_manifest(tmp_path, monkeypatch):

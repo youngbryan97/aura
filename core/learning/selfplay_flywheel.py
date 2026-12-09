@@ -101,6 +101,7 @@ class SelfPlayFlywheel:
         self.max_tokens = _env_int("AURA_SELFPLAY_MAX_TOKENS", 256)
         self._last_burst_at = 0.0
         self._scheduled_health = ComponentHealth(None, "the first practice check has not run")
+        self._last_practice_health: ComponentHealth | None = None
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
@@ -136,13 +137,20 @@ class SelfPlayFlywheel:
     async def _run(self) -> None:
         await asyncio.sleep(300.0)  # never compete with boot warmup
         while self._active:
+            practice_before = self._last_practice_health
             try:
-                self._scheduled_health = ComponentHealth(None, "the practice check is in progress")
                 self._scheduled_health = (await self._check_scheduled_practice()).at_sample()
             except asyncio.CancelledError:
                 raise
             except _RECOVERABLE as exc:
-                self._scheduled_health = ComponentHealth(0.0, f"practice check failed: {type(exc).__name__}").at_sample()
+                previous = self._last_practice_health
+                if previous is not None and previous is not practice_before and previous.score == 0.0:
+                    self._scheduled_health = previous
+                else:
+                    self._scheduled_health = ComponentHealth(
+                        0.0, f"practice check failed: {type(exc).__name__}",
+                        measurement_source=f"{SERVICE_NAME}.schedule",
+                    ).at_sample()
                 record_degradation(
                     SERVICE_NAME,
                     exc,
@@ -165,20 +173,40 @@ class SelfPlayFlywheel:
         self._practice_requested.set()
         return True
 
+    def _deferred_practice_health(self, reason: str) -> ComponentHealth:
+        previous = self._last_practice_health
+        if previous is not None and previous.score == 0.0:
+            # A valid deferral does not retry the failed work. Keep the original
+            # sample time so a deferral cannot make its evidence fresh again.
+            return previous
+        return ComponentHealth(1.0, reason, measurement_source=f"{SERVICE_NAME}.schedule")
+
+    def _record_practice_health(self, score: float, reason: str) -> ComponentHealth:
+        self._last_practice_health = ComponentHealth(
+            score, reason, measurement_source=f"{SERVICE_NAME}.practice",
+        ).at_sample()
+        return self._last_practice_health
+
     async def _check_scheduled_practice(self) -> ComponentHealth:
         if not self._burst_allowed():
-            return ComponentHealth(1.0, "practice deferred by its schedule or background admission")
-        outcome = await self._burst()
+            return self._deferred_practice_health("practice deferred by its schedule or background admission")
+        try:
+            outcome = await self._burst()
+        except _RECOVERABLE as exc:
+            self._record_practice_health(0.0, f"practice failed: {type(exc).__name__}")
+            raise
         self._last_burst_at = time.time()
         if outcome.get("skipped"):
-            return ComponentHealth(0.0, f"practice did not run: {outcome['skipped']}")
+            return self._record_practice_health(0.0, f"practice did not run: {outcome['skipped']}")
         if not outcome["state_recorded"]:
-            return ComponentHealth(0.0, "the practice state could not be saved")
+            return self._record_practice_health(0.0, "the practice state could not be saved")
         if outcome.get("curriculum_recorded") is False:
-            return ComponentHealth(0.0, "practice outcomes await curriculum custody")
-        if not outcome["attempts"] and not outcome["aborted"]:
-            return ComponentHealth(0.0, "practice ran without a verifiable attempt")
-        return ComponentHealth(1.0, "practice recorded its result or yielded to foreground activity")
+            return self._record_practice_health(0.0, "practice outcomes await curriculum custody")
+        if not outcome["attempts"]:
+            if outcome["aborted"]:
+                return self._deferred_practice_health("practice yielded before an attempt")
+            return self._record_practice_health(0.0, "practice ran without a verifiable attempt")
+        return self._record_practice_health(1.0, "practice recorded its result")
 
     def _burst_allowed(self) -> bool:
         if time.time() - self._last_burst_at < self.burst_interval_s:
@@ -407,11 +435,12 @@ class SelfPlayFlywheel:
         return observe_scheduled_check(
             self._task, expected_to_run=self._active,
             enabled=_env_flag("AURA_SELFPLAY_FLYWHEEL", True), observation=self._scheduled_health,
-            interval_s=_CHECK_INTERVAL_S,
+            interval_s=2 * _CHECK_INTERVAL_S,
         )
 
     def get_status(self) -> dict[str, Any]:
         state = self._load_state() or {}
+        last_practice = self._last_practice_health
         return {
             "service": SERVICE_NAME,
             "active": self._active,
@@ -422,6 +451,10 @@ class SelfPlayFlywheel:
             "total_pairs": state.get("total_pairs", 0),
             "correct_rate_ema": state.get("correct_rate_ema"),
             "last_burst": state.get("last_burst"),
+            "last_practice_health": (
+                {"score": last_practice.score, "reason": last_practice.reason, "sampled_at": last_practice.sampled_at}
+                if last_practice is not None else None
+            ),
         }
 
 

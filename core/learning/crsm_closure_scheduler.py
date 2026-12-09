@@ -31,6 +31,9 @@ AUTHORITY_SOURCE = "system_maintenance:crsm_closure"
 PLASTIC_TARGET = "crsm_lora_adapter"
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MAX_PIPELINE_STAGES = 2
+_OBSERVED_LOOP_STATES = frozenset({"idle", "pending", "open", "closed", "qualified"})
+_FAILED_ATTEMPTS = frozenset({"blocked", "execution_failed", "incomplete", "prepare_failed", "train_failed"})
+_RETRY_ATTEMPTS = _FAILED_ATTEMPTS | {"cancelled"}
 _ALLOWED_STAGE_COMMANDS: dict[str, tuple[str, ...]] = {
     "prepare_dataset": ("python", "training/build_dataset_v3.py"),
     "crsm_delta_train_fuse_publish": (
@@ -145,7 +148,6 @@ class CRSMClosureScheduler:
         await asyncio.sleep(min(self.check_interval_s, 600.0))
         while self._active:
             try:
-                self._scheduled_health = ComponentHealth(None, "the closure check is in progress")
                 self._scheduled_health = (await self._maybe_close()).at_sample()
             except asyncio.CancelledError:
                 raise
@@ -385,29 +387,31 @@ class CRSMClosureScheduler:
         if self._running_cycle:
             return ComponentHealth(None, "another closure transaction is in progress")
         await self._ensure_state_loaded()
-        retry_statuses = {
-            "cancelled",
-            "blocked",
-            "execution_failed",
-            "incomplete",
-            "prepare_failed",
-            "train_failed",
-        }
-        cooldown = self.retry_s if self._last_status in retry_statuses else self.cooldown_s
+        cooldown = self.retry_s if self._last_status in _RETRY_ATTEMPTS else self.cooldown_s
         if time.time() - self._last_attempt_at < cooldown:
+            if self._last_status in _FAILED_ATTEMPTS:
+                return ComponentHealth(0.0, f"the last closure attempt remains unresolved: {self._last_status}")
+            if self._last_status == "cancelled":
+                return ComponentHealth(None, "waiting to retry a cancelled closure")
             return ComponentHealth(1.0, "closure deferred by the recorded cooldown")
         _monitor, state = await self._read_loop_state()
         observed_state = state.get("state")
-        if not observed_state:
-            return ComponentHealth(None, "the learning loop did not report its state")
+        if not isinstance(observed_state, str) or observed_state not in _OBSERVED_LOOP_STATES:
+            return ComponentHealth(None, str(state.get("reason") or "the learning loop state is unavailable"))
         if observed_state != "open":
             return ComponentHealth(1.0, "the observed learning loop needs no closure")
         if not self._idle_allows():
+            if self._last_status in _FAILED_ATTEMPTS:
+                return ComponentHealth(0.0, f"the last closure attempt remains unresolved: {self._last_status}")
             return ComponentHealth(1.0, "closure deferred by background admission")
         outcome = await self._execute_closure(reason="scheduled_idle")
-        if outcome.get("status") == "closed":
+        status = outcome.get("status")
+        if status == "closed":
             return ComponentHealth(1.0, "the learning loop reported verified closure")
-        return ComponentHealth(None, f"closure was not verified: {outcome.get('status', 'no outcome')}")
+        return ComponentHealth(
+            0.0 if isinstance(status, str) and status in _FAILED_ATTEMPTS else None,
+            f"closure was not verified: {status or 'no outcome'}",
+        )
 
     async def run_closure_now(self, *, reason: str = "manual") -> dict[str, Any]:
         """Run the governed transaction now, retaining RAM and single-flight gates."""
@@ -429,7 +433,11 @@ class CRSMClosureScheduler:
         try:
             await self._ensure_state_loaded()
             monitor, state = await self._read_loop_state()
-            if state.get("state") != "open":
+            observed_state = state.get("state")
+            if not isinstance(observed_state, str) or observed_state not in _OBSERVED_LOOP_STATES:
+                outcome = {"status": "deferred", "reasons": ["loop_observation_unavailable"], "loop": state}
+                return outcome
+            if observed_state != "open":
                 outcome = {"status": "noop", "reasons": ["loop_not_open"], "loop": state}
                 return outcome
 
@@ -847,7 +855,7 @@ class CRSMClosureScheduler:
         return observe_scheduled_check(
             self._task, expected_to_run=self._active,
             enabled=self.enabled(), observation=self._scheduled_health,
-            interval_s=self.check_interval_s,
+            interval_s=2 * self.check_interval_s,
         )
 
     def get_status(self) -> dict[str, Any]:

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.file_read_gateway import StableFileIdentity, open_stable_readonly_binary
 from core.runtime.file_write_gateway import get_file_write_gateway
 
 logger = logging.getLogger("Aura.CRSMLoop")
@@ -55,12 +56,12 @@ class CRSMLoopMonitor:
         self.training_state_path = training_state_path or (
             _REPO_ROOT / "training" / "adapters" / "aura-personality" / "training_state.json"
         )
-        # (size, mtime)-keyed digest cache. Training JSONLs are megabytes and
+        # File-identity-keyed digest cache. Training JSONLs are megabytes and
         # change only when a pipeline stage writes them, but status/health
         # surfaces poll this monitor constantly — an uncached full-file
         # sha256 per poll was a fingerprinted event-loop stall class
         # (api_health → crsm get_status, 5-10s under load).
-        self._digest_cache: dict[str, tuple[tuple[int, float], tuple[int, str]]] = {}
+        self._digest_cache: dict[str, tuple[StableFileIdentity, tuple[int, str]]] = {}
         # Eligibility is expensive (parse + safety-gate every capture) but
         # changes only when the dataset does — cache it by the dataset sha256.
         self._eligible_cache: tuple[str, int] | None = None
@@ -68,71 +69,63 @@ class CRSMLoopMonitor:
     def _digest_file(self, path: Path) -> tuple[int, str, int, float]:
         """Return (lines, sha256, size, mtime), re-reading the file only when
         its (size, mtime) signature changed since the last computation."""
-        stat = path.stat()
-        signature = (int(stat.st_size), float(stat.st_mtime))
+        info = path.lstat()
+        identity = StableFileIdentity.from_stat(info)
         cached = self._digest_cache.get(str(path))
-        if cached is not None and cached[0] == signature:
+        if cached is not None and cached[0] == identity:
             lines, digest_hex = cached[1]
-            return lines, digest_hex, signature[0], signature[1]
+            return lines, digest_hex, identity.size, info.st_mtime
         digest = hashlib.sha256()
         lines = 0
-        with path.open("rb") as fh:
-            for raw in fh:
-                lines += 1
-                digest.update(raw)
+        try:
+            with open_stable_readonly_binary(path, max_bytes=identity.size) as (source, opened):
+                if opened != identity:
+                    raise OSError("the training source changed before it could be read")
+                for raw in source:
+                    lines += 1
+                    digest.update(raw)
+            if StableFileIdentity.from_stat(path.lstat()) != identity:
+                raise OSError("the training source was replaced while it was read")
+        except FileNotFoundError as exc:
+            raise OSError("the training source disappeared while it was read") from exc
         digest_hex = digest.hexdigest()
-        self._digest_cache[str(path)] = (signature, (lines, digest_hex))
-        return lines, digest_hex, signature[0], signature[1]
+        self._digest_cache[str(path)] = (identity, (lines, digest_hex))
+        return lines, digest_hex, identity.size, info.st_mtime
 
     # ── pipeline observations ─────────────────────────────────────────────
 
     def dataset_state(self) -> dict[str, Any]:
         try:
-            if not self.dataset_path.exists():
-                return {"exists": False, "lines": 0, "mtime": 0.0, "size": 0, "sha256": ""}
             lines, digest_hex, size, mtime = self._digest_file(self.dataset_path)
-            return {
-                "exists": True,
-                "lines": lines,
-                "mtime": mtime,
-                "size": size,
-                "sha256": digest_hex,
-            }
+        except FileNotFoundError:
+            return {"available": True, "exists": False, "lines": 0, "mtime": 0.0, "size": 0, "sha256": ""}
         except OSError as exc:
             record_degradation("crsm_loop_monitor", exc)
-            return {"exists": False, "lines": 0, "mtime": 0.0, "size": 0, "sha256": ""}
+            return {"available": False, "exists": None, "error": type(exc).__name__}
+        return {"available": True, "exists": True, "lines": lines, "mtime": mtime, "size": size, "sha256": digest_hex}
 
-    def eligible_capture_count(self) -> int:
-        """How many captures would actually TRAIN, through the trainer's own gate.
-
-        The loop's raw line count includes internal-control captures (idle
-        self-reflection with <thought>/<action> tags, will-approved receipts)
-        that the training safety filter always rejects. Counting raw lines as
-        "untrained captures" made the health poll cry 'CRSM→LoRA loop OPEN (N
-        captures untrained)' forever for a corpus with nothing trainable in
-        it. This routes through build_crsm_experience_examples — the SAME gate
-        the trainer uses — so the monitor and the trainer can never disagree.
-        Cached by the dataset sha256: it recomputes only when captures change.
-        """
-        ds = self.dataset_state()
-        sha = str(ds.get("sha256") or "")
-        if not ds.get("exists") or int(ds.get("lines", 0)) == 0:
+    def eligible_capture_count(self, *, dataset: dict[str, Any] | None = None) -> int | None:
+        """Count eligible captures using the trainer's gate for the observed corpus."""
+        ds = dataset if dataset is not None else self.dataset_state()
+        if not ds["available"]:
+            return None
+        if not ds["exists"] or ds["lines"] == 0:
             return 0
+        sha = ds["sha256"]
         if self._eligible_cache is not None and self._eligible_cache[0] == sha:
             return self._eligible_cache[1]
         try:
             from training.build_dataset_v3 import build_crsm_experience_examples
 
-            examples, _manifest = build_crsm_experience_examples(
-                self.dataset_path, max_examples=5000
-            )
-            count = len(examples)
+            examples, manifest = build_crsm_experience_examples(self.dataset_path, max_examples=5000)
         except (ImportError, OSError, ValueError, RuntimeError, TypeError) as exc:
             record_degradation("crsm_loop_monitor", exc)
-            # Unknown eligibility must not manufacture a false OPEN: assume the
-            # optimistic case (there may be trainable captures) only when we
-            # genuinely cannot tell, and let the raw path decide.
-            return int(ds.get("lines", 0))
+            return None
+        current = self.dataset_state()
+        if (manifest.get("source_sha256") != sha or current.get("sha256") != sha
+                or manifest.get("rejected_by_reason", {}).get("read_error")):
+            return None
+        count = len(examples)
         self._eligible_cache = (sha, count)
         return count
 
@@ -311,6 +304,8 @@ class CRSMLoopMonitor:
         closure is a verified fact rather than an inference.
         """
         dataset = self.dataset_state()
+        if not dataset["available"]:
+            return False
         if lines_consumed is None:
             lines_consumed = int(dataset.get("lines", 0))
         accepted = int(accepted_lines if accepted_lines is not None else lines_consumed)
@@ -344,6 +339,14 @@ class CRSMLoopMonitor:
 
     def loop_state(self) -> dict[str, Any]:
         ds = self.dataset_state()
+        if not ds["available"]:
+            reason = "capture dataset could not be read"
+            return {
+                "state": "unavailable", "reason": reason, "dataset_available": False,
+                "dataset_lines": None, "unconsumed": None, "eligible_captures": None,
+                "verified_consumption": False, "next_action": {"required": False, "reason": reason},
+            }
+        eligible = self.eligible_capture_count(dataset=ds)
         art = self.latest_training_artifact()
         marker = self._consumed_marker()
         manifest = self.integration_manifest_state()
@@ -430,6 +433,8 @@ class CRSMLoopMonitor:
                 "dataset trained into a candidate that is not the active model; "
                 "closing it needs an activation this pipeline does not perform",
             )
+        elif eligible is None:
+            state, reason = "unavailable", "capture eligibility could not be verified for the observed dataset"
         elif unconsumed == 0 and consumed >= lines:
             state, reason = (
                 "pending",
@@ -446,8 +451,7 @@ class CRSMLoopMonitor:
             # is nothing to crystallize — reporting it as OPEN / 'proof
             # integrity degraded' is a false alarm, and the closer would fail
             # the dataset build anyway ("no eligible captures").
-            eligible = self.eligible_capture_count()
-            if eligible <= 0:
+            if eligible == 0:
                 state = "idle"
                 reason = (
                     f"{unconsumed} captures accumulated but 0 are eligible for "
@@ -468,9 +472,10 @@ class CRSMLoopMonitor:
         return {
             "state": state,
             "reason": reason,
+            "dataset_available": True,
             "dataset_lines": lines,
             "unconsumed": unconsumed,
-            "eligible_captures": self.eligible_capture_count(),
+            "eligible_captures": eligible,
             "accepted_lines": accepted,
             "rejected_lines": rejected,
             "last_training_at": last_train,
@@ -494,6 +499,8 @@ class CRSMLoopMonitor:
         training_state: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         state = state or self.loop_state().get("state")
+        if state == "unavailable":
+            return {"required": False, "reason": "current training evidence is unavailable"}
         manifest = manifest if manifest is not None else self.integration_manifest_state()
         training_state = training_state if training_state is not None else self.training_state()
         command = [

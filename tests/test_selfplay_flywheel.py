@@ -199,15 +199,37 @@ async def test_health_probe_reports_check_results_without_loading_state(flywheel
         assert read_probe().score == 0.0
         assert "no_llm_router" in probe().reason
 
+        now = 120.0
         monkeypatch.setattr(flywheel, "_burst_allowed", lambda: False)
         flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
-        assert read_probe().score == 1.0
-        assert read_probe().valid_until == 160.0
-        now = 160.0
+        deferred = read_probe()
+        assert deferred.score == 0.0
+        assert deferred.sampled_at == 100.0
+        assert deferred.valid_until == 220.0
+        now = 220.0
+        flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
         missed = read_probe()
         assert missed.score is None
         assert missed.sampled_at == 100.0
         assert "expired" in missed.reason
+        last_practice = flywheel.get_status()["last_practice_health"]
+        assert last_practice["score"] == 0.0 and "no_llm_router" in last_practice["reason"]
+
+        monkeypatch.setattr(flywheel, "_burst_allowed", lambda: True)
+        outcome = {"state_recorded": True, "attempts": 0, "aborted": True}
+
+        async def burst():
+            return outcome
+
+        monkeypatch.setattr(flywheel, "_burst", burst)
+        flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
+        assert read_probe().score is None
+        now = 230.0
+        outcome.update(attempts=2, aborted=False)
+        flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
+        assert read_probe().score == 1.0
+        assert read_probe().sampled_at == 230.0
+        assert read_probe().measurement_source == "selfplay_flywheel.practice"
 
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -216,6 +238,41 @@ async def test_health_probe_reports_check_results_without_loading_state(flywheel
     finally:
         await flywheel.stop()
     assert read_probe().score is None
+
+
+async def test_in_flight_practice_check_preserves_unexpired_completed_reading(flywheel, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.learning import selfplay_flywheel
+    from core.runtime import component_health
+    from core.runtime.component_health import ComponentHealth
+
+    async def no_boot_wait(_delay):
+        return None
+
+    now = 100.0
+    entered = asyncio.Event()
+
+    async def next_check():
+        entered.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(component_health, "monotonic", lambda: now)
+    monkeypatch.setattr(selfplay_flywheel, "asyncio", SimpleNamespace(
+        sleep=no_boot_wait, CancelledError=asyncio.CancelledError,
+    ))
+    monkeypatch.setattr(flywheel, "_check_scheduled_practice", next_check)
+    flywheel._active = True
+    flywheel._scheduled_health = ComponentHealth(1.0, "previous check completed", sampled_at=90.0)
+    flywheel._task = asyncio.create_task(flywheel._run())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1.0)
+        assert flywheel.observe_health().score == 1.0
+        assert flywheel.observe_health().sampled_at == 90.0
+        now = 210.0
+        assert flywheel.observe_health().score is None
+    finally:
+        await flywheel.stop()
 
 
 async def test_correct_rate_ema_tracks_across_bursts(flywheel):
