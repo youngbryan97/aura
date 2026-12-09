@@ -527,7 +527,8 @@ def bind_registered_located_action(
     schema = registered_argument_schema(meta)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     if not isinstance(properties, Mapping) or not any(
-        isinstance(field, Mapping) and ("auraLocatedAction" in field or "auraDeliveryAudience" in field) for field in properties.values()
+        isinstance(field, Mapping) and any(key in field for key in ("auraLocatedAction", "auraDeliveryAudience", "auraRecentCollection"))
+        for field in properties.values()
     ):
         return None, "", None
     if markdown_fences(request) or extract_supplied_material(request).has_material:

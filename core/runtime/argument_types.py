@@ -270,6 +270,32 @@ class LocatedAction:
 
 
 @dataclass(frozen=True, slots=True)
+class RecentCollection:
+    """A capability that reads a bounded suffix of an ordered collection."""
+
+    predicate: str
+    collection: str
+    preposition: str
+    member: str
+    operation: str
+    maximum: int
+    selection: tuple[str, str] | None = None
+    restriction: str = ""
+
+    def __post_init__(self) -> None:
+        if any(not term.isalpha() or term != term.casefold()
+               for term in (self.predicate, self.collection, self.preposition, self.member, self.restriction or self.member)):
+            raise ValueError("a collection read needs canonical grammatical terms")
+        if not self.operation.isidentifier() or type(self.maximum) is not int or self.maximum < 1:
+            raise ValueError("a collection read needs a named operation and a positive result bound")
+        if self.selection is not None and (not self.selection[0].isidentifier() or not self.selection[1]):
+            raise ValueError("a collection read needs a declared selection input")
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return {**handler(schema), "auraRecentCollection": self.operation}
+
+
+@dataclass(frozen=True, slots=True)
 class DeliveryAudience:
     """Require scope when an audible action addresses an unspecified group."""
 

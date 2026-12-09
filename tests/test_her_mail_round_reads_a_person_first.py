@@ -171,7 +171,7 @@ class _Imap:
 
     commands: list[tuple] = []
 
-    def __init__(self, *_a):
+    def __init__(self, *_a, **_kw):
         pass
 
     def __enter__(self):
@@ -183,7 +183,7 @@ class _Imap:
     def login(self, *_a):
         return "OK", [b""]
 
-    def select(self, *_a):
+    def select(self, *_a, **_kw):
         return "OK", [b"1"]
 
     def search(self, *_a):

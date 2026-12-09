@@ -1856,6 +1856,60 @@ async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(mon
             "body": "Meet at the harbor"}.items() <= arguments.items()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("qualifier", "criterion", "lost_header"), [("", "ALL", False), (" unread", "UNSEEN", True)])
+async def test_recent_inbox_reads_a_bounded_snapshot_and_reports_observed_previews(monkeypatch, qualifier, criterion, lost_header):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills import email_adapter
+    from core.skills.email_adapter import EmailAdapterSkill, EmailInput
+    from interface.routes import chat_bound_operation, chat_capability_inventory
+
+    class Inbox:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def login(self, address, password):
+            assert (address, password) == ("fixture@example.org", "fixture-token")
+
+        def select(self, mailbox, *, readonly):
+            assert mailbox == "INBOX" and readonly
+            return "OK", [b"3"]
+
+        def uid(self, command, target, details):
+            if command == "SEARCH":
+                assert target is None and details == criterion
+                return "OK", [b"20 3 90"]
+            assert command == "FETCH" and target == b"90,20" and "BODY.PEEK" in details
+            newest = (b"1 (UID 90 BODY[] {1})", b"From: Jun <jun@example.org>\r\nSubject: Latest note\r\n\r\n")
+            previous = (b"2 (UID 20 BODY[] {1})", b"From: Sal <sal@example.org>\r\nSubject: Earlier note\r\n\r\n")
+            return "OK", [newest] if lost_header else [previous, newest]
+
+    registration = _registration(EmailAdapterSkill, "external_io")
+    _registry(monkeypatch, registration)
+    monkeypatch.setattr(email_adapter.imaplib, "IMAP4_SSL", lambda *_args, **_kwargs: Inbox())
+    skill = EmailAdapterSkill()
+    monkeypatch.setattr(skill, "_get_creds", lambda: ("fixture@example.org", "fixture-token"))
+
+    async def execute(name, arguments, **context):
+        assert name == registration.name and context["extra_context"]["authorised_effect_scope"] == "read_only"
+        assert arguments["mode"] == "check" and arguments["limit"] == 2
+        assert arguments["mailbox_selection"] == ("unread" if qualifier else "all")
+        return await skill._handle_check(EmailInput(**arguments))
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    with _owned_turn("inbox-window"), bind_turn(TurnOutcome()):
+        response = await chat_bound_operation.run_bound_operation(f"Check my inbox for the last two{qualifier} emails.")
+    payload = json.loads(response.body)
+    assert "Latest note" in payload["response"]
+    assert ("Earlier note" in payload["response"]) is not lost_header
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is not lost_header
+    if lost_header:
+        assert "Showing 1 of 2" in payload["response"]
+
+
 def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monkeypatch):
     from core.cognition.invoking_herself import bind_registered_command
     from core.runtime.argument_types import ArgumentType

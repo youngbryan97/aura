@@ -51,12 +51,15 @@ from core.runtime.argument_types import (
     LocatedAction,
     PrepositionalOperand,
     QuotedProperty,
+    RecentCollection,
 )
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 logger = logging.getLogger("Skills.Email")
+
+_MAX_MAILBOX_RESULTS = 50
 
 
 def headers_by_uid(mail: Any, uids: list[bytes], fields: str) -> dict[bytes, Any]:
@@ -215,7 +218,12 @@ class EmailInput(BaseModel):
     ] = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")
     query: str | None = Field(None, description="IMAP search query (for 'search' mode)")
-    limit: int = Field(10, description="Max results for 'check' / 'search'")
+    mailbox_selection: Literal["unread", "all"] = Field("unread", description="Inbox messages eligible for previews")
+    limit: Annotated[
+        int, RecentCollection("check", "inbox", "for", "email", "check", _MAX_MAILBOX_RESULTS, ("mailbox_selection", "all")),
+        RecentCollection("check", "inbox", "for", "email", "check", _MAX_MAILBOX_RESULTS,
+                         ("mailbox_selection", "unread"), restriction="unread"),
+    ] = Field(10, description="Max results for 'check' / 'search'")
     in_reply_to: str | None = Field(None, description="Message-ID to reply to (internal use)")
     references: str | None = Field(None, description="References header (internal use)")
 
@@ -307,7 +315,7 @@ class EmailAdapterSkill(BaseSkill):
             numeric = int(limit)
         except (TypeError, ValueError):
             numeric = 10
-        return max(1, min(numeric, 50))
+        return max(1, min(numeric, _MAX_MAILBOX_RESULTS))
 
     @staticmethod
     def _validated_address(raw: str | None) -> str | None:
@@ -579,30 +587,33 @@ class EmailAdapterSkill(BaseSkill):
         }
 
     async def _handle_check(self, params: EmailInput) -> dict[str, Any]:
-        """Check inbox for unread messages."""
+        """Read the most recent previews in the requested inbox selection."""
+        from heapq import nlargest
+
         addr, pwd = await asyncio.to_thread(self._get_creds)
         limit = self._bounded_limit(params.limit)
+        selection = params.mailbox_selection
 
         def _imap_check():
-            with imaplib.IMAP4_SSL(self.IMAP_HOST, self.IMAP_PORT) as mail:
+            with imaplib.IMAP4_SSL(self.IMAP_HOST, self.IMAP_PORT, timeout=self.timeout_seconds) as mail:
                 mail.login(addr, pwd)
-                mail.select("INBOX")
+                selected, _ = mail.select("INBOX", readonly=True)
+                if selected != "OK":
+                    return {"ok": False, "error": "The inbox could not be opened for reading."}
 
-                # Search for unseen messages, by UID: a sequence number is a
-                # place in the mailbox and moves when any message before it
-                # leaves, and a reply held for Bryan was sent by it.
-                status, data = mail.uid("SEARCH", None, "UNSEEN")
-                if status != "OK":
-                    return {"unread": 0, "messages": []}
-
-                uids = data[0].split()
-                total_unread = len(uids)
+                # UID is the server's stable arrival order for this mailbox.
+                status, data = mail.uid("SEARCH", None, "ALL" if selection == "all" else "UNSEEN")
+                if status != "OK" or not data or not isinstance(data[0], bytes):
+                    return {"ok": False, "error": "The inbox did not return a confirmed message set."}
+                uids = set(data[0].split())
+                if any(not uid.isdigit() or not 1 <= len(uid) <= 10 or int(uid) == 0 for uid in uids):
+                    return {"ok": False, "error": "The inbox returned invalid message identifiers."}
 
                 from core.skills.what_mail_is import HEADERS_READ, addressed_to, who_sent_it
 
                 # Get previews of most recent N
                 messages = []
-                newest = uids[-limit:]
+                newest = nlargest(limit, uids, key=int)
                 headers = headers_by_uid(mail, newest, " ".join(HEADERS_READ))
                 for uid in newest:
                     header = headers.get(uid)
@@ -620,11 +631,18 @@ class EmailAdapterSkill(BaseSkill):
                             }
                         )
 
-                return {"unread": total_unread, "messages": messages}
+                count = len(uids)
+                return {
+                    "ok": True, "mailbox_selection": selection,
+                    **({"unread": count} if selection == "unread" else {}),
+                    "matching_messages": count, "messages": messages,
+                    "effect_verified": len(messages) == len(newest),
+                }
 
         result = await asyncio.to_thread(_imap_check)
-        logger.info("Inbox check: %d unread", result["unread"])
-        return {"ok": True, **result}
+        if result.get("ok") is True:
+            logger.info("Inbox check: %d matching messages in %s", result["matching_messages"], selection)
+        return result
 
     async def _handle_read(self, params: EmailInput) -> dict[str, Any]:
         """Read a specific email by UID."""

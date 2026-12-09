@@ -18,7 +18,7 @@ from core.cognition.what_each_input_is import (
     what_each_input_is,
 )
 from core.runtime.argument_types import (
-    ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty,
+    ArgumentRole, DeliveryAudience, LiteralAction, LocatedAction, PrepositionalOperand, QuotedProperty, RecentCollection,
 )
 from core.runtime.pending_arguments import PendingArguments
 
@@ -118,6 +118,53 @@ def _unresolved_located_literal(
     return PendingArguments(spec.operation, arguments, frozenset({field}), spec.question)
 
 
+def _read_recent_collection(
+    form: Any, root: Any, ahead: int, declarations: list[tuple[str, RecentCollection]],
+) -> tuple[dict[str, Any], str] | None:
+    """Prove the collection, ordering boundary and number belonging to one act."""
+    from core.conversation.request_coverage import _count_value
+
+    matches = []
+    for field, spec in declarations:
+        if root.lemma_ != spec.predicate:
+            continue
+        sources = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.lemma_ == spec.collection]
+        if len(sources) != 1:
+            continue
+        source, = sources
+        windows = [(prep, noun) for owner in (root, source) for prep in owner.children
+                   if prep.dep_ == "prep" and prep.lemma_ == spec.preposition
+                   for noun in prep.children if noun.dep_ == "pobj" and noun.lemma_ == spec.member]
+        if len(windows) != 1:
+            continue
+        (prep, noun), = windows
+        counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
+        edges = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == "last"]
+        restriction = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == spec.restriction]
+        if len(counts) != 1 or len(edges) != 1 or len(restriction) != bool(spec.restriction):
+            continue
+        count, = counts
+        size = _count_value(count.text)
+        if size is None or not 1 <= size <= spec.maximum:
+            continue
+        covered = {root.i, source.i, prep.i, noun.i, count.i, edges[0].i, *(word.i for word in restriction)}
+        covered.update(word.i for parent in (source, noun) for word in parent.children
+                       if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+        covered.update(word.i for word in source.children if word.dep_ == "poss" and word.pos_ in {"DET", "PRON"}
+                       and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number"))
+        covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+        if any(word.i not in covered and not (word.is_space or word.is_punct) for word in root.sent if word.idx >= ahead):
+            continue
+        arguments = {field: size}
+        if spec.selection is not None:
+            selection, value = spec.selection
+            if selection == field or selection not in form.model_fields:
+                continue
+            arguments[selection] = value
+        matches.append((arguments, spec.operation))
+    return matches[0] if len(matches) == 1 else None
+
+
 def read_located_action(
     form: Any, said: str,
 ) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
@@ -126,7 +173,9 @@ def read_located_action(
         (name, info, rule) for name, info in form.model_fields.items()
         for rule in _argument_metadata(info) if isinstance(rule, LocatedAction)
     ]
-    if not declarations:
+    recent = [(name, rule) for name, info in form.model_fields.items() for rule in _argument_metadata(info)
+              if isinstance(rule, RecentCollection)]
+    if not declarations and not recent:
         return None, "", None
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
@@ -136,6 +185,9 @@ def read_located_action(
     root = next(document.sents).root
     if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_]:
         return None, "", None
+    if recent and (window := _read_recent_collection(form, root, ahead, recent)):
+        arguments, operation = window
+        return arguments, operation, None
     if root.lemma_ == "use":
         return _instrumental_literal_action(form, said, root, ahead, written, declarations)
     observed = held_in(said)

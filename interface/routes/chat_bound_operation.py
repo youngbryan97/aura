@@ -130,10 +130,49 @@ def _read_scoped_operation(name: str, registration: Any, form: type, said: str) 
                              pending[0] if len(pending) == 1 else None)
 
 
+def _literal_output(text: str) -> str:
+    fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    return f"{fence}text\n{text.rstrip()}\n{fence}"
+
+
+def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, body_limit: int) -> OperationOutput:
+    """Render only previews received from the requested mailbox selection."""
+    selection, limit = arguments.get("mailbox_selection"), arguments.get("limit")
+    count, previews = result.get("matching_messages"), result.get("messages")
+    if (selection != result.get("mailbox_selection") or selection not in ("all", "unread")
+            or type(limit) is not int or limit < 1 or type(count) is not int or count < 0 or not isinstance(previews, list)):
+        return OperationOutput("The inbox did not return a confirmed preview set.", status="operation_output_unavailable")
+    expected = min(limit, count)
+    if len(previews) > expected:
+        return OperationOutput("The inbox returned more previews than requested.", status="operation_output_unavailable")
+    entries = []
+    for preview in previews:
+        if not isinstance(preview, Mapping) or any(not isinstance(preview.get(field), str) for field in ("from", "subject")):
+            return OperationOutput("The inbox returned an unreadable preview.", status="operation_output_unavailable")
+        sender = " ".join(preview["from"].split())
+        subject = " ".join(preview["subject"].split())
+        entry = f"{sender} — {subject}"
+        body_limit -= len(entry) + 1
+        if body_limit < 0:
+            break
+        entries.append(entry)
+    complete = len(entries) == expected and result.get("effect_verified") is True
+    if not entries and complete:
+        text = "There are no unread messages in the inbox." if selection == "unread" else "The inbox is empty."
+    elif complete:
+        text = _literal_output("\n".join(entries))
+    else:
+        text = f"Showing {len(entries)} of {expected} requested inbox previews."
+        if entries:
+            text += "\n\n" + _literal_output("\n".join(entries))
+    return OperationOutput(text, complete)
+
+
 async def execute_bound_operation(said: str, reading: _OperationReading, *, body_limit: int = 12_000) -> OperationOutput:
     """Execute and serialize one already admitted member, without closing the turn."""
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
+    from core.skills.email_adapter import EmailAdapterSkill
     from core.skills.http_request import HttpRequestSkill, observed_http_response
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
@@ -157,6 +196,8 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
             approval=approval if status == "approval_required" and isinstance(approval, dict) else None,
         )
 
+    if name == EmailAdapterSkill.name and operation == "check":
+        return _inbox_output(arguments, result, body_limit=body_limit)
     complete = result.get("effect_verified") is True
     terminal_view = None
     if name == HttpRequestSkill.name:
@@ -187,8 +228,7 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
         text = "The file is open in the terminal view."
     elif type(result.get("return_code")) is int and result["return_code"] == 0 and isinstance(result.get("stdout"), str):
         output = result["stdout"]
-        fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", output)), default=0) + 1)
-        text = f"{fence}text\n{output.rstrip()}\n{fence}" if output.strip() else "The command exited successfully with no output."
+        text = _literal_output(output) if output.strip() else "The command exited successfully with no output."
         complete = True
     elif complete and result.get("type") == "image":
         url = result.get("url")
