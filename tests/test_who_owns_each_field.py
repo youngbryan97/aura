@@ -118,9 +118,7 @@ def test_the_top_level_scalars_are_named_out_of_reach_rather_than_guessed():
     assert stands["out_of_reach"] > 0
 
 
-@pytest.mark.parametrize(
-    "path", ["motivation.latent_interests", "soma.expressive"]
-)
+@pytest.mark.parametrize("path", ["soma.expressive"])
 def test_the_known_unowned_are_mutated_in_place_not_missing(path):
     """A field mutated through a container reference has no assignment site.
 
@@ -129,3 +127,14 @@ def test_the_known_unowned_are_mutated_in_place_not_missing(path):
     sense a reader could act on.
     """
     assert path in what_nobody_owns()
+
+
+def test_a_field_written_through_a_local_that_holds_its_organ_has_that_owner():
+    """`mot = state.motivation` then `mot.latent_interests = her_interests()` is an assignment, and since 8 December
+    2026 (1052d46fe) the motivation phase makes it each turn. Read by the local's own name it counted as nobody's,
+    and the field stood here as an example of one mutated in place."""
+    from core.state.who_owns_each_field import _who_assigns
+
+    assert "motivation.latent_interests" not in what_nobody_owns()
+    assigned = _who_assigns(Path(__file__).resolve().parents[1])
+    assert "core/phases/motivation_update.py" in assigned["motivation.latent_interests"]
