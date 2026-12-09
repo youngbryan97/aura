@@ -5524,7 +5524,8 @@ async def _the_lane_formed_no_reply(
     """
     return await _chat_no_reply.no_reply_response(
         why=_conversation_lane_user_message(lane, timed_out=timed_out, status_override=status_override),
-        held=_known_answer_for_this_turn(), status=status, user_message=user_message,
+        held=_known_answer_for_this_turn() or _chat_no_reply.observed_source_status(user_message),
+        status=status, user_message=user_message,
         pending_exchange_id=pending_exchange_id, conversation_lane=lane, **fields,
     )
 
@@ -9869,6 +9870,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 if not waking_reply:
                     return await _the_lane_formed_no_reply(
                         lane, status=status, status_override=admission_override,
+                        user_message=_semantic_user_message,
                         status_code=503 if is_benchmark else 200, headers={"Retry-After": "2"},
                         reason=admission_reason, live_turn_contract=_live_turn_contract(
                             lane_status=lane, response_confidence="failed", status=status,

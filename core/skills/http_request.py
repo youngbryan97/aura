@@ -24,6 +24,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -58,6 +59,8 @@ WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
 
 #: Enough of a response to read and reason about, not enough to fill memory.
 MAX_BODY_BYTES = 512 * 1024
+_HEADER_OUTPUT_LIMIT = 12_000
+_HEADER_FIELD_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
 #: Past this the caller wanted a download, which is a different skill.
 MAX_TIMEOUT_SECONDS = 45.0
@@ -74,11 +77,17 @@ class HttpResponseEvidence:
     body: str
     limited: bool
     succeeded: bool
+    headers: str | None = None
+    headers_limited: bool = False
 
-    def render(self, *, body_limit: int = 0, mutation_unverified: bool = False) -> str:
+    def render(self, *, body_limit: int = 0, mutation_unverified: bool = False, show_headers: bool = False) -> str:
         """Report the measured response before any text supplied by the server."""
         lines = [f"HTTP {self.status}"]
-        if self.content_type:
+        if show_headers and self.headers is not None:
+            lines.extend(("", "```text", self.headers or "(No response headers)", "```"))
+        elif show_headers:
+            lines.append("The transport did not supply a header record.")
+        elif self.content_type:
             lines.append(self.content_type)
         if self.succeeded and body_limit > 0 and self.body:
             lines.extend(("", self.body[:body_limit]))
@@ -102,13 +111,35 @@ def observed_http_response(result: object) -> HttpResponseEvidence | None:
     media = result.get("content_type")
     body = result.get("text")
     limited = result.get("truncated") is True
+    headers = result.get("headers")
+    header_text, headers_limited = _render_headers(headers) if isinstance(headers, Mapping) else (None, False)
     return HttpResponseEvidence(
         status=status,
         content_type=" ".join(media.split())[:256] if isinstance(media, str) else "",
         body=body if isinstance(body, str) else "",
         limited=limited,
         succeeded=result.get("ok") is True and not limited,
+        headers=header_text,
+        headers_limited=headers_limited,
     )
+
+
+def _render_headers(headers: Mapping[str, Any]) -> tuple[str, bool]:
+    """Keep server-supplied header bytes inside a bounded plaintext block."""
+    lines = []
+    length = 0
+    for name, value in headers.items():
+        if not isinstance(name, str) or not _HEADER_FIELD_NAME.fullmatch(name) or not isinstance(value, str):
+            continue
+        name = name.replace("`", r"\u0060")
+        escaped = json.dumps(value, ensure_ascii=True)[1:-1].replace("`", r"\u0060")
+        line = f"{name}: {escaped}"
+        length += len(line) + 1
+        if length > _HEADER_OUTPUT_LIMIT:
+            lines.append("(More response headers exceeded the output limit.)")
+            return "\n".join(lines), True
+        lines.append(line)
+    return "\n".join(lines), False
 
 
 class HttpRequestInput(OperationInput):
@@ -346,6 +377,8 @@ class HttpRequestSkill(BaseSkill):
             "truncated": bounded,
             "text": text,
         }
+        if method == "HEAD":
+            result["headers"] = response_headers
         if result["ok"] and self.ACTION_EFFECT_SCOPES.get(method.casefold()) == "read_only":
             # The bounded transport response witnesses the read. A response
             # to a mutation does not witness the new state of the resource.

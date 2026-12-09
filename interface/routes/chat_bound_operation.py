@@ -202,7 +202,12 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
             ), retryable=read_only and (http.status >= 500 or http.status in {408, 429}))
         if read_only:
             complete = http.succeeded
-        text = http.render(body_limit=12_000 if read_only else 0, mutation_unverified=not read_only and not complete)
+            if operation == "head" and (http.headers is None or http.headers_limited):
+                complete = False
+        text = http.render(
+            body_limit=12_000 if read_only and operation != "head" else 0,
+            mutation_unverified=not read_only and not complete, show_headers=operation == "head",
+        )
     elif complete and operation == "view_file":
         candidate = result.get("terminal_view")
         if (not isinstance(candidate, dict) or candidate.get("path") != arguments.get("target")

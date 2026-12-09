@@ -964,6 +964,7 @@ async def test_http_operation_uses_governed_dispatch_and_preserves_approval(monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("method", "status", "bounded", "complete"), [
+    ("HEAD", 200, False, True),
     ("HEAD", 404, False, False),
     ("GET", 200, True, False),
     ("GET", 200, False, True),
@@ -982,7 +983,8 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
 
     async def transport(method, url, **kwargs):
         return {"ok": status < 400 and not bounded, "status_code": status, "url": url,
-                "content": b"server body", "response_body_limit_exceeded": bounded}
+                "content": b"server body", "response_body_limit_exceeded": bounded,
+                "headers": {"X-Revision": "2026-12-08", "X-Content": "```\nserver note"}}
 
     async def dispatch(name, arguments, **kwargs):
         from core.transparency.dev_mode import DevMode
@@ -1007,7 +1009,11 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     payload = json.loads(result.body)
     assert payload["status"] == "bound_operation_observed"
     assert payload["response"].startswith(f"HTTP {status}")
-    assert ("server body" in payload["response"]) is complete
+    assert ("server body" in payload["response"]) is (complete and method == "GET")
+    if method == "HEAD":
+        assert "x-revision: 2026-12-08" in payload["response"]
+        assert r"x-content: \u0060\u0060\u0060\nserver note" in payload["response"]
+        assert payload["response"].count("```") == 2
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert receipt.status.is_success is complete

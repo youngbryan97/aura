@@ -116,6 +116,28 @@ def test_an_empty_body_is_not_evidence(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_failed_language_lane_keeps_the_observed_transport_status(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat, chat_no_reply
+
+    async def read(*_args, **_kwargs):
+        return {"ok": False, "response_received": True, "status": 404, "error": "no page"}
+
+    monkeypatch.setattr(chat._chat_capability_inventory, "_execute_governed_live_skill", read)
+    said = "What does the document at https://example.org/record say?"
+    with bind_turn(TurnOutcome()):
+        evidence = await _collect_named_url_evidence(said)
+        assert evidence["ok"] is False
+        assert chat_no_reply.observed_source_status(said) == "The address you supplied returned HTTP 404."
+        assert chat_no_reply.observed_source_status(said + " What else?") == ""
+        response = await chat._the_lane_formed_no_reply(
+            {}, status="conversation_unavailable", user_message=said,
+        )
+    assert b"returned HTTP 404" in response.body
+    assert not chat_no_reply.observed_source_status(said)
+
+
+@pytest.mark.asyncio
 async def test_optional_read_respects_the_turn_clock_before_starting(monkeypatch):
     from core.runtime.the_turn_clock import close_the_turn_clock, open_a_turn_clock
     from interface.routes import chat

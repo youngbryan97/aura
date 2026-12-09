@@ -656,11 +656,19 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
             enforce_failure_policy=False,
         )
         return {"ok": False, "url": url, "error": str(exc) or exc.__class__.__name__}
+    from core.skills.http_request import observed_http_response
+
+    if turn is not None and (observation := observed_http_response(result)) is not None:
+        turn.record_receipt("supporting_http_response", {
+            "utterance_digest": hashlib.sha256(user_message.encode()).hexdigest(),
+            "status": observation.status,
+            "limited": observation.limited,
+        }, once=True)
     if not isinstance(result, dict) or not result.get("ok"):
         return {
             "ok": False,
             "url": url,
-            "error": str((result or {}).get("error") or "the address could not be read"),
+            "error": str((result.get("error") if isinstance(result, dict) else None) or "the address could not be read"),
         }
     payload = result.get("result") if isinstance(result.get("result"), dict) else result
     body = str(

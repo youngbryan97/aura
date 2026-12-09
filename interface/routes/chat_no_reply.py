@@ -219,7 +219,28 @@ def what_the_runtime_held(
                 return detail
     if held or not include_tool_observations:
         return held
-    return _chat._what_the_tools_found()
+    return observed_source_status(message) or _chat._what_the_tools_found()
+
+
+def observed_source_status(message: str) -> str:
+    """Describe the observed transport status of the address in this turn."""
+    from hashlib import sha256
+
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    if not message or turn is None:
+        return ""
+    digest = sha256(message.encode()).hexdigest()
+    for receipt in reversed(turn.receipts()):
+        if receipt["kind"] != "supporting_http_response":
+            continue
+        payload = receipt["payload"]
+        status = payload.get("status")
+        if payload.get("utterance_digest") == digest and type(status) is int and 100 <= status <= 599:
+            body_limit = " The response exceeded the reader’s body limit." if payload.get("limited") is True else ""
+            return f"The address you supplied returned HTTP {status}.{body_limit}"
+    return ""
 
 
 async def what_a_turn_with_no_reply_returns(
@@ -266,7 +287,7 @@ async def what_a_turn_with_no_reply_returns(
     status_code = 503 if is_benchmark else 200
     if not said:
         if not held:
-            held = _chat._what_the_tools_found()
+            held = observed_source_status(semantic_message) or _chat._what_the_tools_found()
         return await no_reply_response(
             why=why, held=held, status=status, user_message=semantic_message if pending_exchange_id else original_message,
             pending_exchange_id=pending_exchange_id, status_code=status_code, reason=reason, path=receipt_path or reply_source,
