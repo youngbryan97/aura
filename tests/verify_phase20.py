@@ -1,9 +1,6 @@
 import os
-import shutil
 import sys
-import tempfile
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 
 # Add core to path
@@ -11,7 +8,6 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from core.curiosity_engine import CuriosityEngine
 from core.ops.singularity_monitor import SingularityMonitor
-from core.volition import VolitionEngine
 
 
 class KnowledgeGraphProbe:
@@ -50,38 +46,6 @@ class SensoriumProbe:
 class TestPhase20(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.orchestrator = OrchestratorProbe()
-
-    async def test_roadmap_awareness(self):
-        """Verify that VolitionEngine can scan the brain directory for phases."""
-        brain_root = Path(tempfile.mkdtemp(prefix="aura_phase20_brain_"))
-        try:
-            phase19 = brain_root / "phase19" / "task.md"
-            phase20 = brain_root / "phase20" / "task.md"
-            phase19.parent.mkdir(parents=True, exist_ok=True)
-            phase20.parent.mkdir(parents=True, exist_ok=True)
-            phase19.write_text("# Phase 19: The Hall of Mirrors\n", encoding="utf-8")
-            phase20.write_text("# Phase 20: Singularity Prep\n", encoding="utf-8")
-
-            volition = VolitionEngine(self.orchestrator)
-            volition.brain_base = brain_root
-            milestones = volition._scan_roadmap()
-            self.assertIn("Phase 19: The Hall of Mirrors", milestones)
-            self.assertIn("Phase 20: Singularity Prep", milestones)
-
-            volition.milestones = milestones
-            import core.volition as volition_module
-
-            original_random = volition_module.random.random
-            try:
-                volition_module.random.random = lambda: 0.01
-                goal = volition._check_roadmap()
-            finally:
-                volition_module.random.random = original_random
-
-            self.assertIsNotNone(goal)
-            self.assertIn("Phase 20: Singularity Prep", goal["objective"])
-        finally:
-            shutil.rmtree(brain_root, ignore_errors=True)
 
     async def test_kg_driven_curiosity(self):
         """Verify that CuriosityEngine targets sparse nodes in the KG."""

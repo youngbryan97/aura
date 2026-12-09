@@ -19,13 +19,6 @@ async def main():
         from core.collective.delegator import AgentDelegator
         delegator = AgentDelegator(orc)
         
-        # Test 1: Volition Adding Interests
-        print("\n--- Test 1: Volition Dynamic Interests ---")
-        from core.volition import VolitionEngine
-        vol = VolitionEngine(orc)
-        vol.add_interest("swarm robotics phase transitions", "technical")
-        print("Updated Technical Interests:", vol.technical_interests[-1])
-        
         # Test 2: Swarm Consensus
         topic = "Should we migrate from JSON-based vector memory to a persistent SQLite-backed vector memory system?"
         print(f"\n--- Test 2: Initiating Swarm Debate on: {topic} ---")
@@ -72,31 +65,3 @@ def test_delegator_exposes_the_debate_entry_point():
     from core.collective.delegator import AgentDelegator
 
     assert callable(getattr(AgentDelegator, "delegate_debate", None))
-
-
-def test_volition_records_an_interest_she_adds():
-    """Interests she forms are hers to add — the swarm script proved this
-    path existed and then never asserted it.
-
-    Asserts PRESENCE, not a count delta: interests persist across engine
-    instances, so a delta assertion passes alone and fails in a chunk where
-    something already added the same interest. Adding is idempotent, and
-    that is the contract worth pinning.
-    """
-    from core.volition import VolitionEngine
-
-    vol = VolitionEngine(MockOrchestrator())
-    vol.add_interest("swarm robotics phase transitions", "technical")
-    assert any(
-        "swarm robotics" in str(interest).lower() for interest in vol.technical_interests
-    )
-
-
-def test_adding_the_same_interest_twice_does_not_duplicate_it():
-    from core.volition import VolitionEngine
-
-    vol = VolitionEngine(MockOrchestrator())
-    vol.add_interest("persistent vector memory", "technical")
-    count = len(vol.technical_interests)
-    vol.add_interest("persistent vector memory", "technical")
-    assert len(vol.technical_interests) <= count + 1

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -74,9 +75,33 @@ def test_every_reader_of_her_interests_reads_the_same_ones(wanting):
     assert _what_she_wants_most() == "bells"
 
 
+#: Names that hold subjects she is drawn to: "latent_interests", "interests", "general_interests", "hobbies", ...
+_HOLDS_HER_SUBJECTS = re.compile(r"(?:^|_)(?:interests|hobbies)$")
+#: Where such a name holds something else, and what.
+_NOT_SUBJECTS = {
+    "core/organism/welfare.py": "her vital interests are what her welfare protects (memory integrity, repair), not "
+                                "subjects she is drawn to",
+}
+
+
+def _writes_a_subject(value: ast.AST) -> bool:
+    """Whether a string in the value is written in, not passed: `getattr(motivation, "latent_interests", [])` and
+    `get_recent_nodes(type="interest")` read her subjects; `["philosophy", "music"]` and `"a, b".split(",")` write some."""
+    passed = {id(arg) for call in ast.walk(value) if isinstance(call, ast.Call)
+              for arg in [*call.args, *(keyword.value for keyword in call.keywords)]}
+    return any(isinstance(inner, ast.Constant) and isinstance(inner.value, str) and id(inner) not in passed
+               for inner in ast.walk(value))
+
+
 def test_no_list_of_subjects_is_written_in_as_her_interests():
+    """Until 8 December 2026 seven places held subjects written for her: her state, her motivation and drive engines,
+    her personality engine (named in every reply's context), her volition engine (nine, "rating horror movie logic"
+    among them), her momentum engine and her hobby engine."""
     written = []
-    for path in sorted((ROOT / "core").rglob("*.py")):
+    for path in sorted([*(ROOT / "core").rglob("*.py"), *(ROOT / "skills").rglob("*.py")]):
+        where = str(path.relative_to(ROOT))
+        if where in _NOT_SUBJECTS:
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             targets = []
@@ -86,9 +111,10 @@ def test_no_list_of_subjects_is_written_in_as_her_interests():
                 targets, value = [node.target], node.value
             else:
                 continue
-            named = any(getattr(target, "attr", getattr(target, "id", "")) == "latent_interests" for target in targets)
-            if named and any(isinstance(inner, ast.Constant) and isinstance(inner.value, str) for inner in ast.walk(value)):
-                written.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            named = any(_HOLDS_HER_SUBJECTS.search(str(getattr(target, "attr", getattr(target, "id", ""))).lower())
+                        for target in targets)
+            if named and _writes_a_subject(value):
+                written.append(f"{where}:{node.lineno}")
     assert not written, "subjects are written in as hers:\n" + "\n".join(written)
 
 

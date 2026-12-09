@@ -432,7 +432,6 @@ async def section_K_volition_agency() -> Section:
     # "intentionally lenient" hole the reviewer called out.
     import time as _time
     long_ago = _time.monotonic() - 120.0
-    engine.last_impulse_time = long_ago
     engine.last_action_time = long_ago
     engine.last_activity_time = long_ago
 

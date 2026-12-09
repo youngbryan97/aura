@@ -299,7 +299,8 @@ def test_volition_connection_respects_agency_bus_block(tmp_path, monkeypatch):
 
     goal = engine._check_soul_drives()
 
+    # Since 8 December 2026 a connection drive sets no goal of volition's, so nothing reaches the bus at all.
     assert goal is None
     assert engine.unanswered_speak_count == 0
-    assert len(log_record.calls) == 1
-    assert log_record.calls[0].args[3] == "bus_cooldown"
+    assert bus_submit.calls == []
+    assert log_record.calls == []

@@ -68,11 +68,7 @@ def engine(tmp_path, monkeypatch):
     paths.brain_dir.mkdir(parents=True, exist_ok=True)
     paths.data_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(volition_module.config, "paths", paths)
-    eng = VolitionEngine(_Orchestrator())
-    eng.general_interests = ["testing"]
-    eng.fun_interests = []
-    eng.technical_interests = []
-    return eng
+    return VolitionEngine(_Orchestrator())
 
 
 def _install_will(monkeypatch, will):
@@ -94,7 +90,7 @@ def test_will_authorizes_the_concrete_action_not_a_generic_tick(engine, monkeypa
         {
             "objective": "Reach out about the deployment plan.",
             "id": "g1",
-            "origin": "intrinsic_connection",
+            "origin": "intrinsic_duty",
             "complexity": 0.3,
         },
     )
@@ -106,7 +102,7 @@ def test_will_authorizes_the_concrete_action_not_a_generic_tick(engine, monkeypa
     assert action_calls, "the selected action must get its own Will decision"
     authorized = action_calls[0]
     # The Will sees the real objective and origin, not an abstract tick.
-    assert "intrinsic_connection" in authorized["content"]
+    assert "intrinsic_duty" in authorized["content"]
     assert "deployment plan" in authorized["content"]
     # And the real priority, not a hardcoded 0.4.
     assert authorized["priority"] == pytest.approx(0.3)
@@ -120,7 +116,7 @@ def test_refused_action_advances_no_state(engine, monkeypatch):
     goal = {
         "objective": "Say something spontaneous.",
         "id": "g2",
-        "origin": "impulse_question",
+        "origin": "intrinsic_duty",
         "complexity": 0.2,
         "speak": True,
         volition_module._COMMIT_EFFECTS_KEY: {"speech": True},
@@ -128,7 +124,6 @@ def test_refused_action_advances_no_state(engine, monkeypatch):
     _only_goal(engine, goal)
 
     before_action = engine.last_action_time
-    before_impulse = engine.last_impulse_time
 
     result = asyncio.run(engine.tick(None))
 
@@ -137,7 +132,6 @@ def test_refused_action_advances_no_state(engine, monkeypatch):
     assert engine.unanswered_speak_count == 0
     assert engine.speak_backoff_multiplier == 1.0
     assert engine.last_action_time == before_action
-    assert engine.last_impulse_time == before_impulse
     assert engine.last_speak_time == 0.0
     # And the refused objective must NOT be on cooldown — a refusal is not
     # completed work, so the goal stays retryable.
@@ -150,7 +144,7 @@ def test_admitted_action_commits_state_once(engine, monkeypatch):
     goal = {
         "objective": "Share a thought.",
         "id": "g3",
-        "origin": "impulse_share",
+        "origin": "intrinsic_duty",
         "complexity": 0.2,
         "speak": True,
         volition_module._COMMIT_EFFECTS_KEY: {"speech": True},
@@ -162,57 +156,9 @@ def test_admitted_action_commits_state_once(engine, monkeypatch):
     assert result is not None
     assert engine.unanswered_speak_count == 1
     assert engine.last_action_time > 0.0
-    assert engine.last_impulse_time > 0.0
     assert result["objective"] in engine._goal_cooldowns
     # The private commit key never leaks to downstream consumers.
     assert volition_module._COMMIT_EFFECTS_KEY not in result
-
-
-def test_roadmap_phases_order_numerically_not_lexicographically():
-    """"Phase 9" must not sort after "Phase 10".
-
-    The current phase is taken as the LAST element and injected into the
-    evolution objective, so lexicographic ordering named the wrong milestone.
-    """
-    phases = ["Phase 10", "Phase 9", "Phase 2", "Phase 1"]
-    ordered = sorted(phases, key=volition_module._phase_sort_key)
-    assert ordered == ["Phase 1", "Phase 2", "Phase 9", "Phase 10"]
-    assert ordered[-1] == "Phase 10"
-    # The old behaviour, retained here to document what regressed.
-    assert sorted(phases)[-1] == "Phase 9"
-
-
-def test_interest_catalog_is_bounded_and_neutralized():
-    """interests.json is unsigned on-disk text formatted into objectives."""
-    sanitize = volition_module._sanitize_interest_list
-
-    # Embedded newlines/control characters cannot smuggle extra instructions.
-    assert sanitize(["Quantum\nError\tCorrection"]) == ["quantum error correction"]
-    # Oversized entries are bounded.
-    assert len(sanitize(["x" * 5000])[0]) <= volition_module._MAX_INTEREST_LEN
-    # Non-string junk is dropped, duplicates collapse.
-    assert sanitize([None, {"a": 1}, "topic", "TOPIC"]) == ["topic"]
-    # A hostile catalog cannot grow the impulse surface without limit.
-    assert len(sanitize([f"t-{i}" for i in range(1000)])) == (
-        volition_module._MAX_INTERESTS_PER_CATEGORY
-    )
-    # A non-list category is rejected outright.
-    assert sanitize("not-a-list") == []
-
-
-def test_add_interest_bounds_the_catalog(engine):
-    for index in range(volition_module._MAX_INTERESTS_PER_CATEGORY + 25):
-        engine.add_interest(f"topic-{index}", "technical")
-    assert len(engine.technical_interests) <= volition_module._MAX_INTERESTS_PER_CATEGORY
-    # Newest adoption survives; the catalog retires oldest-first.
-    assert engine.technical_interests[-1] == (
-        f"topic-{volition_module._MAX_INTERESTS_PER_CATEGORY + 24}"
-    )
-
-
-def test_roadmap_scan_is_not_run_during_construction(engine):
-    """Construction must not walk the brain tree (startup filesystem IO)."""
-    assert engine.milestones == []
 
 
 def test_goal_priority_is_explicit_not_append_order(engine):
@@ -223,18 +169,16 @@ def test_goal_priority_is_explicit_not_append_order(engine):
     _search_for_autonomous_goals appended candidates in.
     """
     rank = engine._goal_priority_rank
-    assert rank({"origin": "intrinsic_duty_strategic"}) < rank({"origin": "intrinsic_connection"})
-    assert rank({"origin": "intrinsic_connection"}) < rank({"origin": "impulse_question"})
-    assert rank({"origin": "impulse_share"}) < rank({"origin": "intrinsic_reflection"})
-    assert rank({"origin": "intrinsic_reflection"}) < rank({"origin": "intrinsic_evolution"})
-    assert rank({"origin": "intrinsic_evolution"}) < rank({"origin": "intrinsic_inquiry"})
+    assert rank({"origin": "intrinsic_duty_strategic"}) < rank({"origin": "intrinsic_competence"})
+    assert rank({"origin": "intrinsic_competence"}) < rank({"origin": "intrinsic_duty"})
+    assert rank({"origin": "intrinsic_duty"}) < rank({"origin": "intrinsic_inquiry"})
 
 
 def test_strategic_duty_wins_from_any_position(engine):
     """A strategic duty appended LAST still wins."""
     goals = [
-        {"objective": "impulse thing", "origin": "impulse_question", "id": "a"},
-        {"objective": "reflect", "origin": "intrinsic_reflection", "id": "b"},
+        {"objective": "a task list's line", "origin": "intrinsic_duty", "id": "a"},
+        {"objective": "a measured gap", "origin": "intrinsic_competence", "id": "b"},
         {"objective": "strategic work", "origin": "intrinsic_duty_strategic", "id": "c"},
     ]
     selected = engine._select_and_parse_goal(goals)
@@ -242,23 +186,23 @@ def test_strategic_duty_wins_from_any_position(engine):
     assert selected["origin"] == "intrinsic_duty_strategic"
 
 
-def test_drive_beats_impulse_even_when_appended_after(engine):
+def test_drive_beats_a_task_line_even_when_appended_after(engine):
     """Reordering the search must not silently change which drive wins."""
     goals = [
-        {"objective": "impulse thing", "origin": "impulse_question", "id": "a"},
-        {"objective": "reach out", "origin": "intrinsic_connection", "id": "b"},
+        {"objective": "a task list's line", "origin": "intrinsic_duty", "id": "a"},
+        {"objective": "a measured gap", "origin": "intrinsic_competence", "id": "b"},
     ]
     selected = engine._select_and_parse_goal(goals)
     assert selected is not None
-    assert selected["origin"] == "intrinsic_connection"
+    assert selected["origin"] == "intrinsic_competence"
 
 
 def test_equal_rank_keeps_insertion_order(engine):
     """Ties preserve today's behaviour (first appended wins)."""
     goals = [
-        {"objective": "first impulse", "origin": "impulse_share", "id": "a"},
-        {"objective": "second impulse", "origin": "impulse_question", "id": "b"},
+        {"objective": "first line", "origin": "intrinsic_duty", "id": "a"},
+        {"objective": "second line", "origin": "intrinsic_duty", "id": "b"},
     ]
     selected = engine._select_and_parse_goal(goals)
     assert selected is not None
-    assert selected["objective"] == "first impulse"
+    assert selected["objective"] == "first line"

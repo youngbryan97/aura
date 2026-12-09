@@ -79,23 +79,15 @@ class OrchestratorProbe:
         self.conversation_history = []
 
 
-class ChoiceSequence:
-    def __init__(self, values):
-        self.values = list(values)
-
-    def __call__(self, _options):
-        if self.values:
-            return self.values.pop(0)
-        raise AssertionError("choice sequence exhausted")
-
-
 def test_init(engine, orchestrator):
     assert engine.orchestrator == orchestrator
     assert engine.brain == orchestrator.cognitive_engine
     assert engine.boredom_threshold == 45
     assert not engine.is_dreaming
     assert engine._consecutive_idle_cycles == 0
-    assert "the future of bio-computing" in engine.general_interests
+    # No subjects are written in for her: what she wants to find out is her own time's to offer.
+    for name in ("general_interests", "fun_interests", "technical_interests", "impulse_templates", "milestones"):
+        assert not hasattr(engine, name), name
 
 
 @pytest.mark.asyncio
@@ -108,36 +100,41 @@ async def test_tick_skip_not_running(engine):
 async def test_tick_skip_has_goal(engine):
     engine.last_activity_time = 0.0
     engine._consecutive_idle_cycles = 5
-    
+
     assert await engine.tick(current_goal="Working on a user request") is None
-    
+
     assert engine.last_activity_time > 0.0
     assert engine._consecutive_idle_cycles == 0
 
 
 @pytest.mark.asyncio
-async def test_search_for_autonomous_goals_boredom(engine):
-    # Fast forward time to trigger boredom
-    engine.last_activity_time = time.time() - 100
+async def test_idle_she_is_offered_the_next_line_of_her_task_list(engine):
+    engine.last_activity_time = time.monotonic() - 100
     engine.boredom_threshold = 45
-    
+    engine.orchestrator.strategic_planner = None
+    task_dir = volition_module.config.paths.brain_dir / "phase"
+    task_dir.mkdir(parents=True, exist_ok=True)
+    (task_dir / "task.md").write_text("- [x] Done already\n- [ ] Refactor Core\n", encoding="utf-8")
+
     goals = await engine._search_for_autonomous_goals()
-    assert len(goals) > 0
-    
-    boredom_origin = goals[0].get("origin")
-    assert boredom_origin in [
-        "intrinsic_duty", 
-        "intrinsic_duty_strategic", 
-        "intrinsic_reflection", 
-        "intrinsic_curiosity", 
-        "intrinsic_fun",
-        "intrinsic_evolution"
-    ]
+
+    assert [goal["origin"] for goal in goals] == ["intrinsic_duty"]
+    assert "Refactor Core" in goals[0]["objective"]
 
 
 @pytest.mark.asyncio
-async def test_generate_duty_goal_strategic(monkeypatch, engine):
-    monkeypatch.setattr(volition_module.random, "random", lambda: 0.1)
+async def test_idle_with_nothing_on_her_record_to_do_she_is_set_no_goal(engine):
+    """Until 8 December 2026 an idle cycle drew a reflection or a curiosity goal at random from sentences written
+    for her; with no task of hers waiting, there is now nothing to set."""
+    engine.last_activity_time = time.monotonic() - 100
+    engine.orchestrator.soul.drive.name = "Curiosity"
+    engine.orchestrator.soul.drive.urgency = 0.95
+
+    assert await engine._search_for_autonomous_goals() == []
+
+
+@pytest.mark.asyncio
+async def test_generate_duty_goal_strategic(engine):
     engine.orchestrator.project_store.active_projects = [
         SimpleNamespace(name="Test Project", id="proj_1")
     ]
@@ -145,7 +142,7 @@ async def test_generate_duty_goal_strategic(monkeypatch, engine):
         description="Test task description",
         id="task_1",
     )
-    
+
     goal = await engine._generate_duty_goal()
     assert goal is not None
     assert goal["origin"] == "intrinsic_duty_strategic"
@@ -157,86 +154,22 @@ def test_notify_activity(engine):
     engine._consecutive_idle_cycles = 10
     engine.unanswered_speak_count = 3
     engine.speak_backoff_multiplier = 4.0
-    
+
     engine.notify_activity()
-    
+
     assert engine.last_activity_time > 0.0
     assert engine._consecutive_idle_cycles == 0
     assert engine.unanswered_speak_count == 0
     assert engine.speak_backoff_multiplier == 1.0
 
 
-def test_check_soul_drives_connection(engine):
-    # Set urgency high enough to trigger connection
-    engine.orchestrator.soul.drive.name = "Connection"
-    engine.orchestrator.soul.drive.urgency = 0.9
-    engine.last_speak_time = 0.0  # Force cooldown pass
-    
-    goal = engine._check_soul_drives()
-    assert goal is not None
-    assert goal["origin"] == "intrinsic_connection"
-    assert goal["speak"] is True
-    # Generating an outreach CANDIDATE is not speaking: the candidate can
-    # still lose selection or be refused by the Will, so the counters must
-    # not advance until the action is actually admitted.
-    assert engine.unanswered_speak_count == 0
-    assert engine.speak_backoff_multiplier == 1.0
+@pytest.mark.parametrize("drive", ["Connection", "Curiosity"])
+def test_a_connection_or_curiosity_drive_sets_no_sentence_as_her_goal(engine, drive):
+    engine.orchestrator.soul.drive.name = drive
+    engine.orchestrator.soul.drive.urgency = 0.95
+    engine.last_speak_time = 0.0
 
-    engine._commit_goal_effects(goal)
-    assert engine.unanswered_speak_count == 1
-    assert engine.speak_backoff_multiplier > 1.0
-    assert engine.last_speak_time > 0.0
-
-
-def test_check_soul_drives_connection_silenced(engine):
-    engine.orchestrator.soul.drive.name = "Connection"
-    engine.orchestrator.soul.drive.urgency = 0.9
-    
-    engine.unanswered_speak_count = engine.max_unanswered_before_silence
-    
-    goal = engine._check_soul_drives()
-    assert goal is None  # Suppressed due to unanswered messages
-
-
-def test_load_interests_empty(engine):
-    (volition_module.config.paths.data_dir / "interests.json").write_text("{}", encoding="utf-8")
-    engine.general_interests = []
-    engine.load_interests()
-    
-    assert "the future of bio-computing" in engine.general_interests
-
-
-def test_generate_impulse(monkeypatch, engine):
-    monkeypatch.setattr(volition_module.random, "choices", lambda *_args, **_kwargs: ["question"])
-    monkeypatch.setattr(
-        volition_module.random,
-        "choice",
-        ChoiceSequence(["Ask the user what they think about {topic}.", "the future of bio-computing"]),
-    )
-    engine.general_interests = ["the future of bio-computing"]
-    
-    now = time.time()
-    impulse = engine._generate_impulse(now)
-    
-    assert impulse is not None
-    assert impulse["origin"] == "impulse_question"
-    assert "bio-computing" in impulse["objective"]
-    assert impulse["speak"] is True
-    # Counters advance on admission, not on generation.
-    assert engine.unanswered_speak_count == 0
-
-    engine._commit_goal_effects(impulse)
-    assert engine.unanswered_speak_count == 1
-
-def test_generate_impulse_silenced(monkeypatch, engine):
-    monkeypatch.setattr(volition_module.random, "choices", lambda *_args, **_kwargs: ["question"])
-    engine.unanswered_speak_count = engine.max_unanswered_before_silence
-    
-    impulse = engine._generate_impulse(time.time())
-    
-    assert impulse is not None
-    assert impulse["speak"] is False
-    assert "[Internal thought" in impulse["objective"]
+    assert engine._check_soul_drives() is None
 
 
 @pytest.mark.asyncio
@@ -253,107 +186,36 @@ async def test_generate_duty_goal_fallback(engine):
     assert "Refactor Core" in goal["objective"]
 
 
-def test_generate_reflection_goal(monkeypatch, engine):
-    monkeypatch.setattr(
-        volition_module.random,
-        "choice",
-        lambda _options: "Reflect on my own thinking patterns",
-    )
-    goal = engine._generate_reflection_goal()
+def test_the_competence_drive_sets_the_gap_her_faculty_model_measured_and_nothing_else(engine, monkeypatch):
+    """It set "Run a self-diagnosis to check system health and fix anything broken." whenever nothing was measured."""
+    import core.metacognition.faculty_model as faculty_model
 
-    assert goal is not None
-    assert goal["origin"] == "intrinsic_reflection"
-    assert "Reflect on my own thinking patterns" in goal["objective"]
-
-
-def test_generate_curiosity_goal_educational(monkeypatch, engine):
-    engine.general_interests = ["robotics"]
-    monkeypatch.setattr(
-        volition_module.random,
-        "choice",
-        ChoiceSequence(["robotics", "Research the history of {topic}."]),
-    )
-    goal = engine._generate_curiosity_goal("educational")
-
-    assert goal is not None
-    assert goal["origin"] == "intrinsic_curiosity"
-    assert "robotics" in goal["objective"]
-
-
-def test_generate_curiosity_goal_fun(monkeypatch, engine):
-    engine.fun_interests = ["origami"]
-    monkeypatch.setattr(
-        volition_module.random,
-        "choice",
-        ChoiceSequence(["origami", "Spend some time {topic} just for fun."]),
-    )
-    goal = engine._generate_curiosity_goal("fun")
-
-    assert goal is not None
-    assert goal["origin"] == "intrinsic_fun"
-    assert "origami" in goal["objective"]
-
-def test_check_soul_drives_competence(engine):
-    """The competence drive still fires; what it WANTS is now grounded.
-
-    It used to emit one fixed self-diagnosis sentence every time. It now
-    consults the faculty model first, so the origin is whichever grounded
-    target it found — falling back to the generic sweep only when the
-    self-model has nothing measurable to want.
-    """
     engine.orchestrator.soul.drive.name = "Competence"
     engine.orchestrator.soul.drive.urgency = 0.6
 
+    measured = {"objective": "Raise recall: it answered 4 of 10", "origin": "intrinsic_competence_faculty"}
+    monkeypatch.setattr(faculty_model, "improvement_goal", lambda: dict(measured))
     goal = engine._check_soul_drives()
-    assert goal is not None
-    assert goal["origin"].startswith("intrinsic_competence")
-    assert goal["objective"]
+    assert goal["objective"] == measured["objective"]
+    assert goal["origin"] == "intrinsic_competence_faculty"
 
-def test_check_soul_drives_curiosity(engine):
-    engine.orchestrator.soul.drive.name = "Curiosity"
-    engine.orchestrator.soul.drive.urgency = 0.7
-    
-    goal = engine._check_soul_drives()
-    assert goal is not None
-    assert goal["origin"] == "intrinsic_curiosity"
+    monkeypatch.setattr(faculty_model, "improvement_goal", lambda: None)
+    assert engine._check_soul_drives() is None
 
-
-def test_scan_roadmap(engine):
-    phase_dir = volition_module.config.paths.brain_dir / "phase-1"
-    phase_dir.mkdir(parents=True, exist_ok=True)
-    (phase_dir / "task.md").write_text("# Phase 1\nSome text", encoding="utf-8")
-    engine.brain_base = volition_module.config.paths.brain_dir
-
-    milestones = engine._scan_roadmap()
-    assert milestones == ["Phase 1"]
-
-
-def test_check_roadmap(monkeypatch, engine):
-    engine.milestones = ["Phase 1", "Phase 2"]
-    monkeypatch.setattr(volition_module.random, "random", lambda: 0.01)
-    
-    goal = engine._check_roadmap()
-    
-    assert goal is not None
-    assert goal["origin"] == "intrinsic_evolution"
-    assert "Phase 2" in goal["objective"]
 
 def test_select_and_parse_goal(engine):
     goals = [
-        {"objective": "Impulse goal", "origin": "impulse_question", "id": "1"},
+        {"objective": "A task list's line", "origin": "intrinsic_duty", "id": "1"},
         {"objective": "Strategic duty", "origin": "intrinsic_duty_strategic", "id": "2"}
     ]
-    
+
     selected = engine._select_and_parse_goal(goals)
     # Strategic duty always overrides
     assert selected["origin"] == "intrinsic_duty_strategic"
-    
+
     # Test selecting the first if no strategic
     goals = [
-        {"objective": "Impulse goal", "origin": "impulse_question", "id": "1"},
+        {"objective": "A task list's line", "origin": "intrinsic_duty", "id": "1"},
     ]
     selected = engine._select_and_parse_goal(goals)
-    assert selected["origin"] == "impulse_question"
-
-
-##
+    assert selected["origin"] == "intrinsic_duty"

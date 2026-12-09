@@ -377,7 +377,12 @@ async def test_router_records_capability_dispatch_failure(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_volition_engine_produces_initiatives_under_idle():
+async def test_volition_engine_produces_initiatives_under_idle(tmp_path, monkeypatch):
+    """Idle, volition offers what her records hold to be done, and with nothing held it makes nothing up: until 8
+    December 2026 it drew impulses and curiosity goals at random from sentences and subjects written for her."""
+    from types import SimpleNamespace
+
+    import core.volition as volition_module
     from core.volition import VolitionEngine
 
     class _StatusState:
@@ -396,17 +401,23 @@ async def test_volition_engine_produces_initiatives_under_idle():
             self.autonomy_state = _AutonomyState()
             self.current_goal = None
 
-    engine = VolitionEngine(_OrchestratorProbe())
-    # Prime cooldowns
-    long_ago = time.monotonic() - 120.0
-    engine.last_impulse_time = long_ago
-    engine.last_action_time = long_ago
-    engine.last_activity_time = long_ago
+    paths = SimpleNamespace(home_dir=tmp_path, brain_dir=tmp_path / "brain", data_dir=tmp_path / "data")
+    paths.brain_dir.mkdir()
+    paths.data_dir.mkdir()
+    monkeypatch.setattr(volition_module.config, "paths", paths)
 
-    initiatives = 0
-    for _ in range(12):
-        proposal = await engine.tick(current_goal=None)
-        if proposal:
-            initiatives += 1
+    async def idle_ticks(engine: VolitionEngine) -> int:
+        long_ago = time.monotonic() - 120.0
+        engine.last_action_time = long_ago
+        engine.last_activity_time = long_ago
+        made = 0
+        for _ in range(12):
+            if await engine.tick(current_goal=None):
+                made += 1
+        return made
 
-    assert initiatives >= 1, f"expected ≥1 autonomous initiative under idle, got {initiatives}"
+    assert await idle_ticks(VolitionEngine(_OrchestratorProbe())) == 0
+
+    (paths.brain_dir / "phase").mkdir()
+    (paths.brain_dir / "phase" / "task.md").write_text("- [ ] Write the release notes\n", encoding="utf-8")
+    assert await idle_ticks(VolitionEngine(_OrchestratorProbe())) >= 1

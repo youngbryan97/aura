@@ -190,9 +190,7 @@ async def probe_goal_origin_volition_impulse() -> tuple[bool, str]:
         status=SimpleNamespace(running=True),
     )
     volition = VolitionEngine(orchestrator)
-    volition.impulse_probability = 1.0  # force deterministic trigger window
     volition.last_activity_time = time.monotonic() - 600
-    volition.last_impulse_time = time.monotonic() - 600
     volition.last_action_time = time.monotonic() - 600
 
     proposal = await volition.tick(current_goal=None)

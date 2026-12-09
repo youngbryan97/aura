@@ -97,7 +97,7 @@ async def test_volition_engine_cooldown_registry(
     assert engine._goal_cooldowns == {}
 
     potential_goals = [
-        {"objective": "Explore new pathways", "origin": "intrinsic_curiosity"},
+        {"objective": "Explore new pathways", "origin": "intrinsic_competence"},
         {"objective": "Verify system health", "origin": "intrinsic_duty"},
     ]
 

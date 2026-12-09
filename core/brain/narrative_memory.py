@@ -245,12 +245,10 @@ class NarrativeEngine:
         """Phase 21.3: Synthesize the 'Eternal Record' — the final narrative of Aura's evolution."""
         logger.info("[SINGULARITY] Initiating Eternal Record Synthesis...")
         
-        # 1. Gather all historical milestones from Volition
-        volition = getattr(self.orchestrator, 'volition', None)
-        milestones = []
-        if volition and hasattr(volition, '_scan_roadmap'):
-             milestones = volition._scan_roadmap()
-        
+        # 1. Milestones came from volition's scan of "# Phase N" headings in task files, which went on 8 December 2026
+        # with the goals it drew from them; nothing else records a milestone yet.
+        milestones: list[str] = []
+
         # 2. Gather top-level goals from GoalHierarchy
         hierarchy = getattr(self.orchestrator, 'goal_hierarchy', None)
         top_goals = []

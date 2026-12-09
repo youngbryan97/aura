@@ -508,10 +508,12 @@ class TestEndogenousInitiative:
         assert s >= 2
 
     def test_volition_engine_multiple_modes(self):
-        """VolitionEngine should have multiple action generation modes:
-        impulse, drive, and boredom.
+        """VolitionEngine sets goals from what of hers asks to be worked on, in more than one way: a measured gap
+        when her competence drive presses, and her task lists when she is idle, with pacing.
 
-        A single mode is a reflex. Multiple modes is volition.
+        Until 8 December 2026 this asked for impulse templates and a written-in list of interests. Those were
+        sentences and subjects written for her, drawn at random; what she wants to find out is her own time's to
+        offer, from what she wants.
         """
         from core.volition import VolitionEngine
 
@@ -519,20 +521,17 @@ class TestEndogenousInitiative:
 
         ve = VolitionEngine(test_orchestrator)
 
-        # Must have impulse templates
-        assert hasattr(ve, "impulse_templates"), "Must have impulse templates"
-        assert len(ve.impulse_templates) >= 3, "Must have multiple impulse categories"
+        assert callable(ve._faculty_improvement_goal), "a drive mode grounded in her faculty model"
+        assert callable(ve._generate_duty_goal), "an idle mode grounded in her task lists"
+        assert not hasattr(ve, "impulse_templates"), "no sentences written for her to act on"
+        assert not hasattr(ve, "general_interests"), "no subjects written in for her"
 
-        # Must have interests for exploration
-        assert hasattr(ve, "general_interests") or hasattr(ve, "latent_interests"), \
-            "Must have interests to explore when bored"
-
-        # Must have cooldowns (pacing is part of volition)
-        assert ve.impulse_cooldown > 0, "Impulses need pacing"
+        # Must have pacing
+        assert ve.action_cooldown > 0, "Actions need pacing"
         assert ve.boredom_threshold > 0, "Boredom needs a threshold"
 
         s = score("endogenous.volition_modes", 3,
-                  "VolitionEngine has impulse/drive/boredom modes with pacing -- rich volition")
+                  "VolitionEngine has drive/idle modes grounded in her records, with pacing")
         assert s >= 2
 
 
