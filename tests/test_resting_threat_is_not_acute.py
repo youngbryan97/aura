@@ -1,99 +1,55 @@
-"""A resting state is not an emergency, and a resident model is not an OOM.
+"""The heartbeat refreshes survival pressure without repeating a threat event."""
 
-The 2026-07-25 verification run had zero degradations, zero incidents and every
-probe passing — and still blocked 15 ``STATE_MUTATION`` requests on
-``neurochemical_cortisol_crisis``, fourteen of them from the adaptive immune
-system.
-
-The driver: a resident 32B holds ~20GB against a 40GB existential limit, so
-``memory_threat`` rests near 0.5 forever by design. The heartbeat's flat
-``threat > 0.2`` gate turned that resting level into a cortisol surge on every
-tick; surges outrun the tonic return and eventually cross the 0.85 crisis line.
-Holding the model resident is the architecture working.
-
-This is the same distinction ``existential_stakes`` already draws for CPU and
-loop lag ("NORMAL during heavy 32B generation"), applied to the resting memory
-footprint: what signals danger is the RISE toward the limit, plus any level
-high enough to be dangerous on its own.
-"""
-from __future__ import annotations
+from types import SimpleNamespace
 
 import pytest
 
-from core.consciousness.heartbeat import (
-    _THREAT_ALWAYS_SIGNAL,
-    _THREAT_RISE_TO_SIGNAL,
-)
+from core.consciousness import heartbeat, neurochemical_system
+from core.consciousness.existential_stakes import OPERATIONAL_THREAT_CAP
 
 pytestmark = pytest.mark.unit
 
 
-class Signaller:
-    """Replays the heartbeat's gate over a threat series."""
+def test_heartbeat_samples_pressure_without_accumulating_threat_impulses(monkeypatch):
+    chemistry = neurochemical_system.NeurochemicalSystem()
+    stakes = SimpleNamespace(level=OPERATIONAL_THREAT_CAP)
+    stakes.update = lambda: stakes.level
+    services = {"neurochemical_system": chemistry, "existential_stakes": stakes}
+    monkeypatch.setattr(heartbeat, "optional_service", lambda name, default=None: services.get(name, default))
+    now = 100.0
+    monkeypatch.setattr(neurochemical_system, "time", SimpleNamespace(monotonic=lambda: now))
+    heart = heartbeat.CognitiveHeartbeat.__new__(heartbeat.CognitiveHeartbeat)
+    heart._scheduled_interval = 1.0
+    norepinephrine = chemistry.chemicals["norepinephrine"]
 
-    def __init__(self):
-        self._last_signalled_threat = 0.0
-        self.surges: list[float] = []
+    for _ in range(10):
+        heart._update_existential_pressure()
+        now += 1
+    assert chemistry.body_exposure()["cortisol"] == 0.0
 
-    def tick(self, threat: float) -> None:
-        previous = float(self._last_signalled_threat)
-        rising = threat >= previous + _THREAT_RISE_TO_SIGNAL
-        dangerous = threat >= _THREAT_ALWAYS_SIGNAL
-        if threat > 0.2 and (rising or dangerous):
-            self.surges.append(threat)
-        self._last_signalled_threat = (
-            threat if (rising or dangerous) else min(previous, threat)
-        )
+    stakes.level = 0.9
+    for _ in range(30):
+        heart._update_existential_pressure()
+        now += 1
+        assert chemistry.body_exposure()["cortisol"] == pytest.approx(0.4)
+    assert norepinephrine.phasic_burst == 0.0
+    chemistry.observe_body_exposure(threat=0.6, strain=0.1, rest=0.0, valid_for_s=3)
+    assert chemistry.body_exposure()["cortisol"] == pytest.approx(0.44)
 
+    # Recovery removes the assessed survival pressure immediately while the
+    # independent body observation keeps its own validity.
+    stakes.level = 0.4
+    heart._update_existential_pressure()
+    assert chemistry.body_exposure()["cortisol"] == pytest.approx(0.4)
+    now += 4
+    assert chemistry.body_exposure() == {}
 
-class TestASteadyStateIsNotAnEmergency:
-    def test_a_resident_model_does_not_surge_every_tick(self):
-        """The live shape: memory_threat parked at 0.5 for the whole session."""
-        s = Signaller()
-        for _ in range(200):
-            s.tick(0.50)
-        assert len(s.surges) == 1, (
-            "a stable resting footprint must announce itself once, not two "
-            f"hundred times (got {len(s.surges)} surges)"
-        )
-
-    def test_small_wobble_around_a_resting_level_is_not_acute(self):
-        s = Signaller()
-        for i in range(200):
-            s.tick(0.50 + (0.02 if i % 2 else -0.02))
-        assert len(s.surges) <= 2
-
-
-class TestRealDangerStillSignals:
-    def test_a_rise_toward_the_limit_signals(self):
-        s = Signaller()
-        for threat in (0.30, 0.45, 0.60, 0.72):
-            s.tick(threat)
-        assert len(s.surges) == 4, "a climb toward the limit is exactly the signal"
-
-    def test_a_dangerous_level_signals_every_tick(self):
-        """Near the limit, sustained is worse than rising — never go quiet."""
-        s = Signaller()
-        for _ in range(20):
-            s.tick(0.90)
-        assert len(s.surges) == 20
-
-    def test_a_slow_climb_still_trips_the_rise_test(self):
-        s = Signaller()
-        for i in range(40):
-            s.tick(0.30 + i * 0.01)
-        assert s.surges, "a slow creep toward the limit must not be invisible"
-
-    def test_recovery_re_arms_the_signal(self):
-        s = Signaller()
-        s.tick(0.60)
-        for _ in range(10):
-            s.tick(0.20)  # pressure released
-        s.tick(0.45)
-        assert len(s.surges) == 2, "a threat that returns must be signalled again"
-
-    def test_a_quiet_runtime_never_signals(self):
-        s = Signaller()
-        for _ in range(100):
-            s.tick(0.05)
-        assert s.surges == []
+    # A discrete event still follows the phasic path. The same persistent
+    # exposure can also be re-observed after a gap.
+    chemistry.on_threat(0.8)
+    assert norepinephrine.phasic_burst > 0.0
+    stakes.level = 1.0
+    heart._update_existential_pressure()
+    assert chemistry.body_exposure()["cortisol"] == pytest.approx(0.6)
+    now += 2.1
+    assert chemistry.body_exposure() == {}

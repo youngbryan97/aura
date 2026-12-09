@@ -530,7 +530,8 @@ class NeurochemicalSystem(_AnswersOutcomes):
         self._start_time: float = 0.0
         self._consecutive_tick_failures: int = 0
         self._last_tick_error_at: float = 0.0
-        self._body_exposure: tuple[float, dict[str, float]] = (0.0, {})
+        self._body_exposure = (0.0, 0.0, 0.0, 0.0)
+        self._existential_exposure = (0.0, 0.0)
 
         # External driver hooks (set by bridge)
         self._mesh_ref: object | None = None  # NeuralMesh
@@ -666,18 +667,34 @@ class NeurochemicalSystem(_AnswersOutcomes):
         inputs = (threat, strain, rest, valid_for_s)
         if any(not math.isfinite(value) or value < 0 for value in inputs):
             raise ValueError("body exposure needs finite, nonnegative measurements and validity")
-        threat, strain, rest = min(1.0, threat), min(1.0, strain), min(1.0, rest)
-        self._body_exposure = time.monotonic() + valid_for_s, {
+        self._body_exposure = time.monotonic() + valid_for_s, min(1.0, threat), min(1.0, strain), min(1.0, rest)
+
+    def observe_existential_exposure(self, *, pressure: float, valid_for_s: float) -> None:
+        """Refresh a sampled survival exposure without producing a new event."""
+        if not math.isfinite(pressure) or not 0 <= pressure <= 1 or not math.isfinite(valid_for_s) or valid_for_s < 0:
+            raise ValueError("existential exposure needs a normalized pressure and finite validity")
+        self._existential_exposure = time.monotonic() + valid_for_s, pressure
+
+    def body_exposure(self) -> dict[str, float]:
+        now = time.monotonic()
+        expires, body_threat, strain, rest = self._body_exposure
+        survival_expires, survival_threat = self._existential_exposure
+        if now >= expires:
+            body_threat = strain = rest = 0.0
+        if now >= survival_expires:
+            survival_threat = 0.0
+        if now >= max(expires, survival_expires):
+            return {}
+        # The two observers can see the same memory pressure through different
+        # instruments. Use the strongest reading for their common input.
+        threat = max(body_threat, survival_threat)
+        return {
             "cortisol": 0.6 * threat + 0.4 * strain - 0.15 * rest,
             "norepinephrine": 0.5 * threat + 0.3 * strain - 0.1 * rest,
             "serotonin": 0.1 * rest - 0.2 * strain,
             "gaba": 0.2 * rest - 0.05 * threat,
             "dopamine": -0.05 * threat,
         }
-
-    def body_exposure(self) -> dict[str, float]:
-        expires, offsets = self._body_exposure
-        return dict(offsets) if time.monotonic() < expires else {}
 
     # ── Core tick ────────────────────────────────────────────────────────
 
