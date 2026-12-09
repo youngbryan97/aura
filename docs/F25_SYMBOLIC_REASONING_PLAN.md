@@ -310,6 +310,28 @@ grade remain intact. Separate tests verify actual copies to confirmed file
 and directory destinations, refusal of an absent required directory, and
 rejection of retained results during a strict web request.
 
+### Outside-author regression after typed delivery binding
+
+The unchanged outside-author suite ran through the isolated owner HTTP ingress
+using the runtime source in `005c3962ef50f04bc80dbb20650a5f5c2a72452d`.
+Its SHA-256 remains `f85a90ab34c6df47f975d4a4473fec0448f6eb0ec4ce9c82610b361e7c3c2f8e`.
+The [regression receipt](evidence/F25_BINDER_INGRESS_DELIVERY_REGRESSION_2026-12-08.json)
+has SHA-256 `b69ed29b87dc4f2fb54ffc38289903bcebadfdddec3dd92a06b161ebf52e591a`.
+The gate is open. The unchanged grader recorded 30 exact fully specified
+requests, seven incomplete, and three mismatches. Seven of ten incomplete
+requests reached the expected typed gap. There were zero blocked network attempts.
+
+Quoted notification properties and audible delivery passed the cases that had
+previously reached an unavailable conversation lane or stopped short. A now-bound
+directory listing carries a regular-file filter. The fixture predates that input
+and records the additional filter as a mismatch. A separate test ran the listing
+against a directory containing regular files, a subdirectory, and a symbolic
+link. The fitted page contains only regular files, with a visibly partial result
+when more match. The two earlier destination and cache-policy mismatches persist.
+The fixture and grader are unchanged. This run measures the inspected cases in
+isolation. It does not establish live desktop adoption or generalization to a new
+sealed suite.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`
