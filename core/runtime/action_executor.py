@@ -14,7 +14,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,7 @@ from core.runtime.action_verification import (
     default_action_expectation,
     observe_action_effect,
 )
+from core.runtime.atomic_writer import AppendOutcomeUnknownError
 from core.runtime.desktop_action_gateway import get_desktop_action_gateway
 from core.runtime.errors import (
     FallbackClassification,
@@ -1231,6 +1232,15 @@ class ActionExecutor(_RunsTheActionSteps):
             gateway = get_file_write_gateway()
             path = _coerce_path_param(params.get("path"), "path")
             operation = str(params.get("op") or "").strip().lower()
+            if operation == "append_line":
+                try:
+                    append = await gateway.append_line_async(path, params["text"], source=source)
+                except AppendOutcomeUnknownError:
+                    return {
+                        "ok": False, "error": "The append may have occurred. Check the file before retrying.",
+                        "manual_reconciliation_required": True,
+                    }
+                return {"ok": True, "path": str(path), "append_extent": asdict(append)}
             if operation == "ensure_directory":
                 directory = await gateway.ensure_directory_async(path, source=source)
                 return {"ok": True, "path": directory, "directory_created": True}

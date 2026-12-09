@@ -24,7 +24,9 @@ from core.governance_context import (
 )
 from core.runtime import file_write_primitives as _primitives
 from core.runtime.atomic_writer import (
+    AppendExtent,
     PathLike,
+    atomic_append_line,
     atomic_append_text,
     atomic_write_bytes,
     atomic_write_json,
@@ -1024,6 +1026,21 @@ class FileWriteGateway:
         from core.runtime.atomic_writer import async_atomic_append_text
 
         await async_atomic_append_text(target, text, encoding=encoding)
+
+    async def append_line_async(self, path: PathLike, text: str, *, source: str = "unknown") -> AppendExtent:
+        """Use the common append owner and return the extent for effect readback."""
+        if not isinstance(text, str):
+            raise TypeError("line payload must be a string")
+        if governance_runtime_active():
+            require_governance(
+                f"file_write_gateway.append_line:{source}", strict=True, allowed_domains=self._allowed_domains,
+            )
+        import asyncio
+
+        def append() -> AppendExtent:
+            return atomic_append_line(_coerce_target(path), text)
+
+        return await asyncio.to_thread(append)
 
     def replace_symlink(
         self,

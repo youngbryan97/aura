@@ -465,6 +465,7 @@ _MODED_FILE_OPEN_CALLS = frozenset(
     }
 )
 _ATOMIC_FILE_CALL_SUFFIXES = (
+    "atomic_append_line",
     "atomic_append_text",
     "atomic_write_bytes",
     "atomic_write_json",
@@ -544,6 +545,7 @@ _GATEWAY_METHODS = {
     ),
     "file_write_gateway": frozenset(
         {
+            "append_line_async",
             "append_text",
             "append_text_async",
             "copy_path_async",

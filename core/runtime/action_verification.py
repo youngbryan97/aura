@@ -13,6 +13,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
 from pathlib import Path
+from sys import maxsize
 from typing import Any
 
 from core.governance.action_domain import ActionDomain
@@ -253,6 +254,23 @@ async def _automatic_observation(
     }
 
 
+def _appended_line_is_present(path: Path, text: str, extent: Mapping[str, Any]) -> bool:
+    """Read the bytes at the recorded offset, even if new records came after them."""
+    device, inode, offset = (extent.get(name) for name in ("device", "inode", "offset"))
+    separated = extent.get("separated")
+    if any(type(value) is not int or value < 0 for value in (device, inode, offset)) or type(separated) is not bool:
+        return False
+    expected = (("\n" if separated else "") + text + "\n").encode("utf-8")
+    with open_stable_readonly_binary(path, max_bytes=maxsize, share_append_lock=True) as (stream, identity):
+        if (identity.device, identity.inode) != (device, inode) or identity.size < offset + len(expected):
+            return False
+        stream.seek(offset)
+        if stream.read(len(expected)) != expected:
+            return False
+    current = path.lstat()
+    return (current.st_dev, current.st_ino) == (device, inode)
+
+
 async def _observe_file_effect(
     params: Mapping[str, Any],
     *,
@@ -262,6 +280,18 @@ async def _observe_file_effect(
     operation = str(params.get("op") or "write").strip().lower()
     source = await asyncio.to_thread(_expanded_path, params.get("path") or "")
     destination_raw = params.get("destination")
+
+    if operation == "append_line":
+        extent, text = result.get("append_extent"), params.get("text")
+        verified = isinstance(extent, Mapping) and isinstance(text, str) and await asyncio.to_thread(
+            _appended_line_is_present, source, text, extent,
+        )
+        return {
+            "effect_verified": verified,
+            "kind": "file_append_readback",
+            "path": str(source),
+            "extent": extent,
+        }
 
     if operation == "delete":
         state = await asyncio.to_thread(_path_presence_snapshot, source)

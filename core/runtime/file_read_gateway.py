@@ -82,11 +82,13 @@ def open_stable_readonly_binary(
     path: PathLike,
     *,
     max_bytes: int,
+    share_append_lock: bool = False,
 ) -> Iterator[tuple[BinaryIO, StableFileIdentity]]:
     """Open a regular file without following its final symlink.
 
     The descriptor identity is checked after a successful read so replacement,
     truncation, or mutation cannot silently produce an accepted receipt.
+    Append readback shares the record writer’s inode lock while it reads.
     """
 
     if type(max_bytes) is not int or max_bytes < 0:
@@ -109,6 +111,9 @@ def open_stable_readonly_binary(
     handle: BinaryIO | None = None
     try:
         before_stat = os.fstat(fd)
+        if share_append_lock and stat.S_ISREG(before_stat.st_mode):
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            before_stat = os.fstat(fd)
         if not stat.S_ISREG(before_stat.st_mode):
             raise StableFileReadError("not_regular_file", target)
         before = StableFileIdentity.from_stat(before_stat)

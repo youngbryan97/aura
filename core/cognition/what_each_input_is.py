@@ -2165,7 +2165,7 @@ def addressed_text_request(
     return target, replace(payload, clause_content=ClauseContent.QUOTATION)
 
 def literal_end_placement(
-    said: str, kind: ArgumentType, *, declared_append: str,
+    said: str, kind: ArgumentType, *, declared_append: str, record_unit: str | None = None,
 ) -> tuple[Held, Held] | None:
     """Read a literal payload placed at the end of an exact ordered resource."""
     written = _written_in(said)
@@ -2195,8 +2195,16 @@ def literal_end_placement(
         return None
     # A directional complement also denotes placement when its governor
     # declares that effect. The preposition alone conveys no write authority.
+    objects = [word for word in predicate.children if word.dep_ in {"dobj", "obj"} and word != payload]
+    carrier = None
+    if objects:
+        if (len(objects) != 1 or objects[0].lemma_ != record_unit
+                or objects[0].i + 1 != payload.left_edge.i and objects[0].i + 1 != payload.i
+                or any(word.dep_ != "det" or "Art" not in word.morph.get("PronType") for word in objects[0].children)):
+            return None
+        carrier, = objects
     anchored_placement = placement.lemma_ == "onto"
-    declared_direction = placement.lemma_ in {"to", "at"} and predicate.lemma_ == declared_append
+    declared_direction = placement.lemma_ in {"to", "at"} and (predicate.lemma_ == declared_append or carrier is not None)
     if not (anchored_placement or declared_direction):
         return None
     terms = {word.i for word in (predicate, payload, placement, endpoint, belonging, resource)}
@@ -2206,6 +2214,9 @@ def literal_end_placement(
         or word.dep_ == "aux" and word.tag_ == "MD"
     )
     nominal_heads = {payload.i, endpoint.i, resource.i}
+    if carrier is not None:
+        nominal_heads.add(carrier.i)
+        terms.add(carrier.i)
     if any(word.i not in terms and not (word.is_space or word.is_punct or (
         word.dep_ == "det" and word.head.i in nominal_heads and "Art" in word.morph.get("PronType")
     )) for word in doc if word.idx >= ahead):

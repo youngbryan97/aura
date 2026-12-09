@@ -177,7 +177,7 @@ class FileOpInput(OperationInput):
             expected = RequestedEffects(required=(Precondition(FileEffect.EDITED, "string", FileEdit.REPLACE.value),))
             return file_operation_evidence(request, source=target.source, requested=expected,
                                            observed_arguments={"path": target.value, "content": payload.value}), (target, payload)
-        placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH, declared_append="append")
+        placement = literal_end_placement(request, ArgumentType.FILESYSTEM_PATH, declared_append="append", record_unit="line")
         if placement is None:
             addressed = addressed_text_request(request, ArgumentType.FILESYSTEM_PATH, predicate="append", preposition="to")
             if addressed is not None and addressed[1] is not None:
@@ -540,30 +540,19 @@ class FileOperationSkill(BaseSkill):
                 }
 
             elif action == "append":
-                existing = ""
-                if await asyncio.to_thread(os.path.exists, full_path):
-                    def _read_existing():
-                        with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
-                            return f.read()
-
-                    existing = await asyncio.to_thread(_read_existing)
-                next_text = existing + content + "\n"
                 result = await ActionExecutor.execute(
                     domain=ActionDomain.FILE_WRITE,
                     action_name="file_operation.append",
-                    params={"path": full_path, "text": next_text},
+                    params={"path": full_path, "op": "append_line", "text": content},
                     source="file_operation",
                 )
-                if not result.get("ok"):
-                    return {"ok": False, "error": result.get("error", "append failed"), "path": path}
-                expected_sha256 = self._sha256_text(next_text)
-                effect = await self._file_effect(full_path, expected_sha256=expected_sha256)
+                verified = result.get("effect_verified") is True
                 return {
-                    "ok": bool(effect.get("effect_verified")),
-                    "summary": f"Appended to {path}",
+                    **result,
+                    "ok": verified,
                     "path": path,
-                    "criteria_results": {"file appended": bool(effect.get("effect_verified"))},
-                    **effect,
+                    **({"summary": f"Appended to {path}"} if verified else {}),
+                    "criteria_results": {"file appended": verified},
                 }
 
             elif action == "list":

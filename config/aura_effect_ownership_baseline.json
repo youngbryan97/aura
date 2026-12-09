@@ -2273,6 +2273,14 @@
       "scope": "<module>.guarded_write_text"
     },
     {
+      "callee": "core.runtime.atomic_writer.atomic_append_line",
+      "canonical_owner": true,
+      "category": "direct_atomic_file_write",
+      "count": 1,
+      "path": "core/runtime/file_write_gateway.py",
+      "scope": "<module>.FileWriteGateway.append_line_async.append"
+    },
+    {
       "callee": "core.runtime.atomic_writer.atomic_append_text",
       "canonical_owner": true,
       "category": "direct_atomic_file_write",
@@ -5887,6 +5895,14 @@
       "count": 1,
       "path": "core/resilience/unknown_failure.py",
       "scope": "<module>._KeptOntology.keep"
+    },
+    {
+      "callee": "<file_write_gateway>.append_line_async",
+      "canonical_owner": true,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/action_executor.py",
+      "scope": "<module>.ActionExecutor._dispatch"
     },
     {
       "callee": "<file_write_gateway>.copy_path_async",
@@ -13326,7 +13342,7 @@
       "category": "raw_file_mutation",
       "count": 1,
       "path": "core/runtime/atomic_writer.py",
-      "scope": "<module>.atomic_append_text"
+      "scope": "<module>._append_text"
     },
     {
       "callee": "<pathlib.Path>.unlink",
@@ -17682,6 +17698,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "f97470bced32b0a60d271ded73f10281fe35de8b7706301a3765856b6797613f",
+  "inventory_sha256": "b325e2ae6c0089547cabdc7d5832d837c6716aafa7a017518a1e36d799633d48",
   "schema_version": 1
 }

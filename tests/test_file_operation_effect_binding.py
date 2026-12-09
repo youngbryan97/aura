@@ -235,6 +235,8 @@ async def test_exact_transfer_publishes_only_to_an_unoccupied_destination(tmp_pa
 @pytest.mark.parametrize(("said", "wanted"), [
     (f"Tack 'literal payload' onto the end of {_PATH}", "append"),
     (f"Add 'literal payload' onto the end of {_PATH}", "append"),
+    (f"Add the line 'literal payload' to the end of {_PATH}", "append"),
+    (f"Add the paragraph 'literal payload' to the end of {_PATH}", None),
     (f"Tack 'literal payload' onto the front of {_PATH}", None),
     (f"Tack 'literal payload' onto the end of {_PATH} after review", None),
     (f"Describe what it means to tack 'literal payload' onto the end of {_PATH}", None),
@@ -308,3 +310,55 @@ async def test_a_directory_destination_cannot_turn_into_a_new_filename(tmp_path)
         with pytest.raises(NotADirectoryError):
             await capture_pre_action_state(ActionDomain.FILE_WRITE, params)
         assert source.is_file() and not missing.exists()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_line_appends_preserve_each_extent_and_the_existing_file(tmp_path):
+    import asyncio
+
+    from core.governance.action_domain import ActionDomain
+    from core.runtime.action_executor import ActionExecutor
+    from core.runtime.action_verification import default_action_expectation, observe_action_effect
+
+    domain, action = ActionDomain.FILE_WRITE, "file_operation.append"
+    path = tmp_path / "journal.txt"
+    path.write_text("earlier note", encoding="utf-8")
+    lines = [f"checked entry {number}" for number in range(16)]
+    requests = [{"path": str(path), "op": "append_line", "text": line} for line in lines]
+    dispatches = await asyncio.gather(*(
+        ActionExecutor._dispatch(
+            domain=domain, action_name=action, params=params, source="append-regression", will_receipt_id="",
+            expectation=default_action_expectation(domain, action), effect_handler=None, execution_timeout_s=2,
+        ) for params in requests
+    ))
+    assert set(path.read_text(encoding="utf-8").splitlines()) == {"earlier note", *lines}
+    assert sum(one["append_extent"]["separated"] for one in dispatches) == 1
+    assert len({one["append_extent"]["offset"] for one in dispatches}) == len(lines)
+    for params, dispatched in zip(requests, dispatches, strict=True):
+        assert (await observe_action_effect(domain, params, dispatched))["effect_verified"]
+    replaced = tmp_path / "replacement"
+    replaced.write_bytes(path.read_bytes())
+    replaced.replace(path)
+    assert not (await observe_action_effect(domain, requests[0], dispatches[0]))["effect_verified"]
+
+
+@pytest.mark.asyncio
+async def test_an_append_whose_sync_failed_requires_reconciliation(tmp_path, monkeypatch):
+    from core.governance.action_domain import ActionDomain
+    from core.runtime import atomic_writer
+    from core.runtime.action_executor import ActionExecutor
+    from core.runtime.action_verification import default_action_expectation
+
+    def broken_sync(*_args, **_kwargs):
+        raise OSError("injected I/O error")
+
+    monkeypatch.setattr(atomic_writer, "_fsync_file", broken_sync)
+    path = tmp_path / "work.txt"
+    domain, action = ActionDomain.FILE_WRITE, "file_operation.append"
+    dispatch = await ActionExecutor._dispatch(
+        domain=domain, action_name=action, params={"path": str(path), "op": "append_line", "text": "check"},
+        source="append-regression", will_receipt_id="", expectation=default_action_expectation(domain, action),
+        effect_handler=None, execution_timeout_s=2,
+    )
+    assert dispatch["ok"] is False and dispatch["manual_reconciliation_required"]
+    assert path.read_text() == "check\n"
