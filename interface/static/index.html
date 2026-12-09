@@ -569,7 +569,11 @@
                         </button>
                     </div>
                 </form>
-                <div class="input-hint" aria-hidden="true"><kbd>⌘</kbd>+<kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline · <kbd>?</kbd> shortcuts</div>
+                <div class="input-hint">
+                    <span aria-hidden="true"><kbd>⌘</kbd>+<kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline · </span>
+                    <button class="shortcuts-trigger" id="shortcuts-open" type="button"
+                            aria-haspopup="dialog" aria-controls="shortcuts-overlay">Shortcuts</button>
+                </div>
             </div>
         </section>
 
@@ -1386,21 +1390,20 @@
     </div>
 
     <!-- Keyboard Shortcuts Overlay -->
-    <div id="shortcuts-overlay" class="shortcuts-overlay" style="display:none;" role="dialog" aria-label="Keyboard shortcuts">
+    <dialog id="shortcuts-overlay" class="shortcuts-overlay" aria-label="Keyboard shortcuts">
         <div class="shortcuts-card">
             <div class="shortcuts-header">
                 <h3>Keyboard Shortcuts</h3>
-                <button class="shortcuts-close" id="shortcuts-close" aria-label="Close shortcuts">✕</button>
+                <button class="shortcuts-close" id="shortcuts-close" type="button" aria-label="Close shortcuts">✕</button>
             </div>
             <div class="shortcuts-grid">
                 <div class="shortcut-row"><kbd>⌘</kbd>+<kbd>Enter</kbd><span>Send message</span></div>
                 <div class="shortcut-row"><kbd>Shift</kbd>+<kbd>Enter</kbd><span>New line</span></div>
                 <div class="shortcut-row"><kbd>Escape</kbd><span>Clear input / Close overlay</span></div>
                 <div class="shortcut-row"><kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd><span>Regenerate last response</span></div>
-                <div class="shortcut-row"><kbd>?</kbd><span>Show this overlay</span></div>
             </div>
         </div>
-    </div>
+    </dialog>
     <!-- Connection Toast -->
     <div id="conn-toast" class="conn-toast" aria-live="polite" aria-hidden="true"></div>
     <script src="/static/shell_lexicon.js"></script>

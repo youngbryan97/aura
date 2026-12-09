@@ -7162,7 +7162,9 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
     messages.insertBefore(div, beforeNode);
     pruneVisibleMessages(messages);
 
-    const render = (t) => renderMessageMarkdown(t, isHtml);
+    const render = role === 'user'
+        ? (t) => `<span class="msg-literal">${escHtml(t)}</span>`
+        : (t) => renderMessageMarkdown(t, isHtml);
 
     // Build thought toggle HTML if thought metadata is present
     const thoughtHtml = (() => {
@@ -11271,6 +11273,7 @@ window.addEventListener('pagehide', () => {
 
     // Keyboard handling for textarea
     textarea.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.defaultPrevented) return;
         noteTypingSignalKey(e, textarea);
         // Cmd/Ctrl+Enter = Send
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -11296,45 +11299,23 @@ window.addEventListener('pagehide', () => {
         }
     });
 
-    // Global keyboard shortcuts (only when not typing in textarea)
+    const shortcuts = $('shortcuts-overlay');
+    const showShortcuts = $('shortcuts-open');
+    showShortcuts?.addEventListener('click', () => shortcuts?.showModal());
+    $('shortcuts-close')?.addEventListener('click', () => shortcuts?.close());
+    shortcuts?.addEventListener('click', (e) => {
+        if (e.target === shortcuts) shortcuts.close();
+    });
+
     document.addEventListener('keydown', (e) => {
-        const target = e.target;
-        const isTyping = target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable;
-
-        // ? = Show shortcuts overlay (only when not typing)
-        if (e.key === '?' && !isTyping) {
-            e.preventDefault();
-            toggleShortcuts(true);
-            return;
-        }
-
-        // Escape = close any overlay
-        if (e.key === 'Escape') {
-            toggleShortcuts(false);
-            return;
-        }
-
+        if (e.defaultPrevented || e.isComposing || shortcuts?.open) return;
         // Cmd/Ctrl+Shift+R = Regenerate
-        if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'r') {
+        if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
             e.preventDefault();
             regenerateResponse();
-            return;
         }
     });
 })();
-
-function toggleShortcuts(show) {
-    const overlay = $('shortcuts-overlay');
-    if (!overlay) return;
-    overlay.style.display = show ? 'flex' : 'none';
-}
-
-// Close button for shortcuts
-$('shortcuts-close')?.addEventListener('click', () => toggleShortcuts(false));
-// Click backdrop to close
-$('shortcuts-overlay')?.addEventListener('click', (e) => {
-    if (e.target === $('shortcuts-overlay')) toggleShortcuts(false);
-});
 
 // ══════════════════════════════════════════════════════════
 //  MAGNUM OPUS — Regenerate Response

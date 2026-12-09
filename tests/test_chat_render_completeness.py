@@ -114,3 +114,68 @@ def test_numbered_answers_keep_their_ordinals_across_paragraphs() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+async def test_chat_preserves_typed_text_and_opens_shortcuts_only_by_request(engine: str) -> None:
+    playwright = pytest.importorskip("playwright.async_api")
+    page_source = (AURA_JS.parent / "index.html").read_text(encoding="utf-8")
+    source = _aura_js()
+    hint_start = page_source.index('<div class="input-hint">')
+    hint = page_source[hint_start:page_source.index("</div>", hint_start) + len("</div>")]
+    dialog_start = page_source.index('<dialog id="shortcuts-overlay"')
+    dialog = page_source[dialog_start:page_source.index("</dialog>", dialog_start) + len("</dialog>")]
+    controls = source[source.index("(function initTextareaAndShortcuts()"):]
+    controls = controls[:controls.index("\n})();") + len("\n})();")]
+    rendering = _append_msg_body(source)
+    escaping = source[source.index("function escHtml("):]
+    escaping = escaping[:escaping.index("\n}\n") + len("\n}\n")]
+
+    async with playwright.async_playwright() as browser_api:
+        try:
+            browser = await getattr(browser_api, engine).launch()
+        except playwright.Error as unavailable:
+            if "Executable doesn't exist" in str(unavailable):
+                pytest.skip(f"{engine} browser is unavailable")
+            raise
+        page = await browser.new_page()
+        await page.set_content('<div id="messages"></div><form id="chat-form">'
+                               '<textarea id="chat-input"></textarea></form>' + hint + dialog)
+        await page.add_script_tag(content="""
+            const $ = id => document.getElementById(id);
+            const DOM = {messages: $('messages')};
+            const state = {userScrolledUp: false};
+            const pruneVisibleMessages = () => {};
+            const noteTypingSignalKey = () => {};
+            const noteTypingSignalInput = () => {};
+            const resizeChatComposer = () => {};
+            let submissions = 0;
+            $('chat-form').addEventListener('submit', event => {
+                event.preventDefault();
+                submissions++;
+            });
+        """ + escaping + controls + rendering)
+        composer = page.locator("#chat-input")
+        await composer.fill("What is x*y + 20 - x*x")
+        await composer.press("?")
+        assert await composer.input_value() == "What is x*y + 20 - x*x?"
+        assert not await page.locator("#shortcuts-overlay").is_visible()
+
+        await page.get_by_role("button", name="Shortcuts", exact=True).click()
+        await playwright.expect(page.get_by_role("dialog", name="Keyboard shortcuts")).to_be_visible()
+        await page.keyboard.press("Escape")
+        await playwright.expect(page.get_by_role("dialog", name="Keyboard shortcuts")).not_to_be_visible()
+        assert await composer.input_value() == "What is x*y + 20 - x*x?"
+
+        await composer.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+        assert await page.evaluate("submissions") == 0
+        await composer.press("Enter")
+        assert await page.evaluate("submissions") == 1
+
+        original = "x*y + 20 - x*x\n  <term> & 2"
+        await page.evaluate("text => appendMsg('user', text)", original)
+        await page.evaluate("text => appendMsg('user', text, false, {historyTurnId: 'reloaded'})", original)
+        assert await page.locator(".msg.user .msg-literal").all_text_contents() == [original, original]
+        assert await page.locator(".msg.user em, .msg.user term").count() == 0
+        await browser.close()
