@@ -1447,10 +1447,8 @@ def _runtime_revision_fallback_contract() -> dict[str, Any]:
         if acquired
         else "runtime_revision_collection_in_flight"
     )
-    return _runtime_revision_unavailable(
-        issue,
-        required=_launched_from_app_flag(),
-    )
+    return {**_runtime_revision_unavailable(issue, required=_launched_from_app_flag()),
+            "verification_pending": True}
 
 
 def _runtime_revision_blocker(revision: Any) -> str:
@@ -1731,12 +1729,21 @@ def _attach_launch_provenance_contract(
         blockers.append("launch_provenance")
     if revision_blocker and revision_blocker not in blockers:
         blockers.append(revision_blocker)
-    if launch_blocked and revision_blocker:
+    launch_pending = launch_blocked and provenance.get("verification_pending") is True
+    revision_pending = (revision_blocker == "runtime_revision_unverified"
+                        and runtime_revision.get("verification_pending") is True)
+    failed_launch = launch_blocked and not launch_pending
+    failed_revision = bool(revision_blocker) and not revision_pending
+    awaiting_identity = not (failed_launch or failed_revision)
+    if awaiting_identity:
+        status_message = "Waiting for Aura’s live app and source identity checks."
+        boot_phase = "identity_verification_pending"
+    elif failed_launch and failed_revision:
         status_message = (
             "Aura's signed app/source and runtime shell provenance are not verified."
         )
         boot_phase = "launch_and_shell_provenance_failed"
-    elif launch_blocked:
+    elif failed_launch:
         status_message = (
             "Aura's runtime is alive, but its signed app/source provenance is not verified."
         )
@@ -1746,7 +1753,9 @@ def _attach_launch_provenance_contract(
             "Aura's runtime is alive, but its signed runtime shell provenance is not verified."
         )
         boot_phase = "runtime_revision_failed"
-    diagnosis = _provenance_failure_diagnosis(provenance, runtime_revision)
+    diagnosis = _provenance_failure_diagnosis(
+        provenance if failed_launch else None, runtime_revision if failed_revision else None,
+    )
     if diagnosis:
         status_message = f"{status_message} {diagnosis}"
     result.update(
@@ -1756,7 +1765,7 @@ def _attach_launch_provenance_contract(
             "system_ready": False,
             "proof_readiness_healthy": False,
             "certification_ready": False,
-            "status": "degraded",
+            "status": "warming" if awaiting_identity else "degraded",
             "status_message": status_message,
             "boot_phase": boot_phase,
             "blockers": blockers,
@@ -1847,6 +1856,7 @@ def _fallback_launch_provenance(manifest_snapshot: Any = None) -> dict[str, Any]
         "schema": str(snapshot.get("schema") or "aura.launch_provenance.v1"),
         "required": True,
         "verified": False,
+        "verification_pending": True,
         "issues": issues,
     }
 

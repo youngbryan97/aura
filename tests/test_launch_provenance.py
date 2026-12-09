@@ -594,6 +594,7 @@ def test_boot_health_fails_closed_on_required_launch_provenance(monkeypatch):
     assert payload["ready"] is False
     assert payload["checks"]["launch_provenance"] is False
     assert payload["blockers"] == ["launch_provenance"]
+    assert payload["boot_phase"] == "launch_provenance_failed"
 
 
 def test_boot_health_keeps_direct_runtime_semantics(monkeypatch):
@@ -635,9 +636,13 @@ def test_boot_health_fallback_never_runs_blocking_provenance_probe(monkeypatch):
         {"ready": True, "checks": {}, "blockers": []},
         200,
         provenance=fallback,
+        runtime_revision={**system_routes._runtime_revision_unavailable("initializing", required=True),
+                          "verification_pending": True},
     )
 
     assert status == 503
     assert payload["ready"] is False
     assert payload["launch_provenance"]["verified"] is False
     assert "launch_provenance_live_refresh_unavailable" in payload["launch_provenance"]["issues"]
+    assert payload["boot_phase"] == "identity_verification_pending"
+    assert set(payload["blockers"]) == {"launch_provenance", "runtime_revision_unverified"}
