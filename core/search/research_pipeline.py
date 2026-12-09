@@ -457,7 +457,9 @@ class ResearchSearchPipeline:
     def __init__(self, artifact_store: SearchArtifactStore | None = None):
         self.artifact_store = artifact_store or SearchArtifactStore()
 
-    async def discover_sources(self, query: str, *, num_results: int, recent_days: int = 0) -> dict[str, Any]:
+    async def discover_sources(
+        self, query: str, *, num_results: int, recent_days: int = 0, force_refresh: bool = False,
+    ) -> dict[str, Any]:
         """Offer addresses in retrieval order for a caller that will read the pages."""
         cleaned = query.strip()
         num_results = max(1, min(num_results, self.MAX_PAGES))
@@ -465,7 +467,9 @@ class ResearchSearchPipeline:
             return {"ok": False, "error": "No search query provided."}
         if has_private_search_address(cleaned):
             return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
-        hits = await self._search_candidates([cleaned], num_results=num_results, recent_days=recent_days)
+        hits = await self._search_candidates(
+            [cleaned], num_results=num_results, recent_days=recent_days, allow_cached=not force_refresh,
+        )
         results = [asdict(hit) for hit in hits[:num_results]]
         if not results:
             return {"ok": False, "error": "Source discovery returned no results.", "query": cleaned, "results": []}
@@ -523,7 +527,7 @@ class ResearchSearchPipeline:
         stage_started = time.perf_counter()
         hits = await self._search_candidates(
             admitted_queries,
-            num_results=candidate_count, recent_days=recent_days,
+            num_results=candidate_count, recent_days=recent_days, allow_cached=not force_refresh,
         )
         timing_ms["candidate_search"] = round(
             (time.perf_counter() - stage_started) * 1000.0,
@@ -670,17 +674,22 @@ class ResearchSearchPipeline:
 
         return result
 
-    async def _search_candidates(self, queries: Iterable[str], *, num_results: int, recent_days: int = 0) -> list[SearchHit]:
+    async def _search_candidates(
+        self, queries: Iterable[str], *, num_results: int, recent_days: int = 0, allow_cached: bool = True,
+    ) -> list[SearchHit]:
         aggregated: dict[str, SearchHit] = {}
         ordered: list[SearchHit] = []
         use_ddgs = _ddgs_enabled()
 
         async def _search_one(query: str) -> list[SearchHit]:
-            cached_hits = self._load_cached_search_hits(recency_key(query, recent_days), limit=num_results)
-            if cached_hits:
-                return cached_hits
+            if allow_cached:
+                cached_hits = self._load_cached_search_hits(recency_key(query, recent_days), limit=num_results)
+                if cached_hits:
+                    return cached_hits
             if use_ddgs:
-                ddgs_hits = await asyncio.to_thread(self._ddgs_search, query, num_results, recent_days)
+                ddgs_hits = await asyncio.to_thread(
+                    self._ddgs_search, query, num_results, recent_days, allow_cached=allow_cached,
+                )
                 if ddgs_hits:
                     return ddgs_hits
             found = await asyncio.to_thread(self._legacy_html_search, query, num_results, recent_days)
@@ -715,7 +724,9 @@ class ResearchSearchPipeline:
                     return ordered
         return ordered
 
-    def _ddgs_search(self, query: str, num_results: int, recent_days: int = 0) -> list[SearchHit]:
+    def _ddgs_search(
+        self, query: str, num_results: int, recent_days: int = 0, *, allow_cached: bool = True,
+    ) -> list[SearchHit]:
         if not _ddgs_enabled() or has_private_search_address(query):
             return []
 
@@ -772,7 +783,7 @@ class ResearchSearchPipeline:
         except (ConnectionError, OSError, RuntimeError, TimeoutError, TypeError) as exc:
             record_degradation('research_pipeline', exc)
             logger.debug("DDGS search failed for %s: %s", query, exc)
-            return self._load_cached_search_hits(recency_key(query, recent_days), limit=num_results)
+            return self._load_cached_search_hits(recency_key(query, recent_days), limit=num_results) if allow_cached else []
 
         deduped = self._dedupe_hits(hits)
         if deduped:

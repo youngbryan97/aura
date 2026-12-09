@@ -196,7 +196,7 @@ async def test_research_pipeline_prioritizes_exact_title_page(tmp_path: Path):
     wrong_url = "https://example.com/future-ai-overview"
     seen_fetch_order: dict[str, list[str]] = {}
 
-    async def _search_candidates(queries, *, num_results, recent_days=0):
+    async def _search_candidates(queries, *, num_results, recent_days=0, allow_cached=True):
         return [
             SearchHit(
                 title="Future AI Overview",
@@ -214,7 +214,7 @@ async def test_research_pipeline_prioritizes_exact_title_page(tmp_path: Path):
             ),
         ]
 
-    async def _fetch_pages(hits, *, deep, current=False):
+    async def _fetch_pages(hits, *, deep, current=False, completed=None):
         seen_fetch_order["urls"] = [hit.url for hit in hits]
         pages = []
         for hit in hits:

@@ -11,29 +11,34 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.cognition.what_each_input_is import (
+    _A_QUESTION,
     Held,
     ReferenceFrame,
     ReferenceObservation,
-    _A_QUESTION,
     _back,
     _could_be,
     _in_plain_words,
     _read_as_asked,
     _source_qualified_inquiry,
     _written_in,
+    held_in,
     requested_predicates,
     the_verbs_asked_of_her,
-    held_in,
     what_each_input_is,
 )
 from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.english_grammar import parse
-from core.runtime.argument_types import ArgumentType, InquiryContent, InquiryModifier, InquiryResultCount
+from core.runtime.argument_types import (
+    ArgumentType,
+    InquiryContent,
+    InquiryModifier,
+    InquiryResultCondition,
+    InquiryResultCount,
+)
 from core.runtime.inquiry_source_contract import InquirySource
 from core.runtime.named_referents import name_key
 from core.runtime.pending_arguments import PendingArguments
-
 
 _SOURCE_SNAPSHOT: ContextVar[dict[int, tuple[InquirySource, ...]] | None] = ContextVar(
     "inquiry_sources_for_request", default=None,
@@ -221,6 +226,52 @@ def _requested_result_count(
     return name, value, tokens
 
 
+def _requested_result_conditions(
+    form: type, root: Any, *, delivery: bool,
+) -> tuple[dict[str, bool], set[int]]:
+    """Read conditions on declared results, outside the topic's argument span."""
+    conditions = [(name, rule) for name, info in form.model_fields.items() for rule in info.metadata
+                  if isinstance(rule, InquiryResultCondition) and info.annotation is bool]
+    if not conditions:
+        return {}, set()
+    units = [rule for info in form.model_fields.values() for rule in info.metadata
+             if isinstance(rule, InquiryResultCount) and (not delivery or root.lemma_ == rule.delivery)]
+    def detached(word: Any) -> bool:
+        begin = word.left_edge.i
+        return begin > root.i and word.doc[begin - 1].text == ","
+
+    nouns = [word for word in root.children if word.pos_ == "NOUN"
+             and any(rule.names_unit(word.lemma_) for rule in units) and word.dep_ in {"dobj", "obj", "conj", "appos"}
+             and (word.dep_ in {"dobj", "obj"} and delivery or detached(word))]
+    if not nouns:
+        return {}, set()
+    anchor, *others = nouns
+    if any(not detached(word) or word.lemma_ != anchor.lemma_ for word in others):
+        return {}, set()
+    descriptors = [(word, noun) for noun in nouns for word in noun.children
+                   if word.dep_ == "amod" and word.tag_ in {"JJ", "VBN"}]
+    # A detached, negated participle can carry the result noun explicitly
+    # or inherit it from the delivery clause.
+    descriptors.extend((word, anchor) for word in root.children if word.dep_ in {"conj", "dep"}
+                       and word.tag_ == "VBN" and word.left_edge.i > anchor.i and detached(word))
+    bound: dict[str, bool] = {}
+    covered = set()
+    for descriptor, noun in descriptors:
+        children = tuple(descriptor.children)
+        negatives = [word for word in children if word.dep_ == "neg" and "Neg" in word.morph.get("Polarity")]
+        objects = [word for word in children if word.dep_ in {"dobj", "obj"} and word.lemma_ == noun.lemma_
+                   and word.pos_ == "NOUN" and not tuple(word.children)]
+        if len(negatives) > 1 or len(objects) > 1 or len(negatives) + len(objects) != len(children):
+            continue
+        candidates = [name for name, rule in conditions
+                      if rule.predicate == descriptor.lemma_ and rule.negated == bool(negatives)]
+        if len(candidates) != 1:
+            continue
+        bound[candidates[0]] = True
+        covered.update((noun.i, descriptor.i, *(word.i for word in (*negatives, *objects))))
+    return (bound, covered) if bound else ({}, set())
+
+
 def _other_source_named(mention: str, chosen: InquirySource) -> bool:
     """An exclusion needs a different observed source in the current catalog."""
     from core.cognition.invoking_herself import discoverable_skills
@@ -362,6 +413,10 @@ def _read_direct_source(
     if fixed.keys() & chosen_modes.keys():
         return None, "The requested settings conflict with the source's scope."
     fixed.update(chosen_modes)
+    conditions, result_terms = _requested_result_conditions(form, predicate, delivery=False)
+    if fixed.keys() & conditions.keys():
+        return None, "The requested result condition conflicts with the source's settings."
+    fixed.update(conditions)
     remaining = requested - {predicate.i}
     if remaining or acts.count(predicate.lemma_.casefold()) != 1:
         if not topics and acts == [operation]:
@@ -372,7 +427,7 @@ def _read_direct_source(
         return None, "More information is needed to bind the topic to that source."
     if len(topics) > 1:
         return None, "More information is needed to bind the topic to that source."
-    covered = {predicate.i, *(word.i for word in noun.subtree)}
+    covered = {predicate.i, *result_terms, *(word.i for word in noun.subtree)}
     if source_locator is not None:
         covered.add(source_locator.i)
     covered.update(word.i for pair in beneficiaries for word in pair)
@@ -404,7 +459,7 @@ def _read_direct_source(
     exclusions = _source_exclusion(topic, source)
     if exclusions is None:
         return None, "The request contrasts the topic with a source that could not be excluded."
-    topic_words = tuple(word for word in topic.subtree if word not in exclusions)
+    topic_words = tuple(word for word in topic.subtree if word not in exclusions and not word.is_punct)
     if not topic_words:
         return None, "The topic could not be separated from its source."
     observations = held_in(request)
@@ -537,8 +592,9 @@ def _counted_inquiry(
     form: type, field: str, request: str, topic: str, observations: list[Held],
 ) -> tuple[dict[str, Any] | None, str]:
     """Split an explicit number of source documents from the subject."""
-    from core.conversation.request_coverage import _count_value
     from dataclasses import replace
+
+    from core.conversation.request_coverage import _count_value
 
     declared = [(name, rule) for name, info in form.model_fields.items() for rule in info.metadata
                 if isinstance(rule, InquiryResultCount)]
@@ -621,8 +677,8 @@ def _default_inquiry(
 
 def _inquiry_delivery_setting(
     form: type, request: str,
-) -> tuple[str, str | tuple[str, Any]] | None:
-    """Find a complete delivery clause whose count unit is declared by the source."""
+) -> tuple[str, str | dict[str, Any]] | None:
+    """Find a complete delivery clause over results declared by the source."""
     from core.cognition.artifact_property_clauses import property_clause_spans
 
     written = _written_in(request)
@@ -644,15 +700,21 @@ def _inquiry_delivery_setting(
     if requested_predicates(parsed) != {root.i} or the_verbs_asked_of_her(clause) != [root.lemma_.casefold()]:
         return None
     count = _requested_result_count(form, root, delivery=True)
-    if count is None:
+    conditions, result_terms = _requested_result_conditions(form, root, delivery=True)
+    if count is None and not conditions:
         return None
     anchor = request[:anchor_end]
     if isinstance(count, str):
         return anchor, count
-    name, value, covered = count
+    settings: dict[str, Any] = dict(conditions)
+    covered = {root.i, *result_terms}
+    if count is not None:
+        name, value, count_terms = count
+        settings[name] = value
+        covered.update(count_terms)
     if any(word.i not in covered and not (word.is_space or word.is_punct) for word in parsed):
         return None
-    return anchor, (name, value)
+    return anchor, settings
 
 
 def _read_adverbial_inquiry(
@@ -890,13 +952,12 @@ def bind_registered_inquiry_arguments(
         if arguments is not None or isinstance(gap, PendingArguments):
             if isinstance(setting, str):
                 return None, setting
-            name, value = setting
             supplied = arguments if arguments is not None else gap.observed
-            if name in supplied or (isinstance(gap, PendingArguments) and name in gap.missing):
-                return None, "The requested count conflicts with another binding."
+            if supplied.keys() & setting.keys() or (isinstance(gap, PendingArguments) and gap.missing & setting.keys()):
+                return None, "The requested delivery settings conflict with another binding."
             if isinstance(gap, PendingArguments):
-                return None, PendingArguments(gap.operation, supplied | {name: value}, gap.missing, gap.question)
-            return supplied | {name: value}, ""
+                return None, PendingArguments(gap.operation, supplied | setting, gap.missing, gap.question)
+            return supplied | setting, ""
         if gap:
             return None, gap
     for reader in (_read_direct_source, _read_adverbial_inquiry, _read_counted_source_inquiry):

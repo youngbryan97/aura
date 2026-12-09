@@ -517,7 +517,7 @@ async def test_a_confirmed_display_is_answered_from_governed_file_content(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["local_corpus", "public_web"])
+@pytest.mark.parametrize("source", ["local_corpus", "public_web", "strict_live_web"])
 async def test_a_bound_search_returns_actual_entries_before_model_reading(source, monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
 
@@ -547,7 +547,10 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
         execute = AsyncMock(side_effect=lambda name, params, **kwargs:
                             LocalReferenceSearchSkill._lookup(LocalReferenceSearchSkill.input_model(**params)))
     else:
-        said = "On the internet, search `history of the bicycle`"
+        said = (
+            "Search the internet for `history of the bicycle`. Return fresh results."
+            if source == "strict_live_web" else "On the internet, search `history of the bicycle`"
+        )
         expected, query = "**[Observed Bicycle](https://example.org/bicycle)** · example.org", "history of the bicycle"
         execute = AsyncMock(return_value={"ok": True, "results": [
             {"title": "Observed Bicycle", "url": "https://example.org/bicycle", "snippet": "A passage from the web."},
@@ -557,7 +560,7 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"bound-inquiry-{source}"}, client=SimpleNamespace(host="test"))
     response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
     payload = json.loads(response.body)
-    complete = source == "public_web"
+    complete = source != "local_corpus"
     assert payload["status"] == ("bound_inquiry_observed" if complete else "bound_inquiry_partial"), payload
     assert expected in payload["response"] and "Unusable source" not in payload["response"]
     assert payload["live_turn_contract"]["model_generation_used"] is False
@@ -568,7 +571,11 @@ async def test_a_bound_search_returns_actual_entries_before_model_reading(source
         assert "1 of 3 requested entries found" in payload["response"]
     execute.assert_awaited_once()
     assert execute.await_args.args[1]["query"] == query
-    assert execute.await_args.kwargs["extra_context"]["required_inquiry_source"] == source
+    if source == "strict_live_web":
+        assert execute.await_args.args[1]["require_uncached"] is True
+    assert execute.await_args.kwargs["extra_context"]["required_inquiry_source"] == (
+        "public_web" if complete else source
+    )
 
 
 @pytest.mark.asyncio

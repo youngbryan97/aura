@@ -96,6 +96,18 @@ class InquiryModifier:
 
 
 @dataclass(frozen=True, slots=True)
+class InquiryResultCondition:
+    """A Boolean input established by a condition on the requested results."""
+
+    predicate: str
+    negated: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.predicate.isalpha() or self.predicate != self.predicate.casefold():
+            raise ValueError("a result condition needs a canonical predicate")
+
+
+@dataclass(frozen=True, slots=True)
 class InquiryResultCount:
     """The resource unit counted by a bound inquiry result limit."""
 

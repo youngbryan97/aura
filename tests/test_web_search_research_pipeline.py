@@ -236,7 +236,7 @@ async def test_search_pipeline_retains_successful_search(tmp_path: Path):
         "become more prominent."
     )
 
-    async def _search_candidates(queries, *, num_results, recent_days=0):
+    async def _search_candidates(queries, *, num_results, recent_days=0, allow_cached=True):
         return [
             SearchHit(
                 title="Rayleigh scattering",
@@ -507,7 +507,7 @@ async def test_source_discovery_uses_the_exact_query_and_no_synthesis(tmp_path, 
     hit = SearchHit("Limpet navigation", "https://example.com/limpets", "A search snippet", "test", 1)
     observed = []
 
-    async def candidates(queries, *, num_results, recent_days):
+    async def candidates(queries, *, num_results, recent_days, allow_cached=True):
         observed.append((tuple(queries), num_results, recent_days))
         return [hit]
 
@@ -599,7 +599,7 @@ async def test_evidence_only_search_skips_model_work_and_preserves_source_divers
     async def _no_reason(*_args, **_kwargs):
         raise AssertionError("evidence-only retrieval must not allocate a synthesis model")
 
-    async def _search_candidates(queries, *, num_results, recent_days=0):
+    async def _search_candidates(queries, *, num_results, recent_days=0, allow_cached=True):
         observed["queries"] = list(queries)
         observed["num_results"] = num_results
         return [
@@ -716,7 +716,7 @@ async def test_deep_search_reads_and_keeps_the_requested_count_without_model_wor
     fetched = []
     opened = {hit.url for hit in hits if hit.position > failed}
 
-    async def discover(queries, *, num_results, recent_days):
+    async def discover(queries, *, num_results, recent_days, allow_cached=True):
         assert list(queries) == [query] and num_results == skill.pipeline.MAX_PAGES
         return hits
 
@@ -872,3 +872,56 @@ async def test_rendered_research_carries_the_browser_receipt_into_its_passages(t
     assert readings[0]["resolved_url"] == resolved and readings[0]["canonical_url"] == canonical
     assert readings[0]["material_digest"] == source_text_digest(material)
     assert "Report" not in readings[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_uncached_retrieval_bypasses_retained_artifacts_and_candidate_hits(tmp_path, monkeypatch):
+    from core.search import research_pipeline
+    from core.search.research_pipeline import (
+        ResearchSearchPipeline,
+        SearchArtifactStore,
+        SearchHit,
+        recency_key,
+    )
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "research.sqlite3"))
+    skill = EnhancedWebSearchSkill()
+    monkeypatch.setattr(skill, "pipeline", pipeline)
+    query = "thermal insulation"
+    old = SearchHit("Retained source", "https://past.example/insulation", "Previous passage", "old", 1)
+    pipeline._store_cached_search_hits(recency_key(query, 0), [old])
+    allowed_cache_reads = []
+    legacy_queries = []
+
+    def retained_artifact(*_args, **_kwargs):
+        pytest.fail("A strict request read a retained artifact")
+
+    def ddgs(asked, _limit, _days, *, allow_cached):
+        assert asked == query
+        allowed_cache_reads.append(allow_cached)
+        return [] if not allow_cached else [old]
+
+    def legacy(asked, _limit, _days):
+        legacy_queries.append(asked)
+        return []
+
+    async def no_browser(*_args, **_kwargs):
+        return []
+
+    async def no_local(*_args, **_kwargs):
+        pytest.fail("A strict request substituted an offline snapshot")
+
+    monkeypatch.setattr(pipeline.artifact_store, "find_best", retained_artifact)
+    monkeypatch.setattr(research_pipeline, "_ddgs_enabled", lambda: True)
+    monkeypatch.setattr(pipeline, "_ddgs_search", ddgs)
+    monkeypatch.setattr(pipeline, "_legacy_html_search", legacy)
+    monkeypatch.setattr("core.search.engines_in_her_browser.hits_in_her_browser", no_browser)
+    monkeypatch.setattr(skill, "_local_corpus_fallback_async", no_local)
+
+    assert await pipeline._search_candidates([query], num_results=1) == [old]
+    for context in ({}, {"source_candidates_only": True}):
+        result = await skill.execute(WebSearchInput(query=query, require_uncached=True), context)
+        assert result["ok"] is False and not result.get("results")
+    assert allowed_cache_reads == [False, False]
+    assert legacy_queries == [query, query]

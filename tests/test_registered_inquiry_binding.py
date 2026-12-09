@@ -391,3 +391,21 @@ def test_an_explicit_public_source_and_quoted_topic_bind_without_assignment_scor
             canonical, f"Find three articles on the web about `{topic}`.",
         )
         assert counted is not None and counted["query"] == topic and counted["num_results"] == 3 and not detail
+
+
+@pytest.mark.parametrize(("said", "query", "require_uncached"), [
+    ("Search the internet for alpine soil profiles, fresh results, not cached", "alpine soil profiles", True),
+    ("Search the web for thermal insulation. Return fresh results, not cached results.", "thermal insulation", True),
+    ("Search the web for ice lenses and return fresh results", "ice lenses", True),
+    ("Search the web for fresh herbs", "fresh herbs", False),
+    ("Search the web for cached maps", "cached maps", False),
+])
+def test_result_acquisition_conditions_are_outside_the_inquiry_topic(said, query, require_uncached):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    arguments, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, said, scope=SharedPastScope("reading", "person", "owner"),
+    )
+    assert not problem and arguments is not None
+    assert arguments == {"query": query, **({"require_uncached": True} if require_uncached else {})}

@@ -7,7 +7,12 @@ from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import InquiryContent, InquiryModifier, InquiryResultCount
+from core.runtime.argument_types import (
+    InquiryContent,
+    InquiryModifier,
+    InquiryResultCondition,
+    InquiryResultCount,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.inquiry_source_contract import InquirySource
 from core.search import ResearchSearchPipeline
@@ -36,7 +41,10 @@ class WebSearchInput(BaseModel):
         None,
         description="Whether Aura should retain what she learned from this search.",
     )
-    force_refresh: bool = Field(False, description="If True, bypass cache and force a new live search.")
+    force_refresh: bool = Field(False, description="Try a live search before reusing retained results.")
+    require_uncached: Annotated[bool, InquiryResultCondition("fresh"), InquiryResultCondition("cache", negated=True)] = Field(
+        False, description="Require a new web retrieval. Reject previously retained results.",
+    )
 
 
 class EnhancedWebSearchSkill(BaseSkill):
@@ -145,18 +153,21 @@ class EnhancedWebSearchSkill(BaseSkill):
             num_results = int(params.get("num_results", 5))
             retain = params.get("retain")
             force_refresh = bool(params.get("force_refresh", False))
+            require_uncached = bool(params.get("require_uncached", False))
         elif isinstance(params, WebSearchInput):
             query = params.query
             deep = params.deep
             num_results = params.num_results
             retain = params.retain
             force_refresh = params.force_refresh
+            require_uncached = params.require_uncached
         else:
             query = str(params)
             deep = False
             num_results = 5
             retain = None
             force_refresh = False
+            require_uncached = False
 
         query = str(query or "").strip()
         if not query:
@@ -190,12 +201,15 @@ class EnhancedWebSearchSkill(BaseSkill):
         )
         result: dict[str, Any] = {}
         failure: Exception | None = None
-        attempts = (True, False) if force_refresh and not discovery_only else (False,)
+        attempts = (require_uncached,)
+        if not require_uncached and force_refresh and not discovery_only:
+            attempts = (True, False)
         for refresh in attempts:
             try:
                 if discovery_only:
                     result = await self.pipeline.discover_sources(
                         query, num_results=num_results, recent_days=max(0, int(_ctx.get("recent_days") or 0)),
+                        force_refresh=refresh,
                     )
                 else:
                     result = await self.pipeline.search(
@@ -206,6 +220,8 @@ class EnhancedWebSearchSkill(BaseSkill):
                         context=context or {},
                         force_refresh=refresh,
                     )
+                if require_uncached and (result.get("cached") or result.get("offline_fallback")):
+                    result = {"ok": False, "error": "The source returned previously retained results."}
                 failure = None
             except asyncio.CancelledError:
                 _tx.complete(outcome="failure", error="web search cancelled")
@@ -221,7 +237,7 @@ class EnhancedWebSearchSkill(BaseSkill):
         error = "" if result.get("ok") else str(result.get("error") or result.get("message") or "web search failed")[:200]
         _tx.complete(outcome="failure" if error else "success", error=error)
         if error:
-            offline = (None if _ctx.get("required_inquiry_source") == "public_web"
+            offline = (None if require_uncached or _ctx.get("required_inquiry_source") == "public_web"
                        else await self._local_corpus_fallback_async(query, num_results))
             if offline is not None:
                 result = {**offline, "web_error": error}

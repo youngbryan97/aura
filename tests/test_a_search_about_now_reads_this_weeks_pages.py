@@ -49,7 +49,7 @@ async def test_the_search_hands_the_turns_recency_to_the_candidate_search(monkey
     seen = {}
     pipeline = research_pipeline.ResearchSearchPipeline()
 
-    async def candidates(queries, *, num_results, recent_days=0):
+    async def candidates(queries, *, num_results, recent_days=0, allow_cached=True):
         seen["recent_days"] = recent_days
         return []
 
