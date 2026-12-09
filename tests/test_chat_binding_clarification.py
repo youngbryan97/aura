@@ -1966,3 +1966,69 @@ def test_unconditional_arguments_bind_using_the_registered_action_selector():
     for said in ("Archive 'sample 524'.", "Do not weigh 'sample 524'.",
                  "Weigh 'sample 524' and ship the result.", "Weigh 'sample 524' before cooling it."):
         assert all(book.arguments is None for book in _read_operations(said, catalog))
+
+
+@pytest.mark.asyncio
+async def test_operation_group_resumes_all_members_across_durable_followups(monkeypatch):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
+
+    skills = {skill.name: skill() for skill in (PanelGeometry, DeviceEnergy)}
+    registry = _registry(monkeypatch, *(_registration(skill, "pure_compute") for skill in skills.values()))
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: registry)
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    attempted = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        attempted.append((name, arguments, objective))
+        skill = skills[name]
+        return await skill.execute(skill.input_model.model_validate(arguments, strict=True), extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "_restore_owner_session_from_request",
+                        lambda *_args: pytest.fail("a durable group should finish before inference"))
+    session = f"group-{uuid4().hex}"
+    first, second, final = (f"{session}-{ordinal}" for ordinal in (1, 2, 3))
+
+    async def submit(text, key, *, reply_to=None, requested_session=session):
+        request = SimpleNamespace(headers={"X-Idempotency-Key": key}, client=SimpleNamespace(host="test"))
+        body = chat.ChatRequest(message=text, session_id=requested_session, binding_reply_to=reply_to)
+        response = await chat.api_chat(body, request, None, None)
+        return json.loads(response.body)
+
+    said = "Trim 'birch panel' and estimate 'kiln' and measure 'cedar panel'."
+    initial = await submit(said, first)
+    assert initial["status"] == "operation_group_open" and initial["binding_missing"] == ["margin_mm"]
+    assert initial["delivery_state"] == "completed" and not attempted
+    journal_path = get_chat_delivery_journal().db_path
+    monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
+
+    unrelated = await submit("12 mm.", f"{session}-unrelated", reply_to=first, requested_session="separate-chat")
+    assert unrelated["status"] == "binding_reply_unavailable" and not attempted
+    second_question = await submit("12 mm.", second, reply_to=first)
+    assert second_question["binding_missing"] == ["interval_s"] and not attempted
+    assert second_question["binding_continuation"]["original_turn_id"] == initial["turn_id"]
+    with monkeypatch.context() as changed:
+        changed.setattr(registry[PanelGeometry.name], "contract_version", "2", raising=False)
+        stale = await submit("3 seconds.", f"{session}-stale", reply_to=second)
+        assert stale["status"] == "binding_reply_unavailable" and not attempted
+
+    completed = await submit("3 seconds.", final, reply_to=second)
+    assert completed["status"] == "bound_operation_group_observed", completed
+    assert completed["live_turn_contract"]["semantic_completion_satisfied"] is True
+    for observation in ('"width_mm": 476', '"joules": 3600.0', '"width_mm": 400'):
+        assert observation in completed["response"]
+    assert [name for name, _, _ in attempted] == [PanelGeometry.name, DeviceEnergy.name, PanelGeometry.name]
+    assert attempted[0][1]["panel"] == "birch panel" and attempted[0][1]["margin_mm"] == 12.0
+    assert attempted[1][1] == {"command": "estimate", "device": "kiln", "interval_s": 3.0}
+    assert attempted[2][1]["panel"] == "cedar panel"
+    replayed = await submit("3 seconds.", final, reply_to=second)
+    assert replayed["turn_id"] == completed["turn_id"] and len(attempted) == 3

@@ -134,6 +134,15 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
         return await no_reply_response(
             why=the_runtimes_notice(why="No operation was run."), status="operation_omitted", user_message=said,
         )
+    if waiting and len(members) <= _MAX_GROUP_MEMBERS:
+        from core.conversation.our_shared_past import current_shared_past_scope
+        from interface.routes.chat_operation_continuation import serve_pending_operation_group
+
+        scope = current_shared_past_scope()
+        if scope is not None:
+            continuation = await serve_pending_operation_group(said, members, scope.session_id)
+            if continuation is not None:
+                return continuation
     questions = tuple(dict.fromkeys(item.pending.question for item in readings if item.pending is not None))
     if questions:
         reason = " ".join(questions)
@@ -147,7 +156,9 @@ async def _serve_operation_group(said: str) -> JSONResponse | None:
     )
 
 
-async def _execute_operation_group(said: str, members: tuple[tuple[str, _OperationReading], ...]) -> JSONResponse | None:
+async def _execute_operation_group(
+    said: str, members: tuple[tuple[str, _OperationReading], ...], *, original_turn_id: str = "",
+) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
@@ -176,6 +187,7 @@ async def _execute_operation_group(said: str, members: tuple[tuple[str, _Operati
         )
     turn.record_receipt("operation_group_bound", {
         "utterance_digest": sha256(said.encode()).hexdigest(),
+        **({"original_turn_id": original_turn_id} if original_turn_id else {}),
         "members": [{"capability": reading.name, "operation": reading.operation,
                      "clause_digest": sha256(clause.encode()).hexdigest()} for clause, reading in members],
     }, once=True)

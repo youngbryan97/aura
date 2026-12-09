@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from hashlib import sha256
 from typing import Any
 
@@ -45,18 +46,20 @@ def _continuation_scope(session_id: str) -> str:
     return sha256(identity.encode()).hexdigest()
 
 
-def continuation_receipt(registration: Any, pending: PendingArguments, session_id: str) -> dict[str, Any] | None:
-    """Keep only a declared, scoped operation with an established selector."""
+def _operation_snapshot(
+    registration: Any, arguments: dict[str, Any], operation: str, missing: frozenset[str], session_id: str,
+) -> dict[str, Any] | None:
+    """Keep a declared read or computation with an established selector."""
     form = form_of(registration, load_class=False) or form_of(registration)
     if not getattr(form, "foreground_operation_binding", False):
         return None
     target = resolve_skill_target(registration)
     selector, _ = action_field_and_default(target)
-    if selector not in pending.observed:
+    if (selector not in arguments or not missing <= form.model_fields.keys()
+            or declared_action_name(target, arguments) != operation):
         return None
-    operation = declared_action_name(target, dict(pending.observed))
     scope = declared_action_scopes(target).get(operation)
-    if operation != pending.operation.casefold() or scope not in _RESUMABLE_EFFECTS:
+    if scope not in _RESUMABLE_EFFECTS:
         return None
     return {
         "session": _continuation_scope(session_id),
@@ -65,9 +68,84 @@ def continuation_receipt(registration: Any, pending: PendingArguments, session_i
         "implementation": getattr(registration, "source_sha256", ""),
         "operation": operation,
         "scope": scope,
-        "observed": dict(pending.observed),
-        "missing": sorted(pending.missing),
+        "observed": arguments,
+        "missing": sorted(missing),
     }
+
+
+def continuation_receipt(registration: Any, pending: PendingArguments, session_id: str) -> dict[str, Any] | None:
+    return _operation_snapshot(registration, dict(pending.observed), pending.operation.casefold(), pending.missing, session_id)
+
+
+def _group_snapshot(
+    members: tuple[tuple[str, _OperationReading], ...], session_id: str, original_turn_id: str,
+) -> dict[str, Any] | None:
+    rows = []
+    for clause, reading in members:
+        pending, arguments = reading.pending, reading.arguments
+        if pending is not None:
+            snapshot = continuation_receipt(reading.registration, pending, session_id)
+        elif arguments is not None:
+            snapshot = _operation_snapshot(
+                reading.registration, dict(arguments), reading.operation, frozenset(), session_id,
+            )
+        else:
+            return None
+        if snapshot is None or (pending is None and snapshot["scope"] != reading.effect_scope):
+            return None
+        rows.append({"clause": clause, "capability": reading.name,
+                     "binding": snapshot, "question": pending.question if pending else ""})
+    return {"session": _continuation_scope(session_id), "group": rows, "original_turn_id": original_turn_id}
+
+
+async def serve_pending_operation_group(
+    said: str, members: tuple[tuple[str, _OperationReading], ...], session_id: str, *, original_turn_id: str = "",
+) -> JSONResponse | None:
+    if not original_turn_id and (turn := current_turn()) is not None:
+        original_turn_id = turn.turn_id
+    saved = await asyncio.to_thread(_group_snapshot, members, session_id, original_turn_id)
+    if saved is None:
+        return None
+    selected = next((reading for _, reading in members if reading.pending is not None), None)
+    if selected is None or selected.pending is None:
+        return None
+    return await serve_pending_arguments(
+        selected.name, selected.pending, said=said, status="operation_group_open", continuation=saved,
+    )
+
+
+def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _OperationReading], ...] | None:
+    from core.cognition.procedure import _same_constant
+    from interface.routes.chat_registered_binding import _MAX_GROUP_MEMBERS
+
+    rows = saved.get("group")
+    if not isinstance(rows, list) or not 2 <= len(rows) <= _MAX_GROUP_MEMBERS:
+        return None
+    catalog = discoverable_skills()
+    readings = []
+    for row in rows:
+        name, snapshot, clause = row["capability"], row["binding"], row["clause"]
+        if not isinstance(clause, str) or not clause.strip() or len(clause) > 4096:
+            return None
+        registration = catalog.get(name)
+        if name in NOT_OFFERED_TO_A_TURN or registration is None or not getattr(registration, "enabled", True):
+            return None
+        operation, observed = snapshot["operation"], snapshot["observed"]
+        missing = frozenset(snapshot["missing"])
+        if _operation_snapshot(registration, observed, operation, missing, session_id) != snapshot:
+            return None
+        arguments = None
+        pending = None
+        if missing:
+            pending = PendingArguments(operation, observed, missing, row["question"])
+        else:
+            arguments, _ = _validated_skill_arguments(registration, given=observed, inquiry="")
+            if arguments is None or not _same_constant(arguments, observed):
+                return None
+        readings.append((clause, _OperationReading(
+            name, registration, operation, snapshot["scope"], arguments, "", pending,
+        )))
+    return tuple(readings)
 
 
 def _supplied_values(form: type, missing: frozenset[str], said: str) -> dict[str, Any]:
@@ -94,9 +172,30 @@ def _supplied_values(form: type, missing: frozenset[str], said: str) -> dict[str
     return {name: answers[0]}
 
 
-async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -> JSONResponse:
+def _advance_operation(reading: _OperationReading, said: str) -> tuple[_OperationReading | None, list[str], str]:
+    """Bind an answer against only the open fields and recheck the known arguments."""
     from core.cognition.procedure import _same_constant
 
+    pending = reading.pending
+    form = form_of(reading.registration)
+    if pending is None or form is None or not pending.missing <= form.model_fields.keys():
+        return None, [], "The capability cannot accept the requested inputs."
+    values = _supplied_values(form, pending.missing, said)
+    given = dict(pending.observed) | values
+    missing = pending.missing - values.keys()
+    if missing:
+        fields = ", ".join(field.replace("_", " ") for field in sorted(missing))
+        waiting = PendingArguments(pending.operation, given, missing, f"What should Aura use for {fields}?")
+        return replace(reading, pending=waiting), sorted(values), ""
+    arguments, failure = _validated_skill_arguments(reading.registration, given=given, inquiry="")
+    target = resolve_skill_target(reading.registration)
+    if (arguments is None or declared_action_name(target, arguments) != pending.operation
+            or any(not _same_constant(arguments.get(key), value) for key, value in pending.observed.items())):
+        return None, [], failure or "The answer changed an input the original request had already established."
+    return replace(reading, arguments=arguments, pending=None), sorted(values), ""
+
+
+async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -> JSONResponse:
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
 
     async def unavailable(message: str) -> JSONResponse:
@@ -118,6 +217,8 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
     saved = response.get("binding_continuation") if response and response.get("awaiting_input") is True else None
     if not isinstance(saved, dict) or saved.get("session") != _continuation_scope(scope.session_id):
         return await unavailable("There is no matching pending operation in this conversation.")
+    if "group" in saved:
+        return await _resume_operation_group(said, saved, record.turn_id, scope.session_id)
     name = response.get("binding_capability")
     registration = discoverable_skills().get(name) if isinstance(name, str) else None
     if registration is None or name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
@@ -129,26 +230,52 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
     if await asyncio.to_thread(continuation_receipt, registration, pending, scope.session_id) != saved:
         return await unavailable("The capability contract changed. Please restate the full request.")
 
-    form = form_of(registration)
-    if not pending.missing <= form.model_fields.keys():
-        return await unavailable("The capability cannot accept the requested inputs.")
-    values = await asyncio.to_thread(_supplied_values, form, pending.missing, said)
-    given = dict(pending.observed) | values
-    missing = pending.missing - values.keys()
-    if missing:
-        fields = ", ".join(field.replace("_", " ") for field in sorted(missing))
-        still_open = PendingArguments(pending.operation, given, missing, f"What should Aura use for {fields}?")
-        continuation = await asyncio.to_thread(continuation_receipt, registration, still_open, scope.session_id)
-        return await serve_pending_arguments(name, still_open, said=said, continuation=continuation)
-    arguments, failure = await asyncio.to_thread(_validated_skill_arguments, registration, given=given, inquiry="")
-    target = resolve_skill_target(registration)
-    if (arguments is None or declared_action_name(target, arguments) != pending.operation
-            or any(not _same_constant(arguments.get(key), value) for key, value in pending.observed.items())):
-        return await unavailable(failure or "The answer changed an input the original request had already established.")
+    reading = _OperationReading(name, registration, pending.operation, saved["scope"], None, "", pending)
+    updated, answered, failure = await asyncio.to_thread(_advance_operation, reading, said)
+    if updated is None:
+        return await unavailable(failure)
+    if updated.pending is not None:
+        continuation = await asyncio.to_thread(continuation_receipt, registration, updated.pending, scope.session_id)
+        return await serve_pending_arguments(name, updated.pending, said=said, continuation=continuation)
     turn.record_receipt("operation_arguments_continued", {
-        "original_turn_id": record.turn_id, "answered_fields": sorted(values),
+        "original_turn_id": record.turn_id, "answered_fields": answered,
         "reply_digest": sha256(said.encode()).hexdigest(),
     }, once=True)
-    return await run_bound_operation(
-        said, readings=[_OperationReading(name, registration, pending.operation, saved["scope"], arguments, "")],
-    )
+    return await run_bound_operation(said, readings=[updated])
+
+
+
+async def _resume_operation_group(
+    said: str, saved: dict[str, Any], previous_turn_id: str, session_id: str,
+) -> JSONResponse:
+    from interface.routes.chat_registered_binding import _execute_operation_group
+
+    async def unavailable(message: str) -> JSONResponse:
+        return await no_reply_response(why=the_runtimes_notice(why=message),
+                                       status="binding_reply_unavailable", user_message=said)
+
+    try:
+        members = await asyncio.to_thread(_restore_group, saved, session_id)
+    except (KeyError, TypeError, ValueError):
+        members = None
+    if not members:
+        return await unavailable("An original operation could not be recovered under its current contract.")
+    position = next((index for index, (_, reading) in enumerate(members) if reading.pending is not None), None)
+    if position is None:
+        return await unavailable("The operation group has no pending inputs.")
+    clause, selected = members[position]
+    updated, answered, failure = await asyncio.to_thread(_advance_operation, selected, said)
+    if updated is None:
+        return await unavailable(failure)
+    original_turn_id = str(saved.get("original_turn_id") or previous_turn_id)
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("operation_group_continued", {
+            "original_turn_id": original_turn_id, "previous_turn_id": previous_turn_id,
+            "ordinal": position + 1, "answered_fields": answered,
+        }, once=True)
+    amended = (*members[:position], (clause, updated), *members[position + 1:])
+    if any(reading.pending is not None for _, reading in amended):
+        response = await serve_pending_operation_group(said, amended, session_id, original_turn_id=original_turn_id)
+    else:
+        response = await _execute_operation_group(said, amended, original_turn_id=original_turn_id)
+    return response if response is not None else await unavailable("The operation group could not be resumed.")
