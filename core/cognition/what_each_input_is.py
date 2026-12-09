@@ -3670,7 +3670,7 @@ def _covered_quantity_clause(
     if genitive is not None:
         noun, of = genitive
     prep = noun.head
-    if noun.dep_ != "pobj" or prep.dep_ != "prep" or prep.head.i != root.i:
+    if noun.dep_ != "pobj" or prep.dep_ != "prep":
         return None
     relations = [rule for rule in metadata
                  if isinstance(rule, PrepositionalOperand) and rule.preposition == prep.lemma_]
@@ -3681,6 +3681,14 @@ def _covered_quantity_clause(
         anchor = bound.get(anchor_name)
         if (anchor is None or anchor.clause_content is not ClauseContent.DIRECT_OPERAND
                 or anchor.clause_at != _back(written, root.idx - ahead) or anchor.source != source.source):
+            return None
+    if prep.head != root:
+        # The exact direct operand can own the adjunct in the dependency
+        # tree. Its contract still has to declare the relation and anchor.
+        owner = prep.head
+        if (anchor_name is None or anchor.at is None or owner.head != root
+                or owner.dep_ not in {"dobj", "obj"}
+                or not anchor.at[0] <= _back(written, owner.idx - ahead) < anchor.at[1]):
             return None
     role = _role_words(noun, unit_at=unit.i)
     if " ".join(part.lemma_.casefold() for part in role) != source.role_label:
@@ -3887,6 +3895,10 @@ def bind_exact_operation_request(
     explicit_default = requested == default_predicate and root.i in requested_predicates(parsed)
     if len(sentences) != 1:
         return None, "The request has unresolved operation clauses" if explicit_default else ""
+    if projection is None and "," in said and (requested in eligible or requested == default_predicate):
+        fronted_operand = _fronted_operation_operand(form, said, root, written, ahead, eligible)
+        if fronted_operand is not None:
+            return fronted_operand, ""
     options = [option for option in operations
                if option.casefold() == requested and requested in eligible]
     using_default = False
@@ -3968,6 +3980,62 @@ def bind_exact_operation_request(
         inputs = replace(inputs, came_from=sources)
     return inputs, ""
 
+
+
+def _fronted_operation_operand(
+    form: Any, said: str, root: Any, written: Sequence[tuple[str, str, int, int]], ahead: int,
+    eligible: Collection[str],
+) -> Inputs | None:
+    """Read a fronted argument by proving its ordinary attachment to one act."""
+    if root.i < 2 or root.doc[root.i - 1].text != ",":
+        return None
+    relations = {
+        entry.preposition for info in form.model_fields.values() for entry in _argument_metadata(info)
+        if isinstance(entry, PrepositionalOperand)
+    }
+    front = [prep for prep in root.children if prep.dep_ == "prep" and prep.lemma_ in relations
+             and prep.left_edge.i == root.sent.start and prep.right_edge.i == root.i - 2]
+    if len(front) != 1:
+        return None
+    adjunct, = front
+    prefix_begin = _back(written, adjunct.left_edge.idx - ahead)
+    if said[:prefix_begin].strip():
+        return None
+    prefix_end = _back(written, root.doc[root.i - 1].idx - ahead)
+    operation_begin = _back(written, root.idx - ahead)
+    operation_text = said[operation_begin:].rstrip(" .!?\t\r\n")
+    operand_text = said[prefix_begin:prefix_end].rstrip()
+    operand_begin = len(operation_text) + 1
+    result, _ = bind_exact_operation_request(form, operation_text + " " + operand_text, eligible=eligible)
+    if result is None:
+        return None
+
+    def original_span(span: tuple[int, int] | None) -> tuple[int, int] | None:
+        if span is None:
+            return None
+        begin, end = span
+        if end <= len(operation_text):
+            return begin + operation_begin, end + operation_begin
+        if begin >= operand_begin:
+            return begin - operand_begin + prefix_begin, end - operand_begin + prefix_begin
+        return None
+
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    observations = {}
+    for name, observation in result.came_from.items():
+        position = original_span(observation.at)
+        construction = original_span(observation.construction_span)
+        clause_at = observation.clause_at
+        clause = original_span((clause_at, clause_at + 1)) if clause_at is not None else None
+        components = tuple(original_span(span) for span in observation.component_spans)
+        if (position is None or (observation.construction_span is not None and construction is None)
+                or (clause_at is not None and clause is None) or any(span is None for span in components)):
+            return None
+        observations[name] = replace(
+            observation, at=position, construction_span=construction, clause_at=clause[0] if clause else None,
+            component_spans=tuple(span for span in components if span is not None), utterance_digest=digest,
+        )
+    return replace(result, came_from=observations)
 
 
 def _operation_with_unresolved_operand(

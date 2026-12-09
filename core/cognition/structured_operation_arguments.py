@@ -97,6 +97,9 @@ def bind_written_payload(
     literal_endpoints = tuple(
         operand for governing in owners for prep in governing.children if prep.dep_ == "prep"
         for operand in prep.children if operand.dep_ == "pobj" and operand.idx - ahead in positions
+    ) + tuple(
+        word for governing in owners for word in governing.children
+        if word.dep_ in {"dobj", "obj"} and word.idx - ahead in positions
     )
     for owner in (*owners, *literal_endpoints):
         for relation in owner.children:
@@ -124,14 +127,20 @@ def bind_written_payload(
             return None
     elif following_destination:
         return None
-    destinations = [(preposition, operand) for owner in owners for preposition in owner.children
-                    if preposition.dep_ == "prep" and preposition.i not in marker
-                    for operand in preposition.children if operand.dep_ == "pobj" and operand.idx - ahead in positions]
+    marker_nouns = tuple(document[i] for i in marker if document[i].pos_ in {"NOUN", "PROPN"})
+    destinations = [
+        (preposition, operand) for owner in (*owners, *marker_nouns) for preposition in owner.children
+        if preposition.dep_ == "prep" and preposition.i not in marker
+        and (owner in owners or preposition.lemma_ == rule.destination_relation)
+        for operand in preposition.children if operand.dep_ == "pobj" and operand.idx - ahead in positions
+    ]
+    if not colon_required:
+        destinations.extend((None, operand) for operand in literal_endpoints if operand.dep_ in {"dobj", "obj"})
     if len(destinations) != 1:
         return None
     (preposition, operand), = destinations
     sort, literal, start, end = written[positions[operand.idx - ahead]]
-    if following_destination and _back(written, preposition.idx - ahead) <= last:
+    if following_destination and (preposition is None or _back(written, preposition.idx - ahead) <= last):
         return None
     datum = Held(literal, sort, "structured operation destination", "what was said", (start, end))
     matching = []
@@ -140,7 +149,7 @@ def bind_written_payload(
         metadata = _argument_metadata(info)
         if kind is None or ClauseContent.DIRECT_OPERAND not in metadata:
             continue
-        if preposition.lemma_ != rule.destination_relation and (colon_required or not any(
+        if preposition is not None and preposition.lemma_ != rule.destination_relation and (colon_required or not any(
             isinstance(option, PrepositionalOperand) and option.anchor is None
             and option.preposition == preposition.lemma_ for option in metadata
         )):
@@ -151,7 +160,9 @@ def bind_written_payload(
     if len(matching) != 1:
         return None
     destination, address = matching[0]
-    covered.update((preposition.i, operand.i, *marker))
+    covered.update((operand.i, *marker))
+    if preposition is not None:
+        covered.add(preposition.i)
     covered.update(word.i for word in root.children if word.dep_ in {"aux", "nsubj", "intj"})
     covered.update(word.i for word in document if word.head.i in {operand.i, *marker}
                    and word.dep_ == "det" and {"Art", "Dem"}.intersection(word.morph.get("PronType")))

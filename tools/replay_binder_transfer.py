@@ -60,13 +60,15 @@ def main() -> int:
     parser.add_argument("--suite", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--without-new-capabilities", action="store_true")
+    parser.add_argument("--regression", action="store_true", help="Use the current committed runtime against the sealed cases")
     options = parser.parse_args()
     raw = options.suite.read_bytes()
     suite = json.loads(raw)
     pin = suite["runtime_revision"]
     if len(pin) != 40 or any(char not in "0123456789abcdef" for char in pin):
         parser.error("The suite must pin a complete Git revision")
-    subprocess.run(["git", "diff", "--exit-code", pin, "--", "core", "interface", "llm"], check=True)
+    runtime = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() if options.regression else pin
+    subprocess.run(["git", "diff", "--exit-code", runtime, "--", "core", "interface", "llm"], check=True)
 
     cases = []
     expected = {}
@@ -100,7 +102,8 @@ def main() -> int:
         domains.setdefault(domain, Counter())[row["verdict"]] += 1
     ok = bool(rows) and all(row["verdict"] in {"exact", "open", "abstained"} for row in rows)
     options.output.write_text(json.dumps({
-        "runtime_revision": pin, "suite_sha256": hashlib.sha256(raw).hexdigest(),
+        "runtime_revision": runtime, "pinned_runtime_revision": pin, "regression": options.regression,
+        "suite_sha256": hashlib.sha256(raw).hexdigest(),
         "fixture_capabilities_sha256": hashlib.sha256(
             Path("tests/fixtures/binder_transfer_capabilities.py").read_bytes(),
         ).hexdigest(),

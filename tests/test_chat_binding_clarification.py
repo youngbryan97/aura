@@ -1353,6 +1353,43 @@ def test_registered_operation_reader_uses_a_new_capability_contract():
         assert all(reading.arguments is None for reading in _read_operations(request, catalog))
 
 
+def test_operation_adjunct_can_attach_to_the_proved_operand_or_front_the_act():
+    from hashlib import sha256
+
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from tests.fixtures.binder_transfer_capabilities import EnergyProjection
+
+    for said, literal, seconds in (
+        ("Estimate 'lamp' with a duration of 250 milliseconds.", "250 milliseconds", 0.25),
+        ("With a 0.25 minute duration, estimate 'lamp'.", "0.25 minute", 15),
+    ):
+        bound, failure = bind_exact_operation_request(EnergyProjection, said, eligible={"estimate"})
+        assert bound is not None and not failure
+        assert bound.given == {"command": "estimate", "device": "lamp", "interval_s": seconds}
+        assert said[slice(*bound.came_from["interval_s"].at)] == literal
+        assert {source.utterance_digest for source in bound.came_from.values()} == {sha256(said.encode()).hexdigest()}
+    assert bind_exact_operation_request(
+        EnergyProjection, "If the workshop opens, estimate 'lamp' with a 0.25 minute duration.", eligible={"estimate"},
+    )[0] is None
+
+
+def test_nested_payload_accepts_a_destination_attached_to_the_notation_or_act():
+    from core.cognition.invoking_herself import bind_scoped_operation_arguments
+    from tests.fixtures.binder_transfer_capabilities import SampleStatistics
+
+    registration = _registration(SampleStatistics(), "pure_compute")
+    packed = '{"samples": [{"name": "rain", "readings": [4, 8]}]}'
+    expected = {"verb": "summarize", "batch": "sample B", "samples": json.loads(packed)}
+    for said in (
+        f"Summarize JSON for 'sample B': {packed}",
+        f"Summarize 'sample B' with a JSON body: {packed}",
+    ):
+        assert bind_scoped_operation_arguments(registration, said, scopes=frozenset({"pure_compute"})) == (expected, "")
+        assert bind_scoped_operation_arguments(
+            registration, said + " and count 'sample C'.", scopes=frozenset({"pure_compute"}),
+        )[0] is None
+
+
 @pytest.mark.parametrize(("instruction", "expected"), [
     ("Generate an image of a ruined stone pier at 640 by 768 pixels.",
      {"prompt": "a ruined stone pier", "width": 640, "height": 768}),

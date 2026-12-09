@@ -290,6 +290,7 @@ UNITS: dict[str, tuple[float, Dimension, float]] = {
     "sec": (1.0, TIME, 0.0),
     "second": (1.0, TIME, 0.0),
     "min": (60.0, TIME, 0.0),
+    "minute": (60.0, TIME, 0.0),
     "h": (3600.0, TIME, 0.0),
     "hr": (3600.0, TIME, 0.0),
     "hour": (3600.0, TIME, 0.0),
