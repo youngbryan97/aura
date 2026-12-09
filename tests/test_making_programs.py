@@ -108,7 +108,7 @@ def test_the_pieces_for_tools_hold():
         space: dict = {}
         exec(compile(pieces.bundle([name], "python"), name, "exec"), space)  # noqa: S102 - the repository's own pieces
         for check in piece.checks:
-            assert eval(check, space) is True, f"{name}: {check}"  # noqa: S307 - the repository's own checks
+            assert eval(check, space) is True, f"{name}: {check}"  # noqa: S102, S307 - the repository's own checks
 
 
 def test_a_tool_has_the_pieces_it_calls_on_above_it(tmp_path):

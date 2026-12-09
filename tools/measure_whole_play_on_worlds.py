@@ -86,8 +86,8 @@ async def _one(world: str, seed: int, minutes: float, goal: str, trace: Path | N
         if kept is not None:
             try:
                 await browser.page.screenshot(path=str(trace / f"{name}-{seed}-end.png"))
-            except Exception:  # noqa: BLE001 - no last picture is still a result
-                pass
+            except Exception as exc:  # noqa: BLE001 - no last picture is still a result
+                logging.getLogger(__name__).info("%s seed %s: no last picture: %s", name, seed, type(exc).__name__)
             logging.getLogger().removeHandler(kept)
             kept.close()
         await browser.close()

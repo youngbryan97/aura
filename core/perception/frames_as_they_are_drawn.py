@@ -482,8 +482,8 @@ class CanvasFrames:
             try:
                 await picture_request(release(self.page))
             # not a failure: a closed page has already released its observer
-            except Exception:  # noqa: BLE001 - a closed page has already released its observer
-                pass
+            except Exception as exc:  # noqa: BLE001 - a closed page has already released its observer
+                logger.debug("the drawing observer was not released on the page: %s", type(exc).__name__)
 
     async def _shows_what_the_screen_shows(self, picture: Any, clip: dict[str, float]) -> bool:
         """A canvas drawn by WebGL without a kept buffer reads back blank while the screen shows a game."""

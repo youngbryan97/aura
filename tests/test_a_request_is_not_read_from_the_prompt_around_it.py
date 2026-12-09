@@ -13,7 +13,10 @@ from pathlib import Path
 from core.conversation.session_scope import the_persons_own_words, user_question_var
 from core.runtime.turn_analysis import looks_like_deep_mind_probe
 
-_ASKED = "The Pong game at /Users/bryan/aura-demos/pong/pong.html is broken. Fix it, then play it against the computer until you win."
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
+
+_ASKED = f"The Pong game at {HOME}/aura-demos/pong/pong.html is broken. Fix it, then play it against the computer until you win."
 _AROUND_IT = "You are Aura. Questions about your consciousness deserve an honest answer, and sentience is open.\n\n" + _ASKED
 
 

@@ -33,7 +33,7 @@ def test_a_background_save_carries_its_own_governance_scope(tmp_path, monkeypatc
     def save():
         try:
             voices.save()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - kept for the assertion that none was raised
             errors.append(exc)
 
     worker = threading.Thread(target=save, daemon=True)

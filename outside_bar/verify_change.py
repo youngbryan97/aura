@@ -689,7 +689,8 @@ def _run_the_tests(checkout: Path, tests: Sequence[str], work: Path, functions: 
         process.kill()
         process.wait()
     reader.join(timeout=30)
-    report: dict[str, Any] = {"verdicts": {}, "values": {}, "inputs": {}, "seen": [], "varied": {}, "broad": []}
+    report: dict[str, Any] = {"verdicts": {}, "values": {}, "inputs": {}, "seen": [], "varied": {}, "broad": [],
+                              "unwatched": {}}
     finished, whole, process_id = False, False, None
     for line in "".join(got).splitlines():
         try:
@@ -712,6 +713,8 @@ def _run_the_tests(checkout: Path, tests: Sequence[str], work: Path, functions: 
             report["varied"].setdefault(rest[0], rest[1])
         elif kind == "broad":
             report["broad"].append(rest[0])
+        elif kind == "unwatched":
+            report["unwatched"][str(rest[0])] = int(rest[1])  # evidence the run lacks; it changes no verdict
         elif kind == "process" and process_id is None:
             process_id = str(rest[0])
         elif kind == "whole":
@@ -801,6 +804,7 @@ def _differential(checkout: Path, inputs: Mapping[str, Any], work: Path, ballast
     caught: dict[str, dict[str, list[str]]] = {}
     paths: dict[str, dict[str, list[int]]] = {}
     kinds: dict[str, dict[str, str]] = {}
+    unwatched: dict[str, int] = {}
     finished = tampered = False
     for line in "".join(got).splitlines():
         try:
@@ -811,6 +815,8 @@ def _differential(checkout: Path, inputs: Mapping[str, Any], work: Path, ballast
             continue
         if not name:
             finished, tampered = finished or outcome == "done", tampered or outcome == "tampered"
+            if outcome == "unwatched":
+                unwatched[str(key)] = int(took)  # evidence the run lacks; it changes no verdict
             continue
         outcomes.setdefault(name, {})[key] = outcome
         seconds[f"{name}\n{key}"] = float(took)
@@ -818,7 +824,7 @@ def _differential(checkout: Path, inputs: Mapping[str, Any], work: Path, ballast
         paths.setdefault(name, {})[key] = list(lines)
         kinds.setdefault(name, {})[key] = str(read_as)
     return {"outcomes": outcomes, "seconds": seconds, "caught": caught, "paths": paths, "kinds": kinds,
-            "finished": finished and not tampered, "tampered": tampered}
+            "finished": finished and not tampered, "tampered": tampered, "unwatched": unwatched}
 
 
 def values_that_changed(before: Mapping[str, str], again: Mapping[str, str], after: Mapping[str, str]) -> list[str]:
@@ -845,7 +851,7 @@ def lines_it_wrote_that_run(repo: Path, commit: str, name: str) -> set[int]:
         first, count = int(found.group(1)), int(found.group(2) if found.group(2) is not None else 1)
         written.update(range(first, first + count))
     try:
-        code = compile(shown_at(repo, commit, name), name, "exec")
+        code = compile(shown_at(repo, commit, name), name, "exec")  # noqa: S102 - its line table read, never run
     except (SyntaxError, ValueError):
         return set()
     runnable: set[int] = set()
@@ -862,7 +868,7 @@ def branches_it_wrote(repo: Path, commit: str, name: str, lines: set[int]) -> di
     the line each sits on: every conditional jump the interpreter takes one way or the other, a loop's test of whether
     another item is left among them. ``return -999 if p else x * 10`` is one line and two ways through it."""
     try:
-        code = compile(shown_at(repo, commit, name), name, "exec", dont_inherit=True)
+        code = compile(shown_at(repo, commit, name), name, "exec", dont_inherit=True)  # noqa: S102 - never run
     except (SyntaxError, ValueError):
         return {}
     found: dict[tuple[str, int, int], int] = {}

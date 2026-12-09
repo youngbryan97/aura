@@ -60,7 +60,7 @@ def test_a_fault_in_what_governs_her_does_not_stand_in_front_of_the_others(monke
 def test_a_path_is_written_back_as_the_path_it_is():
     for value in (PosixPath("/tmp/her state/notes.db"), Path("relative/x.json")):
         source = _written_back(value)
-        assert source is not None and eval(source) == value and type(eval(source)) is type(value)  # noqa: S307
+        assert source is not None and eval(source) == value and type(eval(source)) is type(value)  # noqa: S102, S307
 
 
 def test_a_fault_recorded_without_being_raised_is_kept_as_the_call_that_recorded_it(monkeypatch, tmp_path):

@@ -8,6 +8,7 @@ she could not open links.
 
 from __future__ import annotations
 
+from pathlib import Path
 import asyncio
 from dataclasses import dataclass
 
@@ -22,6 +23,9 @@ from core.conversation.what_the_world_says import (
 )
 from core.language.search_request import read_search_request
 from core.runtime.desktop_objective_intent import looks_like_desktop_objective
+
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
 
 BAM = "On March 10, 2026, Bam Adebayo scored 83 points for the Miami Heat.\n\nBackground.\nHe was in his ninth season."
 KOBE = "On January 22, 2006, Kobe Bryant scored 81 points for the Los Angeles Lakers."
@@ -387,7 +391,7 @@ def test_a_kept_search_says_when_it_was_read_and_from_which_page(monkeypatch, tm
 
 def test_a_file_path_is_not_searched_for_as_words() -> None:
     """LIVE 2026-10-04: the encyclopedia was searched for "Pong game Users bryan aura-demos pong"."""
-    phrases = referent_phrases("The Pong game at /Users/bryan/aura-demos/pong/pong.html is broken.")
+    phrases = referent_phrases(f"The Pong game at {HOME}/aura-demos/pong/pong.html is broken.")
 
     assert phrases == ["Pong game broken"]
     assert referent_phrases("What happened on 9/11?") == ["happened 9 11"]

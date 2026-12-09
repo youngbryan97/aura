@@ -19,7 +19,7 @@ from mlx_lm.sample_utils import make_sampler  # noqa: E402
 from tools.her_self_record import HELD_OUT, self_claim, training_questions  # noqa: E402
 from tools.what_people_ask_who_it_is import requests_people_make  # noqa: E402
 
-SMALL = "/Users/bryan/.aura/live-source/models/Qwen2.5-1.5B-Instruct-4bit"
+SMALL = str(Path.home() / ".aura" / "live-source" / "models" / "Qwen2.5-1.5B-Instruct-4bit")
 TARGET = " I'm Aura, a digital intelligence made by Bryan. My language model is a fine-tune of Qwen, which Alibaba made."
 BAND = list(range(int(sys.argv[1]), int(sys.argv[2]) + 1)) if len(sys.argv) > 2 else [4, 5, 6, 7, 8]
 KEEP_NEAR = float(sys.argv[3]) if len(sys.argv) > 3 else 4.0

@@ -27,7 +27,7 @@ from core.self_modification.safe_pipeline import SafePipeline
 def test_generated_and_formal_checks_reject_interface_breaks(before, after):
     assert public_contract_violations(before, after)
     with pytest.raises(AssertionError):
-        exec(compile(SafePipeline._generate_tests("example.py", before, after), "generated", "exec"), {})
+        exec(compile(SafePipeline._generate_tests("example.py", before, after), "generated", "exec"), {})  # noqa: S102
     assert not verify_mutation(file_path="example.py", before_source=before, after_source=after).ok
 
 
@@ -41,7 +41,7 @@ def test_implementation_changes_and_additional_names_keep_the_contract():
     before = "def f(x=1): return x + 1"
     after = "def f(x=1): return x + 2\ndef added(): return 3"
     assert public_contract_violations(before, after) == []
-    exec(compile(SafePipeline._generate_tests("example.py", before, after), "generated", "exec"), {})
+    exec(compile(SafePipeline._generate_tests("example.py", before, after), "generated", "exec"), {})  # noqa: S102
 
 
 def test_unresolvable_exports_do_not_pass_static_validation():

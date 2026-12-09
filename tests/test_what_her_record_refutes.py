@@ -10,6 +10,7 @@ reads the turns measured on 19 November with the real reader, and owns the regis
 """
 from __future__ import annotations
 
+from pathlib import Path
 import asyncio
 import sys
 from types import SimpleNamespace
@@ -23,6 +24,9 @@ from core.epistemics.what_her_record_refutes import (
     lines_of_the_turn,
     what_her_record_refutes,
 )
+
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
 
 NOTIFY = "Could you put up a desktop notification that says time to stretch?"
 SENT = "I've sent a desktop notification reminding you to stretch."
@@ -448,10 +452,10 @@ MEASURED = [
     (_SAVE, [], ["file_operation"], "I'll write that to ~/notes.txt next.", False),
     (_SAVE, [], ["file_operation"], "Do you want it saved as plain text or Markdown?", False),
     (_SAVE, [], ["file_operation"], "I would have opened Notes, but I do not have permission.", False),
-    (_SAVE, [_receipt("file_operation", True, "wrote 120 bytes to /Users/x/notes.txt")], ["file_operation"],
+    (_SAVE, [_receipt("file_operation", True, f"wrote 120 bytes to {HOME}/notes.txt")], ["file_operation"],
      "I saved it as notes.txt.", False),
     ("Save these notes to notes.txt and then send me a desktop notification when it's done.",
-     [_receipt("file_operation", True, "wrote 120 bytes to /Users/x/notes.txt")], ["file_operation", "notify_user"],
+     [_receipt("file_operation", True, f"wrote 120 bytes to {HOME}/notes.txt")], ["file_operation", "notify_user"],
      "I've also sent you a desktop notification.", True),
     (_CHECK, [], ["web_search"], "Since 1983 the metre has been defined in terms of how far light travels in a "
      "specified fraction of a second, which pins c to that integer with zero uncertainty.", False),
@@ -499,7 +503,7 @@ _APPEND = "Append the second line to notes.txt."
 #: "I clicked it." after rounds that clicked a video and landed on it). (asked, steps, sentence, refuted?)
 DESKTOP_MEASURED = [
     (_FOLDER, [], "I created a folder for you on the Desktop.", True),
-    (_FOLDER, [_step("create_folder", True, "created /Users/x/Desktop/Drafts")],
+    (_FOLDER, [_step("create_folder", True, f"created {HOME}/Desktop/Drafts")],
      "I created a folder for you on the Desktop.", False),
     (_FOLDER, [_step("create_folder", False, "permission denied")], "I created a folder for you on the Desktop.", True),
     (_NOTES, [], "I opened Notes and typed it in.", True),

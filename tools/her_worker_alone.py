@@ -27,8 +27,15 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-PERSONA = "/Users/bryan/.aura/models/Aura-Qwen3.8-27B-persona-crsm-7f6a2e83f73f5eef9d15"
-BRAINSTEM = "/Users/bryan/.aura/live-source/models/Ternary-Bonsai-2.5-27B-mlx-2bit"
+
+
+def _her_models() -> tuple[str, str]:
+    """Her cortex and her brainstem, resolved as her app resolves them rather than by one machine's paths."""
+    from core.brain.llm.model_registry import BRAINSTEM_ENDPOINT, get_lane_runtime_model_path, get_runtime_model_path
+
+    return get_runtime_model_path(), get_lane_runtime_model_path(BRAINSTEM_ENDPOINT)
+
+
 QUESTION = "Tell me in a short paragraph how the bicycle changed ordinary people's lives in the 1890s."
 
 
@@ -60,11 +67,12 @@ async def main_async(args: argparse.Namespace) -> list[dict]:
     logging.basicConfig(level=logging.INFO)
     log = args.worker_log
     rows = []
-    her = get_mlx_client(PERSONA, max_tokens=2048)
+    persona, brainstem_model = _her_models()
+    her = get_mlx_client(persona, max_tokens=2048)
     rows.append({"with": "her worker alone, first turn (warm-up)", **await _turn(her, log, 64)})
     rows.append({"with": "her worker alone", **await _turn(her, log, args.tokens)})
     if args.with_brainstem:
-        brainstem = get_mlx_client(BRAINSTEM, max_tokens=256)
+        brainstem = get_mlx_client(brainstem_model, max_tokens=256)
         await brainstem.generate("Say hello in five words.", max_tokens=16, temperature=0.0, timeout=600)
         rows.append({"with": "her worker, the brainstem's worker loaded and idle", **await _turn(her, log, args.tokens)})
         if args.with_brainstem == "busy":

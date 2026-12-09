@@ -6,6 +6,7 @@ across her 512 units, so unit i and unit i + 64 were driven identically.
 """
 from __future__ import annotations
 
+import logging
 import threading
 from types import SimpleNamespace
 
@@ -46,8 +47,8 @@ def test_one_tick_leaves_no_copies_in_her_substrate(monkeypatch):
     monkeypatch.setattr(bridge, "_get_substrate", lambda: substrate)
     try:
         bridge._integration_tick()
-    except Exception:  # noqa: BLE001 - later steps of the tick need services this test does not build
-        pass
+    except Exception as later:  # noqa: BLE001 - later steps of the tick need services this test does not build
+        logging.getLogger(__name__).debug("the tick stopped at a later step: %s", type(later).__name__)
     blocks = np.asarray(substrate.x).reshape(8, 64)
     assert np.abs(blocks).sum() > 0
     assert not any(np.allclose(blocks[0], blocks[k]) for k in range(1, 8))

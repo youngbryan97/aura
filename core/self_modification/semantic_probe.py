@@ -55,6 +55,18 @@ class _Opaque:
 
 
 _OPAQUE = _Opaque()
+#: What a read that raised gives: nothing is recorded of it.
+_UNREADABLE = object()
+
+
+def _read(read: Callable[[], Any]) -> Any:
+    """What ``read`` gives, or _UNREADABLE where it raises. A part read out of its short-circuit, a name read where it
+    is not bound, an object's fields: any of them may raise anything, and watching must never change what the program
+    does."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - watching must never change what the program does
+        return _UNREADABLE
 
 
 def _plain(value: Any) -> Any:
@@ -129,10 +141,10 @@ def _values_of(parts: Mapping[str, Callable[[], Any]] | None) -> dict[str, Any]:
     """Each part of a condition, evaluated on its own where it can be; a part that raises is left out."""
     out: dict[str, Any] = {}
     for text, read in (parts or {}).items():
-        try:
-            value = _plain(read())
-        except Exception:  # noqa: BLE001 - a part read out of its short-circuit may raise anything; it is left out
+        read_out = _read(read)
+        if read_out is _UNREADABLE:
             continue
+        value = _plain(read_out)
         if value is not _OPAQUE:
             out[text] = value
     return out
@@ -208,14 +220,19 @@ def leave(location: str, scope: Mapping[str, Any], plan: str, record: str) -> in
     return -1 if forced is None or isinstance(forced, bool) else int(forced)
 
 
+def _containers_holding(bound: Any) -> list[str]:
+    """The names of an object's own mutable containers that hold something."""
+    fields = None if isinstance(bound, (type, ModuleType)) else getattr(bound, "__dict__", None)
+    if not isinstance(fields, dict):
+        return []
+    return sorted(name for name, inner in fields.items() if isinstance(name, str) and name.isidentifier()
+                  and isinstance(inner, (MutableMapping, MutableSequence, MutableSet)) and len(inner) > 0)
+
+
 def held(location: str, bound: Any, record: str) -> None:
     """Which of an object's mutable containers hold something just after it was bound (leftover_state.py)."""
-    try:
-        fields = None if isinstance(bound, (type, ModuleType)) else getattr(bound, "__dict__", None)
-        full = sorted(name for name, inner in fields.items() if isinstance(name, str) and name.isidentifier()
-                      and isinstance(inner, (MutableMapping, MutableSequence, MutableSet)) and len(inner) > 0) \
-            if isinstance(fields, dict) else []
-    except Exception:  # noqa: BLE001 - watching an object must never change what the program does
+    full = _read(lambda: _containers_holding(bound))
+    if full is _UNREADABLE:
         return
     _record(record, location, "held", {}, None, _count(record, location), full=full)
 
@@ -236,10 +253,9 @@ def value(location: str, read: Callable[[], Any], scope: Mapping[str, Any], plan
         types: dict[str, str] = {}
         same: list[str] = []
         for text in pure:
-            try:
-                theirs = candidates[text]()
-            except Exception:  # noqa: BLE001 - a candidate read where it is not bound says only that it is not
-                continue
+            theirs = _read(candidates[text])
+            if theirs is _UNREADABLE:
+                continue  # a candidate read where it is not bound says only that it is not
             types[text] = type(theirs).__name__
             if _plain(theirs) is not _OPAQUE and _plain(got) is not _OPAQUE and theirs == got:
                 same.append(text)

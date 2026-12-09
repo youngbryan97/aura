@@ -36,6 +36,9 @@ from core.conversation.request_mood import (
     names_a_thing_without_asking_for_it,
 )
 
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
+
 DIRECTIVES = [
     "Go ask ChatGPT what it thinks about octopus cognition.",
     "Open ChatGPT and have a conversation with it.",
@@ -213,7 +216,7 @@ class TestTheRouterUsesIt:
 @pytest.mark.parametrize(
     "message",
     [
-        "The Pong game at /Users/bryan/aura-demos/pong/pong.html is broken. Fix it, then play it against the computer until you win.",
+        f"The Pong game at {HOME}/aura-demos/pong/pong.html is broken. Fix it, then play it against the computer until you win.",
         "The page at ~/site/index.html is broken. Mend it.",
         "This script is slow. Debug it for me.",
     ],

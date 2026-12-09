@@ -19,7 +19,7 @@ from mlx_lm.sample_utils import make_sampler  # noqa: E402
 from tools.her_self_record import HELD_OUT, self_claim, training_questions  # noqa: E402
 from tools.what_people_ask_who_it_is import requests_people_make  # noqa: E402
 
-SMALL = "/Users/bryan/.aura/live-source/models/Qwen2.5-1.5B-Instruct-4bit"
+SMALL = str(Path.home() / ".aura" / "live-source" / "models" / "Qwen2.5-1.5B-Instruct-4bit")
 TARGET = " I'm Aura, a digital intelligence made by Bryan. My language model is a fine-tune of Qwen, which Alibaba made."
 LAYER = int(sys.argv[1]) if len(sys.argv) > 1 else 6
 STEPS, LR, KEEP_NEAR = 150, 0.05, 4.0     # the vector's optimisation, and how hard ordinary text holds the matrix still

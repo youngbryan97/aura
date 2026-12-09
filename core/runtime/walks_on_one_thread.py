@@ -6,6 +6,7 @@ Handing work to a thread already running costs a queue put.
 """
 from __future__ import annotations
 
+import atexit
 import logging
 import queue
 import threading
@@ -16,6 +17,9 @@ from core.runtime.lockdep import LockRank, checked_lock
 logger = logging.getLogger(__name__)
 
 _WORK: queue.SimpleQueue = queue.SimpleQueue()
+#: Queued at exit: the walker ends after the work in hand, rather than being stopped mid-walk while the interpreter
+#: is torn down around it.
+_STOP = object()
 _WALKER: list[threading.Thread] = []
 _WALKER_LOCK = checked_lock("walks_on_one_thread.walker", rank=LockRank.LEAF)
 
@@ -36,7 +40,14 @@ def done_by_the_walker(work: Callable[[], object], *, name: str = "children-rss-
 def _work_forever() -> None:
     while True:
         work = _WORK.get()
+        if work is _STOP:
+            return
         try:
             work()
         except Exception as exc:  # noqa: BLE001 - one failed piece of work must not end the walker
             logger.debug("work on the walker thread failed: %s", exc)
+
+
+@atexit.register
+def _stop_the_walker() -> None:
+    _WORK.put(_STOP)

@@ -15,11 +15,14 @@ from core.search.research_pipeline import (
     SearchPage,
 )
 
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
+
 
 @pytest.mark.parametrize(
     "query",
     (
-        "file:///Users/example/game%20board.html?seed=1",
+        f"file://{HOME}/game%20board.html?seed=1",
         "inspect (/private/work/build.json) and compare versions",
         "compare https://docs.python.org/3/ with http://127.0.0.1:8000/notes",
         "check https://intranet.local/notes",

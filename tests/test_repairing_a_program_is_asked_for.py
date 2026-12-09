@@ -1,12 +1,16 @@
 """A request to mend somebody's program reaches the repair, and names the file it means."""
 from __future__ import annotations
 
+from pathlib import Path
 import re
 
 import pytest
 
 from core.skills.default_trigger_patterns import default_trigger_patterns
 from core.skills.repairing_a_program import the_file_named_in
+
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
 
 pytestmark = pytest.mark.unit
 
@@ -18,7 +22,7 @@ def _routes(message: str) -> list[str]:
 @pytest.mark.parametrize(
     "message",
     [
-        "The Pong game at /Users/bryan/Desktop/pong/pong.html is broken. Fix it, then play it against the computer until you win.",
+        f"The Pong game at {HOME}/Desktop/pong/pong.html is broken. Fix it, then play it against the computer until you win.",
         "Can you fix this game? It is at ~/Desktop/pong/pong.html",
         "repair the broken page ~/work/index.html",
     ],
@@ -34,7 +38,7 @@ def test_her_own_bug_does_not():
 @pytest.mark.parametrize(
     ("message", "path"),
     [
-        ("The Pong game at /Users/bryan/Desktop/pong/pong.html is broken.", "/Users/bryan/Desktop/pong/pong.html"),
+        (f"The Pong game at {HOME}/Desktop/pong/pong.html is broken.", f"{HOME}/Desktop/pong/pong.html"),
         ("fix ~/games/pong.html, please", "~/games/pong.html"),
         ("open file:///tmp/x/game.html and fix it", "/tmp/x/game.html"),
         ("fix my game", ""),

@@ -194,13 +194,13 @@ async def _joined_cleanup(inputs: PixelExperimentInputs, ack_s: float) -> tuple[
     cleanup = asyncio.create_task(_cleanup_collection(inputs, ack_s, inputs._collector))
     inputs._cleanup = cleanup
     cancelled = False
+    # Waited for and never cancelled with this task: asyncio.wait neither cancels what it waits for nor raises what
+    # it raised, which cleanup.result() reports below.
     while not cleanup.done():
         try:
-            await asyncio.shield(cleanup)
+            await asyncio.wait({cleanup})
         except asyncio.CancelledError:
             cancelled = True
-        except Exception:  # noqa: BLE001 - consume and report the finished cleanup's exception below
-            break
     try:
         return cleanup.result(), cancelled
     except asyncio.CancelledError:

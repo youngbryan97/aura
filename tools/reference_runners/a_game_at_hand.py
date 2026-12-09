@@ -69,7 +69,7 @@ def _served(bundle: Path) -> tuple[ThreadingHTTPServer, str, dict[int, dict]]:
 
     class _Quietly(BundleHandler):
         def log_message(self, *_args: Any) -> None:
-            pass
+            """Says nothing: a line for every file the page asks for would bury the run's own."""
 
     directory = bundle.expanduser().resolve()
     manifest = check_bundle(directory)

@@ -12,6 +12,9 @@ import pytest
 
 from core.perception import browser_presence as presence
 
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,7 +31,7 @@ def test_activity_never_exports_page_secrets():
     payload = presence.activity_payload("reading", "started", "https://name:password@example.org/private/account?secret=123#message", False)
     assert payload["url"] == "https://example.org"
     assert not list(presence.activity_keeps_page_secrets_local())
-    for url in ("file:///Users/bryan/private.txt", "about:blank", "https://[broken"):
+    for url in (f"file://{HOME}/private.txt", "about:blank", "https://[broken"):
         assert presence.activity_payload("reading", "completed", url, False)["url"] == ""
     with pytest.raises(ValueError):
         presence.activity_payload("run script", "started", "https://example.org", False)

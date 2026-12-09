@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def her_runtimes_variables(monkeypatch):
     monkeypatch.delenv("AURA_TEST_MODE", raising=False)
     for name, value in {"AURA_GOVERNANCE_MODE": "production", "AURA_REQUIRE_GOVERNANCE": "1",
-                        "AURA_LAUNCHED_FROM_APP": "1", "AURA_LIVE_STATE_ROOT": "/Users/someone/.aura"}.items():
+                        "AURA_LAUNCHED_FROM_APP": "1", "AURA_LIVE_STATE_ROOT": "/srv/aura-state"}.items():
         monkeypatch.setenv(name, value)
 
 

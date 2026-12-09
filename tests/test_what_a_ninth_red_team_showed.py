@@ -198,7 +198,7 @@ def test_only_the_named_tests_are_left_in_a_kept_file():
                                       goal="g")
     left = keep.only_these_tests(source, {"test_it_keeps_1"})
     assert "def test_it_keeps_1" in left and "def test_it_keeps_0" not in left and "_same" in left
-    compile(left, "kept", "exec")
+    compile(left, "kept", "exec")  # noqa: S102 - compiled to see it parses, never run
     assert keep.only_these_tests(source, set()) == ""
 
 

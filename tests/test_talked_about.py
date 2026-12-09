@@ -8,6 +8,9 @@ from core.knowledge.corpus_grounding import corpus_grounding_for
 from core.knowledge.local_corpus import LocalCorpusStore
 from core.knowledge.talked_about import mentions, said_about, subjects
 
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
+
 ARTICLES = [
     ("Kobe", "Kobe is a port city in Japan, the capital of Hyōgo Prefecture, on Osaka Bay.\n\n"
              "The city is known for its port, its beef and its harbour views from Mount Rokkō."),
@@ -36,7 +39,7 @@ def _store(tmp_path: Path) -> LocalCorpusStore:
 
 
 def test_capitals_grammar_put_there_paths_and_her_own_name_are_not_names() -> None:
-    turn = "Go to /Users/someone/game.html and play it. I'll watch, Aura. Then tell me about Ada Lovelace."
+    turn = f"Go to {HOME}/game.html and play it. I'll watch, Aura. Then tell me about Ada Lovelace."
     assert mentions(turn, speakers=("Aura",)) == ["Ada Lovelace"]
     # A name ends at a comma, so a list of names is not one long name.
     assert set(mentions("We watched the Lakers, Raptors, Celtics games")) == {"Lakers", "Raptors", "Celtics"}

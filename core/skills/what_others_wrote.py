@@ -113,14 +113,16 @@ async def _what_fans_wrote(client: Any, thing: str, worlds: list[str], on_its_pa
             answer = await client.get(f"{api}?action=query&list=search&srsearch={urllib.parse.quote(thing)}&format=json"
                                       "&srlimit=5", seconds=min(left(), 6.0))
             hits = answer.json().get("query", {}).get("search") or [] if answer.status_code == 200 else []
-        except Exception:  # noqa: BLE001 - no wiki by that name, or none that answers a program
+        except Exception as exc:  # noqa: BLE001 - no wiki by that name, or none that answers a program
+            logger.debug("the %s wiki gave no search: %s", world, type(exc).__name__)
             continue
         for hit in hits[:PAGES_A_WIKI]:
             title = str(hit.get("title") or "")
             try:
                 page = (await client.get(f"{api}?action=parse&page={urllib.parse.quote(title)}&prop=text&format=json"
                                          "&formatversion=2", seconds=min(left(), 6.0))).json()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - a page that will not parse is passed over
+                logger.debug("the %s wiki's page %r gave no text: %s", world, title[:80], type(exc).__name__)
                 continue
             words = " ".join(_plain((page.get("parse") or {}).get("text") or "").split()[:WORDS_KEPT])
             if words and on_its_page(thing, title, words):

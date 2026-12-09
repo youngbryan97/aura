@@ -143,6 +143,17 @@ def _emit(*event: Any) -> None:
         _pipe.write(_DUMPS([_mark, *event]) + "\n")
     except (OSError, ValueError, TypeError, AttributeError):
         pass  # a pipe the run cannot write to leaves the parent with less evidence, never a different verdict
+
+
+#: What the witness could not do, by what it was doing, counted. Its handlers inside the run must never raise into the
+#: code it watches; this is how what they could not do still reaches the parent, which keeps it as evidence it lacks.
+_unwatched: dict[str, int] = {}
+
+
+def _could_not_watch(what: str) -> None:
+    _unwatched[what] = _unwatched.get(what, 0) + 1
+
+
 _counts: dict[tuple[str, str, str], int] = {}
 _open: dict[int, tuple[str, str, int]] = {}
 
@@ -287,7 +298,7 @@ def _key_of(code: Any, frame: Any) -> tuple[str, str, int]:
     try:
         _keep_the_input(code, frame, names)
     except Exception:  # noqa: BLE001 - watching a call must never change what the call does
-        pass
+        _could_not_watch("keep a call's input")
     arguments = ",".join(str(_text(frame.f_locals.get(name))) for name in names if name not in ("self", "cls"))
     test = _test()
     count = _counts.get((test, code.co_qualname, arguments), 0) + 1
@@ -422,7 +433,7 @@ def _vary(code: Any, arguments: dict[str, Any], test: str, globals_: dict[str, A
                 try:
                     setattr(attribute[0], attribute[1], attribute[3])
                 except Exception:  # noqa: BLE001 - an attribute that cannot be put back is left as it is
-                    pass
+                    _could_not_watch("put back an attribute a varied call changed")
             _varying[0] = False
         _emit("varied", f"{test}|{code.co_qualname}|{count}|{label}", outcome)
 
@@ -440,7 +451,7 @@ def _started(code: Any, _offset: int) -> Any:
         try:
             _hold(code, frame)
         except Exception:  # noqa: BLE001 - watching a call must never change what the call does
-            pass
+            _could_not_watch("hold a call to vary")
     return None
 
 
@@ -538,5 +549,7 @@ def pytest_sessionfinish(session: Any, exitstatus: Any) -> None:
         real["free_tool_id"](_TOOL)
     except ValueError:
         whole = False
+    for what, count in sorted(_unwatched.items()):
+        _emit("unwatched", what, count)
     _emit("whole", whole)
     _emit("done")

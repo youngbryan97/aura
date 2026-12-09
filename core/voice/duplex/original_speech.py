@@ -106,7 +106,9 @@ class OriginalSpeech:
                 raise ValueError("Original voice reference changed")
             worker = Path(__file__).resolve().parents[3] / "tools/voice/original_speech_worker.py"
             environment = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-            self.process = subprocess.Popen(
+            # Spawned here, not by the gateway: it takes a model worker only through the async lane
+            # reservation, and this one starts synchronously and stays up beside the cortex.
+            self.process = subprocess.Popen(  # noqa: S603
                 [str(self.python), "-u", str(worker), str(self.manifest)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 bufsize=0, env=environment,

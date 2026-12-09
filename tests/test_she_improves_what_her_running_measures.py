@@ -100,7 +100,7 @@ def test_her_change_is_made_loaded_and_then_judged_by_the_same_measurement(her_s
     assert made and made[0]["status"] == "merged", made
     assert made[0]["loaded"]["functions"] == ["tidy"]
     assert "gc.collect(1)" in (her_source / "planted_gc" / "keeper.py").read_text()
-    assert keeper.tidy.__code__.co_consts != compile(_KEEPER, "k", "exec").co_consts, "the running process runs it"
+    assert keeper.tidy.__code__.co_consts != compile(_KEEPER, "k", "exec").co_consts, "the running process runs it"  # noqa: S102
     slug = made[0]["slug"]
     loaded_at = goals.load(slug).offer["loaded"]["at"]
 

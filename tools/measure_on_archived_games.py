@@ -24,6 +24,7 @@ ended in the game's own words, and what she said while playing.
 """
 from __future__ import annotations
 
+import logging
 import argparse
 import asyncio
 import hashlib
@@ -108,7 +109,8 @@ async def _pictured(browser: object, trace: Path, number: int, began: float) -> 
             continue
         try:
             await page.screenshot(path=str(trace / f"game{number}_{int(time.monotonic() - began):04d}s.png"))
-        except Exception:  # noqa: BLE001 - a picture missed is one fewer to watch
+        except Exception as exc:  # noqa: BLE001 - a picture missed is one fewer to watch
+            logging.getLogger(__name__).info("game %s: a picture was missed: %s", number, type(exc).__name__)
             continue
 
 
@@ -193,8 +195,8 @@ async def _one(number: int, address: str, minutes: float, visible: bool, trace: 
         if trace is not None:
             try:
                 await browser.page.screenshot(path=str(trace / f"game{number}_end.png"))
-            except Exception:  # noqa: BLE001 - no last picture is still a result
-                pass
+            except Exception as exc:  # noqa: BLE001 - no last picture is still a result
+                logging.getLogger(__name__).info("game %s: no last picture: %s", number, type(exc).__name__)
             logging.getLogger().removeHandler(kept)
             kept.close()
         await browser.close()

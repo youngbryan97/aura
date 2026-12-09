@@ -77,12 +77,17 @@ def _one(answer: str, truth: str) -> bool:
     if _truthy(theirs) is not None:
         return _truthy(mine) is not None and _truthy(mine) == _truthy(theirs)
     for form in (theirs, theirs.replace("**", "^").replace("*", "")):
-        try:
-            if grade_answer(mine, form):
-                return True
-        except Exception:  # noqa: BLE001 - a grader that cannot read an answer has not accepted it
-            continue
+        if _accepts(grade_answer, mine, form):
+            return True
     return False
+
+
+def _accepts(grade_answer, mine, form) -> bool:
+    """Whether the grader accepts the answer: one that cannot read it has not."""
+    try:
+        return bool(grade_answer(mine, form))
+    except Exception:  # noqa: BLE001 - a grader that cannot read an answer has not accepted it
+        return False
 
 
 def fair(text: str, truth: object) -> bool:

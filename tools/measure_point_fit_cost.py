@@ -30,7 +30,7 @@ def measure(baseline: str, pictures: int) -> dict:
     tree = ast.parse(code)
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_refine')
     namespace = dict(source.__dict__)
-    exec(compile(ast.Module(body=[function], type_ignores=[]), f'{baseline}:{path}', 'exec'), namespace)
+    exec(compile(ast.Module(body=[function], type_ignores=[]), f'{baseline}:{path}', 'exec'), namespace)  # noqa: S102
     previous, current = namespace['_refine'], source._refine
     frames = [render(center=(150+20*math.sin(i*.12), 100+10*math.cos(i*.13)), angle=.12*math.sin(i*.2))
               for i in range(pictures)]

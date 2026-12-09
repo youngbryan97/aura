@@ -156,7 +156,7 @@ def as_it_would_run(source: str, filename: str) -> CodeType:
     """``source`` compiled as a process that imported it would have, and none of it run: what her source says is held
     beside what she is running by this. It takes nothing from the module that asks, such as what that imports from
     ``__future__``, which would make different code of the same source. Raises where it does not compile."""
-    return compile(source, filename, "exec", dont_inherit=True)
+    return compile(source, filename, "exec", dont_inherit=True)  # noqa: S102 - compared with what runs, never run
 
 
 def _running_function(module: Any, qualname: str) -> FunctionType | None:

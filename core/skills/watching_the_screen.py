@@ -600,9 +600,13 @@ def _close_the_tab_it_opened_in(bundle: str, tab: dict[str, str] | None, url: st
         return False
     script = script.replace("{bundle}", bundle).replace("{index}", tab["index"]).replace("{window}", tab["window"])
     try:
+        from core.runtime.subprocess_gateway import get_subprocess_gateway
+
+        # An effect on their desktop, under the scope that governs one, as the link was opened.
         with on_their_desktop("the tab the video played in, closed now it is over"):
-            done = subprocess.run(["/usr/bin/osascript", "-e", script.replace("{host}", host)],
-                                  capture_output=True, text=True, timeout=5.0)
+            done = get_subprocess_gateway().run(["/usr/bin/osascript", "-e", script.replace("{host}", host)],
+                                                timeout=5.0, source="watching_the_screen.close_tab",
+                                                accelerator_capability="none")
     except (OSError, subprocess.SubprocessError) as why:
         logger.info("the tab it played in could not be closed: %s", why)
         return False

@@ -181,6 +181,29 @@ class TestPassOnlyConstructorsAreJudgedByShape:
             "def nothing():\n    pass\n", "tests/probe.py"
         )
 
+    def test_a_stand_in_written_inside_a_test_may_be_pass_only(self) -> None:
+        """A ``save`` written inside a test to be monkeypatched in is a double without a class."""
+        source = "def test_it():\n    async def save(value):\n        pass\n"
+        assert "pass_only_function" not in self._findings(source, "tests/probe.py")
+        assert "pass_only_function" in self._findings(source)
+
+
+class TestARoundTripIsNotUntrustedBytes:
+    """``pickle.loads(pickle.dumps(x))`` unpickles bytes the same line made."""
+
+    @staticmethod
+    def _findings(source: str, rel: str = "tests/probe.py") -> list[str]:
+        return TestPassOnlyConstructorsAreJudgedByShape._findings(source, rel)
+
+    def test_a_round_trip_is_not_reported(self) -> None:
+        assert "unsafe_deserialization" not in self._findings("import pickle\npickle.loads(pickle.dumps(1))\n")
+
+    def test_bytes_from_anywhere_else_still_are(self) -> None:
+        for source in ("import pickle\npickle.loads(data)\n",
+                       "import pickle\npickle.loads(open('f', 'rb').read())\n",
+                       "import pickle\npickle.load(stream)\n"):
+            assert "unsafe_deserialization" in self._findings(source), source
+
 
 class TestARegexIsRecognisedByItsValue:
     """The scanner asked what the constant was CALLED, not what it held.

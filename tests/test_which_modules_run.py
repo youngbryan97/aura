@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 
 def _module(name: str, source: str) -> types.ModuleType:
     module = types.ModuleType(name)
-    exec(compile(source, f"<{name}>", "exec"), module.__dict__)
+    exec(compile(source, f"<{name}>", "exec"), module.__dict__)  # noqa: S102 - the test's own module source
     sys.modules[name] = module
     return module
 

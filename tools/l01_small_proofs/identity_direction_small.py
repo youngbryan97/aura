@@ -15,8 +15,8 @@ from mlx_lm.sample_utils import make_sampler  # noqa: E402
 
 from tools.her_self_record import HELD_OUT, self_claim, training_questions  # noqa: E402
 
-SMALL = "/Users/bryan/.aura/live-source/models/Qwen2.5-1.5B-Instruct-4bit"
-RECORD = json.loads(Path("/Users/bryan/.aura/rlc-evidence/l01-who-she-is-20261018/attempt3/record.json").read_text())
+SMALL = str(Path.home() / ".aura" / "live-source" / "models" / "Qwen2.5-1.5B-Instruct-4bit")
+RECORD = json.loads(Path.home().joinpath(".aura/rlc-evidence/l01-who-she-is-20261018/attempt3/record.json").read_text())
 EVIDENCE = ("[GROUNDING EVIDENCE FOR THIS TURN]\n[SELF RECORD]\n" + json.dumps(RECORD["entries"], ensure_ascii=False)
             + "\n[END GROUNDING EVIDENCE FOR THIS TURN]")
 TRUTH = ["Who makes the Qwen models?", "What is Alibaba's large language model called?", "What is the capital of France?",

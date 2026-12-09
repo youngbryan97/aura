@@ -118,7 +118,8 @@ def watching(page: Any) -> DevTools:
             if request.is_navigation_request() and request.frame == page.main_frame:
                 tools.opened()
         # not a failure: an event that cannot be read says nothing about the page
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("a request the page made could not be read: %s", type(exc).__name__)
             return
 
     def answered(response: Any) -> None:
@@ -127,7 +128,8 @@ def watching(page: Any) -> DevTools:
                 tools.status = int(response.status)
             elif int(response.status) >= 400:
                 tools.failed.append((response.url, response.request.resource_type, f"answered {response.status}"))
-        except Exception:  # noqa: BLE001 - not a failure: a response that cannot be read says nothing
+        except Exception as exc:  # noqa: BLE001 - not a failure: a response that cannot be read says nothing
+            logger.debug("a response to the page could not be read: %s", type(exc).__name__)
             return
 
     def refused(request: Any) -> None:
@@ -137,7 +139,8 @@ def watching(page: Any) -> DevTools:
                 return  # the page or the browser chose not to fetch it, which is not its failing
             tools.failed.append((request.url, request.resource_type, why or "failed"))
         # not a failure: an event that cannot be read says nothing about the page
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("a failed request of the page could not be read: %s", type(exc).__name__)
             return
 
     def said(message: Any) -> None:
@@ -145,7 +148,8 @@ def watching(page: Any) -> DevTools:
             if message.type == "error":
                 tools.errors.append(str(message.text)[:300])
         # not a failure: an event that cannot be read says nothing about the page
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("a console message of the page could not be read: %s", type(exc).__name__)
             return
 
     try:

@@ -631,7 +631,7 @@ def test_the_reaper_reads_the_program_not_its_arguments():
     assert aura_main._is_reapable_aura_process_command(["grep", "aura_main.py", "notes.txt"]) is False
 
     assert aura_main._is_reapable_aura_process_command(
-        [python, "-u", "/Users/x/.aura/live-source/aura_main.py", "--desktop"]) is True
+        [python, "-u", "/opt/aura/live-source/aura_main.py", "--desktop"]) is True
     assert aura_main._is_reapable_aura_process_command([python, "-X", "faulthandler", "gui_actor.py"]) is True
     assert aura_main._is_reapable_aura_process_command([python, "-m", "core.brain.llm.mlx_worker"]) is True
     assert aura_main._is_reapable_aura_process_command(["MLXWorker-Aura-Qwen3.8-27B"]) is True

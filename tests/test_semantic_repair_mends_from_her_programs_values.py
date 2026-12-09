@@ -379,5 +379,5 @@ def test_a_condition_written_over_several_lines_is_a_place_like_any_other(tmp_pa
     joined = [p for p in places if p.kind == "cond" and "samples < 2" in p.text]
     assert joined and joined[0].text == "least <= 0 or samples < 2 or not values"
     probed = instrumented(source, places, plan=tmp_path / "plan.json", record=tmp_path / "record.jsonl")
-    compile(probed, "m.py", "exec")
+    compile(probed, "m.py", "exec")  # noqa: S102 - compiled to see it parses, never run
     assert any(p.kind == "cond" and p.text == "len(recent) < 3" for p in places)

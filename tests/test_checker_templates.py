@@ -55,7 +55,7 @@ class _User:
 def _run(source: str, call: str):
     namespace: dict = {}
     exec(compile(source, "checked.py", "exec"), namespace)  # noqa: S102 - the changed source, run to see it mends
-    return eval(call, {**namespace, "_User": _User})  # noqa: S307 - the planted call, as the fault made it
+    return eval(call, {**namespace, "_User": _User})  # noqa: S102, S307 - the planted call, as the fault made it
 
 
 def _line_of(text: str) -> int:
@@ -72,17 +72,18 @@ def _line_of(text: str) -> int:
 def test_a_checker_mends_the_fault_and_keeps_what_did_not_fail(error, at, fault, ordinary):
     changes = list(checker_changes_at(_SOURCE, _line_of(at), error))
     assert changes, f"no checker for {error} at {at!r}"
-    mending = []
+    mending, refused = [], []
     for name, changed in changes:
         ast.parse(changed)
         try:
             _run(changed, fault)
-        except Exception:  # noqa: BLE001 - a candidate that does not mend is the tests' to refuse
+        except Exception as still:  # noqa: BLE001 - a candidate that does not mend is the tests' to refuse
+            refused.append((name, type(still).__name__))
             continue
         call, gave = ordinary
         assert _run(changed, call) == gave, (name, changed)
         mending.append(name)
-    assert mending, [name for name, _ in changes]
+    assert mending, refused
 
 
 def test_a_guard_never_makes_a_raise_or_a_return_conditional():

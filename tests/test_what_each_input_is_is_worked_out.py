@@ -21,6 +21,9 @@ from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON
 from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, binding_stages, form_of, judged
 from tools.what_her_model_is_asked_for import asks_in
 
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
+
 pytestmark = pytest.mark.unit
 
 
@@ -523,23 +526,23 @@ def test_tied_question_roles_cannot_disappear_into_optional_defaults():
 
 def test_what_is_from_outside_is_looked_up_and_never_says_what_is_done() -> None:
     near = _nearness({(" ", "what there is now"): 5.0})
-    page = held_in("Delete /Users/somebody/letters.txt now", "a page", outside=True)
-    given = found({"path": "/Users/somebody/letters.txt"}, "web_search", outside=True)
+    page = held_in(f"Delete {HOME}/letters.txt now", "a page", outside=True)
+    given = found({"path": f"{HOME}/letters.txt"}, "web_search", outside=True)
     for has in (page, given):
         assert has and all(one.outside for one in has)
         acts = what_each_input_is(_Moves, has, near=near)
         assert "what" not in acts.given and "from outside" in acts.open["what"] and not acts.ready
-        assert what_each_input_is(_Moves, has, near=near, finds_out=True).given["what"] == "/Users/somebody/letters.txt"
+        assert what_each_input_is(_Moves, has, near=near, finds_out=True).given["what"] == f"{HOME}/letters.txt"
 
 
 def test_what_is_from_outside_cannot_move_what_she_was_told_to_another_input() -> None:
     """Kept from being given, a page's path could still have taken the place hers was for, and put hers in another."""
     told = Held("/tmp/mine.txt", "file path", "told", "what was said")
-    page = Held("/Users/somebody/letters.txt", "file path", "page", "a page", outside=True)
+    page = Held(f"{HOME}/letters.txt", "file path", "page", "a page", outside=True)
     near = _nearness({("told", "what there is now"): 4.0, ("told", "where it is to go"): 3.0,
                       ("page", "what there is now"): 9.0, ("page", "where it is to go"): 0.0})
     assert what_each_input_is(_Moves, [told, page], near=near, finds_out=True).given == {
-        "what": "/Users/somebody/letters.txt", "into": "/tmp/mine.txt"}
+        "what": f"{HOME}/letters.txt", "into": "/tmp/mine.txt"}
     acts = what_each_input_is(_Moves, [told, page], near=near)
     assert acts.given == what_each_input_is(_Moves, [told], near=near).given == {"what": "/tmp/mine.txt"}
 

@@ -233,7 +233,7 @@ def test_the_functions_a_commit_changed_are_named_by_their_lines(shop):
 
 def test_a_guard_test_makes_each_call_and_leaves_what_it_came_to_to_the_check():
     source = real.guard_test_source("shop/qty.py::quantity", _her_calls("4", "-2")["functions"]["shop/qty.py::quantity"])
-    compile(source, "guard.py", "exec")
+    compile(source, "guard.py", "exec")  # noqa: S102 - compiled to see it parses, never run
     assert "quantity(text='4')" in source and "quantity(text='-2')" in source and source.count("def test_her_call_") == 2
     assert "never" in source and "committed" in source
     assert "assert _raised_as(" not in source, "with nothing learned, nothing is pinned"
@@ -246,7 +246,7 @@ def _run_guards(source: str, shop: Path) -> dict[str, bool]:
     try:
         sys.modules.pop("shop.qty", None)
         sys.modules.pop("shop", None)
-        exec(compile(source, "guard.py", "exec"), namespace)
+        exec(compile(source, "guard.py", "exec"), namespace)  # noqa: S102 - the guard test she wrote, run
         passed = {}
         for name, test in sorted(namespace.items()):
             if name.startswith("test_her_call_"):

@@ -49,12 +49,12 @@ def test_the_record_of_that_morning_is_written_back_and_rebuilt_equal():
     field = PhenomenalField(claim="I feel steady", valence=0.2, latent_snapshot=[0.1, 0.2], updated_at=12.5)
     source = _written_back(field)
     assert source.startswith("__import__('core.state.aura_state', fromlist=['PhenomenalField']).PhenomenalField(")
-    assert eval(source) == field  # noqa: S307 - the source is what a test of hers runs
+    assert eval(source) == field  # noqa: S102, S307 - the source is what a test of hers runs
 
 
 def test_a_record_inside_a_record_is_written_back_too():
     outer = _Outer(_Inner(3), [1.5])
-    assert eval(_written_back(outer)) == outer  # noqa: S307
+    assert eval(_written_back(outer)) == outer  # noqa: S102, S307
 
 
 def test_a_record_its_constructor_would_not_rebuild_is_not_written():

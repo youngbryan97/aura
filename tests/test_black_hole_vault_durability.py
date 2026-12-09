@@ -127,7 +127,7 @@ def test_vault_mutation_does_not_wait_with_its_lock_held(monkeypatch):
             def work():
                 try:
                     observed.set_result(fn(*args))
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 - handed to the future, which raises it for the waiter
                     observed.set_exception(exc)
 
             workers.submit(work)

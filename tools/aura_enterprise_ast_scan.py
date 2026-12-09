@@ -235,7 +235,7 @@ def is_retirement_tombstone(
 
 
 def is_test_double_method(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, rel: str, enclosing: object
+    node: ast.FunctionDef | ast.AsyncFunctionDef, rel: str, enclosing: object, *, nested: bool = False
 ) -> bool:
     """A stand-in object's method that does nothing, inside the tests.
 
@@ -245,11 +245,26 @@ def is_test_double_method(
     be exactly this. The same reasoning already excludes tests from the
     raise-only rule.
 
-    Methods only. A pass-only function at module level in a test is still a
-    test somebody stopped writing, and is still reported.
+    Methods, and functions written inside a test to hand to the code under it
+    (a ``save`` that keeps nothing, monkeypatched in): both are stand-ins. A
+    pass-only function at module level in a test is still a test somebody
+    stopped writing, and is still reported.
     """
 
-    return bool(rel.startswith("tests/") and enclosing is not None)
+    return bool(rel.startswith("tests/") and (enclosing is not None or nested))
+
+
+def loads_what_it_just_dumped(node: ast.Call) -> bool:
+    """``pickle.loads(pickle.dumps(value))``: a round trip of bytes made in the same expression.
+
+    Unpickling is a hazard because the bytes may come from somebody else. These come from the line itself, and the
+    round trip is how a test proves a value survives a process boundary; all eight findings of 9 December 2026 were
+    this shape. Bytes from anywhere else, a variable, a file, a socket, are still reported.
+    """
+    if len(node.args) != 1 or node.keywords:
+        return False
+    inner = node.args[0]
+    return isinstance(inner, ast.Call) and dotted_call_name(inner) in {"pickle.dumps", "dill.dumps"}
 
 
 def is_deliberate_refusal(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -625,7 +640,7 @@ class AstGate(ast.NodeVisitor):
             and isinstance(body[0], ast.Pass)
             and not is_abstract_function(node)
             and not is_deliberate_constructor_override(node, self._enclosing)
-            and not is_test_double_method(node, self.rel, self._enclosing)
+            and not is_test_double_method(node, self.rel, self._enclosing, nested=bool(self._scopes))
         ):
             self.add(
                 "high" if is_production(self.rel) else "medium",
@@ -665,7 +680,7 @@ class AstGate(ast.NodeVisitor):
             and isinstance(body[0], ast.Pass)
             and not is_abstract_function(node)
             and not is_deliberate_constructor_override(node, self._enclosing)
-            and not is_test_double_method(node, self.rel, self._enclosing)
+            and not is_test_double_method(node, self.rel, self._enclosing, nested=bool(self._scopes))
         ):
             self.add(
                 "high" if is_production(self.rel) else "medium",
@@ -741,7 +756,7 @@ class AstGate(ast.NodeVisitor):
                 # for the same reason: blessing a whole file also blesses
                 # every spawn added to it later.
                 self.add("high", "subprocess_usage_review", node, name)
-        if name in {"dill.load", "dill.loads", "pickle.load", "pickle.loads"}:
+        if name in {"dill.load", "dill.loads", "pickle.load", "pickle.loads"} and not loads_what_it_just_dumped(node):
             self.add(
                 "critical" if is_production(self.rel) else "high",
                 "unsafe_deserialization",

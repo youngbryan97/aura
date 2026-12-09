@@ -8,11 +8,6 @@ import pytest
 from core.brain.symbolic_sandbox import SymbolicSandbox, get_symbolic_sandbox
 
 _HOME = str(Path.home())
-_PROBE = Path("/tmp/aura_sandbox_escape_probe")
-
-
-def _escaped() -> bool:
-    return _PROBE.exists()
 
 
 @pytest.mark.asyncio
@@ -27,7 +22,7 @@ async def test_runs_pure_computation():
 
 
 @pytest.mark.asyncio
-async def test_os_runs_inside_the_boundary_and_reaches_only_its_scratch():
+async def test_os_runs_inside_the_boundary_and_reaches_only_its_scratch(tmp_path):
     """LIVE 17 November 2026: `import os` for os.path.splitext was refused by a list of module names, nothing ran, and
     her reply said it had. The kernel boundary is what contains a script."""
     sbx = SymbolicSandbox(timeout=15.0)
@@ -37,8 +32,9 @@ async def test_os_runs_inside_the_boundary_and_reaches_only_its_scratch():
 
     home = await sbx.run(f"import os\nprint(os.listdir({_HOME!r}))")  # its own HOME is the scratch
     assert not home.ok and not home.refused and "PermissionError" in (home.traceback + home.stderr)
-    shell = await sbx.run("import os\nprint(os.system('touch /tmp/aura_sandbox_escape_probe'))")
-    assert shell.stdout.strip() != "0" and not _escaped(), "no exec but the interpreter"
+    probe = tmp_path / "escape_probe"  # a name no earlier run could have left behind
+    shell = await sbx.run(f"import os\nprint(os.system('touch {probe}'))")
+    assert shell.stdout.strip() != "0" and not probe.exists(), "no exec but the interpreter"
 
 
 @pytest.mark.asyncio

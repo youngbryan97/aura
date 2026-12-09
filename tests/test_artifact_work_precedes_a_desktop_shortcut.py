@@ -1,9 +1,13 @@
 """A compound task reaches its declared artifact owner before desktop fallback."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from core.intent.capability_selection import artifact_capability_precedes_desktop
+
+#: A person's own folder, wherever this runs: what they name is in it.
+HOME = str(Path.home())
 
 
 def _catalogue(owner="mend_external_source"):
@@ -36,7 +40,7 @@ def test_the_live_compound_request_cannot_become_generic_os_automation(monkeypat
     engine = SimpleNamespace(skills=_catalogue())
     monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None:
                         engine if name == "capability_engine" else original(name, default=default))
-    request = "Fix the broken game at /Users/bryan/aura-demos/pong/pong.html, then play it for three attempts to show the repair works."
+    request = f"Fix the broken game at {HOME}/aura-demos/pong/pong.html, then play it for three attempts to show the repair works."
     assert not looks_like_desktop_objective(request)
     assert not _desktop_objective_self_sufficient_without_cognitive_text(request)
     assert looks_like_desktop_objective("Open Calculator and click its controls.")

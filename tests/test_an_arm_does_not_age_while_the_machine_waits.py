@@ -68,7 +68,7 @@ def test_an_arm_reads_the_same_after_the_machine_waited(monkeypatch, tmp_path: P
         async def arm(wait: float) -> np.ndarray:
             runtime.restore(snapshot)
             # Blocking on purpose: the machine is slow, and nothing else runs.
-            time.sleep(wait)
+            time.sleep(wait)  # noqa: ASYNC251
             frames = await runtime.turn_once(by_name["memory"])
             return np.vstack([frame.vector() for frame in frames])
 

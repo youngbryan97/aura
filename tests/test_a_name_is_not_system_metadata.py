@@ -40,3 +40,8 @@ def test_a_reply_that_names_the_person_is_sent_as_written(scrubber, text):
 ])
 def test_a_path_a_login_or_a_secret_is_still_taken_out(scrubber, text, kept_out):
     assert kept_out not in scrubber.scrub_text(text)
+
+
+def test_the_home_named_in_a_path_is_taken_out(scrubber):
+    scrubbed = scrubber.scrub_text("the log is in /Users/alex/logs/run.log; I work in /Users/alex/work/project")
+    assert "/Users/alex" not in scrubbed

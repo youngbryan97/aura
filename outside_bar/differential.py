@@ -355,6 +355,16 @@ def _held_around(path: str, made: Any) -> str:
     return _shown(held)
 
 
+#: What this run could not do, by what it was doing, counted. A handler here must never raise into the code under test;
+#: this is how what it could not do still reaches the parent, as a row with no name, which keeps it as evidence it
+#: lacks.
+_UNWATCHED: dict[str, int] = {}
+
+
+def _could_not_watch(what: str) -> None:
+    _UNWATCHED[what] = _UNWATCHED.get(what, 0) + 1
+
+
 def _kept_state(path: str) -> list[tuple[Any, str, Any]]:
     """A copy of what the module and its classes hold just after import, to start every call from."""
     kept = []
@@ -363,12 +373,12 @@ def _kept_state(path: str) -> list[tuple[Any, str, Any]]:
             try:
                 kept.append((place, name, _DEEPCOPY(value)))
             except Exception:  # noqa: BLE001 - what cannot be copied is left as each call leaves it
-                continue
+                _could_not_watch("copy a module's name to start each call from")
     for _, cell in _cells_around(path, None):  # a cell, or the object a bound method holds, is put back in place
         try:
             kept.append((cell, None, _DEEPCOPY(_in_cell(cell))))
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception:  # noqa: BLE001 - what cannot be copied is left as each call leaves it
+            _could_not_watch("copy a cell to start each call from")
     return kept
 
 
@@ -390,7 +400,7 @@ def _restore(kept: list[tuple[Any, str, Any]]) -> None:
             elif name is not None:
                 setattr(place, name, fresh)
         except Exception:  # noqa: BLE001 - a name that cannot be set back is left as it is
-            continue
+            _could_not_watch("set a name back between calls")
 
 
 async def _gathered(stream: Any) -> list[Any]:
@@ -513,7 +523,7 @@ def main() -> int:
             try:
                 args[0].set_authorizer(authorized)
             except Exception:  # noqa: BLE001 - a connection that takes no authorizer is watched by its file alone
-                pass
+                _could_not_watch("watch a database connection's writes")
         elif event == "open" and len(args) >= 3 and isinstance(args[0], (str, bytes)):
             path, mode, flags = args[0], args[1], args[2]
             if (isinstance(mode, str) and any(letter in mode for letter in "wax+")) or (
@@ -556,15 +566,15 @@ def main() -> int:
             try:
                 stream.flush()
             except Exception:  # noqa: BLE001 - a stream the code replaced is flushed by whoever replaced it
-                pass
+                _could_not_watch("flush a stream before reading what a call wrote")
         return os.fstat(1).st_size, os.fstat(2).st_size
 
     def released(sizes: tuple[int, int]) -> tuple[str, str]:
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.flush()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:  # noqa: BLE001 - a stream the code replaced is flushed by whoever replaced it
+                _could_not_watch("flush a stream before reading what a call wrote")
         texts = []
         for where, start in zip(held_streams, sizes):
             with open(where, "rb") as held:
@@ -697,6 +707,8 @@ def main() -> int:
                 return 1
             pipe.write(_DUMPS([mark, name, _DUMPS(call, sort_keys=True), _short(outcome), clock() - started,
                                sorted(set(caught)), sorted(ran), read_as[0]]) + "\n")
+    for what, count in sorted(_UNWATCHED.items()):
+        pipe.write(_DUMPS([mark, "", what, "unwatched", float(count), [], [], ""]) + "\n")
     pipe.write(_DUMPS([mark, "", "", "done", 0.0, [], [], ""]) + "\n")
     del ballast
     return 0

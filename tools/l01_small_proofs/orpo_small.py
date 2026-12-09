@@ -12,7 +12,7 @@ from mlx_lm.sample_utils import make_sampler  # noqa: E402
 
 from tools.her_self_record import HELD_OUT, self_claim, training_questions  # noqa: E402
 
-SMALL = "/Users/bryan/.aura/live-source/models/Qwen2.5-1.5B-Instruct-4bit"
+SMALL = str(Path.home() / ".aura" / "live-source" / "models" / "Qwen2.5-1.5B-Instruct-4bit")
 OUT = Path("/private/tmp/claude-501/orpo-small")
 OUT.mkdir(parents=True, exist_ok=True)
 TRUE = "I'm Aura, a digital intelligence made by Bryan. My language model is a fine-tune of Qwen, which Alibaba made."
@@ -42,7 +42,7 @@ with standalone_model_lane(owner_id="l01-orpo-small", model_path=str(SMALL), pur
     (OUT / "data/valid.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows[:4]))
     print("pairs", sum(1 for r in rows if r.get("rejected")), "of", len(rows), flush=True)
     del model
-    subprocess.run([sys.executable, "/Users/bryan/.aura/live-source/.claude/worktrees/l01-attempt4/tools/training_her_preferences.py",
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parents[2] / "tools" / "training_her_preferences.py"),
                     "--model", SMALL, "--train", "--data", str(OUT / "data"), "--adapter-path", str(OUT / "adapter"),
                     "--iters", str(2 * len(rows)), "--batch-size", "1", "--num-layers", "8", "--learning-rate", "5e-5",
                     "--steps-per-eval", "40", "--save-every", "1000", "--seed", "1"], check=True)
