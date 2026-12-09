@@ -2065,6 +2065,32 @@ async def test_initiative_synthesis_uses_one_evidence_bound_canonical_admission(
     }
 
 
+def test_owner_model_restores_legacy_and_versioned_profiles(monkeypatch, tmp_path):
+    import json
+
+    path = tmp_path / "user_model.json"
+    monkeypatch.setattr(user_model_module, "_USER_MODEL_PATH", path)
+    path.write_text(json.dumps({
+        "known_domains": {"calibration": {"domain": "calibration", "correct_count": 3}},
+        "observed_patterns": [{"description": "Checks the source.", "observation_count": 2}],
+        "stated_values": ["Accurate measurements"],
+        "conversation_count": 5,
+        "total_messages": 10,
+        "last_updated": 14.0,
+    }), encoding="utf-8")
+
+    legacy = user_model_module.BryanModelEngine()
+    assert legacy._model.last_updated == 14.0
+    legacy.save(force=True)
+    assert json.loads(path.read_text(encoding="utf-8"))["schema_version"] == 1
+    restored = user_model_module.BryanModelEngine()
+    assert restored._model.conversation_count == legacy._model.conversation_count == 5
+    assert restored._model.total_messages == legacy._model.total_messages == 10
+    assert restored._model.known_domains == legacy._model.known_domains
+    assert restored._model.observed_patterns == legacy._model.observed_patterns
+    assert restored._model.stated_values == legacy._model.stated_values
+
+
 def test_bryan_model_save_is_debounced(monkeypatch, tmp_path):
     monkeypatch.setattr(user_model_module, "_USER_MODEL_PATH", tmp_path / "user_model.json")
     monkeypatch.setattr(user_model_module, "_SAVE_DEBOUNCE_SECONDS", 10.0)

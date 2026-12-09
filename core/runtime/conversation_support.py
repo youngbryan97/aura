@@ -1064,6 +1064,10 @@ async def record_conversation_experience(
         )
         logger.debug("Continuous learning update skipped: %s", exc)
 
+    from core.conversation.our_shared_past import owner_profile_available
+
+    if not owner_profile_available():
+        return
     try:
         bryan_model = service_access.optional_service(
             "bryan_model_engine",

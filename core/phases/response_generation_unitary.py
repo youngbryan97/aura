@@ -6666,22 +6666,24 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                         f"adapter={_adapter}, last_train={_train_ago}"
                     )
 
-                # BryanModelEngine
-                _bme = (
-                    ServiceContainer.get("bryan_model_engine", default=None)
-                    or ServiceContainer.get("bryan_model", default=None)
-                    or ServiceContainer.get("user_model_engine", default=None)
-                )
-                if _bme and hasattr(_bme, "_model"):
-                    _m = _bme._model
-                    _domains = list(getattr(_m, "known_domains", {}).keys())
-                    _patterns = len(getattr(_m, "observed_patterns", []))
-                    _values = getattr(_m, "stated_values", [])
-                    _conv_count = getattr(_m, "conversation_count", 0)
-                    _parts.append(
-                        f"Bryan model: {_conv_count} conversations, {len(_domains)} domains ({', '.join(_domains[:5])}), "
-                        f"{_patterns} patterns, values=[{', '.join(_values[:3])}]"
+                from core.conversation.our_shared_past import owner_profile_available
+
+                if owner_profile_available():
+                    _bme = (
+                        ServiceContainer.get("bryan_model_engine", default=None)
+                        or ServiceContainer.get("bryan_model", default=None)
+                        or ServiceContainer.get("user_model_engine", default=None)
                     )
+                    if _bme and hasattr(_bme, "_model"):
+                        _m = _bme._model
+                        _domains = list(getattr(_m, "known_domains", {}).keys())
+                        _patterns = len(getattr(_m, "observed_patterns", []))
+                        _values = getattr(_m, "stated_values", [])
+                        _conv_count = getattr(_m, "conversation_count", 0)
+                        _parts.append(
+                            f"Bryan model: {_conv_count} conversations, {len(_domains)} domains ({', '.join(_domains[:5])}), "
+                            f"{_patterns} patterns, values=[{', '.join(_values[:3])}]"
+                        )
 
                 # BeliefGraph stats
                 _bg = ServiceContainer.get("belief_graph", default=None)

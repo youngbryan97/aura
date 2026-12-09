@@ -127,6 +127,17 @@ class TestPrivateContextIsRouteAware:
         assert "Bryan prefers terse replies" in prompt
         assert "a private thought" in prompt
 
+    def test_owner_profile_withheld_from_another_surface_on_host(self, wired):
+        from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+        self._wire_private(wired)
+        with bind_shared_past_scope(SharedPastScope("device-chat", "paired-device:guest", "paired_device")):
+            prompt, manifest = build_system_prompt(allow_private_context=True, include_manifest=True)
+        assert "Bryan prefers terse replies" not in prompt
+        assert next(c for c in manifest["components"] if c["component"] == "person_model") == {
+            "component": "person_model", "present": False, "withheld": "conversation_scope",
+        }
+
     def test_private_blocks_withheld_off_host(self, wired):
         self._wire_private(wired)
         prompt, manifest = build_system_prompt(

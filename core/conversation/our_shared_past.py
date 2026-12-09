@@ -85,6 +85,12 @@ def current_shared_past_scope() -> SharedPastScope | None:
     return _SCOPE.get()
 
 
+def owner_profile_available() -> bool:
+    """Keep the owner profile within the owner surface when a conversation is bound."""
+    scope = current_shared_past_scope()
+    return scope is None or bool(scope.principal_id and scope.principal_surface == "owner")
+
+
 def may_read_local_watch_history() -> bool:
     """Check access to the desktop watch journal in a bound conversation."""
     scope = current_shared_past_scope()

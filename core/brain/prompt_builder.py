@@ -216,9 +216,14 @@ def build_system_prompt(
         return model.get_context_for_prompt() if model else ""
 
     if allow_private_context:
-        person = _component("person_model", _person_model, manifest)
-        if person:
-            sections.append(_fenced("PERSON MODEL", person))
+        from core.conversation.our_shared_past import owner_profile_available
+
+        if owner_profile_available():
+            person = _component("person_model", _person_model, manifest)
+            if person:
+                sections.append(_fenced("PERSON MODEL", person))
+        else:
+            manifest.append({"component": "person_model", "present": False, "withheld": "conversation_scope"})
     else:
         manifest.append({"component": "person_model", "present": False, "withheld": "off_host_route"})
 

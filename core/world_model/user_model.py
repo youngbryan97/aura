@@ -7,12 +7,9 @@ A peer doesn't just respond to you — they have a theory of you.
 from core.runtime.errors import record_degradation
 import json
 import logging
-import os
-import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
 from core.runtime.state_ownership import state_root
 
@@ -68,28 +65,38 @@ class BryanModelEngine:
                     len(self._model.known_domains), len(self._model.observed_patterns))
 
     def _load(self) -> UserModel:
-        if _USER_MODEL_PATH.exists():
-            try:
-                with open(_USER_MODEL_PATH, encoding="utf-8") as f:
-                    data = json.load(f)
-                    if not isinstance(data, dict):
-                        raise ValueError("User model payload must be a JSON object")
-                    # Reconstruct nested dataclasses
-                    domains = {
-                        k: DomainReliability(**v)
-                        for k, v in data.get("known_domains", {}).items()
-                    }
-                    patterns = [UserPattern(**p) for p in data.get("observed_patterns", [])]
-                    return UserModel(
-                        known_domains=domains,
-                        observed_patterns=patterns,
-                        stated_values=data.get("stated_values", []),
-                        conversation_count=data.get("conversation_count", 0),
-                        total_messages=data.get("total_messages", 0),
-                    )
-            except (OSError, ConnectionError, TimeoutError) as e:
-                record_degradation('user_model', e)
-                logger.warning("User model load failed: %s", e)
+        try:
+            data = json.loads(_USER_MODEL_PATH.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return UserModel()
+        except (OSError, ValueError) as exc:
+            record_degradation("user_model", exc)
+            logger.warning("User model load failed: %s", exc)
+            return UserModel()
+
+        try:
+            if not isinstance(data, dict):
+                raise ValueError("User model payload must be a JSON object")
+            if "schema_version" in data:
+                if data.get("schema") != "user_model" or data["schema_version"] != 1:
+                    raise ValueError("Unsupported user model schema")
+                data = data.get("payload")
+                if not isinstance(data, dict):
+                    raise ValueError("User model envelope has no profile payload")
+            return UserModel(
+                known_domains={
+                    key: DomainReliability(**value)
+                    for key, value in data.get("known_domains", {}).items()
+                },
+                observed_patterns=[UserPattern(**item) for item in data.get("observed_patterns", [])],
+                stated_values=data.get("stated_values", []),
+                conversation_count=data.get("conversation_count", 0),
+                total_messages=data.get("total_messages", 0),
+                last_updated=data.get("last_updated", time.time()),
+            )
+        except (TypeError, ValueError, AttributeError) as exc:
+            record_degradation("user_model", exc)
+            logger.warning("User model payload could not be restored: %s", exc)
         return UserModel()
 
     def _serialize(self) -> dict[str, Any]:

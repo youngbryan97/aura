@@ -3267,6 +3267,18 @@ async def test_conversation_experience_updates_memory_and_learning(monkeypatch):
     assert bryan_model._model.total_messages == 2
     assert bryan_model._model.conversation_count == 1
 
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    guest = "paired-device:guest"
+    with bind_shared_past_scope(SharedPastScope("guest-chat", guest, "paired_device")):
+        await conversation_support.record_conversation_experience(
+            "I want a deeper explanation of this architecture.",
+            "I do too. The strongest pressure in me right now is toward cleaner causation.",
+            state, principal_id=guest,
+        )
+    assert bryan_model._model.total_messages == 2
+    assert bryan_model._model.conversation_count == 1
+
 
 def test_cognitive_routing_escalates_aura_stance_turns_to_deliberate():
     from core.phases.cognitive_routing_unitary import CognitiveRoutingPhase
