@@ -2957,14 +2957,6 @@
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
       "count": 1,
-      "path": "core/volition.py",
-      "scope": "<module>.VolitionEngine.add_interest"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_write_text",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
       "path": "core/workspace/markdown_workspace.py",
       "scope": "<module>.MarkdownWorkspace._persist"
     },
@@ -2975,22 +2967,6 @@
       "count": 1,
       "path": "core/world_model/user_model.py",
       "scope": "<module>.BryanModelEngine._write_now"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_write_text_behind",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "skills/hobbies.py",
-      "scope": "<module>.HobbyEngine._save_entertainment_log"
-    },
-    {
-      "callee": "core.runtime.atomic_writer.atomic_write_text_behind",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "skills/hobbies.py",
-      "scope": "<module>.HobbyEngine._save_state"
     },
     {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
@@ -17662,14 +17638,6 @@
       "category": "will_decision",
       "count": 1,
       "path": "core/volition.py",
-      "scope": "<module>.VolitionEngine._check_soul_drives"
-    },
-    {
-      "callee": "core.will.get_will().decide",
-      "canonical_owner": false,
-      "category": "will_decision",
-      "count": 1,
-      "path": "core/volition.py",
       "scope": "<module>.VolitionEngine.tick"
     },
     {
@@ -17698,6 +17666,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "4f63ae32c29c6f2d5f85f366d47efcc0785cee921d5a72de4e7960d527f1c689",
+  "inventory_sha256": "9bc80f6908bb59acb03f24f05bcdc82bf6fc69f81e73fcee34b55631a38b10f2",
   "schema_version": 1
 }

@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 643,
-  "files_with_raw_locks": 403,
-  "files_using_checked_locks": 387,
+  "raw_lock_calls": 642,
+  "files_with_raw_locks": 402,
+  "files_using_checked_locks": 394,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -403,7 +403,6 @@
     "interface/routes/system.py": 7,
     "interface/routes/voice_duplex.py": 2,
     "interface/websocket_manager.py": 2,
-    "skills/hobbies.py": 1,
     "skills/knowledge_base.py": 1,
     "skills/social_media.py": 1
   }
