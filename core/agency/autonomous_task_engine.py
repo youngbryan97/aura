@@ -138,6 +138,7 @@ class TaskStep:
     observed_outputs: dict[str, Any] = field(default_factory=dict)
     observed_output_ports: dict[str, str] = field(default_factory=dict)
     observed_output_digest: str = ""
+    observed_input_digests: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -170,6 +171,7 @@ class TaskStep:
                 "observed_outputs": self.observed_outputs,
                 "observed_output_ports": self.observed_output_ports,
                 "observed_output_digest": self.observed_output_digest,
+                "observed_input_digests": self.observed_input_digests,
             }
         )
         return payload
@@ -197,6 +199,7 @@ class TaskStep:
             observed_outputs=dict(payload.get("observed_outputs") or {}),
             observed_output_ports=dict(payload.get("observed_output_ports") or {}),
             observed_output_digest=str(payload.get("observed_output_digest") or ""),
+            observed_input_digests=dict(payload.get("observed_input_digests") or {}),
             parallel_safe=payload.get("parallel_safe") is True,
             status=status,
             attempts=int(payload.get("attempts", 0) or 0),
@@ -1703,13 +1706,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
     def _resolve_step_args(
         self, args: dict[str, Any], plan: TaskPlan, step: TaskStep, *, preflight: bool = False,
+        input_digests: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Validate declared data flow and bind results once the sources are verified."""
         references = re.compile(r"\{\{\s*(?:step_result:(?P<step_id>[A-Za-z0-9_.:-]+)|previous_result)\s*\}\}")
-        dependencies = {
-            candidate.step_id: candidate for candidate in plan.steps
-            if candidate.step_id in step.depends_on and candidate.step_id != step.step_id
-        }
+        steps = {candidate.step_id: candidate for candidate in plan.steps}
+        dependencies = {key: steps[key] for key in step.depends_on if key in steps and key != step.step_id}
 
         def resolve(value: Any, field: str) -> Any:
             if isinstance(value, dict):
@@ -1746,31 +1748,54 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         resolved = {key: resolve(value, key) for key, value in args.items()}
         registry = getattr(self, "_tool_registry", {})
-        consumer = registry.get(step.tool)
-        for field, binding in step.result_bindings.items():
-            if field in resolved:
-                raise ValueError(f"Step input {field!r} has more than one source")
-            source = dependencies.get(binding.source_step)
+        checked: set[str] = set()
+        visiting: set[str] = set()
+
+        def declared_port(owner: TaskStep, field: str, binding: ResultBinding) -> tuple[TaskStep, ResultPort]:
+            source = steps.get(binding.source_step) if binding.source_step in owner.depends_on else None
             producer = registry.get(source.tool) if source is not None else None
             port = getattr(producer, "result_ports", {}).get(binding.output)
-            accepts = getattr(consumer, "result_input_types", {})
-            if (source is None or source.tool in self.NON_EXECUTING_TOOLS or not isinstance(port, ResultPort)
+            accepts = getattr(registry.get(owner.tool), "result_input_types", {})
+            if (source is None or source is owner or source.tool in self.NON_EXECUTING_TOOLS or not isinstance(port, ResultPort)
                     or field not in accepts or accepts[field] != port.annotation):
                 raise ValueError(f"Step input {field!r} needs a compatible declared output from a dependency")
-            if preflight and source.status != StepStatus.SUCCEEDED:
-                continue
-            if source.status != StepStatus.SUCCEEDED or not source.verified or binding.output not in source.observed_outputs:
+            return source, port
+
+        def check_output(source: TaskStep, port: ResultPort, field: str, output: str) -> None:
+            if source.status != StepStatus.SUCCEEDED or not source.verified or output not in source.observed_outputs:
                 raise ValueError(f"Step input {field!r} has no verified output from its dependency")
+            if source.observed_output_ports.get(output) != port.identity():
+                raise ValueError(f"Step input {field!r} no longer has its admitted output contract")
+            if source.step_id in checked:
+                return
+            if source.step_id in visiting:
+                raise ValueError("retained task evidence contains a dependency cycle")
+            visiting.add(source.step_id)
             digest = output_digest(
                 plan.plan_id, source.step_id, source.tool, source.attempts,
-                arguments=source.args, inputs=source.result_bindings,
+                arguments=source.args, inputs=source.result_bindings, parents=source.observed_input_digests,
                 outputs=source.observed_outputs, ports=source.observed_output_ports,
             )
             if digest != source.observed_output_digest:
                 raise ValueError(f"Step input {field!r} has a different result from the one recorded")
-            if source.observed_output_ports.get(binding.output) != port.identity():
-                raise ValueError(f"Step input {field!r} no longer has its admitted output contract")
+            for input_field, prior_binding in source.result_bindings.items():
+                prior, prior_port = declared_port(source, input_field, prior_binding)
+                check_output(prior, prior_port, input_field, prior_binding.output)
+                if source.observed_input_digests.get(input_field) != prior.observed_output_digest:
+                    raise ValueError(f"Step input {field!r} depends on an earlier result that changed")
+            visiting.remove(source.step_id)
+            checked.add(source.step_id)
+
+        for field, binding in step.result_bindings.items():
+            if field in resolved:
+                raise ValueError(f"Step input {field!r} has more than one source")
+            source, port = declared_port(step, field, binding)
+            if preflight and source.status != StepStatus.SUCCEEDED:
+                continue
+            check_output(source, port, field, binding.output)
             resolved[field] = port.restore(source.observed_outputs[binding.output])
+            if input_digests is not None:
+                input_digests[field] = source.observed_output_digest
         return resolved
 
     def _capture_bound_outputs(self, step: TaskStep, plan: TaskPlan, result: Any) -> None:
@@ -1789,7 +1814,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         contracts = {key: ports[key].identity() for key in values}
         step.observed_output_digest = output_digest(
             plan.plan_id, step.step_id, step.tool, step.attempts,
-            arguments=step.args, inputs=step.result_bindings, outputs=values, ports=contracts,
+            arguments=step.args, inputs=step.result_bindings, parents=step.observed_input_digests,
+            outputs=values, ports=contracts,
         )
         step.observed_outputs = values
         step.observed_output_ports = contracts
@@ -1817,6 +1843,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             step.observed_outputs.clear()
             step.observed_output_ports.clear()
             step.observed_output_digest = ""
+            step.observed_input_digests.clear()
             self._record_coding_execution(
                 "record_execution_step",
                 step_description=step.description,
@@ -1846,7 +1873,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             try:
                 # Issue ATE-001: asyncio.timeout() is 3.11+, use wait_for for compatibility
                 try:
-                    resolved_args = self._resolve_step_args(step.args, plan, step)
+                    resolved_args = self._resolve_step_args(step.args, plan, step, input_digests=step.observed_input_digests)
                 except ValueError as exc:
                     step.error = str(exc)
                     break

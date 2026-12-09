@@ -260,6 +260,63 @@ async def test_native_chain_uses_the_source_port_after_recovery(changed, reason)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("replace_source", [False, True])
+async def test_recovered_chain_checks_transitive_input_receipts_before_dispatch(replace_source):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+
+    async def read(count: int):
+        return {"ok": True, "verified": True, "count": count}
+
+    async def double(count: int):
+        return {"ok": True, "verified": True, "count": count * 2}
+
+    read.effect_scope = double.effect_scope = "read_only"
+    read.result_ports = double.result_ports = {"measurement": ResultPort(int, lambda result: result["count"])}
+    double.result_input_types = {"count": int}
+    engine.register_tool("measure_count", read)
+    engine.register_tool("double_count", double)
+    observed = TaskStep("observed", "Read the count", "measure_count", {"count": 6}, "measured")
+    doubled = TaskStep("doubled", "Double the measured count", "double_count", {}, "calculated",
+                       depends_on=["observed"], result_bindings={"count": ResultBinding("observed", "measurement")})
+    final = TaskStep("final", "Confirm the result", "double_count", {}, "calculated",
+                     depends_on=["doubled"], result_bindings={"count": ResultBinding("doubled", "measurement")})
+    plan = TaskPlan(plan_id="derived", goal="Use the measured count", steps=[observed, doubled, final], trace_id="trace")
+    implementation = {"measure_count": read, "double_count": double}
+    calls = []
+
+    async def invoke(name, args, *_args, **_kwargs):
+        calls.append((name, args))
+        return await implementation[name](**args)
+
+    engine._invoke_tool = invoke
+    await engine._execute_step_with_retry(observed, plan)
+    await engine._execute_step_with_retry(doubled, plan)
+    assert doubled.observed_input_digests == {"count": observed.observed_output_digest}
+
+    recovered = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    source, intermediate, consumer = recovered.steps
+    calls.clear()
+    if replace_source:
+        # A genuine new observation can have a valid receipt and still be the
+        # wrong predecessor for a computation that used the earlier result.
+        source.args["count"] = 9
+        source.attempts += 1
+        intermediate.status = StepStatus.PENDING
+        engine._capture_bound_outputs(source, recovered, await read(9))
+        intermediate.status = StepStatus.SUCCEEDED
+
+    await engine._execute_plan(recovered, None)
+    if replace_source:
+        assert consumer.status == StepStatus.SKIPPED and "earlier result that changed" in consumer.error
+        assert not calls
+    else:
+        assert recovered.all_succeeded
+        assert calls == [("double_count", {"count": 12})]
+
+
+@pytest.mark.asyncio
 async def test_source_text_is_required_for_the_native_search_composition():
     engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._persist_plan_state = lambda _plan: True

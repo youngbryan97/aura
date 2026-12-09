@@ -553,7 +553,11 @@ dependent step. A new receipt binds the producer's attempt, request arguments,
 input bindings, and versioned output contract to the captured value. Recovery
 tests alter those fields independently and confirm that the consumer never
 dispatches. Prior receipts without this evidence need a new observation before
-their result can feed a dependent step.
+their result can feed a dependent step. A dependent computation also seals the
+specific input receipts it used. Before resuming a longer chain, the scheduler
+checks those receipts recursively. The test replaces an original observation
+with a valid new receipt and confirms that a result derived from the earlier
+observation cannot authorize the final step.
 
 At execution and recovery, the scheduler checks required arguments and the
 dependency graph before any step can start. A prerequisite must have a verified

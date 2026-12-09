@@ -82,11 +82,11 @@ def _digest(body: Any) -> str:
 
 def output_digest(
     plan_id: str, step_id: str, tool: str, attempt: int,
-    *, arguments: Mapping[str, Any], inputs: Mapping[str, ResultBinding],
+    *, arguments: Mapping[str, Any], inputs: Mapping[str, ResultBinding], parents: Mapping[str, str],
     outputs: Mapping[str, Any], ports: Mapping[str, str],
 ) -> str:
     bindings = {key: (binding.source_step, binding.output) for key, binding in inputs.items()}
-    return _digest(("aura.task_output.v2", plan_id, step_id, tool, attempt, arguments, bindings, outputs, ports))
+    return _digest(("aura.task_output.v3", plan_id, step_id, tool, attempt, arguments, bindings, parents, outputs, ports))
 
 
 def search_source_text(result: Any) -> AttributedSourceText:
