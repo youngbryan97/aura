@@ -386,7 +386,7 @@ def _recorded_since(before):
     """Return the complete identity witnessed by the degradation tracker."""
     seen = {id(record) for record in before}
     for record in _records():
-        if id(record) in seen:
+        if id(record) in seen or getattr(record, "severity", None) in {"debug", "info"}:
             continue
         saved = getattr(record, "failed_call", None)
         kind = getattr(record, "exception_class", "") or getattr(saved, "error_type", "")
@@ -477,10 +477,13 @@ def test_source(fault: HeardFault) -> str:
         + ("    monkeypatch.setattr(sqlite3, \"connect\", _held_by_another())\n" if held else "")
         + "    before = _records()\n"
         + made
-        + f"    again = [item for item in _recorded_since(before) if item['kind'] == {call.error_type!r}\n"
-        + f"             and (item['module'], item['function'], item['file']) == ({call.module!r}, {call.qualname!r}, {call.file!r})]\n"
+        + "    reported = [item for item in _recorded_since(before)\n"
+        + f"                if (item['module'], item['function'], item['file']) == ({call.module!r}, {call.qualname!r}, {call.file!r})]\n"
+        + f"    again = [item for item in reported if item['kind'] == {call.error_type!r}]\n"
         + "    if again:\n"
         + f"        raise _RecordedFaultAgain('it recorded {kind} again', again[0])\n"
+        + "    if reported:\n"
+        + "        raise _RecordedFaultAgain('it recorded a different fault instead', reported[0])\n"
     )
 
 
@@ -626,6 +629,8 @@ async def reproduce(fault: HeardFault, workspace: Path) -> Reproduction:
     )
     if same_call and not reproduced:
         output = f"The same function raised the same outer exception with different or missing causal evidence.\n{output}"
+    elif witness.get("recorded") and witness.get("kind") != call.error_type:
+        output = f"The replay recorded {witness.get('kind')} instead of {call.error_type}.\n{output}"
     line = witness.get("line")
     return Reproduction(fault, test, reproduced, output, line if reproduced and type(line) is int else None)
 

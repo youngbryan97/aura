@@ -170,7 +170,9 @@ def test_a_recorded_exception_with_the_same_short_name_is_not_a_match(workspace)
     )
     heard = faults.HeardFault(call, "planted", 0.0, 0.0)
     result = asyncio.run(faults.reproduce(heard, tree))
-    assert not result.reproduced and "1 passed" in result.output
+    assert not result.reproduced
+    assert "planted_pkg.planted.ValueError instead of builtins.ValueError" in result.output
+    assert "1 failed" in result.output
 
 
 def test_a_database_another_connection_held_is_made_again_with_it_held(workspace):
