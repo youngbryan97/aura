@@ -245,16 +245,30 @@ class FileOpInput(OperationInput):
             return None
         if "destination" not in given:
             return given
+        destination = observed.came_from["destination"]
         revision = literal_resource_revision(request, ArgumentType.FILESYSTEM_PATH)
-        if revision is None or revision.destination_mode is None:
-            if observed.came_from["action"].sort == "checked operation effect":
-                given["destination_mode"] = "endpoint"
-            return given
-        if (revision.destination is None or revision.source.at != observed.came_from["path"].at
-                or revision.destination.at != observed.came_from["destination"].at
-                or revision.destination.value != given["destination"]):
+        if revision is not None and revision.destination_mode is not None:
+            if (revision.destination is None or revision.source.at != observed.came_from["path"].at
+                    or revision.destination.at != destination.at or revision.destination.value != given["destination"]):
+                return None
+            mode = revision.destination_mode
+        elif isinstance(relation := destination.clause_content, PrepositionalOperand):
+            # A name and a containing directory are different effects. An
+            # endpoint leaves the choice to the executor's filesystem observation.
+            if relation.preposition == "as":
+                mode = "exact"
+            elif relation.preposition == "into":
+                mode = "directory"
+            elif relation.preposition == "to":
+                mode = "directory" if destination.value.endswith("/") else "endpoint"
+            else:
+                return None
+        else:
             return None
-        given["destination_mode"] = revision.destination_mode
+        stated = given.get("destination_mode")
+        if stated is not None and mode != "endpoint" and stated != mode:
+            return None
+        given["destination_mode"] = stated or mode
         return given
 
     @model_validator(mode="after")

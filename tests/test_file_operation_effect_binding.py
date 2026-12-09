@@ -250,3 +250,61 @@ def test_position_and_payload_prove_an_append_without_choosing_from_the_verb(sai
         assert bound.ready and bound.given == {"action": "append", "path": _PATH, "content": "literal payload"}
         screened, _ = bind_exact_operation_request(FileOpInput, said, eligible={"read", "exists", "list"})
         assert screened is None
+
+
+@pytest.mark.parametrize(("relation", "exists_as_directory", "mode", "inside"), [
+    ("to", False, "endpoint", False),
+    ("to", True, "endpoint", True),
+    ("into", True, "directory", True),
+    ("as", False, "exact", False),
+])
+@pytest.mark.asyncio
+async def test_a_bound_transfer_checks_the_destination_relation_against_the_filesystem(
+    tmp_path, relation, exists_as_directory, mode, inside,
+):
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.governance.action_domain import ActionDomain
+    from core.runtime.action_verification import capture_pre_action_state, observe_action_effect
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    source = tmp_path / "field-notes"
+    target = tmp_path / "archive"
+    source.write_text("local evidence")
+    if exists_as_directory:
+        target.mkdir()
+    said = f"Copy `{source}` {relation} `{target}`"
+    observed, detail = bind_exact_operation_request(FileOpInput, said, eligible={"copy"})
+    assert observed is not None, detail
+    args = FileOpInput.bound_execution_arguments(said, observed)
+    assert args is not None and args["destination_mode"] == mode
+
+    params = {"op": args["action"], **{field: args[field] for field in ("path", "destination", "destination_mode")}}
+    before = await capture_pre_action_state(ActionDomain.FILE_WRITE, params)
+    expected = target / source.name if inside else target
+    assert before["exact_destination"] == str(expected)
+    copied = await get_file_write_gateway().copy_path_async(source, expected, exact_destination=True)
+    observed_effect = await observe_action_effect(
+        ActionDomain.FILE_WRITE, params, {"ok": True, "destination": copied}, pre_state=before,
+    )
+    assert observed_effect["effect_verified"]
+    assert source.read_text() == expected.read_text() == "local evidence"
+
+
+@pytest.mark.asyncio
+async def test_a_directory_destination_cannot_turn_into_a_new_filename(tmp_path):
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.governance.action_domain import ActionDomain
+    from core.runtime.action_verification import capture_pre_action_state
+
+    missing = tmp_path / "missing"
+    source = tmp_path / "field-notes"
+    source.write_text("local evidence")
+    for said in (f"Copy `{source}` to `{missing}/`", f"Move `{source}` into `{missing}`"):
+        observed, detail = bind_exact_operation_request(FileOpInput, said, eligible={"copy", "move"})
+        assert observed is not None, detail
+        args = FileOpInput.bound_execution_arguments(said, observed)
+        assert args is not None and args["destination_mode"] == "directory", args
+        params = {"op": args["action"], **{field: args[field] for field in ("path", "destination", "destination_mode")}}
+        with pytest.raises(NotADirectoryError):
+            await capture_pre_action_state(ActionDomain.FILE_WRITE, params)
+        assert source.is_file() and not missing.exists()
