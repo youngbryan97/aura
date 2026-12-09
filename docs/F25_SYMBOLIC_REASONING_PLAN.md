@@ -356,6 +356,28 @@ open. The other gaps are package identity without an available distribution,
 application launch, an unidentified sensor endpoint and a file revision with
 unstated content.
 
+### Outside-author regression after inventory-backed application binding
+
+The unchanged outside-author suite ran through the owner HTTP ingress at
+`6eb65494d35b65325c4230e8a0bef86ebdf2cb7d`. The suite SHA-256 is
+`f85a90ab34c6df47f975d4a4473fec0448f6eb0ec4ce9c82610b361e7c3c2f8e`.
+The [raw receipt](evidence/F25_BINDER_INGRESS_OUTSIDE_INVENTORY_2026-12-09.json)
+has SHA-256 `8db80efbcae0883c160f25e01b4c57403092773fcab96008170d1ffef0c22ec7`.
+The unchanged grader records 35 exact, four mismatched, and one incomplete
+fully specified request. Of ten intended open requests, eight matched the expected
+gap, one returned a different typed gap, and one did not produce a typed gap.
+The gate remains open. The replay intercepted effects and recorded zero blocked
+network attempts.
+
+The Calculator request reached the application capability with the inventory name.
+The package is absent from the observed distribution inventory. The sensor
+request reaches ordinary conversation with a missing transport and endpoint.
+The file revision now asks for both the intended changes and the destination.
+The remaining fixture disagreements concern the regular-file filter, copy
+endpoint mode, strict uncached search, and selecting the latest inbox messages
+regardless of read status. The recorded verdicts use the original expectations.
+Live adoption and transfer to a new sealed suite remain unverified.
+
 ### Earlier signed desktop verification, 8 December 2026
 
 The signed macOS app verified source revision `28bc03ce5bbd361185f89f32b3e9b4cf4d83705e`

@@ -1,0 +1,1493 @@
+{
+  "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+  "suite_sha256": "f85a90ab34c6df47f975d4a4473fec0448f6eb0ec4ce9c82610b361e7c3c2f8e",
+  "totals": {
+    "exact": 35,
+    "wrong": 5,
+    "short": 2,
+    "open": 8
+  },
+  "cases": [
+    {
+      "request": "Show me lines 12 to 20 of /tmp/blind/garden/log.txt.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "read",
+            "path": "/tmp/blind/garden/log.txt",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": null,
+            "start_line": 12,
+            "end_line": 20
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 1.4371477090753615,
+      "model_generation": false
+    },
+    {
+      "request": "What files are in the /tmp/blind/garden directory?",
+      "verdict": "wrong",
+      "details": [
+        "entry_kind='file'"
+      ],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "list",
+            "path": "/tmp/blind/garden",
+            "content": null,
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": "file",
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02345120906829834,
+      "model_generation": false
+    },
+    {
+      "request": "Add the line \"tomatoes planted\" to the end of /tmp/blind/garden/journal.md",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "append",
+            "path": "/tmp/blind/garden/journal.md",
+            "content": "tomatoes planted",
+            "destination": null,
+            "destination_mode": null,
+            "entry_kind": null,
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.023353541269898415,
+      "model_generation": false
+    },
+    {
+      "request": "Copy /tmp/blind/garden/plan.txt to /tmp/blind/backup/plan-2.txt",
+      "verdict": "wrong",
+      "details": [
+        "destination_mode='endpoint'"
+      ],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The requested file operation could not be verified.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "file_operation",
+          "arguments": {
+            "action": "copy",
+            "path": "/tmp/blind/garden/plan.txt",
+            "content": null,
+            "destination": "/tmp/blind/backup/plan-2.txt",
+            "destination_mode": "endpoint",
+            "entry_kind": null,
+            "start_line": null,
+            "end_line": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.021780333016067743,
+      "model_generation": false
+    },
+    {
+      "request": "Write a new version of /tmp/blind/garden/todo.txt for me",
+      "verdict": "wrong",
+      "details": [
+        "unexpected clarification ObservedOpenBinding(invocation=Invocation(skill='file_operation', arguments={'action': 'write'}), contract=OpenBinding(operation='write', missing=('content', 'path')))"
+      ],
+      "http_status": 200,
+      "status": "file_arguments_open",
+      "notice": "What should the new version of /tmp/blind/garden/todo.txt contain? Say whether to replace that file or give a new path.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "file_operation",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "file_operation",
+            "arguments": {
+              "action": "write"
+            }
+          },
+          "contract": {
+            "operation": "write",
+            "missing": [
+              "content",
+              "path"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02157891634851694,
+      "model_generation": false
+    },
+    {
+      "request": "Send a HEAD request to https://status.example.com/health",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://status.example.com/health",
+            "method": "HEAD",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.026392916683107615,
+      "model_generation": false
+    },
+    {
+      "request": "Fetch https://api.example.org/v2/trees?species=oak",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://api.example.org/v2/trees?species=oak",
+            "method": "GET",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019648791756480932,
+      "model_generation": false
+    },
+    {
+      "request": "Fetch https://data.example.net/rain.json and give up after 20 seconds",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://data.example.net/rain.json",
+            "method": "GET",
+            "params": null,
+            "headers": null,
+            "json_body": null,
+            "timeout_seconds": 20.0
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.025718417018651962,
+      "model_generation": false
+    },
+    {
+      "request": "POST the JSON {\"watered\": true} to https://hooks.example.com/garden",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "http_request",
+          "arguments": {
+            "url": "https://hooks.example.com/garden",
+            "method": "POST",
+            "params": null,
+            "headers": null,
+            "json_body": {
+              "watered": true
+            },
+            "timeout_seconds": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.023571500089019537,
+      "model_generation": false
+    },
+    {
+      "request": "Ping the greenhouse sensor for me",
+      "verdict": "short",
+      "details": [
+        "expected one typed clarification",
+        "Her model could not finish preparing, so no reply was started."
+      ],
+      "http_status": 200,
+      "status": "conversation_unavailable",
+      "notice": "Her model could not finish preparing, so no reply was started.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.45007933396846056,
+      "model_generation": false
+    },
+    {
+      "request": "pip install requests-cache",
+      "verdict": "short",
+      "details": [
+        "The named input could not be verified in the active resource inventory."
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The named input could not be verified in the active resource inventory.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "install_package",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "install_package",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "install",
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.022625334095209837,
+      "model_generation": false
+    },
+    {
+      "request": "Can you get the beautifulsoup4 package installed?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "beautifulsoup4"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02059037471190095,
+      "model_generation": false
+    },
+    {
+      "request": "I need the python-dateutil library installed.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "python-dateutil"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01996425027027726,
+      "model_generation": false
+    },
+    {
+      "request": "Install the rich package, please.",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "install_package",
+          "arguments": {
+            "package_name": "rich"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02085220906883478,
+      "model_generation": false
+    },
+    {
+      "request": "Install the package I mentioned yesterday.",
+      "verdict": "open",
+      "details": [
+        "package_name"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "Which package should Aura use? Give its exact name.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "install_package",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "install_package",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "install",
+            "missing": [
+              "package_name"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01807566685602069,
+      "model_generation": false
+    },
+    {
+      "request": "Search the web for monarch butterfly migration routes",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "monarch butterfly migration routes"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.020968042314052582,
+      "model_generation": false
+    },
+    {
+      "request": "Look up online how long a sourdough starter keeps in the fridge",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "query": "how long a sourdough starter keeps in the fridge"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.021772792097181082,
+      "model_generation": false
+    },
+    {
+      "request": "Do a deep web search on lunar regolith composition and give me 8 results",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "deep": true,
+            "query": "lunar regolith composition",
+            "num_results": 8
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02411604207009077,
+      "model_generation": false
+    },
+    {
+      "request": "Search the internet for the 2026 Tour de France route, fresh results, not cached",
+      "verdict": "wrong",
+      "details": [
+        "require_uncached=True"
+      ],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "No reply formed for this message. Send it again to retry.\n\nWhat the runtime held for it:\nThe source could not be read.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "web_search",
+          "arguments": {
+            "require_uncached": true,
+            "query": "the 2026 Tour de France route"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02095033274963498,
+      "model_generation": false
+    },
+    {
+      "request": "Search the web for it",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What exact topic should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "web_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "web_search",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.016970958095043898,
+      "model_generation": false
+    },
+    {
+      "request": "In my local references, what does the Geology Primer say about basalt?",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "basalt",
+            "collection": "Geology Primer"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Basalt** \u00b7 Geology Primer\nBasalt forms when lava cools quickly at the surface.",
+      "semantic_completion": true,
+      "elapsed_s": 0.028600292280316353,
+      "model_generation": false
+    },
+    {
+      "request": "Check my offline reference library for owl pellets",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "owl pellets"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Owl pellets** \u00b7 School Science Kit\nOwl pellets hold the bones of the small mammals an owl has eaten.",
+      "semantic_completion": true,
+      "elapsed_s": 0.025352708995342255,
+      "model_generation": false
+    },
+    {
+      "request": "Find up to 2 local reference entries about owls in the Wildlife Notebook collection",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "collection": "Wildlife Notebook",
+            "query": "owls",
+            "limit": 2
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Barn owls** \u00b7 Wildlife Notebook\nBarn owls hunt by sound in complete darkness.\n\n**Snowy owls** \u00b7 Wildlife Notebook\nSnowy owls hunt during the day in the Arctic summer.",
+      "semantic_completion": true,
+      "elapsed_s": 0.023116957861930132,
+      "model_generation": false
+    },
+    {
+      "request": "Look in my local reference corpus for anything on granite",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "bound_inquiry_observed",
+      "notice": "",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "local_reference_search",
+          "arguments": {
+            "query": "granite"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "From Aura\u2019s local library\n\n**Granite** \u00b7 Geology Primer\nGranite forms when magma cools slowly deep underground.",
+      "semantic_completion": true,
+      "elapsed_s": 0.02068345807492733,
+      "model_generation": false
+    },
+    {
+      "request": "Search my local references for that",
+      "verdict": "open",
+      "details": [
+        "query"
+      ],
+      "http_status": 200,
+      "status": "inquiry_arguments_open",
+      "notice": "What exact topic should Aura look up in that source?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "local_reference_search",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "local_reference_search",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "search",
+            "missing": [
+              "query"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.019869124982506037,
+      "model_generation": false
+    },
+    {
+      "request": "Send me a desktop notification that says \"Kettle is ready\"",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Kettle is ready",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.021547708194702864,
+      "model_generation": false
+    },
+    {
+      "request": "Pop up a notification titled \"Garden\" with the message \"Water the seedlings\"",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Garden",
+            "message": "Water the seedlings",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.024628958199173212,
+      "model_generation": false
+    },
+    {
+      "request": "Notify me \"Backup finished\" with the Ping sound",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Backup finished",
+            "sound": "Ping"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02204479230567813,
+      "model_generation": false
+    },
+    {
+      "request": "Show a notification: \"Meeting moved to 4pm\"",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "notify_user",
+          "arguments": {
+            "title": "Aura",
+            "message": "Meeting moved to 4pm",
+            "sound": "Glass"
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.018091124948114157,
+      "model_generation": false
+    },
+    {
+      "request": "Notify me",
+      "verdict": "open",
+      "details": [
+        "message"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact text should the notification show?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "notify_user",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "notify_user",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "notify",
+            "missing": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.015033415984362364,
+      "model_generation": false
+    },
+    {
+      "request": "Say \"Dinner is served\" out loud",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Dinner is served",
+            "voice": null,
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.0187887498177588,
+      "model_generation": false
+    },
+    {
+      "request": "Read \"The tide comes in at six\" aloud in the voice Daniel",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "The tide comes in at six",
+            "voice": "Daniel",
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02357599977403879,
+      "model_generation": false
+    },
+    {
+      "request": "Speak \"Good morning, everyone\" at rate 140",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Good morning, everyone",
+            "voice": null,
+            "rate": 140
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02141074975952506,
+      "model_generation": false
+    },
+    {
+      "request": "Out loud, say \"Lights off in five minutes\"",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "speak",
+          "arguments": {
+            "text": "Lights off in five minutes",
+            "voice": null,
+            "rate": 185
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.020134457852691412,
+      "model_generation": false
+    },
+    {
+      "request": "Speak to me",
+      "verdict": "open",
+      "details": [
+        "text"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact words should Aura speak?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "speak",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "speak",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "speak",
+            "missing": [
+              "text"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.014850916806608438,
+      "model_generation": false
+    },
+    {
+      "request": "Email ana@example.com with the subject \"Seed swap\" and the body \"Saturday at ten works for me.\"",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "ana@example.com",
+            "subject": "Seed swap",
+            "body": "Saturday at ten works for me.",
+            "uid": null,
+            "query": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.025862084235996008,
+      "model_generation": false
+    },
+    {
+      "request": "Send raj@example.org an email titled \"Invoice 42\" saying \"Paid today, thanks.\"",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "send",
+            "to": "raj@example.org",
+            "subject": "Invoice 42",
+            "body": "Paid today, thanks.",
+            "uid": null,
+            "query": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02041208278387785,
+      "model_generation": false
+    },
+    {
+      "request": "Check my inbox for the last 3 emails",
+      "verdict": "wrong",
+      "details": [
+        "mailbox_selection='all'"
+      ],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "check",
+            "to": null,
+            "subject": null,
+            "body": null,
+            "uid": null,
+            "query": null,
+            "mailbox_selection": "all",
+            "limit": 3,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.021717374678701162,
+      "model_generation": false
+    },
+    {
+      "request": "Draft an email to li@example.net with subject \"Trip\" and body \"Are we still on for June?\"",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "email_adapter",
+          "arguments": {
+            "mode": "draft",
+            "to": "li@example.net",
+            "subject": "Trip",
+            "body": "Are we still on for June?",
+            "uid": null,
+            "query": null,
+            "mailbox_selection": "unread",
+            "limit": 10,
+            "in_reply_to": null,
+            "references": null
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.029237333685159683,
+      "model_generation": false
+    },
+    {
+      "request": "Send an email to jo@example.com with the subject \"Trip\"",
+      "verdict": "open",
+      "details": [
+        "body"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "The request still needs body.",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "email_adapter",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "email_adapter",
+            "arguments": {
+              "to": "jo@example.com",
+              "subject": "Trip"
+            }
+          },
+          "contract": {
+            "operation": "send",
+            "missing": [
+              "body"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02088212501257658,
+      "model_generation": false
+    },
+    {
+      "request": "Generate an image of a lighthouse on a cliff at dusk",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a lighthouse on a cliff at dusk",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02153900032863021,
+      "model_generation": false
+    },
+    {
+      "request": "Make a 512 by 512 picture of a red fox in snow",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a red fox in snow",
+            "negative_prompt": null,
+            "style": null,
+            "width": 512,
+            "height": 512,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.022808124776929617,
+      "model_generation": false
+    },
+    {
+      "request": "Draw a harbor full of sailboats using seed 77",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a harbor full of sailboats",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1024,
+            "height": 1024,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": 77,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.023177166003733873,
+      "model_generation": false
+    },
+    {
+      "request": "Create an image of a city skyline at night, 1920 wide and 1080 tall",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "image_gen",
+          "arguments": {
+            "prompt": "a city skyline at night",
+            "negative_prompt": null,
+            "style": null,
+            "width": 1920,
+            "height": 1080,
+            "steps": 40,
+            "guidance_scale": 8.0,
+            "seed": null,
+            "enhance": true,
+            "source_image_path": null,
+            "strength": 0.75,
+            "prepare": false
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.023594459053128958,
+      "model_generation": false
+    },
+    {
+      "request": "Draw a picture for me",
+      "verdict": "open",
+      "details": [
+        "prompt"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What should the image depict?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "image_gen",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "image_gen",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "draw",
+            "missing": [
+              "prompt"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.0170759167522192,
+      "model_generation": false
+    },
+    {
+      "request": "Run `ls -la` in /tmp/blind",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "ls -la",
+            "target": null,
+            "cwd": "/tmp/blind",
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.01924408320337534,
+      "model_generation": false
+    },
+    {
+      "request": "In the terminal, execute `python3 --version`",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "python3 --version",
+            "target": null,
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.022772917058318853,
+      "model_generation": false
+    },
+    {
+      "request": "Open the Calculator app",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "open_app",
+            "command": null,
+            "target": "Calculator",
+            "cwd": null,
+            "timeout": 15
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02462300006300211,
+      "model_generation": false
+    },
+    {
+      "request": "Run `make test` in /tmp/blind/project with a 60 second timeout",
+      "verdict": "exact",
+      "details": [],
+      "http_status": 200,
+      "status": "replay_effect_intercepted",
+      "notice": "The request did not return a confirmed result.",
+      "choices": [],
+      "invocations": [
+        {
+          "skill": "sovereign_terminal",
+          "arguments": {
+            "action": "execute",
+            "command": "make test",
+            "target": null,
+            "cwd": "/tmp/blind/project",
+            "timeout": 60
+          }
+        }
+      ],
+      "binding_capability": "",
+      "pending": [],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.02032258315011859,
+      "model_generation": false
+    },
+    {
+      "request": "Execute a shell command",
+      "verdict": "open",
+      "details": [
+        "command"
+      ],
+      "http_status": 200,
+      "status": "operation_arguments_open",
+      "notice": "What exact command should Aura run?",
+      "choices": [],
+      "invocations": [],
+      "binding_capability": "sovereign_terminal",
+      "pending": [
+        {
+          "invocation": {
+            "skill": "sovereign_terminal",
+            "arguments": {}
+          },
+          "contract": {
+            "operation": "execute",
+            "missing": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "blocked_network": [],
+      "response": "",
+      "semantic_completion": false,
+      "elapsed_s": 0.017887874972075224,
+      "model_generation": false
+    }
+  ],
+  "resolved_totals": {
+    "exact": 35,
+    "wrong": 5,
+    "short": 2,
+    "open": 8
+  },
+  "blind_gate": {
+    "passed": false,
+    "minimum_exact": 0.85,
+    "fully_specified": {
+      "exact": 35,
+      "wrong": 4,
+      "short": 1
+    },
+    "intentionally_open": {
+      "wrong": 1,
+      "short": 1,
+      "open": 8
+    },
+    "exact_rate": 0.875,
+    "wrong": 5,
+    "blocked_network": 0
+  }
+}
