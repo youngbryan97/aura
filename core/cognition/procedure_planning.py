@@ -21,6 +21,7 @@ from core.cognition.procedure import (
     ProcedureRegistry,
     _effect_may_meet,
     compose,
+    contradictory_preconditions,
     validate_structural_declaration,
 )
 from core.cognition.procedure_execution import (
@@ -158,10 +159,6 @@ def _regress(
     remaining = []
     contributed = False
     obligations = []
-    constants = {item.key: item.equals for item in requirements if item.equals is not None}
-    if any(not item.satisfied_by({item.key: constants[item.key]})
-           for item in requirements if item.key in constants):
-        return None
     for requirement in requirements:
         effect = effects.get(requirement.key)
         if effect is None:
@@ -172,9 +169,10 @@ def _regress(
             contributed = True
             if effect.requires_observation and requirement.equals is not None:
                 obligations.append((procedure.procedure_id, requirement))
-    if not contributed:
+    before = (*remaining, *procedure.signature.preconditions)
+    if not contributed or contradictory_preconditions(before):
         return None
-    return (*remaining, *procedure.signature.preconditions), tuple(obligations)
+    return before, tuple(obligations)
 
 
 def plan_procedure(
@@ -246,6 +244,8 @@ def _search_procedure_plans(
     if not requested or any(not isinstance(item, Precondition) or not item.key for item in requested):
         raise ValueError("a task needs nonempty typed requirements")
     initial = _canonical(requested)
+    if contradictory_preconditions(requested):
+        return ProcedurePlanSearch(requested, (), 0, True, "contradictory_requirements")
     if all(item.satisfied_by(state) for item in requested):
         return ProcedurePlanSearch(requested,
             (ProcedurePlan(requested, (), True, 0, "already_satisfied"),), 0, True, "already_satisfied")
@@ -263,11 +263,12 @@ def _search_procedure_plans(
         _executable_procedure_ids({p.procedure_id: p for p in registry.procedures()}, backends)
     )
     by_effect: dict[str, list[tuple[str, Effect]]] = {}
+    ordered_candidates = {procedure.procedure_id: index for index, procedure in enumerate(candidates)}
     for procedure in candidates:
         for effect in procedure.signature.effects:
             by_effect.setdefault(effect.key, []).append((procedure.procedure_id, effect))
     frontier = deque([(initial, (), ())])
-    initial_key = tuple(key for key, _ in initial)
+    initial_key = (tuple(key for key, _ in initial), ())
     seen = {(initial_key, ()) if distinct_paths else initial_key}
     plans = []
     blocked: list[ProcedureFrontier] = []
@@ -311,9 +312,8 @@ def _search_procedure_plans(
         relevant = {identity for _, item in needed for identity, effect in by_effect.get(item.key, ())
                     if identity in executable and _effect_may_meet(effect, item)}
         has_predecessor = False
-        for procedure in candidates:
-            if procedure.procedure_id not in relevant:
-                continue
+        for index in sorted(ordered_candidates[identity] for identity in relevant):
+            procedure = candidates[index]
             if expanded >= max_expansions:
                 keep_blocked(needed, suffix, obligations, "expansion_limit")
                 truncated = truncated or bool(frontier)
@@ -339,7 +339,10 @@ def _search_procedure_plans(
                 if len(plans) >= max_plans:
                     return result(False, "plan_limit")
                 continue
-            key = tuple(key for key, _ in canonical)
+            key = (
+                tuple(key for key, _ in canonical),
+                tuple((owner, _requirement_key(check)) for owner, check in pending_observations),
+            )
             if distinct_paths:
                 key = (key, path)
             if key not in seen:

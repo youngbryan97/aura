@@ -188,6 +188,72 @@ def test_contradictory_constant_dependency_is_not_inferred_from_type():
     assert not _plan(registry, {}, (Precondition("answer", "integer"),)).found
 
 
+@pytest.mark.parametrize("checks", [
+    (Precondition("port", "integer", 0), Precondition("port", "integer", 1)),
+    (Precondition("port", "boolean", True), Precondition("port", "any", negated=True)),
+    (Precondition("port", "integer"), Precondition("port", "string")),
+])
+def test_incompatible_goal_never_looks_like_unobserved_input(checks):
+    registry = ProcedureRegistry()
+    _register(registry, "producer", writes=(Effect("port"),), value=100)
+    plan = _plan(registry, {}, checks, max_expansions=1)
+    assert not plan.found
+    assert plan.reason == "contradictory_requirements"
+    assert plan.expanded == 0
+    assert not plan.requirements_without_provider()
+
+
+def test_negated_requirements_respect_observed_false_and_absence():
+    registry = ProcedureRegistry()
+    inactive = Precondition("port", "any", equals="unused annotation", negated=True)
+    # False is a valid boolean observation and simultaneously absent to the
+    # ordinary presence check. The annotation on the absence test is unused.
+    disabled = Precondition("port", "boolean", False)
+    producer = _register(registry, "deactivate", writes=(Effect("port", "boolean", False),))
+    plan = _plan(registry, {}, (inactive, disabled))
+    assert plan.procedure_ids == (producer.procedure_id,)
+    assert execute_procedure_plan(registry, plan, {}, backends={
+        Backend.TOOL: lambda *_: BackendResult({"port": False}),
+    }).completed
+
+
+def test_composition_refutes_a_shared_computed_value_with_no_possible_witness():
+    registry = ProcedureRegistry()
+    measured = _register(registry, "measure", writes=(Effect("sample", "integer"),))
+    first = _register(registry, "first", reads=(Precondition("sample", "integer", 1),),
+                      writes=(Effect("first_done", "boolean", True),))
+    second = _register(registry, "second",
+                       reads=(Precondition("sample", "integer", 2), Precondition("first_done", "boolean", True)),
+                       writes=(Effect("second_done", "boolean", True),))
+    with pytest.raises(ValueError, match="one output to satisfy incompatible reads"):
+        compose(registry, (measured, first, second))
+    required = (Precondition("second_done", "boolean", True),)
+    eligible = (measured.procedure_id, first.procedure_id, second.procedure_id)
+    assert not _plan(registry, {}, required, eligible=eligible, max_steps=3).found
+    repeated = _plan(registry, {}, required, eligible=eligible)
+    assert repeated.procedure_ids == (measured.procedure_id, first.procedure_id, measured.procedure_id, second.procedure_id)
+    observations = iter((1, 2))
+
+    def execute(procedure, _state, _context):
+        if procedure == measured:
+            return BackendResult({"sample": next(observations)})
+        return BackendResult({procedure.signature.effects[0].key: True})
+
+    assert execute_procedure_plan(registry, repeated, {}, backends={Backend.TOOL: execute}).completed
+
+    refresh = _register(registry, "refresh", writes=(Effect("sample", "integer", 2),))
+    assert compose(registry, (measured, first, refresh, second)).parts == (
+        measured.procedure_id, first.procedure_id, refresh.procedure_id, second.procedure_id,
+    )
+
+
+def test_connection_checks_every_written_input_before_declaring_a_procedure_edge():
+    first = Signature(effects=(Effect("primary", "boolean", True), Effect("required", "boolean", False)))
+    second = Signature(preconditions=(Precondition("primary", "boolean", True),
+                                      Precondition("required", "boolean", True)))
+    assert not second.follows(first)
+
+
 def test_false_can_be_a_required_and_observed_boolean():
     registry = ProcedureRegistry()
     off = _register(registry, "off", writes=(Effect("flag", "boolean", False),))

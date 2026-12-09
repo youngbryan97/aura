@@ -219,6 +219,34 @@ class Precondition:
         return True if choices_size(values) == 1 else None
 
 
+def contradictory_preconditions(requirements: Sequence[Precondition]) -> tuple[Precondition, ...]:
+    """Find a state slot for which every possible witness is ruled out.
+
+    Exact values and absence have finite witness sets. Exact integer and
+    boolean kinds are also decisive because structural kind checks give
+    every integer the same result. For other open kinds the search keeps
+    the obligation when this check cannot refute it.
+    """
+    by_key: dict[str, list[Precondition]] = {}
+    for requirement in requirements:
+        by_key.setdefault(requirement.key, []).append(requirement)
+    for key, group in by_key.items():
+        value = next((item.equals for item in group if not item.negated and item.equals is not None), None)
+        if value is not None:
+            possible = (value,)
+        elif any(item.negated for item in group):
+            possible = (None, False)
+        elif any(item.kind == "boolean" for item in group):
+            possible = (True, False)
+        elif any(item.kind == "integer" for item in group):
+            possible = (0,)
+        else:
+            continue
+        if not any(all(item.satisfied_by({key: candidate}) for item in group) for candidate in possible):
+            return tuple(group)
+    return ()
+
+
 @dataclass(frozen=True, slots=True)
 class Effect:
     """A declared output: a fixed value, an explicitly absent resource, or a value to observe."""
@@ -292,13 +320,10 @@ class Signature:
     def follows(self, other: Signature) -> bool:
         """Whether this can run after ``other`` — its effects meet these needs."""
         produced = {effect.key: effect for effect in other.effects}
-        return (
-            any(
-                precondition.key in produced
-                and _effect_may_meet(produced[precondition.key], precondition)
-                for precondition in self.preconditions
-            )
-            or not self.preconditions
+        touched = tuple(precondition for precondition in self.preconditions if precondition.key in produced)
+        return not self.preconditions or (
+            bool(touched) and not contradictory_preconditions(self.preconditions)
+            and all(_effect_may_meet(produced[item.key], item) for item in touched)
         )
 
 
@@ -1048,6 +1073,7 @@ def compose(
     if not parts:
         raise ValueError("nothing to compose")
     produced: dict[str, Effect] = {}
+    shared_reads: dict[str, list[Precondition]] = {}
     preconditions: list[Precondition] = []
     effects: list[Effect] = []
     p_success = 1.0
@@ -1065,7 +1091,13 @@ def compose(
                     f"{produced[precondition.key].kind!r} before it is read as "
                     f"{precondition.kind!r}: the write cannot meet the input requirement"
                 )
+            elif produced[precondition.key].requires_observation:
+                readers = shared_reads.setdefault(precondition.key, [])
+                readers.append(precondition)
+                if contradictory_preconditions(readers):
+                    raise ValueError(f"procedure composition asks one output to satisfy incompatible reads of {precondition.key!r}")
         for effect in part.signature.effects:
+            shared_reads.pop(effect.key, None)
             produced[effect.key] = effect
             effects = [e for e in effects if e.key != effect.key] + [effect]
         p_success *= part.value.p_success
@@ -1083,6 +1115,9 @@ def compose(
             and reversibility is not Reversibility.IRREVERSIBLE
         ):
             reversibility = Reversibility.UNKNOWN
+
+    if conflict := contradictory_preconditions(preconditions):
+        raise ValueError(f"procedure composition requires incompatible initial values of {conflict[0].key!r}")
 
     register = registry.register
     if intern:
