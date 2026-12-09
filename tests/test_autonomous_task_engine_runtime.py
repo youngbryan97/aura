@@ -347,14 +347,62 @@ def test_task_engine_does_not_treat_write_topic_as_file_output():
 
     plan = AutonomousTaskEngine._build_tool_chain_fallback_plan(
         engine,
-        "Research how to write durable autonomous agents and remember the findings.",
+        "Search the web for 'how to write durable autonomous agents.md' and remember it.",
         "plan_write_topic",
         {"matched_tools": ["web_search", "remember"]},
     )
 
     assert plan is not None
     assert [step.tool for step in plan.steps] == ["web_search", "remember"]
-    assert plan.steps[0].args["query"] == "how to write durable autonomous agents"
+    assert plan.steps[0].args["query"] == "'how to write durable autonomous agents.md'"
+
+
+@pytest.mark.parametrize("goal", [
+    "Search the web for '/tmp/input.md' and save the result.",
+    "Search the web for stalactites and write it to a report.",
+])
+def test_native_chain_leaves_unproved_destinations_open(goal):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+
+    plan = engine._build_tool_chain_fallback_plan(goal, "unbound", None)
+
+    assert plan is not None
+    assert not plan.steps
+    assert plan.context["unbound_result"] == "A file destination is required for these results."
+
+
+@pytest.mark.parametrize("goal", [
+    "Search the web for stalactites and do not save it to report.md.",
+    "When you search the web for stalactites, save it to report.md.",
+    "Search the web for stalactites or write it to report.md.",
+    "Look up stalactites in your library and save it to report.md.",
+    "Search the web for stalactites and write 'a different result' to report.md.",
+    "Search the web for stalactites and save it to '/tmp/a.md' instead of '/tmp/b.md'.",
+    "Search the web for stalactites and write it to report.md if it has measurements.",
+])
+def test_native_chain_requires_the_requested_effect_and_source(goal):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+
+    assert engine._build_tool_chain_fallback_plan(goal, "not-proved", None) is None
+
+
+@pytest.mark.parametrize("limit", [2, 3])
+def test_native_chain_retains_serial_dependencies_and_never_truncates_the_goal(limit):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine.MAX_STEPS = limit
+    goal = "Search the web for tensile strength, save the result to strengths.tsv, and then remember the result."
+
+    plan = engine._build_tool_chain_fallback_plan(goal, "ordered", None)
+
+    assert plan is not None
+    if limit == 2:
+        assert not plan.steps
+        assert plan.context["unbound_result"] == "This request exceeds the plan's operation limit."
+    else:
+        assert [step.tool for step in plan.steps] == ["web_search", "write_file", "remember"]
+        assert plan.steps[1].args["path"] == "strengths.tsv"
+        assert plan.steps[2].depends_on == ["ordered_s0", "ordered_s1"]
+        assert plan.steps[2].result_bindings == {"content": ResultBinding("ordered_s0", "source_text")}
 
 
 @pytest.mark.asyncio

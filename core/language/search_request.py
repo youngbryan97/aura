@@ -94,6 +94,7 @@ class SearchRequest:
     #: Where the request said to look, when that place is hers or on screen.
     local_place: str = ""
     decided_by: str = ""
+    explicit_web_source: bool = False
 
     @property
     def about_the_world(self) -> bool:
@@ -501,7 +502,7 @@ def read_search_request(text: str, previous_request: str = "", *, grammar_only: 
         # The governing instruction fixes the source of its own query. A
         # source word inside that query is part of what was asked about.
         place = "" if target_has_web_source else _local_place(source_context)
-        return SearchRequest(True, query, place, "instruction")
+        return SearchRequest(True, query, place, "instruction", explicit_web_source=target_has_web_source)
     if not grammar_only and _finds_out_by_meaning(message):
         return SearchRequest(True, message, _local_place(message), "learned")
     return SearchRequest(False)

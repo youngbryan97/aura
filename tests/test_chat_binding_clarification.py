@@ -2351,7 +2351,7 @@ async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(mo
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("group reached model")))
     req = SimpleNamespace(headers={"X-Idempotency-Key": f"file-compute-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
     action = f"Read `{notes}`" if read_only else f"Append 'new note' to `{notes}`"
-    body = chat.ChatRequest(message=f"{action} and survey 'kiln' and find 1 entry in your library on glaciers.")
+    body = chat.ChatRequest(message=f"{action}, survey 'kiln', and find 1 entry in your library on glaciers.")
     payload = json.loads((await chat.api_chat(body, req, None, None)).body)
     if read_only:
         assert payload["status"] == "bound_operation_group_observed", payload

@@ -14,11 +14,9 @@ if TYPE_CHECKING:  # annotation only; that module imports this one
     from .autonomous_task_engine import TaskPlan
 
 import re
-from pathlib import Path
 from typing import Any
 
 from core.agency.task_result_bindings import unique_result_binding
-from core.config import config
 from core.conversation.word_markers import names_any
 
 
@@ -329,42 +327,6 @@ class _BuildsAPlanWithoutTheModel:
             context=dict(context or {}),
         )
 
-    @staticmethod
-    def _looks_like_search_goal(goal: str) -> bool:
-        lowered = str(goal or "").lower()
-        return names_any(
-            lowered,
-            (
-                "search",
-                "look up",
-                "find online",
-                "research",
-                "web",
-                "latest",
-            )
-        )
-
-    @staticmethod
-    def _looks_like_file_output_goal(goal: str) -> bool:
-        lowered = str(goal or "").lower()
-        if re.search(r"\.(?:txt|md|json|csv|html)\b", lowered):
-            return True
-        file_output_patterns = (
-            r"\b(?:save|export)\b.+\b(?:file|document|text|content|result|results|summary|findings|notes?|markdown)\b",
-            r"\b(?:save|export)\b.+\b(?:to|as|in)\b",
-            r"\bwrite\s+(?:the\s+)?(?:result|results|summary|findings|search\s+result|research|notes?)\b",
-            r"\bwrite\s+(?:it|them|this|that)\s+(?:to|into|as|in)\b",
-            r"\bmake\s+(?:a\s+)?(?:file|note|markdown)\b",
-        )
-        return any(re.search(pattern, lowered) for pattern in file_output_patterns)
-
-    @staticmethod
-    def _looks_like_memory_output_goal(goal: str) -> bool:
-        lowered = str(goal or "").lower()
-        return names_any(
-            lowered, ("remember", "memory", "store for later", "future recall")
-        )
-
     @classmethod
     def _page_interaction_target(cls, goal: str) -> str:
         """The page this goal wants ACTED ON, or "" if it only wants reading.
@@ -403,18 +365,6 @@ class _BuildsAPlanWithoutTheModel:
         text = re.sub(r"\b(?:and|then)\s*$", "", text, flags=re.I)
         return text.strip(" :-,.;") or str(goal or "").strip()
 
-    def _extract_output_path(self, goal: str, plan_id: str) -> str:
-        text = str(goal or "")
-        quoted = re.search(
-            r"(?:to|in|as)\s+['\"]([^'\"]+\.(?:txt|md|json|csv|html))['\"]", text, re.I
-        )
-        if quoted:
-            return quoted.group(1).strip()
-        explicit = re.search(r"([~./A-Za-z0-9_-]+\.(?:txt|md|json|csv|html))", text, re.I)
-        if explicit:
-            return explicit.group(1).strip()
-        return str(Path(config.paths.data_dir) / "runtime" / f"{plan_id}_tool_chain.md")
-
     def _build_tool_chain_fallback_plan(
         self,
         goal: str,
@@ -426,15 +376,43 @@ class _BuildsAPlanWithoutTheModel:
             TaskStep,
         )
 
-        wants_search = self._looks_like_search_goal(goal)
-        wants_file = self._looks_like_file_output_goal(goal)
-        wants_memory = self._looks_like_memory_output_goal(goal)
-        if not wants_search or not (wants_file or wants_memory):
+        from core.cognition.operation_requests import operation_clauses, result_consumer
+        from core.language.search_request import read_search_request
+
+        clauses = operation_clauses(goal)
+        if clauses is None or clauses.denied:
             return None
+        search, *consumers = clauses.parts
+        inquiry = read_search_request(search, grammar_only=True)
+        if not inquiry.about_the_world or not inquiry.explicit_web_source or not inquiry.query:
+            return None
+        if len(clauses.parts) > self.MAX_STEPS:
+            return TaskPlan(
+                plan_id=plan_id, goal=goal, steps=[], trace_id="",
+                context={**dict(context or {}), "unbound_result": "This request exceeds the plan's operation limit."},
+            )
+
+        outputs: list[tuple[str, str | None]] = []
+        for clause in consumers:
+            save = result_consumer(clause, predicate="save", destination_relation="to")
+            if save is None:
+                save = result_consumer(clause, predicate="write", destination_relation="to")
+            if save is not None:
+                outputs.append(("write_file", save.destination))
+            elif result_consumer(clause, predicate="remember") is not None:
+                outputs.append(("remember", None))
+            else:
+                return None
+
+        if any(tool == "write_file" and not path for tool, path in outputs):
+            return TaskPlan(
+                plan_id=plan_id, goal=goal, steps=[], trace_id="",
+                context={**dict(context or {}), "unbound_result": "A file destination is required for these results."},
+            )
 
         steps: list[TaskStep] = []
         search_step_id = f"{plan_id}_s0"
-        query = self._extract_search_query(goal)
+        query = inquiry.query
         steps.append(
             TaskStep(
                 step_id=search_step_id,
@@ -446,41 +424,35 @@ class _BuildsAPlanWithoutTheModel:
             )
         )
 
-        if wants_file:
-            output_path = self._extract_output_path(goal, plan_id)
-            steps.append(
-                TaskStep(
-                    step_id=f"{plan_id}_s{len(steps)}",
-                    description="Write the search result to the requested file.",
-                    tool="write_file",
-                    args={
-                        "path": output_path,
+        for index, (tool, destination) in enumerate(outputs, start=1):
+            if tool == "write_file":
+                description = "Write the search result to the requested file."
+                args = {"path": destination}
+                criterion = "step completes without error"
+            else:
+                description = "Remember the verified search result for future recall."
+                args = {
+                    "verified": True,
+                    "type": "research_note",
+                    "metadata": {
+                        "source": "tool_chain",
+                        "evidence_basis": "retrieved_source_text",
+                        "query": query[:240],
+                        "goal": str(goal or "")[:240],
                     },
-                    success_criterion="step completes without error",
-                    depends_on=[search_step_id],
-                )
-            )
-
-        if wants_memory:
-            steps.append(
-                TaskStep(
-                    step_id=f"{plan_id}_s{len(steps)}",
-                    description="Remember the verified search result for future recall.",
-                    tool="remember",
-                    args={
-                        "verified": True,
-                        "type": "research_note",
-                        "metadata": {
-                            "source": "tool_chain",
-                            "evidence_basis": "retrieved_source_text",
-                            "query": query[:240],
-                            "goal": str(goal or "")[:240],
-                        },
-                    },
-                    success_criterion="result contains 'Remembered:'",
-                    depends_on=[search_step_id],
-                )
-            )
+                }
+                criterion = "result contains 'Remembered:'"
+            required = [search_step_id]
+            if index > 1 and index in clauses.ordered_after:
+                required.append(steps[-1].step_id)
+            steps.append(TaskStep(
+                step_id=f"{plan_id}_s{index}",
+                description=description,
+                tool=tool,
+                args=args,
+                success_criterion=criterion,
+                depends_on=required,
+            ))
 
         registry = self._tool_registry
         by_id = {step.step_id: step for step in steps}
@@ -504,7 +476,7 @@ class _BuildsAPlanWithoutTheModel:
         return TaskPlan(
             plan_id=plan_id,
             goal=goal,
-            steps=steps[: self.MAX_STEPS],
+            steps=steps,
             trace_id="",
             context=dict(context or {}),
         )
