@@ -448,6 +448,7 @@ async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(mon
 @pytest.mark.parametrize(("governed_result", "expected"), [
     ({"ok": True, "effect_verified": True, "summary": "The rename was verified."}, "bound_file_effect_verified"),
     ({"ok": True}, "file_effect_unverified"),
+    ({"ok": True, "effect_verified": True, "result": {"manual_reconciliation_required": True}}, "delivery_ambiguous"),
     ({"ok": False, "status": "approval_required", "approval": {"required": True}}, "approval_required"),
 ])
 async def test_owner_chat_binds_the_change_before_handing_it_to_governance(monkeypatch, governed_result, expected):
@@ -485,8 +486,13 @@ async def test_owner_chat_binds_the_change_before_handing_it_to_governance(monke
 
 
 @pytest.mark.asyncio
-async def test_a_confirmed_display_is_answered_from_governed_file_content(monkeypatch):
-    from unittest.mock import AsyncMock
+@pytest.mark.parametrize(("observed_path", "content", "expected"), [
+    ("/tmp/binder/report.txt", "0005: First line.\n```\n  following text", "bound_file_observed"),
+    ("/tmp/binder/other.txt", "Contents from another file", "file_output_unverified"),
+    ("/tmp/binder/report.txt", None, "file_output_unverified"),
+])
+async def test_a_confirmed_display_is_answered_from_governed_file_content(monkeypatch, observed_path, content, expected):
+    from uuid import uuid4
 
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
@@ -500,15 +506,19 @@ async def test_a_confirmed_display_is_answered_from_governed_file_content(monkey
                         lambda *_args, **_kwargs: IngressDecision(allowed=True))
     monkeypatch.setattr("core.ethics.conscience.get_conscience",
                         lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
-    execute = AsyncMock(return_value={"ok": True, "content": "0005: This line came from the file."})
+    execute = AsyncMock(return_value={"ok": True, "content": content, "path": observed_path})
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("closed file read reached model reading")))
     said = "Read lines 5 through 6 of /tmp/binder/report.txt"
-    request = SimpleNamespace(headers={"X-Idempotency-Key": "bound-file-display"}, client=SimpleNamespace(host="test"))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"bound-file-display-{uuid4().hex}"},
+                              client=SimpleNamespace(host="test"))
     response = await chat.api_chat(chat.ChatRequest(message=said), request, None, None)
     payload = json.loads(response.body)
-    assert payload["status"] == "bound_file_observed", payload
-    assert payload["response"] == "0005: This line came from the file."
+    assert payload["status"] == expected, payload
+    if expected == "bound_file_observed":
+        assert payload["response"] == f"````text\n{content}\n````"
+    else:
+        assert not payload["response"]
     execute.assert_awaited_once()
     name, arguments = execute.await_args.args
     assert name == FileOperationSkill.name
@@ -1219,8 +1229,10 @@ async def test_bound_directory_lists_only_requested_entries_and_marks_partial_co
     payload = json.loads(response.body)
     assert payload["status"] == "bound_file_observed", payload
     listed, _, note = payload["response"].partition("\n\n")
-    assert len(set(listed.splitlines())) == min(file_count, 50)
-    assert set(listed.splitlines()) <= names
+    assert listed.startswith("```text\n") and listed.endswith("\n```")
+    entries = listed.splitlines()[1:-1]
+    assert len(set(entries)) == min(file_count, 50)
+    assert set(entries) <= names
     assert bool(note) == (file_count > 50)
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] == (file_count <= 50)
 
@@ -2297,6 +2309,53 @@ async def test_unified_chat_delivers_a_multi_operation_request_once(monkeypatch)
     assert payload["turn_id"] == recovered["turn_id"]
     assert payload["response"] == recovered["response"]
     assert attempted == [PanelGeometry.name, DeviceEnergy.name]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read_only", [True, False])
+async def test_owner_chat_uses_one_group_across_file_and_compute_capabilities(monkeypatch, tmp_path, read_only):
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
+
+    notes = tmp_path / "notes.txt"
+    notes.write_text("A measurement note.\n")
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"),
+              _registration(DeviceEnergy, "pure_compute"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    attempted = []
+
+    async def execute(name, arguments, *, objective, extra_context):
+        attempted.append((name, extra_context["authorised_effect_scope"]))
+        if name == FileOperationSkill.name:
+            assert arguments["action"] == "read"
+            return await FileOperationSkill().execute(arguments, extra_context)
+        return await DeviceEnergy().execute(DeviceEnergy.input_model.model_validate(arguments), extra_context)
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("group reached model")))
+    req = SimpleNamespace(headers={"X-Idempotency-Key": f"file-compute-{uuid4().hex}"}, client=SimpleNamespace(host="test"))
+    action = f"Read `{notes}`" if read_only else f"Append 'new note' to `{notes}`"
+    body = chat.ChatRequest(message=f"{action} and survey 'kiln'.")
+    payload = json.loads((await chat.api_chat(body, req, None, None)).body)
+    if read_only:
+        assert payload["status"] == "bound_operation_group_observed", payload
+        assert payload["live_turn_contract"]["semantic_completion_satisfied"] is True
+        assert "A measurement note." in payload["response"] and '"watts": 1200' in payload["response"]
+        replay = json.loads((await chat.api_chat(body, req, None, None)).body)
+        assert replay["response"] == payload["response"]
+        assert attempted == [(FileOperationSkill.name, "read_only"), (DeviceEnergy.name, "read_only")]
+    else:
+        assert payload["status"] == "operation_group_open", payload
+        assert not attempted
+    assert notes.read_text() == "A measurement note.\n"
 
 
 def test_unconditional_arguments_bind_using_the_registered_action_selector():

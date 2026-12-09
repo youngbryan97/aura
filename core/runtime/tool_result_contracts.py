@@ -1,7 +1,15 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
+
+
+def literal_tool_output(text: str) -> str:
+    """Show tool-supplied text literally, including its own code delimiters."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    delimiter = "`" * max(3, longest + 1)
+    return f"{delimiter}text\n{text}\n{delimiter}"
 
 
 def tool_requires_reconciliation(result: object) -> bool:

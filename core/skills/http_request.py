@@ -48,6 +48,7 @@ from core.runtime.argument_types import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
+from core.runtime.tool_result_contracts import literal_tool_output
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -91,8 +92,7 @@ class HttpResponseEvidence:
             lines.append(self.content_type)
         if self.succeeded and body_limit > 0 and self.body:
             displayed = self.body[:body_limit]
-            delimiter = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", displayed)), default=0))
-            lines.extend(("", f"{delimiter}text", displayed, delimiter))
+            lines.extend(("", literal_tool_output(displayed)))
             if len(displayed) < len(self.body):
                 lines.extend(("", "The displayed response body is truncated."))
         if self.limited:

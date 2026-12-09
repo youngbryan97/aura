@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any
@@ -9,6 +10,8 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from core.runtime.pending_arguments import PendingArguments
+from core.runtime.tool_result_contracts import literal_tool_output, tool_requires_reconciliation
+from interface.routes.chat_bound_operation import OperationOutput
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +71,6 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
     from core.skills.file_operation import FileOperationSkill
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_no_reply, chat_preflight
-    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
     from interface.routes.chat_http_shapes import observed_capability_response
     from interface.routes.chat_pending_arguments import serve_pending_arguments
 
@@ -101,7 +103,9 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
         )
     operation = args["action"]
     accessor = declared_action_scopes(resolve_skill_target(registration))
-    read_only = accessor.get(operation) == "read_only"
+    effect_scope = accessor.get(operation)
+    if effect_scope is None:
+        return await notice("The file operation has no registered effect scope.", "file_effect_unverified")
     call_id = f"{turn.turn_id}:bound-file"
     if not custody.claim_capability_dispatch(name, call_id):
         return await notice("This turn already has a file action attempt.", "file_attempt_exists")
@@ -109,35 +113,70 @@ async def run_bound_file_operation(said: str, *, reading: FileReading | None = N
         "utterance_digest": sha256(said.encode()).hexdigest(), "operation": operation,
         "arguments": sorted(key for key, value in args.items() if value is not None),
     }, once=True)
+    output = await execute_bound_file_operation(said, name, args, effect_scope=effect_scope)
+    if output.status not in {"bound_file_observed", "bound_file_effect_verified"}:
+        control = {"approval": output.approval} if output.approval is not None else {}
+        return await notice(output.text, output.status, **control)
+    record_response_path(output.status, model_generation=False)
+    await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
+    return observed_capability_response(said, output.text, status=output.status, complete=output.complete)
+
+
+async def execute_bound_file_operation(
+    said: str, name: str, args: dict[str, Any], *, effect_scope: str, body_limit: int = 12_000,
+) -> OperationOutput:
+    """Return one governed observation without settling the chat turn."""
+    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+
+    operation = args["action"]
+    read_only = effect_scope == "read_only"
     result = await _execute_governed_live_skill(name, args, objective=said, extra_context={
         "route": "chat.explicit_local_file_objective", "origin": "desktop_ui", "source": "desktop_ui",
-        "explicit_local_file_objective": True,
+        "explicit_local_file_objective": True, "authorised_effect_scope": effect_scope,
     })
+    if tool_requires_reconciliation(result):
+        return OperationOutput("The file operation’s outcome is unconfirmed. Check the file before retrying.",
+                               status="delivery_ambiguous")
     if result.get("ok") is not True or (not read_only and result.get("effect_verified") is not True):
-        from core.runtime.tool_result_contracts import tool_requires_reconciliation
-
         reason = str(result.get("error") or "The requested file operation could not be verified.")
-        if tool_requires_reconciliation(result):
-            return await notice(reason, "delivery_ambiguous")
         status = str(result.get("status") or "file_effect_unverified")
-        control: dict[str, Any] = {}
-        if status == "approval_required" and isinstance(result.get("approval"), dict):
-            control["approval"] = result["approval"]
-        return await notice(reason, status, **control)
+        approval = result.get("approval")
+        return OperationOutput(reason, status=status,
+                               approval=approval if status == "approval_required" and isinstance(approval, dict) else None)
 
     text = result.get("summary")
-    truncated = read_only and bool(result.get("truncated"))
+    truncated = read_only and result.get("truncated") is True
+    if read_only and result.get("path") != args["path"]:
+        return OperationOutput("The file capability did not confirm the requested path.", status="file_output_unverified")
     if read_only and operation == "read":
-        text = result.get("content") or result.get("note") or "The requested file read returned no text."
+        content = result.get("content")
+        if not isinstance(content, str):
+            return OperationOutput("The file capability did not return text for the requested read.", status="file_output_unverified")
+        truncated |= len(content) > body_limit
+        content = content[:body_limit]
+        note = result.get("note")
+        text = literal_tool_output(content) if content else (
+            note if isinstance(note, str) and note else "The requested file read returned no text."
+        )
         if truncated:
             text += "\n\nThe file reader reached its output limit."
     elif read_only and operation == "list":
-        files = result.get("files") or []
-        text = "\n".join(files) if files else "No matching entries were found in the directory."
+        files = result.get("files")
+        if not isinstance(files, list) or any(not isinstance(entry, str) or not entry for entry in files):
+            return OperationOutput("The file capability did not return a confirmed directory listing.", status="file_output_unverified")
+        entries = []
+        for entry in files:
+            display = entry if entry.isprintable() else json.dumps(entry, ensure_ascii=False)
+            body_limit -= len(display) + 1
+            if body_limit < 0:
+                truncated = True
+                break
+            entries.append(display)
+        text = literal_tool_output("\n".join(entries)) if entries else (
+            "The listing exceeds the display budget." if files else "No matching entries were found in the directory."
+        )
         if truncated:
             text += "\n\nMore entries matched than fit in this listing."
     text = str(text or "The requested file operation was verified.")
     status = "bound_file_observed" if read_only else "bound_file_effect_verified"
-    record_response_path(status, model_generation=False)
-    await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
-    return observed_capability_response(said, text, status=status, complete=not truncated)
+    return OperationOutput(text, not truncated, status=status)

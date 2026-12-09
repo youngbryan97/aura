@@ -30,6 +30,7 @@ from core.skills.action_scope import (
     resolve_skill_target,
 )
 from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
+from core.skills.file_operation import FileOpInput, FileOperationSkill
 from interface.routes.chat_bound_operation import _OperationReading, run_bound_operation
 from interface.routes.chat_no_reply import no_reply_response
 from interface.routes.chat_pending_arguments import serve_pending_arguments
@@ -51,9 +52,10 @@ def _operation_snapshot(
 ) -> dict[str, Any] | None:
     """Keep a declared read or computation with an established selector."""
     form = form_of(registration, load_class=False) or form_of(registration)
-    if not getattr(form, "foreground_operation_binding", False):
-        return None
     target = resolve_skill_target(registration)
+    registered_file = form is FileOpInput and (target is FileOperationSkill or isinstance(target, FileOperationSkill))
+    if not getattr(form, "foreground_operation_binding", False) and not registered_file:
+        return None
     selector, _ = action_field_and_default(target)
     if (selector not in arguments or not missing <= form.model_fields.keys()
             or declared_action_name(target, arguments) != operation):

@@ -11,6 +11,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from core.runtime.pending_arguments import PendingArguments
+from core.runtime.tool_result_contracts import literal_tool_output
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,11 +131,6 @@ def _read_scoped_operation(name: str, registration: Any, form: type, said: str) 
                              pending[0] if len(pending) == 1 else None)
 
 
-def _literal_output(text: str) -> str:
-    fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
-    return f"{fence}text\n{text.rstrip()}\n{fence}"
-
-
 def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, body_limit: int) -> OperationOutput:
     """Render only previews received from the requested mailbox selection."""
     selection, limit = arguments.get("mailbox_selection"), arguments.get("limit")
@@ -160,11 +156,11 @@ def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, bo
     if not entries and complete:
         text = "There are no unread messages in the inbox." if selection == "unread" else "The inbox is empty."
     elif complete:
-        text = _literal_output("\n".join(entries))
+        text = literal_tool_output("\n".join(entries))
     else:
         text = f"Showing {len(entries)} of {expected} requested inbox previews."
         if entries:
-            text += "\n\n" + _literal_output("\n".join(entries))
+            text += "\n\n" + literal_tool_output("\n".join(entries))
     return OperationOutput(text, complete)
 
 
@@ -173,6 +169,7 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
     from core.skills.email_adapter import EmailAdapterSkill
+    from core.skills.file_operation import FileOperationSkill
     from core.skills.http_request import HttpRequestSkill, observed_http_response
     from core.skills.sovereign_terminal import SovereignTerminalSkill
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
@@ -180,6 +177,10 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
     name, operation, effect_scope, arguments = reading.name, reading.operation, reading.effect_scope, reading.arguments
     if effect_scope is None or arguments is None:
         raise ValueError("the operation has no complete execution contract")
+    if name == FileOperationSkill.name:
+        from interface.routes.chat_file_binding import execute_bound_file_operation
+
+        return await execute_bound_file_operation(said, name, arguments, effect_scope=effect_scope, body_limit=body_limit)
     turn = current_turn()
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
@@ -238,7 +239,7 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
           and type(result.get("return_code")) is int and result["return_code"] == 0
           and isinstance(result.get("stdout"), str)):
         output = result["stdout"]
-        text = _literal_output(output) if output.strip() else "The command exited successfully with no output."
+        text = literal_tool_output(output) if output else "The command exited successfully with no output."
         complete = True
     elif complete and result.get("type") == "image":
         url = result.get("url")

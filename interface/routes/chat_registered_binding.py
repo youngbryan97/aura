@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from dataclasses import replace
 from hashlib import sha256
@@ -13,6 +12,7 @@ from core.cognition.inquiry_sources import share_inquiry_sources
 from core.cognition.invoking_herself import share_registered_argument_schemas
 from core.cognition.what_each_input_is import InquiryScopeGap, pending_argument_clause
 from core.runtime.pending_arguments import PendingArguments
+from core.runtime.tool_result_contracts import literal_tool_output
 from core.skills.file_operation import FileOperationSkill
 from core.verify.turn_receipt import record_latency
 from interface.routes.chat_bound_operation import (
@@ -82,6 +82,7 @@ _MAX_GROUP_SECONDS = 35.0
 def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationReading], ...]] | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.cognition.operation_requests import operation_clauses
+    from core.skills.action_scope import declared_action_scopes, resolve_skill_target
 
     clauses = operation_clauses(said)
     if clauses is None:
@@ -92,12 +93,16 @@ def _read_operation_group(said: str) -> tuple[bool, tuple[tuple[str, _OperationR
     for part in clauses.parts[:_MAX_GROUP_MEMBERS + 1]:
         identified = [item for item in _read_operations(part, catalog)
                       if (item.arguments is not None and item.effect_scope) or item.pending is not None]
-        if len(identified) != 1:
-            return None
         file = read_file_operation(part, file_registration) if file_registration is not None else None
-        if (file is not None and (file.arguments is not None or file.pending is not None)
-                or any(item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
-                       for item in _bound_inquiries(part, catalog=catalog))):
+        if file is not None and (file.arguments is not None or file.pending is not None):
+            action = file.arguments["action"] if file.arguments is not None else file.pending.operation
+            scopes = declared_action_scopes(resolve_skill_target(file.registration))
+            identified.append(_OperationReading(FileOperationSkill.name, file.registration, action, scopes.get(action),
+                                                file.arguments, file.gap, file.pending))
+        if len(identified) != 1 or any(
+            item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
+            for item in _bound_inquiries(part, catalog=catalog)
+        ):
             return None
         readings.append((part, identified[0]))
     if clauses.denied and readings[0][1].arguments is None:
@@ -187,8 +192,9 @@ async def _execute_operation_group(
         )
     turn.record_receipt("operation_group_bound", {
         "utterance_digest": sha256(said.encode()).hexdigest(),
+        "execution_policy": "independently_bound_reads_and_computations",
         **({"original_turn_id": original_turn_id} if original_turn_id else {}),
-        "members": [{"capability": reading.name, "operation": reading.operation,
+        "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      "clause_digest": sha256(clause.encode()).hexdigest()} for clause, reading in members],
     }, once=True)
 
@@ -215,9 +221,8 @@ async def _execute_operation_group(
         if output.terminal_view is not None:
             terminal = output.terminal_view
             content = terminal["text"][:body_limit]
-            fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", content)), default=0))
             truncated = terminal["truncated"] or len(content) < len(terminal["text"])
-            text = f"{fence}text\n{content}\n{fence}"
+            text = literal_tool_output(content)
             if truncated:
                 text += "\n\nThe displayed preview is truncated."
             output = replace(output, text=text, complete=output.complete and not truncated, terminal_view=None)
