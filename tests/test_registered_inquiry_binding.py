@@ -100,6 +100,15 @@ def test_catalog_properties_and_possession_keep_queries_on_the_observed_source(t
         [blocked] = _bound_inquiries("Search my encrypted reference library for tidal records.", catalog=catalog)
         assert blocked[0] == local.name and blocked[3] is None
         assert "restriction" in blocked[4]
+        [counted] = _bound_inquiries(
+            "Find up to 3 local reference entries about eelgrass in the Coastal Records collection.", catalog=catalog,
+        )
+        assert counted[0] == local.name
+        assert counted[3:] == ({"query": "eelgrass", "limit": 3, "collection": "Coastal Records"}, "")
+        [unsupported] = _bound_inquiries(
+            "Find at least 3 local reference entries about eelgrass in the Coastal Records collection.", catalog=catalog,
+        )
+        assert unsupported[0] == local.name and unsupported[3] is None
 
 
 @pytest.mark.asyncio

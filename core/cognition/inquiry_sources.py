@@ -203,13 +203,20 @@ def _requested_result_count(
     if len(quantity) != 1:
         return "The source needs one unambiguous result count."
     numeral, = quantity
+    modifiers = tuple(word for word in numeral.subtree if word != numeral and not word.is_punct)
+    if modifiers and (
+        tuple(word.lemma_ for word in modifiers) != ("up", "to")
+        or any(word.head != numeral or word.dep_ != "quantmod" for word in modifiers)
+        or tuple(word.i for word in modifiers) != (numeral.i - 2, numeral.i - 1)
+    ):
+        return "The source cannot represent that count constraint."
     count = _count_value(numeral.text)
     if count is None:
         return "The requested result count could not be read."
     valid, value = _could_be(Held(count, "number", rule.unit, "what was said"), info)
     if not valid:
         return "The requested count is outside this source's supported range."
-    tokens = {root.i, noun.i, numeral.i, *audience}
+    tokens = {root.i, noun.i, numeral.i, *audience, *(word.i for word in modifiers)}
     tokens.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     return name, value, tokens
 
@@ -740,14 +747,12 @@ def _inquiry_with_separate_source(
     return (dict(gap.observed) | {field: query, name: count}, "") if valid else (None, "")
 
 
-def _read_delimited_counted_inquiry(
+def _read_counted_source_inquiry(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Bind a delimited topic even if the parser attaches the source inside it."""
+    """Bind a counted query and preserve an independently named collection."""
     written = _written_in(request)
-    if not any(sort == "quoted words" for sort, *_ in written):
-        return None, ""
     plain, positions = _in_plain_words(request, written)
     doc, ahead = _read_as_asked(plain)
     sentences = tuple(doc.sents) if doc is not None else ()
@@ -762,15 +767,12 @@ def _read_delimited_counted_inquiry(
         return None, ""
     name, amount, covered = count
     rules = [rule for rule in form.model_fields[name].metadata if isinstance(rule, InquiryResultCount)]
-    topics = [(edge, topic) for result in root.children if result.i in covered and result.dep_ in {"obj", "dobj"}
+    topics = [(result, edge, topic) for result in root.children if result.i in covered and result.dep_ in {"obj", "dobj"}
               for edge in result.children if edge.dep_ == "prep" and any(rule.marks_topic(edge.lemma_) for rule in rules)
-              for topic in edge.children if topic.dep_ == "pobj" and topic.idx - ahead in positions]
+              for topic in edge.children if topic.dep_ == "pobj"]
     if len(topics) != 1:
         return None, ""
-    (marker, topic), = topics
-    sort, value, first, last = written[positions[topic.idx - ahead]]
-    if sort != "quoted words":
-        return None, ""
+    (result, marker, topic), = topics
     locators = [(edge, noun) for governor in (root, marker.head, topic) for edge in governor.children
                 if edge.dep_ == "prep" and admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
                 for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}]
@@ -779,24 +781,62 @@ def _read_delimited_counted_inquiry(
     (locator, noun), = locators
     mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
     identity = contract.source_identity or contract.qualified_source_identity
-    matches = _matching_sources(mention, (source for source in registered_inquiry_sources(owner)
-                                         if source.identity == identity))
+    catalog = tuple(source for source in registered_inquiry_sources(owner) if source.identity == identity)
+    matches = _matching_sources(mention, catalog)
     if len(matches) != 1:
         return None, ""
-    covered.update((marker.i, topic.i, *(word.i for word in locator.subtree)))
-    covered.update(word.i for word in topic.children if word.idx - ahead >= 0
-                   and first <= _back(written, word.idx - ahead) < last)
+    source, = matches
+    locator_terms = {word.i for word in locator.subtree}
+    literal = positions.get(topic.idx - ahead)
+    if literal is not None and written[literal][0] == "quoted words":
+        sort, value, first, last = written[literal]
+        topic_terms = {word.i for word in topic.subtree if word.idx - ahead >= 0
+                       and first <= _back(written, word.idx - ahead) < last}
+    else:
+        # A collection introduced by its registered parameter can be
+        # separated even if parsing attached it to the topic noun.
+        if locator.head == topic:
+            selected = _source_parameter(mention)
+            if selected is None or not any(
+                key == selected[0] and name_key(value) == selected[1] for key, value in source.parameters
+            ):
+                return None, ""
+        terms = tuple(word for word in topic.subtree if word.i not in locator_terms and not word.is_punct)
+        if not terms or any(terms[0].i <= index <= terms[-1].i for index in locator_terms):
+            return None, ""
+        first = _back(written, terms[0].idx - ahead)
+        last = _back(written, terms[-1].idx + len(terms[-1].text) - ahead)
+        sort, value = "words", request[first:last]
+        topic_terms = {word.i for word in terms}
+    covered.update((marker.i, *topic_terms, *locator_terms))
+    for phrase in result.children:
+        if phrase.dep_ == "det" and "Art" in phrase.morph.get("PronType"):
+            covered.add(phrase.i)
+        if phrase.dep_ not in {"amod", "compound"}:
+            continue
+        modifiers = {word.lemma_.casefold() for word in phrase.subtree}
+        for base in catalog:
+            if base.parameters:
+                continue
+            label = parse(base.label)
+            facts = {word.lemma_.casefold() for word in label} if label is not None else set()
+            if modifiers <= facts | {base.access, base.record_kind}:
+                covered.update(word.i for word in phrase.subtree)
+                break
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in doc if word.idx >= ahead):
         return None, ""
-    source, = matches
     scope = scope or _active_scope()
     if not source.available or scope is None or not scope.principal_id or not scope.session_id:
         return None, "The selected source is unavailable for this turn."
     settings = dict(source.parameters)
     if settings.keys() & {field, name}:
         return None, "The inquiry conflicts with the selected source's scope."
-    observation = Held(value, sort, "delimited topic", "what was said", (first, last))
+    observations = [item for item in held_in(request) if item.at == (first, last) and item.value == value
+                    and not (item.asks or item.reference or item.outside)]
+    if not observations:
+        return None, ""
+    observation = Held(value, sort, "scoped topic", "what was said", (first, last))
     valid, query = _could_be(observation, form.model_fields[field])
     return (settings | {field: query, name: amount}, "") if valid else (None, "")
 
@@ -839,7 +879,7 @@ def bind_registered_inquiry_arguments(
             return supplied | {name: value}, ""
         if gap:
             return None, gap
-    for reader in (_read_direct_source, _read_adverbial_inquiry, _read_delimited_counted_inquiry):
+    for reader in (_read_direct_source, _read_adverbial_inquiry, _read_counted_source_inquiry):
         direct, problem = reader(owner, form, field, contract, request, scope)
         if direct is not None or problem:
             return direct, problem
