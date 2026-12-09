@@ -94,6 +94,12 @@ async def _call_the_one(
             custody.release_undispatched_capability(name, call_id)
     outcome = _tool_turn_outcome(raw)
     ok = outcome == "ok"
+    observed = _what_a_tool_returned(raw)
+    if name == "http_request":
+        from core.skills.http_request import READ_METHODS, observed_http_response
+
+        if http := observed_http_response(raw):
+            observed = http.render(body_limit=1600 if args.get("method") in READ_METHODS else 0)
     # What the capability says, refused, failed or done, goes back as her call's result, and the reply is hers to
     # write. LIVE 2026-10-28 (seed 89's reports run) a refusal ("'file_operation' with action 'unspecified' needs
     # state_mutation authority ... Ask for it explicitly") was served as her reply to "Write today's plan into
@@ -113,7 +119,7 @@ async def _call_the_one(
             "effect_observed": _tool_effect_observed(raw),
             "outcome": outcome,
             "input_dispatched": raw.get("input_dispatched") if isinstance(raw, dict) else None,
-            "observed_content": _what_a_tool_returned(raw),
+            "observed_content": observed,
             "result": _serialize_tool_result_for_model(name, raw),
         }],
     }

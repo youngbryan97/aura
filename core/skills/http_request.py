@@ -25,6 +25,8 @@ import ipaddress
 import json
 import logging
 import socket
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit
 
@@ -61,6 +63,50 @@ MAX_TIMEOUT_SECONDS = 45.0
 #: Cloud instance-metadata services, which hand out credentials to anything
 #: inside the host that asks.
 _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "metadata.goog"})
+
+
+@dataclass(frozen=True, slots=True)
+class HttpResponseEvidence:
+    status: int
+    content_type: str
+    body: str
+    limited: bool
+    succeeded: bool
+
+    def render(self, *, body_limit: int = 0, mutation_unverified: bool = False) -> str:
+        """Report the measured response before any text supplied by the server."""
+        lines = [f"HTTP {self.status}"]
+        if self.content_type:
+            lines.append(self.content_type)
+        if self.succeeded and body_limit > 0 and self.body:
+            lines.extend(("", self.body[:body_limit]))
+        if self.limited:
+            lines.extend(("", "The response reached the reader’s output limit."))
+        if mutation_unverified:
+            lines.extend(("", "The server responded. Its resulting state is unverified."))
+        return "\n".join(lines)
+
+
+def observed_http_response(result: object) -> HttpResponseEvidence | None:
+    """Project a transport observation independently of effect success."""
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+    if not isinstance(result, Mapping) or result.get("response_received") is not True:
+        return None
+    status = result.get("status")
+    if (type(status) is not int or not 100 <= status <= 599 or result.get("input_dispatched") is False
+            or tool_requires_reconciliation(result)):
+        return None
+    media = result.get("content_type")
+    body = result.get("text")
+    limited = result.get("truncated") is True
+    return HttpResponseEvidence(
+        status=status,
+        content_type=" ".join(media.split())[:256] if isinstance(media, str) else "",
+        body=body if isinstance(body, str) else "",
+        limited=limited,
+        succeeded=result.get("ok") is True and not limited,
+    )
 
 
 class HttpRequestInput(OperationInput):

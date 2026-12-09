@@ -99,7 +99,7 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
-    from core.skills.http_request import HttpRequestSkill
+    from core.skills.http_request import HttpRequestSkill, observed_http_response
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_no_reply, chat_preflight
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
@@ -147,13 +147,8 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
         "authorised_effect_scope": effect_scope, "required_skills": (name,),
     })
-    status_code = result.get("status")
-    response_observed = (
-        name == HttpRequestSkill.name and result.get("response_received") is True
-        and type(status_code) is int and 100 <= status_code <= 599
-        and result.get("input_dispatched") is not False and not tool_requires_reconciliation(result)
-    )
-    if result.get("ok") is not True and not response_observed:
+    http = observed_http_response(result) if name == HttpRequestSkill.name else None
+    if result.get("ok") is not True and http is None:
         reason = str(result.get("error") or "The request did not return a confirmed result.")
         if tool_requires_reconciliation(result):
             return await notice(reason, "delivery_ambiguous")
@@ -167,24 +162,16 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
     complete = result.get("effect_verified") is True
     terminal_view = None
     if name == HttpRequestSkill.name:
-        if type(status_code) is not int or not 100 <= status_code <= 599:
+        if http is None:
             return await notice("The request returned without an HTTP status.", "operation_unverified")
-        if response_observed and result.get("ok") is not True:
-            turn.record_error(f"HTTP {status_code} response received" + (
-                " with the body limit exceeded" if result.get("truncated") is True else ""
-            ), retryable=effect_scope == "read_only" and (status_code >= 500 or status_code in {408, 429}))
-        lines = [f"HTTP {status_code}"]
-        if content_type := result.get("content_type"):
-            lines.append(str(content_type))
-        if effect_scope == "read_only":
-            complete = result.get("ok") is True and result.get("truncated") is not True
-            if complete and isinstance(result.get("text"), str) and result["text"]:
-                lines.extend(("", result["text"][:12_000]))
-        if result.get("truncated"):
-            lines.extend(("", "The response reached the reader’s output limit."))
-        if not complete and effect_scope != "read_only":
-            lines.extend(("", "The server responded. Its resulting state is unverified."))
-        text = "\n".join(lines)
+        read_only = effect_scope == "read_only"
+        if not http.succeeded:
+            turn.record_error(f"HTTP {http.status} response received" + (
+                " with the body limit exceeded" if http.limited else ""
+            ), retryable=read_only and (http.status >= 500 or http.status in {408, 429}))
+        if read_only:
+            complete = http.succeeded
+        text = http.render(body_limit=12_000 if read_only else 0, mutation_unverified=not read_only and not complete)
     elif complete and operation == "view_file":
         candidate = result.get("terminal_view")
         if (not isinstance(candidate, dict) or candidate.get("path") != arguments.get("target")

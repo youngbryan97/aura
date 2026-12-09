@@ -76,7 +76,10 @@ def _answer(gate: Any, client: Any, prompt: str) -> str | None:
     )
 
 
-def _call_the_one(monkeypatch, *, refusal=None, executed=None, served=lambda *args: None) -> dict[str, Any]:
+def _call_the_one(
+    monkeypatch, *, refusal=None, executed=None, served=lambda *args: None,
+    name="file_operation", arguments=None,
+) -> dict[str, Any]:
     from core.brain import inference_gate_living_context as living
 
     class _Engine:
@@ -86,8 +89,8 @@ def _call_the_one(monkeypatch, *, refusal=None, executed=None, served=lambda *ar
     monkeypatch.setattr("core.brain.llm.mlx_client._refuse_action_beyond_authority", lambda *a: refusal)
     monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: _Engine())
     monkeypatch.setattr("core.brain.requests_by_meaning.served", served)
-    return asyncio.run(living._call_the_one("file_operation", "Write today's plan into notes.txt.", {},
-                                           arguments={"path": "notes.txt"}))
+    return asyncio.run(living._call_the_one(name, "Write today's plan into notes.txt.", {},
+                                           arguments={"path": "notes.txt"} if arguments is None else arguments))
 
 
 def test_the_live_refusal_is_not_her_answer(monkeypatch):
@@ -121,6 +124,22 @@ def test_what_a_capability_produced_reaches_her_as_her_call_not_as_her_words(mon
 def test_the_native_receipt_preserves_the_adapter_verification(monkeypatch, payload, observed):
     result = _call_the_one(monkeypatch, executed=payload)
     assert result["tool_calls"][0]["effect_observed"] is observed
+
+
+@pytest.mark.parametrize(("status", "limited", "success"), [(200, False, True), (200, True, False), (404, False, False)])
+def test_http_receipt_keeps_response_status_when_the_body_also_has_text(monkeypatch, status, limited, success):
+    result = _call_the_one(
+        monkeypatch, name="http_request", arguments={"url": "https://example.org", "method": "GET"},
+        executed={
+            "ok": success, "response_received": True, "status": status, "truncated": limited,
+            "text": "response body", "content_type": "text/plain", "effect_verified": success,
+        },
+    )
+    call, = result["tool_calls"]
+    assert call["observed_content"].startswith(f"HTTP {status}\ntext/plain")
+    assert ("response body" in call["observed_content"]) is success
+    assert call["effect_observed"] is success
+    assert result["content"] == ""
 
 
 def test_unresolved_effect_does_not_reinforce_a_capability_match(monkeypatch):
