@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from core.cognition.swept_boxes import ray_box_distance
 from core.worlds.generation import WorldBlueprint
 from core.worlds.physics import Body, PhysicsError, PhysicsWorld
 
@@ -178,29 +179,20 @@ class EmbodiedAgent:
             disc = b * b - c
             if disc < 0.0:
                 return None
-            t = -b - math.sqrt(disc)
-            return t if t > 0.0 else None
+            root = math.sqrt(disc)
+            near, far = -b - root, -b + root
+            return near if near > 0.0 else far if far > 0.0 else None
         if body.shape == "plane":
             if abs(d[2]) < 1e-12:
                 return None
             t = (body.plane_height - o[2]) / d[2]
             return t if t > 0.0 else None
         if body.shape == "box":
-            lo = body.position - body.half_extents
-            hi = body.position + body.half_extents
-            t_near, t_far = -math.inf, math.inf
-            for axis in range(3):
-                if abs(d[axis]) < 1e-12:
-                    if not lo[axis] <= o[axis] <= hi[axis]:
-                        return None
-                    continue
-                t1 = (lo[axis] - o[axis]) / d[axis]
-                t2 = (hi[axis] - o[axis]) / d[axis]
-                t1, t2 = min(t1, t2), max(t1, t2)
-                t_near, t_far = max(t_near, t1), min(t_far, t2)
-            if t_near > t_far or t_far <= 0.0:
-                return None
-            return t_near if t_near > 0.0 else None
+            local = o - body.position
+            if body.oriented:
+                to_local = body.rotation_matrix().T
+                local, d = to_local @ local, to_local @ d
+            return ray_box_distance(local, d, body.half_extents)
         return None
 
     def look(self, *, rays: int = 8, max_distance: float = 30.0) -> list[dict[str, Any]]:
@@ -241,23 +233,39 @@ class EmbodiedAgent:
             or not 1 <= ticks <= _MAX_WALK_TICKS
         ):
             raise PhysicsError(f"walk ticks must be an integer in [1, {_MAX_WALK_TICKS}]")
+        heading_vector = np.array([math.cos(self.state.yaw), math.sin(self.state.yaw)])
         for _ in range(ticks):
-            body = self.body
             accel = _WALK_ACCEL if self.grounded() else _AIR_ACCEL
-            drive = (
-                np.array([math.cos(self.state.yaw), math.sin(self.state.yaw), 0.0])
-                * accel
-                * self.world.dt
-            )
-            body.velocity = body.velocity + drive
-            horizontal = body.velocity[:2]
-            speed = float(np.linalg.norm(horizontal))
-            if speed > _MAX_WALK_SPEED:
-                body.velocity[:2] = horizontal * (_MAX_WALK_SPEED / speed)
-            body.sleeping = False
-            body.still_ticks = 0
-            self.world.step()
-            self._carry_held_body()
+            self._drive_tick(heading_vector * accel * self.world.dt)
+
+    def _drive_tick(self, velocity_change: np.ndarray) -> None:
+        body = self.body
+        body.velocity[:2] += velocity_change
+        speed = float(np.linalg.norm(body.velocity[:2]))
+        if speed > _MAX_WALK_SPEED:
+            body.velocity[:2] *= _MAX_WALK_SPEED / speed
+        body.sleeping = False
+        body.still_ticks = 0
+        self.world.step()
+        self._carry_held_body()
+
+    def _approach_tick(self, waypoint: np.ndarray) -> None:
+        """Use current position and velocity to stay within the braking distance."""
+        body = self.body
+        offset = waypoint - body.position[:2]
+        distance = float(np.linalg.norm(offset))
+        dt = self.world.dt
+        accel = _WALK_ACCEL if self.grounded() else _AIR_ACCEL
+        desired = np.zeros(2)
+        if distance > 0.0:
+            self.state.yaw = math.atan2(float(offset[1]), float(offset[0]))
+            speed = min(_MAX_WALK_SPEED, math.sqrt(2.0 * accel * distance), distance / dt)
+            desired = offset * (speed / distance)
+        change = desired - body.velocity[:2]
+        magnitude = float(np.linalg.norm(change))
+        if magnitude > accel * dt:
+            change *= accel * dt / magnitude
+        self._drive_tick(change)
 
     def jump(self) -> bool:
         if not self.grounded():
@@ -379,6 +387,7 @@ class EmbodiedAgent:
             path.append(to_world(*node))
             node = came_from[node]
         path.reverse()
+        path[-1] = (float(target[0]), float(target[1]))
         return path
 
     def navigate_to(
@@ -408,7 +417,7 @@ class EmbodiedAgent:
         ticks_used = 0
         waypoint_index = 0
         target = np.array([target_xy[0], target_xy[1]])
-        while ticks_used < max_ticks:
+        while True:
             position = self.body.position[:2]
             if float(np.linalg.norm(position - target)) <= tolerance:
                 result = {
@@ -419,17 +428,16 @@ class EmbodiedAgent:
                 }
                 self.state.last_navigation = result
                 return result
+            if ticks_used == max_ticks:
+                break
             while (
                 waypoint_index < len(path) - 1
                 and float(np.linalg.norm(position - np.array(path[waypoint_index])))
                 < _WAYPOINT_RADIUS
             ):
                 waypoint_index += 1
-            waypoint = np.array(path[waypoint_index])
-            delta = waypoint - position
-            heading = math.atan2(float(delta[1]), float(delta[0]))
-            self.walk(heading=heading, ticks=4)
-            ticks_used += 4
+            self._approach_tick(np.asarray(path[waypoint_index]))
+            ticks_used += 1
         result = {
             "status": "timed_out",
             "target": list(target_xy),

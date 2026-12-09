@@ -390,3 +390,33 @@ async def test_world_forge_skill_embodiment_flow(host):
         {"action": "compare", "world_id": "quest", "other_id": "quest-b"}, {}
     )
     assert compared["ok"] and compared["comparison"]["identical"] is True
+
+
+def test_raycast_measures_rotated_boxes_in_their_local_frame():
+    world = _flat_world()
+    angle = math.pi / 4.0
+    world.add_body(Body("turned", "box", (4, 0, AGENT_RADIUS), (0, 0, 0), mass=0.0,
+                        half_extents=(2.0, 0.5, 1.0), oriented=True,
+                        orientation=(math.cos(angle), 0, 0, math.sin(angle))))
+    agent = _spawned(world)
+    hit = agent.raycast(direction=(1, 0, 0))
+    assert hit is not None and hit.body_id == "turned"
+    assert hit.distance == pytest.approx(3.5)
+    inside = agent.raycast(direction=(1, 0, 0), origin=(4, 0, AGENT_RADIUS))
+    assert inside is not None and inside.distance == pytest.approx(0.5)
+
+
+def test_navigation_reaches_the_exact_requested_position_inside_a_cell():
+    from core.worlds.generation import WorldBlueprint
+
+    world = _flat_world()
+    blueprint = WorldBlueprint(1, 6, "flat", [[0.0] * 6 for _ in range(6)], [], [0.0, 0.0, 0.0])
+    agent = EmbodiedAgent.spawn(world, blueprint)
+    target = (0.92, 0.14)
+    assert agent.plan_path(target) == [target]
+    stopped = agent.navigate_to(target, tolerance=0.01, max_ticks=1)
+    assert stopped["status"] == "timed_out"
+    assert stopped["ticks_used"] == world.tick == 1
+    result = agent.navigate_to(target, tolerance=0.01, max_ticks=300)
+    assert result["status"] == "reached"
+    assert result["final_distance"] <= 0.01

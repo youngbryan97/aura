@@ -13,6 +13,31 @@ from dataclasses import dataclass
 import numpy as np
 
 
+def _axis_intervals(
+    lower: np.ndarray, upper: np.ndarray, position: np.ndarray, direction: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    with np.errstate(over="ignore"):
+        first = (lower - position) / direction
+        second = (upper - position) / direction
+    return np.minimum(first, second), np.maximum(first, second)
+
+
+def ray_box_distance(origin: np.ndarray, direction: np.ndarray, half_extents: np.ndarray) -> float | None:
+    """First positive surface distance in the box's local frame.
+
+    For an origin inside the solid, the visible surface is the exit face.
+    The direction must already be normalized in that frame.
+    """
+    moving = direction != 0.0
+    if not moving.any() or (np.abs(origin[~moving]) > half_extents[~moving]).any():
+        return None
+    near, far = _axis_intervals(-half_extents[moving], half_extents[moving], origin[moving], direction[moving])
+    entry, exit = float(near.max()), float(far.min())
+    if entry > exit or exit <= 0.0:
+        return None
+    return entry if entry > 0.0 else exit
+
+
 @dataclass(frozen=True, slots=True)
 class SweepEntry:
     """Entry into one obstacle, measured as a fraction of the proposed motion."""
@@ -113,11 +138,9 @@ class SweptBoxes:
         self, a: np.ndarray, b: np.ndarray, candidates: np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         moving = a != b
-        delta = b[moving] - a[moving]
-        with np.errstate(over="ignore"):
-            one = (self._lower[candidates][:, moving] - a[moving]) / delta
-            other = (self._upper[candidates][:, moving] - a[moving]) / delta
-        near = np.minimum(one, other)
+        near, far = _axis_intervals(
+            self._lower[candidates][:, moving], self._upper[candidates][:, moving], a[moving], b[moving] - a[moving],
+        )
         enter = np.maximum(near.max(axis=1), 0.0)
-        leave = np.minimum(np.maximum(one, other).min(axis=1), 1.0)
+        leave = np.minimum(far.min(axis=1), 1.0)
         return enter, leave, near
