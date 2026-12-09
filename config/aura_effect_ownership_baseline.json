@@ -6641,12 +6641,12 @@
       "scope": "<module>.StructuredErrorLogger._append_to_log_sync"
     },
     {
-      "callee": "<file_write_gateway>.write_text_async",
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text",
       "canonical_owner": false,
       "category": "file_write_gateway",
       "count": 1,
       "path": "core/self_modification/faults_she_can_reproduce.py",
-      "scope": "<module>.keep_what_was_heard"
+      "scope": "<module>._publish_heard_faults"
     },
     {
       "callee": "<file_write_gateway>.ensure_directory_async",
@@ -17682,6 +17682,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "162fca21550b034331167e6a1d1e21ee34e8326789a0ec48740ef8ca872db0f6",
+  "inventory_sha256": "f97470bced32b0a60d271ded73f10281fe35de8b7706301a3765856b6797613f",
   "schema_version": 1
 }

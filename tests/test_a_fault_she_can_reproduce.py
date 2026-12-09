@@ -286,6 +286,68 @@ def test_a_fault_heard_before_a_restart_is_heard_after_it(planted):
     assert fault.times == 2 and fault.call.call_source("share") == "share(total=10, parts=0, rounding=3)"
 
 
+@pytest.mark.asyncio
+async def test_cancelling_the_first_waiter_does_not_let_an_older_fault_snapshot_win(planted, monkeypatch):
+    import json
+    from threading import Event
+
+    from core.runtime.errors import DegradationRecord
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = Event()
+    published = []
+    gateway = get_file_write_gateway()
+    original_write = gateway.write_text
+
+    def publish(path, payload, **kwargs):
+        fingerprint_count = len(json.loads(payload))
+        if fingerprint_count == 1:
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+        original_write(path, payload, **kwargs)
+        published.append(fingerprint_count)
+
+    monkeypatch.setattr(gateway, "write_text", publish)
+    first = _raised(lambda: planted.share(10, 0))
+    faults.hear(DegradationRecord("planted", "warning", "ZeroDivisionError", str(first), "", 1.0,
+                                  failed_call=the_call_that_failed(first)))
+    initial = asyncio.create_task(faults.keep_what_was_heard())
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        initial.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await initial
+        second = _raised(planted.Ledger().last)
+        faults.hear(DegradationRecord("planted", "warning", "IndexError", str(second), "", 2.0,
+                                      failed_call=the_call_that_failed(second)))
+        latest = asyncio.create_task(faults.keep_what_was_heard())
+        await asyncio.sleep(0)
+        assert not latest.done()
+        assert published == []
+    finally:
+        release.set()
+
+    assert await asyncio.wait_for(latest, 5)
+    assert published == [1, 2]
+    faults.forget_for_test()
+    assert faults.recall() == 2
+    assert not await faults.keep_what_was_heard()
+
+
+def test_reading_old_faults_cannot_acknowledge_an_unwritten_observation(planted):
+    from core.runtime.errors import DegradationRecord
+
+    exc = _raised(lambda: planted.share(10, 0))
+    faults.hear(DegradationRecord("planted", "warning", "ZeroDivisionError", str(exc), "", 1.0,
+                                  failed_call=the_call_that_failed(exc)))
+    assert faults.recall() == 0
+    assert asyncio.run(faults.keep_what_was_heard())
+    faults.forget_for_test()
+    assert faults.recall() == 1
+
+
 def test_a_kept_file_that_cannot_be_read_loses_the_faults_and_says_so(planted, caplog):
     import logging
 

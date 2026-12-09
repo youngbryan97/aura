@@ -8,6 +8,7 @@ test harness. A test is kept only when running it raises what she raised. That t
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import hashlib
 import json
@@ -16,12 +17,15 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import Future
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from core.runtime.a_call_that_failed import FailedCall
 from core.runtime.errors import DegradationRecord, get_degradation_tracker, record_degradation
+from core.runtime.executors import submit_blocking_io
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.SelfModification.Faults")
@@ -61,6 +65,7 @@ _LISTENING = [False]
 #: How many faults have been heard for the first time in this process, and how many of those were last kept on disk.
 _FIRST_HEARD = [0]
 _KEPT = [0]
+_PENDING_WRITE: Future[None] | None = None
 #: Called when a fault is heard for the first time: her repair cycle waits on one (self_modification_engine).
 _WAKERS: list[Any] = []
 
@@ -277,36 +282,49 @@ def recall() -> int:
             if fault.call.fingerprint not in _HEARD and len(_HEARD) < _how_many_are_kept():
                 _HEARD[fault.call.fingerprint] = fault
                 added += 1
-        _KEPT[0] = _FIRST_HEARD[0]
     if added:
         logger.info("%d fault(s) she heard before this run are hers to mend in it.", added)
     return added
 
 
-async def keep_what_was_heard() -> bool:
-    """Write the faults heard so far to her state, when one was heard for the first time since the last write.
-
-    LIVE 15 November 2026 she heard a fault she could make again (a UnicodeDecodeError in her subprocess gateway), and
-    restarted before her loop reached it; what she heard lived only in the process that heard it.
-    """
+def _publish_heard_faults(heard_by: int, snapshot: tuple[HeardFault, ...]) -> None:
     from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway
 
-    with _LOCK:
-        heard_by = _FIRST_HEARD[0]
-        if heard_by == _KEPT[0]:
-            return False
-        rows = [_as_row(fault) for fault in _HEARD.values()]
-    path = where_heard_faults_are_kept()
-    gateway = get_file_write_gateway()
+    payload = json.dumps([_as_row(fault) for fault in snapshot], indent=1)
     with local_internal_governed_scope("faults_she_can_reproduce.keep", domain="file_write",
                                        receipt_prefix="her-heard-faults",
                                        constraints={"artifact": "aura.her_heard_faults.v1", "operation": "write"}):
-        # The atomic writer makes a missing parent itself.
-        await gateway.write_text_async(path, json.dumps(rows, indent=1), source="faults_she_can_reproduce")
+        get_file_write_gateway().write_text(where_heard_faults_are_kept(), payload,
+                                            source="faults_she_can_reproduce")
     with _LOCK:
-        _KEPT[0] = max(_KEPT[0], heard_by)
-    return True
+        _KEPT[0] = heard_by
+
+
+async def keep_what_was_heard() -> bool:
+    """Ensure pending observations reach disk, with at most one snapshot publication in flight."""
+    global _PENDING_WRITE
+    with _LOCK:
+        requested = _FIRST_HEARD[0]
+
+    while True:
+        with _LOCK:
+            if _KEPT[0] >= requested:
+                return False
+            write = _PENDING_WRITE
+            submitted = write is None or write.done()
+            if submitted:
+                write = submit_blocking_io(
+                    copy_context().run, _publish_heard_faults, _FIRST_HEARD[0], tuple(_HEARD.values()),
+                    label="faults_she_can_reproduce.keep",
+                )
+                _PENDING_WRITE = write
+        # A caller can leave while the worker still owns publication. A newer snapshot must wait for it.
+        settled = asyncio.wrap_future(write)
+        settled.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        await asyncio.shield(settled)
+        if submitted:
+            return True
 
 
 def faults_heard() -> list[HeardFault]:
@@ -317,7 +335,10 @@ def faults_heard() -> list[HeardFault]:
 
 
 def forget_for_test() -> None:
+    global _PENDING_WRITE
     with _LOCK:
+        assert _PENDING_WRITE is None or _PENDING_WRITE.done()
+        _PENDING_WRITE = None
         _HEARD.clear()
         _SAID_WHY_NOT.clear()
         _UNDONE.clear()
