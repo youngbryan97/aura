@@ -221,6 +221,9 @@ def _bounded_world_readings(rows: Any) -> tuple[dict[str, str], ...]:
             "title": _text(row.get("title"), limit=240),
             "location": _text(row.get("location"), limit=800),
             "passage": row["passage"][:1_400].strip(),
+            **{name: value for name, limit in (
+                ("evidence_kind", 64), ("material_digest", 64), ("canonical_url", 800), ("requested_url", 800),
+            ) if isinstance((value := row.get(name)), str) and value and len(value) <= limit},
         }
         for row in rows[:_MAX_WORLD_READINGS]
         if isinstance(row, Mapping) and isinstance(row.get("passage"), str) and row["passage"].strip()

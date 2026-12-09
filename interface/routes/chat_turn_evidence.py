@@ -685,12 +685,17 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
 
         body = prose_of(_html_to_text(body))
     logger.info("Read the address the person named: %s (%d chars).", url[:90], len(body))
+    from core.utils.readable_text import source_text_digest
+
     return {
         "ok": True,
         "url": url,
         "title": str(payload.get("title") or "").strip(),
         "text": body[:20000],
         "chars": len(body),
+        "evidence_kind": "article_body",
+        "material_digest": await asyncio.to_thread(source_text_digest, body),
+        "resolved_url": str(payload.get("url") or result.get("url") or url),
     }
 
 

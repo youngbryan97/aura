@@ -48,7 +48,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 
@@ -91,6 +91,33 @@ class WorldSource:
     #: reply that goes beyond the passage is checked against
     #: (core/conversation/claims_against_sources.py).
     full_text: str = ""
+    evidence_kind: str = ""
+    material_digest: str = ""
+    canonical_url: str = ""
+    requested_url: str = ""
+
+
+def world_source_from_retrieval(result: dict[str, Any], terms: Sequence[str] = (), *, origin: str = "web") -> WorldSource | None:
+    """Carry the retrieval owner's observed document identity into chat."""
+    text = str(result.get("text") or result.get("snippet") or "").strip()
+    if not text:
+        return None
+    kind = str(result.get("evidence_kind") or "")
+    requested = str(result.get("url") or "")
+    resolved = str(result.get("resolved_url") or requested)
+    title = str(result.get("title") or resolved)
+    digest = result.get("material_digest")
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        digest = ""
+    if kind == "search_snippet":
+        return WorldSource(f"{origin} search snippet", title, resolved, passage_of(text, terms), evidence_kind=kind)
+    if kind == "offline_reference_snapshot":
+        origin = "offline reference snapshot"
+    return WorldSource(
+        origin, title, resolved, passage_of(text, terms), full_text=text, evidence_kind=kind,
+        material_digest=digest, canonical_url=str(result.get("canonical_url") or ""),
+        requested_url=requested if requested != resolved else "",
+    )
 
 
 @dataclass
@@ -124,7 +151,7 @@ class WorldEvidence:
             lines.append(fence(source.text, label=label))
         for query in self.searched:
             kept = "; saved to memory" if self.saved else ""
-            lines.append(f"[SEARCHED the web for \"{query}\"; {len(self.read)} page(s) read{kept}]")
+            lines.append(f"[SEARCHED the web for \"{query}\"; {len(set(self.read))} page(s) read{kept}]")
         for url in self.unreadable:
             lines.append(f"[COULD NOT READ {url}]")
         return "\n\n".join(lines)
@@ -132,7 +159,8 @@ class WorldEvidence:
     def to_dict(self) -> dict[str, Any]:
         return {
             "sources": [
-                {"origin": s.origin, "title": s.title, "location": s.location, "score": s.score}
+                {"origin": s.origin, "title": s.title, "location": s.location, "score": s.score,
+                 "evidence_kind": s.evidence_kind}
                 for s in self.sources
             ],
             "searched": list(self.searched),
@@ -155,8 +183,10 @@ def answer_from_earlier_reading(
     if not grounds and (evidence.sources or asks_what_was_found(request) is not True):
         return False
     label = "available to the answer being asked about"
-    evidence.sources = _within_the_evidence_budget([
-        WorldSource(f"{label} ({source['origin']})", source["title"], source["location"], source["passage"])
+    evidence.sources = within_the_evidence_budget([
+        WorldSource(f"{label} ({source['origin']})", source["title"], source["location"], source["passage"],
+                    evidence_kind=source.get("evidence_kind", ""), material_digest=source.get("material_digest", ""),
+                    canonical_url=source.get("canonical_url", ""), requested_url=source.get("requested_url", ""))
         for source in prior_answer.world_readings
     ] + evidence.sources)
     if evidence.sources:
@@ -309,7 +339,7 @@ def _judge(question: str, candidates: list[WorldSource], *, solicited: bool) -> 
 
     verdicts = assess_evidence_alignments(question, [f"{c.title}\n{c.text}" for c in candidates])
     admitted = [
-        WorldSource(c.origin, c.title, c.location, c.text, verdict.score, c.full_text)
+        replace(c, score=verdict.score)
         for c, verdict in zip(candidates, verdicts, strict=True)
         if verdict.relevant
         and (solicited or (verdict.measured and verdict.score is not None and verdict.score >= EVIDENCE_MATCHED_FLOOR))
@@ -391,7 +421,9 @@ def _from_corpus(
                 title = hit.title
                 if hit.source == RETAINED_SOURCE:
                     title, body = what_a_kept_search_read(body)
-                candidates.append(WorldSource(origin, title, location, passage_of(body, terms), full_text=body))
+                candidates.append(WorldSource(origin, title, location, passage_of(body, terms), full_text=body,
+                                              material_digest=getattr(hit, "document_digest", "")
+                                              if hit.source != RETAINED_SOURCE else ""))
     return candidates
 
 
@@ -435,7 +467,7 @@ async def read_as_shown(results: list[dict[str, Any]], render: Fetch, remaining:
 
     async def one(result: dict[str, Any]) -> None:
         url = str(result.get("url") or "")
-        if not url:
+        if not url or result.get("evidence_kind") == "offline_reference_snapshot":
             return
         try:
             # The semaphore's own entry waits at most its budget, the turn's time (core/runtime/lockdep.py).
@@ -453,8 +485,15 @@ async def read_as_shown(results: list[dict[str, Any]], render: Fetch, remaining:
             return
         text = str((page or {}).get("text") or "").strip()
         if text:
-            result["text"] = text
-            result.setdefault("title", (page or {}).get("title") or url)
+            from core.utils.readable_text import source_text_digest
+
+            digest = await asyncio.to_thread(source_text_digest, text)
+            result.update(
+                text=text, evidence_kind="article_body", material_digest=digest,
+                resolved_url=str(page.get("resolved_url") or page.get("url") or url),
+                canonical_url=str(page.get("canonical_url") or ""),
+            )
+            result.setdefault("title", page.get("title") or url)
 
     await asyncio.gather(*(one(result) for result in results[:_PAGES_PER_SEARCH]))
 
@@ -539,9 +578,9 @@ async def gather_world_evidence(
                 page = None
         if page and str(page.get("text") or "").strip():
             evidence.read.append(url)
-            evidence.sources.append(
-                WorldSource("the page you sent", str(page.get("title") or url), url, passage_of(page["text"], terms, limit=2 * _PASSAGE_CHARS), full_text=page["text"])
-            )
+            source = world_source_from_retrieval({**page, "url": url}, terms, origin="the page you sent")
+            if source is not None:
+                evidence.sources.append(replace(source, text=passage_of(page["text"], terms, limit=2 * _PASSAGE_CHARS)))
             continue
         title = wikipedia_title(url)
         hit = await asyncio.to_thread(store.by_title, title) if title else None
@@ -607,14 +646,14 @@ async def gather_world_evidence(
                 await read_as_shown(results, render, remaining)
             candidates = []
             for result in results[: 2 * _PAGES_PER_SEARCH]:
-                text = str(result.get("text") or result.get("snippet") or "").strip()
-                if not text:
+                source = world_source_from_retrieval(result, terms)
+                if source is None:
                     continue
-                url = str(result.get("url") or "")
-                if result.get("text"):
-                    evidence.read.append(url)
-                candidates.append(WorldSource("web", str(result.get("title") or url), url, passage_of(text, terms), full_text=text))
-            judged.append((await asyncio.to_thread(_judge, query, candidates, solicited=True))[:_PAGES_PER_SEARCH])
+                if result.get("text") and source.evidence_kind not in {"search_snippet", "offline_reference_snapshot"}:
+                    evidence.read.append(source.location)
+                candidates.append(source)
+            relevant = await asyncio.to_thread(_judge, query, candidates, solicited=True)
+            judged.append(within_the_evidence_budget(relevant)[:_PAGES_PER_SEARCH])
         # The best page of each search first, then the next of each: what the evidence budget keeps covers every
         # thing the request named, not only the first.
         for rank in range(_PAGES_PER_SEARCH):
@@ -624,7 +663,7 @@ async def gather_world_evidence(
 
             teach_from_the_floor(question)
 
-    evidence.sources = _within_the_evidence_budget(evidence.sources)
+    evidence.sources = within_the_evidence_budget(evidence.sources)
     evidence.seconds = time.monotonic() - started
     return evidence
 
@@ -707,13 +746,19 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
     return sources
 
 
-def _within_the_evidence_budget(sources: Sequence[WorldSource]) -> list[WorldSource]:
+def within_the_evidence_budget(sources: Sequence[WorldSource]) -> list[WorldSource]:
+    """Spend one slot on each observed text revision, even if mirrors served it."""
+    admitted: set[str] = set()
     total = 0
     kept: list[WorldSource] = []
     for source in sources:
+        if source.material_digest in admitted:
+            continue
         if total + len(source.text) > _EVIDENCE_CHARS and kept:
             break
         kept.append(source)
+        if source.material_digest:
+            admitted.add(source.material_digest)
         total += len(source.text)
     return kept
 
@@ -729,4 +774,6 @@ __all__ = [
     "passage_of",
     "referent_phrases",
     "wikipedia_title",
+    "within_the_evidence_budget",
+    "world_source_from_retrieval",
 ]

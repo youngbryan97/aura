@@ -1057,31 +1057,49 @@ def _desktop_objective_self_sufficient_without_cognitive_text(user_message: str)
 
 
 def _pages_from_search(result: Any) -> list[dict[str, Any]]:
-    """The pages a search read, joined per address, else the results it listed."""
+    """Join excerpts of a fetched revision and keep unobserved hits as snippets."""
     if not isinstance(result, dict):
         return []
-    pages: dict[str, dict[str, Any]] = {}
-    for chunk in result.get("chunks") or result.get("sources") or []:
-        if not isinstance(chunk, dict):
+    from core.search.page_text import observed_page_passages
+
+    rows = result.get("chunks") or result.get("sources") or result.get("results")
+    if not isinstance(rows, (list, tuple)):
+        return []
+    observed = {id(row) for row in observed_page_passages(rows)}
+    pages: dict[tuple[str, str], dict[str, Any]] = {}
+    excerpts: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
             continue
-        url = str(chunk.get("url") or "")
-        text = str(chunk.get("text") or chunk.get("content") or "").strip()
-        if not url or not text:
+        url = str(row.get("url") or "")
+        passage = str(row.get("text") or row.get("content") or row.get("snippet") or "").strip()
+        if not passage:
             continue
-        page = pages.setdefault(url, {"url": url, "title": str(chunk.get("title") or url), "text": ""})
-        page["text"] = f"{page['text']}\n\n{text}".strip()
-    if pages:
-        return list(pages.values())
-    return [
-        {"url": str(hit.get("url") or ""), "title": str(hit.get("title") or ""), "snippet": str(hit.get("snippet") or "")}
-        for hit in result.get("results") or []
-        if isinstance(hit, dict) and hit.get("snippet")
-    ]
+        title = str(row.get("title") or url)
+        if id(row) in observed:
+            resolved = str(row.get("resolved_url") or url)
+            page = pages.setdefault((resolved, row["document_sha256"]), {
+                "url": url, "title": title, "text": "", "resolved_url": resolved,
+                "evidence_kind": "article_body", "material_digest": row.get("material_digest"),
+                "canonical_url": row.get("canonical_url"),
+            })
+            page["text"] = f"{page['text']}\n\n{passage}".strip()
+            continue
+        if row.get("provenance") == "local_corpus":
+            doc_id = row.get("doc_id")
+            location = f"library:document/{doc_id}" if type(doc_id) is int else ""
+            excerpts.append({"url": url or location, "title": title, "snippet": passage,
+                             "evidence_kind": "offline_reference_snapshot",
+                             "material_digest": row.get("document_digest")})
+        elif url:
+            excerpts.append({"url": url, "title": title, "snippet": passage, "evidence_kind": "search_snippet"})
+    return [*pages.values(), *excerpts]
 
 
 async def _read_a_page(url: str) -> dict[str, Any] | None:
     """Fetch one page through the network gateway and keep its text."""
     from core.search.research_pipeline import ResearchSearchPipeline, SearchHit
+    from core.utils.readable_text import source_text_digest
 
     page = await ResearchSearchPipeline()._fetch_page(None, SearchHit(title=url, url=url), timeout_val=12.0)
     try:
@@ -1094,7 +1112,11 @@ async def _read_a_page(url: str) -> dict[str, Any] | None:
         )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="warning", action="kept the page without its receipt")
-    return {"url": page.url, "title": page.title, "text": page.text} if page is not None else None
+    if page is None:
+        return None
+    return {"url": page.url, "title": page.title, "text": page.text, "resolved_url": page.resolved_url,
+            "canonical_url": page.canonical_url, "evidence_kind": "article_body",
+            "material_digest": await asyncio.to_thread(source_text_digest, page.text)}
 
 
 async def _read_a_page_as_shown(url: str) -> dict[str, Any] | None:
@@ -1190,6 +1212,9 @@ async def _what_the_world_says_for_the_turn(
         explicit_arithmetic_read,
         gather_world_evidence,
         links_in,
+        read_as_shown,
+        within_the_evidence_budget,
+        world_source_from_retrieval,
     )
     from core.verify.turn_receipt import current_receipt, record_latency
 
@@ -1386,12 +1411,6 @@ async def _what_the_world_says_for_the_turn(
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat.world_evidence", exc, severity="warning", action="answered without the check she was asked for")
     if contracted:
-        from core.conversation.what_the_world_says import (
-            WorldSource,
-            passage_of,
-            read_as_shown,
-        )
-
         found = _pages_from_search(contracted.get("result"))
         if current and (room := evidence_room()) > 0:
             # The search contract's pages are the chunks its skill matched, kept from when it ran: LIVE 12 November
@@ -1402,12 +1421,7 @@ async def _what_the_world_says_for_the_turn(
                     await read_as_shown(found, _read_a_page_as_shown, evidence_room)
             except TimeoutError:
                 logger.info("Page rendering reached its deadline; retained its original readings.")
-        evidence.sources = [
-            WorldSource("web", str(page.get("title") or page.get("url")), str(page.get("url") or ""),
-                        passage_of(str(page.get("text") or page.get("snippet") or "")),
-                        full_text=str(page.get("text") or page.get("snippet") or ""))
-            for page in found
-        ] + evidence.sources
+        evidence.sources = [source for page in found if (source := world_source_from_retrieval(page)) is not None] + evidence.sources
         evidence.searched.append(str(contracted.get("query") or user_message))
         evidence.read.extend(str(page.get("url")) for page in found if page.get("text"))
         # Saved when asked, or kept by the pipeline's own rule (retain=None).
@@ -1415,6 +1429,7 @@ async def _what_the_world_says_for_the_turn(
     if ran:  # retain above: the pipeline reports whether her memory kept what it read
         evidence.saved = evidence.saved or bool(ran["result"].get("retained"))
     answer_from_earlier_reading(evidence, user_message, prior_answer)
+    evidence.sources = within_the_evidence_budget(evidence.sources)
     tool_during = (receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0) - tool_before
     record_latency("retrieval", max(0.0, time.monotonic() - looking_began - tool_during))
     rendered = evidence.render()

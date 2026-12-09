@@ -152,3 +152,8 @@ def test_a_revised_reply_is_marked_as_the_repair_retrys(judge, monkeypatch):
 
     assert text == "FTX bought the naming rights in March 2021." and assessment == "assessed"
     assert marks == [{"cognitive_engine_reply_accepted": True, "response_path": "cognitive_engine_repair_retry"}]
+
+
+def test_a_search_snippet_cannot_supply_a_dated_contradiction(judge):
+    snippet = {**PAGE, "evidence_kind": "search_snippet"}
+    assert disagreements(REPLY, [snippet], "When did the Kaseya Center open?") == []

@@ -739,3 +739,86 @@ def test_a_question_asking_her_to_work_something_out_is_not_searched(judge, monk
         monkeypatch.setattr("core.conversation.asks_for_a_fact.asks_for_a_fact", lambda question, r=reading: r)
         asyncio.run(gather_world_evidence(design, store=_Corpus(), search=search))
     assert asked == [], "a question asking her to work something out went to the web"
+
+
+def test_search_keeps_observed_revisions_and_does_not_promote_snippets(judge):
+    from core.conversation.answer_provenance import select_prior_delivered_answer
+    from core.conversation.what_the_world_says import WorldEvidence, answer_from_earlier_reading
+    from core.utils.readable_text import source_text_digest
+    from interface.routes.chat_desktop_evidence import _pages_from_search
+
+    requested = "https://en.example/season"
+    resolved = "https://www.example/records/season"
+    canonical = "https://www.example/season"
+
+    def article(passage, url, *, text=BAM, requested_url=requested):
+        digest = source_text_digest(text)
+        return {
+            "url": requested_url, "title": "Bam's season", "resolved_url": url, "text": passage,
+            "evidence_kind": "article_body", "fetched": True, "fetched_at": 123.0,
+            "document_sha256": digest, "material_digest": digest, "canonical_url": canonical,
+        }
+
+    newer = "Bam Adebayo's record was verified on 11 March 2026."
+    snippet = "Bam Adebayo broke a scoring record in 2026."
+    rows = [
+        article(BAM.split("\n")[0], resolved),
+        article("He was in his ninth season.", resolved),
+        article(BAM, "https://mirror.example/season", requested_url="https://mirror.example/season"),
+        article(newer, resolved, text=newer),
+        {**article(snippet, "https://provider.example/title", requested_url="https://provider.example/title"),
+         "fetched_at": None},
+    ]
+    pages = _pages_from_search({"chunks": rows})
+    assert len(pages) == 4
+    assert pages[0]["text"].endswith("He was in his ninth season.")
+    assert pages[-1]["evidence_kind"] == "search_snippet"
+    assert pages[-1]["snippet"] == snippet and "material_digest" not in pages[-1]
+
+    async def search(query):
+        return pages
+
+    evidence = asyncio.run(gather_world_evidence(
+        "Look up Bam Adebayo's scoring record", store=_Corpus(), search=search,
+    ))
+    assert [source.evidence_kind for source in evidence.sources].count("article_body") == 2
+    archived, revised, hit = [source for source in evidence.sources if source.evidence_kind]
+    assert (archived.location, archived.requested_url, archived.canonical_url) == (resolved, requested, canonical)
+    assert archived.material_digest == source_text_digest(BAM)
+    assert revised.material_digest == source_text_digest(newer)
+    assert all("mirror.example" not in source.location for source in evidence.sources)
+    assert hit.evidence_kind == "search_snippet" and not hit.full_text and hit.location not in evidence.read
+    assert "web search snippet" in evidence.render()
+
+    delivered = _delivered_with_sources(WorldEvidence(sources=[archived, hit]))
+    prior = select_prior_delivered_answer([delivered], session_id="session-a")
+    assert prior is not None
+    recovered = WorldEvidence()
+    assert answer_from_earlier_reading(recovered, "What did you learn?", prior)
+    assert [source.evidence_kind for source in recovered.sources] == ["article_body", "search_snippet"]
+    assert recovered.sources[0].canonical_url == canonical
+    assert recovered.sources[0].material_digest == archived.material_digest
+
+
+def test_offline_search_fallback_keeps_the_library_witness(judge):
+    from core.utils.readable_text import source_text_digest
+    from interface.routes.chat_desktop_evidence import _pages_from_search
+
+    snapshot = {
+        "title": "Bam's season", "snippet": BAM, "source": "wikipedia", "provenance": "local_corpus",
+        "doc_id": 123, "document_digest": source_text_digest(BAM),
+    }
+
+    async def search(query):
+        return _pages_from_search({"results": [snapshot]})
+
+    async def render(_url):
+        pytest.fail("A local corpus excerpt is not a candidate for a web fetch")
+
+    evidence = asyncio.run(gather_world_evidence(
+        "Look up Bam Adebayo's scoring record", store=_Corpus(), search=search, render=render,
+    ))
+    offline = next(source for source in evidence.sources if source.location == "library:document/123")
+    assert offline.origin == "offline reference snapshot"
+    assert offline.material_digest == snapshot["document_digest"]
+    assert not evidence.read
