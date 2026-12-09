@@ -46,7 +46,7 @@ from typing import Any
 
 from core.runtime.component_health import ComponentHealth, HealthProbe
 from core.runtime.errors import FallbackClassification, record_degradation
-from core.runtime.recovery_effect import RecoveryEffect, RepairStrategy
+from core.runtime.recovery_effect import RecoveryEffect, RepairDisposition, RepairStrategy
 from core.runtime.shared_read import SharedRead, SharedReadBusy
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -168,6 +168,8 @@ class RepairResult:
     effect: RecoveryEffect | None = None
     finished_at_monotonic: float | None = None
     before_observation: ComponentHealth | None = None
+    disposition: RepairDisposition = RepairDisposition.EXECUTED
+    evidence_unavailable: bool = False
 
     @property
     def health_delta(self) -> float | None:
@@ -589,7 +591,16 @@ class AutopoiesisEngine:
         async with self._lock:
             unhelpful = self._did_not_help_lately(component, strategy)
             if unhelpful is not None:
-                return unhelpful
+                return RepairResult(
+                    component=component,
+                    strategy=strategy,
+                    success=False,
+                    health_before=None,
+                    health_after=None,
+                    governance_approved=False,
+                    error_message="This repair is waiting for its cooldown after the previous attempt.",
+                    disposition=RepairDisposition.COOLDOWN,
+                )
             return await self._execute_repair(component, strategy)
 
     def _did_not_help_lately(self, component: str, strategy: RepairStrategy) -> RepairResult | None:
@@ -1136,6 +1147,7 @@ class AutopoiesisEngine:
                 governance_approved=False,
                 error_message=f"No repair handler registered for {strategy.value}/{component}",
                 duration_ms=0.0,
+                disposition=RepairDisposition.UNAVAILABLE,
             )
 
         binding = self._repair_bindings[key]
@@ -1155,6 +1167,7 @@ class AutopoiesisEngine:
                 governance_approved=False,
                 error_message="Repair denied by governance (Will did not approve)",
                 duration_ms=0.0,
+                disposition=RepairDisposition.DENIED,
             )
             self._repair_history.append(result)
             binding.latest = result
@@ -1174,6 +1187,7 @@ class AutopoiesisEngine:
                 health_before=health_before,
                 health_after=None,
                 error_message="the repair binding changed before execution",
+                disposition=RepairDisposition.SUPERSEDED,
             )
 
         # -- Execute the handler --
@@ -1225,6 +1239,10 @@ class AutopoiesisEngine:
         effect = execution if isinstance(execution, RecoveryEffect) else None
         success = effect.improved if effect is not None else execution is True
         effective = binding_current and success and (effect is not None or improved)
+        evidence_unavailable = (
+            not binding_current
+            or (effect.change is None if effect is not None else success and not comparable)
+        )
 
         result = RepairResult(
             component=component,
@@ -1241,6 +1259,7 @@ class AutopoiesisEngine:
             effect=effect,
             finished_at_monotonic=handler_completed_at,
             before_observation=before_observation,
+            evidence_unavailable=evidence_unavailable,
         )
         self._repair_history.append(result)
         if not binding_current:

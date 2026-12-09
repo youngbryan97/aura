@@ -13,6 +13,7 @@ import asyncio
 import pytest
 
 from core.cognitive.autopoiesis import AutopoiesisEngine, RepairStrategy
+from core.runtime.recovery_effect import RepairDisposition
 
 pytestmark = pytest.mark.unit
 
@@ -44,7 +45,9 @@ def test_a_repair_that_did_not_help_is_not_run_again_inside_its_cooldown():
     first = asyncio.run(engine.request_repair("global", RepairStrategy.REDUCE_LOAD))
     assert (first.health_before, first.health_after, first.success) == (0.18, 0.18, False)
     again = asyncio.run(engine.request_repair("global", RepairStrategy.REDUCE_LOAD))
-    assert again is first and runs == [1] and engine._repair_attempts["global"] == 1
+    assert again.disposition is RepairDisposition.COOLDOWN
+    assert again.finished_at_monotonic is None and again.health_delta is None
+    assert runs == [1] and engine._repair_attempts["global"] == 1
     first.timestamp -= engine._REPAIR_COOLDOWN + 1  # the cooldown passes
     asyncio.run(engine.request_repair("global", RepairStrategy.REDUCE_LOAD))
     assert runs == [1, 1]
@@ -91,7 +94,8 @@ async def test_action_owned_effect_is_independent_of_global_headroom(monkeypatch
         [] if released is None else [released == 4096]
     )
     if released is None:
-        assert await engine.request_repair("global", RepairStrategy.REDUCE_LOAD) is result
+        deferred = await engine.request_repair("global", RepairStrategy.REDUCE_LOAD)
+        assert deferred.disposition is RepairDisposition.COOLDOWN and deferred.effect is None
 
 
 @pytest.mark.asyncio

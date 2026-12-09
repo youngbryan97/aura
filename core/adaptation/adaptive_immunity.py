@@ -47,6 +47,7 @@ from core.cognitive.anomaly_detector import FeatureExtractor
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.lockdep import LockRank, checked_lock
+from core.runtime.recovery_effect import RepairDisposition
 from core.runtime.service_access import resolve_orchestrator
 
 logger = logging.getLogger("Aura.AdaptiveImmunity")
@@ -2195,7 +2196,8 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
 
         with self._lock:
             acting_cell.fitness = 0.68 * acting_cell.fitness + 0.32 * fitness
-            self._record_repair_outcome(artifact, antigen, verified_success=verified_success)
+            if artifact.executed and (verified_success or verification_report.get("status") == "failed"):
+                self._record_repair_outcome(artifact, antigen, verified_success=verified_success)
             if verified_success:
                 acting_cell.successes += 1
                 acting_cell.best_effector = artifact.kind
@@ -2540,9 +2542,17 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
                     notes=f"unsupported strategy for {artifact.kind.value}",
                 )
             result = await autopoiesis.request_repair(artifact.component, strategy)
+            disposition = getattr(result, "disposition", RepairDisposition.EXECUTED)
+            if disposition is not RepairDisposition.EXECUTED:
+                if disposition is RepairDisposition.DENIED:
+                    artifact.governance_denied = artifact.suppressed = True
+                artifact.notes = result.error_message
+                return self._default_verification_report(
+                    status=disposition.value, coverage_ratio=coverage_ratio, notes=artifact.notes,
+                )
             effect = getattr(result, "effect", None)
-            if effect is not None and effect.change is None:
-                artifact.notes = effect.detail
+            if getattr(result, "evidence_unavailable", False) or (effect is not None and effect.change is None):
+                artifact.notes = result.error_message if effect is None else effect.detail
                 return self._default_verification_report(
                     status="effect_unmeasured", coverage_ratio=coverage_ratio, notes=artifact.notes,
                 )

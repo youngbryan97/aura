@@ -689,3 +689,47 @@ def test_autopoiesis_failure_returns_execution_report(tmp_path, monkeypatch):
     assert recorded[0][1]["action"] == (
         "Marked autopoiesis artifact execution failed and returned an execution_error verification report"
     )
+
+
+def test_repair_admission_and_cooldown_do_not_claim_another_execution(tmp_path, monkeypatch):
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.runtime.recovery_effect import RecoveryEffect, RepairDisposition, RepairStrategy
+
+    immune = AdaptiveImmuneSystem(state_dir=tmp_path, rng_seed=41)
+    owner = AutopoiesisEngine()
+    monkeypatch.setattr(immune, "_authorize_protected_action", lambda *_: True)
+    monkeypatch.setattr(immune, "_get_service", lambda name: owner if name == "autopoiesis" else None)
+    calls = []
+
+    def recover():
+        calls.append("reclaimed")
+        return RecoveryEffect("owned memory", "bytes", 0, "Memory measured before and after.")
+
+    async def read():
+        artifact = _test_artifact(EffectorKind.REDUCE_LOAD, "global")
+        report = await immune._maybe_execute_artifact(artifact, _test_antigen("global"))
+        return artifact, report
+
+    async def exercise():
+        missing, report = await read()
+        assert report["status"] == RepairDisposition.UNAVAILABLE
+        assert not missing.executed and not missing.governance_denied
+
+        owner.register_repair_handler(RepairStrategy.REDUCE_LOAD, "global", recover)
+        monkeypatch.setattr(owner, "_request_governance_approval", lambda *_: False)
+        denied, report = await read()
+        assert report["status"] == RepairDisposition.DENIED
+        assert not denied.executed and denied.governance_denied
+
+        monkeypatch.setattr(owner, "_request_governance_approval", lambda *_: True)
+        actual, report = await read()
+        assert report["status"] == "failed"
+        assert actual.executed and report["measured_effect"]["change"] == 0
+
+        deferred, report = await read()
+        assert report["status"] == RepairDisposition.COOLDOWN
+        assert not deferred.executed and not deferred.governance_denied
+        assert report["health_before"] is None and report["health_after"] is None
+
+    run(exercise())
+    assert calls == ["reclaimed"]

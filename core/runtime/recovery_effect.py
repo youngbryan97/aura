@@ -42,6 +42,16 @@ class RepairStrategy(StrEnum):
     ISOLATE = "isolate"
 
 
+class RepairDisposition(StrEnum):
+    """What the repair owner did in response to this request."""
+
+    EXECUTED = "executed"
+    UNAVAILABLE = "repair_unavailable"
+    DENIED = "governance_denied"
+    COOLDOWN = "repair_on_cooldown"
+    SUPERSEDED = "repair_owner_changed"
+
+
 @dataclass(frozen=True, slots=True)
 class RecoveryAction:
     """A service's declared asynchronous repair and its measured result."""
