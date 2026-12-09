@@ -2013,6 +2013,56 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
         assert await chat_bound_operation.run_bound_operation("Ping Janice about the weather.") is None
 
 
+@pytest.mark.asyncio
+async def test_a_named_resource_with_unproved_transport_only_requests_custody(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.http_request import HttpRequestSkill
+    from interface.routes import chat_bound_operation, chat_no_reply, chat_pending_arguments, chat_registered_binding
+
+    _registry(monkeypatch, _registration(HttpRequestSkill, "external_io"))
+
+    async def do_not_dispatch(*_args, **_kwargs):
+        pytest.fail("an unknown transport cannot dispatch")
+
+    async def notice(**fields):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({key: value for key, value in fields.items() if key != "why"})
+
+    monkeypatch.setattr(chat_bound_operation, "execute_bound_operation", do_not_dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", notice)
+    observed = []
+    serve = chat_pending_arguments.serve_pending_arguments
+
+    async def keep_gap(capability, gap, **kwargs):
+        observed.append(gap)
+        return await serve(capability, gap, **kwargs)
+
+    monkeypatch.setattr(chat_pending_arguments, "serve_pending_arguments", keep_gap)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        result = await chat_registered_binding.run_registered_binding("Ping the greenhouse sensor for me.")
+    payload = json.loads(result.body)
+    assert payload["binding_capability"] == "resource_transport"
+    assert payload["binding_operation"] == "ping" and payload["awaiting_input"] is True
+    assert payload["binding_missing"] == ["endpoint", "transport"]
+    assert "binding_continuation" not in payload
+    assert observed[0].observed == {"target_reference": "the greenhouse sensor"}
+
+
+@pytest.mark.parametrize("said", [
+    "Ping Janice about the weather.",
+    "Do not ping the greenhouse sensor.",
+    "If the server goes down, ping the backup switch.",
+    "Did you ping the relay?",
+    "Ping the greenhouse sensor and report its temperature.",
+    "Ping the greenhouse sensor on a different network.",
+    "An example is ‘ping the greenhouse sensor’.",
+])
+def test_resource_transport_gap_requires_the_whole_affirmative_request(said):
+    from core.cognition.what_each_input_is import unresolved_transport_request
+
+    assert unresolved_transport_request(said, {"ping"}) is None
+
+
 def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
     from core.cognition.what_each_input_is import (
         addressed_text_request,

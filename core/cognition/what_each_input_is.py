@@ -453,6 +453,48 @@ def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
     return contract.predicate, name
 
 
+def unresolved_transport_request(said: str, predicates: Collection[str]) -> PendingArguments | None:
+    """Keep a directed resource reference where no capability established its transport."""
+    if not predicates or _written_in(said):
+        return None
+    document, ahead = _read_as_asked(said)
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(document.sents).root
+    operation = root.lemma_.casefold()
+    if (operation not in predicates or requested_predicates(document) != {root.i}
+            or the_verbs_asked_of_her(document.text) != [operation]):
+        return None
+
+    objects = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
+    if len(objects) != 1:
+        return None
+    target, = objects
+    nominal = tuple(target.subtree)
+    if target.pos_ != "NOUN" or any(
+        word != target and word.dep_ not in {"det", "compound", "amod", "nummod"} for word in nominal
+    ):
+        return None
+    start, end = nominal[0].idx - ahead, nominal[-1].idx + len(nominal[-1].text) - ahead
+    if start < 0 or not 0 < end - start <= 160:
+        return None
+    held = {root.i, *(word.i for word in nominal)}
+    held.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    for prep in root.children:
+        # A speaker beneficiary belongs to the request, not to the named target.
+        if prep.dep_ != "prep" or prep.lemma_ != "for":
+            continue
+        one = tuple(prep.children)
+        if len(one) == 1 and one[0].dep_ == "pobj" and one[0].pos_ == "PRON" and "1" in one[0].morph.get("Person"):
+            held.update((prep.i, one[0].i))
+    if any(token.i not in held and not (token.is_space or token.is_punct) for token in document if token.idx >= ahead):
+        return None
+    return PendingArguments(
+        operation, {"target_reference": said[start:end]}, frozenset({"transport", "endpoint"}),
+        "How should Aura reach that resource, and what address should she use?",
+    )
+
+
 def _in_plain_words(said: str, written: Sequence[tuple[str, str, int, int]]) -> tuple[str, dict[int, int]]:
     """``said`` with each thing written there as words its grammar can be read round, and where each one's own word now
     begins. A number is left as it is."""

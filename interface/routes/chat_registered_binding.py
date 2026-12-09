@@ -242,6 +242,33 @@ async def _execute_operation_group(
     return observed_capability_response(said, text, status=status, complete=complete, approval=approval)
 
 
+def _read_unresolved_transport(said: str) -> PendingArguments | None:
+    from core.cognition.invoking_herself import discoverable_skills, form_of, registered_argument_schema
+    from core.cognition.what_each_input_is import unresolved_transport_request
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.argument_types import UnresolvedEndpoint
+    from core.runtime.structured_input import extract_supplied_material
+    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
+
+    if len(said) > 4096 or markdown_fences(said) or extract_supplied_material(said).has_material:
+        return None
+    predicates = set()
+    for name, registration in discoverable_skills().items():
+        if name in NOT_OFFERED_TO_A_TURN or not getattr(registration, "enabled", True):
+            continue
+        schema = registered_argument_schema(registration)
+        if not schema or schema.get("auraForegroundOperationBinding") is not True:
+            continue
+        form = form_of(registration)
+        if not getattr(form, "foreground_operation_binding", False):
+            continue
+        predicates.update(
+            entry.predicate for info in form.model_fields.values()
+            for entry in info.metadata if isinstance(entry, UnresolvedEndpoint)
+        )
+    return unresolved_transport_request(said, predicates)
+
+
 async def run_registered_binding(said: str) -> JSONResponse | None:
     if not _active_owner(said):
         return None
@@ -270,6 +297,12 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     if not (identified_operations or identified_file or identified_inquiries or clarifications):
         if (group := await _serve_operation_group(said)) is not None:
             return group
+        with share_registered_argument_schemas():
+            pending_transport = await asyncio.to_thread(_read_unresolved_transport, said)
+        if pending_transport is not None:
+            from interface.routes.chat_pending_arguments import serve_pending_arguments
+
+            return await serve_pending_arguments("resource_transport", pending_transport, said=said)
     if identified_operations or identified_file or identified_inquiries or clarifications:
         operations = identified_operations
         file = file if identified_file else None
