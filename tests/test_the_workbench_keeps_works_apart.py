@@ -95,7 +95,7 @@ def test_what_outlives_a_watch_is_not_shown_in_it():
 
 
 _NARROW = """<!doctype html><html><head><style>%s</style></head><body><div id="workbench" class="wb" style="width:820px;height:800px;position:relative"></div><script>
-const work = (id, name, title) => ({ id, name, title, kind: 'program', state: id === 'one' ? 'going' : 'done', began: 1, ended: id === 'one' ? 0 : 2, now: {}, stalled: '', hers: id === 'two', happened: [] });
+const work = (id, name, title) => ({ id, name, title, kind: 'program', state: id === 'one' ? 'going' : 'held', retention_busy: id === 'one', began: 1, ended: id === 'one' ? 0 : 2, now: {}, stalled: '', hers: id === 'two', happened: [] });
 window.fetch = async (url) => { const u = new URL(url, 'http://x'), p = u.pathname.split('/').filter(Boolean);
   const all = [work('one', 'Supper Week', 'A little app for planning a week of suppers'), work('two', '', 'A tide table with a bell')];
   all[1].project = {bytes: 1048576, purpose: 'Evaluate a local navigation hypothesis.', temporary: true, expires_at: 2000000000, sandboxed: true};
@@ -108,7 +108,8 @@ window.EventSource = class { constructor() {} addEventListener() {} close() {} }
 </script><script>%s</script><script>window.it = mountWorkbench(document.getElementById('workbench'), {});</script></body></html>"""
 
 
-def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_names(tmp_path):
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_names(tmp_path, engine):
     """27 November 2026, Bryan, of the panel in her window: the works were chosen from the browser's own list, each by the first
     words of what was asked, and "polish on the actual panel needs work too"."""
     api = pytest.importorskip("playwright.async_api")
@@ -120,7 +121,7 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
     async def go():
         async with api.async_playwright() as started:
             try:
-                browser = await started.chromium.launch(headless=True)
+                browser = await getattr(started, engine).launch(headless=True)
             except api.Error as exc:
                 pytest.skip(f"no browser: {exc}")
             page = await browser.new_page()
@@ -139,6 +140,7 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
             delete = page.get_by_role("button", name="Delete", exact=True)
             keep = page.get_by_role("button", name="Keep", exact=True)
             assert await delete.is_visible() and await keep.is_visible()
+            assert await delete.is_enabled() and await keep.is_enabled()
             button_box = await delete.bounding_box()
             log_box = await page.locator(".wb-session").bounding_box()
             assert button_box["y"] + button_box["height"] <= log_box["y"]

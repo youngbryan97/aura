@@ -114,7 +114,7 @@
   window.mountWorkbench = function (root, options) {
     const wide = !!(options && options.wide);
     let chosen = '', list = [], last = null, after = 0, files = new Map(), checks = [], design = null, source = null, program = null, kept = 0, stopped = false, pinned = true, group = null, timer = null, tab = wide ? 'preview' : 'session', target = '', shownN = 0, liveKey = '', raf = 0, part = '', asking = [], live = null, writing = '';
-    const drafts = new Map();
+    const drafts = new Map(), retentionPending = new Set();
     let catalogueRequest = 0, catalogueRead = 0;
     root.classList.toggle('wb-wide', wide);
     root.innerHTML = `
@@ -153,10 +153,10 @@
         const temporary = project.temporary && project.expires_at;
         const expiry = temporary ? `Expires ${new Date(project.expires_at * 1000).toLocaleDateString()}` : '';
         const bytes = project.bytes == null ? '' : space(project.bytes);
-        const going = at.state === 'going' || at.state === 'held';
+        const busy = (at.retention_busy ?? at.state === 'going') || retentionPending.has(at.id);
         const keep = $('[data-do=keep-project]'), remove = $('[data-do=delete-project]');
         keep.hidden = !temporary || project.deletion_pending;
-        keep.disabled = remove.disabled = going;
+        keep.disabled = remove.disabled = busy;
         remove.textContent = project.deletion_pending ? 'Retry deletion' : 'Delete';
         $('.wb-storage').textContent = [project.sandboxed && temporary ? 'Experiment' : '', bytes, expiry].filter(Boolean).join(' · ');
         const purpose = $('.wb-purpose');
@@ -448,12 +448,15 @@
       if (what === 'keep-project' || what === 'delete-project') {
         const id = chosen, project = list.find((item) => item.id === id);
         const remove = what === 'delete-project';
+        if (retentionPending.has(id)) return;
         if (remove) {
           const message = `Permanently delete “${nameOf(project || last)}” and its related build revisions and managed files?`;
           const confirmed = window.auraConfirm ? await window.auraConfirm(message, { confirmLabel: 'Delete' }) : window.confirm(message);
           if (!confirmed) return;
         }
-        b.disabled = true;
+        if (retentionPending.has(id)) return;
+        retentionPending.add(id);
+        if (chosen === id) named(last || project);
         const result = $('.wb-retention-message');
         result.hidden = false;
         try {
@@ -473,7 +476,8 @@
           result.textContent = error.message;
           await works();
         } finally {
-          b.disabled = false;
+          retentionPending.delete(id);
+          if (chosen === id) named(last || list.find((item) => item.id === id) || project);
         }
         return;
       }

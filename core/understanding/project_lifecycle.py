@@ -294,11 +294,15 @@ def _can_remove(path: Path, identity: list[int], request: Request, ledger: Reque
     return True
 
 
-def _assert_idle(request: Request) -> None:
+def project_is_busy(request: Request) -> bool:
     from core.understanding.carrying_out import is_under_way
     from core.understanding.requests_of_her import WORKING
 
-    if request.stands == WORKING or is_under_way(request):
+    return request.stands == WORKING or is_under_way(request)
+
+
+def _assert_idle(request: Request) -> None:
+    if project_is_busy(request):
         raise ProjectConflictError("Stop the work and wait for it to finish before changing its retention.")
 
 
