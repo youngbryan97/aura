@@ -1178,6 +1178,59 @@ async def test_paired_chat_keeps_terminal_notices_out_of_auras_voice(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_a_runtime_notice_without_an_explicit_exchange_id_reuses_the_sealed_turn(
+    monkeypatch, journal, tmp_path,
+):
+    from core.conversation.persistence import ConversationPersistence
+    from interface.routes import chat, chat_no_reply, chat_preflight
+    from interface.routes.chat_common import _CHAT_REQUEST_PRINCIPAL, _CHAT_REQUEST_SURFACE
+
+    _patch_route_identity(monkeypatch, journal)
+    transcript = ConversationPersistence(tmp_path / "notice-custody.db")
+    monkeypatch.setattr(
+        chat_preflight.ServiceContainer, "get",
+        lambda name, default=None: transcript if name == "persistence" else default,
+    )
+
+    async def emit(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", emit)
+    user = "Estimate the test's duration."
+    notice = "What interval should Aura use?"
+    key = "notice-custody"
+
+    @chat._paired_chat_response_boundary
+    async def handler(*, body, request):
+        principal = _CHAT_REQUEST_PRINCIPAL.set("owner:bryan")
+        surface = _CHAT_REQUEST_SURFACE.set("owner")
+        session = chat_preflight._CHAT_REQUEST_SESSION.set(body.session_id)
+        try:
+            await chat_preflight._begin_logged_exchange(body.message, session_id=body.session_id)
+            return await chat_no_reply.no_reply_response(
+                user_message=body.message, status="operation_arguments_open", why=notice,
+                awaiting_input=True, binding_continuation={"missing": ["interval"]},
+            )
+        finally:
+            chat_preflight._CHAT_REQUEST_SESSION.reset(session)
+            _CHAT_REQUEST_SURFACE.reset(surface)
+            _CHAT_REQUEST_PRINCIPAL.reset(principal)
+
+    body = chat.ChatRequest(message=user, session_id="session-1")
+    first = _payload(await handler(body=body, request=_request(key)))
+    replay = _payload(await handler(body=body, request=_request(key)))
+    assert first["history_exchange_id"] == replay["history_exchange_id"]
+    assert first["notice"] == replay["notice"] == notice
+    assert first["response"] == replay["response"] == ""
+    [stored] = transcript.get_session_history(
+        "session-1", principal_id="owner:bryan", principal_surface="owner", include_terminal_notices=True,
+    )
+    assert stored["role"] == "user" and stored["content"] == user
+    assert stored["cid"] == f"{first['history_exchange_id']}:user"
+    assert stored["terminal_notice"] == notice and stored["binding_reply_to"] == key
+
+
+@pytest.mark.asyncio
 async def test_route_settles_surface_after_terminal_receipt_substitution(
     monkeypatch: pytest.MonkeyPatch,
     journal: ChatDeliveryJournal,

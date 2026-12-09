@@ -39,9 +39,11 @@ async def close_unanswered(exchange_id: str | None, user_message: str, *, notice
     here only if that write had failed.
     """
     capture = _chat_preflight._TERMINAL_EXCHANGES.get()
-    if capture is not None and exchange_id in capture.exchanges:
-        capture.exchanges[exchange_id]["record_experience"] = False
-        return "pending_terminal_delivery"
+    if capture is not None:
+        exchange_id = exchange_id or capture.primary_exchange_id
+        if exchange_id in capture.exchanges:
+            capture.exchanges[exchange_id]["record_experience"] = False
+            return "pending_terminal_delivery"
     async with _chat_memory_state._get_convo_lock():
         target = next(
             (entry for entry in reversed(_chat_preflight._conversation_log)
