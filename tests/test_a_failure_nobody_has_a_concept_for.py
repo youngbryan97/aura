@@ -88,6 +88,34 @@ def test_the_registry_teaches_it_what_known_faults_look_like(an_ontology):
     }
 
 
+@pytest.mark.asyncio
+async def test_recording_a_fault_does_not_wait_for_cold_ontology_restore(an_ontology, monkeypatch):
+    import asyncio
+    import threading
+
+    event_loop_thread = threading.get_ident()
+    restoring = threading.Event()
+    release = threading.Event()
+    restore_threads = []
+
+    def restore():
+        restore_threads.append(threading.get_ident())
+        restoring.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(an_ontology, "_restore", restore)
+    registry = _a_fault_registry_that_teaches_it()
+    try:
+        registry.record_fault("FAULT-DB-001", "persistence")
+        assert await asyncio.to_thread(restoring.wait, 4)
+        registry.record_fault("FAULT-DB-001", "persistence")
+        assert restore_threads and event_loop_thread not in restore_threads
+    finally:
+        release.set()
+    assert (await asyncio.to_thread(an_ontology.snapshot))["instances"] == 2
+    assert len(restore_threads) == 1
+
+
 def test_a_repeat_of_a_known_failure_comes_back_known(an_ontology):
     """The null. A recogniser that calls everything novel is useless."""
 

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import logging
 import math
+import queue
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -500,13 +501,20 @@ class _KeptOntology(FailureOntology):
     def __init__(self) -> None:
         super().__init__()
         self._restored = False
+        self._restore_lock = _checked_lock("unknown_failure.restore")
+        self._ingest_lock = _checked_lock("unknown_failure.ingest")
+        self._pending: queue.Queue[tuple[str, Signature]] = queue.Queue(maxsize=1024)
+        self._overflowed = threading.Event()
         self._unwritten = 0
 
     def _restore_once(self) -> None:
-        with self._lock:
+        with self._restore_lock:
             if self._restored:
                 return
+            self._restore()
             self._restored = True
+
+    def _restore(self) -> None:
         try:
             import json
 
@@ -517,31 +525,58 @@ class _KeptOntology(FailureOntology):
             return
         if not isinstance(held, dict):
             return
-        with self._lock:
-            for fault_id, rows in (held.get("instances") or {}).items():
-                for row in rows or ():
-                    if not isinstance(row, dict):
-                        continue
-                    self._instances.setdefault(str(fault_id), []).append(
-                        Signature(
-                            subsystem=str(row.get("subsystem") or ""),
-                            kind=str(row.get("kind") or ""),
-                            broken_invariants=tuple(
-                                str(one) for one in row.get("broken_invariants") or ()
-                            ),
-                            observations={
-                                str(k): float(v)
-                                for k, v in (row.get("observations") or {}).items()
-                            },
-                            at=float(row.get("at") or 0.0),
-                        )
+        instances: dict[str, list[Signature]] = {}
+        kept = held.get("instances")
+        for fault_id, rows in (kept.items() if isinstance(kept, dict) else ()):
+            if not isinstance(rows, list):
+                continue
+            for row in rows[-HOW_MANY_KEPT_EACH:]:
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    signature = Signature(
+                        subsystem=str(row.get("subsystem") or ""),
+                        kind=str(row.get("kind") or ""),
+                        broken_invariants=tuple(str(one) for one in row.get("broken_invariants") or ()),
+                        observations={str(k): float(v) for k, v in (row.get("observations") or {}).items()},
+                        at=float(row.get("at") or 0.0),
                     )
-            self._invented |= {str(one) for one in held.get("invented") or ()}
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(signature.at) and all(math.isfinite(value) for value in signature.observations.values()):
+                    instances.setdefault(str(fault_id), []).append(signature)
+        invented = held.get("invented")
+        names = {str(one) for one in invented} if isinstance(invented, list) else set()
+        with self._lock:
+            self._instances = instances
+            self._invented |= names
+
+    def defer(self, fault_id: str, signature: Signature) -> None:
+        """Admit an observation without reading the saved ontology or waiting on it."""
+        try:
+            self._pending.put_nowait((fault_id, signature))
+        except queue.Full:
+            self._overflowed.set()
+        _WRITER_WAKE.set()
+
+    def ingest_deferred(self) -> None:
+        with self._ingest_lock:
+            self._restore_once()
+            for _ in range(self._pending.maxsize):
+                try:
+                    fault_id, signature = self._pending.get_nowait()
+                except queue.Empty:
+                    break
+                self.observe(fault_id, signature)
+        if self._overflowed.is_set():
+            self._overflowed.clear()
+            logger.warning("The failure ontology could not retain every observation in this burst.")
 
     def keep(self) -> bool:
         """Write down what failure looks like, through the governed gateway."""
         import json
 
+        self.ingest_deferred()
         with self._lock:
             body = {
                 "instances": {
@@ -583,11 +618,7 @@ class _KeptOntology(FailureOntology):
             if due:
                 self._unwritten = 0
         if due:
-            _ASKED_TO_WRITE.set()
-
-    def recognise(self, signature: Signature) -> Verdict:
-        self._restore_once()
-        return super().recognise(signature)
+            _request_write()
 
     def _learned(self) -> dict[str, list[Signature]]:
         # Every question about what is known goes through here, so this is
@@ -595,7 +626,7 @@ class _KeptOntology(FailureOntology):
         # three public methods left `known_faults` answering from an empty
         # ontology after a restart, which is the persistence bug this class
         # exists to fix, one level down.
-        self._restore_once()
+        self.ingest_deferred()
         return super()._learned()
 
     @property
@@ -603,14 +634,10 @@ class _KeptOntology(FailureOntology):
         self._restore_once()
         return super().invented
 
-    def snapshot(self) -> dict[str, Any]:
-        self._restore_once()
-        return super().snapshot()
-
     def integrate(self, name: str, signature: Signature) -> str:
         self._restore_once()
         fault_id = super().integrate(name, signature)
-        _ASKED_TO_WRITE.set()
+        _request_write()
         return fault_id
 
 
@@ -624,12 +651,13 @@ HOW_OFTEN_IT_IS_WRITTEN = 8
 _ONTOLOGY: _KeptOntology | None = None
 _ONTOLOGY_LOCK = _checked_lock("unknown_failure.ontology")
 _ASKED_TO_WRITE = threading.Event()
+_WRITER_WAKE = threading.Event()
 _STOP_WRITING = threading.Event()
 _WRITER: threading.Thread | None = None
 _ATTACHED = [False]
 
 
-def get_failure_ontology() -> FailureOntology:
+def get_failure_ontology() -> _KeptOntology:
     """The one ontology, restoring itself and writing itself back."""
     global _ONTOLOGY, _WRITER
     with _ONTOLOGY_LOCK:
@@ -653,23 +681,31 @@ def _write_when_asked() -> None:
     running for everything after.
     """
     while not _STOP_WRITING.is_set():
-        _ASKED_TO_WRITE.wait()
-        _ASKED_TO_WRITE.clear()
+        _WRITER_WAKE.wait()
+        _WRITER_WAKE.clear()
         if _STOP_WRITING.is_set():
             return
         held = _ONTOLOGY
         if held is None:
             continue
         try:
-            held.keep()
+            held.ingest_deferred()
+            if _ASKED_TO_WRITE.is_set():
+                _ASKED_TO_WRITE.clear()
+                held.keep()
         except Exception as exc:  # noqa: BLE001 - a writer thread may not die
             logger.debug("could not keep what failure looks like: %s", exc)
+
+
+def _request_write() -> None:
+    _ASKED_TO_WRITE.set()
+    _WRITER_WAKE.set()
 
 
 def stop_writing_in_the_background() -> None:
     """Ask the writer to finish. Idempotent, and safe with no writer running."""
     _STOP_WRITING.set()
-    _ASKED_TO_WRITE.set()
+    _WRITER_WAKE.set()
 
 
 def signature_of(record: Any, *, broken_invariants: Sequence[str] = ()) -> Signature:
@@ -701,7 +737,7 @@ def learn_from_fault(record: Any) -> None:
     if not fault_id:
         return
     try:
-        get_failure_ontology().observe(fault_id, signature_of(record))
+        get_failure_ontology().defer(fault_id, signature_of(record))
     except (AttributeError, TypeError, ValueError, OSError) as exc:
         logger.debug("could not learn from fault %s: %s", fault_id, exc)
 
