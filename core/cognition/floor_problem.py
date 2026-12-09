@@ -109,6 +109,7 @@ class FloorRegimeProblem(_Request):
 class FloorAffineChange(_Request):
     scale: int
     offset: int
+    source: _Name | None = None
 
 
 class FloorSourceExclusion(_Request):
@@ -462,13 +463,14 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
     known = problem.state_space.keys()
     steps = []
     for step in (problem, *problem.following):
-        if (step.changes.keys() | step.observations.keys()) - known:
+        sources = {name: change.source for name, change in step.changes.items() if change.source is not None}
+        if (step.changes.keys() | step.observations.keys() | set(sources.values())) - known:
             raise ValueError("transition fields and observations must belong to the state space")
         changes = {name: (change.scale, change.offset) for name, change in step.changes.items()}
         if any(value.bit_length() > _MAX_BITS
                for value in (*step.observations.values(), *(value for pair in changes.values() for value in pair))):
             raise ValueError("transition values exceed the Floor integer budget")
-        steps.append((changes, step.observations))
+        steps.append((changes, sources, step.observations))
     worlds, work, reason = _source_worlds(problem, fuel=request.fuel, space=request.space)
     if worlds is None:
         return {"status": "unresolved", "reason": reason, "work": work, "completed_steps": []}
@@ -483,8 +485,8 @@ def _advance(request: FloorProblemRequest, problem: FloorTransitionProblem) -> d
 
     initial = worlds.count()
     retained = worlds
-    for index, (changes, observed) in enumerate(steps):
-        image = retained.transition_affine(changes, max_work=request.fuel - work)
+    for index, (changes, sources, observed) in enumerate(steps):
+        image = retained.transition_affine(changes, sources=sources, max_work=request.fuel - work)
         work += image.work
         if image.worlds is None:
             return unresolved(image.reason)
@@ -783,6 +785,12 @@ def _request_digest(request: FloorProblemRequest) -> str:
     body = request.model_dump(mode="json", by_alias=True)
     if isinstance(request.problem, FloorObservationProblem) and not request.problem.readings:
         body["problem"].pop("readings", None)
+    if isinstance(request.problem, FloorTransitionProblem):
+        # Same-axis transitions retain the established v1 receipt identity.
+        for step in (body["problem"], *body["problem"]["following"]):
+            for name, change in step["changes"].items():
+                if change["source"] in (None, name):
+                    change.pop("source")
     return _digest(body)
 
 

@@ -485,9 +485,11 @@ class IntegerPossibilities:
 
     def transition_affine(
         self, changes: Mapping[str, tuple[int, int]], *, max_work: int,
+        sources: Mapping[str, str] | None = None,
     ) -> IntegerProjection:
-        """Apply a coordinate-wise affine transition, merging reset predecessors exactly."""
-        if changes.keys() - self.unknowns.keys():
+        """Apply simultaneous affine routing from distinct predecessor axes."""
+        sources = {} if sources is None else sources
+        if (changes.keys() | sources.keys() | set(sources.values())) - self.unknowns.keys():
             raise KeyError("the transition belongs to a different possibility space")
         if type(max_work) is not int or max_work < 0:
             raise ValueError("transition work must be a nonnegative integer")
@@ -495,31 +497,38 @@ class IntegerPossibilities:
                for pair in changes.values()):
             raise ValueError("affine transitions require integer scales and offsets: (scale, offset)")
         fixed = {name: frozenset((offset,)) for name, (scale, offset) in changes.items() if not scale}
-        movable = {name: move for name, move in changes.items() if name not in fixed}
+        predecessors = {name: sources.get(name, name) for name in self.unknowns if name not in fixed}
+        used = set(predecessors.values())
+        if len(used) != len(predecessors):
+            return IntegerProjection(None, 0, "multiple outputs depend on one predecessor axis")
+        movable = {predecessors[name]: move for name, move in changes.items() if name not in fixed}
         source, work = self, 0
-        if fixed:
-            projection = self.project(self.unknowns.keys() - fixed.keys(), max_work=max_work)
+        if used != self.unknowns.keys():
+            projection = self.project(used, max_work=max_work)
             if projection.worlds is None:
                 return projection
             source, work = projection.worlds, projection.work
+        renamed = sum(name != predecessor for name, predecessor in predecessors.items())
         domains = chain((source._domain,), source._terms,
                         (refutation.domain for refutation in chain(source._applied, source._deferred)))
         for domain in domains:
-            cost = 1 + len(fixed) + sum(_axis_work(values) for _, values in domain)
+            cost = 1 + len(fixed) + renamed + sum(_axis_work(values) for _, values in domain)
             if work + cost > max_work:
                 return IntegerProjection(None, work, "transition work budget exhausted")
             work += cost
         moved = source.affine_image(movable)
-        if not fixed:
+        if not fixed and not renamed:
             return IntegerProjection(moved, work)
         names = tuple(self.unknowns)
 
         def restore(domain: Domain) -> Domain:
-            axes = dict(domain) | fixed
-            return tuple((name, axes[name]) for name in names)
+            axes = dict(domain)
+            return tuple((name, fixed[name] if name in fixed else axes[predecessors[name]]) for name in names)
 
         image = IntegerPossibilities(dict(restore(moved._domain)), max_terms=self._max_terms)
         image._terms = {restore(domain): coefficient for domain, coefficient in moved._terms.items()}
+        image._applied = [IntegerRefutation(restore(cut.domain), cut.because) for cut in moved._applied]
+        image._deferred = tuple(IntegerRefutation(restore(cut.domain), cut.because) for cut in moved._deferred)
         return IntegerProjection(image, work)
 
     def affine_image(self, changes: Mapping[str, tuple[int, int]]) -> IntegerPossibilities:

@@ -226,6 +226,37 @@ def test_a_reset_keeps_states_with_any_surviving_predecessor():
     assert worlds.transition_affine({"previous": (0, 7)}, max_work=100).worlds.count() == 0
 
 
+def test_simultaneous_affine_routing_preserves_a_correlated_image():
+    domain = {"x": range(4), "y": range(3), "z": range(5)}
+    worlds = IntegerPossibilities(domain)
+    worlds.exclude_products((
+        ({"x": {1, 2}, "y": {1}}, "first exclusion"),
+        ({"x": {0, 1}, "z": {2, 3}}, "second exclusion"),
+    ))
+    first = worlds.transition_affine({"x": (-2, 8)}, sources={"x": "y", "y": "x"}, max_work=200)
+    assert first.worlds is not None, first.reason
+    assert len(first.worlds.refutations) == 2
+    assert first.worlds.count() == worlds.count()
+    second = first.worlds.transition_affine(
+        {"x": (0, 20), "z": (3, -1)}, sources={"y": "x", "z": "y"}, max_work=200,
+    )
+    assert second.worlds is not None, second.reason
+    expected = {
+        (20, 8 - 2 * y, 3 * x - 1)
+        for x, y, z in product(*domain.values())
+        if not (x in {1, 2} and y == 1) and not (x in {0, 1} and z in {2, 3})
+    }
+    actual = {
+        (x, y, z) for x, y, z in product(*second.worlds.unknowns.values())
+        if second.worlds.count(x=x, y=y, z=z)
+    }
+    assert actual == expected
+    assert second.worlds.count() == len(expected)
+    assert tuple(worlds.unknowns) == tuple(second.worlds.unknowns)
+    held = worlds.transition_affine({}, sources={"x": "y"}, max_work=200)
+    assert held.worlds is None and "one predecessor axis" in held.reason
+
+
 def test_budgeted_refutation_charges_symbolic_work_and_never_partially_applies():
     from core.cognition.integer_possibilities import IntegerPossibilities, IntegerProgressions
 

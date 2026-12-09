@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 
 from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
 from core.verify.turn_receipt import recording_turn
@@ -69,6 +70,41 @@ def test_consecutive_transitions_carry_observations_forward():
     conflict = solve_floor_problem(FloorProblemRequest.model_validate(raw))
     assert conflict["status"] == "refuted" and conflict["conflict_step"] == 2
     assert len(conflict["completed_steps"]) == 1
+
+
+async def test_native_chat_proves_a_routed_observation_on_a_huge_symbolic_domain():
+    raw = _raw()
+    raw["problem"]["changes"] = {
+        "age": {"scale": 0, "offset": 0},
+        "level": {"source": "position", "scale": 1, "offset": 0},
+        "position": {"source": "level", "scale": -2, "offset": 9},
+    }
+    raw["problem"]["observations"] = {"level": 0, "position": 7}
+    with recording_turn("routed-transition", phases_available=()) as turn:
+        reply = await _read_native_chat_answer(json.dumps(raw), None, floor_only=True)
+    assert reply is not None and reply.status == "floor_refuted"
+    receipt = json.loads(reply.text.split("\n```json\n")[1].split("\n```")[0])
+    assert receipt["retained_count"] == "0"
+    assert receipt["source_count"] == str(3 * 10**30 - 1)
+    assert floor_receipt_matches(receipt, FloorProblemRequest.model_validate(raw))
+    assert not turn.model_generation
+
+    raw["problem"]["observations"]["position"] = 9
+    replacement = FloorProblemRequest.model_validate(raw)
+    assert not floor_receipt_matches(receipt, replacement)
+    assert solve_floor_problem(replacement)["retained_count"] == "1"
+
+
+def test_same_axis_requests_retain_their_earlier_receipt_identity():
+    raw = _raw()
+    request = FloorProblemRequest.model_validate(raw)
+    body = request.model_dump(mode="json", by_alias=True)
+    for change in body["problem"]["changes"].values():
+        change.pop("source")
+    previous = sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert solve_floor_problem(request)["request_sha256"] == previous
+    raw["problem"]["changes"]["position"]["source"] = "position"
+    assert solve_floor_problem(FloorProblemRequest.model_validate(raw))["request_sha256"] == previous
 
 
 def test_transition_leaves_oversized_intermediate_states_unresolved():
