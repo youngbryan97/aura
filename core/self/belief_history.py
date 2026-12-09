@@ -190,6 +190,66 @@ def describe_belief_changes(model: Any = None, *, limit: int = _DEFAULT_LIMIT) -
     )
 
 
+def asks_for_belief_history(text: str) -> bool:
+    """Require an open request about a change in Aura's own position."""
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    document = parse(text.strip())
+    if document is None or len(tuple(document.sents)) != 1:
+        return False
+    root = next(document.sents).root
+    if requested_predicates(document) != {root.i}:
+        return False
+    quoted = quotation_spans(text.strip())
+
+    def direct_operand(verb):
+        return next((word for word in verb.children if word.dep_ in {"dobj", "obj"}), None)
+
+    def aura_subject(verb):
+        return any(word.dep_ == "nsubj" and "2" in word.morph.get("Person") for word in verb.children)
+
+    def unrestricted(verb):
+        return not any(child.dep_ in {"pobj", "pcomp"} and child.pos_ in {"NOUN", "PROPN"}
+                       for word in verb.children if word.dep_ == "prep" and word.lemma_ == "about"
+                       for child in word.children)
+
+    for change in (word for word in document if word.pos_ == "VERB" and aura_subject(word)):
+        if any(start <= change.idx < end for start, end in quoted) or not unrestricted(change):
+            continue
+        if change != root:
+            referred = change.head
+            if (change.dep_ != "relcl" or referred.head != root or referred.dep_ not in {"dobj", "obj", "attr"}
+                    or not (root.lemma_ == "name" or root.lemma_ == "be")):
+                continue
+        operand = direct_operand(change)
+        if (change.lemma_ == "change" and operand is not None and operand.lemma_ == "mind"
+                and any(word.dep_ == "poss" and "2" in word.morph.get("Person") for word in operand.children)):
+            return True
+        if (change.lemma_ == "revise" and operand is not None and operand.lemma_ == "belief"
+                and all(word.dep_ in {"det", "poss", "punct"} for word in operand.children)):
+            return True
+        if (change.lemma_ == "hold" and change.dep_ == "relcl" and change.head.lemma_ == "position"
+                and any(word.dep_ == "conj" and word.lemma_ == "drop" for word in change.children)):
+            return True
+        if change.lemma_ == "think" and any(
+            word.dep_ == "advmod" and word.lemma_ == "differently" for word in change.children
+        ):
+            return True
+        past = "Past" in change.morph.get("Tense") or any(
+            auxiliary.dep_ == "aux" and "Past" in auxiliary.morph.get("Tense")
+            for auxiliary in change.children
+        )
+        if change.lemma_ == "use" and past and any(
+            word.dep_ == "xcomp" and word.lemma_ == "think" and unrestricted(word)
+            and any(auxiliary.tag_ == "TO" for auxiliary in word.children)
+            for word in change.children
+        ):
+            return True
+    return False
+
+
 #: A reply that names a position she used to hold.
 #:
 #: LIVE, 2026-08-19. The reading REACHED the model — the log records

@@ -21,6 +21,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from enum import StrEnum
 from itertools import zip_longest
 from typing import TYPE_CHECKING, Any
@@ -65,6 +66,16 @@ async def _read_self_evidence[T](read: Callable[[], T], deadline: float) -> T:
 class SelfQuestion(StrEnum):
     IDENTITY = "identity"
     STATE = "state"
+    UNDERSTANDING_INPUT = "understanding_input"
+    UNDERSTANDING_OUTPUT = "understanding_output"
+    BELIEF_HISTORY = "belief_history"
+
+
+@dataclass(frozen=True, slots=True)
+class OperationalSelfEvidence:
+    text: str
+    complete: bool
+    questions: tuple[tuple[SelfQuestion, str], ...] = ()
 
 
 def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
@@ -72,10 +83,49 @@ def operational_self_questions(objective: str) -> tuple[SelfQuestion, ...]:
     return tuple(kind for kind, _ in clauses) if complete else ()
 
 
+def _about_understanding_communication(root: Any) -> SelfQuestion | None:
+    """Read whose utterance is the object of the understanding question."""
+    if root.lemma_ != "understand" or any(
+        word.tag_ == "WRB" and word.lemma_ != "how" for word in root.children
+    ):
+        return None
+    objects = [word for word in root.children if word.dep_ == "ccomp"]
+    if len(objects) != 1:
+        return None
+    said, = objects
+    if said.lemma_ != "say" or not any(word.dep_ in {"dobj", "obj"} and word.tag_ == "WP" for word in said.children):
+        return None
+    subjects = [word for word in said.children if word.dep_ == "nsubj"]
+    if len(subjects) != 1:
+        return None
+    speaker, = subjects
+    if "1" in speaker.morph.get("Person"):
+        return SelfQuestion.UNDERSTANDING_INPUT
+    if "2" in speaker.morph.get("Person"):
+        return SelfQuestion.UNDERSTANDING_OUTPUT
+    return None
+
+
+def _qualifies_understanding(sentence: Any) -> bool:
+    """An adjacent extent question can clarify, without introducing another object."""
+    root = sentence.root
+    complements = [word for word in root.children if word.dep_ == "pobj"]
+    if root.pos_ != "ADP" or len(complements) != 1:
+        return False
+    nominal, = complements
+    return (
+        nominal.lemma_ == "understanding" and nominal.pos_ == "NOUN"
+        and all(word == nominal or word == root or word.is_punct or word.dep_ in {"amod", "det"}
+                for word in sentence)
+    )
+
+
 def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, str], ...], bool]:
     """Read questions whose grammatical subject and evidence owner are Aura."""
     from core.conversation.what_the_world_says import links_in
     from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+    from core.self.belief_history import asks_for_belief_history
 
     if not objective or len(objective) > 4096:
         return (), False
@@ -84,10 +134,31 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
         return (), False
     sentences = tuple(document.sents)
     readings = []
+    quoted = quotation_spans(objective)
+    qualifications = 0
+    last_question = None
     for sentence in sentences:
-        if links_in(sentence.text):
-            continue
         root = sentence.root
+        previous_question, last_question = last_question, None
+        if links_in(sentence.text) or any(start <= root.idx < end for start, end in quoted):
+            continue
+        if previous_question in {SelfQuestion.UNDERSTANDING_INPUT, SelfQuestion.UNDERSTANDING_OUTPUT} and _qualifies_understanding(sentence):
+            qualifications += 1
+            continue
+        if asks_for_belief_history(sentence.text):
+            readings.append((SelfQuestion.BELIEF_HISTORY, sentence.text))
+            continue
+        if reading := _about_understanding_communication(root):
+            asked = any(word.dep_ == "aux" and word.i < root.i for word in root.children)
+            addressed = any(word.dep_ == "nsubj" and "2" in word.morph.get("Person") for word in root.children)
+            # A coordinated question or a condition keeps its own scope.
+            if (asked and addressed and not any(
+                word.dep_ in {"conj", "parataxis", "advcl", "neg"} for word in root.children
+            )):
+                readings.append((reading, sentence.text))
+                last_question = reading
+                continue
+
         subject = [word for word in root.children if word.dep_ == "nsubj"]
         if len(subject) != 1 or any(word.dep_ in {"ccomp", "xcomp", "advcl", "parataxis", "conj"}
                                     and word.pos_ in {"VERB", "AUX"} for word in root.children):
@@ -128,22 +199,55 @@ def _self_question_clauses(objective: str) -> tuple[tuple[tuple[SelfQuestion, st
         )
         if inverted and ((direct_self and named_as) or (named_label and self_recipient)):
             readings.append((SelfQuestion.IDENTITY, sentence.text))
-    return tuple(readings), bool(readings) and len(readings) == len(sentences)
+    return tuple(readings), bool(readings) and len(readings) + qualifications == len(sentences)
+
+
+def _communication_evidence(questions: set[SelfQuestion]) -> list[str]:
+    """Explain the observed interpretation separately from its verification."""
+    readings = []
+    inbound = SelfQuestion.UNDERSTANDING_INPUT in questions
+    outbound = SelfQuestion.UNDERSTANDING_OUTPUT in questions
+    if inbound and outbound:
+        readings.append("I read two questions here. One is how I interpret your words. The other is how I check the meaning of my own replies.")
+    if inbound:
+        readings.append(
+            "When I can bind your request to an operation, I identify the action and the inputs you supplied. "
+            "I check them against the operation's schema and the available evidence. "
+            "If a needed input is missing or the evidence supports different interpretations, I can leave it open and ask. "
+            "That gives me a way to check my interpretation on concrete requests. It does not give me an overall score "
+            "for how well I read you in conversation."
+        )
+    if outbound:
+        readings.append(
+            "For my own replies, I can trace a calculation to its proof, a reading to its source, "
+            "and an action to the record of what happened. Those let me check particular claims. "
+            "In a free-form reply, I can also say things that those checks have not established. "
+            "Fluent wording alone gives me no evidence that I got the meaning right."
+        )
+    return readings
 
 
 def read_operational_identity(objective: str) -> tuple[str, bool]:
-    """Return the architectural answer and whether it covers every requested part."""
+    evidence = _read_operational_self(objective)
+    return evidence.text, evidence.complete
+
+
+def _read_operational_self(objective: str) -> OperationalSelfEvidence:
+    """Return owned self-evidence with the clauses that requested it."""
     from core.cognition.evidence_relevance import assess_evidence_cohort
+    from core.self.belief_history import describe_belief_changes
 
     clauses, complete = _self_question_clauses(objective)
-    if not any(kind is SelfQuestion.IDENTITY for kind, _ in clauses):
-        return "", False
-
+    questions = {kind for kind, _ in clauses}
+    parts = _communication_evidence(questions)
+    if SelfQuestion.BELIEF_HISTORY in questions:
+        parts.append(describe_belief_changes() or "I do not have enough dated observations to establish a change in my beliefs.")
     remaining = [clause for kind, clause in clauses if kind is SelfQuestion.STATE]
-    if not complete:
-        return operational_identity(), False
-    if not remaining:
-        return operational_identity(), True
+    if SelfQuestion.IDENTITY not in questions:
+        return OperationalSelfEvidence("\n\n".join(parts), bool(parts) and complete and not remaining, clauses)
+
+    if not complete or not remaining:
+        return OperationalSelfEvidence("\n\n".join((operational_identity(), *parts)), complete, clauses)
     purposes = (
         _CAPABILITY_RECORD,
         _HER_STATE + " How ready I am in this session, and which parts of me can be reached right now.",
@@ -156,17 +260,17 @@ def read_operational_identity(objective: str) -> tuple[str, bool]:
         and row[0].relevant and all(row[0].score > other.score for other in row[1:])
         for row in readings
     )
-    return operational_identity(assess_capability=covers), covers
+    return OperationalSelfEvidence("\n\n".join((operational_identity(assess_capability=covers), *parts)), covers, clauses)
 
 
-async def read_turn_operational_identity(objective: str) -> tuple[str, bool]:
+async def read_turn_operational_identity(objective: str) -> OperationalSelfEvidence:
     """Bound the optional architectural read before the ordinary reply path."""
     deadline = time.monotonic() + _SELF_EVIDENCE_BUDGET_S
     try:
-        return await _read_self_evidence(lambda: read_operational_identity(objective), deadline)
+        return await _read_self_evidence(lambda: _read_operational_self(objective), deadline)
     except TimeoutError:
         logger.info("The turn continued after the architectural read reached its budget.")
-        return "", False
+        return OperationalSelfEvidence("", False)
 
 
 def operational_identity(*, assess_capability: bool = False) -> str:

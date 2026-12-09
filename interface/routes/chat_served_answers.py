@@ -519,34 +519,19 @@ def _serve_earlier_conversation(user_message: object, reply: object) -> object:
     return reply
 
 
-def _serve_measured_belief_history(reply: object) -> object:
-    """Replace an invented revision with what her snapshots actually hold.
-
-    Asked to name a position she had held and dropped, WITH a date, and given
-    the explicit out "if you can't, say so plainly", she named one that does
-    not exist and dated it "around the middle of last year". The belief-history
-    reading was in the prompt for that very turn — the log records it taken and
-    surviving to dispatch — and the reply contradicted it anyway.
-
-    A revision she cannot evidence is not a matter of opinion, so the reading
-    is served instead of requested, the same treatment file counts get and for
-    the same reason.
-    """
+def _serve_measured_belief_history(user_message: object, reply: object) -> object:
+    """A belief-history answer requires the original request to ask for that record."""
     try:
-        from core.self.belief_history import unevidenced_revision_claim
+        from core.self.belief_history import asks_for_belief_history, describe_belief_changes
 
-        measured = unevidenced_revision_claim(reply)
-        if measured:
-            logger.warning(
-                "Replaced an unevidenced revision claim with the snapshot reading."
-            )
-            return measured
+        if asks_for_belief_history(str(user_message or "")):
+            return describe_belief_changes() or reply
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation(
             "chat.belief_history",
             exc,
             severity="debug",
-            action="left the reply's revision claim unchecked",
+            action="continued the reply after the belief-history read failed",
             enforce_failure_policy=False,
         )
     return reply

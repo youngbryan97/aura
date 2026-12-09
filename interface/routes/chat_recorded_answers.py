@@ -310,7 +310,7 @@ async def _recorded_answer_corrections(
         ("measured_filesystem_count",
          lambda text: _serve_measured_filesystem_count(user_message, text), False),
         ("measured_belief_history",
-         lambda text: _serve_measured_belief_history(text), False),
+         lambda text: _serve_measured_belief_history(user_message, text), False),
         ("earlier_conversation",
          lambda text: _serve_earlier_conversation(user_message, text), False),
         ("queued_work", lambda text: _serve_queued_work(user_message, text), False),

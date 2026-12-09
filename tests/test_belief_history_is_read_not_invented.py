@@ -222,3 +222,14 @@ def test_with_no_record_at_all_nothing_is_asserted_either_way():
     from core.self.belief_history import unevidenced_revision_claim
 
     assert unevidenced_revision_claim(FABRICATED, SimpleNamespace(snapshots={})) == ""
+
+def test_a_draft_cannot_redirect_an_unrelated_question_to_belief_history(monkeypatch):
+    from core.self import belief_history
+    from interface.routes.chat_served_answers import _serve_measured_belief_history
+
+    measured = describe_belief_changes(_machine_state_only())
+    monkeypatch.setattr(belief_history, "describe_belief_changes", lambda: measured)
+    assert _serve_measured_belief_history("How much do you understand what I say?", FABRICATED) == FABRICATED
+    assert _serve_measured_belief_history("Have you revised any beliefs lately?", "I don't know.") == measured
+    assert _serve_measured_belief_history("Have you changed your mind about chess?", FABRICATED) == FABRICATED
+    assert _serve_measured_belief_history("Have you revised any beliefs lately? What is 2+2?", FABRICATED) == FABRICATED

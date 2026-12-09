@@ -10,6 +10,7 @@ import json
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -98,6 +99,42 @@ def test_compound_identity_is_complete_only_if_every_clause_has_owned_evidence(m
     partial, complete = her.read_operational_identity("How tired are you? How would you define yourself as software?")
     assert not complete and "single overall intelligence score" not in partial
     assert "cognitive architecture" in partial
+
+
+@pytest.mark.asyncio
+async def test_live_understanding_question_is_covered_by_two_owned_readings(monkeypatch):
+    from core.cognition import evidence_relevance
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_bound_self, chat_preflight
+
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_cohort", lambda *_: pytest.fail("model evidence requested"))
+    question = ("How much do you understand what I say when I say it to you? "
+                "Like real understanding? How much do you understand what you say?")
+    with (bind_shared_past_scope(SharedPastScope("session", "principal", "owner")),
+          bind_turn_evidence_custody(session_id="session", turn_id="communication"),
+          bind_turn(TurnOutcome()) as turn):
+        reply = await chat_bound_self.run_bound_self_description(question)
+        (seen,) = [item for item in turn.receipts() if item["kind"] == "operational_self_description"]
+    assert reply is not None
+    body = json.loads(reply.body)
+    assert body["live_turn_contract"]["model_generation_used"] is False
+    assert "operation's schema" in body["response"]
+    assert "check particular claims" in body["response"]
+    assert [question["kind"] for question in seen["payload"]["questions"]] == [
+        "understanding_input", "understanding_output",
+    ]
+
+
+@pytest.mark.parametrize("question", [
+    "When did you understand what I said?",
+    "How much do you understand what she says?",
+    '"How much do you understand what I say?"',
+])
+def test_understanding_report_does_not_answer_another_evidence_question(question):
+    assert her.read_operational_identity(question) == ("", False)
 
 
 def test_no_message_or_no_judgement_means_the_whole_block(monkeypatch):

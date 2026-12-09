@@ -19,14 +19,19 @@ async def run_bound_self_description(said: str) -> JSONResponse | None:
     if (scope is None or custody is None or turn is None or scope.principal_surface != "owner" or not scope.principal_id
             or scope.session_id != custody.session_id or not custody.admits_current_execution()):
         return None
-    answer, complete = await read_turn_operational_identity(said)
+    evidence = await read_turn_operational_identity(said)
+    answer = evidence.text
     if not answer:
         return None
     turn.record_receipt("operational_self_description", {
         "utterance_digest": sha256(said.encode()).hexdigest(),
         "description": answer,
+        "questions": [
+            {"kind": kind.value, "clause_digest": sha256(clause.encode()).hexdigest()}
+            for kind, clause in evidence.questions
+        ],
     }, once=True)
-    if not complete or asks_for_sources(said):
+    if not evidence.complete or asks_for_sources(said):
         record_turn_grounding("Operational identity observed on this turn\n\n" + answer)
         return None
     status = "operational_identity_observed"

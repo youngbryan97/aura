@@ -953,20 +953,9 @@ async def _read_transcript(prompt: str) -> str:
 # maps differ exactly where she changed her mind, and nothing read them.
 
 def _matches_belief_history(prompt: str) -> bool:
-    import re
+    from core.self.belief_history import asks_for_belief_history
 
-    return bool(
-        re.search(
-            r"\bchanged?\s+your\s+mind\b"
-            r"|\bused\s+to\s+(?:think|believe)\b"
-            r"|\b(?:position|view|belief|opinion)s?\s+(?:you|you'?ve)\s+"
-            r"(?:held|dropped|changed|revised|abandoned)\b"
-            r"|\brevised?\s+(?:a\s+|any\s+|your\s+)?(?:position|view|belief)s?\b"
-            r"|\bwhat\s+do\s+you\s+think\s+differently\s+about\b",
-            str(prompt or ""),
-            re.IGNORECASE,
-        )
-    )
+    return asks_for_belief_history(prompt)
 
 
 async def _read_belief_history(prompt: str) -> str:
