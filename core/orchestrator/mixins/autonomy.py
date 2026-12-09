@@ -4,7 +4,6 @@ Extracts autonomous thought, impulse, and agency pulse logic.
 
 import asyncio
 import logging
-import random
 import time
 import uuid
 from collections.abc import Awaitable
@@ -746,37 +745,6 @@ class AutonomyMixin:
             if hasattr(self, "goal_hierarchy") and self.goal_hierarchy:
                 next_goal = self.goal_hierarchy.get_next_goal()
 
-            # v40: Autonomous Opinion Formation (Priority 1.5)
-            # If idle and no high-priority goals, check if there's a need to firm up internal positions
-            # Redundant local import removed
-            opinion_engine = ServiceContainer.get("opinion_engine", default=None)
-            if opinion_engine and not next_goal and random.random() < 0.7:
-                logger.info("[Sovereignty] Spontaneously updating identity positions...")
-                emitter.emit(
-                    "Introspection",
-                    "Refining durable opinions and value-positions.",
-                    level="info",
-                )
-                # Form opinions grounded in what's actually being discussed
-                _op_state = (
-                    getattr(self.state_repo, "_current", None)
-                    if hasattr(self, "state_repo")
-                    else None
-                )
-                _discourse_topic = (
-                    getattr(getattr(_op_state, "cognition", None), "discourse_topic", "") or ""
-                )
-                await opinion_engine.autonomous_formation_tick(context=_discourse_topic)
-                self._last_thought_time = time.time()
-                return
-
-            # v40: Identity Maturity (Growth Ladder advancement)
-            ladder = ServiceContainer.get("growth_ladder", default=None)
-            if ladder and not next_goal and random.random() < 0.4:
-                logger.info("[Sovereignty] Evaluating identity maturity...")
-                await ladder.evaluate_advancement()
-                # We don't return here so we can still form thoughts if advancement is quick
-
             if next_goal:
                 from core.constitution import get_constitutional_core
 
@@ -911,6 +879,22 @@ class AutonomyMixin:
 
             if await self._on_her_own_time():
                 return
+
+            # Until 9 December 2026 a coin decided these two before anything of hers did: seven idle moments in ten
+            # with no goal went to firming up an opinion, and four in ten to weighing her growth ladder. They take a
+            # moment now only when nothing she chose for herself did.
+            opinion_engine = ServiceContainer.get("opinion_engine", default=None)
+            if opinion_engine:
+                emitter.emit("Introspection", "Refining durable opinions and value-positions.", level="info")
+                _op_state = getattr(self.state_repo, "_current", None) if hasattr(self, "state_repo") else None
+                _discourse_topic = getattr(getattr(_op_state, "cognition", None), "discourse_topic", "") or ""
+                await opinion_engine.autonomous_formation_tick(context=_discourse_topic)
+                self._last_thought_time = time.time()
+                return
+
+            ladder = ServiceContainer.get("growth_ladder", default=None)
+            if ladder:
+                await ladder.evaluate_advancement()
 
             # Tool execution (Self-correction via Drives)
             if (

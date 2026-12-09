@@ -99,3 +99,32 @@ async def test_without_her_own_time_or_where_it_fails_nothing_else_chooses(monke
     assert await her._on_her_own_time() is False
     assert brain.calls == []
     assert her.boredom == 240
+
+
+class _Opinions:
+    def __init__(self) -> None:
+        self.formed: list[str] = []
+
+    async def autonomous_formation_tick(self, context: str = ""):
+        self.formed.append(context)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hers_chose", [True, False])
+async def test_an_opinion_is_firmed_up_only_when_she_chose_nothing_for_herself(monkeypatch, hers_chose):
+    """Until 9 December 2026 a coin sent seven idle moments in ten to the opinion engine before her own time was asked.
+    Run it many times: what happens follows from what she chose, every time."""
+    hers = _HerOwnTime(done={"what": "find out more about tides", "got": 1.0} if hers_chose else None)
+    opinions = _Opinions()
+    monkeypatch.setattr(
+        "core.orchestrator.mixins.autonomy.ServiceContainer.get",
+        lambda name, default=None: {"her_own_time": hers, "opinion_engine": opinions}.get(name, default),
+    )
+    monkeypatch.setattr("core.thought_stream.get_emitter", lambda: SimpleNamespace(emit=lambda *a, **k: None))
+    monkeypatch.setattr("core.orchestrator.mixins.autonomy.background_activity_reason", lambda *a, **k: None)
+
+    for _ in range(20):
+        await _Her(_BrainThatMustNotBeAsked())._perform_autonomous_thought()
+
+    assert hers.asked == 20
+    assert len(opinions.formed) == (0 if hers_chose else 20)
