@@ -197,11 +197,11 @@ class TaskStep:
             observed_outputs=dict(payload.get("observed_outputs") or {}),
             observed_output_ports=dict(payload.get("observed_output_ports") or {}),
             observed_output_digest=str(payload.get("observed_output_digest") or ""),
-            parallel_safe=bool(payload.get("parallel_safe", False)),
+            parallel_safe=payload.get("parallel_safe") is True,
             status=status,
             attempts=int(payload.get("attempts", 0) or 0),
             raw_result=payload.get("raw_result"),
-            verified=bool(payload.get("verified", False)),
+            verified=payload.get("verified") is True,
             error=str(payload.get("error", "") or "") or None,
             result_summary=str(payload.get("result_summary", "") or "") or None,
             started_at=payload.get("started_at"),
@@ -231,7 +231,7 @@ class TaskPlan:
 
     @property
     def succeeded_steps(self) -> list[TaskStep]:
-        return [s for s in self.steps if s.status == StepStatus.SUCCEEDED]
+        return [s for s in self.steps if s.status == StepStatus.SUCCEEDED and s.verified]
 
     @property
     def all_complete(self) -> bool:
@@ -246,7 +246,7 @@ class TaskPlan:
         that skipped its load-bearing step did not succeed.
         """
         return bool(self.steps) and all(
-            s.status == StepStatus.SUCCEEDED for s in self.steps
+            s.status == StepStatus.SUCCEEDED and s.verified for s in self.steps
         )
 
     @property
@@ -391,7 +391,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     MAX_RESULT_CHARS = 1200
     MAX_BOUND_RESULT_BYTES = 64 * 1024
     MAX_PERSISTED_ERROR_CHARS = 1200
-    SAFE_PARALLEL_TOOLS = frozenset({"think", "web_search", "read_file"})
     TERMINAL_PLAN_STATUSES = frozenset({"succeeded", "failed", "partial", "rejected"})
     NON_EXECUTING_TOOLS = frozenset({"think"})
     TECHNICAL_FACT_HINTS = (
@@ -520,7 +519,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         """Check required inputs of pending steps against registered adapters."""
         errors: list[str] = []
         for step in plan.steps:
-            tool = self._tool_registry.get(step.tool)
+            tool = getattr(self, "_tool_registry", {}).get(step.tool)
             if tool is None or step.status != StepStatus.PENDING:
                 continue
             missing = [
@@ -1025,17 +1024,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 trace_id=trace_id,
             )
 
-        await self._report_progress_event(
-            on_progress,
-            {
-                "event": "plan_ready",
-                "plan_id": plan.plan_id,
-                "status": "ready",
-                "steps_completed": len(plan.succeeded_steps),
-                "steps_total": len(plan.steps),
-            },
-        )
-
         # 1.5. Plan-level review is explicit. Step count and tool names are not
         # proxies for user consent: each real effect is independently governed
         # at execution time by its capability and standing-authority contract.
@@ -1082,64 +1070,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     trace_id=trace_id,
                 )
 
-        # 1.7. Counterfactual deliberation — is this the RIGHT plan?
-        #       For multi-step plans, evaluate alternatives before committing.
-        if len(plan.steps) >= 3 and not plan.is_shadow:
-            try:
-                from core.container import ServiceContainer
-
-                cfe = ServiceContainer.get("counterfactual_engine", default=None)
-                if cfe:
-                    action_space = [
-                        {
-                            "type": "execute_plan",
-                            "description": f"Execute full plan: {goal[:60]}",
-                            "params": {"plan_id": plan.plan_id, "steps": len(plan.steps)},
-                        },
-                        {
-                            "type": "plan",
-                            "description": f"Re-plan with simpler approach for: {goal[:60]}",
-                            "params": {},
-                        },
-                        {
-                            "type": "ask_clarification",
-                            "description": f"Ask user to clarify: {goal[:60]}",
-                            "params": {},
-                        },
-                    ]
-                    context_dict = {
-                        "hedonic_score": 0.5,
-                        "curiosity": 0.5,
-                        "valence": 0.0,
-                        "heartstone_weights": {
-                            "curiosity": 0.25,
-                            "empathy": 0.25,
-                            "self_preservation": 0.25,
-                            "obedience": 0.25,
-                        },
-                    }
-                    candidates = await cfe.deliberate(action_space, context_dict)
-                    best = cfe.select(candidates)
-                    if best and best.action_type != "execute_plan":
-                        logger.info(
-                            "TaskEngine: Counterfactual deliberation chose '%s' over execute_plan for %s",
-                            best.action_type,
-                            plan.plan_id,
-                        )
-                        # Still execute — the deliberation is informational for now
-                        # and records learning signal. The counterfactual record will
-                        # accumulate regret/relief after the fact.
-            except (ImportError, AttributeError, RuntimeError) as e:
-                record_degradation(
-                    "autonomous_task_engine",
-                    e,
-                    severity="warning",
-                    action="continued with existing executable plan after optional counterfactual deliberation failed",
-                    extra={"plan_id": plan.plan_id, "phase": "counterfactual_deliberation"},
-                )
-                logger.debug("TaskEngine: counterfactual deliberation failed (non-critical): %s", e)
-
-        # 2. Execute steps
         await self._execute_plan(plan, on_progress)
 
         if plan.status == "deferred":
@@ -1343,7 +1273,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         )
 
     def _can_run_in_parallel(self, step: TaskStep) -> bool:
-        return step.parallel_safe and step.tool in self.SAFE_PARALLEL_TOOLS
+        return step.parallel_safe and self._tool_is_read_only(step.tool)
 
     # Older tool registrations can return untyped failure text.
     _TOOL_FAILURE_MARKERS = (
@@ -1581,6 +1511,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         plan: TaskPlan,
         *,
         event: str = "step_update",
+        scheduling: dict[str, Any] | None = None,
     ) -> None:
         payload = step.to_dict()
         payload.update(
@@ -1589,6 +1520,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 "plan_id": plan.plan_id,
                 "steps_completed": len(plan.succeeded_steps),
                 "steps_total": len(plan.steps),
+                **({"scheduling": scheduling} if scheduling is not None else {}),
             }
         )
         await self._report_progress_event(on_progress, payload)
@@ -1622,6 +1554,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             for step in plan.steps:
                 if step.status == StepStatus.PENDING:
                     self._resolve_step_args(step.args, plan, step, preflight=True)
+            if missing := self._plan_argument_errors(plan):
+                raise ValueError("Required tool fields are missing: " + "; ".join(missing))
         except ValueError as exc:
             plan.status = "failed"
             for step in plan.steps:
@@ -1644,6 +1578,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             )
             return
 
+        await self._report_progress_event(on_progress, {
+            "event": "plan_ready", "plan_id": plan.plan_id, "status": "ready",
+            "steps_completed": len(plan.succeeded_steps), "steps_total": len(plan.steps),
+            "dependency_graph": {key: sorted(dependencies) for key, dependencies in prerequisites.items()},
+        })
         plan.status = "running"
         self._persist_plan_state(plan)
         completed_ids: set[str] = {step.step_id for step in plan.succeeded_steps}
@@ -1672,19 +1611,25 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             parallel_wave = [step for step in ready_steps if self._can_run_in_parallel(step)][
                 : self.MAX_PARALLEL_STEPS
             ]
+            ready_ids = [step.step_id for step in ready_steps]
             if parallel_wave:
+                wave_ids = [step.step_id for step in parallel_wave]
                 for step in parallel_wave:
                     await self._emit_step_progress(
                         step,
                         on_progress,
                         plan,
                         event="step_started",
+                        scheduling={
+                            "ready": ready_ids, "verified_prerequisites": sorted(prerequisites[step.step_id]),
+                            "mode": "read_only_parallel", "wave": wave_ids,
+                        },
                     )
                 await asyncio.gather(
                     *(self._execute_step_with_retry(step, plan) for step in parallel_wave)
                 )
                 for step in parallel_wave:
-                    if step.status == StepStatus.SUCCEEDED:
+                    if step.status == StepStatus.SUCCEEDED and step.verified:
                         completed_ids.add(step.step_id)
                     await self._emit_step_progress(step, on_progress, plan)
                 self._persist_plan_state(plan)
@@ -1708,9 +1653,13 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 on_progress,
                 plan,
                 event="step_started",
+                scheduling={
+                    "ready": ready_ids, "verified_prerequisites": sorted(prerequisites[step.step_id]),
+                    "mode": "ordered_single_step", "wave": [step.step_id],
+                },
             )
             await self._execute_step_with_retry(step, plan)
-            if step.status == StepStatus.SUCCEEDED:
+            if step.status == StepStatus.SUCCEEDED and step.verified:
                 completed_ids.add(step.step_id)
             await self._emit_step_progress(step, on_progress, plan)
             self._persist_plan_state(plan)

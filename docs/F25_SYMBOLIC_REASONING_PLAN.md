@@ -555,6 +555,13 @@ tests alter those fields independently and confirm that the consumer never
 dispatches. Prior receipts without this evidence need a new observation before
 their result can feed a dependent step.
 
+At execution and recovery, the scheduler checks required arguments and the
+dependency graph before any step can start. A prerequisite must have a verified
+outcome. The ready frontier and selected execution wave are recorded with the
+registered effect scope decision. Parallel work requires a read scope and a
+plan that permits concurrency. The previous counterfactual comparison logged a
+preference that could not affect execution and has been removed from this path.
+
 ## Coverage of the symbolic architecture
 
 | Phase | Exercised capability | Work still open |

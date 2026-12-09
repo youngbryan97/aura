@@ -439,6 +439,66 @@ async def test_task_engine_preflights_bound_fields_before_independent_actions(
 
 
 @pytest.mark.asyncio
+async def test_recovered_plan_checks_required_fields_before_any_independent_step():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._execute_step_with_retry = AsyncCallRecorder(return_value=None)
+    engine._persist_plan_state = lambda _plan: True
+    steps = [
+        TaskStep("initial", "Read the source", "read_file", {"path": "report.txt"}, "read"),
+        TaskStep("save", "Save the information", "write_file", {"path": "notes.txt"}, "saved"),
+    ]
+    plan = TaskPlan(plan_id="missing-port", goal="Read and save", steps=steps, trace_id="trace")
+    recovered = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    await engine._execute_plan(recovered, None)
+    assert recovered.status == "failed"
+    assert all(step.status == StepStatus.SKIPPED for step in recovered.steps)
+    assert "Required tool fields are missing" in recovered.steps[1].error
+    assert "write_file:content" in recovered.steps[1].error
+    engine._execute_step_with_retry.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_records_verified_prerequisites_and_uses_registered_effect_scope():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = lambda _plan: True
+
+    async def observe():
+        return None
+
+    observe.effect_scope = "read_only"
+    engine.register_tool("measure_panel", observe)
+    steps = [
+        TaskStep("previous", "Load a source", "measure_panel", {}, "observed", status=StepStatus.SUCCEEDED, verified=True),
+        TaskStep("current", "Measure the panel", "measure_panel", {}, "measured", depends_on=["previous"], parallel_safe=True),
+    ]
+
+    async def execute(step, _plan):
+        step.status = StepStatus.SUCCEEDED
+        step.verified = True
+
+    engine._execute_step_with_retry = execute
+    plan = TaskPlan(plan_id="measured", goal="Measure from the loaded source", steps=steps, trace_id="trace")
+    events = []
+    await engine._execute_plan(plan, events.append)
+    assert plan.all_succeeded
+    assert events[0]["dependency_graph"] == {"previous": [], "current": ["previous"]}
+    started, = (event for event in events if event["event"] == "step_started")
+    assert started["scheduling"] == {
+        "ready": ["current"], "verified_prerequisites": ["previous"],
+        "mode": "read_only_parallel", "wave": ["current"],
+    }
+
+    restored = TaskPlan.from_runtime_dict(plan.to_runtime_dict())
+    restored.steps[0].verified = False
+    restored.steps[1].status = StepStatus.PENDING
+    events.clear()
+    await engine._execute_plan(restored, events.append)
+    assert not restored.all_succeeded and restored.steps[1].status == StepStatus.SKIPPED
+    assert all(event["event"] != "step_started" for event in events)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("step_id", "dependencies"), [
     ("unreachable", ["unknown"]),
     ("unreachable", ["unreachable"]),
@@ -1494,6 +1554,7 @@ def test_all_succeeded_excludes_skipped_and_pending():
     done = TaskStep(step_id="a", description="d", tool="t", args={},
                     success_criterion="c")
     done.status = StepStatus.SUCCEEDED
+    done.verified = True
     skipped = TaskStep(step_id="b", description="d", tool="t", args={},
                        success_criterion="c")
     skipped.status = StepStatus.SKIPPED
