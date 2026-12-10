@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import gc  # noqa: F401  (read at call time by the lifted module)
 import inspect  # noqa: F401  (read at call time by the lifted module)
 import json
 import logging
@@ -11,10 +10,12 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from contextvars import copy_context
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.executors import run_blocking_io
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.service_access import resolve_inference_gate
 from core.runtime.state_ownership import state_root
@@ -22,12 +23,8 @@ from core.utils.concurrency import cancel_and_join
 
 from .stability_checks import _ChecksEachSubsystem
 
-try:
-    from core.runtime import resource_psutil as psutil
-    _HAS_PSUTIL = True
-# not a failure: psutil is optional; _HAS_PSUTIL records its absence.
-except ImportError:
-    _HAS_PSUTIL = False
+if TYPE_CHECKING:
+    from core.runtime.resource_observation import ComputeObservation, MemoryObservation
 
 logger = logging.getLogger("Aura.StabilityGuardian")
 
@@ -43,6 +40,13 @@ def _record_guardian_degradation(error: BaseException, **kwargs: Any) -> None:
         )
     except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
         logger.debug("StabilityGuardian degradation recording failed: %s", exc)
+
+
+def _observe_host_load() -> tuple[MemoryObservation, ComputeObservation]:
+    from core.runtime.resource_observation import get_resource_observer
+
+    observer = get_resource_observer()
+    return observer.memory(include_process_tree=False), observer.compute()
 
 
 # ── Health check result ───────────────────────────────────────────────────────
@@ -72,8 +76,8 @@ class SystemHealthReport:
     timestamp:     float
     overall_healthy: bool
     checks:        list[HealthCheckResult]
-    memory_pct:    float
-    cpu_pct:       float
+    memory_pct:    float | None
+    cpu_pct:       float | None
     task_count:    int
     tick_rate_hz:  float
     mean_tick_ms:  float
@@ -82,8 +86,8 @@ class SystemHealthReport:
         return {
             "timestamp":      self.timestamp,
             "overall_healthy": self.overall_healthy,
-            "memory_pct":     round(self.memory_pct, 1),
-            "cpu_pct":        round(self.cpu_pct, 1),
+            "memory_pct":     round(self.memory_pct, 1) if self.memory_pct is not None else None,
+            "cpu_pct":        round(self.cpu_pct, 1) if self.cpu_pct is not None else None,
             "task_count":     self.task_count,
             "tick_rate_hz":   round(self.tick_rate_hz, 3),
             "mean_tick_ms":   round(self.mean_tick_ms, 1),
@@ -94,9 +98,9 @@ class SystemHealthReport:
         status = "HEALTHY" if self.overall_healthy else "DEGRADED"
         logger.info("\n[StabilityGuardian] %s  %s", status, f"{time.strftime('%H:%M:%S', time.localtime(self.timestamp))}")
         logger.info(
-            "  Memory: %s%%  CPU: %s%%  Tasks: %s",
-            f"{self.memory_pct:.0f}",
-            f"{self.cpu_pct:.0f}",
+            "  Memory: %s  CPU: %s  Tasks: %s",
+            f"{self.memory_pct:.0f}%" if self.memory_pct is not None else "unavailable",
+            f"{self.cpu_pct:.0f}%" if self.cpu_pct is not None else "unavailable",
             self.task_count,
         )
         logger.info("  Tick rate: %sHz  Mean tick: %sms", f"{self.tick_rate_hz:.2f}", f"{self.mean_tick_ms:.0f}")
@@ -135,19 +139,8 @@ class StabilityGuardian(_ChecksEachSubsystem):
     EVENT_LOOP_LAG_DUMP_COOLDOWN_S = 60.0
 
     @staticmethod
-    def _memory_thresholds() -> tuple[float, float]:
-        if not _HAS_PSUTIL:
-            return StabilityGuardian.MEMORY_WARNING_PCT, StabilityGuardian.MEMORY_CRITICAL_PCT
-        try:
-            total_gb = float(psutil.virtual_memory().total) / float(1024 ** 3)
-        except (ImportError, OSError, AttributeError) as exc:
-            logger.debug(
-                "total memory is unreadable, so the default thresholds apply (%s: %s)",
-                type(exc).__name__,
-                exc,
-            )
-            total_gb = 0.0
-        if total_gb >= 60.0:
+    def _memory_thresholds(total_bytes: int) -> tuple[float, float]:
+        if total_bytes >= 60 * 1024 ** 3:
             return 88.0, 94.0
         return StabilityGuardian.MEMORY_WARNING_PCT, StabilityGuardian.MEMORY_CRITICAL_PCT
 
@@ -452,11 +445,15 @@ class StabilityGuardian(_ChecksEachSubsystem):
 
     async def run_checks(self) -> SystemHealthReport:
         """Run all health checks and return a full report."""
-        checks = []
+        try:
+            memory, compute = await run_blocking_io(copy_context().run, _observe_host_load, label="guardian host load")
+        except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            _record_guardian_degradation(exc, action="left resource readings unavailable")
+            memory, compute = None, None
+        checks = [self._check_memory(memory)]
 
         # Run all checks, catching exceptions so one failure doesn't block others
         check_fns = [
-            self._check_memory,
             self._check_asyncio_tasks,
             self._check_lock_watchdog,
             self._check_tick_rate,
@@ -491,8 +488,8 @@ class StabilityGuardian(_ChecksEachSubsystem):
                 ))
 
         # System metrics
-        mem_pct  = psutil.virtual_memory().percent if _HAS_PSUTIL else 0.0
-        cpu_pct  = psutil.cpu_percent(interval=None) if _HAS_PSUTIL else 0.0
+        mem_pct = memory.percent if memory is not None and memory.available else None
+        cpu_pct = compute.cpu_percent if compute is not None and compute.cpu_percent_readable else None
         task_count = len(asyncio.all_tasks())
 
         # Tick stats

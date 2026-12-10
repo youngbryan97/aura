@@ -12,6 +12,8 @@ from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from core.runtime.resource_observation import MemoryObservation
+
     from .stability_guardian import (
         HealthCheckResult,
     )
@@ -20,61 +22,29 @@ if TYPE_CHECKING:
 class _ChecksEachSubsystem:
     """Lifted whole out of StabilityGuardian; see stability_guardian.py."""
 
-    async def _check_memory(self) -> HealthCheckResult:
-        from .stability_guardian import (
-            _HAS_PSUTIL,
-            HealthCheckResult,
-            _record_guardian_degradation,
-            gc,
-            logger,
-            psutil,
-        )
+    def _check_memory(self, memory: MemoryObservation | None) -> HealthCheckResult:
+        from .stability_guardian import HealthCheckResult
 
-        if not _HAS_PSUTIL:
-            return HealthCheckResult("memory", True, "psutil not available", "info")
+        if memory is None or not memory.available:
+            return HealthCheckResult("memory", False, "Host memory pressure is unavailable", "error")
 
-        mem = psutil.virtual_memory()
-        pct = mem.percent
-        warning_pct, critical_pct = self._memory_thresholds()
+        # MemorySentinel and the resource governor own governed reclaim. A
+        # health read used to run full GC on the loop and evict episodic memory.
+        pct = memory.percent
+        warning_pct, critical_pct = self._memory_thresholds(memory.total_bytes)
 
         if pct > critical_pct:
-            # Proactive cleanup
-            action = "repair_cooldown_active"
-            if self._repair_allowed("memory_critical_gc", 60.0):
-                gc.collect()
-                action = "gc.collect() triggered"
-            # Try to evict old episodic memory
-            try:
-                from core.container import ServiceContainer
-                dual_mem = ServiceContainer.get("dual_memory", default=None)
-                if (
-                    action != "repair_cooldown_active"
-                    and dual_mem
-                    and hasattr(dual_mem, "episodic")
-                    and hasattr(dual_mem.episodic, "evict_oldest")
-                ):
-                    await dual_mem.episodic.evict_oldest(0.2)
-                    action = "gc.collect() + episodic eviction triggered"
-            except (ImportError, AttributeError, RuntimeError) as _e:
-                _record_guardian_degradation(_e)
-                logger.debug('Ignored Exception in stability_guardian.py: %s', _e)
             return HealthCheckResult(
                 "memory", False,
                 f"CRITICAL memory pressure: {pct:.0f}%",
                 severity="critical",
-                action_taken=action,
             )
 
         if pct > warning_pct:
-            action = "repair_cooldown_active"
-            if self._repair_allowed("memory_warning_gc", 90.0):
-                gc.collect()
-                action = "gc.collect() triggered"
             return HealthCheckResult(
                 "memory", False,
                 f"High memory: {pct:.0f}%",
                 severity="warning",
-                action_taken=action,
             )
 
         return HealthCheckResult("memory", True, f"Memory OK: {pct:.0f}%")
