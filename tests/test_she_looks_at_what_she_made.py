@@ -265,7 +265,7 @@ def test_what_she_thinks_is_shown_in_her_voice_beside_what_she_did(tmp_path):
     views, own = asyncio.run(go())
     assert "What she thinks of it" in views[0] and "2 screens looked at" in views[0] and "What she would change" in views[0] and "a blank page reads as broken" in views[0]
     assert "Looked at again, and kept" in views[1] and "Much clearer" in views[1]
-    assert "What she thinks of what she did" in own and "Find out more about tides" in own and "The moon half of it made sense." in own and "+0.90" in own
+    assert "Reflections" in own and "Find out more about tides" in own and "The moon half of it made sense." in own and "+0.90" in own
     assert "Three pages were checked." in own
 
 
