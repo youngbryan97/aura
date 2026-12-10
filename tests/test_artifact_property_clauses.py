@@ -25,6 +25,24 @@ from core.skills.speak import SpeakInput
             {"title": "Coat check", "message": "Your ticket is ready"},
         ),
         (
+            NotifyUserInput,
+            'Notify me. Use “Gauge” as the title and “Pressure steady” as the message.',
+            "notify",
+            {"title": "Gauge", "message": "Pressure steady"},
+        ),
+        (
+            NotifyUserInput,
+            'Show a notification. Use “Gauge” as the title and use “Pressure steady” as the message.',
+            "show",
+            {"title": "Gauge", "message": "Pressure steady"},
+        ),
+        (
+            ImageGenInput,
+            'Generate an image of a yellow bicycle. Use pastel as the style and 73 as the seed.',
+            "generate",
+            {"prompt": "a yellow bicycle", "style": "pastel", "seed": 73},
+        ),
+        (
             SpeakInput,
             'Read out “The west entrance is closed”. Use the Samantha voice at a rate of 155.',
             "read out",
@@ -98,6 +116,9 @@ def test_missing_content_keeps_the_observed_properties(form, utterance, operatio
         (NotifyUserInput, 'Show a notification. Do not use “Now open” as the message.'),
         (NotifyUserInput, 'Show a notification. Use “Now open” as the message. Click the icon.'),
         (NotifyUserInput, 'Show a notification. Use “Now open” as the message. Use “Closed” as the message.'),
+        (NotifyUserInput, 'Notify me. Use “Open” as the message or “Closed” as the message.'),
+        (NotifyUserInput, 'Notify me. Use “Open” as the message and “Closed” as the message.'),
+        (NotifyUserInput, 'Notify me. Use “Open” as the message and tell everyone else too.'),
         (SpeakInput, 'Read out “Open” to Alice.'),
         (SpeakInput, 'Read “Open” aloud in the voice Daniel or Alex.'),
         (TerminalInput, 'Run `printf ready` with a 2 metre timeout.'),
@@ -110,3 +131,14 @@ def test_conflicting_or_unowned_requirements_never_dispatch(form, utterance):
     pending = []
     assert bind_exact_literal_action(form, utterance, on_pending=pending.append)[0] is None
     assert not pending
+
+
+def test_coordinated_property_values_retain_their_exact_original_spans():
+    from core.cognition.artifact_property_clauses import read_property_clause
+
+    said = 'Use “Map, east” as the title and “Revised visibility” as the message.'
+    bound = read_property_clause(NotifyUserInput, said, same_artifact=True)
+    assert bound is not None
+    assert {name: said[slice(*observation.at)] for name, observation in bound.items()} == {
+        "title": "“Map, east”", "message": "“Revised visibility”",
+    }

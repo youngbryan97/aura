@@ -445,6 +445,56 @@ def compose_artifact_request(
     return None, operation, question
 
 
+def _coordinated_properties(
+    form: type, said: str, root: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
+    permitted: Collection[str], *, same_artifact: bool,
+) -> dict[str, Held] | None:
+    """Resolve conjuncts sharing the same property-setting predicate."""
+    sentence = root.sent
+    conjunctions = [word for word in sentence if word.dep_ == "cc" and word.lemma_ == "and"]
+    if not conjunctions:
+        return None
+    # Only consider punctuation that separates members of a coordinated list.
+    # The setting reader must account for all the words in every member.
+    separators = [
+        word for word in sentence
+        if word.i > root.i and (word in conjunctions or (word.text == "," and word.i < conjunctions[-1].i))
+    ]
+    boundaries = []
+    for word in separators:
+        begin = _back(written, word.idx - ahead)
+        end = _back(written, word.idx + len(word.text) - ahead)
+        if boundaries and not said[boundaries[-1][1]:begin].strip():
+            boundaries[-1] = boundaries[-1][0], end, word.i + 1
+        else:
+            boundaries.append((begin, end, word.i + 1))
+    if not boundaries or len(boundaries) + 1 > len(permitted):
+        return None
+
+    starts = [0, *(end for _, end, _ in boundaries)]
+    ends = [*(begin for begin, _, _ in boundaries), len(said)]
+    heads = [root, *(root.doc[index] for _, _, index in boundaries if index < sentence.end)]
+    if len(heads) != len(starts):
+        return None
+    result = {}
+    for start, end, head in zip(starts, ends, heads, strict=True):
+        fragment = said[start:end]
+        offset = start + len(fragment) - len(fragment.lstrip())
+        fragment = fragment.strip()
+        if not fragment:
+            return None
+        prefix = "" if head == root or (head.lemma_ == root.lemma_ and head.pos_ == root.pos_) else root.text + " "
+        readings = read_property_clause(form, prefix + fragment, allowed_fields=permitted, same_artifact=same_artifact)
+        if not readings or result.keys() & readings.keys():
+            return None
+        for name, observation in readings.items():
+            if observation.at is None or observation.at[0] < len(prefix):
+                return None
+            left, right = observation.at
+            result[name] = replace(observation, at=(offset + left - len(prefix), offset + right - len(prefix)))
+    return result
+
+
 def read_property_clause(
     form: type, said: str, *, allowed_fields: Collection[str] | None = None, same_artifact: bool = False,
 ) -> dict[str, Held] | None:
@@ -683,6 +733,9 @@ def read_property_clause(
         supplied.update({name: Held(value, "number", "measured property", "what was said", (begin, end))
                          for name, value in product.items()})
         covered.update((subjects[0].i, unit.i, *(word.i for word in notation)))
+    elif (root.lemma_ == "use" and root.i in requested_predicates(document)
+          and (coordinated := _coordinated_properties(form, said, root, ahead, written, permitted, same_artifact=same_artifact))):
+        return coordinated
     elif requested_predicates(document) != {root.i}:
         return None
     elif root.lemma_ == "use":

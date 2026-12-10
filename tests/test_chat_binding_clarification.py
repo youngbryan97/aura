@@ -2395,7 +2395,8 @@ def test_file_write_keeps_address_and_literal_payload_in_distinct_roles():
 
 
 @pytest.mark.asyncio
-async def test_a_proved_group_keeps_order_and_observations_across_registered_capabilities(monkeypatch):
+@pytest.mark.parametrize("multi_sentence", [False, True])
+async def test_a_proved_group_keeps_order_and_observations_across_registered_capabilities(monkeypatch, multi_sentence):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
     from tests.fixtures.binder_transfer_capabilities import DeviceEnergy, PanelGeometry
@@ -2416,7 +2417,8 @@ async def test_a_proved_group_keeps_order_and_observations_across_registered_cap
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", invoke)
     monkeypatch.setattr(chat_preflight, "_log_exchange", log)
 
-    said = "Measure 'birch panel' and survey 'kiln' and measure 'cedar panel'."
+    said = ("Measure 'birch panel'. Survey 'kiln'. Measure 'cedar panel'." if multi_sentence
+            else "Measure 'birch panel' and survey 'kiln' and measure 'cedar panel'.")
     turn = TurnOutcome()
     with _owned_turn(turn.turn_id), bind_turn(turn):
         response = await chat_registered_binding.run_registered_binding(said)
@@ -2428,8 +2430,8 @@ async def test_a_proved_group_keeps_order_and_observations_across_registered_cap
     results = payload["response"]
     assert results.index('"width_mm": 500') < results.index('"watts": 1200') < results.index('"width_mm": 400')
     assert [call[0] for call in execution] == [PanelGeometry.name, DeviceEnergy.name, PanelGeometry.name]
-    assert [call[2].rstrip(".") for call in execution] == [
-        "Measure 'birch panel'", "survey 'kiln'", "measure 'cedar panel'",
+    assert [call[2].rstrip(".").casefold() for call in execution] == [
+        "measure 'birch panel'", "survey 'kiln'", "measure 'cedar panel'",
     ]
     assert all(call[3] == "read_only" for call in execution)
     assert len(exchanges) == 1 and exchanges[0][0] == said

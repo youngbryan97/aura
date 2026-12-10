@@ -27,12 +27,23 @@ def operation_clauses(said: str) -> OperationClauses | None:
     written = _written_in(said)
     plain, _ = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
-    if document is None or len(tuple(document.sents)) != 1:
+    if document is None:
         return None
-    sentence = next(document.sents)
-    root = sentence.root
+    sentences = tuple(document.sents)
+    if not sentences:
+        return None
     requested = requested_predicates(document)
     denied = denied_predicates(document)
+    if len(sentences) > 1:
+        sentence_roots = {sentence.root.i for sentence in sentences}
+        if denied or sentence_roots != requested:
+            return None
+        starts = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:])]
+        parts = tuple(said[start:stop].strip() for start, stop in zip(starts, [*starts[1:], len(said)], strict=True))
+        return OperationClauses(parts) if all(parts) else None
+
+    sentence, = sentences
+    root = sentence.root
     if not requested and denied == {root.i}:
         if any(word.head != root or word.dep_ not in {"aux", "auxpass", "nsubj", "neg", "intj"}
                for word in document[sentence.start:root.i] if word.idx >= ahead and not word.is_punct):

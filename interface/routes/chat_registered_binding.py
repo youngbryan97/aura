@@ -306,9 +306,10 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     identified_inquiries = [
         item for item in inquiries if item[3] is not None or isinstance(item[4], (PendingArguments, InquiryScopeGap))
     ]
-    if not (identified_operations or identified_file or identified_inquiries or clarifications):
-        if (group := await _serve_operation_group(said)) is not None:
-            return group
+    identified_count = len(identified_operations) + int(identified_file) + len(identified_inquiries) + len(clarifications)
+    if identified_count != 1 and (group := await _serve_operation_group(said)) is not None:
+        return group
+    if identified_count == 0:
         with share_registered_argument_schemas():
             pending_transport = await asyncio.to_thread(_read_unresolved_transport, said)
         if pending_transport is not None:
@@ -325,7 +326,7 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
 
         return await no_reply_response(
             why=the_runtimes_notice(why="More than one capability matches. Which action should Aura take?"),
-            status="operation_arguments_open", user_message=said,
+            status="operation_arguments_open", user_message=said, awaiting_input=True,
         )
     if clarifications:
         return await serve_binding_clarification(clarifications[0], said=said)
