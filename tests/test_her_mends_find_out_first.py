@@ -83,10 +83,13 @@ def test_a_test_one_version_held_and_another_failed_is_no_contradiction_without_
 
 def test_a_mend_that_changed_only_functions_its_tests_never_ran_is_found_so():
     before = {"update": "update(s, e) { s.n += 1; }", "view": "view(s, ui) { return ui.text(s.n); }",
-              BEFORE + "label": "function label(n) { return 'n=' + n; }", BEFORE + "LIMIT": "const LIMIT = 3"}
+              "label": "label(n) { return 'n=' + n; }", BEFORE + "shout": "function shout(n) { return n + '!'; }",
+              BEFORE + "LIMIT": "const LIMIT = 3"}
     ran = [_failed("counts up", ran=("initial", "update", "view")), Result("shows it", True, ran=("view",))]
-    after = {**before, BEFORE + "label": "function label(n) { return 'count ' + n; }"}
+    after = {**before, "label": "label(n) { return 'count ' + n; }"}
     assert not_run_by(before, after, ran, ["counts up"]) == (["label"], ["initial", "update", "view"])
+    # A function written before the object is called by its name, and nothing sees whether it ran.
+    assert not_run_by(before, {**before, BEFORE + "shout": "function shout(n) { return n + '?'; }"}, ran, ["counts up"]) is None
     # What it changed ran.
     assert not_run_by(before, {**before, "update": "update(s, e) { s.n += 2; }"}, ran, ["counts up"]) is None
     # A value read by what runs may change what runs: nothing is said.

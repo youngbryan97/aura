@@ -98,3 +98,4 @@
 .wb-purpose summary { cursor: pointer; }
 .wb-purpose p { margin: 4px 0; }
 .wb-retention-message { padding: 4px 12px; }
+.wb-trace { margin-top: 4px; } .wb-trace > summary { cursor: pointer; color: var(--aura-fg-mute); font-size: 12px; } .wb-trace pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; }

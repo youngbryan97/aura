@@ -57,6 +57,9 @@ class Result:
     reads: tuple[str, ...] = ()
     #: The program's own functions where what it looked for is written, or what it reads is set, and nothing ran.
     untried: tuple[str, ...] = ()
+    #: For a test of a rule that failed, what each of the program's own functions was given and gave as it ran: the first
+    #: two calls of each and its last, as a person debugging it would print them.
+    trace: tuple[str, ...] = ()
 
 
 #: What nothing runs without.
@@ -222,7 +225,23 @@ def _program(beside: str, facts: dict[str, Any], code: str, program: str = "") -
 def _result(row: dict[str, Any]) -> Result:
     return Result(str(row["name"]), bool(row["ok"]), str(row.get("why") or ""), bool(row.get("broke")), bool(row.get("theTest")), int(row.get("got") or 0),
                   tuple(str(name) for name in row.get("ran") or ()), tuple(str(text) for text in row.get("unseen") or ()),
-                  tuple(str(path) for path in row.get("reads") or ()))
+                  tuple(str(path) for path in row.get("reads") or ()), trace=_traced(row.get("trace") or ()))
+
+
+#: How many of the program's functions a test's trace tells of, and in how many letters each.
+_TRACED, _TRACE_LETTERS = 12, 400
+
+
+def _traced(rows: Any) -> tuple[str, ...]:
+    """What the frame kept of each function a failing test ran, a line each: its calls, and how many more there were."""
+    out = []
+    for row in list(rows)[:_TRACED]:
+        calls, n, same = [str(c) for c in row.get("calls") or ()], int(row.get("n") or 0), int(row.get("same") or 0)
+        more = n - len(calls)
+        line = ("; ".join(calls) + (f"; and {more} other call{'s' if more > 1 else ''} before the last" if more > 0 else "")
+                + (f"; and the same {same} more time{'s' if same > 1 else ''}" if same else ""))
+        out.append(line if len(line) <= _TRACE_LETTERS else line[:_TRACE_LETTERS - 1] + "…")
+    return tuple(out)
 
 
 async def _watched(context: Any, page: Any) -> Any:

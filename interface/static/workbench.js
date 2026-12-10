@@ -245,7 +245,7 @@
       if (body) { const b = el('div', 'wb-card-in'); d.appendChild(b); let drawn = false; const draw = () => { if (!drawn) { drawn = true; b.innerHTML = typeof body === 'function' ? body() : body; } }; if (open) draw(); d.addEventListener('toggle', () => { if (d.open) draw(); }); } else d.classList.add('bare');
       return d;
     }
-    const checkRow = (r) => `<li class="${r.ok ? 'ok' : 'no'}">${icon(r.ok ? 'ok' : 'no')}<span>${esc(r.name)}${r.why && !r.ok ? `<div class="wb-why">${esc(r.why)}</div>` : ''}</span></li>`;
+    const checkRow = (r) => `<li class="${r.ok ? 'ok' : 'no'}">${icon(r.ok ? 'ok' : 'no')}<span>${esc(r.name)}${r.why && !r.ok ? `<div class="wb-why">${esc(r.why)}</div>` : ''}${r.trace && r.trace.length && !r.ok ? `<details class="wb-trace"><summary>What it ran</summary><pre class="wb-code">${esc(r.trace.join('\n'))}</pre></details>` : ''}</span></li>`;
     const TELLS = {
       step(h) { begun(h.title, h.at); },
       says(h) { const p = el('div', 'wb-says', prose(h.words)); if (/^Kept\b/.test(h.words)) p.classList.add('good'); into().appendChild(p); },

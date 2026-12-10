@@ -662,6 +662,38 @@ def test_a_test_that_holds_pressing_the_control_beside_the_one_it_pressed_is_put
     assert not again, "a press put right is tried once"
 
 
+def test_a_failing_test_carries_what_each_function_was_given_and_gave(tmp_path):
+    """What a person debugging it would print. LIVE 7 December 2026 a plant tracker showed a date a day early, and nothing
+    told her model what its format_date gave; it rewrote 142 lines four times."""
+    from core.making.code_parts import parts_in
+    from core.making.maker import Parts, _Maker
+
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": []}, rules=[Rule(says="A loaf is shown by name")])
+    app = APP.replace("ui.text(i.name)", "ui.text(this.shown(i.name))").replace("({\n", "({\n  shown(name) { return name.slice(1); },\n", 1)
+    tests = ('test("A loaf is shown by name", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.sees("Remove rye") && t.sees("rye "), "not shown"); });'
+             'test("A loaf put in is kept", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.s.items.length === 1, "not kept"); });')
+    asked: list[str] = []
+
+    async def write(words, *_a, **_k):
+        asked.append(words)
+        return "Nothing to change."
+
+    async def go(browser):
+        made = _Maker("Make me a list of loaves.", ask=None, write=write, work=Work("w", "loaves"), folder=tmp_path, browser=browser)
+        made.design, made.parts = design, Parts(functions=parts_in(app), tests=tests)
+        made.trial = await made.tried()
+        await made._a_mend([r for r in made.trial.rules if not r.ok], warm=0.2)
+        return made
+
+    made = _in_a_browser(go)
+    failed = next(r for r in made.trial.rules if r.name == "A loaf is shown by name")
+    assert not failed.ok and any(line.startswith('shown("rye") gave "ye"') for line in failed.trace), failed.trace
+    assert not next(r for r in made.trial.rules if r.name == "A loaf put in is kept").trace, "a test that holds carries none"
+    assert 'As “A loaf is shown by name” ran' in asked[0] and 'shown("rye") gave "ye"' in asked[0]
+    row = next(h for h in made.work.seen()["happened"] if h["what"] == "tried")
+    assert any(line.startswith('shown("rye") gave "ye"') for r in row["results"] for line in r.get("trace", ()))
+
+
 def test_failures_of_one_cause_are_mended_together_and_her_model_is_told_the_cause(tmp_path):
     """LIVE 7 December 2026 a plant tracker's mends were each told of five failures of three causes, and each rewrote 142
     lines and mended none: three of them pressed a control that added nothing, and read what nothing had changed."""

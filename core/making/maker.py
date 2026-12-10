@@ -97,6 +97,8 @@ DESIGN_TOKENS, TEST_TOKENS, CODE_TOKENS, MEND_TOKENS, A_TEST, EDITS_TOKENS = 320
 A_LAYER = 8
 #: How many of what fails are mended at once.
 AT_ONCE = 5
+#: Of the tests that fail in a trial, how many are shown in her work with what they ran.
+TRACES_SHOWN = 5
 #: How long her own mends of one state of a program are tried for, in seconds.
 OWN_S = 60.0
 #: How many mends in a row may gain nothing before the last of what fails is left.
@@ -1376,7 +1378,11 @@ class _Maker:
         for r in trial.rules:
             (self._held_by if r.ok else self._failed_by).setdefault(r.name, set()).add(parts.code())
         if not quiet:
-            self.work.tried(what, [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*trial.generic, *trial.rules]])
+            # What the first few failing tests ran is shown with them, as printed while debugging; the rest are told by why alone.
+            shown = {r.name for r in trial.rules if r.trace and not r.ok}
+            shown = set(sorted(shown)[:TRACES_SHOWN])
+            self.work.tried(what, [{"name": r.name, "ok": r.ok, "why": r.why, **({"trace": list(r.trace[:8])} if r.name in shown else {})}
+                                   for r in [*trial.generic, *trial.rules]])
         return trial
 
     async def _as_its_kit_has_it(self, design: Design, parts: Parts) -> Design:
@@ -2415,6 +2421,10 @@ class _Maker:
         assert design is not None
         first = self._first_to_mend(failing)
         told = "\n".join(f"- {r.name}: {r.why}" for r in first)
+        # What the first of them ran, function by function, as a person debugging it would print it (core/making/frame.js).
+        traced = next((r for r in first if r.trace), None)
+        if traced is not None:
+            told += f"\nAs “{traced.name}” ran, the program's own functions were given and gave:\n" + "\n".join(f"- {line}" for line in traced.trace)
         cause = self._cause_of(first)
         if cause:
             told += f"\nWhat these fail by is one thing, found by trying them: {cause}."

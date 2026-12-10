@@ -1049,15 +1049,45 @@ const Frame = (() => {
   // Which of the program's own functions have run so far in the test being tried: an expectation keeps what had run when it was
   // made, for what it expects can come of nothing that ran after it.
   let ranNow = null;
+  // What each of the program's own functions was given and gave while a test ran, as a person debugging it would print it: the
+  // first two calls of each and its last, written short. A failing test carries it. LIVE 7 December 2026 a plant tracker's
+  // date was shown a day early, and nothing told what its format_date gave.
+  let traced = null;
+  function brief(v, depth = 0) {
+    if (v === undefined) return "undefined"; if (v === null) return "null";
+    if (typeof v === "string") return JSON.stringify(v.length > 40 ? v.slice(0, 40) + "…" : v);
+    if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000);
+    if (typeof v === "boolean" || typeof v === "bigint") return String(v);
+    if (typeof v === "function") return "a function";
+    if (v instanceof Date) return isNaN(v.getTime()) ? "Invalid Date" : `a Date of ${v.toString().slice(0, 24)}`;
+    if (typeof v.then === "function") return "a promise";
+    if (typeof v.tag === "string" && Array.isArray(v.kids)) return v.tag === "#" ? JSON.stringify(String(v.text).slice(0, 40)) : `a ${v.tag} showing ${JSON.stringify(words(v).slice(0, 40))}`;
+    if (Array.isArray(v)) return depth > 1 ? `[${v.length} of them]` : `[${v.slice(0, 3).map((x) => brief(x, depth + 1)).join(", ")}${v.length > 3 ? `, and ${v.length - 3} more` : ""}]`;
+    if (depth > 1) return "{…}";
+    const keys = Object.keys(v); if (keys.length && keys.every((k) => typeof v[k] === "function")) return "its functions";
+    return `{${keys.slice(0, 5).map((k) => `${k}: ${brief(v[k], depth + 1)}`).join(", ")}${keys.length > 5 ? ", …" : ""}}`;
+  }
+  function noted(k, a, r) {
+    let said; try { said = `${k}(${a.map((x) => brief(x)).join(", ")}) gave ${brief(r)}`; } catch (e) { said = `${k}(…) gave what cannot be read`; }
+    const t = traced.get(k) || { n: 0, first: [], last: "" }; t.n += 1;
+    // A call that gave what one before it gave, given the same, is counted and not written again.
+    if (t.first.includes(said) || t.last === said) { t.same = (t.same || 0) + 1; traced.set(k, t); return; }
+    if (t.first.length < 2) t.first.push(said); else t.last = said;
+    traced.set(k, t);
+  }
   function rules(tests, nothing) {
     const own = Object.keys(P).filter((k) => typeof P[k] === "function" && !(P.beside || []).includes(k)), was = {}; let ran = null;
     // What is thrown from within a function of the program is marked as it passes out of it: the program's code runs only in its own
     // functions, and in what they call.
-    for (const k of own) { const f = P[k]; was[k] = f; P[k] = function (...a) { if (ran) ran.add(k); try { return f.apply(this, a); } catch (e) { if (e && typeof e === "object" && !e.ofTheProgram) { try { e.ofTheProgram = k; } catch (x) { /* a frozen throw is left as it is */ } } throw e; } }; P[k].inner = f; }
-    try { watched = true; return (tests || []).map(([name, body]) => { ran = ranNow = new Set(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
-    finally { for (const k of own) P[k] = was[k]; ran = ranNow = null; watched = false; }
+    for (const k of own) { const f = P[k]; was[k] = f; P[k] = function (...a) { if (ran) ran.add(k); try { const r = f.apply(this, a); if (traced) noted(k, a, r); return r; } catch (e) { if (e && typeof e === "object" && !e.ofTheProgram) { try { e.ofTheProgram = k; } catch (x) { /* a frozen throw is left as it is */ } } throw e; } }; P[k].inner = f; }
+    try { watched = true; return (tests || []).map(([name, body]) => { ran = ranNow = new Set(); traced = new Map(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
+    finally { for (const k of own) P[k] = was[k]; ran = ranNow = null; traced = null; watched = false; }
   }
-  function ruled(name, body, nothing) { const was = tryOne(name, () => once(body)); if (!was.ok && !was.broke && !was.theTest && !nothing) readsOnlyWhatItSet(name, body, was);
+  function ruled(name, body, nothing) { const was = tryOne(name, () => once(body));
+    // What it ran as it failed, before any experiment below runs it again.
+    if (!was.ok && traced) was.trace = [...traced].map(([k, t]) => ({ name: k, n: t.n - (t.same || 0), same: t.same || 0, calls: [...t.first, ...(t.last ? [t.last] : [])] }));
+    traced = null;
+    if (!was.ok && !was.broke && !was.theTest && !nothing) readsOnlyWhatItSet(name, body, was);
     delete was.ranBefore; if (!was.ok && !was.broke && !was.theTest && !nothing) writtenToTheExample(name, body, was);
     if (!was.ok && !was.broke && !was.theTest && !nothing && !isGame()) pressedAnother(name, body, was); delete was.pressed;
     if (was.ok || was.broke || was.theTest || nothing || !isGame()) return was;

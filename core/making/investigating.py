@@ -135,13 +135,15 @@ def not_run_by(before: Mapping[str, str], after: Mapping[str, str], results: Seq
     """Where a change to a program's parts touched no function that the named tests ran: what it changed, and what they ran.
 
     ``before`` and ``after`` are its parts by name. None where it changed nothing, where it changed a part that is no
-    function (a value read by what runs may change what runs), where any of the tests ran what it changed, or where what
-    they ran is not known.
+    function of its object (a value read by what runs may change what runs, and a function written before the object is
+    not seen to run), where any of the tests ran what it changed, or where what they ran is not known.
     """
     changed_parts = [name for name in set(before) | set(after) if before.get(name) != after.get(name)]
-    if any(not _A_FUNCTION.match(after.get(name) or before.get(name, "")) for name in changed_parts):
+    # What runs is known only of the program's own functions, its object's: one written before it is called by its name, and
+    # her frame does not see it run (core/making/frame.js, rules).
+    if any(name.startswith(BEFORE) or not _A_FUNCTION.match(after.get(name) or before.get(name, "")) for name in changed_parts):
         return None
-    changed = sorted({name.removeprefix(BEFORE) for name in changed_parts})
+    changed = sorted(changed_parts)
     wanted = set(names)
     ran = [r for r in results if r.name in wanted]
     if not changed or not ran or not all(r.ran for r in ran):
