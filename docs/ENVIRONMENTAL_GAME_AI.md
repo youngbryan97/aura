@@ -121,3 +121,5 @@ The subsequent screen-only jump replay exercised the integrated physics at `ac41
 A repeat of Jump seed 2 at `26e8d16c0` scored 2 with 27 losses. It establishes that the steering and press correction alone did not recover this case.
 
 The planner now admits a body with a measured transient press and no measured steering. A geometry test shows that a press-only body can forecast a jump clipped by a known ceiling. The 60-second, pixel-only seed 2 repeat with this change scored 12 with 17 losses, matching the baseline on that seed. Capture averaged 16.6 frames per second. This repeat covers one seed.
+
+Running the other two seeds on `c96f3a9ba` returned 10 points with 19 losses on seed 1 and 15 points with 12 losses on seed 3. Their baseline results were 17 points with 12 losses and 18 points with 9 losses. Both seeds still regressed. Capture averaged 16.7 and 17.1 frames per second on those reruns.
