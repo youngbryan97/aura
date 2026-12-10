@@ -51,7 +51,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.WhatHerRecordRefutes")
 
-__all__ = ["READER", "RecordLine", "Refuted", "entailment_logit_margins", "held", "lines_of_the_turn", "sentences_her_record_refutes",
+__all__ = ["READER", "RecordLine", "Refuted", "entailment_logit_margins", "held", "how_likely_each_follows", "lines_of_the_turn", "sentences_her_record_refutes",
            "sentences_these_calls_refute", "what_her_record_refutes"]
 
 #: The inference model, by its Hugging Face name.
@@ -231,12 +231,17 @@ def _reader() -> Callable[[str, str], str] | None:
                     chances = torch.softmax(_paired_logits(model, tokenizer, device, premise, hypotheses), dim=-1)
                     return [float(row[yes] - row[no]) for row in chances]
 
+                def follows(premise: str, hypotheses: list[str]) -> list[float]:
+                    chances = torch.softmax(_paired_logits(model, tokenizer, device, premise, hypotheses), dim=-1)
+                    return [float(row[yes]) for row in chances]
+
                 def margins(premise: str, hypotheses: list[str]) -> list[float]:
                     logits = _paired_logits(model, tokenizer, device, premise, hypotheses)
                     competitors = [index for index in labels if index != yes]
                     return (logits[:, yes] - logits[:, competitors].amax(dim=-1)).tolist()
 
                 _LOADED["bears"] = bears
+                _LOADED["follows"] = follows
                 _LOADED["margins"] = margins
             else:
                 logger.info("the record is not read: %s names no entailment (%s)", READER, sorted(labels.values()))
@@ -272,6 +277,17 @@ def how_far_each_follows(premise: str, hypotheses: list[str]) -> list[float] | N
     with _LOCK:
         bears = _LOADED.get("bears")
     return bears(str(premise), [str(one) for one in hypotheses]) if bears is not None else None
+
+
+def how_likely_each_follows(premise: str, hypotheses: list[str]) -> list[float] | None:
+    """For each hypothesis, the chance it follows from ``premise``, 0 to 1, by the same inference model; None where it
+    cannot be loaded now. A hypothesis the model is neutral on has little chance of following, where ``how_far_each_follows``
+    gives it 0, halfway between following and contradicted. Not on the event loop: it may load."""
+    if _reader() is None or not str(premise or "").strip() or not hypotheses:
+        return None
+    with _LOCK:
+        follows = _LOADED.get("follows")
+    return follows(str(premise), [str(one) for one in hypotheses]) if follows is not None else None
 
 
 def entailment_logit_margins(premise: str, hypotheses: list[str]) -> list[float] | None:
@@ -328,6 +344,7 @@ def _give_back(reason: str) -> None:
         if reason != "no_reader":
             _LOADED.pop("read", None)
             _LOADED.pop("bears", None)
+            _LOADED.pop("follows", None)
             _LOADED.pop("margins", None)
         lease = _LOADED.pop("lease", None)
     release = getattr(lease, "release", None)

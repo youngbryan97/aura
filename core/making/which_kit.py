@@ -53,14 +53,14 @@ BY_HAND = "on none of them, written by hand"
 OPTIONS: tuple[str, ...] = (*KITS, BY_HAND)
 #: The kits of the world engine, each with the ways its player moves (core/making/what_a_game_is_made_of.py FAMILIES).
 _WORLD = tuple(played for played, kit in KITS.items() if kit.name == "world")
-_BOARD = next(played for played, kit in KITS.items() if kit.name == "board")
+_BOARD = next(played for played, kit in KITS.items() if kit.name == "game")
 _RECORDS = next(played for played, kit in KITS.items() if kit.name == "records")
 _RECKON = next(played for played, kit in KITS.items() if kit.name == "reckon")
 #: What the person may want, each as a sentence that follows from what they asked where it is so.
 WANTS: dict[str, str] = {
     "game": "The person wants a game.", "app": "The person wants an app.",
     "figure": "The person wants a game where a character moves around.",
-    "board": "The person wants a game played on a board, a grid or with cards.",
+    "board": "The person wants a game played with pieces on a board.",
     "keeping": "The person wants to keep a list of things, with details about each one.",
     "working": "The person wants something that works out an answer from what they put in.",
 }

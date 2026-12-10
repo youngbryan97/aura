@@ -501,16 +501,17 @@ class _Maker:
                     return on_the_engine
                 self.work.says("The engine could not begin it, so it keeps what it keeps on the records kit.")
             return await self._begun_on(design, kit, kit.taken(records))
-        if kit.name == "board":
-            import asyncio
+        if kit.name == "game":
+            from core.making import what_a_board_game_is as board_game
 
-            from core.making import what_a_game_is_made_of as made_of
-
-            read = await asyncio.to_thread(made_of.board_course_of, self.asked)
-            if read is None:
-                self.work.says("Which game on a board was asked for could not be read, so it is made as before.")
+            reading = await board_game.course_of(self.asked)
+            if reading.course is None:
+                self.work.says("It could not be read as a game of pieces on a board: there was nothing of " + "; nor of ".join(reading.gaps)
+                               + ". So it is made as before.")
                 return design
-            return await self._begun_on(design, kit, kit.taken(read[0]))
+            self.work.says(("Read from its rules, as " + ", ".join(reading.where) if reading.where else "Read from what was asked")
+                           + ": " + "; ".join(reading.said) + ".")
+            return await self._begun_on(design, kit, kit.taken(reading.course))
         names = [p.name for p in design.pictures if p.kind != "icon"]
         course = await self.ask(f"{design.said()}\n\nIt is {kit.told}, and it is built on the {kit.name} kit, which holds how it moves, "
                                 "feels, looks and where things are placed so that they can be reached. Its pictures: "

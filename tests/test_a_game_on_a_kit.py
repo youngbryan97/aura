@@ -21,6 +21,8 @@ from core.making.kits import (
     BOARD,
     CATCHING,
     FLYING,
+    GAME,
+    IN_TURNS,
     KITS,
     ON_A_BOARD,
     ONWARD,
@@ -30,6 +32,7 @@ from core.making.kits import (
     AboveScenery,
     AboveThing,
     BoardCourse,
+    GameCourse,
     SideCourse,
     SidePlayer,
     SideThing,
@@ -51,8 +54,8 @@ _COURSE = SideCourse(length=4000, player=SidePlayer(picture="hedgehog", size=60,
                              SideThing(name="Puddles", picture="puddle", size=60, every=700, hurts=True)], lives=3)
 
 
-def _game(name: str, about: str, played: str, player: str) -> Design:
-    return Design(name=name, kind="game", about=about, played=played, rules=[Rule(says=about)], state={player: {"x": 0}},
+def _game(name: str, about: str, played: str, player: str, pieces: tuple[str, ...] = ()) -> Design:
+    return Design(name=name, kind="game", about=about, played=played, rules=[Rule(says=about)], state={player: {"x": 0}}, pieces=list(pieces),
                   pictures=[Picture(name="icon", kind="icon", shows=f"a {player}"), Picture(name=player, kind="thing", shows=f"a {player}"),
                             Picture(name="far", kind="backdrop", shows="far off")])
 
@@ -96,14 +99,28 @@ _WORLDS = [
 ]
 _WHOLE = [
     *[(_game(n, a, played, who), course, WORLD, controls, painted) for n, a, played, who, course, controls, painted in _WORLDS],
-    (_game("Pond Pairs", "Turn over cards of pond creatures to find the pairs.", ON_A_BOARD, "frog"),
+    # The board kit's four games, kept for what was made on it: a program made on it is still built whole.
+    (_game("Pond Pairs", "Turn over cards of pond creatures to find the pairs.", ON_A_BOARD, "frog", ("board",)),
      BoardCourse(game="pairs", columns=4, rows=3, faces=["frog", "duck", "fish", "lily", "snail", "newt"]), BOARD, ["pointer"], {"frog", "duck"}),
-    (_game("Doubles", "Slide numbered tiles so equal ones join.", ON_A_BOARD, "tile"), BoardCourse(game="merge", columns=4, goal=256), BOARD,
+    (_game("Doubles", "Slide numbered tiles so equal ones join.", ON_A_BOARD, "tile", ("board",)), BoardCourse(game="merge", columns=4, goal=256), BOARD,
      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], set()),
-    (_game("Fruit Rows", "Swap fruit to line up three alike.", ON_A_BOARD, "fruit"),
-     BoardCourse(game="three", columns=7, rows=7, faces=["apple", "pear", "plum", "lemon", "grape"]), BOARD, ["pointer"], {"apple", "lemon"}),
-    (_game("Four Down", "Drop counters to get four in a row before the rival.", ON_A_BOARD, "counter"),
-     BoardCourse(game="line", columns=7, rows=6, line=4, drop=True), BOARD, ["pointer"], set()),
+    # A game of pieces on squares in turns, on the game piece of her engine: each only what it is made of.
+    (_game("Corners", "Put counters down in turns; three in a row wins.", IN_TURNS, "counter"),
+     GameCourse(columns=3, rows=3, kinds=[{"name": "piece"}], adds=[{"kind": "piece"}],
+                ends=[{"when": "line", "n": 3, "then": "wins"}, {"when": "full", "then": "draws"}]), GAME, ["pointer"], set()),
+    (_game("Four Down", "Drop counters to get four in a row before the rival.", IN_TURNS, "counter"),
+     GameCourse(columns=7, rows=6, kinds=[{"name": "piece"}], adds=[{"kind": "piece", "drop": True}],
+                ends=[{"when": "line", "n": 4, "then": "wins"}, {"when": "full", "then": "draws"}]), GAME, ["pointer"], set()),
+    (_game("Crossings", "Men step diagonally forward and take by jumping; a man reaching the far side is crowned.", IN_TURNS, "man"),
+     GameCourse(columns=8, rows=8, checkered=True, must_take=True,
+                kinds=[{"name": "man", "moves": [{"how": "step", "dirs": "forward diagonal", "to": "empty"}, {"how": "hop", "dirs": "forward diagonal", "again": True}], "becomes": "king"},
+                       {"name": "king", "moves": [{"how": "step", "dirs": "diagonal", "to": "empty"}, {"how": "hop", "dirs": "diagonal", "again": True}]}],
+                start=[{"kind": "man", "side": "both", "rows": 3, "squares": "dark"}],
+                ends=[{"when": "left", "n": 0, "then": "loses"}, {"when": "no moves", "then": "loses"}]), GAME, ["pointer"], {"man", "king"}),
+    (_game("Last Peg", "Jump pegs over pegs until one is left.", IN_TURNS, "peg"),
+     GameCourse(columns=5, rows=5, sides=1, kinds=[{"name": "peg", "moves": [{"how": "hop", "dirs": "orthogonal", "over": "any"}]}],
+                start=[{"kind": "peg", "side": 0, "at": [[c, r] for r in range(5) for c in range(5) if (c, r) != (2, 2)]}],
+                ends=[{"when": "left", "n": 1, "then": "wins"}, {"when": "no moves", "then": "loses"}]), GAME, ["pointer"], {"peg"}),
 ]
 
 
@@ -197,7 +214,7 @@ def _designed_with(tmp_path, monkeypatch, read, played, begun=True):
     return put, made, asyncio.run(made.designed()), told
 
 
-@pytest.mark.parametrize(("read", "played", "kit"), [(ONWARD, ONWARD, WORLD), (ON_A_BOARD, ONWARD, BOARD), (CATCHING, "something else", WORLD),
+@pytest.mark.parametrize(("read", "played", "kit"), [(ONWARD, ONWARD, WORLD), (IN_TURNS, ONWARD, GAME), (CATCHING, "something else", WORLD),
                                                     ("on none of them, written by hand", ONWARD, None), (None, ONWARD, None), (None, "", None)])
 def test_which_kit_it_is_built_on_is_her_minds_and_her_models_design_decides_nothing(tmp_path, monkeypatch, read, played, kit):
     """LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner" from scene, bodies and camera, and written by hand,

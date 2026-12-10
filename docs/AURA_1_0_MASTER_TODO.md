@@ -9432,6 +9432,14 @@ needs her 27B free (her app down, or her app's own influence trials).
         is designed, and both engines are used at once (9.8 seconds, the same findings). On a kit, what its icon shows is
         what it is made of, in the order it was said, and her model is not asked. Open: a hand-made program's icon is
         still her model's choice; a kind kept that is no thing to see ("a ride") is painted as said.
+      - A game of pieces on a board is read from its rules and played on one general game piece (10 December). Bryan, 9
+        December: "those kits should be general". The board kit held four games and built a chess explorer as a line
+        game. One game piece now plays any board of squares in turns, alone or against a rival that searches ahead, and
+        her entailment reader and the grammar of English read its course from what was asked, or from the rules pages
+        of the game named. On 43 sealed requests beside main: 6 of 22 board games built right (main 0), 17 of 18 that
+        are no such game left off it (main 18), 23 of 43 in all (main 18). Open: a game asked for by its name alone is
+        chosen onto no kit; capture by surrounding, the board's size or where pieces begin, read from a rules page, are
+        often missed; pairs, sliding tiles and swaps that line up three are not yet operations of the game piece.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.

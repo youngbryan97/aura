@@ -89,10 +89,10 @@ class Design(BaseModel):
     pieces: list[str] = Field(default_factory=list, max_length=14, description="the pieces it is made from, by name")
     played: Literal["", "onward along land, seen from the side", "about a space, seen from above", "between platforms, seen from the side",
                     "catching or dodging what falls or comes, on one screen", "flying onward through gaps", "on a board, a grid or cards",
-                    "something else"] = Field("", description=(
+                    "with pieces on a board of squares, in turns", "something else"] = Field("", description=(
         "for a game, how it is played: a figure going onward along land seen from the side (running, rolling, riding); one moving "
         "about a space seen from above; one jumping between platforms; one catching or dodging what falls or comes in, on one screen; "
-        "one flying onward through gaps; a board, grid or cards; or something else"))
+        "one flying onward through gaps; a board, grid or cards; pieces on a board of squares, in turns; or something else"))
     used: Literal["", "keeping things and what is so of each", "working something out from what is put in", "something else"] = Field("", description=(
         "for an app, how it is used: keeping things and what is so of each (plants and when each was watered, films and whether "
         "each was seen, runs and how far each went, books and where each is); working something out from what is put in (a tip, "

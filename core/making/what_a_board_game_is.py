@@ -1,0 +1,595 @@
+"""A game of pieces on a board of squares, played in turns, read from its rules: what the game piece of her engine
+(core/making/pieces/game.js) is told it is made of.
+
+Bryan, 9 December 2026: "those kits should be general. i didnt really want them of specific games. the idea is to be
+able to build ANYTHING so building kits that only target one thing dont help, right?" The board kit held four games, and
+what was asked was read as whichever of the four it was nearest: asked that day for a chess explorer, she built a game of
+sliding numbered tiles. The game piece holds no game. It holds what games on squares are made of: who plays, what may be
+put on the board, how each kind of piece may move and take, where the pieces begin, and how it ends. Draughts, four in a
+row and reversi are each only what is said of these.
+
+What it is made of is read from its rules. Where what was asked says how it is played, that is the rules. Where it names
+a game and says nothing of how it is played, the rules are looked up: the web first, as a person who did not know them
+would (asking_her_sources). Her model is not asked for them, and fills in nothing.
+
+Each part is a plain sentence of how a game on squares may be played, and it is read by entailment
+(core/epistemics/what_her_record_refutes.py, how_likely_each_follows): the part is taken where the sentence more likely
+follows from the rules than not. Numbers are read the same way, each number the rules give tried in the sentence. Read
+from a page, each sentence is held against the sentences of the page nearest it in meaning, each with the one before it,
+for "They move diagonally" says nothing without the sentence that says what they are.
+
+What cannot be read is named, and nothing is built of it: where no way to play, no board, no end or, for pieces that
+move, no place to begin is read, the game is not one the piece can be told, and it is made as before.
+
+Nothing here knows a game, a piece or a word of one.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("Making.WhatABoardGameIs")
+
+__all__ = ["ENDS_SAID", "PUT_SAID", "SIDES_SAID", "Reading", "course_of", "read", "rules_looked_up"]
+
+#: Whether it is played by two, each against the other, or by one alone.
+SIDES_SAID: dict[int, str] = {2: "Two players play against each other.", 1: "One person plays it alone."}
+
+#: What a player may put on the board in a turn: anywhere empty, into a column where it falls, or only where it closes a line
+#: of the other side's pieces, which turn over.
+PUT_SAID: dict[str, str] = {
+    "put": "On each turn, a player places a new piece on an empty square of the board.",
+    "drop": "Players drop their pieces into the columns of the board.",
+    "flank": "A piece may only be put where it traps a line of the opponent's pieces, and the trapped pieces change to the player's colour.",
+}
+
+#: How big the board is: tried with each number the rules give.
+SIZE_SAID = "The board is {} by {}."
+COLUMNS_SAID = "The board has {} columns."
+ROWS_SAID = "The board has {} rows."
+
+#: The word the sentences here say a playing piece with: what the rules say of it, they say of every kind.
+A_PIECE = "piece"
+#: The words the sentences above are said in. Such a word names no kind of its own: it is tried as one only where the rules
+#: name no other, as where every piece is just a piece.
+OWN_WORDS = frozenset(re.findall(r"[a-z]+", " ".join([*SIDES_SAID.values(), *PUT_SAID.values(), COLUMNS_SAID, ROWS_SAID,
+                                                    "A piece is a playing piece."]).lower()))
+
+#: How a kind of piece may move: each sentence says one way, and what it says in the game piece's own terms.
+MOVES_SAID: dict[tuple[str, str], str] = {
+    ("step", "forward"): "A {} moves one square forward.",
+    ("step", "forward diagonal"): "A {} moves one square diagonally forward.",
+    ("step", "diagonal"): "A {} moves one square diagonally, forwards or backwards.",
+    ("step", "orthogonal"): "A {} moves one square up, down, left or right.",
+    ("step", "all"): "A {} moves one square in any direction.",
+    ("slide", "orthogonal"): "A {} moves any number of squares along a row or a column.",
+    ("slide", "diagonal"): "A {} moves any number of squares diagonally.",
+    ("slide", "all"): "A {} moves any number of squares in any direction.",
+    ("leap", "1,2"): "A {} moves in an L shape: two squares one way and then one square to the side.",
+    ("hop", "orthogonal"): "A {} jumps over a piece next to it, along a row or a column, into the empty square beyond it.",
+    ("hop", "diagonal"): "A {} jumps diagonally over a piece next to it into the empty square beyond it.",
+}
+
+#: Whether what is said of a kind is how it takes the other side's pieces.
+TAKING_SAID = "A {} captures an opponent's piece."
+
+#: How a kind of piece may take the other side's: by moving onto it, one square diagonally forward, or by jumping over it.
+TAKES_SAID: dict[tuple[str, str], str] = {
+    ("onto", ""): "A {} captures in the way it moves.",
+    ("step", "forward diagonal"): "A {} captures diagonally forward.",
+    ("step", "orthogonal"): "A {} captures up, down, left or right.",
+    ("hop", "forward diagonal"): "A {} captures by jumping diagonally forward.",
+    ("hop", "diagonal"): "A {} captures by jumping diagonally.",
+    ("hop", "orthogonal"): "A {} captures by jumping up, down, left or right.",
+}
+
+#: What more may be so of a kind of piece.
+FIRST_SAID = "On its first move, a {} may move two squares forward."
+AGAIN_SAID = "A {} may jump again and again in the same turn while it can."
+BECOMES_SAID = "A {} that reaches the far side of the board becomes a {}."
+ROYAL_SAID = "A player whose {} is attacked and cannot escape loses the game."
+
+#: Where each kind begins: on every square of so many rows nearest each player, or on the dark squares of them.
+#: Each said two ways, of the rows nearest a side and of its back rows; what is read is the likelier.
+ROWS_START_SAID = ("Each side has {} along the {} nearest it at the start.", "Each side's {} stand on its back {}.")
+DARK_START_SAID = ("Each side has {} on the dark squares of the {} nearest it at the start.",
+                   "Each side's {} stand on the dark squares of its back {}.")
+_ROWS_SAID = {1: "row", 2: "two rows", 3: "three rows", 4: "four rows"}
+
+#: Where the pieces begin where the board does not begin empty or with rows of them.
+START_SAID: dict[str, str] = {
+    "centre": "The game begins with four pieces in the centre of the board, two of each player's, placed diagonally.",
+    "full but a corner": "The board begins full of pieces except for one empty square in a corner.",
+    "full but the centre": "The board begins full of pieces except for the empty square in the middle.",
+    "alternating": "The board begins full, with the two players' pieces on alternating squares like a checkerboard.",
+}
+
+#: The other ways the board may begin, against which those above are read.
+BEGINS_OTHERWISE: dict[str, str] = {
+    "empty": "The board begins empty.",
+    "rows": "Each player's pieces begin on the rows nearest that player.",
+}
+
+#: Whether a player who can take must take.
+MUST_TAKE_SAID = "A player who is able to capture must capture."
+
+#: How it ends, in the game piece's own terms.
+LINE_SAID = "A player who gets {} of their pieces in a row wins."
+ENDS_SAID: dict[str, tuple[dict[str, Any], str]] = {
+    "no moves loses": ({"when": "no moves", "then": "loses"}, "A player who cannot make a move loses."),
+    "no moves draws": ({"when": "no moves", "then": "draws"}, "If the player to move has no legal move, the game is a draw."),
+    "none left loses": ({"when": "left", "n": 0, "then": "loses"}, "A player who has lost all of their pieces loses."),
+    "all taken wins": ({"when": "left", "n": 0, "then": "loses"}, "A player who captures all of the opponent's pieces wins."),
+    "reach wins": ({"when": "reach", "then": "wins"}, "A player who moves a piece to the far side of the board wins."),
+    "full draws": ({"when": "full", "then": "draws"}, "If the board fills up and nobody has won, the game is a draw."),
+    "most": ({"when": "full", "then": "most"}, "The winner is the player who has the most pieces of their colour on the board when the game ends."),
+    "one left wins": ({"when": "left", "n": 1, "then": "wins"}, "The puzzle is solved when only one piece is left."),
+}
+
+#: Small numbers as words, for rules that say "eight rows": the language's own, not a game's.
+_NUMBER_WORDS = {w: n for n, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                                              "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+                                              "nineteen", "twenty"))}
+
+#: How many of a page's sentences nearest a part are read for it.
+NEAREST = 6
+#: The most squares across or down the game piece lays out.
+MOST_SQUARES = 19
+
+
+@dataclass
+class Reading:
+    """What the rules were read as: the course the game piece is told, what it was read from, and what could not be read."""
+
+    course: dict[str, Any] | None
+    said: list[str] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)
+    where: list[str] = field(default_factory=list)
+
+
+class _Rules:
+    """The rules read: what was asked, and the sentences of any page looked up, each with the one before it."""
+
+    def __init__(self, asked: str, pages: Sequence[str] = ()) -> None:
+        self.asked = _by(" ".join(str(asked or "").split()))
+        self.sentences = [_by(s) for s in _sentences(self.asked)] if self.asked else []
+        self.windows: list[str] = []
+        for text in pages:
+            said = [_by(s) for s in _sentences(text)]
+            self.windows.extend(f"{a} {b}".strip() for a, b in zip(["", *said], said, strict=False))
+        self._vectors: Any = None
+        self._cache: dict[tuple[str, str], float] = {}
+
+    def _near(self, hypotheses: Sequence[str], most: int = NEAREST) -> list[str]:
+        """What was asked, and the ``most`` of the page's sentences nearest any of ``hypotheses`` in meaning."""
+        own = [self.asked, *(s for s in self.sentences if s != self.asked)] if len(self.sentences) > 1 else [self.asked]
+        if not self.windows:
+            return own
+        import numpy as np
+
+        from core.language.learned_matcher import embed_sentences
+
+        if self._vectors is None:
+            vectors = embed_sentences(self.windows)
+            self._vectors = np.asarray(vectors, dtype=np.float64) if len(vectors) == len(self.windows) else False
+            if self._vectors is not False:
+                self._vectors /= np.linalg.norm(self._vectors, axis=1, keepdims=True) + 1e-12
+        if self._vectors is False:
+            return [*own, *self.windows[:most]]
+        asked = np.asarray(embed_sentences(list(hypotheses)), dtype=np.float64)
+        if asked.ndim != 2 or len(asked) != len(hypotheses):
+            return [*own, *self.windows[:most]]
+        asked /= np.linalg.norm(asked, axis=1, keepdims=True) + 1e-12
+        near = (self._vectors @ asked.T).max(axis=1)
+        return [*own, *(self.windows[i] for i in np.argsort(-near)[:most])]
+
+    def likely(self, hypotheses: Sequence[str]) -> list[float] | None:
+        """For each hypothesis, the most likely it follows from any of the rules nearest it; None without her reader."""
+        from core.epistemics.what_her_record_refutes import how_likely_each_follows
+
+        best = [0.0] * len(hypotheses)
+        for premise in self._near(hypotheses):
+            if not premise.strip():
+                continue
+            todo = [h for h in hypotheses if (premise, h) not in self._cache]
+            if todo:
+                got = how_likely_each_follows(premise, list(todo))
+                if got is None:
+                    return None
+                self._cache.update({(premise, h): p for h, p in zip(todo, got, strict=True)})
+            best = [max(b, self._cache[(premise, h)]) for b, h in zip(best, hypotheses, strict=True)]
+        return best
+
+    def given(self, premise: str, hypotheses: Sequence[str]) -> list[float] | None:
+        """How likely each hypothesis follows from ``premise`` alone; None without her reader."""
+        from core.epistemics.what_her_record_refutes import how_likely_each_follows
+
+        todo = [h for h in hypotheses if (premise, h) not in self._cache]
+        if todo:
+            got = how_likely_each_follows(premise, list(todo))
+            if got is None:
+                return None
+            self._cache.update({(premise, h): p for h, p in zip(todo, got, strict=True)})
+        return [self._cache[(premise, h)] for h in hypotheses]
+
+    def numbers(self, hypotheses: Sequence[str]) -> list[int]:
+        """Every number the rules nearest ``hypotheses`` give, in figures or in words."""
+        found: list[int] = []
+        for text in self._near(hypotheses):
+            for word in re.findall(r"[A-Za-z]+|\d+", text):
+                n = int(word) if word.isdigit() else _NUMBER_WORDS.get(word.lower())
+                if n is not None and n not in found:
+                    found.append(n)
+        return found
+
+
+def _by(text: str) -> str:
+    """A size written with a times sign, "8x8" or "15 × 15", in the words it is read as: "8 by 8"."""
+    return re.sub(r"(\d+)\s*[x×X]\s*(\d+)", r"\1 by \2", text)
+
+
+def _sentences(text: str) -> list[str]:
+    from core.language.english_grammar import parse
+
+    out: list[str] = []
+    for line in str(text or "").splitlines():
+        line = " ".join(line.split())
+        if not line:
+            continue
+        doc = parse(line)
+        out.extend(w for s in (doc.sents if doc is not None else [line]) if (w := " ".join(str(getattr(s, "text", s)).split())))
+    return out
+
+
+def _followed(rules: _Rules, said: dict[Any, str], fill: str | None = None) -> dict[Any, float] | None:
+    texts = [s.format(fill) if fill is not None else s for s in said.values()]
+    got = rules.likely(texts)
+    return None if got is None else dict(zip(said, got, strict=True))
+
+
+def _number(rules: _Rules, sentence: str, least: int, most: int) -> tuple[int | None, float]:
+    """The number the rules most likely give in ``sentence``, where one more likely follows than not."""
+    tried = [n for n in rules.numbers([sentence.format("some")]) if least <= n <= most]
+    if not tried:
+        return None, 0.0
+    got = rules.likely([sentence.format(n) for n in tried])
+    if not got:
+        return None, 0.0
+    best = max(range(len(tried)), key=got.__getitem__)
+    return (tried[best], got[best]) if got[best] > 0.5 else (None, got[best])
+
+
+def _size(rules: _Rules) -> tuple[int | None, int | None]:
+    """The board's columns and rows as the rules most likely give them together, where that more likely follows than not."""
+    tried = [n for n in rules.numbers([SIZE_SAID.format("some", "some")]) if 2 <= n <= MOST_SQUARES]
+    pairs = [(c, r) for c in tried for r in tried]
+    got = rules.likely([SIZE_SAID.format(c, r) for c, r in pairs]) if pairs else None
+    if not got:
+        return None, None
+    best = max(range(len(pairs)), key=got.__getitem__)
+    return pairs[best] if got[best] > 0.5 else (None, None)
+
+
+def _named(rules: _Rules) -> list[str]:
+    """The things the rules say do something, by grammar, each once, by what its words come to: what does it in a clause, or what
+    somebody is told to do it to. Each may be a kind of piece; it is one where what it does reads as moving or taking. The words
+    the reader's own sentences are said in come last, tried only where nothing else is a kind."""
+    from core.language.english_grammar import LARGE, parse
+
+    names: list[str] = []
+    said = [s.format("piece") for s in (*MOVES_SAID.values(), *TAKES_SAID.values())]
+    for text in [rules.asked, *rules._near(said, most=4 * NEAREST)]:
+        doc = parse(text, LARGE)
+        for token in (doc if doc is not None else []):
+            lemma = token.lemma_.lower()
+            if (token.pos_ == "NOUN" and lemma.isalpha() and len(lemma) > 1 and lemma not in names
+                    and (token.dep_ in {"nsubj", "nsubjpass"} or (token.dep_ in {"dobj", "obj"} and token.head.pos_ == "VERB"))):
+                names.append(lemma)
+    return [n for n in names if n not in OWN_WORDS] + [n for n in names if n in OWN_WORDS]
+
+
+def _plural(name: str) -> str:
+    return f"{name}es" if name.endswith(("s", "x", "ch", "sh")) else f"{name}s"
+
+
+def read(asked: str, pages: Sequence[str] = ()) -> Reading:
+    """What the rules in ``asked`` and ``pages`` are read as; a course of None, with what could not be read, where the game
+    piece cannot be told it."""
+    rules = _Rules(asked, pages)
+    said: list[str] = []
+    gaps: list[str] = []
+    sides = _followed(rules, SIDES_SAID)
+    if sides is None:
+        return Reading(None, gaps=["her reader of what follows could not be had"])
+    two = 1 if sides[1] > 0.5 and sides[1] > sides[2] else 2
+    said.append("played by two" if two == 2 else "played alone")
+
+    # Both sides at once, as a size is most often said ("a 7 by 7 board"); where no size is read so, each side alone.
+    columns, rows = _size(rules)
+    if not columns:
+        columns, _c = _number(rules, COLUMNS_SAID, 2, MOST_SQUARES)
+        rows, _r = _number(rules, ROWS_SAID, 2, MOST_SQUARES)
+    if columns and not rows:
+        rows, columns_only = columns, True
+    elif rows and not columns:
+        columns, columns_only = rows, True
+    else:
+        columns_only = False
+    if not columns or not rows:
+        gaps.append("how big the board is")
+    else:
+        said.append(f"on a board {columns} by {rows}" + (", taken as square for only one side of it was read" if columns_only else ""))
+
+    put = _followed(rules, PUT_SAID) or {}
+    adds: list[dict[str, Any]] = []
+    if put.get("drop", 0) > 0.5:
+        adds.append({"kind": "piece", "drop": True})
+        said.append("a piece dropped into a column falls")
+    elif put.get("flank", 0) > 0.5:
+        adds.append({"kind": "piece", "flank": True})
+        said.append("a piece is put only where it traps a line of the other side's, which turn")
+    elif put.get("put", 0) > 0.5:
+        adds.append({"kind": "piece"})
+        said.append("a piece is put on an empty square")
+
+    kinds: list[dict[str, Any]] = [{"name": "piece"}] if adds else []
+    start: list[dict[str, Any]] = []
+    moving: list[str] = []
+    for name in _named(rules):
+        if name in OWN_WORDS and moving:
+            continue
+        kind, how, begins = _moves_of(rules, name, two)
+        if not kind["moves"]:
+            continue
+        kinds.append(kind)
+        moving.append(name)
+        said.append(f"a {name} {how}")
+        if begins:
+            start.append(begins)
+    for kind in kinds[1 if adds else 0:]:
+        others = {k["name"]: BECOMES_SAID.format(kind["name"], k["name"]) for k in kinds if k is not kind and k["name"] != "piece"}
+        if others:
+            became = rules.likely(list(others.values())) or []
+            best = max(range(len(became)), key=became.__getitem__) if became else None
+            if best is not None and became[best] > 0.5:
+                kind["becomes"] = list(others)[best]
+                said.append(f"a {kind['name']} reaching the far side becomes a {kind['becomes']}")
+    if not adds and not moving:
+        gaps.append("any way to play: nothing is put on the board and no piece is read as moving")
+
+    # How the board begins is one of its ways, the board empty and rows of pieces before each player among them: the likeliest,
+    # where it more likely follows than not.
+    begun = _followed(rules, {**START_SAID, **BEGINS_OTHERWISE}) or {}
+    whole = max(begun, key=begun.get) if begun else None
+    if whole in START_SAID and begun[whole] > 0.5:
+        kind = kinds[0]["name"] if kinds else "piece"
+        start = [s for s in start if s.get("kind") != kind] + _whole_start(whole, kind, columns or 0, rows or 0)
+        said.append({"centre": "four begin in the centre", "full but a corner": "the board begins full but a corner",
+                     "full but the centre": "the board begins full but its middle", "alternating": "the board begins full, the sides alternating"}[whole])
+    if moving and not start:
+        gaps.append("where the pieces begin")
+
+    ends: list[dict[str, Any]] = []
+    line, _l = _number(rules, LINE_SAID, 3, max(columns or 0, rows or 0, 3))
+    if line:
+        ends.append({"when": "line", "n": line, "then": "wins"})
+        said.append(f"{line} in a row wins")
+    other = _followed(rules, {k: s for k, (_e, s) in ENDS_SAID.items()}) or {}
+    for name, chance in other.items():
+        if chance > 0.5:
+            ends.append(dict(ENDS_SAID[name][0]))
+            said.append(ENDS_SAID[name][1][:1].lower() + ENDS_SAID[name][1][1:].rstrip("."))
+    if any(k.get("royal") for k in kinds):
+        stuck = [e for e in ends if e["when"] == "no moves"]
+        ends = [e for e in ends if e["when"] != "no moves"] + [{"when": "no moves", "then": "loses",
+                                                               "safe": "draws" if any(e["then"] == "draws" for e in stuck) else "loses"}]
+    if not ends:
+        gaps.append("how it ends")
+    must = rules.likely([MUST_TAKE_SAID]) if moving else None
+    if gaps:
+        return Reading(None, said, gaps)
+    course: dict[str, Any] = {"columns": columns, "rows": rows, "sides": two, "kinds": kinds, "start": start, "adds": adds, "ends": ends,
+                              "checkered": any(s.get("squares") == "dark" for s in start)}
+    if must and must[0] > 0.5:
+        course["must_take"] = True
+        said.append("a capture that can be made must be")
+    return Reading(course, said, gaps)
+
+
+def _moves_of(rules: _Rules, name: str, sides: int) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
+    """A kind of piece: how it moves and takes, and where it begins, read from the rules in one reading; and that said."""
+    # What it does is read a clause at a time: whether the clause is of how it takes, and then which way of moving or of taking it
+    # says, the one it most likely says, where that more likely follows than not. A sentence read whole is read as every way
+    # whose words it shares: "steps forward and captures diagonally forward" reads as moving diagonally.
+    read_moves: list[tuple[str, str]] = []
+    read_takes: list[tuple[str, str]] = []
+    removes = False
+    for clause in _clauses(rules, name):
+        taking = rules.given(clause, [TAKING_SAID.format(name)])
+        said = TAKES_SAID if taking and taking[0] > 0.5 else MOVES_SAID
+        chances = rules.given(clause, [s.format(name) for s in said.values()]) or []
+        if not chances:
+            continue
+        best = max(range(len(chances)), key=chances.__getitem__)
+        way = list(said)[best]
+        if chances[best] <= 0.5 or way in (read_takes if said is TAKES_SAID else read_moves):
+            continue
+        (read_takes if said is TAKES_SAID else read_moves).append(way)
+        if said is MOVES_SAID and way[0] == "hop":
+            gone = rules.given(clause, [REMOVED_SAID])
+            removes = removes or bool(gone and gone[0] > 0.5)
+    # What is said to do nothing that moves or takes is no kind of piece, and nothing more is read of it.
+    if not read_moves and not read_takes:
+        return {"name": name, "moves": []}, "", None
+    many = _plural(name)
+    starts = {(n, dark, i): said.format(many, rows) for n, rows in _ROWS_SAID.items() for dark in (False, True)
+              for i, said in enumerate(DARK_START_SAID if dark else ROWS_START_SAID)}
+    asked = {("again",): AGAIN_SAID.format(name), ("first",): FIRST_SAID.format(name), ("royal",): ROYAL_SAID.format(name),
+             **{("start", *k): s for k, s in starts.items()}}
+    got = rules.likely(list(asked.values())) or [0.0] * len(asked)
+    p: dict[tuple[Any, ...], float] = {}
+    for k, chance in zip(asked, got, strict=True):
+        k = k[:3] if k[0] == "start" else k
+        p[k] = max(p.get(k, 0.0), chance)
+    # A piece takes by moving onto what it takes where it is said to, or where every way it is said to take is one of the ways it
+    # moves; a way of taking beside them (one square diagonally ahead, for a piece that moves straight ahead), or a jump over
+    # what is taken, is its own, and the piece moves only onto empty squares.
+    goes = set().union(*(_ways(dirs) for how, dirs in read_moves if how != "leap")) if read_moves else set()
+    beside = [t for t in read_takes if t[0] == "step" and not _ways(t[1]) <= goes]
+    own_way = bool(beside) or any(t[0] == "hop" for t in read_takes)
+    to = "empty" if own_way else "either"
+    out: list[dict[str, Any]] = []
+    for how, dirs in read_moves:
+        if how == "hop":
+            out.append({"how": "hop", "dirs": dirs, "over": "any", **({} if removes else {"takes": False})})
+        else:
+            out.append({"how": "leap", "by": [1, 2], "to": to} if how == "leap" else {"how": how, "dirs": dirs, "to": to})
+    for how, dirs in read_takes:
+        if (how, dirs) in beside:
+            out.append({"how": "step", "dirs": dirs, "to": "rival"})
+        elif how == "hop":
+            out.append({"how": "hop", "dirs": dirs, **({"over": "any"} if sides == 1 else {}), **({"again": True} if p[("again",)] > 0.5 else {})})
+    if p[("first",)] > 0.5:
+        out.append({"how": "step", "dirs": "forward", "n": 2, "to": "empty", "first": True})
+    kind: dict[str, Any] = {"name": name, "moves": out, **({"royal": True} if p[("royal",)] > 0.5 else {})}
+    how = "; ".join(s.format(name).split(" ", 2)[2].rstrip(".") for s in [*(MOVES_SAID[m] for m in read_moves), *(TAKES_SAID[t] for t in read_takes)])
+    # How many rows, by whichever is likelier of all their squares and their dark ones; and the dark ones only where that more
+    # likely follows than not, for pieces on the dark squares of a row are along it too.
+    best = max((k for k in p if k[0] == "start"), key=p.get)
+    dark = p[("start", best[1], True)] > 0.5
+    begins = {"kind": name, "side": "both", "rows": best[1], "squares": "dark" if dark else "all"} if p[best] > 0.5 else None
+    return kind, how, begins
+
+
+def _clauses(rules: _Rules, name: str) -> list[str]:
+    """What the rules say a kind of piece does, a clause at a time, each a sentence of its own with the kind doing it: "A pawn
+    moves one square forward and captures diagonally" is two. A clause said of "it" or "they" is said of the kind that did the
+    sentence before; one said of a piece in general is said of every kind, as "a piece captures by moving onto ..."; and one
+    that tells somebody to do it to the kind ("jump a peg over ...") is said as a player doing it."""
+    from core.language.english_grammar import LARGE, parse
+
+    said = [s.format(name) for s in (*MOVES_SAID.values(), *TAKES_SAID.values())]
+    texts = [rules.asked, *rules.sentences, *rules._near(said, most=2 * NEAREST)[1:]]
+    out: list[str] = []
+    for text in texts:
+        # The large model, which reads "moves ... and captures by moving onto it" as two doings where the medium one reads a
+        # plural "captures" (9 December 2026).
+        doc = parse(text, LARGE)
+        if doc is None:
+            continue
+        before = None
+        for sentence in doc.sents:
+            this = None
+            for verb in sentence:
+                if verb.pos_ != "VERB":
+                    continue
+                subject, head = None, verb
+                while subject is None:
+                    subject = next((c for c in head.children if c.dep_ in {"nsubj", "nsubjpass"}), None)
+                    if subject is not None or head.dep_ != "conj":
+                        break
+                    head = head.head
+                who = subject.lemma_.lower() if subject is not None else ""
+                if subject is not None and subject.pos_ == "PRON":
+                    who = before or ""
+                if subject is not None and subject.pos_ == "NOUN" and this is None:
+                    this = who
+                skip = {t.i for c in verb.children if c.dep_ in {"nsubj", "nsubjpass", "conj", "cc", "punct"} for t in c.subtree}
+                words = " ".join(t.text for t in verb.subtree if t.i not in skip).strip()
+                if not words:
+                    continue
+                if who == name or who == A_PIECE:
+                    out.append(f"A {name} {words}.")
+                elif subject is None and any(c.dep_ in {"dobj", "obj"} and c.lemma_.lower() == name for c in verb.children):
+                    out.append(f"A player {words}.")
+            before = this or before
+    return list(dict.fromkeys(out))
+
+
+#: Whether a jump takes away what is jumped over.
+REMOVED_SAID = "The piece that is jumped over is removed from the board."
+
+
+#: The ways each name of ways goes, as the game piece has them (game.DIRS), forward being up.
+_WAYS = {"orthogonal": {(0, -1), (0, 1), (-1, 0), (1, 0)}, "diagonal": {(-1, -1), (1, -1), (-1, 1), (1, 1)}, "forward": {(0, -1)},
+         "forward diagonal": {(-1, -1), (1, -1)}}
+_WAYS["all"] = _WAYS["orthogonal"] | _WAYS["diagonal"]
+
+
+def _ways(dirs: str) -> set[tuple[int, int]]:
+    return set(_WAYS.get(dirs, set()))
+
+
+def _whole_start(how: str, kind: str, columns: int, rows: int) -> list[dict[str, Any]]:
+    """The pieces as the board begins with them all, in the game piece's own terms (rows counted from each side's own back row)."""
+    if how == "centre" and columns >= 2 and rows >= 2:
+        c, r = columns // 2 - 1, rows // 2 - 1
+        return [{"kind": kind, "side": "both", "at": [[c, r], [c + 1, r + 1]]}]
+    if how in {"full but a corner", "full but the centre"}:
+        empty = (0, rows - 1) if how == "full but a corner" else (columns // 2, rows // 2)
+        return [{"kind": kind, "side": 0, "at": [[c, r] for r in range(rows) for c in range(columns) if (c, r) != empty]}]
+    if how == "alternating":
+        return [{"kind": kind, "side": 0, "rows": rows, "squares": "dark"}, {"kind": kind, "side": 1, "rows": rows, "squares": "light"}]
+    return []
+
+
+#: What a page found must be, to be read for a game's rules.
+RULES_SAID = "This explains the rules of a game played with pieces on a board."
+
+
+def _rules_of_a_board_game(text: str) -> bool:
+    """Whether a page is the rules of a game on a board: read where it is nearest saying so."""
+    rules = _Rules("", [text])
+    got = rules.likely([RULES_SAID])
+    return bool(got and got[0] > 0.5)
+
+
+async def rules_looked_up(asked: str) -> list[tuple[str, str]]:
+    """The rules of what was asked, looked up where it says nothing of how it is played: each thing it names is asked about
+    on the web, as a person who did not know the game would, and the pages read whole. [(where, text)]; [] where nothing is
+    found."""
+    import asyncio
+
+    from core.language.english_grammar import parse
+    from core.search.engines_in_her_browser import search_in_her_browser
+    from core.search.pages_read_whole import pages_from_browser_results
+
+    doc = parse(asked)
+    names = [" ".join(t.text for t in chunk if t.dep_ != "det") for chunk in (doc.noun_chunks if doc is not None else [])
+             if chunk.root.pos_ in {"NOUN", "PROPN"}]
+    found: list[tuple[str, str]] = []
+    for name in names[:3]:
+        question = f"What are the rules of {name}?"
+        try:
+            results = await search_in_her_browser([question], at_most=2, principal="research_pipeline")
+            pages = await pages_from_browser_results((results.get(question) or [])[:2])
+        except Exception as exc:  # noqa: BLE001 - a page that cannot be had is one not read
+            logger.info("the rules of %r could not be looked up: %s", name, exc)
+            continue
+        for page in pages:
+            text = getattr(page, "text", "")[:60_000]
+            if text and await asyncio.to_thread(_rules_of_a_board_game, text):
+                found.append((f"{page.title} <{page.resolved_url or page.url}>", text))
+        if found:
+            break
+    return found
+
+
+async def course_of(asked: str) -> Reading:
+    """The game asked for, read from what was asked, and from its rules looked up where what was asked does not say how it is
+    played."""
+    import asyncio
+
+    reading = await asyncio.to_thread(read, asked)
+    if reading.course is not None or "any way to play: nothing is put on the board and no piece is read as moving" not in reading.gaps:
+        return reading
+    pages = await rules_looked_up(asked)
+    if not pages:
+        reading.gaps.append("its rules, which were not found")
+        return reading
+    again = await asyncio.to_thread(read, asked, [text for _where, text in pages])
+    again.where = [where for where, _text in pages]
+    return again

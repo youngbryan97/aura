@@ -44,6 +44,9 @@ include_rules = [
     "+core.runtime",
     "+core.sandbox",
     "+core.search.engines_in_her_browser",
+    # The pages a search found, read whole (pages_read_whole.py): the rules of a game she was asked to make and was not
+    # told, read by her entailment reader (what_a_board_game_is.py).
+    "+core.search.pages_read_whole",
     "+core.self_modification",
     "+core.understanding",
 

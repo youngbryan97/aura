@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
 from core.runtime.page_gateway import PageScript, page_script
 
-__all__ = ["CATCHING", "FLYING", "WORLD", "WorldGame", "ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
+__all__ = ["CATCHING", "FLYING", "WORLD", "WorldGame", "ABOUT", "ABOVE", "BETWEEN", "BOARD", "GAME", "GameCourse", "IN_TURNS", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
            "AboveCourse", "Sums",
            "BoardCourse", "ENGINE", "ENGINE_APP", "EngineApp", "Kit", "ON_ONE_ENGINE", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
            "engine_taken", "made_of_as_changed", "made_of_function", "what_it_begins_as"]
@@ -33,6 +33,8 @@ SIDE, ONWARD = "side", "onward along land, seen from the side"
 ABOVE, ABOUT = "above", "about a space, seen from above"
 PLATFORMS, BETWEEN = "platforms", "between platforms, seen from the side"
 BOARD, ON_A_BOARD = "board", "on a board, a grid or cards"
+#: The game piece of her engine (core/making/pieces/game.js), and how a game on it is played: any game of pieces on squares in turns.
+GAME, IN_TURNS = "game", "with pieces on a board of squares, in turns"
 CATCHING, FLYING = "catching or dodging what falls or comes, on one screen", "flying onward through gaps"
 #: The general engine of games of figures and things, and how such games are played.
 WORLD = "world"
@@ -433,6 +435,56 @@ def board_controls(course: dict[str, Any]) -> list[dict[str, str]]:
 def _board_said(data: dict[str, Any]) -> str:
     return {"pairs": "pairs to find", "merge": "tiles to slide and join", "three": "squares to swap into lines of three",
             "line": f"{data['line']} in a row against a rival"}[data["game"]] + f" on a board {data['columns']} by {data['rows']}"
+
+
+# ── pieces on a board of squares, in turns ────────────────────────────────────────────────────────────────────────────────────
+
+
+class GameCourse(BaseModel):
+    """What a game of pieces on a board of squares, played in turns, is made of, as the game piece takes it
+    (core/making/pieces/game.js course()). It is read from the game's rules by her own reader
+    (core/making/what_a_board_game_is.py); her model fills in none of it."""
+
+    columns: int = Field(ge=2, le=19)
+    rows: int = Field(ge=2, le=19)
+    sides: int = Field(2, ge=1, le=2)
+    depth: int | None = Field(None, ge=1, le=8, description="how many moves the rival looks ahead; where none is said, as many as still lets the player win")
+    checkered: bool = False
+    kinds: list[dict[str, Any]] = Field(min_length=1)
+    start: list[dict[str, Any]] = Field(default_factory=list)
+    adds: list[dict[str, Any]] = Field(default_factory=list)
+    must_take: bool = False
+    ends: list[dict[str, Any]] = Field(min_length=1)
+    table: str = "#2f6f5e"
+
+    @model_validator(mode="after")
+    def _can_be_played(self) -> GameCourse:
+        if not self.adds and not any(kind.get("moves") for kind in self.kinds):
+            raise ValueError("nothing can be put on the board and no piece moves")
+        return self
+
+
+def game_course(course: GameCourse | dict[str, Any]) -> dict[str, Any]:
+    """The course as the game piece takes it."""
+    return (course if isinstance(course, GameCourse) else GameCourse.model_validate(course)).model_dump(exclude_none=True)
+
+
+def game_controls(course: dict[str, Any]) -> list[dict[str, str]]:
+    """The controls the game piece gives a game on it: the pointer puts a piece down, or chooses one of yours and where it goes."""
+    does = []
+    if any(a.get("drop") for a in course.get("adds") or []):
+        does.append("drops a piece down the column pressed")
+    elif course.get("adds"):
+        does.append("puts a piece on the square pressed")
+    if any(k.get("moves") for k in course.get("kinds") or []):
+        does.append("chooses a piece of yours, then the square it goes to")
+    return [{"input": "pointer", "does": "; or ".join(does)}]
+
+
+def _game_said(data: dict[str, Any]) -> str:
+    moving = [k["name"] for k in data.get("kinds") or [] if k.get("moves")]
+    return (f"pieces on a board {data['columns']} by {data['rows']}, " + ("played alone" if data.get("sides") == 1 else "against a rival")
+            + (", " + ", ".join(moving) if moving else "") + (", put down in turns" if data.get("adds") else ""))
 
 
 # ── an app for keeping things ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -843,6 +895,8 @@ class Kit:
             return []
         if "faces" in data:
             return list(data["faces"])
+        if "kinds" in data:
+            return [kind.get("picture") or kind["name"] for kind in data["kinds"] if kind.get("moves")]
         return [data["player"]["picture"], *(thing["picture"] for thing in data.get("things") or [])]
 
 
@@ -875,13 +929,18 @@ _FIRST = (
     Kit(ABOVE, ABOUT, "a game seen from above, of a figure moving about a space", AboveCourse, above_course, above_controls, _above_said),
     Kit(PLATFORMS, BETWEEN, "a game seen from the side, of a figure jumping from one platform to the next to reach the end", PlatformsCourse,
         platforms_course, platforms_controls, _platforms_said),
+    # Four games on a board, held as four cases: what was asked was read as the nearest of them, and a chess explorer was built as
+    # tiles to slide (9 December 2026). Kept for what was made on it; a game on a board is built on the game piece.
+    Kit(BOARD, ON_A_BOARD, "a game on a board of squares or cards", BoardCourse, board_course, board_controls, _board_said,
+        program=lambda data: {**kit_program(BOARD, data), "targets": "targets(s) { return board.targets(s); }"},
+        seen="as one bold mark on a card, whole and centred"),
 )
 
 KITS: dict[str, Kit] = {kit.played: kit for kit in (
     *(_on_world(played) for played in (ONWARD, BETWEEN, CATCHING, FLYING, ABOUT)),
-    Kit(BOARD, ON_A_BOARD, "a game on a board of squares or cards", BoardCourse, board_course, board_controls, _board_said,
-        program=lambda data: {**kit_program(BOARD, data), "targets": "targets(s) { return board.targets(s); }"},
-        seen="as one bold mark on a card, whole and centred"),
+    Kit(GAME, IN_TURNS, "a game of pieces on a board of squares, played in turns", GameCourse, game_course, game_controls, _game_said,
+        program=lambda data: {**kit_program(GAME, data), "targets": "targets(s) { return game.targets(s); }"},
+        seen="as one bold mark on a playing piece, whole and centred"),
     Kit(RECORDS, KEEPING, "an app for keeping things and what is so of each", Records, records_taken, records_controls, _records_said,
         of="app", program=records_program),
     Kit(RECKON, WORKING, "an app that works something out from what is put in", Sums, sums_taken, _reckon_controls, _reckon_said,

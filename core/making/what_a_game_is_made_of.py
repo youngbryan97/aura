@@ -34,7 +34,7 @@ from typing import Any
 
 logger = logging.getLogger("Making.WhatAGameIsMadeOf")
 
-__all__ = ["BOARD_SAID", "FAMILIES", "MOTIONS", "MOVES", "PLACES", "ROLES", "TRIES", "Reading", "board_course_of", "course_of", "held", "read",
+__all__ = ["FAMILIES", "MOTIONS", "MOVES", "PLACES", "ROLES", "TRIES", "Reading", "course_of", "held", "read",
            "ruled_out", "said"]
 
 #: How many of the likeliest ways left are tried before the game is made as before.
@@ -693,58 +693,3 @@ def said(reading: Reading, game: Any) -> str:
     goes = {"left and right": "moves left and right", "any way": "moves any way", "follows the pointer": "follows the pointer"}
     return (f"Read from what was asked: the {reading.player or 'player'} {goes.get(game.player.moves, game.player.moves)}, seen {game.seen}"
             + (", with " + ", ".join(parts) if parts else "") + ".")
-
-
-# ── a game on a board ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-#: Which game on a board it is, each as a sentence that follows from what was asked where it is that game; read by
-#: entailment, as what each thing is above is.
-BOARD_SAID: dict[str, str] = {
-    "pairs": "The player turns over cards to find the matching pairs.",
-    "merge": "The player slides numbered tiles so that equal tiles join.",
-    "three": "The player swaps pieces to line up three of the same kind.",
-    "line": "The player plays against an opponent.",
-}
-#: Whether a counter falls to the lowest free square of its column; how many in a row win; and whether a thing named is what
-#: the cards or tiles show.
-DROPS = "Each counter drops down to the lowest free space in its column."
-IN_A_ROW = "Getting {} pieces in a row wins."
-SHOWN = "The cards or tiles show {}."
-
-
-def board_course_of(asked: str) -> tuple[Any, dict[str, float]] | None:
-    """A game on a board, read from what was asked, as the board kit takes it (core/making/kits.py BoardCourse), and how
-    far what was asked bears out each game it could be; None where her entailment reader cannot be had. Which game it is,
-    which of the things its grammar names are on its cards or squares, how many in a row win and whether a counter drops,
-    are each read by entailment from what was asked, and nothing by a word looked for."""
-    from core.epistemics.what_her_record_refutes import how_far_each_follows
-    from core.making.kits import BoardCourse
-
-    follows = how_far_each_follows(asked, list(BOARD_SAID.values()))
-    if follows is None:
-        return None
-    bears = dict(zip(BOARD_SAID, follows, strict=True))
-    game = max(bears, key=bears.get)
-    from core.language.english_grammar import parse
-
-    # Every thing named is a face it could have, whatever it hangs on ("a game with gems", "pairs of farm animals").
-    doc = parse(asked)
-    named, seen = [], set()
-    for chunk in (doc.noun_chunks if doc is not None else []):
-        if chunk.root.pos_ in {"NOUN", "PROPN"} and chunk.root.lemma_.lower() not in seen:
-            seen.add(chunk.root.lemma_.lower())
-            named.append(chunk)
-    shown = how_far_each_follows(asked, [SHOWN.format(" ".join(t.text for t in c if t.dep_ != "det").lower()) for c in named]) if named else []
-    # The face is the thing the cards show most clearly, where any follows at all ("pairs of farm animals" shows animals more
-    # than it shows pairs); the kit's own figures stand for the rest.
-    best = max(range(len(shown or [])), key=lambda i: shown[i]) if shown else None
-    # Only a game whose squares show pictures (pairs, three alike) has faces; tiles slid show numbers and counters their side.
-    faces = [named[best].root.lemma_.lower()] if best is not None and shown[best] > 0 and game in {"pairs", "three"} else []
-    line, drop = 3, False
-    if game == "line":
-        lengths = how_far_each_follows(asked, [IN_A_ROW.format(n) for n in range(3, 7)]) or []
-        line = 3 + max(range(len(lengths)), key=lengths.__getitem__) if lengths and max(lengths) > 0 else 3
-        drop_follows = how_far_each_follows(asked, [DROPS])
-        drop = bool(drop_follows and drop_follows[0] > 0)
-    columns, rows = {"pairs": (4, 4), "merge": (4, 4), "three": (7, 7), "line": (7, 6) if drop else (max(3, line), max(3, line))}[game]
-    return BoardCourse(game=game, columns=columns, rows=rows, faces=faces, line=line, drop=drop, moves=25 if game == "three" else 0), bears
