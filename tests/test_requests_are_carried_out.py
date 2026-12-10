@@ -382,6 +382,7 @@ async def test_work_search_deadline_releases_a_stalled_provider_and_keeps_verifi
         return []
 
     monkeypatch.setattr(finding, "WITHIN_S", 0.015)
+    monkeypatch.setattr(finding, "_local_reference_work", lambda *_args: None)
     monkeypatch.setattr(finding, "wanted_by", understood)
     monkeypatch.setattr(finding, "_look_through", reads)
     monkeypatch.setattr(finding, "_other_queries", next_query)
@@ -392,3 +393,24 @@ async def test_work_search_deadline_releases_a_stalled_provider_and_keeps_verifi
     assert [part.stands for part in result.parts] == ["met", "unmet"]
     assert "time budget" in result.parts[1].shown_by
     assert result.made["links"] == ["https://example.com/estuary"] and not result.again
+
+
+@pytest.mark.asyncio
+async def test_work_search_time_budget_includes_reading_what_was_requested(monkeypatch):
+    reader_finished = asyncio.Event()
+
+    async def stalled_reader(_request, _ask):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            reader_finished.set()
+
+    monkeypatch.setattr(finding, "WITHIN_S", 0.05)
+    monkeypatch.setattr(finding, "_local_reference_work", lambda *_args: None)
+    monkeypatch.setattr(finding, "wanted_by", stalled_reader)
+
+    result = await asyncio.wait_for(find(_request("Find reference entries on estuaries."), lambda _words: None), 2)
+    assert reader_finished.is_set()
+    assert [part.stands for part in result.parts] == ["unmet"]
+    assert "time budget" in result.made["told"] and result.made["links"] == []
+    assert not result.again

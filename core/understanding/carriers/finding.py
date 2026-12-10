@@ -413,25 +413,29 @@ def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
 
 async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
     """Find what the request asks for, each checked; what was dropped and why is kept."""
-    local = await asyncio.to_thread(_local_reference_work, request.whole, request.conversation if request.his else "")
-    if local is not None:
-        return local
-
     from core.rebuilding.her_model import patiently
 
-    ask = patiently(ask or _ask, tell)
-    wanted = await wanted_by(request, ask)
-    if wanted is None or not wanted.queries:
-        return CameTo(how="read what is wanted", came_to="what to look for could not be read",
-                      parts=[Part("what is wanted was read", "unmet", "no reading of it came")])
-    gave = _what_they_gave(request)
-    search, enough = _Search(wanted), max(wanted.how_many, 0) or ENOUGH
     until = monotonic_time() + WITHIN_S
-    tell(f"Looking for {wanted.one_is}: " + "; ".join(need.what for need in wanted.needs[:6]) + ".")
-    queries, written_again = wanted.queries, False
+    search: _Search | None = None
     budget = asyncio.timeout(max(0.0, until - monotonic_time()))
     try:
         async with budget:
+            local = await asyncio.to_thread(
+                _local_reference_work, request.whole, request.conversation if request.his else "",
+            )
+            if local is not None:
+                return local
+
+            ask = patiently(ask or _ask, tell)
+            wanted = await wanted_by(request, ask)
+            if wanted is None or not wanted.queries:
+                return CameTo(how="read what is wanted", came_to="what to look for could not be read",
+                              parts=[Part("what is wanted was read", "unmet", "no reading of it came")],
+                              again=False)
+            gave = _what_they_gave(request)
+            search, enough = _Search(wanted), max(wanted.how_many, 0) or ENOUGH
+            tell(f"Looking for {wanted.one_is}: " + "; ".join(need.what for need in wanted.needs[:6]) + ".")
+            queries, written_again = wanted.queries, False
             while queries and monotonic_time() < until and len(search.fits) < enough:
                 gained = await _look_through(await _hits(queries), search, gave, ask, tell, until=until, enough=enough)
                 if len(search.fits) >= enough or monotonic_time() >= until or (not gained and written_again):
@@ -441,6 +445,12 @@ async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
     except TimeoutError:
         if not budget.expired():
             raise
+    if search is None:
+        why = "The search reached its time budget before the request or source could be read."
+        return CameTo(how="read the requested source and search inputs", came_to=why,
+                      parts=[Part("Read the requested source and search inputs", "unmet", why)],
+                      made={"told": why, "links": []}, again=False)
+    wanted = search.wanted
     expired = budget.expired() or monotonic_time() >= until
     search.fits.sort(key=lambda found: _order(found, wanted))
     parts = [Part(f"{wanted.one_is}: {found.name}", "met", found.url) for found in search.fits]
