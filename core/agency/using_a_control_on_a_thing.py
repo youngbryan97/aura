@@ -165,6 +165,7 @@ class _Press:
     screens: int
     crop: Any = None
     hers: tuple[float, float, float, float] | None = None
+    body: tuple[int, float | None] | None = None
 
 
 @dataclass
@@ -202,7 +203,7 @@ class UsingOnThings:
         elif self.screen_since is None:
             self.screen_since = at
 
-    def judged(self, moves: Any, picture: Any, at: float) -> tuple[_Press, bool] | None:
+    def judged(self, moves: Any, picture: Any, at: float, *, mine: Any = None) -> tuple[_Press, bool] | None:
         """The press made a moment ago and whether it did something; None while it is too soon, or none was made."""
         press = self.pending
         if press is None or at - press.at < JUDGED_AFTER_S:
@@ -220,7 +221,13 @@ class UsingOnThings:
             did = (thing.kind != spot.kind or abs(thing.x - spot.x) + abs(thing.y - spot.y) > 0.5 * size
                    or abs(thing.w * thing.h - spot.w * spot.h) > 0.3 * max(spot.w * spot.h, 1.0))
         else:
-            did = _changed_there(press, moves, picture)
+            if getattr(moves, "view_is_moving", False):
+                return None
+            current_body = (mine.number, getattr(mine, "born", None)) if mine is not None else None
+            if (press.body is not None and current_body != press.body
+                    or mine is not None and getattr(mine, "seen", at) != at):
+                return None
+            did = _changed_there(press, picture, _her_box(moves, mine))
             if did is None:
                 return None
         pair = (press.key, spot.name)
@@ -383,7 +390,9 @@ def _alike(one: Any, other: Any) -> bool:
     return same(one[0], other[0]) and same(one[1], other[1])
 
 
-def _changed_there(press: _Press, moves: Any, picture: Any) -> bool | None:
+def _changed_there(
+    press: _Press, picture: Any, body_now: tuple[float, float, float, float] | None,
+) -> bool | None:
     """Whether the place a press was made at looks different now, leaving out where her own body was and is."""
     import numpy as np
 
@@ -396,7 +405,7 @@ def _changed_there(press: _Press, moves: Any, picture: Any) -> bool | None:
     changed = np.abs(now[0] - then).max(axis=2) > CHANGED_BY
     keep = np.ones(changed.shape, bool)
     tall, wide = np.asarray(picture).shape[:2]
-    for box in (press.hers, _her_box(moves, None)):
+    for box in (press.hers, body_now):
         if box is None:
             continue
         x1, y1 = int(box[0] * wide) - left, int(box[1] * tall) - top
@@ -536,10 +545,10 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
         return False
     using.new_screen(happened, at)
     using.observe_landmarks(guide, picture, at)
-    judged = using.judged(moves, picture, at)
+    mine = hers.thing(moves)
+    judged = using.judged(moves, picture, at, mine=mine)
     if judged is not None:
         _said_what_came_of(judged, say)
-    mine = hers.thing(moves)
     if using.pending is not None:
         return False
     spots = _spots(guide, moves, mine, using.landmarks, at, writing=writing)
@@ -557,7 +566,8 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
         if not await _used(hands, run, moves, control, spot):
             continue
         using.last[spot.mark] = at
-        using.pending = _Press(control.key, spot, at, using.screens, crop, _her_box(moves, mine))
+        body = (mine.number, getattr(mine, "born", None)) if mine is not None else None
+        using.pending = _Press(control.key, spot, at, using.screens, crop, _her_box(moves, mine), body)
         if say is not None and (control.key, spot.name) not in using.worked:
             what = f" {control.on}" if control.on else ""
             how = "clicking it" if pointer else f"pressing {control.key}"

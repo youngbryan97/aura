@@ -172,6 +172,39 @@ async def test_a_visible_lookalike_cannot_inherit_the_old_target_at_a_scene_boun
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", ("body_only", "target_also_changes", "body_replaced", "camera_moved"))
+async def test_a_landmark_outcome_is_measured_outside_both_body_poses(change):
+    from core.perception.what_is_in_a_place import Landmark
+
+    token = THE_GUIDE.set(_guide("Click on the doors to open them."))
+    try:
+        hands = _Hands()
+        body = _thing(1, 1, 70., 120., 80., 80.)
+        body.born, body.seen = 0., 1.
+        moves, hers, run = _world([body])
+        run.using.landmarks = [Landmark("door", (.5, .4, .8, .8))]
+        before = np.zeros((300, 400, 3), np.uint8)
+        assert await use_controls_on_things(hands, run, moves, hers, [], 1., picture=before)
+        at = 1. + JUDGED_AFTER_S
+        body.x, body.y, body.seen = 240., 180., at
+        after = before.copy()
+        after[140:220, 200:280] = 250
+        if change == "target_also_changes":
+            after[120:240, 280:320] = 250
+        elif change == "body_replaced":
+            body.born = at
+        elif change == "camera_moved":
+            moves.view_is_moving = True
+        judged = run.using.judged(moves, after, at, mine=body)
+        if change in ("body_replaced", "camera_moved"):
+            assert judged is None
+        else:
+            assert judged is not None and judged[1] is (change == "target_also_changes")
+    finally:
+        THE_GUIDE.reset(token)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("evidence", ["exact", "other_label", "overlapping", "unobserved"])
 async def test_label_and_geometry_admit_a_target_without_asking_a_model(monkeypatch, evidence):
     from core.perception import what_is_in_a_place
