@@ -551,3 +551,47 @@ def test_an_input_that_fits_records_nothing():
         recorded = list(ledger.records)
 
     assert not [f for f in recorded if f.capability == "context_window"]
+
+
+
+def test_context_assembly_keeps_history_and_tool_evidence_under_the_admitted_identity(monkeypatch):
+    from core.brain.llm.continuity_ledger import ContinuityLedger
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.session_scope import (
+        conversation_message_identity,
+        conversation_session_scope,
+        stamp_working_evidence,
+        conversation_turn_var,
+    )
+
+    state = AuraState.default()
+    monkeypatch.setattr(ContextAssembler, "_objective_targets_skill", staticmethod(lambda *_args: True))
+    with conversation_session_scope("same-id"), bind_shared_past_scope(SharedPastScope("same-id", "person-a", "owner")):
+        scope = conversation_message_identity()
+        token = conversation_turn_var.set("earlier")
+        earlier = stamp_working_evidence({
+            "role": "system", "content": "earlier measurement",
+            "metadata": {"type": "skill_result", "skill": "measure"},
+        })
+        conversation_turn_var.reset(token)
+        token = conversation_turn_var.set("present")
+        try:
+            current = stamp_working_evidence({
+                "role": "system", "content": "current measurement",
+                "metadata": {"type": "skill_result", "skill": "measure"},
+            })
+            state.cognition.working_memory = [
+                {"role": "user", "content": "I want to inspect the cedar.", **scope},
+                {"role": "user", "content": "I want to inspect the maple.", **{**scope, "principal_id": "person-b"}},
+                earlier, current,
+            ]
+            ledger = ContinuityLedger()
+            ledger.observe(state.cognition.working_memory)
+            state.cognition.continuity_ledger = ledger.to_dict()
+            held, _ = ContextAssembler._build_system_prompt_ledger_non_decaying(1000, state)
+            assert "cedar" in held and "maple" not in held
+            payload = ContextAssembler.build_user_payload(state, "What did the sensor see?")
+            assert "cedar" in payload and "maple" not in payload
+            assert "current measurement" in payload and "earlier measurement" not in payload
+        finally:
+            conversation_turn_var.reset(token)

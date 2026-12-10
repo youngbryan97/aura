@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import Final
 
@@ -94,6 +94,40 @@ def current_conversation_session(default: str = "") -> str:
     return normalize_conversation_id(conversation_session_var.get()) or normalize_conversation_id(
         default
     )
+
+
+
+def conversation_message_identity() -> dict[str, str]:
+    """The admitted identity that may be attached to a retained message."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    session_id = current_conversation_session()
+    scope = current_shared_past_scope()
+    identity = {"session_id": session_id}
+    if scope is not None:
+        identity.update(principal_id=scope.principal_id, principal_surface=scope.principal_surface)
+    return identity
+
+
+def entries_in_current_conversation(entries: Iterable[dict]) -> list[dict]:
+    """Project a mixed history into the exact identity bound by the caller."""
+    identity = conversation_message_identity()
+    return [
+        entry for entry in entries
+        if isinstance(entry, dict) and (
+            not identity["session_id"]
+            or all(entry.get(key) == value for key, value in identity.items())
+        )
+    ]
+
+
+def stamp_working_evidence(message: dict) -> dict:
+    """Bind a runtime reading that is retained in shared working memory."""
+    from core.utils.injected_blocks import stamp_grounding
+
+    message.update(conversation_message_identity())
+    message["turn_id"] = current_conversation_turn()
+    return stamp_grounding(message)
 
 
 def normalize_conversation_turn_id(value: object) -> str:

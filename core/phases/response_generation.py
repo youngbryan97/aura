@@ -945,7 +945,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
         her own words with the computed answer as the fact she builds on.
         """
         from core.phases.kept_procedures_in_a_turn import kept_answer_for
-        from core.utils.injected_blocks import stamp_grounding
+        from core.conversation.session_scope import stamp_working_evidence
 
         state.response_modifiers.pop("kept_procedure", None)
         planted = await kept_answer_for(objective, router=router, origin=origin, tier=tier)
@@ -955,7 +955,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
         payload = {"ok": True, "answer": planted["answer"], "summary": planted["summary"]}
         state.response_modifiers["kept_procedure"] = planted
         state.cognition.working_memory.append(
-            stamp_grounding(
+            stamp_working_evidence(
                 {
                     "role": "system",
                     "content": self._render_skill_result_block(skill_name="kept_procedure", payload=payload),

@@ -2995,7 +2995,9 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
                     entry["content"] = strip_injected_blocks(existing)
             # Check if already in history to avoid duplication
             # vResilience: Workaround for Pyre2 slice limitations
-            history = state.cognition.working_memory
+            from core.conversation.session_scope import conversation_message_identity, entries_in_current_conversation
+
+            history = entries_in_current_conversation(state.cognition.working_memory)
             recent_count = min(5, len(history))
             recent = [history[i] for i in range(len(history) - recent_count, len(history))]
             is_duplicate = any(
@@ -3012,17 +3014,13 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
                 # the first thing said was, she quoted a turn from a different
                 # session — accurately, and about a conversation the person had
                 # not had there.
-                from core.conversation.session_scope import (
-                    current_conversation_session,
-                )
-
                 state.cognition.working_memory.append(
                     {
                         "role": "user",
                         "content": remembered,
                         "timestamp": time.time(),
                         "origin": origin,
-                        "session_id": current_conversation_session(),
+                        **conversation_message_identity(),
                     }
                 )
 

@@ -34,6 +34,7 @@ import time
 from dataclasses import dataclass, field, asdict
 from typing import Any, Iterable
 
+from core.conversation.session_scope import normalize_conversation_id
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.Continuity.Ledger")
@@ -118,8 +119,12 @@ class LedgerEntry:
     pinned: bool = False
     created_at: float = field(default_factory=lambda: time.time())
 
-    def key(self) -> str:
-        return _normalise(self.text)
+    session_id: str = ""
+    principal_id: str = ""
+    principal_surface: str = ""
+
+    def key(self) -> tuple[str, str, str, str, str]:
+        return self.session_id, self.principal_id, self.principal_surface, self.speaker, _normalise(self.text)
 
     def salience(self, now_turn: int) -> float:
         """Rank for eviction. Higher survives.
@@ -233,21 +238,26 @@ class ContinuityLedger:
             if not content:
                 continue
             self.turn += 1
+            session_id = normalize_conversation_id(message.get("session_id"))
+            principal_id = str(message.get("principal_id") or "")
+            principal_surface = str(message.get("principal_surface") or "")
             for sentence in _sentences(content):
                 kind = classify(sentence, role)
                 if kind is None:
                     continue
-                if self._record(kind, sentence[:_MAX_ENTRY_CHARS], role):
+                if self._record(kind, sentence[:_MAX_ENTRY_CHARS], role, session_id, principal_id, principal_surface):
                     added += 1
             if role == "user":
                 self._note_subject(content)
         self._evict()
         return added
 
-    def _record(self, kind: str, text: str, speaker: str) -> bool:
-        key = _normalise(text)
-        if not key:
+    def _record(self, kind: str, text: str, speaker: str, session_id: str, principal_id: str,
+                principal_surface: str) -> bool:
+        normalized = _normalise(text)
+        if not normalized:
             return False
+        key = session_id, principal_id, principal_surface, speaker, normalized
         for entry in self.entries:
             if entry.key() == key:
                 entry.mentions += 1
@@ -260,6 +270,7 @@ class ContinuityLedger:
                 speaker=speaker,
                 first_turn=self.turn,
                 last_turn=self.turn,
+                session_id=session_id, principal_id=principal_id, principal_surface=principal_surface,
             )
         )
         return True
@@ -285,9 +296,10 @@ class ContinuityLedger:
         # would scramble the narrative she reads back.
         self.entries = [e for e in self.entries if id(e) in survivor_ids]
 
-    def pin(self, text: str) -> None:
-        """Mark something as never-forgettable (an explicit 'remember this')."""
-        key = _normalise(text)
+    def pin(self, text: str, *, session_id: str = "", principal_id: str = "", principal_surface: str = "") -> None:
+        """Pin this speaker's exact statement in its original session."""
+        session_id = normalize_conversation_id(session_id)
+        key = session_id, principal_id, principal_surface, "user", _normalise(text)
         for entry in self.entries:
             if entry.key() == key:
                 entry.pinned = True
@@ -300,11 +312,13 @@ class ContinuityLedger:
                 first_turn=self.turn,
                 last_turn=self.turn,
                 pinned=True,
+                session_id=session_id, principal_id=principal_id, principal_surface=principal_surface,
             )
         )
 
     # ── render ────────────────────────────────────────────────────────────
-    def render(self, budget_chars: int | None = None, *, speaker_name: str = "They") -> str:
+    def render(self, budget_chars: int | None = None, *, speaker_name: str = "They", session_id: str = "",
+               principal_id: str = "", principal_surface: str = "") -> str:
         """Render within budget by dropping whole entries, never cutting one.
 
         A half-sentence is worse than no sentence: it reads as a fact she can
@@ -315,7 +329,11 @@ class ContinuityLedger:
         overflow it exists to prevent.
         """
         budget = ledger_budget_chars() if budget_chars is None else max(0, int(budget_chars))
-        if budget <= 0 or not self.entries:
+        entries = [
+            entry for entry in self.entries
+            if (entry.session_id, entry.principal_id, entry.principal_surface) == (session_id, principal_id, principal_surface)
+        ]
+        if budget <= 0 or not entries:
             return ""
 
         header = "## WHAT THIS CONVERSATION HAS ESTABLISHED\n"
@@ -329,7 +347,7 @@ class ContinuityLedger:
         used = len(header)
         dropped = 0
 
-        ranked = sorted(self.entries, key=lambda e: e.salience(self.turn), reverse=True)
+        ranked = sorted(entries, key=lambda e: e.salience(self.turn), reverse=True)
         chosen: list[LedgerEntry] = []
         for entry in ranked:
             rendered = self._render_entry(entry, speaker_name)
@@ -342,14 +360,14 @@ class ContinuityLedger:
         if not chosen:
             return ""
 
-        order = {id(e): i for i, e in enumerate(self.entries)}
+        order = {id(e): i for i, e in enumerate(entries)}
         lines = [
             self._render_entry(entry, speaker_name)
             for entry in sorted(chosen, key=lambda e: order.get(id(e), 0))
         ]
 
         block = header + "\n".join(lines)
-        missing = dropped + self.evicted_count
+        missing = dropped + (0 if session_id else self.evicted_count)
         if missing:
             # Say what is missing. A silent gap invites her to fill it.
             block += (

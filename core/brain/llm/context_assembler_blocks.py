@@ -439,6 +439,7 @@ class _BuildsThePromptBlocks:
         ledger_block = ""
         try:
             from core.brain.llm.continuity_ledger import ContinuityLedger
+            from core.conversation.session_scope import conversation_message_identity
 
             ledger = ContinuityLedger.from_dict(
                 getattr(state.cognition, "continuity_ledger", None)
@@ -447,6 +448,7 @@ class _BuildsThePromptBlocks:
                 ledger_block = ledger.render(
                     continuity_budget,
                     speaker_name=ContextAssembler._interlocutor_name(state),
+                    **conversation_message_identity(),
                 )
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as _e:
             record_degradation(

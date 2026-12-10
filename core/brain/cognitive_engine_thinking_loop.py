@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 from core.runtime.state_membrane import after_phase
 from core.verify.turn_receipt import record_latency, timed_as
 
+from core.conversation.session_scope import conversation_message_identity
+
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -197,6 +199,7 @@ class _RunsTheThinkingLoop:
             state.cognition.working_memory.append(
                 {
                     "role": "assistant",
+                    **conversation_message_identity(),
                     "content": direct_quick_reply.content,
                     "timestamp": time.time(),
                     "origin": origin,

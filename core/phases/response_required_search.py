@@ -18,7 +18,7 @@ from core.intent.opaque_spans import first_named_url as _first_named_url
 from core.utils.completed_capability import (
     any_capability_completed,
 )
-from core.utils.injected_blocks import stamp_grounding
+from core.conversation.session_scope import stamp_working_evidence
 
 from ..state.aura_state import AuraState
 
@@ -324,7 +324,7 @@ class _RunsTheRequiredSearch:
             # Stamped: the inference gate gives grounding privileged placement
             # and compaction protection, and a caller-controlled marker is not
             # proof that this runtime gathered it.
-            stamp_grounding(
+            stamp_working_evidence(
                 {
                     "role": "system",
                     "content": self._render_skill_result_block(
@@ -445,7 +445,7 @@ class _RunsTheRequiredSearch:
             "query": url[:240],
         }
         state.cognition.working_memory.append(
-            stamp_grounding(
+            stamp_working_evidence(
                 {
                     "role": "system",
                     "content": self._render_skill_result_block(

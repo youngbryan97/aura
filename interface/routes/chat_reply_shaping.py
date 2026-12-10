@@ -59,7 +59,11 @@ async def _preserve_large_user_paste(user_msg: str) -> None:
         working_memory = getattr(cognition, "working_memory", None)
         if not isinstance(working_memory, list):
             return
-        if working_memory and str((working_memory[-1] or {}).get("content", "")) == content:
+        from core.conversation.session_scope import conversation_message_identity, entries_in_current_conversation
+
+        identity = conversation_message_identity()
+        last = working_memory[-1] if working_memory else {}
+        if entries_in_current_conversation([last]) and last.get("content") == content:
             return
         working_memory.append(
             {
@@ -67,6 +71,7 @@ async def _preserve_large_user_paste(user_msg: str) -> None:
                 "content": content,
                 "timestamp": time.time(),
                 "origin": "api",
+                **identity,
                 "metadata": {
                     "type": "large_user_paste",
                     "source": "chat_api",

@@ -58,15 +58,15 @@ def test_this_session_is_kept_whole() -> None:
     assert kept == ["first thing", "second thing"]
 
 
-def test_an_unstamped_entry_keeps_the_behaviour_it_had() -> None:
-    """Only where both sides are stamped. Older entries must not vanish."""
+def test_an_unstamped_entry_cannot_be_attributed_to_a_scoped_conversation() -> None:
     history = [
         _turn("older unstamped turn", ago=60),
         _turn("current turn", "session-b", ago=1),
     ]
     with conversation_session_scope("session-b"):
         kept = [entry["content"] for entry in _within_current_conversation(history)]
-    assert "older unstamped turn" in kept
+    assert kept == ["current turn"]
+    assert "older unstamped turn" in [entry["content"] for entry in _within_current_conversation(history)]
 
 
 def test_no_session_in_scope_changes_nothing() -> None:
@@ -86,3 +86,10 @@ def test_the_recall_reader_sees_the_same_boundary() -> None:
     with conversation_session_scope("session-b"):
         turns = _user_turns("", history=history)
     assert turns == ["hello there"]
+
+
+
+def test_an_empty_session_never_falls_back_to_a_foreign_turn() -> None:
+    history = [_turn("only retained turn", "earlier-chat")]
+    with conversation_session_scope("new-chat"):
+        assert _within_current_conversation(history) == []

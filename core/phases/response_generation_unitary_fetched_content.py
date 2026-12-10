@@ -33,7 +33,7 @@ def _bind_fetched_content_to_the_contract(
         get_task_tracker,
         logger,
     )
-    from core.utils.injected_blocks import stamp_grounding
+    from core.conversation.session_scope import stamp_working_evidence
 
     if fetched_content_parts:
         # Inject fetched content into working memory as a grounded context message
@@ -41,7 +41,7 @@ def _bind_fetched_content_to_the_contract(
         new_state.cognition.working_memory.append(
             # Stamped, so the inference gate can tell evidence THIS
             # runtime gathered from text that merely looks like it.
-            stamp_grounding(
+            stamp_working_evidence(
                 {
                     "role": "system",
                     "content": f"[FETCHED PAGE CONTENT]\n{fetched_block}",

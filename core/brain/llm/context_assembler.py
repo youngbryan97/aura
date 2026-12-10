@@ -482,6 +482,11 @@ class ContextAssembler(_BuildsThePromptBlocks):
         objective: str,
         working_memory: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
+        from core.conversation.session_scope import current_conversation_session, current_conversation_turn
+        from core.utils.injected_blocks import is_stamped_grounding
+
+        session_id = current_conversation_session()
+        turn_id = current_conversation_turn()
         filtered: list[dict[str, Any]] = []
         live_dialogue_roles = {"user", "assistant", "aura"}
         background_sources = {
@@ -579,6 +584,11 @@ class ContextAssembler(_BuildsThePromptBlocks):
             ).strip().lower()
 
             if msg_type in {"skill_result", "tool_result"}:
+                if session_id and (
+                    not turn_id or message.get("session_id") != session_id
+                    or message.get("turn_id") != turn_id or not is_stamped_grounding(message)
+                ):
+                    continue
                 skill_name = cls._resolve_skill_name(metadata.get("skill", ""))
                 source_is_background = (
                     source in background_sources
@@ -1646,13 +1656,15 @@ class ContextAssembler(_BuildsThePromptBlocks):
     def build_user_payload(state: AuraState, objective: str) -> str:
         """Construct the dialogue/objective payload."""
         # This method is legacy/fallback, but we update it to use the new allocator pattern internally
+        from core.conversation.session_scope import entries_in_current_conversation
         from core.utils.context_allocator import get_token_governor
+
         governor = get_token_governor(max_tokens=4000) # Fallback limit
         
         working_memory = ContextAssembler._filter_stale_skill_results(
             state,
             objective,
-            list(state.cognition.working_memory or []),
+            entries_in_current_conversation(state.cognition.working_memory or []),
         )
         blocks = governor.wrap_messages(working_memory)
         allocated = governor.allocate(blocks)
@@ -1802,8 +1814,10 @@ class ContextAssembler(_BuildsThePromptBlocks):
         # 3. PRIORITY 3: Recent History (Maintain Conversational Thread)
         retained_history = []
         history_chars = 0
+        from core.conversation.session_scope import entries_in_current_conversation
+
         history_source = (
-            list(state.cognition.working_memory or [])
+            entries_in_current_conversation(state.cognition.working_memory or [])
             if conversation_history is None
             else list(conversation_history)
         )

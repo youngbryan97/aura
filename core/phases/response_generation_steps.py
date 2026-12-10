@@ -10,6 +10,8 @@ import logging
 import time
 from typing import Any
 
+from core.conversation.session_scope import conversation_message_identity
+
 logger = logging.getLogger(__name__)
 
 
@@ -692,6 +694,7 @@ class _RunsTheGenerationSteps:
         new_state.cognition.working_memory.append(
             {
                 "role": "assistant",
+                **conversation_message_identity(),
                 "content": str(cleaned_response),
                 "timestamp": float(time.time()),
                 "mode": str(state.cognition.current_mode.value),

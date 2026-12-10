@@ -124,3 +124,22 @@ def test_salience_prefers_disclosure_over_stale_topic():
         first_turn=1, last_turn=1,
     )
     assert disclosure.salience(300) > topic.salience(300)
+
+
+
+def test_durable_ledger_keeps_repeated_words_attributed_by_session_and_speaker():
+    ledger = ContinuityLedger()
+    ledger.observe([
+        {"role": "user", "content": "I believe the forecast.", "session_id": "first"},
+        {"role": "user", "content": "I believe the forecast.", "session_id": "second"},
+        {"role": "assistant", "content": "I believe the forecast.", "session_id": "second"},
+        {"role": "user", "content": "I have a secret project."},
+    ])
+    restored = ContinuityLedger.from_dict(ledger.to_dict())
+    assert "secret project" not in restored.render(session_id="first")
+    assert restored.render(session_id="empty") == ""
+    assert restored.render(session_id="first").count("I believe the forecast.") == 1
+    assert restored.render(session_id="second").count("I believe the forecast.") == 2
+    assert "secret project" in restored.render()
+    restored.pin("I believe the forecast.", session_id="second")
+    assert [(row.session_id, row.speaker) for row in restored.entries if row.pinned] == [("second", "user")]

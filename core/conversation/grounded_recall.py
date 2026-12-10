@@ -527,43 +527,12 @@ def _process_start_time() -> float | None:
 
 def _within_current_conversation(history: Any) -> list[dict]:
     """Trailing run of entries with no gap longer than a long silence."""
-    entries = [entry for entry in (history or []) if isinstance(entry, dict)]
-    if not entries:
-        return []
+    from core.conversation.session_scope import entries_in_current_conversation
+
+    entries = entries_in_current_conversation(history or [])
     stamped = [entry for entry in entries if _entry_timestamp(entry) is not None]
     if len(stamped) < 2:
         return entries
-    # A RESTART ends a conversation, whatever the clock says.
-    #
-    # LIVE 2026-08-17: "what was the first thing I said to you in this
-    # conversation?" answered "opening-marker-zulu" — the opening turn of a
-    # session two restarts earlier. The boots were minutes apart, so the
-    # 45-minute silence rule saw one unbroken conversation across three
-    # separate runs of the process.
-    #
-    # She was not there in between. Turns from before this process started
-    # belong to a different conversation by the plainest reading of the word,
-    # and answering from them misattributes what the person said in a session
-    # that has ended.
-    # A different SESSION is a different conversation, for the same reason a
-    # restart is: the person was not in it. Only where both sides are stamped,
-    # so an unstamped entry keeps exactly the behaviour it had.
-    from core.conversation.session_scope import (
-        current_conversation_session,
-        normalize_conversation_id,
-    )
-
-    here = current_conversation_session()
-    if here:
-        same_session = [
-            entry
-            for entry in entries
-            if normalize_conversation_id(entry.get("session_id")) in ("", here)
-        ]
-        if same_session:
-            entries = same_session
-        if len(entries) < 2:
-            return entries
 
     boot_at = _process_start_time()
     if boot_at is not None:
@@ -682,7 +651,9 @@ def _user_turns(exclude: str, history: Any = None) -> list[str]:
         turns = _working_memory_user_turns(exclude_norm)
     if not turns:
         turns = _transcript_user_turns(exclude_norm)
-    if not turns:
+    from core.conversation.session_scope import current_conversation_session
+
+    if not turns and not current_conversation_session():
         turns = _durable_user_turns(exclude_norm)
     return turns
 
