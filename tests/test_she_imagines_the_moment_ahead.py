@@ -54,6 +54,20 @@ def test_she_jumps_what_runs_at_her_when_she_cannot_get_out_of_its_way():
     assert imagined.decides and imagined.costs == 0 and imagined.plan.presses
 
 
+def test_a_press_can_reach_an_object_outside_the_neutral_body_footprint():
+    token = _Thing(number=3, kind=3, x=200., y=211., w=12., h=12., vx=0., vy=0., moved=False)
+
+    def lift(after):
+        return 0., -max(0., 400. * after - 500. * after * after)
+
+    choosing = _choosing([(token, MEET)], ways={}, lifts=("up",), paths={"up": lift})
+    result = best_plan(choosing, "", (None, None))
+    assert result.decides and result.gets == 1
+    assert result.plan.press_now() == "up"
+    assert result.crossings[0].number == token.number
+    assert not result.in_its_way
+
+
 def test_where_nothing_that_matters_is_in_reach_imagining_does_not_decide():
     far = _Thing(number=4, kind=4, x=20.0, y=20.0, w=10.0, h=10.0, vx=0.0, vy=0.0, moved=False)
     imagined = best_plan(_choosing([(far, MEET)]), "right", (None, None))
@@ -105,6 +119,9 @@ def test_what_cannot_come_within_her_reach_is_left_out_before_she_plans():
 
     scene = SimpleNamespace(times=np.arange(1, 37) * STEP_S, start=(100.0, 100.0), size=(10.0, 10.0))
     small = SimpleNamespace(w=6.0, h=6.0)
-    coming = _soonest_within_reach(lambda t: (400.0 - 300.0 * t, 100.0), scene, 50.0, small)       # 300 px off, fast
-    going = _soonest_within_reach(lambda t: (160.0 + 300.0 * t, 100.0), scene, 50.0, small)        # 60 px off, leaving
+    travel = np.column_stack((scene.times * 50., np.zeros_like(scene.times)))
+    body_bounds = scene.start - travel, scene.start + travel
+    margin = np.zeros_like(scene.times)
+    coming = _soonest_within_reach(lambda t: (400.0 - 300.0 * t, 100.0), scene, body_bounds, small, margin)
+    going = _soonest_within_reach(lambda t: (160.0 + 300.0 * t, 100.0), scene, body_bounds, small, margin)
     assert coming is not None and going is None

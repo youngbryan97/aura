@@ -1,12 +1,23 @@
 """The ordinary binder's region guides motion without certifying contact."""
-from dataclasses import replace
 import math
+from dataclasses import replace
+
 import pytest
 
+from core.agency.a_requested_region_in_a_plan import (
+    _planned_relation_invariant,
+    current_requested_region,
+)
 from core.agency.a_requested_relation_in_play import take_motion_directions
 from core.agency.choosing_where_to_be import _Choosing
-from core.agency.imagining_ahead import Plan, _run, _the_scene, best_plan
-from core.agency.a_requested_region_in_a_plan import _planned_relation_invariant, current_requested_region
+from core.agency.imagining_ahead import (
+    Plan,
+    _her_path,
+    _run,
+    _the_scene,
+    _the_world_run_forward,
+    best_plan,
+)
 from core.cognition.a_guide_to_a_place import THE_GUIDE, Guide
 from tests.test_requested_relations_reach_the_actual_target import _scene
 
@@ -36,11 +47,18 @@ def _choosing(relation, *, position=(90., 150.), carried=False):
     return choosing, goal
 
 
+def _neutral_plan(choosing, goal, *, forecast_region=False):
+    scene = _the_scene(choosing, 1.2, goal=goal if forecast_region else None)
+    plan = Plan(((0., ''),))
+    path = _her_path(scene, plan)
+    _the_world_run_forward(choosing, scene, [path])
+    return _run(scene, plan, goal, '', choosing.caution, trajectory=path)
+
+
 @pytest.mark.parametrize('relation,position', [('inside', (90., 150.)), ('on', (140., 105.))])
 def test_partial_overlap_with_a_requested_referent_earns_no_predicted_contact(relation, position):
     choosing, goal = _choosing(relation, position=position)
-    scene = _the_scene(choosing, 1.2)
-    result = _run(scene, Plan(((0., ''),)), goal, '', 1.)
+    result = _neutral_plan(choosing, goal)
     assert result.gets == 0
     assert result.costs == 0
 
@@ -68,8 +86,7 @@ def test_other_earned_contacts_keep_their_ordinary_reward():
     choosing.goal_binding = None
     choosing.meeting.stance = lambda *_args, **_kwargs: 'meet'
     choosing.meeting.known = lambda _kind: True
-    scene = _the_scene(choosing, 1.2)
-    assert _run(scene, Plan(((0., ''),)), goal, '', 1.).gets == 1
+    assert _neutral_plan(choosing, goal).gets == 1
 
 
 @pytest.mark.parametrize('change', ['body_birth', 'body_seen', 'target_birth', 'target_seen',
@@ -142,8 +159,7 @@ def test_a_known_harmful_contact_is_not_removed_by_the_relation_objective():
     target = choosing.goal_binding.thing
     choosing.meeting.told[target.kind] = 'avoid'
     choosing.goal_stance = 'avoid'
-    scene = _the_scene(choosing, 1.2, goal=goal)
-    result = _run(scene, Plan(((0., ''),)), goal, '', 1.)
+    result = _neutral_plan(choosing, goal, forecast_region=True)
     assert result.costs == 1 and result.gets == 0
 
 
@@ -236,7 +252,10 @@ def test_actual_chooser_settles_inside_the_region_with_supplied_measured_control
 async def test_the_made_geometric_forecast_reaches_the_actual_choice_record(tmp_path):
     import json
 
-    from core.perception.recording_the_frames_and_inputs import record_frames_and_inputs, record_play_choice
+    from core.perception.recording_the_frames_and_inputs import (
+        record_frames_and_inputs,
+        record_play_choice,
+    )
 
     choosing, goal = _choosing('inside', position=(100., 150.))
     choosing.planned = best_plan(choosing, '', goal)

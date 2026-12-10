@@ -30,7 +30,7 @@ from __future__ import annotations
 import heapq
 import logging
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -211,6 +211,9 @@ class _Scene:
     support_gravity: tuple[float, float] | None = None
 
 
+_BodyPath = tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, float], tuple[float, float]]
+
+
 def plans_to_imagine(choices: Sequence[str], presses: Sequence[str], held: str, *, every: float = 0.0) -> list[Plan]:
     """Every plan worth imagining: each key (or none) held throughout; each held and then another from a change time;
     and each press made at a time while a key is held. ``choices`` includes "" (nothing held).
@@ -268,7 +271,9 @@ def best_plan(choosing: Any, held: str, goal: tuple[float | None, float | None],
             scene.arrival_near, scene.arrival_gentle = near, gentle
             scene.arrival_goal = arrival_goal
             plans.append(Plan(arrival))
-    imagined = [_run(scene, plan, goal, held, choosing.caution) for plan in plans]
+    trajectories = {plan: _her_path(scene, plan) for plan in plans}
+    _the_world_run_forward(choosing, scene, trajectories.values())
+    imagined = [_run(scene, plan, goal, held, choosing.caution, trajectory=trajectories[plan]) for plan in plans]
     best = max(imagined, key=lambda one: one.worth)
     if scene.relation is not None:
         # Round-off in a nominally stopped velocity must not buy another
@@ -282,8 +287,8 @@ def best_plan(choosing: Any, held: str, goal: tuple[float | None, float | None],
         or len({(one.gets, one.costs, one.covers) for one in imagined}) > 1
         or _progress_past_an_obstruction(scene, best, goal)
     )
-    best.crossings = _crossings(scene, best.plan, choosing.caution)
-    best.in_its_way = _crossings(scene, Plan(((0.0, ""),)), choosing.caution)
+    best.crossings = _crossings(scene, *trajectories[best.plan][:2], choosing.caution)
+    best.in_its_way = _crossings(scene, *trajectories[Plan(((0.0, ""),))][:2], choosing.caution)
     best.seen = _what_she_sees(choosing, scene, imagined)
     return best
 
@@ -388,11 +393,20 @@ def _the_scene(choosing: Any, horizon: float, *, goal: tuple | None = None) -> _
         x, y, blocked = _moved_against(scene.solids, observed, displacement)
         scene.start = _within(x, y, scene.bounds)
         scene.going = tuple(0.0 if axis in blocked else speed for axis, speed in enumerate(scene.going))
-    _the_world_run_forward(choosing, scene)
     return scene
 
 
-def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
+@dataclass(frozen=True, slots=True)
+class _NearbyForecast:
+    when: float
+    thing: Any
+    worth: float
+    path: Callable[[float], tuple[float, float] | None]
+    swerve: float
+    chase: tuple[tuple[float, float], float, float] | None
+
+
+def _the_world_run_forward(choosing: Any, scene: _Scene, trajectories: Iterable[_BodyPath]) -> None:
     """Every thing that matters to her, nearest first, run forward under the world's own going."""
     from core.agency.what_meeting_things_does import AVOID, CLICK, MEET, SHOOT
 
@@ -409,10 +423,16 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
         things = [(t, w) for t, w in things if w <= 0. or t is not binding.thing]
     things = [(t, w) for t, w in things if w != 0.0]
     physics = getattr(choosing, "physics", None)
-    # What she plans with is a construal of the scene, as people's is (value-guided construal, Ho et al. 2022): what
-    # cannot come within her reach in the time imagined cannot change her route, and is left out before planning; of
-    # the rest, what could reach her soonest is imagined first. A fast thing from far off outranks a near one going away.
-    fastest = max((math.hypot(*way) for way in scene.ways.values()), default=0.0)
+    # Bound the body centres at each sample over the actual candidates,
+    # including presses, carried motion, and contact with observed solids.
+    body_positions = np.stack([np.column_stack(trajectory[:2]) for trajectory in trajectories])
+    body_bounds = body_positions.min(axis=0), body_positions.max(axis=0)
+    scene.answer_s = float(choosing.answer_s()) if hasattr(choosing, "answer_s") else 0.0
+    comes = getattr(choosing, "comes", None) if scene.answer_s >= CHASED_WHERE_ANSWERING_S else None
+    swerve = getattr(choosing, "swerve", None)
+    swerve_time = np.minimum(scene.times, scene.answer_s)
+    from core.agency.what_comes_for_her import how_it_turns
+
     around = [t for t, _stance in stances]
     construed = []
     for thing, worth in things:
@@ -421,19 +441,33 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
             def delayed(after: float, original: Callable[[float], tuple[float, float] | None] = path) -> tuple[float, float] | None:
                 return original(after + scene.delay)
             path = delayed
-        soonest = _soonest_within_reach(path, scene, fastest, thing)
+        sideways = float(swerve(thing)) if callable(swerve) else 0.0
+        margin = 2.0 * choosing.caution + swerve_time * sideways if worth < 0 else np.zeros_like(scene.times)
+        chase = None
+        if comes is not None and comes.comes_for_her(thing, max(scene.size)):
+            turn = how_it_turns(getattr(thing, "path", None))
+            top = max(turn[1] if turn else 0.0, math.hypot(float(thing.vx), float(thing.vy)))
+            start = (float(thing.x) + float(thing.vx) * scene.delay, float(thing.y) + float(thing.vy) * scene.delay)
+            chase = (start, turn[0] if turn else math.inf, top)
+            # The opposing path depends on the body's choice. Until
+            # scoring each choice, its speed bounds its possible reach.
+            soonest = _soonest_within_reach(
+                lambda _, origin=start: origin, scene, body_bounds, thing, margin + scene.times * max(PACES) * top,
+            )
+        else:
+            soonest = _soonest_within_reach(path, scene, body_bounds, thing, margin)
         if soonest is not None:
-            construed.append((soonest, thing, worth, path))
-    construed.sort(key=lambda one: one[0])
+            construed.append(_NearbyForecast(soonest, thing, worth, path, sideways, chase))
+    construed.sort(key=lambda one: one.when)
     construed = construed[:MOST_THINGS]
-    things = [(thing, worth) for _soonest, thing, worth, _path in construed]
+    things = [(entry.thing, entry.worth) for entry in construed]
     steps, count = len(scene.times), len(things)
     where = np.zeros((len(PACES), steps, count, 2))
     there = np.ones((len(PACES), steps, count), dtype=bool)
-    for column, (_soonest, _thing, _worth, path) in enumerate(construed):
+    for column, entry in enumerate(construed):
         for layer, pace in enumerate(PACES):
             for row, when in enumerate(scene.times):
-                spot = path(float(when) * pace)
+                spot = entry.path(float(when) * pace)
                 if spot is None:
                     there[layer, row:, column] = False
                     break
@@ -464,29 +498,17 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
         from core.agency.how_a_meeting_comes import down_by_the_pull
 
         scene.down = down_by_the_pull(getattr(choosing, "physics", None), getattr(getattr(choosing, "mine", None), "kind", None))
-    swerve = getattr(choosing, "swerve", None)
-    scene.swerves = np.array([float(swerve(t)) if callable(swerve) else 0.0 for t, _w in things])
+    scene.swerves = np.array([entry.swerve for entry in construed])
     if scene.swerves.any() and getattr(choosing, "physics", None) is not None:
         from core.agency.the_ways_each_can_go import swerve_shares
 
         scene.swerve_shares = swerve_shares(choosing.physics, [t for t, _w in things])
-    scene.answer_s = float(choosing.answer_s()) if hasattr(choosing, "answer_s") else 0.0
-    # Where she answers slowly, what comes for her turns toward her before she can see it do so, and is imagined
-    # turning; where quickly, what it does next is seen in time, and imagined going on as it goes.
-    comes = getattr(choosing, "comes", None) if scene.answer_s >= CHASED_WHERE_ANSWERING_S else None
-    scene.chasing = np.array([bool(comes is not None and comes.comes_for_her(t, max(scene.size))) for t, _w in things],
-                             dtype=bool).reshape(count)
-    scene.chase_from = np.array([[float(t.x) + float(t.vx) * scene.delay, float(t.y) + float(t.vy) * scene.delay]
-                                 for t, _w in things]).reshape(count, 2)
+    scene.chasing = np.array([entry.chase is not None for entry in construed], dtype=bool)
+    chase_parameters = [entry.chase or ((0., 0.), math.inf, 0.) for entry in construed]
+    scene.chase_from = np.asarray([start for start, _, _ in chase_parameters]).reshape(count, 2)
     scene.chase_going = np.array([[float(t.vx), float(t.vy)] for t, _w in things]).reshape(count, 2)
-    from core.agency.what_comes_for_her import how_it_turns
-
-    turning = [how_it_turns(getattr(t, "path", None)) if chasing else None
-               for (t, _w), chasing in zip(things, scene.chasing, strict=True)]
-    scene.chase_turn = np.array([turn[0] if turn else math.inf for turn in turning]).reshape(count)
-    scene.chase_top = np.array([max(turn[1], math.hypot(float(t.vx), float(t.vy))) if turn
-                                else math.hypot(float(t.vx), float(t.vy)) for turn, (t, _w) in zip(turning, things, strict=True)
-                                ]).reshape(count)
+    scene.chase_turn = np.asarray([turn for _, turn, _ in chase_parameters])
+    scene.chase_top = np.asarray([top for _, _, top in chase_parameters])
     if scene.pushes is not None:
         # What she comes onto, she comes onto gently: under the speed meeting it has been found to cost above, or a
         # gentle share of her going where that is not known yet.
@@ -496,16 +518,18 @@ def _the_world_run_forward(choosing: Any, scene: _Scene) -> None:
         scene.gentle = np.array([g if g is not None else GENTLE_SHARE * fastest for g in gentle])
 
 
-def _soonest_within_reach(path: Callable[[float], tuple[float, float] | None], scene: _Scene, fastest: float,
-                          thing: Any) -> float | None:
-    """The soonest time in the horizon a thing could be where she could be by then, going as fast as she goes; None
-    where it never could."""
-    near = (max(scene.size) + max(float(thing.w), float(thing.h))) / 2
-    for when in scene.times:
+def _soonest_within_reach(
+    path: Callable[[float], tuple[float, float] | None], scene: _Scene,
+    body_bounds: tuple[np.ndarray, np.ndarray], thing: Any, margin: np.ndarray,
+) -> float | None:
+    """Keep any object that could overlap the evaluated paths' envelope."""
+    reach = (np.asarray(scene.size) + (float(thing.w), float(thing.h))) / 2
+    lower = body_bounds[0] - reach - margin[:, None]
+    upper = body_bounds[1] + reach + margin[:, None]
+    for when, (min_x, min_y), (max_x, max_y) in zip(scene.times, lower, upper, strict=True):
         for pace in PACES:
             spot = path(float(when) * pace)
-            if spot is not None and math.hypot(spot[0] - scene.start[0], spot[1] - scene.start[1]) <= (
-                    fastest * float(when) + near):
+            if spot is not None and min_x <= spot[0] <= max_x and min_y <= spot[1] <= max_y:
                 return float(when)
     return None
 
@@ -566,8 +590,7 @@ def _told_ahead(physics: Any, thing: Any, seconds: float) -> Callable[[float], t
     return at
 
 
-def _her_path(scene: _Scene, plan: Plan) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, float],
-                                                   tuple[float, float]]:
+def _her_path(scene: _Scene, plan: Plan) -> _BodyPath:
     """Where her thing goes under ``plan``, step by step, and how fast at each; how a carried body is going at the
     end, and the way she last went. Where something is known to stop her (``scene.solids``), her whole body is moved
     against it, what a press does with the rest (``_moved_against``)."""
@@ -610,8 +633,7 @@ def _her_path(scene: _Scene, plan: Plan) -> tuple[np.ndarray, np.ndarray, np.nda
     return xs, ys, speeds, going, (vx, vy)
 
 
-def _her_path_among_solids(scene: _Scene, plan: Plan) -> tuple[np.ndarray, np.ndarray, np.ndarray,
-                                                                tuple[float, float], tuple[float, float]]:
+def _her_path_among_solids(scene: _Scene, plan: Plan) -> _BodyPath:
     """Her path where something is known to stop her: at each step what her keys move her, moved against what stops
     her, and then what her presses move her since the step before, moved against it too.
 
@@ -730,10 +752,11 @@ def _found_in_her_way(who: Any, thing: Any) -> bool:
     return bool(getattr(found, "sure", False)) and getattr(found, "name", None) == IN_HER_WAY
 
 
-def _run(scene: _Scene, plan: Plan, goal: tuple[float | None, float | None], held: str, caution: float) -> Imagined:
+def _run(scene: _Scene, plan: Plan, goal: tuple[float | None, float | None], held: str, caution: float,
+         *, trajectory: _BodyPath) -> Imagined:
     """Her thing run under ``plan``, held against the world as it goes, and what that comes to."""
     times = scene.times
-    xs, ys, speeds, going, (vx, vy) = _her_path(scene, plan)
+    xs, ys, speeds, going, (vx, vy) = trajectory
     worth, gets, costs = 0.0, 0, 0
     if scene.worth.size:
         # The plan held against the world at each pace, and what it comes to taken over all of them.
@@ -882,12 +905,11 @@ def _berth(scene: _Scene, caution: float, costly: np.ndarray) -> np.ndarray:
     return base + unsure[:, :, None] * shares[None, :, :]
 
 
-def _crossings(scene: _Scene, plan: Plan, caution: float) -> tuple[Crossing, ...]:
+def _crossings(scene: _Scene, xs: np.ndarray, ys: np.ndarray, caution: float) -> tuple[Crossing, ...]:
     """What her way under ``plan`` meets at the pace she measured the world going, soonest first: each thing, when, how
     the meeting would come, and what she judges it would come to (``Crossing``)."""
     if not scene.worth.size:
         return ()
-    xs, ys, _speeds, _going, _last = _her_path(scene, plan)
     layer = PACES.index(1.0)
     where = _chased(scene, layer, xs, ys) if scene.chasing.any() else scene.where[layer]
     there = scene.there[layer]

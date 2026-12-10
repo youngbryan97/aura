@@ -14,7 +14,13 @@ from core.agency.arriving_by_her_pushes import (
     arrival_key,
 )
 from core.agency.choosing_where_to_be import _Choosing
-from core.agency.imagining_ahead import _the_scene, best_plan
+from core.agency.imagining_ahead import (
+    Plan,
+    _her_path,
+    _the_scene,
+    _the_world_run_forward,
+    best_plan,
+)
 from core.agency.what_meeting_things_does import WhatMeetingDoes
 from core.agency.which_one_answers_to_her import WhichIsHers
 from core.perception.what_moves_in_the_picture import Thing
@@ -166,6 +172,7 @@ def test_other_bodies_also_move_while_a_command_is_being_delivered():
     meeting.stance = lambda kind, fixture=False: "avoid"
     choosing = _Choosing(moves, hers, meeting, ["first", "second"], response_s=.2)
     scene = _the_scene(choosing, 1.2)
+    _the_world_run_forward(choosing, scene, [_her_path(scene, Plan(((0., ''),)))])
     assert scene.where[1, 0, 0, 0] == pytest.approx(430. - 20. * (.2 + scene.times[0]))
 
 

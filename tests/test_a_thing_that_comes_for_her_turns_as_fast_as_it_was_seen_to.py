@@ -48,7 +48,13 @@ def test_how_fast_a_chaser_turns_and_goes_is_read_off_its_path():
 def test_a_chaser_is_imagined_turning_only_where_she_answers_slowly():
     from types import SimpleNamespace
 
-    from core.agency.imagining_ahead import CHASED_WHERE_ANSWERING_S, _the_scene
+    from core.agency.imagining_ahead import (
+        CHASED_WHERE_ANSWERING_S,
+        Plan,
+        _her_path,
+        _the_scene,
+        _the_world_run_forward,
+    )
     from core.agency.what_meeting_things_does import AVOID
 
     path = [(at, 200.0 - 40.0 * at, 100.0 + 20.0 * at * at) for at in (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)]
@@ -63,6 +69,7 @@ def test_a_chaser_is_imagined_turning_only_where_she_answers_slowly():
             lifts=[], press_paths=None, rest=(0.0, 0.0), barred=None, answer_s=lambda: answer_s,
             comes=SimpleNamespace(comes_for_her=lambda thing, size: True))
         scene = _the_scene(choosing, 1.2)
+        _the_world_run_forward(choosing, scene, [_her_path(scene, Plan(((0., ''),)))])
         return bool(scene.chasing.any()), scene
 
     slow, scene = chasing(CHASED_WHERE_ANSWERING_S + 0.1)
