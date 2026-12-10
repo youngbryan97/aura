@@ -72,7 +72,6 @@ from core.conversation.user_surface_contract import (
     bind_user_surface_prompt,  # noqa: F401  (read at call time by the lifted module)
     resolve_user_surface_prompt,  # noqa: F401  (read at call time by the lifted module)
 )
-from core.epistemics.opinion_engine import standing_disposition
 from core.runtime import resource_psutil as psutil
 from core.runtime.desktop_boot_safety import (
     desktop_resource_guard_enabled,
@@ -8123,7 +8122,14 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         try:
             topic_hint = self._topic_hint_from_prompt(prompt)
             opinion_engine = ServiceContainer.get("opinion_engine", default=None)
-            if opinion_engine and topic_hint and hasattr(opinion_engine, "get_context_injection"):
+            if opinion_engine and topic_hint and self._origin_is_user_facing(origin) and hasattr(opinion_engine, "as_held_now"):
+                from core.language.her_view import asks_for_her_view
+
+                opinion_context = await opinion_engine.as_held_now(
+                    topic_hint, prompt, view_asked_for=bool(asks_for_her_view(prompt)),
+                )
+                compact_opinion = " ".join(str(opinion_context or "").split())[:220]
+            elif opinion_engine and topic_hint and hasattr(opinion_engine, "get_context_injection"):
                 opinion_context = await _resolve(opinion_engine.get_context_injection(topic_hint))
                 compact_opinion = " ".join(str(opinion_context or "").split())[:220]
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
@@ -8133,12 +8139,8 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 action="omitted unavailable compact living-mind signal and continued prompt assembly",
             )
             logger.debug("Compact opinion injection unavailable: %s", exc)
-        if compact_opinion or self._origin_is_user_facing(origin):
-            segments.add(
-                "opinion",
-                f"## {'HELD POSITION' if compact_opinion else 'HOLDING A VIEW'}\n"
-                f"{standing_disposition(compact_opinion, compact=True)}",
-            )
+        if compact_opinion:
+            segments.add("opinion", f"## HELD POSITION\n{compact_opinion}")
 
         rendered, receipt = segments.render()
         self._living_mind_receipt = receipt

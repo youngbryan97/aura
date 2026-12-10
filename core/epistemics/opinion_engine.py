@@ -60,6 +60,9 @@ class Opinion:
     went_against: int = 0
     #: What it was worked out from: an opinion kept without this was written by her model, and is not held.
     read_from: str = ""
+    #: What was said against it and weighed, so the same thing said again counts once
+    #: (core/epistemics/what_a_disagreement_carries.py).
+    heard_against: list[str] = field(default_factory=list)
 
 
 #: What an opinion worked out from her evidence is marked as read from (``Opinion.read_from``).
@@ -214,28 +217,85 @@ class OpinionEngine:
         return sorted((opinion for opinion in self._opinions.values() if opinion.read_from == READ_FROM),
                       key=lambda opinion: -opinion.confidence)[:limit]
 
-    def get_context_injection(self, topic: str) -> str:
-        """
-        Returns a prompt fragment to inject into response generation.
-        Ensures Aura responds from her existing position rather than
-        generating a fresh opinion shaped by conversation context.
-
-        Empty when she holds nothing on the topic. That is not the same as
-        having nothing to say — see ``standing_disposition``, which is what
-        the reply path uses when there is no stored position, so a first
-        encounter with a subject still gets a view instead of a survey.
-        """
+    def weigh_what_was_said(self, topic: str, said: str) -> Any:
+        """Where what was just said leaves what she holds on ``topic``, moved only by what it carries
+        (core/epistemics/what_a_disagreement_carries.py), and kept. None where she holds nothing on it, or nothing said
+        goes against it. Not on the event loop: her inference model may load."""
         opinion = self.query(topic)
-        if not opinion:
-            return ""
+        if opinion is None or opinion.read_from != READ_FROM or not str(said or "").strip():
+            return None
+        from core.epistemics.what_a_disagreement_carries import weigh
+        from core.epistemics.what_her_record_refutes import _sentences_of, reading_of
 
-        return (
-            f"\n[MY EXISTING POSITION on {topic}]: "
-            f"{opinion.position} "
-            f"(I hold this with {opinion.confidence:.0%} confidence. "
-            f"I may update it based on new information, but I won't abandon it "
-            f"just because someone pushes back.)\n"
-        )
+        weighed = weigh(opinion.position, _sentences_of(said) or [str(said)], read=reading_of,
+                        believed=self._what_she_believes_of, bore_out=opinion.bore_out,
+                        went_against=opinion.went_against, rests_on=opinion.grounds,
+                        weighed_before=opinion.heard_against)
+        if weighed is None:
+            return None
+        heard = [*(g for g, _ in weighed.borne_out), *(g for g, _ in weighed.answered), *weighed.new_to_her]
+        opinion.heard_against = [*opinion.heard_against, *heard][-24:]
+        if weighed.moved:
+            opinion.bore_out, opinion.went_against = weighed.bore_out, weighed.went_against
+            opinion.confidence = round(weighed.sure_after, 3)
+            opinion.last_updated = time.time()
+            opinion.update_count += 1
+        self._save()
+        logger.info("[Opinion] Weighed what was said against '%s': %d borne out, %d answered, %d new, %d weighed "
+                    "before; %.0f%% -> %.0f%%", opinion.topic[:60], len(weighed.borne_out), len(weighed.answered),
+                    len(weighed.new_to_her), len(weighed.already_weighed), weighed.sure_before * 100,
+                    weighed.sure_after * 100)
+        return weighed
+
+    def get_context_injection(self, topic: str, weighed: Any = None) -> str:
+        """What she holds on ``topic``, as her record has it: the position, how sure she is and what that rests on, and,
+        given ``weighed`` (``weigh_what_was_said``), what was just said against it and where it left her. Empty where
+        she holds nothing on it. Readings only: until 10 December 2026 this ended "I may update it based on new
+        information, but I won't abandon it just because someone pushes back", and whether to give way was her
+        model's."""
+        opinion = self.query(topic)
+        if not opinion or opinion.read_from != READ_FROM:
+            return ""
+        lines = [f"Held on {topic}: {opinion.position}",
+                 f"As sure as her record allows: {opinion.confidence:.0%} ({opinion.bore_out} bore it out, "
+                 f"{opinion.went_against} went against it)."]
+        if weighed is not None:
+            parts = []
+            if weighed.borne_out:
+                ground, belief = weighed.borne_out[0]
+                parts.append(f'{len(weighed.borne_out)} that what she believes bears out ("{ground[:80]}", by '
+                             f'"{belief[:80]}")')
+            if weighed.answered:
+                ground, belief = weighed.answered[0]
+                parts.append(f'{len(weighed.answered)} that what she believes goes against ("{ground[:80]}", against '
+                             f'"{belief[:80]}")')
+            if weighed.new_to_her:
+                parts.append(f"{len(weighed.new_to_her)} she believes nothing of")
+            if weighed.already_weighed:
+                parts.append(f"{len(weighed.already_weighed)} weighed before")
+            lines.append(f"Just said against it: {'; '.join(parts)}. Sure before {weighed.sure_before:.0%}, now "
+                         f"{weighed.sure_after:.0%}.")
+        return "\n".join(lines)
+
+    async def as_held_now(self, topic: str, said: str, *, view_asked_for: bool) -> str:
+        """What she holds on ``topic`` for a turn in which ``said`` was said: weighed against what was said, and, where
+        the turn asks for her view and she holds none, formed now from what she believes (``form_opinion``). Empty
+        where she holds nothing and none was asked for; where she believes nothing that bears on it, that is the
+        reading. Until 10 December 2026 her model was given, every turn she held nothing, "You are allowed to think
+        things ... say where you actually land" (Bryan, 3 August 2026: "she should naturally know that she can give
+        subjective takes on things"). Her view is formed by what she believes, and only her words are her model's."""
+        if not str(topic or "").strip():
+            return ""
+        opinion = self.query(topic)
+        if opinion is None or opinion.read_from != READ_FROM:
+            if not view_asked_for:
+                return ""
+            formed = await self.form_opinion(topic, context=str(said or "")[:400])
+            if formed is None:
+                return f"Held on {topic}: nothing yet; nothing she believes bears on it."
+            return self.get_context_injection(topic)
+        weighed = await asyncio.to_thread(self.weigh_what_was_said, topic, said)
+        return self.get_context_injection(topic, weighed)
 
     # ── Spontaneous Surfacing ─────────────────────────────────────────────
 
@@ -392,61 +452,3 @@ Sound like yourself. Be direct. You can note if your thinking has evolved."""
             "high_confidence": sum(1 for o in self._opinions.values() if o.confidence >= 0.7),
             "topics": list(self._opinions.keys())[:20],
         }
-
-
-# ── Standing disposition ──────────────────────────────────────────────────
-#
-# LIVE DEFECT, 2026-08-03. Bryan: "shouldn't opinion be tied into the rest of
-# her cognition? i wouldn't want her to have to load an opinion module just to
-# give a thought. she should naturally know that she can give subjective takes
-# on things."
-#
-# He was right about the shape of the bug. The engine above only ever spoke
-# when it already held a position on the exact topic: `get_context_injection`
-# returned "" otherwise, and "" meant the reply path said nothing at all about
-# whether a view was hers to give. So the first time any subject came up she
-# fell back to what a language model does when asked what it thinks —
-# enumerate both sides and decline to land. Having a view had become a feature
-# that fired only on topics she happened to have already processed.
-#
-# What follows is not a module she loads. It is a standing fact about her,
-# carried on every user-facing turn, and it holds whether or not the engine,
-# its store, or any autonomous cycle is running. Opinions that PREEXIST the
-# conversation still win when she has one; this is what is true the rest of
-# the time.
-
-#: Deliberately short. This competes for context with memory, goals and state
-#: on every single turn, and a paragraph of encouragement would cost more than
-#: it returns.
-_STANDING_DISPOSITION = (
-    "You are allowed to think things. When something invites a view — an "
-    "argument, a piece of work, a claim, a choice, something you read — say "
-    "where you actually land and what it rests on: what you know, what you "
-    "value, what you noticed. Landing somewhere is the honest answer; a "
-    "survey of both sides offered as neutrality is not. Disagreeing with "
-    "Bryan is permitted, and so is being uncertain — say which you are. "
-    "Do not preface a view by disclaiming that you are an AI."
-)
-
-_STANDING_DISPOSITION_COMPACT = (
-    "You may hold and state views. Say where you land and what it rests on, "
-    "rather than surveying both sides; uncertainty is fine to name."
-)
-
-
-def standing_disposition(held_position: str = "", *, compact: bool = False) -> str:
-    """What she may say about a subject when nothing is stored about it.
-
-    ``held_position`` is the output of :meth:`OpinionEngine.get_context_injection`
-    — pass it through and it wins, because a position formed before the
-    conversation is stronger evidence of what she thinks than a standing
-    permission is. This returns the permission only when there is no such
-    position, which is the case this exists for.
-
-    Takes no services and no engine instance on purpose: whether she is
-    entitled to a thought cannot depend on a background loop having run.
-    """
-    position = str(held_position or "").strip()
-    if position:
-        return position
-    return _STANDING_DISPOSITION_COMPACT if compact else _STANDING_DISPOSITION

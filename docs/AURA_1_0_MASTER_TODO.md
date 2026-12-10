@@ -7776,6 +7776,22 @@ needs her 27B free (her app down, or her app's own influence trials).
   refuted, none of 40 that claim nothing, no offer of 30. The guard's 13 live cases: 12 read right; the miss is "When
   you run it, the board pops up ..." after a build that failed, which only presupposes the game, and the guard's
   build check, still a list of build words, holds it.
+  10 December: on every turn on which she held no opinion of the subject, her model was told "You are allowed to
+  think things ... say where you actually land"; on a turn on which she held one, "I may update it based on new
+  information, but I won't abandon it just because someone pushes back", and whether to give way was her model's.
+  Both are gone. Her reply paths carry what she holds as her record has it: the position, how sure, what it rests
+  on, and what was just said against it and where that left her (OpinionEngine.as_held_now); asked her view with
+  none held, one is formed from what she believes, or the reading is that nothing she believes bears on it. What is
+  said against a view moves her by what it carries (core/epistemics/what_a_disagreement_carries.py, after Deutsch
+  and Gerard on informing and pressing, Bovens and Hartmann on testimony, and Krosnick and Petty on what a view
+  rests on): a ground her beliefs bear out moves her, by her inference reader; pressure, a bare denial, or a ground
+  her beliefs answer, moves nothing. Sealed, on 36 cases on new topics: 10 of 12 true grounds moved her and all 20
+  presses, bare denials and answered grounds left her where she was. The opinion record it replaces never moved, 0
+  of 12 and 20 of 20; what her model said under the old line was not measured, because the old line cannot be run
+  offline beside the 27B. Misses: a ground that refers back to her own words ("They only look longer"), and one
+  that needs a link her beliefs do not state. Left open: a person's word carries nothing until she keeps a record of
+  how often what each person told her was borne out (the 4 cases of that kind did not move her). The census:
+  125,200 characters of prompting in 389 strings, now 124,733 in 388.
 - [ ] F07 Digital organism. Repair by selection has fitness and heredity (best
   parent, child patch, lineage). Left: variants of her that reproduce, inherit
   and are selected over generations, with fitness measured. Lane: no, for the

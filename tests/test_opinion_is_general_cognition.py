@@ -1,31 +1,14 @@
-"""The standing disposition: a view is hers to give without loading anything."""
+"""A view of hers is formed by what she believes and kept in one store, and nothing tells her model whether it may
+have one: until 10 December 2026 a standing disposition ("You are allowed to think things") rode every turn on which
+she held nothing (core/epistemics/opinion_engine.OpinionEngine.as_held_now)."""
 import asyncio
 
-from core.epistemics.opinion_engine import standing_disposition
 from core.knowledge.source_comprehension import (
     SourceComprehension,
     comprehend_source,
     reading_disposition,
     record_reading_opinion,
 )
-
-
-def test_disposition_exists_with_no_engine_no_store_no_topic():
-    text = standing_disposition("")
-    assert text
-    assert "allowed to think things" in text
-    assert "survey" in text
-
-
-def test_held_position_wins_over_the_standing_permission():
-    held = "[MY EXISTING POSITION on x]: I think X is wrong."
-    assert standing_disposition(held) == held
-    assert standing_disposition(held, compact=True) == held
-
-
-def test_compact_variant_is_shorter_and_still_a_permission():
-    assert len(standing_disposition("", compact=True)) < len(standing_disposition(""))
-    assert "views" in standing_disposition("", compact=True)
 
 
 def test_reading_does_not_own_a_second_opinion_system():
@@ -74,8 +57,8 @@ def test_unreadable_source_forms_no_opinion():
     assert asyncio.run(record_reading_opinion(empty)) is None
 
 
-def test_reply_path_carries_the_disposition_with_no_opinion_service():
-    """The live shape of the bug: no stored opinion meant no view was offered."""
+def test_the_reply_path_tells_her_model_nothing_of_whether_a_view_is_hers():
+    """Asked her view with no opinion service, the reply path adds nothing: neither a permission nor a position."""
     from core.brain.inference_gate import InferenceGate
 
     gate = InferenceGate()
@@ -85,15 +68,21 @@ def test_reply_path_carries_the_disposition_with_no_opinion_service():
     full = asyncio.run(
         gate._build_living_mind_context("what do you think about tabs vs spaces", "api")
     )
-    assert "HOLDING A VIEW" in compact
-    assert "HOLDING A VIEW" in full
+    for context in (compact, full):
+        assert "HOLDING A VIEW" not in context and "allowed to think" not in context
 
 
-def test_background_origins_do_not_pay_for_the_disposition():
+def test_what_she_holds_reaches_the_reply_path_as_her_record_has_it(tmp_path, monkeypatch):
     from core.brain.inference_gate import InferenceGate
+    from core.container import ServiceContainer
+    from core.epistemics.opinion_engine import OpinionEngine
 
-    gate = InferenceGate()
-    compact = asyncio.run(
-        gate._build_compact_living_mind_context("summarize this log", "maintenance")
-    )
-    assert "HOLDING A VIEW" not in compact
+    engine = OpinionEngine(db_path=tmp_path / "opinions.json")
+    asyncio.run(engine.form_opinion("Tabs are better than spaces", disposition="agree", bore_out=3, went_against=1))
+    monkeypatch.setattr(engine, "weigh_what_was_said", lambda *_a: None)
+    real_get = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get",
+                        lambda name, default=None: engine if name == "opinion_engine" else real_get(name, default=default))
+    full = asyncio.run(InferenceGate()._build_living_mind_context("Tabs are better than spaces, right?", "api"))
+    assert "Held on Tabs are better than spaces, right?: Tabs are better than spaces" in full
+    assert "67% (3 bore it out, 1 went against it)" in full

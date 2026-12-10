@@ -953,7 +953,6 @@ class _BuildsTheLivingContext:
             _record_inference_degradation,
             inspect,
             logger,
-            standing_disposition,
         )
 
 
@@ -1088,15 +1087,21 @@ class _BuildsTheLivingContext:
             )
             logger.debug("Phenomenology injection unavailable: %s", exc)
 
-        # A position she formed before this conversation wins. Absent one, she
-        # still gets the standing disposition — she is entitled to a view on a
-        # subject she is meeting for the first time, and that entitlement must
-        # not depend on the opinion service being up.
+        # What she holds on the subject, as her record has it: weighed against what was just said, or formed now from
+        # what she believes where the turn asks for her view (OpinionEngine.as_held_now). Readings, and nothing on
+        # whether a view is hers to give: that was said to her model every turn until 10 December 2026.
         held_position = ""
         try:
             topic_hint = self._topic_hint_from_prompt(prompt)
             opinion_engine = ServiceContainer.get("opinion_engine", default=None)
-            if opinion_engine and topic_hint and hasattr(opinion_engine, "get_context_injection"):
+            if opinion_engine and topic_hint and self._origin_is_user_facing(origin) and hasattr(opinion_engine, "as_held_now"):
+                from core.language.her_view import asks_for_her_view
+
+                opinion_context = await opinion_engine.as_held_now(
+                    topic_hint, prompt, view_asked_for=bool(asks_for_her_view(prompt)),
+                )
+                held_position = str(opinion_context or "").strip()[:400]
+            elif opinion_engine and topic_hint and hasattr(opinion_engine, "get_context_injection"):
                 opinion_context = await _resolve(opinion_engine.get_context_injection(topic_hint))
                 held_position = str(opinion_context or "").strip()[:400]
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
@@ -1106,12 +1111,8 @@ class _BuildsTheLivingContext:
                 action="omitted unavailable living-mind context signal and continued prompt assembly",
             )
             logger.debug("Opinion injection unavailable: %s", exc)
-        if held_position or self._origin_is_user_facing(origin):
-            segments.add(
-                "opinion",
-                f"## {'HELD POSITIONS' if held_position else 'HOLDING A VIEW'}\n"
-                f"{standing_disposition(held_position)}",
-            )
+        if held_position:
+            segments.add("opinion", f"## HELD POSITIONS\n{held_position}")
 
         try:
             if self._origin_is_user_facing(origin):
