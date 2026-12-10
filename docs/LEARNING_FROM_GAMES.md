@@ -104,3 +104,22 @@ The older Pong and 2048 videos show different recorded tasks.
 
 [Game practice tests](../tests/test_she_practises_between_games.py) ·
 [Recorded demonstrations](DEMOS_AND_RELATED_WORK.md#the-seven-recordings)
+
+## Carrying observations into action in a physics world
+
+Rockstar describes using terrain and obstacle observations to change how a
+horse moves. ARK's DevKit exposes candidate targeting separately from the
+creature's response. Subnautica players describe Stalkers picking up both
+salvage and camera drones. The transferable idea is to look for things by
+what the body can do with them and to check the conditions again at action
+time. [Rockstar's GDC talk](https://media.gdcvault.com/GDC%2B2021/making_horses_gdc2021.pdf)
+· [ARK DevKit controller reference](https://hypernatrema.com/ark/devkit/reference/creature-ai)
+· [Subnautica community observations](https://forums.unknownworlds.com/discussion/154137/stalker-tooth-tip-for-any-newbies)
+
+Aura's World Forge now offers a read-only grasp scan. It tests the current
+body's reach and a clear ray to each candidate. Grasp checks the geometry
+again. The scan reports a surface contact point and simulation tick.
+Walking also checks the upward contact normal at terrain edges, where a
+ray beneath the body's center can miss the supporting face. These paths
+run on the hosted simulator's realized geometry.
+[Embodiment tests](../tests/test_worlds_embodied.py)

@@ -439,6 +439,21 @@ def test_navigation_waits_for_a_supported_stop_inside_the_goal(height, vx):
     assert agent.grounded() and world.is_at_rest(agent.body.body_id)
 
 
+def test_support_beside_the_centre_ray_is_current_geometry_including_after_reload():
+    world = _flat_world()
+    world.add_body(Body("ledge", "box", (0.52, 0, 0.5), (0, 0, 0), mass=0, half_extents=(0.5, 1, 0.5)))
+    agent = EmbodiedAgent.spawn(world, None, position=(0.0, 0.0, 1.449))
+    world.step()
+    assert agent.raycast(direction=(0.0, 0.0, -1.0), max_distance=0.6) is None
+    assert agent.grounded() and agent._has_arrival_support(agent.body)
+
+    reopened = PhysicsWorld.from_dict(world.to_dict())
+    recovered = EmbodiedAgent(reopened, None)
+    assert recovered._has_arrival_support(recovered.body)
+    world.remove_body("ledge")
+    assert not agent.grounded() and not agent._has_arrival_support(agent.body)
+
+
 async def test_world_forge_cross_checks_the_realized_scene_without_mutating_it(host):
     from core.skills.world_forge import WorldForgeSkill
 
@@ -503,6 +518,41 @@ def test_clearance_checks_the_footprint_and_leaves_room_beneath_overhangs():
     assert geometry.crossing((0, 0), (2, 0), 0, 0) == 0.0
     assert geometry.crossing((0, 1), (2, 1), 0, 0) is None
     assert geometry.crossing((1, 1.4), (1, 1.4), 0, 0) is None
+
+
+async def test_world_skill_senses_only_current_reachable_objects_and_rechecks_pickup(host):
+    from core.skills.world_forge import WorldForgeSkill
+
+    await host.create_world("reach", seed=41, size=8, theme="arena")
+    spawned = await host.spawn_agent("reach")
+    x, y, z = spawned["position"]
+    for body_id, offset in (("hidden", (1.25, 0, 0)), ("clear", (0, 1.25, 0)), ("distant", (0, 2.5, 0))):
+        await host.conjure_body("reach", {
+            "body_id": body_id, "shape": "sphere", "mass": 1, "radius": 0.18,
+            "at": tuple(a + b for a, b in zip((x, y, z), offset, strict=True)),
+        })
+    await host.conjure_body("reach", {
+        "body_id": "divider", "shape": "box", "mass": 0, "at": (x + 0.65, y, z),
+        "half_extents": (0.1, 0.4, 0.4),
+    })
+    world = host.load_world("reach")
+    skill = WorldForgeSkill()
+    common = {"action": "agent", "world_id": "reach"}
+    starting = world.to_document()
+    response = await skill.execute({**common, "command": "grasp_candidates"}, {})
+    assert response["ok"] and not response["durable"]
+    assert response["tick"] == world.physics.tick
+    assert [item["body_id"] for item in response["candidates"]] == ["clear"]
+    assert world.to_document() == starting
+
+    refused = await skill.execute({**common, "command": "grasp", "body_id": "hidden"}, {})
+    assert refused["ok"] is False and refused["holding"] is None
+
+    await host.banish_body("reach", "divider")
+    response = await skill.execute({**common, "command": "grasp_candidates"}, {})
+    assert {item["body_id"] for item in response["candidates"]} == {"clear", "hidden"}
+    accepted = await skill.execute({**common, "command": "grasp", "body_id": "hidden"}, {})
+    assert accepted["ok"] and accepted["holding"] == "hidden"
 
 
 async def test_a_preview_is_read_only_and_an_old_observation_cannot_move_the_agent(host):

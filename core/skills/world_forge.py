@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from core.skills.action_scope import action_effect_scope
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -47,6 +48,7 @@ WorldAction = Literal[
 AgentCommand = Literal[
     "proprioception",
     "look",
+    "grasp_candidates",
     "walk",
     "jump",
     "grasp",
@@ -169,6 +171,7 @@ def _simulation_capabilities() -> dict[str, Any]:
             "continuous_axis_aligned_box_contact": True,
             "continuous_sphere_through_static_box_detection": True,
             "frame_correct_raycast": True,
+            "grasp_candidate_sensing": True,
             "independent_reference_scan": True,
             "position_feedback_for_navigation": True,
             "static_route_preview": True,
@@ -203,7 +206,8 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
         "Create and inhabit persistent spatial physics worlds: procedural terrain, "
         "translational dynamics plus rotational sphere dynamics (gravity, collisions, "
         "friction), an embodied agent "
-        "body (walk, look via raycasts with optional MuJoCo cross-check, jump, grasp, throw, navigate), "
+        "body (walk, look via raycasts with optional MuJoCo cross-check, jump, scan for reachable objects, "
+        "grasp, throw, navigate), "
         "counterfactual world-forking, embodied practice with scored tasks, and "
         "full authorship: conjure and banish bodies, sculpt terrain, raise "
         "walls/towers/stairs, and choose the gravity. Worlds survive restarts "
@@ -220,7 +224,8 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
     }
     ACTION_SUBCOMMAND_SCOPES = {
         "agent": ("command", {
-            "proprioception": "read_only", "look": "read_only", "plan_route": "read_only",
+            "proprioception": "read_only", "look": "read_only", "grasp_candidates": "read_only",
+            "plan_route": "read_only",
         }),
     }
     input_model = WorldForgeInput
@@ -357,8 +362,8 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
                     request.command,
                     **forwarded,
                 )
-                mutating = (request.command not in {"proprioception", "look", "plan_route"}
-                            and result.get("navigation", {}).get("status") != "stale_plan")
+                scope = action_effect_scope(self, action, self.effect_scope, arguments=values)
+                mutating = scope != "read_only" and result.get("navigation", {}).get("status") != "stale_plan"
                 return {
                     "action": action,
                     "durable": mutating,

@@ -442,7 +442,7 @@ class WorldHost:
         self, world_id: str, agent_id: str, command: str, **kwargs: Any
     ) -> dict[str, Any]:
         """Execute one embodied action and journal it. Commands:
-        proprioception | look | plan_route | walk | jump | grasp | throw | navigate."""
+        proprioception | look | grasp_candidates | plan_route | walk | jump | grasp | throw | navigate."""
         world_id = self._validate_id(world_id)
         agent_id = self._validate_id(agent_id)
         command = str(command or "").strip().lower()
@@ -466,6 +466,11 @@ class WorldHost:
                 return {"ok": True, "observations": await asyncio.to_thread(
                     agent.look, rays=rays, max_distance=distance,
                 )}
+
+            if command == "grasp_candidates":
+                candidate_sensor = world.clone().agent(agent_id).grasp_candidates
+                candidates = await _world_computation(f"scan grasp candidates {world_id}/{agent_id}", candidate_sensor)
+                return {"ok": True, "tick": world.physics.tick, "candidates": candidates}
 
             if command == "plan_route":
                 plan = await _world_computation(

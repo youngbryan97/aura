@@ -116,7 +116,9 @@ class EmbodiedAgent:
     # ── proprioception ─────────────────────────────────────────
 
     def grounded(self) -> bool:
-        """Standing on something: a support contact within epsilon below."""
+        """Couple movement to measured support, with a small floor probe for locomotion."""
+        if self.world.has_upward_contact(self.state.agent_id):
+            return True
         hit = self.raycast(direction=(0.0, 0.0, -1.0), max_distance=AGENT_RADIUS + _GROUND_EPSILON)
         return hit is not None
 
@@ -281,8 +283,44 @@ class EmbodiedAgent:
         body.sleeping = False
         return True
 
+    def grasp_candidates(
+        self, *, checkpoint: Callable[[], None] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Sense the current bodies that satisfy the same contact check as grasp."""
+        if self.state.held_body is not None:
+            return []
+        candidates = []
+        for target in self.world.bodies.values():
+            if checkpoint is not None:
+                checkpoint()
+            if target.is_static or target.mass > _GRASP_MAX_MASS:
+                continue
+            hit = self._grasp_contact(target)
+            if hit is not None:
+                candidates.append((hit.distance, target.body_id, hit))
+        return [hit.to_dict() for _, _, hit in sorted(candidates)]
+
+    def _grasp_contact(self, target: Body) -> RayHit | None:
+        origin = self.body.position
+        offset = target.position - origin
+        gap = float(np.linalg.norm(offset))
+        if target.body_id == self.state.agent_id or not 1e-9 < gap <= _GRASP_RANGE:
+            return None
+        direction = offset / gap
+        distance = self._intersect(origin, direction, target)
+        if distance is None or not 1e-9 < distance <= gap:
+            return None
+        for body in self.world.bodies.values():
+            if body.body_id in (self.state.agent_id, target.body_id):
+                continue
+            blocker = self._intersect(origin, direction, body)
+            if blocker is not None and 0.0 < blocker <= distance:
+                return None
+        contact = origin + direction * distance
+        return RayHit(target.body_id, distance, contact.tolist())
+
     def grasp(self, body_id: str) -> bool:
-        """Pick up a nearby, light, dynamic body (kinematic carry)."""
+        """Pick up a nearby, light, dynamic body with a clear approach ray."""
         if self.state.held_body is not None:
             raise PhysicsError(f"already holding '{self.state.held_body}'")
         target = self.world.body(body_id)
@@ -290,8 +328,7 @@ class EmbodiedAgent:
             raise PhysicsError(f"'{body_id}' is static")
         if target.mass > _GRASP_MAX_MASS:
             raise PhysicsError(f"'{body_id}' is too heavy to carry")
-        gap = float(np.linalg.norm(target.position - self.body.position))
-        if gap > _GRASP_RANGE:
+        if self._grasp_contact(target) is None:
             return False
         self.state.held_body = body_id
         self._carry_held_body()
@@ -499,8 +536,4 @@ class EmbodiedAgent:
         """Use a measured support contact or an exactly touching surface at spawn."""
         if self.raycast(direction=(0.0, 0.0, -1.0), max_distance=math.nextafter(body.radius, math.inf)):
             return True
-        return self.grounded() and any(
-            (contact.body_a == body.body_id and contact.normal[2] < 0.0)
-            or (contact.body_b == body.body_id and contact.normal[2] > 0.0)
-            for contact in self.world.last_contacts
-        )
+        return self.world.has_upward_contact(body.body_id, include_unrecorded=True)

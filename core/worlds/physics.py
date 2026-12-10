@@ -414,15 +414,36 @@ class PhysicsWorld:
         return [(bodies[i], bodies[j]) for i, j in sorted(pairs)]
 
     def _detect_contacts(self) -> list[Contact]:
-        contacts: list[Contact] = []
-        for a, b in self._candidate_pairs():
-            if (a.shape == "box" and a.oriented) or (b.shape == "box" and b.oriented):
-                contacts.extend(self._oriented_pair_contacts(a, b))
-            else:
-                contact = self._pair_contact(a, b)
-                if contact is not None:
-                    contacts.append(contact)
-        return contacts
+        return [contact for a, b in self._candidate_pairs() for contact in self._contacts_between(a, b)]
+
+    def _contacts_between(self, a: Body, b: Body) -> list[Contact]:
+        if (a.shape == "box" and a.oriented) or (b.shape == "box" and b.oriented):
+            return self._oriented_pair_contacts(a, b)
+        contact = self._pair_contact(a, b)
+        return [contact] if contact is not None else []
+
+    def has_upward_contact(self, body_id: str, *, include_unrecorded: bool = False) -> bool:
+        """Check current geometry for an upward surface normal on this body."""
+        body = self.body(body_id)
+        witnessed = {
+            contact.body_b if contact.body_a == body_id else contact.body_a
+            for contact in self.last_contacts
+            if (contact.body_a == body_id and contact.normal[2] < 0.0)
+            or (contact.body_b == body_id and contact.normal[2] > 0.0)
+        }
+
+        def supports(other: Body) -> bool:
+            return any(contact.normal[2] < 0.0 for contact in self._contacts_between(body, other))
+
+        if any(supports(other) for name in witnessed if (other := self.bodies.get(name)) is not None):
+            return True
+        if include_unrecorded:
+            # Loaded and newly edited scenes may have no contact receipts yet.
+            for a, b in self._candidate_pairs():
+                other = b if a is body else a if b is body else None
+                if other is not None and other.body_id not in witnessed and supports(other):
+                    return True
+        return False
 
     def _oriented_pair_contacts(self, a: Body, b: Body) -> list[Contact]:
         """Manifold contacts for pairs involving an oriented box (SAT)."""
