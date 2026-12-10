@@ -592,16 +592,19 @@ def a_place_to_go(run: Any, moves: Any, hers: Any, at: float,
 async def _used(hands: Any, run: Any, moves: Any, control: Any, spot: _Spot) -> bool:
     try:
         if control.key == "the pointer":
-            await hands.click(*moves.share(spot.x, spot.y))
+            if await hands.click(*moves.share(spot.x, spot.y)) is False:
+                return False
             run.last_click = time.monotonic()
         elif control.key == getattr(run, "held", "") or control.key in run.letting_go:
             return False
         elif hasattr(hands, "down"):
-            await hands.down(control.key)
+            if await hands.down(control.key) is False:
+                return False
             held = HELD_FOR_S if control.act.split()[0].lower() in _HELD_ACTS else PRESSED_FOR_S
             run.letting_go[control.key] = time.monotonic() + held
         else:
-            await hands.tap(control.key)
+            if await hands.tap(control.key) is False:
+                return False
     except (RuntimeError, OSError, ValueError, TypeError, AttributeError) as why:
         logger.debug("using %s on a thing failed: %s", control.key, why)
         return False

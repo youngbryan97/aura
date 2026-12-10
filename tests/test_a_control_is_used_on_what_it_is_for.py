@@ -78,6 +78,34 @@ async def test_beside_a_door_she_presses_the_key_that_opens_doors_and_sees_it_di
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("instruction", "key"), [
+    ("Click on the doors to open them.", "click"),
+    ("Press the SPACE BAR to open doors.", "down"),
+])
+async def test_a_refused_input_cannot_teach_an_object_interaction(instruction, key, monkeypatch):
+    token = THE_GUIDE.set(_guide(instruction))
+    try:
+        hands = _Hands()
+        attempts = []
+
+        async def refused(*args):
+            attempts.append(args)
+            return False
+
+        monkeypatch.setattr(hands, key, refused)
+        target = _thing(2, 5, 128.0, 200.0)
+        moves, hers, run = _world([_thing(1, 1, 100.0, 200.0), target])
+        assert not await use_controls_on_things(hands, run, moves, hers, [], 1.0)
+        assert len(attempts) == 1
+        target.w = 7.0
+        assert run.using.judged(moves, None, 1.0 + JUDGED_AFTER_S) is None
+        assert not run.using.last and not run.using.worked and not run.using.nothing
+        assert not run.input_key_downs and not run.letting_go and not run.last_click
+    finally:
+        THE_GUIDE.reset(token)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("lost_to", ["occlusion", "stale_measurement", "new_screen", "return_to_screen"])
 async def test_missing_or_unrelated_activity_cannot_teach_an_interaction_outcome(lost_to):
     token = THE_GUIDE.set(_guide("Press the SPACE BAR to open doors."))
