@@ -1003,6 +1003,21 @@ class ClosedCausalLoop:
             "cross_timescale_fe": float(values[7]),
         }
 
+    def _record_phi_observation(self, current_x: np.ndarray, mesh: Any, phi_core: Any, hphi: Any) -> bool:
+        """Record one cycle with a shared completed mesh frame, off the event loop."""
+        published = getattr(mesh, "get_completed_field_snapshot", None)
+        frame = published() if callable(published) else None
+        if phi_core is not None:
+            if frame is not None:
+                phi_core.record_completed_mesh_state(mesh, *frame)
+            phi_core.record_state(current_x, cognitive_values=self._build_phi_core_cognitive_values(current_x))
+        if hphi is not None and frame is not None and len(frame[1]) >= 4096:
+            cog_aff = np.zeros(16, dtype=np.float64)
+            cog_aff[: min(len(current_x), 16)] = current_x[:16]
+            hphi.record_snapshot(cog_aff, frame[1])
+            return True
+        return False
+
     @staticmethod
     def _proof_run_active() -> bool:
         """Keep expensive consciousness maintenance off active proof lanes."""
@@ -1144,28 +1159,14 @@ class ClosedCausalLoop:
 
                 phi_core = ServiceContainer.get("phi_core", default=None)
                 hphi = ServiceContainer.get("hierarchical_phi", default=None)
-                mesh_field = None
+                hphi_sampled = False
                 if phi_core is not None or hphi is not None:
                     mesh = ServiceContainer.get("neural_mesh", default=None)
-                    published = getattr(mesh, "get_completed_field_snapshot", None)
-                    frame = published() if callable(published) else None
-                    if frame is not None:
-                        tick, mesh_field = frame
-                        if phi_core is not None:
-                            phi_core.record_completed_mesh_state(mesh, tick, mesh_field)
-
+                    hphi_sampled = await asyncio.to_thread(self._record_phi_observation, current_x, mesh, phi_core, hphi)
                 if phi_core is not None:
-                    cognitive_vals = self._build_phi_core_cognitive_values(current_x)
-                    phi_core.record_state(current_x, cognitive_values=cognitive_vals)
                     self._maybe_schedule_phi_core_refresh(phi_core)
-
-                # Both measurements now use the same published mesh frame.
-                if hphi is not None:
-                    if mesh_field is not None and len(mesh_field) >= 4096:
-                        cog_aff = np.zeros(16, dtype=np.float64)
-                        cog_aff[: min(len(current_x), 16)] = current_x[:16]
-                        hphi.record_snapshot(cog_aff, mesh_field)
-                        self._maybe_schedule_hierarchical_phi_refresh(hphi)
+                if hphi_sampled:
+                    self._maybe_schedule_hierarchical_phi_refresh(hphi)
             except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
                 _emit_closed_loop_fault(
                     exc,

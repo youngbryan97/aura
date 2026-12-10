@@ -976,3 +976,25 @@ def test_phi_records_only_fresh_completed_mesh_frames():
     assert phi.record_completed_mesh_state(mesh, next_tick, next_field)
     assert phi.get_status()["mesh_history_length"] == 2
     assert all(column >= mesh.cfg.association_end for column, _ in phi.get_status()["mesh_sampled_cells"])
+
+
+def test_phi_cannot_publish_a_measurement_from_a_replaced_mesh(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.consciousness.phi_core import MIN_HISTORY_FOR_TPM, PhiCore
+
+    config = SimpleNamespace(association_end=24, columns=32, neurons_per_column=4)
+    old_mesh, new_mesh = SimpleNamespace(cfg=config), SimpleNamespace(cfg=config)
+    field = np.arange(config.columns * config.neurons_per_column, dtype=float)
+    phi = PhiCore()
+    for tick in range(1, MIN_HISTORY_FOR_TPM + 2):
+        assert phi.record_completed_mesh_state(old_mesh, tick, field * (tick % 3))
+
+    def partition_after_mesh_changes(*args, **kwargs):
+        phi.record_completed_mesh_state(new_mesh, 1, field)
+        return 0.1
+
+    monkeypatch.setattr(phi, "_phi_for_bipartition_generic", partition_after_mesh_changes)
+    assert phi.compute_mesh_phi() is None
+    assert phi.get_status()["mesh_history_length"] == 1
+    assert phi._mesh_last_result is None

@@ -586,6 +586,7 @@ class PhiCore:
         self._mesh_state_visits: np.ndarray = np.ones(n_mesh_states, dtype=np.float32)
         self._mesh_last_result: PhiResult | None = None
         self._mesh_observation_lock = checked_lock("phi_core.mesh_observation")
+        self._mesh_epoch = 0
         self._mesh_sampling_cells: tuple[tuple[int, int], ...] = ()
         self._mesh_bipartitions = self._precompute_bipartitions(n_nodes=n_mesh_nodes)
         self._mesh_bit_tables = self._precompute_bit_tables(
@@ -730,6 +731,7 @@ class PhiCore:
             if tick <= 0 or (mesh is previous_mesh and tick <= previous_tick):
                 return False
             if mesh is not previous_mesh or cells != self._mesh_sampling_cells:
+                self._mesh_epoch += 1
                 self._mesh_state_history.clear()
                 self._mesh_state_visits.fill(1.0)
                 self._mesh_medians.fill(0.0)
@@ -1022,6 +1024,7 @@ class PhiCore:
         with self._mesh_observation_lock:
             history = tuple(self._mesh_state_history)
             visits = self._mesh_state_visits.copy()
+            epoch = self._mesh_epoch
         if len(history) <= MIN_HISTORY_FOR_TPM:
             return None
 
@@ -1070,7 +1073,10 @@ class PhiCore:
             all_partition_phis=all_phis,
             tpm_n_samples=transitions,
         )
-        self._mesh_last_result = result
+        with self._mesh_observation_lock:
+            if epoch != self._mesh_epoch:
+                return None
+            self._mesh_last_result = result
 
         logger.debug(
             "PhiCore (mesh): φs=%.5f, complex=%s, MIP=%s (n=%d transitions)",

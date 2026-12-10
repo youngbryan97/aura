@@ -497,6 +497,7 @@ async def test_a_held_task_does_not_answer_for_what_the_person_has_just_asked(se
 
 @pytest.mark.asyncio
 async def test_closed_loop_measures_completed_mesh_once_per_tick(monkeypatch, service_container):
+    from threading import get_ident
     from unittest.mock import AsyncMock
 
     from core.consciousness.neural_mesh import NeuralMesh
@@ -506,6 +507,14 @@ async def test_closed_loop_measures_completed_mesh_once_per_tick(monkeypatch, se
     service_container.register_instance("neural_mesh", mesh)
     service_container.register_instance("phi_core", phi)
     loop = ClosedCausalLoop()
+    loop_thread = get_ident()
+    record = phi.record_completed_mesh_state
+
+    def observe(*args):
+        assert get_ident() != loop_thread
+        return record(*args)
+
+    monkeypatch.setattr(phi, "record_completed_mesh_state", observe)
     monkeypatch.setattr(loop, "_get_substrate", AsyncMock(return_value=SimpleNamespace(x=np.zeros(64))))
     monkeypatch.setattr(loop, "_maybe_schedule_phi_core_refresh", lambda _core: None)
     await loop.step()
