@@ -81,13 +81,13 @@ def test_delayed_reader_keeps_a_contiguous_suffix_within_its_budget(tmp_path):
     scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
     store.record_exchange("Old", "Yes", cid="old", **scope)
     store.record_exchange("Large", "Long reply " * 10_000, cid="large", **scope)
-    store.record_exchange("🦦", "Yes", cid="short", **scope)
+    store.record_exchange("\U0001F9A6", "Yes", cid="short", **scope)
     store.record_exchange("Now", "Okay", cid="anchor", **scope)
     arguments = dict(exchange_id="anchor", revision=1, user="Now", reply="Okay", limit=8, **scope)
 
     window = store.get_delivered_exchange_window(**arguments, max_context_chars=11)
     assert [(row.exchange_id, row.user, row.reply) for row in window] == [
-        ("short", "🦦", "Yes"), ("anchor", "Now", "Okay"),
+        ("short", "\U0001F9A6", "Yes"), ("anchor", "Now", "Okay"),
     ]
     assert store.get_delivered_exchange_window(**arguments, max_context_chars=10) == window[-1:]
     assert store.get_delivered_exchange_window(**arguments, max_context_chars=2) == window[-1:]
