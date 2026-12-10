@@ -50,10 +50,14 @@ def test_coupled_decisions_preserve_adversarial_order():
     assert reversed_order.policy[1].action({"second": 1}) == 1
 
 
-def test_a_large_final_axis_is_eliminated_against_each_admitted_prior_choice():
+@pytest.mark.parametrize("expand", [False, True])
+def test_a_large_final_axis_is_eliminated_against_each_admitted_prior_choice(expand):
     target = PLUS(N(10**24), TIMES(N(3), V("first")))
-    offset = MINUS(V("response"), target)
-    reward = PLUS(TIMES(offset, offset), V("first"))
+    choice = V("response")
+    offset = MINUS(choice, target)
+    square = (PLUS(MINUS(TIMES(choice, choice), TIMES(N(2), TIMES(choice, target))), TIMES(target, target))
+              if expand else TIMES(offset, offset))
+    reward = PLUS(square, V("first"))
     payoff = OpenFloorProgram.from_expression(reward, ("first", "response"))
     early = FloorDecision("first", "max", range(-1, 2))
     late = FloorDecision("response", "min", range(0, 10**26))
