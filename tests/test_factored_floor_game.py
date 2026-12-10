@@ -50,6 +50,24 @@ def test_coupled_decisions_preserve_adversarial_order():
     assert reversed_order.policy[1].action({"second": 1}) == 1
 
 
+def test_a_large_final_axis_is_eliminated_against_each_admitted_prior_choice():
+    target = PLUS(N(10**24), TIMES(N(3), V("first")))
+    offset = MINUS(V("response"), target)
+    reward = PLUS(TIMES(offset, offset), V("first"))
+    payoff = OpenFloorProgram.from_expression(reward, ("first", "response"))
+    early = FloorDecision("first", "max", range(-1, 2))
+    late = FloorDecision("response", "min", range(0, 10**26))
+
+    solved = solve_factored_floor_game((early, late), payoff, fuel=2000, max_table_entries=16)
+    assert solved.unresolved is None and solved.value == 1
+    assert solved.possible_sequences == 3 * 10**26
+    assert solved.largest_separator == 1 and solved.peak_table_entries <= 16
+    assert solved.payoff_evaluations < 30
+    for first in early.choices:
+        assert solved.next_action((first,)) == ("response", 10**24 + 3 * first)
+    assert solved.next_action(()) == ("first", 1)
+
+
 def test_overlapping_factors_match_exhaustive_minimax():
     scope = ("allocation", "demand", "response")
     decisions = (
@@ -362,14 +380,14 @@ async def test_the_chat_floor_can_prove_the_current_turn_when_the_policy_exceeds
     from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
     from interface.routes.chat_preflight import _read_native_chat_answer
 
-    message = "max x in [0,39] min y in [0,39]: x*y % 17"
+    message = "max x in [0,519] min y in [0,39]: x*y % 17"
     raw = read_quantified_integer_problem(message)
     request = FloorProblemRequest.model_validate(raw)
     result = solve_floor_problem(request)
     assert floor_receipt_matches(result, request)
     assert result["status"] == "proved" and result["proof_scope"] == "current_position"
     assert result["value"] == 0 and result["next_action"] == ("x", 0)
-    assert result["payoff_evaluations"] < 100 < int(result["possible_sequences"])
+    assert result["payoff_evaluations"] < 600 < int(result["possible_sequences"])
 
     response = await _read_native_chat_answer(message, None, floor_only=True)
     assert response is not None and response.status == "floor_proved"

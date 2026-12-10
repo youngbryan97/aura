@@ -239,6 +239,41 @@ def solve_factored_floor_game(
                                reduction_rows, meter.used, max(peak_table_entries, len(policy)),
                                largest_separator, None, decisions, payoff, observed_prefix)
 
+    def reduce_last_axis(program: OpenFloorProgram, positions: tuple[int, ...]) -> bool:
+        """Keep the conditional policy while eliminating its large final choice exactly."""
+        nonlocal abstract_factors, payoff_evaluations, largest_separator, table_entries
+        earlier, index = positions[:-1], positions[-1]
+        decision, choices = decisions[index], domains[index]
+        if uses[decision.name] != 1 or not isinstance(choices, (range, IntegerProgressions)):
+            return False
+        count = math.prod(sizes[position] for position in earlier)
+        if table_entries + 2 * count > max_table_entries:
+            return False
+        observed = tuple(names[position] for position in earlier)
+        base = {name: fixed.get(name, 0) for name in payoff.scope if name != decision.name}
+        values, choices_by_row = {}, {}
+        for row in rows(earlier):
+            meter.step()
+            settled = piecewise_integer_extremum(
+                program, choices, name=decision.name, fixed=base | dict(zip(observed, row, strict=True)),
+                maximize=decision.objective == "max", meter=meter,
+            )
+            if settled is None:
+                return False
+            value, assignment, witnessed = settled
+            payoff_evaluations += witnessed
+            values[row], choices_by_row[row] = value, assignment[decision.name]
+        reserve(2 * count)
+        store(_Factor(earlier, values))
+        first = next(iter(choices_by_row.values()))
+        if all(choice == first for choice in choices_by_row.values()):
+            table_entries -= count - 1
+            observed, choices_by_row = (), {(): first}
+        rules[index] = FloorDecisionRule(decision.name, observed, MappingProxyType(choices_by_row))
+        abstract_factors += 1
+        largest_separator = max(largest_separator, len(earlier))
+        return True
+
     def materialize(
         term: Code, needed: frozenset[str], positions: tuple[int, ...],
     ) -> FloorGameResult | None:
@@ -301,6 +336,8 @@ def solve_factored_floor_game(
                     )
                     if piecewise is not None:
                         return whole_result(*piecewise)
+            if len(positions) > 1 and reduce_last_axis(OpenFloorProgram(term, payoff.scope), positions):
+                return None
             raise FloorResourceLimit("the payoff factor could not be reduced and exceeds its entry budget")
         reserve(count)
         table = {}
@@ -362,6 +399,8 @@ def solve_factored_floor_game(
             meter.step()
             bucket = buckets[index]
             if not bucket:
+                if index in rules:
+                    continue
                 reserve(1)
                 selected = independent_choices.get(index)
                 if selected is None:
