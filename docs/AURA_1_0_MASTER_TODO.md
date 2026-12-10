@@ -9440,9 +9440,24 @@ needs her 27B free (her app down, or her app's own influence trials).
         are no such game left off it (main 18), 23 of 43 in all (main 18). Open: a game asked for by its name alone is
         chosen onto no kit; capture by surrounding, the board's size or where pieces begin, read from a rules page, are
         often missed; pairs, sliding tiles and swaps that line up three are not yet operations of the game piece.
+      - 10 December: the reckon kit's sums are looked up and read off the pages found, and her model is not
+        asked for them (core/making/sums_looked_up.py, core/reasoning/mathematics_as_written.py,
+        core/reasoning/formulas_on_a_page.py). A formula is read as a page writes it, in plain type, TeX or type
+        set above and below the line, and kept only where a worked example on its page or another site giving
+        the same relation under its own names bears it out. What it works out must follow from what was asked,
+        by her inference reader. Sealed on 31 requests written before any of the readers (live web lookups,
+        graded on three sets of inputs each within 0.5%): 10 of 26 that work something out got sums that work,
+        and 5 of 5 that do not built none. Of the 16 missed, 10 had no formula borne out (compound interest,
+        Celsius to Fahrenheit, kilometres to miles, the hypotenuse, a BMI). 6 were borne out and wrong for what
+        was asked, and an app built on them gives wrong answers: a mortgage calculator that works out the number
+        of months, a tip split, sales tax, an appliance's cost, a break-even point, and calories to kilojoules
+        read as small calories. Which of a page's quantities a request wants worked out is the open part. Where
+        none is borne out, the request goes on to the hand-made path, and there her model still writes the
+        program and its sums. What her model's sums score on the same 31 is not measured yet: that needs each
+        built app run on the same inputs by the same grader.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
-      something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
-      still her model's.
+      something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
+      formula no page bears out is made by hand, and its sums are her model's.
     - 9 December, Bryan, of her builds beside a coding agent's: "why doesnt Aura code to this depth and precision and
       specificity?" Worked through by hand, her plant tracker's last seven failures were three faults of the program (its
       icon never drawn, and "Add Plant" opening the form where "Save" adds the plant), two tests no program can pass, and

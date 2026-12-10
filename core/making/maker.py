@@ -473,8 +473,10 @@ class _Maker:
         read from what was asked by her own system (core/making/what_a_game_is_made_of.py), and so is a game on a board; her
         model fills in none of either. What an app that keeps things keeps is read by her own readers as well
         (core/making/what_an_app_keeps.py), and so is what it works out of it (core/making/what_an_app_works_out.py), which
-        the engine works out. For an app that only works something out of what is put in her model still says what it is
-        made of, a gap left open. Where nothing can be had of what it is made of, or the kit cannot begin it, it is made as before."""
+        the engine works out. For an app that only works something out of what is put in, what it works out is looked up and
+        read where a page bears it out (core/making/sums_looked_up.py). Where nothing can be had of what it is made of, or
+        the kit cannot begin it, it is made as before, by hand, and there her model writes it: for a reckon request whose
+        formula no page bears out, that is a gap left open."""
         if self.browser is None:
             return design
         if kit.name == "world":
