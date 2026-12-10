@@ -2318,11 +2318,15 @@ async def test_endpoint_type_requests_an_address_without_selecting_a_network_act
 
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", do_not_dispatch)
     monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    for request in ("Ping the weather API for me.", "Ping the water quality monitoring API.",
+                    "Ping the gearbox diagnostics endpoint."):
+        with _owned_turn(), bind_turn(TurnOutcome()):
+            result = await chat_bound_operation.run_bound_operation(request)
+            assert json.loads(result.body)["binding_capability"] == registration.name
+            assert json.loads(result.body)["status"] == "operation_arguments_open"
     with _owned_turn(), bind_turn(TurnOutcome()):
-        result = await chat_bound_operation.run_bound_operation("Ping the weather API for me.")
-        assert json.loads(result.body)["binding_capability"] == registration.name
-        assert json.loads(result.body)["status"] == "operation_arguments_open"
         assert await chat_bound_operation.run_bound_operation("Ping Janice about the weather.") is None
+        assert await chat_bound_operation.run_bound_operation("Ping the diagnostics API after deleting the logs.") is None
 
 
 @pytest.mark.asyncio
@@ -2703,3 +2707,28 @@ async def test_operation_group_resumes_all_members_across_durable_followups(monk
     assert attempted[2][1]["panel"] == "cedar panel"
     replayed = await submit("3 seconds.", final, reply_to=second)
     assert replayed["turn_id"] == completed["turn_id"] and len(attempted) == len(expected)
+
+
+
+def test_declared_duration_designation_binds_exact_units_without_releasing_the_command():
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.skills.sovereign_terminal import TerminalInput
+
+    given, operation, gap = bind_exact_literal_action(TerminalInput, "Execute `pwd` with a time limit of 0.2 minutes.")
+    assert (given, operation, gap) == ({"command": "pwd", "action": "execute", "timeout": 12}, "execute", "")
+    for request in (
+        "Execute `pwd` with a time limit of 0.2 meters.",
+        "Execute `pwd` with a time limit of 0.2 minutes on another machine.",
+        "Execute `pwd` with a time limit of 12 seconds and a timeout of 8 seconds.",
+    ):
+        assert bind_exact_literal_action(TerminalInput, request)[0] is None
+
+
+def test_a_declared_notification_medium_keeps_the_required_arguments_open():
+    from core.cognition.located_arguments import read_located_action
+    from core.skills.notify_user import NotifyUserInput
+
+    given, operation, pending = read_located_action(NotifyUserInput, "Remind me with a desktop notification.")
+    assert given is None and operation == "remind"
+    assert pending is not None and pending.missing == {"delay", "message"}
+    assert read_located_action(NotifyUserInput, "Remind me with a remote desktop notification.") == (None, "", None)

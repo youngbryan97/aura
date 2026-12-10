@@ -305,6 +305,9 @@ def read_located_action(
         if contract.unresolved_nominal:
             covered.update(_unresolved_type_modifiers(value, contract))
         covered.update(word.i for pair in formats for word in pair)
+        medium = getattr(form, "literal_artifact_medium", "")
+        covered.update(word.i for word in descriptor.children if medium and word.lemma_ == medium
+                       and word.dep_ in {"compound", "amod"} and not tuple(word.children))
         covered.update(child.i for word in (object_, noun) for child in word.children
                        if child.dep_ == "det" and "Art" in child.morph.get("PronType"))
         covered.update(child.i for child in descriptor.children if child.dep_ == "poss"

@@ -62,7 +62,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 import numpy as np
 
 from core.engineering.units import QuantityInput, UnitMagnitude
-from core.language.english_grammar import held as grammar_is_loaded, parse
+from core.language.english_grammar import LARGE, PARSER, held as grammar_is_loaded, parse
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     denied_predicates,
@@ -433,24 +433,48 @@ def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
         (name, entry) for name, info in form.model_fields.items() for entry in _argument_metadata(info)
         if isinstance(entry, UnresolvedEndpoint)
     ]
-    written = _written_in(said)
-    if not contracts or written:
+    if not contracts or _written_in(said):
         return None
     document, _ = _read_as_asked(said)
+    first = _closed_endpoint_request(document, contracts)
+    if first is not None:
+        return first
+    predicates = {entry.predicate for _, entry in contracts}
+    if document is None or not document or document[0].text.casefold() not in predicates:
+        return None
+    document, _ = _read_as_asked(said, grammar=LARGE)
+    return _closed_endpoint_request(document, contracts)
+
+
+def _closed_endpoint_request(
+    document: Any, contracts: Sequence[tuple[str, UnresolvedEndpoint]],
+) -> tuple[str, str] | None:
     if document is None or len(tuple(document.sents)) != 1:
         return None
     root = next(document.sents).root
-    if requested_predicates(document) != {root.i} or the_verbs_asked_of_her(document.text) != [root.lemma_.casefold()]:
+    if requested_predicates(document) != {root.i}:
         return None
-    bindings = [
-        (name, contract) for name, contract in contracts if contract.predicate == root.lemma_
-        for noun in root.children if noun.dep_ in {"obj", "dobj"} and noun.lemma_.casefold() == contract.resource
-        and not any(word.pos_ in {"VERB", "AUX"} for word in noun.subtree)
-    ]
-    if len(bindings) != 1:
+    nouns = [word for word in root.children if word.dep_ in {"obj", "dobj"} and word.pos_ in {"NOUN", "PROPN"}]
+    if len(nouns) != 1:
         return None
-    name, contract = bindings[0]
-    return contract.predicate, name
+    noun, = nouns
+    nominal = set(noun.subtree)
+    if any(word != noun and word.dep_ not in {"det", "compound", "amod", "nummod"} for word in nominal):
+        return None
+    covered = {root, *nominal}
+    covered.update(word for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    for edge in root.children:
+        if edge.lemma_ != "for" or edge.dep_ not in {"prep", "dative"}:
+            continue
+        beneficiaries = tuple(edge.children)
+        if (len(beneficiaries) == 1 and beneficiaries[0].dep_ == "pobj" and beneficiaries[0].pos_ == "PRON"
+                and "1" in beneficiaries[0].morph.get("Person") and not tuple(beneficiaries[0].children)):
+            covered.update((edge, beneficiaries[0]))
+    if any(word not in covered and not (word.is_punct or word.is_space) for word in document):
+        return None
+    bindings = {(entry.predicate, name) for name, entry in contracts
+                if entry.predicate == root.lemma_.casefold() and entry.resource == noun.lemma_.casefold()}
+    return next(iter(bindings)) if len(bindings) == 1 else None
 
 
 def unresolved_transport_request(said: str, predicates: Collection[str]) -> PendingArguments | None:
@@ -678,14 +702,15 @@ def _nominal_name_address(head: Any) -> tuple[Any, tuple[Any, ...]] | None:
     return None
 
 
-def _read_as_asked(plain: str) -> tuple[Any | None, int]:
+def _read_as_asked(plain: str, *, grammar: str = PARSER) -> tuple[Any | None, int]:
     """The parse of some words, and how far on in it they begin. Where the first sentence has no verb at its root, they
     are read again as what she is asked to do: "Rename Paulo to Pablo" is read as three names, and in "you should rename
     Paulo to Pablo" it is something to do. They are kept as they were where the first word is no verb even then."""
-    doc = parse(plain)
+    doc = parse(plain) if grammar == PARSER else parse(plain, grammar)
     if doc is None or not plain[:1].isalpha() or next(iter(doc.sents)).root.pos_ in ("VERB", "AUX"):
         return doc, 0
-    again = parse(_ASKED_AS + plain[0].lower() + plain[1:])
+    phrased = _ASKED_AS + plain[0].lower() + plain[1:]
+    again = parse(phrased) if grammar == PARSER else parse(phrased, grammar)
     if again is not None and any(one.pos_ == "VERB" and one.idx == len(_ASKED_AS) for one in again):
         return again, len(_ASKED_AS)
     return doc, 0
@@ -2847,6 +2872,8 @@ def _addressed_arguments(
                 or one.reference or one.asks):
             continue
         roles = set(by_label.get(one.role_label, ())) | set(by_designation.get(one.role_designation, ()))
+        if one.measure is not None:
+            roles.update(by_designation.get(one.role_label, ()))
         for name in roles:
             mentions.setdefault(name, []).append(one)
 
@@ -3848,7 +3875,8 @@ def _covered_quantity_clause(
     if source.measure is None or source.at is None:
         return None
     metadata = _argument_metadata(info)
-    labels = {rule.label for rule in metadata if isinstance(rule, ArgumentRole)}
+    labels = {label for rule in metadata if isinstance(rule, ArgumentRole)
+              for label in (rule.label, rule.designation) if label}
     if source.role_label not in labels:
         return None
     number = next((token for token in root.subtree if token.idx >= ahead
