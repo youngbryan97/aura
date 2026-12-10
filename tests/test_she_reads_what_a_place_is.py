@@ -233,7 +233,9 @@ def test_her_eyes_claim_their_lane_under_the_model_the_registry_resolved():
 
     assignment = get_model_runtime_assignment(mlx_vision_client.DEFAULT_VISION_MODEL)
     assignment.assert_bound_to(model_path=assignment.model_path, purpose="serve")
-    source = inspect.getsource(mlx_vision_client.MLXVisionClient.start_async)
+    # The claim is made in _start_claim since 44de9e2c7 (6 December 2026), which start_async calls.
+    assert "self._start_claim" in inspect.getsource(mlx_vision_client.MLXVisionClient.start_async)
+    source = inspect.getsource(mlx_vision_client.MLXVisionClient._start_claim)
     assert "model_path=assignment.model_path" in source and "runtime_assignment=assignment" in source
 
 

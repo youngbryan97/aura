@@ -70,7 +70,8 @@ const fragments = [
     ['function markComposerWordsOwned(', "$('pasted-is-mine')?.addEventListener("],
 ].map(([start, end]) => app.slice(app.indexOf(start), app.indexOf(end)));
 class Element {
-    constructor() { this.value = ''; this.children = []; this.on = {}; }
+    constructor() { this.value = ''; this.placeholder = ''; this.dataset = {}; this.children = []; this.on = {}; }
+    setAttribute() {}
     append(node) { this.children.push(node); }
     get childElementCount() { return this.children.length; }
     querySelector(selector) { return selector === '.msg-content' ? this : null; }
@@ -80,7 +81,7 @@ class Element {
 }
 const input = new Element();
 const note = { hidden: true };
-const document = { createElement: () => new Element() };
+const document = { createElement: () => new Element(), querySelectorAll: () => [] };
 const $ = selector => selector === 'chat-input' ? input : selector === 'pasted-note' ? note : null;
 const pastedInTheBox = watch(input, state => { note.hidden = !state.any; });
 const showChoices = new Function('$', 'document', 'pastedInTheBox', fragments.join('\n') + '\nreturn renderBindingChoices;')(

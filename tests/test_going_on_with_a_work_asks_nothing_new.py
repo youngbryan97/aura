@@ -77,6 +77,7 @@ def test_a_work_is_gone_on_with_and_nothing_is_added_to_what_was_asked(monkeypat
 
     class _Request:
         id, said, effect, added, removed_at = "r1", "a supper planner", "program", ["more"], 0.0
+        user_held = False
 
     class _Ledger:
         def get(self, work_id):
