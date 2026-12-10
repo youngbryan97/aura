@@ -33,7 +33,9 @@ from typing import Any, Protocol, runtime_checkable
 
 import psutil
 
-from core.runtime.cpu_sampler import measured_competing_cpu_percent as _measured_competing_cpu_percent
+from core.runtime.cpu_sampler import (
+    measured_competing_cpu_percent as _measured_competing_cpu_percent,
+)
 from core.runtime.cpu_sampler import measured_cpu_percent as _measured_cpu_percent
 from core.runtime.cpu_sampler import yielding_cpu_seconds as _yielding_cpu_seconds
 from core.runtime.lockdep import LockRank, checked_lock
