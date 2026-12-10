@@ -851,5 +851,7 @@ still governs transfer claims. A compound continuity question on the previous si
 build recorded finalization progress and never sealed a response after a lease renewal
 timed out. The fix requires explicit ownership loss before the heartbeat stops retrying.
 The journal regression tests exercise recovery and actual fencing separately. On the new
-signed build the same compound turn still exceeded a 56-second response window with
-generation ongoing and a valid delivery lease. End-to-end latency remains open.
+signed build, the same compound question (`60b70e1cf34a47478c1594cade477a37`) completed and
+sealed a full cognitive-engine reply after 226.62 seconds. It outlasted the probe client's
+56-second HTTP wait while retaining its delivery lease. The runtime receipt reports one
+foreground generation and 1,992 generated tokens. End-to-end latency remains open.
