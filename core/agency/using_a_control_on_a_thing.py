@@ -14,11 +14,10 @@ a person knows a ladder is a thing you climb. Her knowledge of such things anywh
 joins the two. A name for many things ("people", "items", "enemies") is matched by how a thing bears, as she knows
 it: a character, a thing to get, a danger.
 
-What followed a press made at a thing decides what she keeps. If the thing went away, moved or changed, or
-something new came near it, or the screen changed, the press did something. She says so, and uses that key on that
-kind wherever she meets it. If nothing changed after two presses at one kind of thing, she stops using that key on
-that kind. Clicks go to the thing itself, wherever it is. Keys are pressed only beside it, the way the game's words
-say.
+What followed a press made at a thing decides what she keeps. She needs another reading of the same object
+or landmark in the same scene. A lost track ends the comparison without credit or penalty. If two readings show
+no change after presses at one kind of thing, she stops using that key on that kind. Clicks go to the thing itself.
+Keys are pressed only beside it, where the game's words say.
 
 And what a press did once is not news the third time. A closet opened, shut, and opened again shows what it showed;
 a person who has looked in it goes to look somewhere else. So what the screen looked like after each use of a control
@@ -163,7 +162,6 @@ class _Press:
     key: str
     spot: _Spot
     at: float
-    near: frozenset[int]
     screens: int
     crop: Any = None
     hers: tuple[float, float, float, float] | None = None
@@ -185,6 +183,7 @@ class UsingOnThings:
     pending: _Press | None = None
     screens: int = 0
     screen_since: float | None = None
+    screen_transition_at: float = -math.inf
     #: What her eyes saw standing in this screen (core/perception/what_is_in_a_place.py), for which screen, and when
     #: they are asked again.
     landmarks: list[Any] = field(default_factory=list)
@@ -192,15 +191,21 @@ class UsingOnThings:
     survey_again_at: float | None = None
     surveying: Any = None
     surveyed_at: float = 0.0
-    #: The thing she is going to (its name and where it was), kept to until another is much nearer: LIVE 2026-10-11
-    #: she turned to five things in two seconds, each as near as the last as she went.
-    heading: tuple[str, float, float] | None = None
+    #: The tracked identity or fixed landmark in this scene, kept until another is much nearer.
+    heading: tuple[Any, ...] | None = None
 
     def new_screen(self, happened: list[dict[str, Any]], at: float) -> None:
-        if any(h.get("what") == "new screen" for h in happened):
+        transition = any(h.get("what") in {"new screen", "same screen back"} for h in happened)
+        if transition and at > self.screen_transition_at:
             self.screens += 1
-            self.screen_since = at
-            self.landmarks = []
+            self.screen_since = self.screen_transition_at = at
+            self.landmarks.clear()
+            self.heading = None
+            self.pending = None
+            self.survey_again_at = None
+            if self.surveying is not None:
+                self.surveying.cancel()
+                self.surveying = None
         elif self.screen_since is None:
             self.screen_since = at
 
@@ -211,16 +216,20 @@ class UsingOnThings:
             return None
         self.pending = None
         spot = press.spot
-        size = max(spot.w, spot.h, 1.0)
-        near_it = any(t.number not in press.near and abs(t.x - spot.x) <= 3 * size and abs(t.y - spot.y) <= 3 * size
-                      for t in moves.things.values())
+        if self.screens != press.screens or not getattr(moves, "seeing", True):
+            return None
         if spot.number is not None:
             thing = moves.things.get(spot.number)
-            did = (thing is None or thing.kind != spot.kind or abs(thing.x - spot.x) + abs(thing.y - spot.y) > 0.5 * size
+            if thing is None or getattr(thing, "seen", at) != at or getattr(thing, "born", press.at) > press.at:
+                # Losing a track supplies neither a change nor an unchanged comparison.
+                return None
+            size = max(spot.w, spot.h, 1.0)
+            did = (thing.kind != spot.kind or abs(thing.x - spot.x) + abs(thing.y - spot.y) > 0.5 * size
                    or abs(thing.w * thing.h - spot.w * spot.h) > 0.3 * max(spot.w * spot.h, 1.0))
         else:
             did = _changed_there(press, moves, picture)
-        did = did or near_it or self.screens != press.screens
+            if did is None:
+                return None
         pair = (press.key, spot.name)
         if did and picture is not None:
             self._brought_about(press, moves, picture)
@@ -261,7 +270,7 @@ class UsingOnThings:
         if guide is None or mine is None:
             return None
         found = []
-        for spot in _spots(guide, moves, mine, self.landmarks):
+        for spot in _spots(guide, moves, mine, self.landmarks, at):
             if spot.number is not None and moves.things[spot.number].moved:
                 continue
             control = _a_use_for(guide, self, spot, at, waiting=False, moves=moves)
@@ -275,16 +284,13 @@ class UsingOnThings:
         kept = self._still_headed_for(found)
         if kept is not None and best[0] >= NEARER_BY * kept[0]:
             best = kept
-        self.heading = (best[1].name, best[1].x, best[1].y)
+        self.heading = best[1].mark
         return (best[1].x, best[1].y), best[1], best[2]
 
     def _still_headed_for(self, found: list[tuple[float, _Spot, Any]]) -> tuple[float, _Spot, Any] | None:
-        """Of the things she could go to, the one she was going to: of its name, the one nearest where it was."""
-        if self.heading is None:
-            return None
-        name, x, y = self.heading
-        same = [one for one in found if one[1].name == name]
-        return min(same, key=lambda one: abs(one[1].x - x) + abs(one[1].y - y)) if same else None
+        """Continue only with the same observed target, even if several share a name."""
+        same = [one for one in found if one[1].mark == self.heading]
+        return same[0] if len(same) == 1 else None
 
     def survey(self, guide: Any, moves: Any, picture: Any, at: float) -> None:
         """Her eyes asked, beside her play, what stands in this screen that a player could go to or use: once a screen,
@@ -414,16 +420,16 @@ def _alike(one: Any, other: Any) -> bool:
     return same(one[0], other[0]) and same(one[1], other[1])
 
 
-def _changed_there(press: _Press, moves: Any, picture: Any) -> bool:
+def _changed_there(press: _Press, moves: Any, picture: Any) -> bool | None:
     """Whether the place a press was made at looks different now, leaving out where her own body was and is."""
     import numpy as np
 
     if press.crop is None or press.spot.landmark is None:
-        return False
+        return None
     now = _crop(picture, press.spot.landmark.box)
     then, (left, top, right, bottom) = press.crop
     if now is None or now[0].shape != then.shape:
-        return False
+        return None
     changed = np.abs(now[0] - then).max(axis=2) > CHANGED_BY
     keep = np.ones(changed.shape, bool)
     tall, wide = np.asarray(picture).shape[:2]
@@ -433,7 +439,9 @@ def _changed_there(press: _Press, moves: Any, picture: Any) -> bool:
         x1, y1 = int(box[0] * wide) - left, int(box[1] * tall) - top
         x2, y2 = int(box[2] * wide) + 1 - left, int(box[3] * tall) + 1 - top
         keep[max(0, y1):max(0, y2), max(0, x1):max(0, x2)] = False
-    return bool(keep.sum()) and float(changed[keep].mean()) > CHANGED_SHARE
+    if not keep.any():
+        return None
+    return float(changed[keep].mean()) > CHANGED_SHARE
 
 
 def _her_box(moves: Any, mine: Any) -> tuple[float, float, float, float] | None:
@@ -477,11 +485,13 @@ def _known(name: str) -> tuple[str, str]:
     return (known.bears, known.usually) if known else ("", "")
 
 
-def _spots(guide: Any, moves: Any, mine: Any, landmarks: list[Any]) -> list[_Spot]:
+def _spots(guide: Any, moves: Any, mine: Any, landmarks: list[Any], at: float) -> list[_Spot]:
     """What play follows that her eyes have named, and what they saw standing in the place, but for her own."""
     seen = guide.seen
     spots: list[_Spot] = []
     for thing in moves.things.values():
+        if getattr(thing, "seen", at) != at:
+            continue
         if mine is not None and (thing.number == mine.number or thing.kind == mine.kind):
             continue
         # What is on the move is met, kept clear of or struck as play has learned to (a robot walking up is punched by
@@ -556,7 +566,7 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
     mine = hers.thing(moves)
     if using.pending is not None:
         return False
-    spots = _spots(guide, moves, mine, using.landmarks)
+    spots = _spots(guide, moves, mine, using.landmarks, at)
     for spot in sorted(spots, key=lambda s: abs(s.x - mine.x) + abs(s.y - mine.y) if mine else s.x):
         control = _a_use_for(guide, using, spot, at, moves=moves)
         if control is None:
@@ -571,7 +581,7 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
         if not await _used(hands, run, moves, control, spot):
             continue
         using.last[spot.mark] = at
-        using.pending = _Press(control.key, spot, at, frozenset(moves.things), using.screens, crop, _her_box(moves, mine))
+        using.pending = _Press(control.key, spot, at, using.screens, crop, _her_box(moves, mine))
         if say is not None and (control.key, spot.name) not in using.worked:
             what = f" {control.on}" if control.on else ""
             how = "clicking it" if pointer else f"pressing {control.key}"

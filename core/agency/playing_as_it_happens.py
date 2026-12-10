@@ -1308,6 +1308,7 @@ async def _play_as_it_happens(
             _what_she_plays_for(run, choosing, moves, hers, meeting, at, say)
             if rules is not None:
                 choosing.strikes = run.blows.stands_ground(run.blows.keys(rules.fire_keys, hers.makes))
+            run.using.new_screen(happened, at)
             choosing.going_to = a_place_to_go(run, moves, hers, at, lambda line, once, at=at: _say(run, say, line, at, once=once))
             if choosing.mine is not None and (choosing.ways or choosing.lifts or choosing.pointing):
                 run.responsive_pictures += 1

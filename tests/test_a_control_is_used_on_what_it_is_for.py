@@ -1,7 +1,7 @@
 """A control is used on the thing it is for when she is beside it, and what came of it is kept.
 
 "Press the SPACE BAR to open doors": beside a door her eyes have seen, she presses space; a door she is far from is
-not pressed at. What a press did is judged: the door gone, and it did something; nothing changed twice, and that key
+not pressed at. What a press did is judged by a current measurement of the same door. Nothing changed twice, and that key
 is no longer used on that kind. Nothing here is any one game.
 """
 from __future__ import annotations
@@ -68,11 +68,60 @@ async def test_beside_a_door_she_presses_the_key_that_opens_doors_and_sees_it_di
         assert await use_controls_on_things(hands, run, moves, hers, [], 1.0, lambda line, once: said.append(line))
         assert hands.done == [("down", "space")] and "space" in run.letting_go     # held a moment, as a person's is
         assert said and "wooden door next to me" in said[0] and "space is to open doors" in said[0].lower()
-        del moves.things[2]                                       # the door opened and is gone
+        moves.things[2].w = 7.0                               # the same tracked door opens
         await use_controls_on_things(hands, run, moves, hers, [], 1.0 + JUDGED_AFTER_S, lambda line, once: said.append(line))
         assert ("space", "wooden door") in run.using.worked and "did something" in said[-1]
         # The far door is not pressed at from where she stands.
         assert hands.done == [("down", "space")]
+    finally:
+        THE_GUIDE.reset(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_to", ["occlusion", "stale_measurement", "new_screen", "return_to_screen"])
+async def test_missing_or_unrelated_activity_cannot_teach_an_interaction_outcome(lost_to):
+    token = THE_GUIDE.set(_guide("Press the SPACE BAR to open doors."))
+    try:
+        hands = _Hands()
+        target = _thing(2, 5, 128.0, 200.0)
+        moves, hers, run = _world([_thing(1, 1, 100.0, 200.0), target])
+        assert await use_controls_on_things(hands, run, moves, hers, [], 1.0)
+        at = 1.0 + JUDGED_AFTER_S
+        moves.things[3] = _thing(3, 5, 124.0, 200.0)
+        if lost_to == "stale_measurement":
+            target.seen = 1.0
+        else:
+            del moves.things[2]
+        if lost_to in {"new_screen", "return_to_screen"}:
+            what = "new screen" if lost_to == "new_screen" else "same screen back"
+            run.using.new_screen([{"what": what}], at)
+        assert run.using.judged(moves, None, at) is None
+        assert run.using.pending is None
+        assert not run.using.worked and not run.using.nothing
+    finally:
+        THE_GUIDE.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_a_visible_lookalike_cannot_inherit_the_old_target_at_a_scene_boundary():
+    from core.perception.what_is_in_a_place import Landmark
+
+    token = THE_GUIDE.set(_guide("Click on the doors to open them."))
+    try:
+        hands = _Hands()
+        stale = _thing(2, 5, 128.0, 200.0)
+        stale.seen = 1.0
+        moves, hers, run = _world([stale])
+        run.using.heading = ("thing", 2)
+        run.using.landmarks = [Landmark("door", (0.2, 0.4, 0.4, 0.7))]
+        events = [{"what": "new screen"}]
+        run.using.new_screen(events, 2.0)
+        assert not await use_controls_on_things(hands, run, moves, hers, events, 2.0)
+        assert run.using.screens == 1 and run.using.heading is None and not run.using.landmarks
+        assert not hands.done
+        stale.seen = 3.0
+        assert await use_controls_on_things(hands, run, moves, hers, [], 3.0)
+        assert hands.done == [("click", (0.32, 0.67))]
     finally:
         THE_GUIDE.reset(token)
 
