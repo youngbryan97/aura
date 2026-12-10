@@ -8,11 +8,63 @@ and contact at one instant does not count as penetration.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 from itertools import pairwise
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+
+
+def covered_segment(
+    start: Sequence[int | float],
+    end: Sequence[int | float],
+    boxes: Iterable[tuple[Sequence[int | float], Sequence[int | float]]],
+) -> bool:
+    """Whether a whole segment lies in the union of half-open boxes in its frame.
+
+    Box coordinates are lower and upper corners. The upper faces are open.
+    Exact crossing parameters preserve the difference between a shared face and
+    a gap, including a gap consisting of one excluded point.
+    """
+    if not len(start) or len(start) != len(end):
+        raise ValueError("the segment needs a common coordinate frame")
+    origin = tuple(map(Fraction, start))
+    direction = tuple(Fraction(to) - at for at, to in zip(origin, end, strict=True))
+    zero, one = Fraction(0), Fraction(1)
+    intervals = []
+    for lower, upper in boxes:
+        left, right, left_included, right_included = zero, one, True, True
+        for at, delta, low, high in zip(origin, direction, lower, upper, strict=True):
+            if low >= high or (delta == 0 and not low <= at < high):
+                break
+            if delta == 0:
+                continue
+            entry, exit = (Fraction(low) - at) / delta, (Fraction(high) - at) / delta
+            entry_included = delta > 0
+            if not entry_included:
+                entry, exit = exit, entry
+            if entry >= left:
+                left_included = entry_included and (entry > left or left_included)
+                left = entry
+            if exit <= right:
+                right_included = not entry_included and (exit < right or right_included)
+                right = exit
+            if right < left:
+                break
+        else:
+            if left < right or (left_included and right_included):
+                intervals.append((left, not left_included, right, right_included))
+    reached, included = zero, False
+    for left, open_left, right, right_included in sorted(intervals):
+        if left > reached or (left == reached and open_left and not included):
+            return False
+        if right >= reached:
+            included = right_included or (right == reached and included)
+            reached = right
+        if reached == one and included:
+            return True
+    return False
 
 
 def _axis_intervals(

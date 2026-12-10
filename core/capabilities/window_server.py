@@ -29,6 +29,7 @@ the middle of an act is not.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ logger = logging.getLogger("Aura.WindowServer")
 __all__ = [
     "Window",
     "capture",
+    "display_bounds",
     "front_owner",
     "key_code",
     "pixels_per_line",
@@ -63,6 +65,21 @@ _KEY_CODES: dict[str, int] = {
 def key_code(name: str) -> int | None:
     """The virtual key code for a named key, or None for a key with no name."""
     return _KEY_CODES.get(str(name or "").strip().lower())
+
+
+def cliclick_point(point: tuple[int, int]) -> str:
+    """Encode a global point without interpreting a negative axis as relative movement."""
+    return ",".join(f"={axis}" if axis < 0 else str(axis) for axis in point)
+
+
+def drag_waypoints(start: tuple[int, int], end: tuple[int, int]) -> tuple[tuple[int, int], ...]:
+    """Integer waypoints on the segment for adapters that cannot post fractional positions."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    steps = math.gcd(dx, dy)
+    if steps < 2:
+        return (end,)
+    middle = steps // 2
+    return ((start[0] + middle * (dx // steps), start[1] + middle * (dy // steps)), end)
 
 
 @dataclass(frozen=True)
@@ -97,6 +114,32 @@ def _quartz() -> Any:
     # not a failure: the module is optional here, and its absence is the answer.
     except ImportError:
         return None
+
+
+def display_bounds() -> tuple[tuple[float, float, float, float], ...]:
+    """Active displays in Quartz global points, with the primary display first."""
+    quartz = _quartz()
+    if quartz is None:
+        return ()
+    try:
+        error, _, count = quartz.CGGetActiveDisplayList(0, None, None)
+        if error or not count:
+            return ()
+        error, displays, count = quartz.CGGetActiveDisplayList(count, None, None)
+        if error:
+            return ()
+        primary = quartz.CGMainDisplayID()
+        bounds = []
+        for display in sorted(displays[:count], key=lambda display: display != primary):
+            rect = quartz.CGDisplayBounds(display)
+            frame = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
+            if not all(map(math.isfinite, frame)) or frame[2] <= 0 or frame[3] <= 0:
+                continue
+            bounds.append(frame)
+        return tuple(bounds)
+    except (AttributeError, RuntimeError, TypeError, ValueError) as why:
+        logger.debug("the active display bounds could not be read: %s", why)
+        return ()
 
 
 def windows(*, on_screen_only: bool = True) -> tuple[Window, ...]:

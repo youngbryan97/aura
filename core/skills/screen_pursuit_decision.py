@@ -142,7 +142,6 @@ from .screen_pursuit_surface import (
     _bound_to_a_window,  # noqa: F401
     _ensure_page,  # noqa: F401 (compatibility export)
     _matches,  # noqa: F401
-    _screen_size,  # noqa: F401
     _value_is_on_screen,  # noqa: F401
     click_normalized,
     content_text,

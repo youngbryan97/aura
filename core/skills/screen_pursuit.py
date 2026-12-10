@@ -176,7 +176,6 @@ from .screen_pursuit_surface import (
     _bound_to_a_window,  # noqa: F401
     _looks_like,  # noqa: F401
     _matches,  # noqa: F401
-    _screen_size,  # noqa: F401
     _the_part_of,
     _value_is_on_screen,  # noqa: F401
     _who_the_screen_belongs_to,

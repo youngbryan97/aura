@@ -47,7 +47,6 @@ from .screen_pursuit_surface import (
     _ensure_frontmost,
     _ensure_page,
     _matches,  # noqa: F401
-    _screen_size,  # noqa: F401
     _value_is_on_screen,  # noqa: F401
     labelled_by,  # noqa: F401
     )

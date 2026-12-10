@@ -305,21 +305,9 @@ def _screen_area() -> float:
     November 2026, 00:40, the back button was located in 0.36 s and the highlight then waited 120 s on that question,
     so the rectangle it drew was declined as stale. The display list is read directly.
     """
-    try:
-        import Quartz
+    from core.capabilities.window_server import display_bounds
 
-        error, _none, count = Quartz.CGGetActiveDisplayList(0, None, None)
-        if error or not count:
-            return 0.0
-        error, displays, count = Quartz.CGGetActiveDisplayList(count, None, None)
-        if error:
-            return 0.0
-        bounds = [Quartz.CGDisplayBounds(display) for display in displays[:count]]
-        return float(sum(rect.size.width * rect.size.height for rect in bounds))
-    except (ImportError, AttributeError, TypeError, ValueError) as exc:
-        logger.debug("the displays could not be read (%s: %s); the highlighted region reads as zero area",
-                     type(exc).__name__, exc)
-        return 0.0
+    return float(sum(width * height for _, _, width, height in display_bounds()))
 
 
 async def highlight(

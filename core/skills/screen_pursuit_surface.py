@@ -518,6 +518,30 @@ async def _ensure_frontmost(app_name: str) -> bool:
     return bool(getattr(receipt, "success", False))
 
 
+def _desktop_path(
+    start: tuple[float, float], end: tuple[float, float], bounds: Sequence[int] | None,
+) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """Map the observed frame to one reachable segment in global Quartz coordinates."""
+    from core.capabilities.window_server import display_bounds
+    from core.cognition.swept_boxes import covered_segment
+
+    displays = display_bounds()
+    if not displays or (bounds is not None and len(bounds) < 4):
+        return None
+    left, top, width, height = bounds[:4] if bounds else displays[0]
+    if width <= 0 or height <= 0 or not all(0 <= value <= 1 for point in (start, end) for value in point):
+        return None
+
+    def place(point: tuple[float, float]) -> tuple[int, int]:
+        return round(left + point[0] * width), round(top + point[1] * height)
+
+    first, last = place(start), place(end)
+    if not all(left <= x < left + width and top <= y < top + height for x, y in (first, last)):
+        return None
+    visible = (((x, y), (x + wide, y + tall)) for x, y, wide, tall in displays)
+    return (first, last) if covered_segment(first, last, visible) else None
+
+
 async def click_normalized(
     x: float,
     y: float,
@@ -547,45 +571,16 @@ async def click_normalized(
         return await on.click(x, y, bounds)
     from core.capabilities.host_automation import get_host_automation
 
+    points = await asyncio.to_thread(_desktop_path, (x, y), (x, y), bounds or None)
+    if points is None:
+        return False
     host = get_host_automation()
     if expect_app:
         refusal = await host._refuse_if_not_frontmost(expect_app, "click_at")
         if refusal is not None:
             return False
 
-    if bounds and len(bounds) >= 4:
-        left, top, width, height = (int(value) for value in bounds[:4])
-    else:
-        left, top = 0, 0
-        width, height = await _screen_size()
-    if not width or not height:
-        return False
-    at_x, at_y = int(round(left + x * width)), int(round(top + y * height))
-
-    # A place she can see is not always a place she can reach.
-    #
-    # A window can hang off the edge of the display, and the capture she reads
-    # is of the WINDOW — so the part hanging off is in the reading, at
-    # perfectly ordinary coordinates, and nothing about it looks unreachable.
-    # LIVE 2026-09-02: the game's window ran to 1844 on a display 1728 wide,
-    # so the New Game button sat at x=0.89 of the window and the click went to
-    # 1763, off the end of the screen. It reported success — the click was
-    # made — and three runs in a row ended after one move at a board that had
-    # already finished, each of them having pressed a button that was not
-    # there.
-    #
-    # Refused rather than clamped. Sliding it to the nearest visible pixel
-    # clicks something she did not choose, which is worse than not clicking.
-    across, down = await _screen_size()
-    if across and down and not (0 <= at_x < across and 0 <= at_y < down):
-        logger.info(
-            "not clicking (%d, %d): outside the display, which is %dx%d — "
-            "the window hangs off the edge and that part cannot be reached",
-            at_x, at_y, across, down,
-        )
-        return False
-
-    receipt = await host.click_at(at_x, at_y)
+    receipt = await host.click_at(*points[0])
     return bool(getattr(receipt, "success", False))
 
 
@@ -608,19 +603,13 @@ async def carry_normalized(
         return await on.carry(start, end, bounds)
     from core.capabilities.host_automation import get_host_automation
 
+    points = await asyncio.to_thread(_desktop_path, start, end, bounds or None)
+    if points is None:
+        return False
     host = get_host_automation()
     if expect_app and await host._refuse_if_not_frontmost(expect_app, "drag") is not None:
         return False
-    if bounds and len(bounds) >= 4:
-        left, top, width, height = (int(value) for value in bounds[:4])
-    else:
-        left, top = 0, 0
-        width, height = await _screen_size()
-    across, down = await _screen_size()
-    points = [(int(round(left + x * width)), int(round(top + y * height))) for x, y in (start, end)]
-    if not width or not height or not all(0 <= x < across and 0 <= y < down for x, y in points):
-        return False
-    return await _drag_on_the_host(points[0], points[1])
+    return await _drag_on_the_host(*points)
 
 
 async def _drag_on_the_host(start: tuple[int, int], end: tuple[int, int]) -> bool:
@@ -630,6 +619,7 @@ async def _drag_on_the_host(start: tuple[int, int], end: tuple[int, int]) -> boo
     import asyncio
 
     from core.capabilities.her_hand_on_the_desktop import dragged
+    from core.capabilities.window_server import cliclick_point, drag_waypoints
     from core.runtime.proof_policy import proof_run_active
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
@@ -641,10 +631,11 @@ async def _drag_on_the_host(start: tuple[int, int], end: tuple[int, int]) -> boo
         get_host_automation()._mark_her_hand(AutomationReceipt(action="drag", target=f"{start}->{end}",
                                                                 adapter="quartz", success=True))
         return True
-    (x0, y0), (x1, y1) = start, end
+    route = [f"dd:{cliclick_point(start)}", *(f"dm:{cliclick_point(point)}" for point in drag_waypoints(start, end)),
+             f"du:{cliclick_point(end)}"]
     try:
         proc = await get_subprocess_gateway().spawn_async(
-            ["cliclick", "-w", "20", f"dd:{x0},{y0}", f"dm:{(x0 + x1) // 2},{(y0 + y1) // 2}", f"dm:{x1},{y1}", f"du:{x1},{y1}"],
+            ["cliclick", "-w", "20", *route],
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             source="screen_pursuit.carry", accelerator_capability="none",
         )
@@ -677,17 +668,6 @@ def _drag_with_pyautogui(start: tuple[int, int], end: tuple[int, int]) -> bool:
     if not receipt.success:
         logger.info("the drag from %s to %s was not made: %s", start, end, receipt.error)
     return bool(receipt.success)
-
-
-async def _screen_size() -> tuple[int, int]:
-    """Main display size in pixels, or (0, 0) when it cannot be read."""
-    try:
-        from AppKit import NSScreen
-
-        frame = NSScreen.mainScreen().frame()
-        return int(frame.size.width), int(frame.size.height)
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-        return (0, 0)
 
 
 def _bound_to_a_window(key: str, expect_app: str) -> bool:

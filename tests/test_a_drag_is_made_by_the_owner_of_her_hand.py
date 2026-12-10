@@ -6,9 +6,11 @@ it from 23 November 2026. The pointer here is a stand-in: no test moves the real
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 import types
 
+from core.capabilities import window_server
 from core.capabilities.host_automation import get_host_automation
 from core.skills import screen_pursuit_surface
 
@@ -44,3 +46,72 @@ def test_the_pursuits_drag_goes_through_the_owner(monkeypatch) -> None:
     assert made and made[0][0] == "down"
     monkeypatch.setitem(sys.modules, "pyautogui", _a_pointer([], fails=True))
     assert not screen_pursuit_surface._drag_with_pyautogui((1, 2), (3, 4))
+
+
+def test_interrupted_fallback_releases_at_the_last_posted_point(monkeypatch) -> None:
+    made: list = []
+    pointer = _a_pointer(made)
+
+    def interrupted(*args, **kwargs):
+        raise OSError("pointer interrupted")
+
+    pointer.moveTo = interrupted
+    monkeypatch.setitem(sys.modules, "pyautogui", pointer)
+    receipt = get_host_automation().drag_with_the_pointer((-60, 20), (30, 60))
+    assert not receipt.success
+    assert [(name, point) for name, point, _ in made] == [("down", (-60, 20)), ("up", (-60, 20))]
+    assert window_server.cliclick_point((-60, 20)) == "=-60,20"
+    assert window_server.drag_waypoints((9, 9), (12, 11)) == ((12, 11),)
+
+
+def test_desktop_actions_use_the_whole_measured_display_path(monkeypatch) -> None:
+    primary = (0, 0, 120, 100)
+    secondary = (-100, -50, 100, 100)
+    frames = [primary, secondary]
+    bounds = (-100, -50, 220, 150)
+    actions = []
+
+    async def owns_surface(app, action):
+        assert app == "Window with a Canvas"
+        return None
+
+    async def click(x, y):
+        actions.append((x, y))
+        return types.SimpleNamespace(success=True)
+
+    async def drag(start, end):
+        actions.append((start, end))
+        return True
+
+    host = get_host_automation()
+    monkeypatch.setattr(window_server, "display_bounds", lambda: tuple(frames))
+    monkeypatch.setattr(host, "_refuse_if_not_frontmost", owns_surface)
+    monkeypatch.setattr(host, "click_at", click)
+    monkeypatch.setattr(screen_pursuit_surface, "_drag_on_the_host", drag)
+
+    async def run():
+        app = "Window with a Canvas"
+        assert await screen_pursuit_surface.click_normalized(0.2, 0.2, expect_app=app, bounds=bounds)
+        assert await screen_pursuit_surface.carry_normalized((0.2, 0.5), (0.8, 0.5), expect_app=app, bounds=bounds)
+        # Both endpoints still exist. The new layout removes a portion of their segment.
+        frames[1] = (-100, -50, 95, 100)
+        assert not await screen_pursuit_surface.carry_normalized(
+            (0.2, 0.5), (0.8, 0.5), expect_app=app, bounds=bounds,
+        )
+        frames.clear()
+        assert not await screen_pursuit_surface.click_normalized(0.2, 0.2, expect_app=app, bounds=bounds)
+
+    asyncio.run(run())
+    assert actions == [(-56, -20), ((-56, 25), (76, 25))]
+
+
+def test_exact_coverage_distinguishes_included_from_excluded_corner() -> None:
+    from core.cognition.swept_boxes import covered_segment
+
+    # The shared point of the diagonal belongs to the upper box at its lower corner.
+    assert covered_segment((0, 0), (3, 3), [((0, 0), (2, 2)), ((2, 2), (4, 4))])
+    # Across the other diagonal neither adjoining box owns the corner point.
+    boxes = [((0, 2), (2, 4)), ((2, 0), (4, 2))]
+    assert not covered_segment((0, 4), (4, 0), boxes)
+    assert not covered_segment((1, 3), (3, 1), boxes)
+    assert not covered_segment((3, 1), (1, 3), boxes)

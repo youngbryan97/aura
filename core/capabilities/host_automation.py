@@ -1573,7 +1573,7 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         try:
             click_type = "c" if button == "left" else "rc"
             proc = await get_subprocess_gateway().spawn_async(
-                ["cliclick", f"{click_type}:{x},{y}"],
+                ["cliclick", f"{click_type}:{window_server.cliclick_point((x, y))}"],
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 source="host_automation.click",
@@ -1625,15 +1625,20 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         """A drag of the pointer through PyAutoGUI, down, through the middle and up, without its pause after every
         call: for where cliclick is not on the machine (23 November 2026 it was not, and no drag of hers could be
         made). Blocks; run it in a thread."""
+        from core.capabilities.window_server import drag_waypoints
+
         began = time.time()
-        (x0, y0), (x1, y1) = start, end
         try:
             import pyautogui
 
-            pyautogui.mouseDown(x0, y0, _pause=False)
-            pyautogui.moveTo((x0 + x1) // 2, (y0 + y1) // 2, duration=0.02, _pause=False)
-            pyautogui.moveTo(x1, y1, duration=0.02, _pause=False)
-            pyautogui.mouseUp(x1, y1, _pause=False)
+            last = start
+            try:
+                pyautogui.mouseDown(*start, _pause=False)
+                for point in drag_waypoints(start, end):
+                    pyautogui.moveTo(*point, duration=0.02, _pause=False)
+                    last = point
+            finally:
+                pyautogui.mouseUp(*last, _pause=False)
             receipt = AutomationReceipt(action="drag", target=f"{start}->{end}", adapter="pyautogui", success=True,
                                         duration_ms=(time.time() - began) * 1000)
         except (ImportError, *_pointer_faults()) as e:
