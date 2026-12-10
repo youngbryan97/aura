@@ -99,6 +99,29 @@ def _substrate(engine: Any) -> dict[str, float]:
                                                               "frustration", "curiosity", "focus")})
 
 
+def _what_she_owes() -> dict[str, float]:
+    """How much her integrity asks: of what she has taken on, the share that is not so yet, read off her record of what
+    she was asked (core/understanding/requests_of_her.py). A request met counts as kept. One still to do counts by the
+    share of its parts not met, or wholly where it has none yet. One set aside, held by the person, or taken away counts
+    for neither. Nothing where she has taken nothing on.
+
+    Until 9 December 2026 her integrity was a budget that ran down on a clock and came back when somebody met her
+    warmly. At all 92 times she chose to go on with a work on 8 and 9 December it read 0.050 or 0.051, whatever she
+    owed. Read off her record, it was 0.431 that evening: 44 requests held, 18 of them met."""
+    from core.understanding.requests_of_her import MET, UNFINISHED, get_requests_of_her
+
+    owed = []
+    for request in get_requests_of_her().all():
+        if request.removed_at or request.user_held:
+            continue
+        if request.stands == MET:
+            owed.append(0.0)
+        elif request.stands in UNFINISHED:
+            parts = request.parts
+            owed.append(sum(1 for part in parts if part.stands != MET) / len(parts) if parts else 1.0)
+    return {"drive:integrity": sum(owed) / len(owed)} if owed else {}
+
+
 #: Where each part of her state is held, and how it is read. A part that is not running is not read.
 SOURCES: tuple[tuple[str, Callable[[Any], dict[str, float]]], ...] = (
     ("drive_integration", _drives),
@@ -124,6 +147,10 @@ def readings() -> dict[str, float]:
             out.update(read(engine))
         except _RECOVERABLE as exc:
             record_degradation("as_she_is_now", exc, severity="debug", action=f"{key} is not read into her state this time")
+    try:
+        out.update(_what_she_owes())
+    except _RECOVERABLE as exc:
+        record_degradation("as_she_is_now", exc, severity="debug", action="what she owes is not read into her state this time")
     return out
 
 

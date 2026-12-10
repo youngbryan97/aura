@@ -1002,8 +1002,9 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         # as a goal: chosen 379 of her 500 self-started choices of 10 to 13 October, 1,054 calls on it by 28 November,
         # and from 6 to 8 December chosen 2,005 times and searched for on the web as "latest research on Running a
         # self-integrity scan" 26 times. Being met returns both toward rest (`_warmth_returns_a_drive_to_rest`), and
-        # her own time offers what she has to tell somebody (core/agency/what_she_could_do.py, things_to_tell). Nothing
-        # of hers yet acts on an integrity need, and that stays open rather than be filled with a sentence.
+        # her own time offers what she has to tell somebody (core/agency/what_she_could_do.py, things_to_tell), and going
+        # on with what she owes somebody, weighed by how much of what she has taken on is not so yet
+        # (core/agency/as_she_is_now.py, `_what_she_owes`).
         if name in ("social", "integrity"):
             return None
 

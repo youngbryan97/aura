@@ -403,3 +403,32 @@ def test_her_substrate_reports_the_frustration_it_holds() -> None:
                                                 "snapshot_age_s": 0.0, "freshness_threshold_s": 5.0, "update_rate_hz": 20.0}
     held = substrate.get_substrate_affect()
     assert (held["frustration"], held["curiosity"], held["focus"]) == pytest.approx((0.7, 0.2, 0.9))
+
+
+def test_her_integrity_asks_by_what_she_has_taken_on_and_not_done(monkeypatch, tmp_path) -> None:
+    """Until 9 December 2026 her integrity ran down on a clock and came back when somebody met her warmly: 0.050 or
+    0.051 at all 92 times she chose to go on with a work on 8 and 9 December. It is read off her record of what she took
+    on: a request met is kept, one still to do counts by the share of its parts not met, and one the person holds counts
+    for nothing."""
+    from core.agency import what_she_could_do
+    from core.container import ServiceContainer
+    from core.understanding import requests_of_her as ledger
+
+    held = ledger.RequestsOfHer(tmp_path / "requests.json")
+    monkeypatch.setattr(ledger, "get_requests_of_her", lambda: held)
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: default))
+    assert "drive:integrity" not in state.readings(), "where she has taken nothing on, nothing asks"
+
+    made = held.asked("a planner", effect="program", conversation="c1")
+    made.stands = ledger.PARTLY
+    made.parts = [ledger.Part("a", stands=ledger.MET), ledger.Part("b"), ledger.Part("c", stands="unmet"),
+                  ledger.Part("d", stands=ledger.MET)]
+    found = held.asked("a tide table", effect="find", conversation="c1")
+    assert state.readings()["drive:integrity"] == pytest.approx((0.5 + 1.0) / 2), "one with no parts yet is wholly owed"
+    found.stands = ledger.MET
+    assert state.readings()["drive:integrity"] == pytest.approx(0.25)
+    assert what_she_could_do._asking("integrity") == pytest.approx(0.25), "what her acts are weighed by"
+    made.user_held = True
+    assert state.readings()["drive:integrity"] == 0.0
+    found.stands = ledger.SET_ASIDE
+    assert "drive:integrity" not in state.readings()
