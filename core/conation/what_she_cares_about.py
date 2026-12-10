@@ -237,7 +237,8 @@ class WhatSheCaresAbout:
         self._changed()
 
     def exchange(
-        self, subjects: Iterable[str], *, theirs: Iterable[str] = (), conversation: tuple[str, float] | None = None,
+        self, subjects: Iterable[str], *, theirs: Iterable[str] = (),
+        conversation: tuple[str, float] | None = None, notify: bool = True,
     ) -> dict[str, str]:
         """One exchange's subjects, each by who put it there.
 
@@ -247,6 +248,7 @@ class WhatSheCaresAbout:
         being talked about is not picking it. What is left she raised.
         An admitted exchange compares only with the last observed exchange
         in its own conversation. A late arrival cannot replace that history.
+        The owner can defer notification when it saves several changes together.
         """
         present = [str(key) for key in dict.fromkeys(subjects) if str(key).strip()]
         named = {str(key) for key in theirs}
@@ -280,7 +282,8 @@ class WhatSheCaresAbout:
                 else:
                     self._of(key).given += 1
                     read[key] = "given"
-        self._changed()
+        if notify:
+            self._changed()
         return read
 
     def given(self, key: str) -> int:

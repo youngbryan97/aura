@@ -253,3 +253,36 @@ def test_a_turn_in_which_nothing_was_said_has_no_subject(record):
     read_turn(["self", "topic:times", "attended:drive_integrity"], Worth(), record)
     assert record.thing("topic:times") is None
     assert record.thing("self").contacts == 1
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_exchange_writes_one_snapshot_with_its_care_and_contact_together(record, tmp_path, monkeypatch, measured):
+    from types import SimpleNamespace
+
+    from core.conation.what_she_wants import read_turn
+    from core.runtime import file_write_gateway
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    saves = []
+    write = file_write_gateway.write_text_behind
+
+    def count_save(path, content, **kwargs):
+        saves.append(path)
+        return write(path, content, **kwargs)
+
+    record.about = NamesThese("anemone")
+    monkeypatch.setattr(file_write_gateway, "write_text_behind", count_save)
+    reading = SimpleNamespace(measured=measured, worth=1.0, size=0.4)
+    result = read_turn(
+        ["person:ines"], reading, record, said=("What is an anemone?", "An anemone is an animal."),
+        conversation=("visit", 1.0),
+    )
+    assert result["read"] is measured
+    assert saves == [tmp_path / "wants.json"]
+    reopened = WhatSheWants(tmp_path / "wants.json", engine=ConationEngine())
+    assert reopened.talk.talked_before()
+    assert reopened.care.exchange(["topic:anemone"], conversation=("visit", 2.0)) == {
+        "topic:anemone": "carried on",
+    }
+    topic = reopened.thing("topic:anemone")
+    assert (topic is not None and topic.contacts == 1) is measured

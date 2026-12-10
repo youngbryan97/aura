@@ -375,7 +375,7 @@ class WhatSheWants(_WantReadouts):
         self._went: list[tuple[str, str]] = []
         #: What her exchanges have said so far, word by word: a reply's words beside the words it answers
         #: (interface/routes/chat.py). See core/conation/what_her_talk_is_about.py.
-        self.talk = WhatHerTalkIsAbout(changed=lambda: _save(self, _held(self)))
+        self.talk = WhatHerTalkIsAbout(changed=lambda: _save(self))
         #: What an exchange is about: the things it names that her library knows, read by meaning.
         #: See core/conation/what_an_exchange_is_about.py.
         self.about = WhatItIsAbout()
@@ -1090,19 +1090,28 @@ def read_turn(
             [*(f"topic:{term}" for term in about), *people],
             theirs=[*(f"topic:{term}" for term in about if term in theirs), *people],
             conversation=conversation,
+            notify=False,
         )
     reachable = [key for key in keys if ":" in key and key.split(":", 1)[0] in REACHABLE_KINDS]
     labels = {key: key.split(":", 1)[1].strip() for key in reachable}
-    return record.met(
-        keys,
-        liking_of(reading),
-        reachable=reachable,
-        labels=labels,
-        payoff=getattr(reading, "payoff", None),
-        stood_out=stood_out,
-        fated=record.care.felt(only=keys if conversation is not None else None),
-        bound_to_turn=conversation is not None,
-    )
+    result = None
+    try:
+        result = record.met(
+            keys,
+            liking_of(reading),
+            reachable=reachable,
+            labels=labels,
+            payoff=getattr(reading, "payoff", None),
+            stood_out=stood_out,
+            fated=record.care.felt(only=keys if conversation is not None else None),
+            bound_to_turn=conversation is not None,
+        )
+        return result
+    finally:
+        # A measured contact saves the whole exchange, including its care
+        # and language records. Without a contact the exchange still happened.
+        if words and (result is None or not result["read"]):
+            _save(record)
 
 
 _RECORD: WhatSheWants | None = None
@@ -1148,7 +1157,7 @@ def _load(self) -> None:
                 self._words_let_go.append(thing.to_dict())
                 continue
             self._things[thing.key] = thing
-        self.talk = WhatHerTalkIsAbout(stored, changed=lambda: _save(self, _held(self)))
+        self.talk = WhatHerTalkIsAbout(stored, changed=lambda: _save(self))
         self.care = _care_of(self, stored.get("care"))
         decided = stored.get("decided")
         self._decided = dict(decided) if isinstance(decided, dict) and decided.get("thing") else None
@@ -1207,13 +1216,16 @@ def _care_of(self, stored: Any = None) -> WhatSheCaresAbout:
     return WhatSheCaresAbout(
         stored if isinstance(stored, Mapping) else None,
         company=company,
-        changed=lambda: _save(self, _held(self)),
+        changed=lambda: _save(self),
     )
 
 
-def _save(self, payload: dict[str, Any]) -> None:
-    """Written after the lock is let go: a write can wait on the disk."""
+def _save(self, payload: dict[str, Any] | None = None) -> None:
+    """Write a snapshot after letting go of the record lock."""
     try:
+        if payload is None:
+            with self._lock:
+                payload = _held(self)
         path = _file(self)
         # Behind the loop: a turn ends inside the kernel's async tick. Through the gateway, in a scope of its own.
         from core.governance_context import local_internal_governed_scope
