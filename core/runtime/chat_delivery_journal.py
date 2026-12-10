@@ -1240,6 +1240,7 @@ class ChatDeliveryJournal:
         response: dict[str, Any],
         now: float,
         history_capture: dict[str, Any] | None = None,
+        final_progress: str = "",
     ) -> DeliveryRecord:
         if not admission.may_execute:
             raise ValueError("only an execution owner may finalize a delivery")
@@ -1255,12 +1256,27 @@ class ChatDeliveryJournal:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                progress_sequence, progress_at, progress_json, progress_hash = None, None, None, None
+                if final_progress:
+                    previous = self._select_row(conn, admission.record.identity)
+                    if previous is None:
+                        raise ChatDeliveryFenceLost("chat delivery execution owner disappeared")
+                    progress_sequence = int(previous["progress_sequence"]) + 1
+                    progress_at = now
+                    progress_json, progress_hash, _ = _canonical_progress(
+                        phase="finalizing", message=final_progress, sequence=progress_sequence,
+                        observed_at=progress_at, details=None,
+                    )
                 changed = conn.execute(
                     """
                     UPDATE chat_deliveries
                     SET state=?, owner_token='', lease_expires_at=0,
                         updated_at=?, terminal_at=?, http_status=?,
-                        response_json=?, response_hash=?
+                        response_json=?, response_hash=?,
+                        progress_sequence=coalesce(?, progress_sequence),
+                        progress_at=coalesce(?, progress_at),
+                        progress_json=coalesce(?, progress_json),
+                        progress_hash=coalesce(?, progress_hash)
                     WHERE principal_digest=? AND session_id=? AND idempotency_key=?
                       AND request_hash=? AND state='running'
                       AND generation=? AND owner_token=?
@@ -1272,6 +1288,10 @@ class ChatDeliveryJournal:
                         int(http_status),
                         response_json,
                         response_hash,
+                        progress_sequence,
+                        progress_at,
+                        progress_json,
+                        progress_hash,
                         admission.record.identity.principal_digest,
                         admission.record.identity.session_id,
                         admission.record.identity.idempotency_key,
@@ -1324,6 +1344,7 @@ class ChatDeliveryJournal:
         http_status: int,
         response: dict[str, Any],
         history_capture: dict[str, Any] | None = None,
+        final_progress: str = "",
     ) -> DeliveryRecord:
         return await _journal_io(
             self._finalize_sync,
@@ -1333,6 +1354,7 @@ class ChatDeliveryJournal:
             response,
             time.time(),
             history_capture,
+            final_progress,
         )
 
     def _pending_history_sync(self, limit: int) -> list[tuple[DeliveryRecord, dict[str, Any]]]:

@@ -554,6 +554,7 @@ async def _finalize_chat_delivery(
     status_code: int,
     payload: dict[str, Any],
     history_capture: dict[str, Any] | None = None,
+    final_progress: str = "",
 ) -> DeliveryRecord:
     async def seal() -> DeliveryRecord:
         record = await journal.finalize(
@@ -561,6 +562,7 @@ async def _finalize_chat_delivery(
             state=state,
             http_status=status_code,
             response=payload,
+            final_progress=final_progress,
             **({"history_capture": history_capture} if history_capture else {}),
         )
         try:
@@ -584,6 +586,9 @@ async def _finalize_chat_delivery(
             await operation
         except ChatDeliveryJournalError as exc:
             logger.error("Chat delivery terminal receipt failed during cancellation: %s", exc)
+        else:
+            if history_capture:
+                _chat_preflight._schedule_chat_turn_memory_log(chat_origin="terminal_recovery")
         raise
 
 
@@ -1190,11 +1195,9 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                         # on the task until it is taken back.
                         _take_back_a_handled_cancellation()
                         response = _user_cancelled_response()
+                    # The next await for a formed reply is its protected
+                    # terminal seal. A progress write could lose it on disconnect.
                     response = _no_empty_answer_leaves_this_boundary(response)
-                    await report_chat_delivery_progress(
-                        phase="finalizing",
-                        message="Checking the result and its evidence before replying.",
-                    )
             except asyncio.CancelledError:
                 cancelled_payload = _chat_delivery_payload(
                     {
@@ -1411,6 +1414,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     status_code=response.status_code,
                     payload=payload,
                     history_capture=terminal_exchanges.exchanges,
+                    final_progress="Checking the result and its evidence before replying.",
                 )
             except ChatDeliveryFenceLost:
                 return await _chat_delivery_fence_response(journal, admission)

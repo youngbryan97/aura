@@ -117,3 +117,51 @@ def test_desktop_cancellation_keeps_terminal_delivery_with_its_original_observer
         capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.asyncio
+async def test_disconnect_after_the_handler_returns_keeps_the_reply_for_replay(journal, monkeypatch):
+    from interface.routes import chat_preflight
+
+    attempts = 0
+    reconciliations = []
+
+    def schedule_reconciliation(**fields):
+        reconciliations.append(fields["chat_origin"])
+
+    monkeypatch.setattr(chat_preflight, "_schedule_chat_turn_memory_log", schedule_reconciliation)
+
+    @delivery._paired_chat_response_boundary
+    async def handler(*, body, request):
+        nonlocal attempts
+        attempts += 1
+        capture = chat_preflight._TERMINAL_EXCHANGES.get()
+        capture.primary_exchange_id = "finished-exchange"
+        capture.exchanges[capture.primary_exchange_id] = {
+            "user": body.message, "session": "session-1", "principal": "owner:bryan", "surface": "owner",
+        }
+        owner = asyncio.current_task()
+        assert owner is not None
+        asyncio.get_running_loop().call_soon(owner.cancel)
+        return JSONResponse({"response": "The observed result.", "status": "ok"})
+
+    request = _request("disconnect-after-reply")
+    body = chat_mod.ChatRequest(message="What happened?", session_id="session-1")
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(handler(body=body, request=request))
+
+    receipt = await journal.get(_identity("disconnect-after-reply"))
+    assert receipt.state == DeliveryState.COMPLETED
+    assert receipt.response["response"] == "The observed result."
+    assert reconciliations == ["terminal_recovery"]
+    assert [(row.turn_id, tuple(entries)) for row, entries in await journal.pending_history()] == [
+        (receipt.turn_id, ("finished-exchange",)),
+    ]
+    monkeypatch.setattr(chat_preflight, "reconcile_terminal_history", _no_pending_history)
+    replay = _payload(await handler(body=body, request=request))
+    assert replay["response"] == "The observed result."
+    assert replay["delivery_replayed"] is True and attempts == 1
+
+
+async def _no_pending_history(_journal):
+    return False
