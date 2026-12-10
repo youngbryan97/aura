@@ -199,6 +199,33 @@ def test_what_was_read_is_kept_and_what_was_not_is_read_beside_her(grammar):
     assert {subject.title for subject in reader.read_already(*other)} >= {"Anemone"}
 
 
+def test_exchange_comparisons_and_cached_results_follow_the_same_encoder_revision(grammar, monkeypatch):
+    reader = _reader(grammar, TIDE)
+    said = ("The tide pool has an anemone.", "An anemone holds its shell in the tide pool.")
+    space = 1
+    monkeypatch.setattr(reader, "meaning_space", lambda: space)
+    assert reader.read(*said)
+    assert reader.read_already(*said)
+
+    space = 2
+    assert reader.read_already(*said) is None
+    monkeypatch.setattr(reader, "_company_of", lambda phrase, _: ["A village", f"A river beside {phrase}"])
+    switched = False
+
+    def measured(texts):
+        nonlocal space, switched
+        if "A village" in texts and not switched:
+            space = 3
+            switched = True
+        return _vectors(texts)
+
+    monkeypatch.setattr(reader, "_vectors", measured)
+    assert reader.read(*said) == []
+    assert switched and reader.read_already(*said) is None
+    assert reader.read(*said)
+    assert reader.read_already(*said)
+
+
 def test_the_name_of_a_thing_read_from_her_library_is_its_title_without_its_sense():
     assert about.name_of("Parameter (computer programming)") == "Parameter"
     assert about.name_of("Monterey, California") == "Monterey"

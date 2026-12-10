@@ -194,11 +194,11 @@ class WhatItIsAbout:
         self._vectors = vectors or _her_vectors
         self._grammar = grammar
         self._lock = checked_lock("conation.what_an_exchange_is_about", reentrant=True)
-        self._chance: list[Any] | None = None
+        self._chance_openings: tuple[str, ...] = ()
         #: For each name, the openings of the documents that use it, found once.
         self._company: dict[str, list[str]] = {}
         #: What each exchange read came to, by its texts, the latest last; and whether one is being read beside her.
-        self._read_before: dict[tuple[str, ...], list[Subject]] = {}
+        self._read_before: dict[tuple[str, ...], tuple[int | None, list[Subject]]] = {}
         self._reading = False
         self._last: list[Subject] = []
         self._said_why_not = ""
@@ -241,11 +241,19 @@ class WhatItIsAbout:
     def _opening(self, doc_id: int, title: str) -> str:
         return f"{title}: " + " ".join(str(self.store().body(doc_id, max_chars=OPENING_CHARS) or "").split())
 
-    def _drawn_by_chance(self) -> list[Any]:
-        """The vectors of CHANCE_DRAWN documents of her library drawn by chance, drawn once: what nearness by chance is."""
+    def meaning_space(self) -> int | None:
+        """A production reading must compare vectors measured within one resident encoder revision."""
+        if self._vectors is not _her_vectors:
+            return None  # An injected reader owns its vector space.
+        from core.cognition.evidence_relevance import meaning_space_revision
+
+        return meaning_space_revision()
+
+    def _chance_passages(self) -> tuple[str, ...]:
+        """Hold the comparison passages and let the encoder own the measured vectors."""
         with self._lock:
-            if self._chance is not None:
-                return self._chance
+            if self._chance_openings:
+                return self._chance_openings
         store, rng = self.store(), random.Random(CHANCE_DRAWN)
         top = store.largest_id()
         openings: list[str] = []
@@ -258,12 +266,16 @@ class WhatItIsAbout:
             opening = self._opening(found[0].doc_id, found[0].title)
             if len(opening) > len(found[0].title) + 2 and not _lists_senses(found[0].title, opening):
                 openings.append(opening)
-        vectors = self._vectors(openings) if len(openings) == CHANCE_DRAWN else []
+        if len(openings) != CHANCE_DRAWN:
+            return ()
         with self._lock:
-            # Kept only once read whole: an encoder not loaded yet is asked again on the next exchange.
-            if len(vectors) == CHANCE_DRAWN:
-                self._chance = list(vectors)
-            return list(vectors)
+            if not self._chance_openings:
+                self._chance_openings = tuple(openings)
+            return self._chance_openings
+
+    def _drawn_by_chance(self) -> list[Any]:
+        openings = self._chance_passages()
+        return self._vectors(list(openings)) if openings else []
 
     def _company_of(self, name: str, named: int) -> list[str]:
         """The openings of the documents of her library that use ``name`` most, as many as are drawn by chance, but
@@ -315,6 +327,7 @@ class WhatItIsAbout:
         whole = " ".join(" ".join(text.split()) for text in said if text.strip())
         if not whole:
             return []
+        space = self.meaning_space()
         why_not = self.why_not()
         if why_not:
             if why_not != self._said_why_not:
@@ -328,12 +341,12 @@ class WhatItIsAbout:
             record_degradation("what_an_exchange_is_about", exc, severity="warning",
                                action="nothing was read as a subject of what was said")
             return []
-        if result is None:
+        if result is None or space != self.meaning_space():
             return []
         found, complete = result
         if complete:
             with self._lock:
-                self._read_before[self._key(said)] = found
+                self._read_before[self._key(said)] = space, list(found)
                 while len(self._read_before) > NAMES_KEPT:
                     self._read_before.pop(next(iter(self._read_before)))
         return found
@@ -345,9 +358,10 @@ class WhatItIsAbout:
     def read_already(self, *texts: str) -> list[Subject] | None:
         """What these texts were read to be about, where they have been read; None where they have not. Reads nothing,
         so it can be asked where somebody is waiting."""
+        space = self.meaning_space()
         with self._lock:
             held = self._read_before.get(self._key(texts))
-        return list(held) if held is not None else None
+        return list(held[1]) if held is not None and held[0] == space else None
 
     def read_soon(self, *texts: str) -> list[Subject] | None:
         """What was read of these texts already; where nothing was, a reading of them is begun beside her, one at a
@@ -404,16 +418,17 @@ class WhatItIsAbout:
                 senses[phrase] = next((pair for pair in found if pair[0] is not None), found[0])
         if not senses:
             return [], True
-        chance = self._drawn_by_chance()
-        if len(chance) != CHANCE_DRAWN:
+        chance_passages = self._chance_passages()
+        if not chance_passages:
             return None
         openings = [opening for _primary, held in senses.values() for _hit, opening in held]
         from core.memory.embedding_model import query_prompt
 
-        vectors = self._vectors([query_prompt(TASK) + whole, *openings])
-        if len(vectors) != len(openings) + 1:
+        vectors = self._vectors([query_prompt(TASK) + whole, *chance_passages, *openings])
+        before_senses = 1 + len(chance_passages)
+        if len(vectors) != before_senses + len(openings):
             return None
-        exchange, read = vectors[0], iter(vectors[1:])
+        exchange, chance, read = vectors[0], vectors[1:before_senses], iter(vectors[before_senses:])
         by_chance = [_cosine(exchange, vector) for vector in chance]
         # The level is divided among the phrases that could name something: the more there are, the further beyond
         # chance each must come.

@@ -65,6 +65,7 @@ __all__ = [
     "prewarm_evidence_relevance",
     "wants_evidence",
     "semantic_routing_available",
+    "meaning_space_revision",
 ]
 
 #: Questions whose answer depends on sensing the person's present physical
@@ -451,6 +452,15 @@ def semantic_routing_ready() -> bool:
     if getattr(embedder, "_model", None) is None:
         return False
     return anchors_warm()
+
+
+def meaning_space_revision() -> int | None:
+    """Identify the current resident vector space across independent reads without loading it."""
+    engine = _embedder(initialize=False)
+    if engine is None:
+        return None
+    with _LOCK:
+        return _CACHE_ENGINE_EPOCH if _engine_token(engine) == _CACHE_ENGINE_TOKEN else None
 
 
 def vectors_if_ready(texts: Sequence[str]) -> list[Any]:

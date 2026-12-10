@@ -423,7 +423,7 @@ def test_missing_state_and_memory_telemetry_preserve_architectural_facts(monkeyp
     monkeypatch.setattr(unified_self, "get_unified_self", no_state)
     monkeypatch.setattr(service_access, "resolve_memory_facade", lambda: SimpleNamespace(get_status=no_status))
     rendered = asyncio.run(her.inject_operational_self_context("What are you like as a system?"))
-    assert "orchestrated runtime" in rendered and "persistent memory" in rendered
+    assert "persistent cognitive runtime" in rendered and "persistent memory" in rendered
     assert "Current capability record" in rendered
     assert "Memory stores wired" not in rendered and "Mood:" not in rendered
 

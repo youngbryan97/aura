@@ -359,6 +359,7 @@ def _a_sense_of_their_own(
     by chance come. None where her encoder gave nothing."""
     from core.memory.embedding_model import query_prompt
 
+    space = about.meaning_space()
     chance = about._drawn_by_chance()
     if not chance:
         return None
@@ -384,7 +385,7 @@ def _a_sense_of_their_own(
         _beyond, near_by_chance = _t_beyond(near, [_cosine(said, vector) for vector in chance])
         if near_by_chance >= level:
             theirs.add(phrase)
-    return theirs if time.monotonic() < deadline else None
+    return theirs if time.monotonic() < deadline and space == about.meaning_space() else None
 
 
 #: How it read conversations made up apart from it (right, wrong, of how many that were theirs), each set read once.

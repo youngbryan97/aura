@@ -121,6 +121,9 @@ class _About:
     def _opening(self, doc_id, title):
         return title
 
+    def meaning_space(self):
+        return 1
+
     def _drawn_by_chance(self):
         return self.chance
 
