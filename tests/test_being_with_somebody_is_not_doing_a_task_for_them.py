@@ -784,12 +784,16 @@ def _watching_with_ines(monkeypatch, *, said_since=True, interest_of=0.9):
         {"role": "aura", "content": "Count me in.", "created_at": 1001.0},
     ] if said_since else []
 
-    class Store:
-        def get_recent_history(self, limit=256, *, include_work_notices=True):
-            # A remark is weighed against what was said, and a Work notice was not said to anybody (4b7480613).
-            assert include_work_notices is False
-            return stored
+    from core.conversation import sitting
 
+    class Store:
+        def get_session_history(self, session, *, limit, principal_id, principal_surface, include_work_notices):
+            assert session == "watching-session" and principal_id == "ines"
+            assert principal_surface == "owner" and include_work_notices is False
+            return stored[:limit]
+
+    conversation = sitting.DeskConversation("watching-session", "ines", "watch-request", 1001.0)
+    monkeypatch.setattr(sitting, "desk_context", lambda: sitting.DeskContext(conversation))
     monkeypatch.setattr(persistence, "get_persistence", lambda: Store())
     monkeypatch.setattr(remarks, "_interest", lambda capture, change: (interest_of, HERON))
     asked: list[dict] = []

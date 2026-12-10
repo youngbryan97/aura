@@ -263,17 +263,23 @@ def test_the_place_a_conversation_goes_on_at_is_that_conversations(monkeypatch):
     """LIVE 25 November 2026: the third message of a new conversation went on at a page a message of another had named."""
     from core.conversation import page_interaction as pages
     from core.conversation import persistence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.conversation.session_scope import conversation_session_scope
 
     class Kept:
-        def get_recent_history(self, limit=100, **_who):
-            return [{"role": "user", "session_id": "other", "content": "Look at en.wikipedia.org for me"},
-                    {"role": "user", "session_id": "this", "content": "What's a first telescope?"},
-                    {"role": "user", "session_id": "this", "content": "Would a dobsonian be too heavy for her?"}]
+        def get_session_history(self, session, *, before, principal_id, principal_surface, role, **_how):
+            assert role == "user" and principal_id == "owner-a" and principal_surface == "owner"
+            entries = {"other": [(1, "Look at en.wikipedia.org for me")],
+                       "this": [(1, "What's a first telescope?"),
+                                (2, "Would a dobsonian be too heavy for her?")]}
+            return [{"content": content} for at, content in entries[session] if at < before]
 
     monkeypatch.setattr(persistence, "get_persistence", Kept)
-    with conversation_session_scope("this"):
-        assert pages._their_earlier_requests("Would a dobsonian be too heavy for her?") == ["What's a first telescope?"]
-    with conversation_session_scope("other"):
+    question = "Would a dobsonian be too heavy for her?"
+    with bind_shared_past_scope(SharedPastScope("this", "owner-a", "owner", admitted_at=2)):
+        assert pages._their_earlier_requests(question) == ["What's a first telescope?"]
+        with conversation_session_scope("other"):
+            assert pages._their_earlier_requests(question) == []
+    with bind_shared_past_scope(SharedPastScope("other", "owner-a", "owner", admitted_at=2)):
         assert pages._their_earlier_requests("And then?") == ["Look at en.wikipedia.org for me"]
-    assert len(pages._their_earlier_requests("And then?")) == 3, "where it is not known which conversation it is, they are all read"
+    assert pages._their_earlier_requests("And then?") == []

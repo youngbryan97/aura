@@ -115,16 +115,23 @@ def _recall_her_talk() -> int:
             action="left her record without her earlier conversations; new subjects stand out only against later ones",
         )
         return 0
-    exchanges: list[tuple[str, str]] = []
-    heard = ""
-    for turn in stored:
-        role = str(turn.get("role", "")).lower()
-        content = str(turn.get("content", "") or "")
-        if role == "user":
-            heard = content
-        elif heard and content:
-            exchanges.append((heard, content))
-            heard = ""
+    # Adjacent rows may belong to different sessions, or to requests whose
+    # replies completed out of order. Use the transcript's exchange identity.
+    pairs: dict[tuple[str, str], list[tuple[int, str, str]]] = {}
+    for position, turn in enumerate(stored):
+        role = str(turn.get("role") or "")
+        cid, _, slot = str(turn.get("cid") or "").rpartition(":")
+        session = str(turn.get("session_id") or "")
+        if session and cid and role == slot and role in {"user", "aura"}:
+            pairs.setdefault((session, cid), []).append((position, role, str(turn.get("content") or "")))
+    completed: list[tuple[int, str, str]] = []
+    for pair in pairs.values():
+        if len(pair) != 2:
+            continue
+        (_, first, heard), (position, last, answered) = pair
+        if first == "user" and last == "aura" and heard and answered and not is_the_runtimes_notice(answered):
+            completed.append((position, heard, answered))
+    exchanges = [(heard, answered) for _, heard, answered in sorted(completed)]
     return get_what_she_wants().talk.remember_talk(exchanges)
 
 

@@ -83,10 +83,13 @@ def test_her_stored_conversations_are_what_a_new_subject_stands_out_against(tmp_
     from core.phases import learning_phase
 
     ordinary = [
-        {"role": "user", "content": "What do you think of the plan, and has the time for a second look come?"},
-        {"role": "aura", "content": "I think the plan is fine. There has been time, and I would rather say so plainly."},
-    ] * 40
-
+        {"role": role, "session_id": "reference", "cid": f"{index}:{role}", "content": content}
+        for index in range(40)
+        for role, content in (
+            ("user", "What do you think of the plan, and has the time for a second look come?"),
+            ("aura", "I think the plan is fine. There has been time, and I would rather say so plainly."),
+        )
+    ]
     class Stored:
         def get_recent_history(self, limit=100, *, include_work_notices=True):
             assert not include_work_notices
@@ -161,3 +164,37 @@ def test_a_turn_somebody_sent_has_that_person_in_it_named_or_not():
     assert _with_the_person(about, "", "desktop_ui")[0] == "person:someone at desktop_ui"
     assert "self" not in _with_the_person(about, "", "desktop_ui")
     assert _with_the_person(about, "", "") == about
+
+
+
+def test_reference_learning_pairs_only_the_exchange_that_owns_each_reply(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.conversation import persistence
+    from core.phases import learning_phase
+
+    stored = [
+        ("chat", "one:user", "user", "First question"),
+        ("work", "one:user", "user", "Work question"),
+        ("chat", "two:user", "user", "Second question"),
+        ("chat", "one:aura", "aura", "First answer"),
+        ("chat", "two:tool", "tool", "Second question evidence"),
+        ("work", "one:aura", "aura", "Work answer"),
+        ("chat", "", "aura", "Unsolicited report"),
+        ("chat", "two:aura", "aura", "Second answer"),
+        ("elsewhere", "three:user", "user", "Orphaned question"),
+        ("chat", "three:aura", "aura", "Unrelated reply"),
+    ]
+    rows = [dict(zip(("session_id", "cid", "role", "content"), row, strict=True)) for row in stored]
+    monkeypatch.setattr(
+        persistence, "get_persistence", lambda: SimpleNamespace(get_recent_history=lambda **_: rows),
+    )
+    seen = []
+    monkeypatch.setattr(
+        what_she_wants, "get_what_she_wants",
+        lambda: SimpleNamespace(talk=SimpleNamespace(remember_talk=lambda pairs: seen.extend(pairs) or len(pairs))),
+    )
+
+    assert learning_phase._recall_her_talk() == 3
+    assert seen == [("First question", "First answer"), ("Work question", "Work answer"),
+                    ("Second question", "Second answer")]

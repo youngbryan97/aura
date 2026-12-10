@@ -101,32 +101,37 @@ def front_page_named(text: Any) -> str:
     return site_named(text) or the_conversations_place(text)
 
 
-def _their_earlier_requests(text: str) -> list[str]:
-    """What the person said earlier in the conversation she keeps, oldest first, as far back as a turn of hers reads
-    it, without this message itself."""
+def _their_earlier_requests(_text: str) -> list[str]:
+    """Read earlier user speech inside the admitted conversation."""
     from core.conversation.delivered_history import VISIBLE_CONVERSATION_EXCHANGES
+    from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.persistence import get_persistence
+    from core.conversation.session_scope import LOCAL_OWNER_CONVERSATION_ID, current_conversation_session
 
+    scope = current_shared_past_scope()
+    session = current_conversation_session()
+    if scope is not None:
+        if not scope.session_id or not scope.principal_id or not scope.principal_surface:
+            return []
+        if session and session != scope.session_id:
+            return []
+        session = scope.session_id
+        principal, surface, before = scope.principal_id, scope.principal_surface, scope.admitted_at
+    elif session == LOCAL_OWNER_CONVERSATION_ID:
+        principal, surface, before = LOCAL_OWNER_CONVERSATION_ID, "owner", None
+    else:
+        return []
     try:
-        turns = get_persistence().get_recent_history(limit=2 * VISIBLE_CONVERSATION_EXCHANGES)
+        turns = get_persistence().get_session_history(
+            session, limit=VISIBLE_CONVERSATION_EXCHANGES, principal_id=principal,
+            principal_surface=surface, before=before, role="user", include_work_notices=False,
+        )
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         from core.runtime.errors import record_degradation
 
         record_degradation("page_interaction", exc, severity="info", action="read the request without the conversation")
         return []
-    # This conversation's, where it is known which it is. LIVE 25 November 2026 "Would a dobsonian be too heavy for her?", the
-    # third message of a new conversation, was taken to go on at en.wikipedia.org, which a message of another had named, and
-    # her browser was set to work there for four minutes.
-    from core.conversation.session_scope import current_conversation_session
-    from core.understanding.requests_of_her import line_of
-
-    here = current_conversation_session()
-    if here:
-        turns = [turn for turn in turns if line_of(str(turn.get("session_id") or "")) == line_of(here)]
-    said = [str(turn.get("content") or "").strip() for turn in turns if str(turn.get("role") or "").lower() == "user"]
-    if said and " ".join(said[-1].split()) == " ".join(text.split()):
-        said.pop()
-    return said
+    return [content for turn in turns if (content := str(turn.get("content") or "").strip())]
 
 
 def the_conversations_place(text: Any) -> str:

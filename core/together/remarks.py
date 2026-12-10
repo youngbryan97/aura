@@ -67,16 +67,13 @@ def said_since(began: float) -> list[tuple[float, str, str]]:
         from core.conversation.sitting import desk_context
 
         scope = desk_context()
-        if scope is None:
-            stored = get_persistence().get_recent_history(limit=256, include_work_notices=False)
-        elif scope.conversation is None:
+        if scope is None or scope.conversation is None:
             return []
-        else:
-            conversation = scope.conversation
-            stored = get_persistence().get_session_history(
-                conversation.session_id, limit=256, principal_id=conversation.principal, principal_surface="owner",
-                include_work_notices=False,
-            )
+        conversation = scope.conversation
+        stored = get_persistence().get_session_history(
+            conversation.session_id, limit=256, principal_id=conversation.principal, principal_surface="owner",
+            include_work_notices=False,
+        )
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("together", exc, severity="warning", action="a remark was composed without the with's talk")
         return []
