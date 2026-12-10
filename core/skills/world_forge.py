@@ -75,6 +75,7 @@ class WorldForgeInput(BaseModel):  # type: ignore[misc]
     command: AgentCommand = "proprioception"
     heading: float | None = Field(default=None, allow_inf_nan=False)
     rays: int = Field(default=8, ge=1, le=64)
+    cross_check: bool = False
     max_distance: float = Field(default=30.0, gt=0.0, le=1_000.0, allow_inf_nan=False)
     speed: float = Field(default=6.0, ge=0.0, le=25.0, allow_inf_nan=False)
     pitch: float = Field(
@@ -125,6 +126,8 @@ class WorldForgeInput(BaseModel):  # type: ignore[misc]
             raise ValueError("fork action requires new_id")
         if self.action == "compare" and self.other_id is None:
             raise ValueError("compare action requires other_id")
+        if self.cross_check and (self.action != "agent" or self.command != "look"):
+            raise ValueError("cross_check requires the agent look action")
         if self.action == "agent" and self.command == "grasp" and self.body_id is None:
             raise ValueError("agent grasp command requires body_id")
         if self.action == "agent" and self.command == "navigate" and self.target is None:
@@ -162,6 +165,7 @@ def _simulation_capabilities() -> dict[str, Any]:
             "continuous_axis_aligned_box_contact": True,
             "continuous_sphere_through_static_box_detection": True,
             "frame_correct_raycast": True,
+            "independent_reference_scan": True,
             "position_feedback_for_navigation": True,
             "tensor_inertia": True,
             "embodied_agent_actions": True,
@@ -193,7 +197,7 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
         "Create and inhabit persistent spatial physics worlds: procedural terrain, "
         "translational dynamics plus rotational sphere dynamics (gravity, collisions, "
         "friction), an embodied agent "
-        "body (walk, look via raycasts, jump, grasp, throw, navigate with A*), "
+        "body (walk, look via raycasts with optional MuJoCo cross-check, jump, grasp, throw, navigate), "
         "counterfactual world-forking, embodied practice with scored tasks, and "
         "full authorship: conjure and banish bodies, sculpt terrain, raise "
         "walls/towers/stairs, and choose the gravity. Worlds survive restarts "
@@ -317,6 +321,7 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
                         "heading",
                         "ticks",
                         "rays",
+                        "cross_check",
                         "max_distance",
                         "body_id",
                         "speed",

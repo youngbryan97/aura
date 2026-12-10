@@ -420,3 +420,32 @@ def test_navigation_reaches_the_exact_requested_position_inside_a_cell():
     result = agent.navigate_to(target, tolerance=0.01, max_ticks=300)
     assert result["status"] == "reached"
     assert result["final_distance"] <= 0.01
+
+
+async def test_world_forge_cross_checks_the_realized_scene_without_mutating_it(host):
+    from core.skills.world_forge import WorldForgeSkill
+
+    await host.create_world("sensed", seed=23, size=16, theme="arena")
+    agent = await host.spawn_agent("sensed")
+    x, y, z = agent["position"]
+    await host.conjure_body("sensed", {
+        "body_id": "screen", "shape": "box", "mass": 0, "at": (x + 2.0, y, z),
+        "half_extents": (0.13, 1.0, 1.0), "oriented": True,
+    })
+    world = host.load_world("sensed")
+    original = world.physics.state_digest()
+    journal_size = len(world.journal)
+    report = await WorldForgeSkill().execute({
+        "action": "agent", "world_id": "sensed", "command": "look",
+        "cross_check": True, "rays": 1,
+    }, {})
+
+    assert report["ok"], report
+    assert report["reference"]["available"] is True
+    assert report["reference"]["tick"] == world.physics.tick
+    assert len(report["reference"]["scene_sha256"]) == 64
+    assert report["reference"]["mismatched_rays"] == []
+    ray, = report["observations"]
+    assert ray["hit"]["body_id"] == ray["reference_hit"]["body_id"] == "screen"
+    assert ray["hit"]["distance"] == pytest.approx(1.87, abs=1e-5)
+    assert world.physics.state_digest() == original and len(world.journal) == journal_size

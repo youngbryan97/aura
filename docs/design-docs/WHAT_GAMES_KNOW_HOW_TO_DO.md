@@ -173,6 +173,17 @@ self observation independently of later changes to terrain or objects at an
 old position. Grid extents and observed positions survive belief persistence.
 [NetHack terminal map dimensions](https://www.nethack.org/download/5.0.0/nethack-500-Guidebook.pdf).
 
+### Independent scene measurements
+
+World Forge can corroborate a depth scan with MuJoCo. Both engines get the
+same position, bearings, and realized geometry, including objects authored
+after creation. The reference reports its version, a scene digest, and the
+rays that disagreed. The scan reads a hosted snapshot and leaves the saved
+world untouched. The exporter also carries native mass and permitted motion
+into blueprint simulations. MuJoCo uses its own contact dynamics, so a matching
+scan establishes agreement about the observed geometry at that tick.
+[MuJoCo's ray and geometry APIs](https://mujoco.readthedocs.io/en/stable/APIreference/APIfunctions.html#ray-casting).
+
 ## Sources
 
 - Schaul, T. (2013). A video game description language for model-based or

@@ -11,23 +11,29 @@ dependency-free):
    ``SimulatorInterface`` (reset/step toward a target with 2D force
    actions), so every trainer written against the local 2D simulator
    can run on MuJoCo unchanged — the promise simulator_bridge made.
-2. ``blueprint_to_mjcf`` compiles a generated WorldBlueprint into MJCF,
-   so Aura's procedurally generated (and sculpted) worlds can be
-   simulated at high fidelity: oriented boxes, real friction cones.
+2. ``world_to_mjcf`` compiles the current native scene into MJCF. The
+   same exporter serves generated blueprints and lets a second engine
+   corroborate sensing against actual authored or moved objects.
 
 MuJoCo is optional: ``mujoco_available()`` gates everything, and the
 native engine remains the canonical, digest-stable substrate.
 """
 from __future__ import annotations
 
+import hashlib
 import math
-from typing import Any
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from core.embodiment.simulator_bridge import SimObservation, SimulatorInterface
 from core.worlds.generation import WorldBlueprint
-from core.worlds.physics import PhysicsError
+from core.worlds.physics import Body, PhysicsError, PhysicsWorld
+
+if TYPE_CHECKING:
+    from core.worlds.embodied import EmbodiedAgent
 
 _MUJOCO_ERRORS = (ImportError, AttributeError, RuntimeError, TypeError, ValueError)
 
@@ -42,74 +48,133 @@ def mujoco_available() -> bool:
         return False
 
 
+def _vector(values: Iterable[float]) -> str:
+    return " ".join(format(float(value), ".17g") for value in values)
+
+
+def _body_name(body: Body) -> str:
+    return f"native:{body.body_id}"
+
+
+def world_to_mjcf(world: PhysicsWorld, *, excluded: frozenset[str] = frozenset()) -> str:
+    """Compile realized geometry, including frame, mass, and body constraints."""
+    scene = ET.Element("mujoco", model="aura_world")
+    ET.SubElement(scene, "compiler", alignfree="false", fusestatic="false")
+    ET.SubElement(scene, "option", timestep=_vector((world.dt,)), gravity=_vector(world.gravity))
+    shapes = ET.SubElement(scene, "worldbody")
+    for key, body in sorted(world.bodies.items()):
+        if key in excluded:
+            continue
+        position = (0.0, 0.0, body.plane_height) if body.shape == "plane" else body.position
+        frame = ET.SubElement(shapes, "body", name=_body_name(body), pos=_vector(position))
+        if body.oriented or body.shape == "sphere":
+            frame.set("quat", _vector(body.orientation))
+        if not body.is_static:
+            if body.rotates:
+                ET.SubElement(frame, "freejoint")
+            else:
+                # The native body can translate in all world axes even if
+                # its orientation is locked. MJCF joint axes are body-local.
+                axes = body.rotation_matrix().T if body.oriented or body.shape == "sphere" else np.eye(3)
+                for axis in axes.T:
+                    ET.SubElement(frame, "joint", type="slide", axis=_vector(axis))
+        if body.shape == "sphere":
+            dimensions = (body.radius,)
+        elif body.shape == "box":
+            dimensions = body.half_extents
+        else:
+            dimensions = (0.0, 0.0, 1.0)
+        geom = ET.SubElement(
+            frame, "geom", name=body.body_id, type=body.shape, size=_vector(dimensions),
+            friction=_vector((body.friction, 0.005, 0.0001)),
+        )
+        if not body.is_static:
+            geom.set("mass", _vector((body.mass,)))
+    return ET.tostring(scene, encoding="unicode")
+
+
 def blueprint_to_mjcf(blueprint: WorldBlueprint, *, terrain_columns: int = 8) -> str:
-    """Compile a WorldBlueprint into MJCF, mirroring the native
-    realization (ground plane, terrain columns, props)."""
-    size = blueprint.size
-    heights = np.asarray(blueprint.heightfield, dtype=np.float64)
-    columns = max(1, min(int(terrain_columns), size))
-    cell = size / columns
-    parts: list[str] = [
-        '<mujoco model="aura_world">',
-        '  <option timestep="0.004" gravity="0 0 -9.81"/>',
-        "  <worldbody>",
-        '    <geom name="ground" type="plane" size="0 0 1" friction="0.8 0.005 0.0001"/>',
-    ]
-    for i in range(columns):
-        for j in range(columns):
-            sample_x = min(int((i + 0.5) * cell), size - 1)
-            sample_y = min(int((j + 0.5) * cell), size - 1)
-            height = float(heights[sample_x, sample_y])
-            if height < 0.05:
-                continue
-            parts.append(
-                f'    <geom name="terrain_{i}_{j}" type="box" '
-                f'pos="{(i + 0.5) * cell - size / 2.0:.4f} '
-                f'{(j + 0.5) * cell - size / 2.0:.4f} {height / 2.0:.4f}" '
-                f'size="{cell / 2.0:.4f} {cell / 2.0:.4f} {max(height / 2.0, 1e-3):.4f}"/>'
-            )
-    for entity in blueprint.entities:
-        x, y, z = (float(v) for v in entity["position"])
-        entity_id = str(entity["entity_id"])
-        mass = float(entity.get("mass", 1.0) or 0.0)
-        if str(entity.get("shape")) == "sphere":
-            radius = float(entity.get("radius", 0.4))
-            geom = f'<geom type="sphere" size="{radius:.4f}"/>'
+    """Use exactly the same realized terrain and props as the native engine."""
+    return world_to_mjcf(blueprint.to_physics_world(terrain_columns=terrain_columns))
+
+
+def _reference_scene(world: PhysicsWorld, *, excluded: frozenset[str] = frozenset()) -> tuple[Any, Any, str]:
+    if not mujoco_available():
+        raise PhysicsError("mujoco is not installed")
+    import mujoco
+
+    xml = world_to_mjcf(world, excluded=excluded)
+    model = mujoco.MjModel.from_xml_string(xml)
+    data = mujoco.MjData(model)
+    for body in world.bodies.values():
+        if body.is_static or body.body_id in excluded:
+            continue
+        first_joint = model.body(_body_name(body)).jntadr[0]
+        start = int(model.jnt_dofadr[first_joint])
+        data.qvel[start:start + 3] = body.velocity
+        if body.rotates:
+            data.qvel[start + 3:start + 6] = body.rotation_matrix().T @ body.angular_velocity
+    mujoco.mj_forward(model, data)
+    return model, data, hashlib.sha256(xml.encode("utf-8")).hexdigest()
+
+
+def cross_check_look(
+    agent: EmbodiedAgent, *, rays: int, max_distance: float, checkpoint: Callable[[], None],
+) -> dict[str, Any]:
+    """Compare both engines' rays on the same immutable hosted scene."""
+    from core.worlds.embodied import RayHit
+
+    observations = agent.look(rays=rays, max_distance=max_distance)
+    checkpoint()
+    if not mujoco_available():
+        return {"observations": observations, "reference": {"engine": "mujoco", "available": False}}
+    import mujoco
+
+    excluded = frozenset(body_id for body_id in (agent.state.agent_id, agent.state.held_body)
+                         if body_id is not None)
+    model, data, scene = _reference_scene(agent.world, excluded=excluded)
+    origin = agent.body.position.copy()
+    geom = np.empty(1, dtype=np.int32)
+    mismatches = []
+    for index, ((_, direction), row) in enumerate(zip(agent.look_directions(rays), observations, strict=True)):
+        checkpoint()
+        distance = mujoco.mj_ray(model, data, origin, np.asarray(direction), None, True, -1, geom)
+        other = None
+        if 1e-9 < distance <= max_distance:
+            other = RayHit(model.geom(int(geom[0])).name, float(distance),
+                           (origin + distance * np.asarray(direction)).tolist()).to_dict()
+        row["reference_hit"] = other
+        native = row["hit"]
+        if native is None or other is None:
+            agrees = native is other
         else:
-            hx, hy, hz = (float(v) for v in entity.get("half_extents", (0.4, 0.4, 0.4)))
-            geom = f'<geom type="box" size="{hx:.4f} {hy:.4f} {hz:.4f}"/>'
-        if mass > 0.0:
-            parts.append(
-                f'    <body name="{entity_id}" pos="{x:.4f} {y:.4f} {z:.4f}">'
-                f'<freejoint/>{geom}</body>'
-            )
-        else:
-            parts.append(
-                f'    <body name="{entity_id}" pos="{x:.4f} {y:.4f} {z:.4f}">{geom}</body>'
-            )
-    parts.extend(["  </worldbody>", "</mujoco>"])
-    return "\n".join(parts)
+            agrees = (native["body_id"] == other["body_id"]
+                      and math.isclose(native["distance"], other["distance"], abs_tol=1e-6, rel_tol=0.0))
+        if not agrees:
+            mismatches.append(index)
+    return {"observations": observations, "reference": {
+        "engine": "mujoco", "available": True, "version": mujoco.__version__, "scene_sha256": scene,
+        "tick": agent.world.tick, "origin": origin.tolist(), "yaw": agent.state.yaw,
+        "rays": rays, "mismatched_rays": mismatches,
+    }}
 
 
 def simulate_blueprint(
     blueprint: WorldBlueprint, *, seconds: float = 2.0
 ) -> dict[str, Any]:
-    """Run a blueprint under MuJoCo and report settled body poses —
-    a cross-engine sanity surface for the native world."""
-    if not mujoco_available():
-        raise PhysicsError("mujoco is not installed")
+    """Run the same realized blueprint in the independent engine."""
+    model, data, _ = _reference_scene(blueprint.to_physics_world())
     import mujoco
 
-    model = mujoco.MjModel.from_xml_string(blueprint_to_mjcf(blueprint))
-    data = mujoco.MjData(model)
     steps = max(1, int(seconds / model.opt.timestep))
     for _ in range(steps):
         mujoco.mj_step(model, data)
-    poses: dict[str, list[float]] = {}
-    for body_index in range(model.nbody):
-        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body_index)
-        if name and name != "world":
-            poses[name] = [round(float(v), 5) for v in data.xpos[body_index]]
+    mujoco.mj_forward(model, data)
+    poses = {}
+    for entity in blueprint.entities:
+        name = str(entity["entity_id"])
+        geom = model.geom(name)
+        poses[name] = [round(float(v), 5) for v in data.geom_xpos[geom.id]]
     return {
         "engine": "mujoco",
         "timestep": float(model.opt.timestep),

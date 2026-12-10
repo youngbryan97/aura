@@ -204,12 +204,8 @@ class EmbodiedAgent:
         if not math.isfinite(max_distance) or not 0.0 < max_distance <= 1_000.0:
             raise PhysicsError("look max_distance must be finite and in (0, 1000]")
         observations = []
-        for i in range(rays):
-            angle = self.state.yaw + (i - rays // 2) * (math.pi / rays)
-            hit = self.raycast(
-                direction=(math.cos(angle), math.sin(angle), 0.0),
-                max_distance=max_distance,
-            )
+        for angle, direction in self.look_directions(rays):
+            hit = self.raycast(direction=direction, max_distance=max_distance)
             observations.append(
                 {
                     "bearing": round(angle, 4),
@@ -217,6 +213,10 @@ class EmbodiedAgent:
                 }
             )
         return observations
+
+    def look_directions(self, rays: int) -> list[tuple[float, tuple[float, float, float]]]:
+        bearings = (self.state.yaw + (i - rays // 2) * (math.pi / rays) for i in range(rays))
+        return [(angle, (math.cos(angle), math.sin(angle), 0.0)) for angle in bearings]
 
     # ── effectors ──────────────────────────────────────────────
 

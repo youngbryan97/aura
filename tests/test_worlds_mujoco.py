@@ -59,3 +59,35 @@ def test_agent_simulator_is_seed_reproducible():
     a = MujocoAgentSimulator().reset(seed=11)
     b = MujocoAgentSimulator().reset(seed=11)
     assert a.position == b.position and a.target == b.target
+
+
+def test_the_reference_compiles_realized_geometry_with_exact_identity_and_mass():
+    import numpy as np
+
+    from core.worlds.mujoco_backend import world_to_mjcf
+    from core.worlds.physics import Body, PhysicsWorld
+
+    world = PhysicsWorld(gravity=-4.2, dt=0.013)
+    world.add_body(Body("plane", "plane", (0, 0, 99), (0, 0, 0), mass=0, plane_height=-2.5))
+    rotation = [math.cos(0.3), 0.0, 0.0, math.sin(0.3)]
+    box = world.add_body(Body(
+        "box & fixture", "box", (1.003422169, 3.0, 0.7), (0, 0, 0), mass=3.5,
+        half_extents=(0.233333333, 0.8, 0.35), oriented=True, orientation=rotation, friction=0.26,
+    ))
+    world.add_body(Body(
+        "locked", "sphere", (-2, 1, 1), (0, 0, 0), mass=8.5, radius=0.28, angular_locked=True,
+    ))
+    model = mujoco.MjModel.from_xml_string(world_to_mjcf(world))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    geom = model.geom(box.body_id)
+    body = model.body(int(geom.bodyid[0]))
+    assert body.mass[0] == pytest.approx(3.5)
+    assert np.allclose(geom.size, box.half_extents, rtol=0, atol=1e-12)
+    assert np.allclose(data.geom_xpos[geom.id], box.position, rtol=0, atol=1e-12)
+    assert np.allclose(data.geom_xmat[geom.id].reshape(3, 3), box.rotation_matrix())
+    assert geom.friction[0] == pytest.approx(0.26)
+    assert data.geom_xpos[model.geom("plane").id, 2] == pytest.approx(-2.5)
+    assert model.body("native:locked").dofnum[0] == 3
+    assert model.opt.timestep == pytest.approx(0.013)
+    assert model.opt.gravity[2] == pytest.approx(-4.2)

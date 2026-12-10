@@ -400,13 +400,21 @@ class WorldHost:
             if command == "proprioception":
                 return {"ok": True, **world.agent(agent_id).proprioception()}
             if command == "look":
-                return {
-                    "ok": True,
-                    "observations": await asyncio.to_thread(
-                        world.agent(agent_id).look, rays=int(kwargs.get("rays", 8)),
-                        max_distance=float(kwargs.get("max_distance", 30.0)),
-                    ),
-                }
+                agent = world.agent(agent_id)
+                rays = int(kwargs.get("rays", 8))
+                distance = float(kwargs.get("max_distance", 30.0))
+                if kwargs.get("cross_check", False) is True:
+                    from core.worlds.mujoco_backend import cross_check_look
+
+                    snapshot = world.clone().agent(agent_id)
+                    report = await _world_computation(
+                        f"cross-check {world_id}/{agent_id}", cross_check_look,
+                        snapshot, rays=rays, max_distance=distance,
+                    )
+                    return {"ok": True, **report}
+                return {"ok": True, "observations": await asyncio.to_thread(
+                    agent.look, rays=rays, max_distance=distance,
+                )}
 
             staged = world.clone()
             agent = staged.agent(agent_id)
