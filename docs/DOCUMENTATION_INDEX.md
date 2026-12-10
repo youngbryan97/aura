@@ -67,6 +67,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [The endogenous language pathway](ENDOGENOUS_LANGUAGE_PATHWAY.md) | [Language models and internal steering](PLAIN_ENGLISH_GUIDE.md#models) |
 | [Engineering adoption: what Aura took from ten mature projects](ENGINEERING_ADOPTION.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
 | [Engineering design: how a drawing gets its numbers](ENGINEERING_DESIGN.md) | [Engineering calculations and drawings](PLAIN_ENGLISH_GUIDE.md#engineering) |
+| [What environmental game AI can teach Aura](ENVIRONMENTAL_GAME_AI.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
 | [Fictional-AI Capability Map for Aura](FICTIONAL_AI_CAPABILITY_MAP.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Aura Flagship Readiness Gate](FLAGSHIP_READINESS.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Black-box flight recorder — crash-survivable last moments (roadmap A5)](FLIGHT_RECORDER.md) | [Logs, measurements and evidence trails](PLAIN_ENGLISH_GUIDE.md#observability) |
