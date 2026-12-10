@@ -33,22 +33,20 @@ class _Between:
 
         self.chat = chat
         self.ledger, self.begun, self.recorded, self.turns = RequestsOfHer(tmp_path / "r.json"), [], [], []
+        # What the last exchange kept beside its words: the question her reply put, and the work it was about.
+        self.delivered = {}
 
         async def before(_session, _said):
             return list(self.turns)
 
         async def exchange(_session, _said):
             said = [turn.said for turn in self.turns if turn.role == "user"][-1:]
-            return {"user": said[0]} if said else None
-
-        async def nobody():
-            return None
+            return {"user": said[0], **self.delivered} if said else None
 
         monkeypatch.setattr(chat, "get_requests_of_her", lambda: self.ledger)
         monkeypatch.setattr(chat, "_recorded", lambda _said, returned, **_how: self.recorded.append(returned))
         monkeypatch.setattr(chat, "_the_turns_before", before)
         monkeypatch.setattr(chat, "_the_exchange_before", exchange)
-        monkeypatch.setattr(chat, "nobody_waiting", nobody)
         monkeypatch.setattr(chat_what_is_asked, "her_client", lambda: None)
         monkeypatch.setattr(carrying_out, "begin", lambda request, **_how: self.begun.append(request) or True)
         monkeypatch.setattr(keeping, "the_owner_is_speaking", lambda: owner)
@@ -60,7 +58,12 @@ class _Between:
             held.clear()
             asked = Asked(said=said, effect=effect, decision=decision, asking=0.8, by_effect=by_effect or {effect: 0.98, "talk": 0.02})
             hold(asked)
+            recorded = len(self.recorded)
             taken = await self.chat.take_up_what_is_asked(said, session_id="c", typed=said if typed is None else typed)
+            question = [row["held_open_until_they_answer"] for row in self.recorded[recorded:]
+                        if "held_open_until_they_answer" in row]
+            subject = (held.this_turn() or asked).request_id
+            self.delivered = {"aura": question[-1], "work_subject_id": subject} if question and subject else {}
             return taken
 
         taken = asyncio.run(whole())
