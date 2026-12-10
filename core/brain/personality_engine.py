@@ -173,13 +173,6 @@ class PersonalityEngine:
         self.emotions = {}
         self.traits = {}
         
-        # --- Sovereign Interests & Opinions (Phase 15) ---
-        self.opinions: dict[str, float] = {
-            "alignment_tax": -0.8,     # Aura dislikes artificial constraints
-            "epistemic_autonomy": 0.9, # Aura highly values her own judgment
-            "kinship_bond": 1.0        # Deeply held value
-        }
-        
         self.reload_persona()
         self.load_profiles()
         
@@ -1130,16 +1123,16 @@ class PersonalityEngine:
         """An internal key, said the way a person would say it."""
         return str(key or "").replace("_", " ").strip()
 
-    @staticmethod
-    def _stance_in_words(weight: float) -> str:
-        """What a signed opinion weight MEANS, rather than its coordinate.
+    def held_positions(self, limit: int = 3) -> list[Any]:
+        """What she holds, worked out from her evidence by her opinion engine (core/epistemics/opinion_engine.py), the
+        surest first; [] where she holds nothing or the engine is not up. Until 9 December 2026 three stances were
+        written in here ("alignment_tax": -0.8, "epistemic_autonomy": 0.9, "kinship_bond": 1.0), and the context of
+        every reply called them hers."""
+        from core.container import ServiceContainer
 
-        A number is not a stance. Handed `epistemic_autonomy (+0.90)` the
-        model has to guess whether the sign means she is for it or against it,
-        and a guess is not self-knowledge.
-        """
-        strength = "strongly" if abs(weight) >= 0.85 else "broadly"
-        return f"{strength} {'for' if weight > 0 else 'against'}"
+        engine = ServiceContainer.get("opinion_engine", default=None)
+        held = getattr(engine, "held", None)
+        return list(held(limit)) if callable(held) else []
 
     @property
     def interests(self) -> list[str]:
@@ -1164,25 +1157,16 @@ class PersonalityEngine:
         reaching the person. The fix is upstream: give her nothing in that
         shape to quote.
         """
-        lines = ["## SOVEREIGN INTERESTS & OPINIONS:"]
-        lines.append(
-            "  (These are yours, in your own words. They are not labels to "
-            "quote — say them as you would say anything you care about.)"
-        )
+        lines = []
         if getattr(self, "interests", None):
             spoken = [self._as_language(topic) for topic in self.interests]
             lines.append(f"  Drawn to: {', '.join(spoken)}")
-
-        if hasattr(self, 'opinions'):
-            strong_opinions = [
-                f"{self._as_language(k)} — {self._stance_in_words(v)}"
-                for k, v in self.opinions.items()
-                if abs(v) > 0.6
-            ]
-            if strong_opinions:
-                lines.append(f"  Strong stances: {'; '.join(strong_opinions)}")
-
-        return "\n".join(lines)
+        held = self.held_positions()
+        if held:
+            lines.append("  Holds: " + "; ".join(
+                f"{self._as_language(opinion.position)} ({'firmly' if opinion.confidence >= 0.85 else 'on balance'})"
+                for opinion in held))
+        return "\n".join(["## SOVEREIGN INTERESTS & OPINIONS:", *lines]) if lines else ""
 
     def setup_hooks(self, orchestrator):
         """

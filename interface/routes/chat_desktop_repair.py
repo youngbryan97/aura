@@ -626,13 +626,9 @@ def _build_aura_expression_frame(user_message: str) -> dict[str, Any]:
                 frame["dominant_emotions"] = list(emotional.get("dominant_emotions") or [])
             if hasattr(personality, "interests"):
                 frame["interests"] = list(getattr(personality, "interests", []) or [])[:4]
-            if hasattr(personality, "opinions"):
-                opinions = getattr(personality, "opinions", {}) or {}
-                frame["stances"] = [
-                    f"{topic} ({float(value):+.2f})"
-                    for topic, value in opinions.items()
-                    if abs(float(value or 0.0)) >= 0.6
-                ][:3]
+            held = getattr(personality, "held_positions", None)
+            if callable(held):
+                frame["stances"] = [str(opinion.position) for opinion in held(3)]
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat", exc)
         logger.debug("Aura expression frame personality read failed: %s", exc)

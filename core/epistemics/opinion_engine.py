@@ -208,6 +208,12 @@ class OpinionEngine:
 
         return best if best_overlap >= 2 else None
 
+    def held(self, limit: int = 3) -> list[Opinion]:
+        """What she holds, worked out from her evidence, the surest first. One kept without ``read_from`` was written
+        by her model, and is not among them."""
+        return sorted((opinion for opinion in self._opinions.values() if opinion.read_from == READ_FROM),
+                      key=lambda opinion: -opinion.confidence)[:limit]
+
     def get_context_injection(self, topic: str) -> str:
         """
         Returns a prompt fragment to inject into response generation.
