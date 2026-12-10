@@ -17,8 +17,8 @@ into what play came to.
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -213,7 +213,7 @@ def what_she_sees(size: tuple[float, float], start: tuple[float, float], times: 
     if picture is not None:
         columns, rows = math.ceil(picture[1] / width), math.ceil(picture[0] / height)
 
-        def onward(cell):
+        def onward(cell: tuple[int, ...]) -> dict[tuple[int, ...], float]:
             return {there: when for there, when in ahead(cell).items()
                     if 0 <= there[0] < columns and 0 <= there[1] < rows}
     else:

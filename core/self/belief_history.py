@@ -25,9 +25,12 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.errors import record_degradation
+
+if TYPE_CHECKING:
+    from spacy.tokens import Token
 
 __all__ = [
     "BeliefChange",
@@ -204,13 +207,13 @@ def asks_for_belief_history(text: str) -> bool:
         return False
     quoted = quotation_spans(text.strip())
 
-    def direct_operand(verb):
+    def direct_operand(verb: Token) -> Token | None:
         return next((word for word in verb.children if word.dep_ in {"dobj", "obj"}), None)
 
-    def aura_subject(verb):
+    def aura_subject(verb: Token) -> bool:
         return any(word.dep_ == "nsubj" and "2" in word.morph.get("Person") for word in verb.children)
 
-    def unrestricted(verb):
+    def unrestricted(verb: Token) -> bool:
         return not any(child.dep_ in {"pobj", "pcomp"} and child.pos_ in {"NOUN", "PROPN"}
                        for word in verb.children if word.dep_ == "prep" and word.lemma_ == "about"
                        for child in word.children)

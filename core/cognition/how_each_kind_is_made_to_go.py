@@ -89,7 +89,7 @@ class Stays(Mechanic):
 
     name = "stays"
 
-    def ahead(self, now, past, after, still_below):
+    def ahead(self, now: Seen, past: Track, after: np.ndarray, still_below: float) -> np.ndarray:
         return np.repeat(now.place[None, :], len(after), axis=0)
 
 
@@ -98,7 +98,7 @@ class GoesOn(Mechanic):
 
     name = "goes on"
 
-    def ahead(self, now, past, after, still_below):
+    def ahead(self, now: Seen, past: Track, after: np.ndarray, still_below: float) -> np.ndarray:
         return now.place[None, :] + after[:, None] * now.going[None, :]
 
 
@@ -113,7 +113,7 @@ class PulledAndSlowed(Mechanic):
         self.pull: np.ndarray | None = None
         self.drag = 0.0
 
-    def learn(self, tracks, still_below):
+    def learn(self, tracks: Sequence[Track], still_below: float) -> None:
         rows, changes = [], []
         for track in tracks:
             for before, after in zip(track.seen, track.seen[1:], strict=False):
@@ -137,7 +137,7 @@ class PulledAndSlowed(Mechanic):
         if self.drag < 0.0:
             self.pull, self.drag = change.mean(axis=0), 0.0
 
-    def ahead(self, now, past, after, still_below):
+    def ahead(self, now: Seen, past: Track, after: np.ndarray, still_below: float) -> np.ndarray | None:
         if self.pull is None:
             return None
         g, k, v = self.pull, self.drag, now.going
@@ -154,7 +154,7 @@ class TurnsBackAtItsEnds(Mechanic):
 
     name = "turns back at its ends"
 
-    def ahead(self, now, past, after, still_below):
+    def ahead(self, now: Seen, past: Track, after: np.ndarray, still_below: float) -> np.ndarray | None:
         ends = _turning_places(past, len(now.place), now.at)
         if not any(low is not None or high is not None for low, high in ends):
             return None
@@ -177,7 +177,7 @@ class Repeats(Mechanic):
     def __init__(self) -> None:
         self.cycle: float | None = None
 
-    def learn(self, tracks, still_below):
+    def learn(self, tracks: Sequence[Track], still_below: float) -> None:
         self.cycle = None
         # The longest-watched movers say most of a cycle; their sightings a picture apart say no more than a few.
         longest = sorted((t for t in tracks if len(t.times) >= 4), key=lambda t: t.times[-1] - t.times[0])[-5:]
@@ -210,7 +210,7 @@ class Repeats(Mechanic):
         if np.isfinite(mean).any():
             self.cycle = float(cycles[int(np.argmin(mean))])
 
-    def ahead(self, now, past, after, still_below):
+    def ahead(self, now: Seen, past: Track, after: np.ndarray, still_below: float) -> np.ndarray | None:
         if self.cycle is None or not past.seen:
             return None
         found = []
@@ -232,7 +232,7 @@ class ComesFor(Mechanic):
         self.name = ("goes away from her" if away else
                      "comes for where she is" if lead == 0.0 else "comes for where she will be")
 
-    def ahead(self, now, past, after, still_below):
+    def ahead(self, now: Seen, past: Track, after: np.ndarray, still_below: float) -> np.ndarray | None:
         if now.hers is None or now.her_going is None or not len(after):
             return None
         speed = math.hypot(*now.going.tolist())
