@@ -16,7 +16,7 @@ if TYPE_CHECKING:  # annotation only; that module imports this one
 import re
 from typing import Any
 
-from core.agency.task_result_bindings import unique_result_binding
+from core.agency.task_result_bindings import AttributedSourceText, ResultPort, unique_result_binding
 from core.conversation.word_markers import names_any
 
 
@@ -365,27 +365,61 @@ class _BuildsAPlanWithoutTheModel:
         text = re.sub(r"\b(?:and|then)\s*$", "", text, flags=re.I)
         return text.strip(" :-,.;") or str(goal or "").strip()
 
+    def _observed_chain_producer(self, clause: str) -> tuple[dict[str, dict[str, Any]], str]:
+        """Bind the producer from registered readers that expose attributable text."""
+        from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
+        from core.language.search_request import read_search_request
+
+        candidates = {
+            name for name, tool in self._tool_registry.items()
+            if self._tool_is_read_only(name) and any(
+                isinstance(port, ResultPort) and port.annotation == AttributedSourceText
+                for port in getattr(tool, "result_ports", {}).values()
+            )
+        }
+        reads, gaps = {}, set()
+        for name, registration in discoverable_skills().items():
+            if name not in candidates:
+                continue
+            supplied, gap = observe_read_arguments(registration, clause, allow_default_source=False)
+            if supplied is not None:
+                reads[name] = supplied
+            elif gap:
+                gaps.add(str(gap if isinstance(gap, str) else gap.question))
+        if "web_search" in candidates and "web_search" not in reads and not gaps:
+            inquiry = read_search_request(clause, grammar_only=True)
+            if inquiry.about_the_world and inquiry.explicit_web_source and inquiry.query:
+                reads["web_search"] = {"query": inquiry.query}
+        return reads, " ".join(sorted(gaps))
+
     def _build_tool_chain_fallback_plan(
         self,
         goal: str,
         plan_id: str,
         context: dict[str, Any] | None,
     ) -> TaskPlan | None:
+        from core.cognition.operation_requests import operation_clauses, result_consumer
+
         from .autonomous_task_engine import (
             TaskPlan,
             TaskStep,
         )
 
-        from core.cognition.operation_requests import operation_clauses, result_consumer
-        from core.language.search_request import read_search_request
-
         clauses = operation_clauses(goal)
         if clauses is None or clauses.denied:
             return None
-        search, *consumers = clauses.parts
-        inquiry = read_search_request(search, grammar_only=True)
-        if not inquiry.about_the_world or not inquiry.explicit_web_source or not inquiry.query:
+        source_clause, *consumers = clauses.parts
+        reads, source_gap = self._observed_chain_producer(source_clause)
+        if not reads and not source_gap:
             return None
+        if len(reads) != 1 or source_gap:
+            return TaskPlan(
+                plan_id=plan_id, goal=goal, steps=[], trace_id="",
+                context={**dict(context or {}), "unbound_result": source_gap or
+                         "The requested source matches more than one producer."},
+            )
+        (producer, supplied), = reads.items()
+
         if len(clauses.parts) > self.MAX_STEPS:
             return TaskPlan(
                 plan_id=plan_id, goal=goal, steps=[], trace_id="",
@@ -411,14 +445,13 @@ class _BuildsAPlanWithoutTheModel:
             )
 
         steps: list[TaskStep] = []
-        search_step_id = f"{plan_id}_s0"
-        query = inquiry.query
+        producer_step_id = f"{plan_id}_s0"
         steps.append(
             TaskStep(
-                step_id=search_step_id,
-                description="Search for grounded information requested by the user.",
-                tool="web_search",
-                args={"query": query},
+                step_id=producer_step_id,
+                description="Read from the source requested by the user.",
+                tool=producer,
+                args=supplied,
                 success_criterion="response is non-empty",
                 parallel_safe=True,
             )
@@ -437,12 +470,12 @@ class _BuildsAPlanWithoutTheModel:
                     "metadata": {
                         "source": "tool_chain",
                         "evidence_basis": "retrieved_source_text",
-                        "query": query[:240],
+                        "query": str(supplied.get("query") or "")[:240],
                         "goal": str(goal or "")[:240],
                     },
                 }
                 criterion = "result contains 'Remembered:'"
-            required = [search_step_id]
+            required = [producer_step_id]
             if index > 1 and index in clauses.ordered_after:
                 required.append(steps[-1].step_id)
             steps.append(TaskStep(

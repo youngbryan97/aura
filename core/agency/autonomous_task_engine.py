@@ -21,6 +21,7 @@ from core.agency.task_result_bindings import (
     AttributedSourceText,
     ResultBinding,
     ResultPort,
+    local_corpus_source_text,
     output_digest,
     search_source_text,
 )
@@ -2446,6 +2447,18 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 return {"ok": False, "error": str(e) or type(e).__name__}
             return {"ok": False, "error": "Search tool unavailable"}
 
+        async def _local_reference_search(
+            query: str, limit: int = 5, collection: str = "", **kwargs,
+        ) -> Any:
+            orchestrator = resolve_orchestrator()
+            if orchestrator is None:
+                return {"ok": False, "error": "Local reference capability unavailable"}
+            return await orchestrator.execute_tool(
+                "local_reference_search", {"query": query, "limit": limit, "collection": collection},
+                origin=_normalize_origin(kwargs.get("origin")) or "autonomous_task_engine",
+                payload_context=kwargs.get("payload_context"),
+            )
+
         async def _run_python(code: str, **kwargs) -> Any:
             """Execute Python code in a sandboxed environment."""
             try:
@@ -2552,6 +2565,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         _web_search.effect_scope = "read_only"
         _web_search.result_ports = {"source_text": ResultPort(AttributedSourceText, search_source_text)}
+        _local_reference_search.effect_scope = "read_only"
+        _local_reference_search.result_ports = {"source_text": ResultPort(AttributedSourceText, local_corpus_source_text)}
         _read_file.effect_scope = "read_only"
         _write_file.step_output_fields = frozenset({"content"})
         _remember.step_output_fields = frozenset({"content"})
@@ -2559,6 +2574,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         _remember.result_input_types = {"content": AttributedSourceText}
         self._tool_registry["think"] = _think
         self._tool_registry["web_search"] = _web_search
+        self._tool_registry["local_reference_search"] = _local_reference_search
         self._tool_registry["run_python"] = _run_python
         self._tool_registry["write_file"] = _write_file
         self._tool_registry["read_file"] = _read_file

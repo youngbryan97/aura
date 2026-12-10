@@ -583,6 +583,15 @@ checks those receipts recursively. The test replaces an original observation
 with a valid new receipt and confirms that a result derived from the earlier
 observation cannot authorize the final step.
 
+The native chain planner can bind a registered offline source through the
+same inquiry reader used in chat. It selects a producer with an attributable
+text output and passes that output through the same verified result port as
+web sources. A local document contributes its retained ID, digest and passage.
+The recovery test opens a local corpus, reads a requested entry and restores
+the plan before the consumer runs. When a document witness is absent, the
+consumer stays closed. An ordinary live request through the task engine
+still needs verification.
+
 At execution and recovery, the scheduler checks required arguments and the
 dependency graph before any step can start. A prerequisite must have a verified
 outcome. The ready frontier and selected execution wave are recorded with the

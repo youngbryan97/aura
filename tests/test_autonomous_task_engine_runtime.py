@@ -363,6 +363,69 @@ def test_task_engine_does_not_treat_write_topic_as_file_output():
     assert plan.steps[0].args["query"] == "'how to write durable autonomous agents.md'"
 
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("witnessed", [True, False])
+async def test_offline_inquiry_produces_the_typed_evidence_for_a_later_step(tmp_path, monkeypatch, witnessed):
+    from core.cognition import invoking_herself
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.knowledge import local_corpus
+    from core.skills.local_reference import LocalReferenceSearchSkill
+
+    store = local_corpus.LocalCorpusStore(tmp_path / "corpus.db")
+    store.add_documents([("Rain gauge", "A rain gauge measures precipitation at a site.", "field manual")])
+    monkeypatch.setattr(local_corpus, "get_local_corpus_store", lambda: store)
+    skill = LocalReferenceSearchSkill()
+    form = skill.input_model
+    registration = SimpleNamespace(
+        name=skill.name, enabled=True, effect_scope="read_only", skill_class=type(skill),
+        input_model=form, schema_def=form.model_json_schema(),
+    )
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {skill.name: registration})
+
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    scope = SharedPastScope("rain", "principal", "owner")
+    goal = "Find 1 entry in your library on rain gauges and save the result to measurements.md."
+    with bind_shared_past_scope(scope), bind_turn_evidence_custody(session_id="rain", turn_id="read"):
+        plan = await engine._decompose_goal(goal, "offline-chain", {"origin": "user"})
+    assert [step.tool for step in plan.steps] == [skill.name, "write_file"]
+    assert not engine._plan_argument_errors(plan)
+    assert plan.steps[0].args["query"] == "rain gauges" and plan.steps[0].args["limit"] == 1
+
+    writes = []
+
+    async def execute_tool(tool, args, **kwargs):
+        if tool == skill.name:
+            result = await skill.execute(args, {})
+            if not witnessed:
+                result["results"][0]["document_digest"] = ""
+            return result
+        assert tool == "file_operation" and args["action"] == "write"
+        writes.append(args)
+        return {"ok": True, "verified": True}
+
+    monkeypatch.setattr(
+        "core.agency.autonomous_task_engine.resolve_orchestrator",
+        lambda: SimpleNamespace(execute_tool=execute_tool),
+    )
+    engine._capability_manager = SimpleNamespace(verify_access=lambda *args: True)
+    await engine._execute_step_with_retry(plan.steps[0], plan)
+    recovered = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    await engine._execute_plan(recovered, None)
+
+    assert recovered.all_succeeded is witnessed
+    if witnessed:
+        [write] = writes
+        assert write["path"] == "measurements.md"
+        assert "local_corpus:1 sha256:" in write["content"]
+        assert "A rain gauge measures precipitation at a site." in write["content"]
+    else:
+        assert not writes
+
+
 @pytest.mark.parametrize("goal", [
     "Search the web for '/tmp/input.md' and save the result.",
     "Search the web for stalactites and write it to a report.",

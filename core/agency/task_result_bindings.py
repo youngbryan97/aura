@@ -107,3 +107,26 @@ def search_source_text(result: Any) -> AttributedSourceText:
     if not material:
         raise ValueError("the search returned no attributable text")
     return AttributedSourceText("\n\n".join(material))
+
+
+
+def local_corpus_source_text(result: Any) -> AttributedSourceText:
+    """Project a locally observed passage with its durable corpus identity."""
+    if (not isinstance(result, Mapping) or result.get("success") is not True
+            or result.get("provenance") != "local_corpus"):
+        raise ValueError("the local corpus did not return a successful source reading")
+    results = result.get("results")
+    if not isinstance(results, (tuple, list)) or not results:
+        raise ValueError("the local corpus returned no observed passages")
+    material = []
+    for row in results:
+        if not isinstance(row, Mapping) or row.get("provenance") != "local_corpus":
+            raise ValueError("a passage has no local corpus provenance")
+        doc_id, digest = row.get("doc_id"), row.get("document_digest")
+        title, source, text = row.get("title"), row.get("source"), row.get("snippet")
+        if (type(doc_id) is not int or doc_id <= 0 or not isinstance(digest, str)
+                or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
+                or not all(isinstance(value, str) and value.strip() for value in (title, source, text))):
+            raise ValueError("a local passage has no complete document witness")
+        material.append(f"{title.strip()} ({source.strip()})\nlocal_corpus:{doc_id} sha256:{digest}\n{text.strip()}")
+    return AttributedSourceText("\n\n".join(material))
