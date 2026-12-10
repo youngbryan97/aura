@@ -741,3 +741,18 @@ This uses the current-position proof after the full policy exceeds its
 table budget. Where interval analysis cannot establish that every payoff
 is defined, the same search checks all surviving continuations under its
 remaining fuel and carries the coverage mode in its receipt.
+
+### User-visible findings and private reflection
+
+The signed desktop exposed two unsolicited summaries of open inquiries about
+traffic and cognitive load. The runtime attributed their delivery to the
+own-time scheduler. The reflection step had put the drafts in the same
+queue as findings from the underlying work.
+
+Reflection now stays with the action and its observed outcome in Work.
+The Work panel can open the recorded account beside the reflection.
+Existing verified inquiry findings still compete to be shared. Before
+delivery, the runtime rechecks their recorded question and evidence and
+uses the checked answer directly. The regression exercises an unfinished
+inquiry across persistence and verifies that a checked answer can still
+reach chat without asking the voice to decide what happened.

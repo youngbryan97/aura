@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from core.agency.her_inquiries import Answered, Inquiry, NotNowError
-from core.agency.her_own_time import HERSELF, HerOwnTime, recorded_action_account
+from core.agency.her_own_time import HERSELF, HerOwnTime
 from core.agency.what_she_does_next import CameOf, Option
 from core.runtime.matched_progress import matched_completion_fraction
 
@@ -325,7 +325,7 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
     out = []
     today = time.strftime("%Y-%m-%d")
     for find in reversed(hers.found):
-        if find.get("thought") and not recorded_action_account(find):
+        if find.get("thought"):
             continue
         dated = ((find.get("outcome") or {}).get("inquiry_evidence") or {}).get("valid_on")
         if dated and dated != today:
@@ -340,10 +340,9 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
             return CameOf(got=0.5, what=f"told them about {find['about']}")
 
         age = time.time() - float(find.get("at") or 0.0)
-        said = f"tell them what she thinks of {find['about']}" if find.get("thought") else f"tell them what she found about {find['about']}"
-        why = "there is an observed outcome to share" if find.get("thought") else "there is a finding to share"
-        out.append(Option(f"tell:{find['about']}", "tell", said, why,
-                          known={"here": here(), "fresh": math.exp(-age / 21600.0), "moved": float(find.get("moved") or 0.0)},
+        said = f"tell them what she found about {find['about']}"
+        out.append(Option(f"tell:{find['about']}", "tell", said, "there is a finding to share",
+                          known={"here": here(), "fresh": math.exp(-age / 21600.0)},
                           drives={"social": _asking("social")}, cost_s=30.0, does=does))
         if len(out) >= OF_A_SORT:
             break

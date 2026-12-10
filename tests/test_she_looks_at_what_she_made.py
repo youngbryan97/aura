@@ -159,7 +159,7 @@ def _hers(tmp_path) -> HerOwnTime:
     return HerOwnTime(WhatSheDoesNext(tmp_path / "c.json", seed=3), tmp_path / "t.json")
 
 
-def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, monkeypatch):
+def test_reflection_keeps_the_observed_action_without_becoming_a_finding(tmp_path, monkeypatch):
     from core.agency import her_own_time
 
     hers, asked = _hers(tmp_path), []
@@ -179,17 +179,16 @@ def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, 
     assert asked[0]["what_you_did"] == "find out more about tides" and "how_far_it_got" not in asked[0], "what came of it is told in words"
     assert asked[0]["why_you_did_it"] == hers.before["why"] and "ranked first" in hers.before["why"]
     assert hers.before["offered_because"] == "she wondered"
-    assert hers.found[-1]["outcome"]["decision"]["id"] == "find_out:tides"
+    assert hers.thoughts[-1]["outcome"]["decision"]["id"] == "find_out:tides"
     assert done["thinks"].startswith("The moon half") and hers.thoughts[-1]["worth"] == 0.9
     assert done["reward"] == pytest.approx(CameOf(0.5, 0.9).reward(60.0), abs=0.02), "what was read of her counts beside how far it got"
-    assert hers.found[-1]["thought"] and "what you made of it: The moon half" in hers.where_she_is()
+    assert not hers.found and "what you made of it: The moon half" in hers.where_she_is()
     from core.agency import what_she_could_do
 
     async def tell(_find):
         return True
 
-    (option,) = what_she_could_do.things_to_tell(hers, tell, lambda: 1.0)
-    assert option.what == "tell them what she thinks of find out more about tides"
+    assert what_she_could_do.things_to_tell(hers, tell, lambda: 1.0) == []
     again = _hers(tmp_path)
     again._load()
     assert again.thoughts[-1]["thinks"].startswith("The moon half"), "what she thought is there after she is closed"
@@ -198,11 +197,11 @@ def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, 
     assert "The moon half" not in again.where_she_is()
 
 
-def test_a_long_reflection_is_shared_without_the_storage_cut(tmp_path):
-    hers = _hers(tmp_path)
+def test_a_long_reflection_keeps_only_whole_sentences():
+    from core.agency.her_own_time import THOUGHT_CHARS, _complete_excerpt
+
     complete = "This whole sentence was retained. " * 40
-    hers.finds("a subject", complete + "An unfinished fragment " * 80, thought=True)
-    assert hers.found[-1]["what"] == complete.strip()
+    assert _complete_excerpt(complete + "An unfinished fragment " * 80, THOUGHT_CHARS) == complete.strip()
 
 
 def test_where_she_has_nothing_to_say_of_it_nothing_is_kept_and_where_she_cannot_be_asked_it_is_learned_as_ever(tmp_path):
@@ -235,7 +234,7 @@ const happened = [{ n: 1, at: 1, what: 'step', title: 'Looking at it as somebody
 const one = { id: 'one', title: 'Dishes to cook', name: 'Dishes', kind: 'program', state: 'done', began: 1, ended: 5, now: {}, stalled: '' };
 window.fetch = async (url) => { const u = new URL(url, 'http://x');
   if (u.pathname === '/api/work') return { ok: true, json: async () => ({ works: [one] }) };
-  if (u.pathname === '/api/her_own_time') return { ok: true, json: async () => ({ doing: {}, before: {}, choices: [], finding_out: [], learned: {}, thoughts: [{ at: 1, of: 'find out more about tides', thinks: 'The moon half of it made sense.', worth: 0.9 }] }) };
+  if (u.pathname === '/api/her_own_time') return { ok: true, json: async () => ({ doing: {}, before: {}, choices: [], finding_out: [], learned: {}, thoughts: [{ at: 1, of: 'find out more about tides', thinks: 'The moon half of it made sense.', worth: 0.9, account: 'Three pages were checked.' }] }) };
   return { ok: true, json: async () => ({ ...one, happened: Number(u.searchParams.get('after') || 0) ? [] : happened }) }; };
 window.EventSource = class { constructor() { setTimeout(() => this.onerror && this.onerror(), 5); } addEventListener() {} close() {} };
 </script><script>%s</script><script>mountWorkbench(document.getElementById('workbench'), { wide: true });</script></body></html>"""
@@ -258,6 +257,7 @@ def test_what_she_thinks_is_shown_in_her_voice_beside_what_she_did(tmp_path):
             views = await page.locator(".wb-log .wb-her-view").all_inner_texts()
             await page.click("[data-work=her-own-time]")
             await page.wait_for_selector(".wb-own-time .wb-her-view")
+            await page.locator(".wb-own-time").get_by_text("What happened", exact=True).click()
             own = await page.locator(".wb-own-time").inner_text()
             await browser.close()
             return views, own
@@ -266,6 +266,7 @@ def test_what_she_thinks_is_shown_in_her_voice_beside_what_she_did(tmp_path):
     assert "What she thinks of it" in views[0] and "2 screens looked at" in views[0] and "What she would change" in views[0] and "a blank page reads as broken" in views[0]
     assert "Looked at again, and kept" in views[1] and "Much clearer" in views[1]
     assert "What she thinks of what she did" in own and "Find out more about tides" in own and "The moon half of it made sense." in own and "+0.90" in own
+    assert "Three pages were checked." in own
 
 
 def test_she_does_not_look_again_at_what_has_not_changed_and_is_told_what_she_thought_where_it_has(tmp_path):

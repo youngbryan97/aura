@@ -287,8 +287,8 @@ def _here() -> float:
 
 async def _tell(find: dict[str, Any]) -> bool:
     """Say something she found to whoever is here, in her words, where her Will says it may be said; whether it was said."""
-    from core.agency.her_own_time import recorded_action_account
     from core.brain.her_unprompted_turn import her_turn_on
+    from core.epistemics.checked_answer import AnswerEvidence
     from core.conversation.said_unasked import primary_remark_delivered
     from core.runtime.service_access import resolve_orchestrator
     from core.understanding.her_model_between_turns import nobody_waiting
@@ -296,16 +296,21 @@ async def _tell(find: dict[str, Any]) -> bool:
     orchestrator = resolve_orchestrator()
     if orchestrator is None:
         return False
+    if find.get("thought"):
+        return False
     outcome = find.get("outcome") or {}
     inquiry = outcome.get("inquiry_evidence")
     if inquiry is not None:
-        expires = inquiry.get("valid_on")
-        if expires and expires != time.strftime("%Y-%m-%d"):
+        try:
+            checked = AnswerEvidence.of(inquiry)
+            same_question = " ".join(checked.question.split())[:600] == find["about"]
+            current = same_question and await asyncio.to_thread(checked.matches, checked.question)
+        except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
             return False
-    if find.get("thought"):
-        words = recorded_action_account(find)
-        if words:
-            await nobody_waiting()
+        if not current:
+            return False
+        await nobody_waiting()
+        words = f"I found an answer to “{checked.question}” — {checked.answer}"
     else:
         evidence = {"what_you_found": find["what"], "about": find["about"], "where": find.get("where") or ""}
         outcome = {name: value for name, value in outcome.items() if name != "how_far_it_got"}
@@ -382,7 +387,7 @@ def begin_what_she_does_unasked() -> None:
 @router.get("/her_own_time")
 async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
     """What she is doing on her own time, what she chose it over, and what she has learned of what is worth doing."""
-    from core.agency.her_own_time import get_her_own_time
+    from core.agency.her_own_time import get_her_own_time, recorded_action_account
 
     hers = get_her_own_time()
     if not await hers.restore():
@@ -391,7 +396,8 @@ async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
     choices = await asyncio.to_thread(hers.chooser.choices, 30)
     return JSONResponse({
         "doing": hers.doing, "before": hers.before, "found": len(hers.found), "learned": learned, "goals": dict(_READ),
-        "thoughts": list(reversed(hers.thoughts[-8:])),
+        "thoughts": [{**thought, "account": recorded_action_account(thought)}
+                     for thought in reversed(hers.thoughts[-8:])],
         "finding_out": [{"of": of, "about": one.about, "met": round(one.met, 2), "done": one.is_done,
                          "questions": [{"question": q.question, "stands": q.stands, "answer": q.answer, "where": q.where} for q in one.questions[-8:]]}
                         for of, one in sorted(hers.inquiries.items(), key=lambda kept: -kept[1].changed_at)[:8]],

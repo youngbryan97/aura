@@ -60,9 +60,9 @@ def _complete_excerpt(text: str, limit: int) -> str:
     return words[:end]
 
 
-def recorded_action_account(find: dict[str, Any]) -> str:
-    """Speak from a selected act and its observed outcome, without reinterpreting reflection prose."""
-    outcome = find.get("outcome")
+def recorded_action_account(thought: dict[str, Any]) -> str:
+    """Read a retained decision and its observed outcome for inspection."""
+    outcome = thought.get("outcome")
     if not isinstance(outcome, dict) or not isinstance(outcome.get("decision"), dict):
         return ""
     choice = outcome["decision"]
@@ -279,8 +279,7 @@ class HerOwnTime:
             record_degradation("her_own_time", exc, severity="info", action="what resting gave up was not felt")
 
     async def _thought_of(self, chosen: Chosen, came: CameOf, completed: dict[str, Any]) -> dict[str, Any] | None:
-        """What she makes of what she did, where she makes anything of it: kept, and where she would tell somebody, among what
-        she would tell. None where she was not asked or said nothing that could be read."""
+        """Keep a reflection attached to its own observed action and outcome."""
         if self.reflects is None or came.declined or came.put_down:
             return None
         # What came of it is given in words. How far it got is her chooser's reckoning, and is not handed to her model as a number to
@@ -295,20 +294,14 @@ class HerOwnTime:
         if got is None:
             return None
         thinks = _complete_excerpt(got.thinks, THOUGHT_CHARS)
-        outcome = {**facts, "decision": completed["decision"]}
+        outcome = {**facts, "decision": completed["decision"], "checked_complete": came.checked_complete,
+                   "evidence": tuple(came.evidence)}
         thought = {"at": time.time(), "of": chosen.what, "kind": chosen.kind, "thinks": thinks, "worth": came.worth,
-                   "outcome": outcome}
+                   "outcome": outcome, "got": came.got}
         if thinks:
             with self._lock:
                 self.thoughts.append(thought)
                 del self.thoughts[:-THOUGHTS]
-            # What she thinks of having told somebody something is hers, and is not one more thing to tell: told, it was thought of
-            # again and offered again. LIVE 28 November 2026 she chose among "tell them what she thinks of tell them what she
-            # thinks of tell them what ...". What else she thinks is something she could tell. Whether she does is chosen
-            # among everything she could do.
-            if chosen.kind != "tell" and recorded_action_account({"outcome": outcome}):
-                self.finds(chosen.what, thinks, thought=True, moved=abs(came.worth) if came.worth is not None else 0.0,
-                           outcome=outcome, got=came.got)
             logger.info("What she makes of it (%s): %s", "its worth not read" if came.worth is None else f"{came.worth:+.2f}", thinks[:200])
         return thought
 
@@ -325,17 +318,14 @@ class HerOwnTime:
                 del self._read[page]
         return new
 
-    def finds(self, about: str, what: str, where: str = "", *, thought: bool = False, moved: float = 0.0,
-              outcome: dict[str, Any] | None = None, got: float | None = None) -> None:
-        """Something she found on her own, or ``thought`` of something she did that ``moved`` her that far, 0 to 1, held
-        until it is told or is old; ``got`` is how far what she did got, kept beside it and not among what is told of it."""
+    def finds(
+        self, about: str, what: str, where: str = "", *, outcome: dict[str, Any] | None = None,
+    ) -> None:
+        """Keep a finding from the work itself available to her sharing choice."""
         with self._lock:
-            # What it is about is kept whole: a request cut off where its words ran over was read as cut off by whoever asked.
-            words = _complete_excerpt(what, THOUGHT_CHARS) if thought else " ".join(str(what).split())[:600]
-            self.found.append({"about": " ".join(str(about).split())[:600], "what": words, "where": str(where)[:300], "at": time.time(),
-                               **({"thought": True, "moved": round(float(moved), 3)} if thought else {}),
-                               **({"outcome": dict(outcome)} if outcome is not None else {}),
-                               **({"got": round(float(got), 3)} if got is not None else {})})
+            self.found.append({"about": " ".join(str(about).split())[:600], "what": " ".join(str(what).split())[:600],
+                               "where": str(where)[:300], "at": time.time(),
+                               **({"outcome": dict(outcome)} if outcome is not None else {})})
             del self.found[:-HELD]
 
     def reads_what_her_agents_found(self) -> int:
@@ -432,7 +422,10 @@ class HerOwnTime:
                 kept = {}
             if not isinstance(kept, dict):
                 raise ValueError("the own-time journal is not an object")
-            found = list(kept.get("found") or [])
+            # Earlier versions copied thoughts to the delivery queue. The
+            # reflection remains visible in the retained thought journal.
+            found = [entry for entry in (kept.get("found") or [])
+                     if isinstance(entry, dict) and not entry.get("thought")]
             read = {str(page): float(at) for page, at in dict(kept.get("read") or {}).items()}
             inquiries = {str(key): Inquiry.of(row) for key, row in dict(kept.get("inquiries") or {}).items()}
             thoughts = list(kept.get("thoughts") or [])

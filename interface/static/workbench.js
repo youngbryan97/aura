@@ -97,7 +97,10 @@
     const did = (h.choices || []).slice(0, 12).map((c) => `<details class="wb-card" data-of="${esc(c.at)}"><summary>${icon(c.reward == null ? 'hold' : c.reward < 0 ? 'no' : 'ok')}<span class="wb-card-name">${esc(up(c.what))}</span><span class="wb-about">${clock(c.at)} ${signed(c.reward)}</span><span class="wb-chev">${icon('chevron')}</span></summary><div class="wb-card-in">${c.came ? `<p>${esc(c.came)}</p>` : ''}<p class="wb-why whole">${esc(c.why)}</p></div></details>`).join('');
     const kinds = Object.entries((h.learned || {}).kinds || {}).filter(([, k]) => k.done).sort((x, y) => y[1].expected - x[1].expected).map(([k, v]) => `<tr><td>${esc(SORTS[k] || k.replace(/_/g, ' '))}</td><td>${v.done} done</td><td>${signed(v.expected)}</td></tr>`).join('');
     const l = h.learned || {}, better = l.before != null && l.lately != null ? `<p class="wb-why">What came of it lately ${signed(l.lately)}, and before ${signed(l.before)}.</p>` : '';
-    const thought = (h.thoughts || []).slice(0, 6).map((t) => `<div class="wb-her-view"><div class="wb-her-head">${icon('eye')}<span class="wb-card-name">${esc(up(t.of))}</span><span class="wb-about">${clock(t.at)}${t.worth == null ? '' : ' ' + signed(t.worth)}</span></div><div class="wb-says">${prose(t.thinks)}</div></div>`).join('');
+    const thought = (h.thoughts || []).slice(0, 6).map((t) => {
+      const account = t.account ? `<details class="wb-why"><summary>What happened</summary><p>${esc(t.account)}</p></details>` : '';
+      return `<div class="wb-her-view"><div class="wb-her-head">${icon('eye')}<span class="wb-card-name">${esc(up(t.of))}</span><span class="wb-about">${clock(t.at)}${t.worth == null ? '' : ' ' + signed(t.worth)}</span></div><div class="wb-says">${prose(t.thinks)}</div>${account}</div>`;
+    }).join('');
     return now + part('What she thinks of what she did', thought) + part('Finding out', finding) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };

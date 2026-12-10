@@ -199,8 +199,12 @@ async def test_sharing_a_retained_finding_only_asks_the_voice(monkeypatch, findi
 
 
 @pytest.mark.asyncio
-async def test_a_reflection_cannot_rewrite_the_account_of_her_own_action(monkeypatch):
+async def test_unsolicited_chat_delivers_a_checked_finding_and_holds_reflection_in_its_journal(monkeypatch):
+    from dataclasses import asdict
     from types import SimpleNamespace
+
+    from core.agency.her_own_time import recorded_action_account
+    from core.epistemics.checked_answer import AnswerEvidence, Reading
 
     delivered = []
 
@@ -223,8 +227,13 @@ async def test_a_reflection_cannot_rewrite_the_account_of_her_own_action(monkeyp
                          "what_came_of_it": "one source was checked"}}
     assert not await _tell(found)
     found["outcome"]["decision"] = {"id": "read:record", "at": 12.5}
-    assert await _tell(found)
-    assert delivered == ["I chose to check the stored record. It ranked first. I recorded this outcome. One source was checked."]
+    assert not await _tell(found)
+    assert recorded_action_account(found).endswith("One source was checked.")
+    evidence = AnswerEvidence("How many sides does a triangle have?", "Three sides.", (Reading("record:triangle", "sha"),))
+    checked = {"about": evidence.question, "what": "Unrelated summary.", "outcome": {"inquiry_evidence": asdict(evidence)}}
+    assert not await _tell({**checked, "about": "How many sides does a hexagon have?"})
+    assert await _tell(checked)
+    assert delivered == ["I found an answer to “How many sides does a triangle have?” — Three sides."]
 
 
 @pytest.mark.asyncio

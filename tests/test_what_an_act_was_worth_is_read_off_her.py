@@ -187,7 +187,7 @@ def test_nothing_her_model_writes_changes_what_she_learns_of_an_act(hers, says) 
     hers.own.reflects = reflects
     done = _act(hers, CameOf(got=0.5, what="three pages read"))
     assert done["reward"] == pytest.approx(CameOf(0.5, 0.6).reward(60.0), abs=0.02)
-    assert hers.own.thoughts[-1]["worth"] == 0.6 and hers.own.found[-1]["moved"] == 0.6
+    assert hers.own.thoughts[-1]["worth"] == 0.6 and not hers.own.found
 
 
 def test_what_it_was_worth_is_read_as_the_act_ends_and_not_after_her_model_has_been_asked(hers) -> None:
@@ -217,7 +217,7 @@ def test_one_put_down_one_left_undone_and_one_that_measured_itself_are_not_read(
     assert hers.read["asked"] == []
 
 
-def test_what_she_thinks_of_an_act_can_be_told_with_how_far_it_moved_her_and_telling_is_one_thing_among_others(hers) -> None:
+def test_felt_value_stays_with_the_reflection_and_findings_can_be_offered(hers) -> None:
     async def reflects(_facts) -> Thought:
         return Thought(thinks="It was sad, and I am glad I know it.")
 
@@ -226,12 +226,9 @@ def test_what_she_thinks_of_an_act_can_be_told_with_how_far_it_moved_her_and_tel
 
     hers.own.reflects, hers.read["worth"] = reflects, -0.8
     _act(hers, CameOf(got=1.0, what="done"))
-    (option,) = what_she_could_do.things_to_tell(hers.own, tell, lambda: 1.0)
-    assert option.kind == "tell" and option.known["moved"] == 0.8 and not option.owed
-    assert "known:moved" in option.features()
-    # One she found without thinking anything of it says nothing of how far it moved her.
+    assert what_she_could_do.things_to_tell(hers.own, tell, lambda: 1.0) == []
     hers.own.finds("limpets", "they come home")
-    newest = what_she_could_do.things_to_tell(hers.own, tell, lambda: 1.0)[0]
-    assert newest.known["moved"] == 0.0 and "moved" not in hers.own.found[-1]
+    (option,) = what_she_could_do.things_to_tell(hers.own, tell, lambda: 1.0)
+    assert option.kind == "tell" and "limpets" in option.what and not option.owed
     asyncio.run(hers.own.keep())
     assert json.loads(hers.own._where().read_text(encoding="utf-8"))["thoughts"][-1]["worth"] == -0.8

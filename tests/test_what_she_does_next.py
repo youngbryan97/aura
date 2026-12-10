@@ -175,11 +175,12 @@ def test_what_she_chooses_is_done_and_what_came_of_it_is_learned_and_kept(tmp_pa
     again = HerOwnTime(_chooser(tmp_path), tmp_path / "t.json")
     again._load()
     assert "last goal 0" in again.where_she_is() and "three steps further" in again.where_she_is()
-    (finding,) = again.found
-    assert finding["what"] == "There is something left to explore."
-    assert finding["outcome"]["what_came_of_it"] == "three steps further"
-    assert finding["got"] == 0.75 and "how_far_it_got" not in finding["outcome"], "kept beside what is told of it, and not among it"
-    assert finding["outcome"]["decision"] == again.before["decision"]
+    assert not again.found
+    (thought,) = again.thoughts
+    assert thought["thinks"] == "There is something left to explore."
+    assert thought["outcome"]["what_came_of_it"] == "three steps further"
+    assert thought["got"] == 0.75 and "how_far_it_got" not in thought["outcome"]
+    assert thought["outcome"]["decision"] == again.before["decision"]
 
 
 async def test_completed_inquiry_and_reward_survive_interrupted_reflection(tmp_path):
