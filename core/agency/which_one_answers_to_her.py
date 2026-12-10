@@ -33,13 +33,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.agency.a_contrast_that_meets_both_tests import strongest_eligible_contrast
 from core.agency.causal_identification import (
     UNSEEN_AT_MOST_S,
     CausalIdentification,
     within_observed_reach,
 )
-from core.agency.a_contrast_that_meets_both_tests import strongest_eligible_contrast
-from core.agency.control_across_visible_bodies import JointControlObservation, shared_control_observations
+from core.agency.control_across_visible_bodies import (
+    JointControlObservation,
+    shared_control_observations,
+)
 from core.agency.controls_measured_on_one_thing import motion_is_resolved, own_control_witness
 from core.agency.controls_ready_for_the_motion_model import has_a_measured_response
 from core.agency.finding_her_another_way import FoundAnotherWay
@@ -1057,9 +1060,9 @@ class WhichIsHers(FollowsThePointer, FoundAnotherWay):
                 witnesses.append(witness)
         if len(witnesses) > 1:
             bodies = {item.identity: self._by_thing[item.identity] for item in witnesses}
-            since = max(self._new_screen_at, *(moves.things[number].born for number in bodies))
             self.joint_control = shared_control_observations(
-                bodies, epoch=self.identification.epoch, since=since,
+                bodies, {number: moves.things[number].born for number in bodies},
+                epoch=self.identification.epoch, since=self._new_screen_at,
                 statistic_over=ANSWERS, effect_over=REALLY_MOVES,
             )
             if self.joint_control and self.number is None:

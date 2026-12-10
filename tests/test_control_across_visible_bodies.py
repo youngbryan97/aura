@@ -5,7 +5,8 @@ import pytest
 from core.agency.which_one_answers_to_her import WhichIsHers
 
 
-def _played(*, counter_moves=True, synchronized=True, continuous_scene=True, same_speed=True):
+def _played(*, counter_moves=True, synchronized=True, continuous_scene=True, same_speed=True,
+            newcomer=False, reborn=False):
     hers = WhichIsHers()
     for index, (key, began) in enumerate((("", 1.), ("drive", 2.), ("", 3.), ("drive", 4.))):
         for number, sign in ((1, 1.), (2, -1. if counter_moves else 1.)):
@@ -17,12 +18,21 @@ def _played(*, counter_moves=True, synchronized=True, continuous_scene=True, sam
                     speed *= .5
                 reading.add(key, speed, 0., press=began, when=began + step + skew,
                             position=(90. + sign * (10. * index if key else 0.), 100.))
+    at = 8.5 if newcomer else 4.5
     moves = SimpleNamespace(things={
-        n: SimpleNamespace(number=n, seen=4.5, born=0., kind=n, moved=True) for n in (1, 2)
+        n: SimpleNamespace(number=n, seen=at, born=3.5 if reborn and n == 2 else 0., kind=n, moved=True)
+        for n in (1, 2)
     })
+    if newcomer:
+        reading = hers._by_thing[3]
+        for key, began in (("", 5.), ("drive", 6.), ("", 7.), ("drive", 8.)):
+            for step in (.24, .28, .32, .36):
+                reading.add(key, 160. if key else 0., 0., press=began, when=began + step,
+                            position=(100. + (15. * step if key else 0.), 200.))
+        moves.things[3] = SimpleNamespace(number=3, seen=at, born=5., kind=3, moved=True)
     if not continuous_scene:
         hers._new_screen_at = 4.25
-    hers._decide(moves, 4.5)
+    hers._decide(moves, at)
     return hers
 
 
@@ -39,6 +49,17 @@ def test_pixel_control_keeps_a_shared_response_without_selecting_an_owner():
 @pytest.mark.parametrize("broken", ("counter_moves", "synchronized", "continuous_scene"))
 def test_joint_response_requires_current_simultaneous_relative_motion(broken):
     assert _played(**{broken: False}).joint_control == ()
+
+
+def test_a_new_track_does_not_invalidate_the_existing_pair():
+    hers = _played(newcomer=True)
+    observation, = hers.joint_control
+    assert observation.bodies == (1, 2)
+    assert hers.number is None
+
+
+def test_reusing_an_identity_cannot_reuse_the_previous_tracks_trials():
+    assert _played(reborn=True).joint_control == ()
 
 
 def test_delivered_input_and_current_observations_feed_the_joint_measurement():

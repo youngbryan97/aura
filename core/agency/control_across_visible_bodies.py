@@ -35,23 +35,28 @@ def _synchronized_velocities(first: Any, second: Any, trial: tuple[str, float]) 
     return (*speeds, relative)
 
 
-def shared_control_observations(histories: dict[int, Any], *, epoch: int, since: float,
-                                statistic_over: float, effect_over: float) -> tuple[JointControlObservation, ...]:
+def shared_control_observations(
+    histories: dict[int, Any], births: dict[int, float], *, epoch: int, since: float,
+    statistic_over: float, effect_over: float,
+) -> tuple[JointControlObservation, ...]:
     """Use repeated, simultaneous responses against matched neutral trials.
 
     Each track must respond and the pair must change relative motion. A
     translation of the whole view cannot establish such a contrast. The
-    observations grant no authority over the responding bodies.
+    trials must belong to both tracks' current lifetimes and the current
+    scene. Other tracks entering the scene cannot invalidate the pair.
     """
     from core.agency.which_one_answers_to_her import _contingency
 
     observations = []
     for pair in itertools.combinations(sorted(histories), 2):
         first, second = (histories[number] for number in pair)
+        jointly_visible_since = max(since, *(births[number] for number in pair))
         by_key: dict[str, dict[float, tuple]] = defaultdict(dict)
         for trial in sorted(first.timed.keys() & second.timed.keys()):
             key, began = trial
-            if math.isfinite(began) and began >= since and (speeds := _synchronized_velocities(first, second, trial)):
+            if (math.isfinite(began) and began >= jointly_visible_since
+                    and (speeds := _synchronized_velocities(first, second, trial))):
                 by_key[key][began] = speeds
         neutral = by_key.pop("", {})
         if len(neutral) < 2:
