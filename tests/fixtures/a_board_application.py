@@ -96,7 +96,7 @@ class BoardApplication:
     def __init__(self, family: Family, *, she_goes_first: bool = True, square: int = 64, margin: int = 80,
                  answers_in_s: float = 0.05, seed: int = 0, keeps_it_picked: bool = False,
                  lags_looks: int = 0, leaves_it_going: bool = False, glows: bool = False,
-                 smooth: bool = False) -> None:
+                 smooth: bool = False, shown_at: float = 1.0) -> None:
         self.family = family
         #: Whether it draws a glow below the piece the side to move must keep safe while that piece is attacked.
         self.glows = glows
@@ -104,6 +104,9 @@ class BoardApplication:
         #: a piece on a light square and the same piece on a dark one differ at their rims, while two on squares of one
         #: ground are drawn alike to the pixel.
         self.smooth = smooth
+        #: The scale its window is shown at, as a window drawn at one size and shown at another is: at a scale that is
+        #: not whole, no two squares fall on the pixels alike.
+        self.shown_at = shown_at
         #: Whether the other side makes no move that ends the game while it has another. It knows the rules and she is
         #: learning them, so it can win in three moves.
         self.leaves_it_going = leaves_it_going
@@ -183,6 +186,8 @@ class BoardApplication:
             x, y = self._centre(square)
             dot = self.square * 0.12
             draw.ellipse([x - dot, y - dot, x + dot, y + dot], fill=(90, 90, 90))
+        if self.shown_at != 1.0:
+            image = image.resize((round(self.wide * self.shown_at), round(self.tall * self.shown_at)), Image.BILINEAR)
         return np.asarray(image)
 
     async def look(self) -> np.ndarray:

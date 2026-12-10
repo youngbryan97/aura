@@ -70,6 +70,19 @@ square, the start was read right on 16 of 84 boards before and on 73
 after. On 5 of them a king and a queen differ by less than any two kinds
 that stand on one colour of square, and are still read as one kind.
 
+### A board shown at a scale that is not whole
+
+A window scaled by a fraction puts every square at its own place among the
+pixels, so no two pieces are drawn alike to the pixel. The cut between
+kinds then found nothing to cut by, and a start of one kind was read as
+two or three. Now each start look is also redrawn half a pixel over, eight
+ways, and two looks no further apart than that redrawing moves them are
+one kind. At 90 pixels a square shown at 0.8317, the start was read right
+on 13 of 84 boards before and on 63 after; at 128 shown at 0.47, on 5 and
+48. A start of one kind was read as one on 19 and 56 boards at 0.8317. No
+board read right before is read wrong after. Two kinds that differ by less
+than the redrawing are still joined.
+
 ## Looking ahead and practising
 
 Search explores moves allowed by the rules learned so far. It can use time

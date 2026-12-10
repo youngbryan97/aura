@@ -401,17 +401,18 @@ def _widest_gap(looks: list[np.ndarray]) -> float:
     return _cut_between_kinds(looks)[0]
 
 
-def _cut_between_kinds(looks: list[np.ndarray]) -> tuple[float, bool]:
+def _cut_between_kinds(looks: list[np.ndarray]) -> tuple[float, bool, bool]:
     """The cut between alike and unlike, from the steps of the tree that joins every look to its nearest (a
     single-linkage tree), and whether it was cut by copies. Steps of exactly nothing are pieces drawn identically. Among
     the rest, one jump that dwarfs every other splits noise from kinds; where none does, the rest are all differences
-    between kinds if any pieces were drawn identically (cut by copies), and all noise of one kind if none were.
+    between kinds if any pieces were drawn identically (cut by copies), and all noise of one kind if none were (and
+    whether it was that: nothing found to cut by).
 
     Drawn identically, two pieces stood on squares of one ground: a piece drawn on another ground differs from them at
     its rim, and cut by copies it is a kind of its own (``Looks.alike_but_for_where_they_stand``)."""
     count = len(looks)
     if count < 2:
-        return 0.0, False
+        return 0.0, False, False
     apart = np.array([[_apart(a, b) for b in looks] for a in looks])
     joined, steps = {0}, []
     nearest = apart[0].copy()
@@ -434,10 +435,46 @@ def _cut_between_kinds(looks: list[np.ndarray]) -> tuple[float, bool]:
         widest, at = jumps[0]
         next_widest = jumps[1][0] if len(jumps) > 1 else 0.0
         if widest > 2.0 * next_widest:
-            return float(np.sqrt(some[at] * some[at + 1])), False
+            return float(np.sqrt(some[at] * some[at + 1])), False, False
     if some and identical:
-        return some[0] / 2.0, True
-    return (some[-1] if some else 0.0) * 2.0 + 1e-9, False
+        return some[0] / 2.0, True, False
+    return (some[-1] if some else 0.0) * 2.0 + 1e-9, False, bool(some)
+
+
+def _kinds_past_where_they_fall(looks: list[np.ndarray], moves: list[float]) -> tuple[list[np.ndarray], float]:
+    """Kinds of looks no cut parts, and the cut between them. Each look is moved as far as where it falls on the pixels
+    moves it (``moves``): two looks no further apart than the two of those together may be one piece drawn at two
+    places, and looks joined that way are one kind. Each kind is kept as its look nearest all the others, in the order a
+    reading met them; the cut is as far as a look of a kind was from the kept one, or as where they fall explains.
+
+    On 42 piece sets drawn on two boards and shown at a scale that is not whole, a game's start read each kind under
+    one name and no two kinds under one on 13 boards of 84 before and 63 after at 90 pixels to a square shown at
+    0.8317, and on 5 before and 48 after at 128 shown at 0.47; none read right before was read wrong after, there or
+    at whole scales. A start of one kind only, as draughts begins, was read as one kind on 19 boards before and 56
+    after at 0.8317, and on 40 and 61 at 0.47. Two kinds whose looks differ by less than where they fall moves them
+    are joined: a king and a queen of some sets, or a disc and a block drawn small with hard edges. A look moved half a
+    pixel is also smoothed a little by the move, so what placement explains is somewhat overstated."""
+    count = len(looks)
+    apart = np.array([[_apart(a, b) for b in looks] for a in looks])
+    parent = list(range(count))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(count):
+        for j in range(i + 1, count):
+            if apart[i, j] <= moves[i] + moves[j]:
+                parent[root(i)] = root(j)
+    groups: dict[int, list[int]] = {}
+    for i in range(count):
+        groups.setdefault(root(i), []).append(i)
+    kept_of = {at: min(members, key=lambda m: float(apart[m, members].max())) for at, members in groups.items()}
+    kept = list(kept_of.values())
+    cut = max(max(float(apart[i, kept_of[root(i)]]), moves[i] + moves[kept_of[root(i)]]) for i in range(count))
+    return [looks[k] for k in kept], cut
 
 
 @dataclass
@@ -618,6 +655,7 @@ class Looks:
             return None
         found: dict[tuple[int, int], tuple[np.ndarray, float]] = {}
         shown: dict[tuple[int, int], np.ndarray] = {}
+        learning_from: dict[tuple[int, int], np.ndarray] = {}
         silhouettes: dict[tuple[int, int], np.ndarray] = {}
         if self.empty:
             for row in range(lattice.rows):
@@ -648,9 +686,12 @@ class Looks:
                 found[(row, column)] = (_look(silhouette, square), colour)
                 if self.drawings:
                     shown[(row, column)] = square
+                if not self.kinds:
+                    learning_from[(row, column)] = square
         drawn = dict(zip(shown, self._drawn_in(list(shown.values()))))
         if not self.kinds and found:
-            self._learn([v[0] for v in found.values()], [v[1] for v in found.values()])
+            self._learn([v[0] for v in found.values()], [v[1] for v in found.values()],
+                        [learning_from[at] for at in found])
             self._named_as_before()
         cells: list[list[tuple[int, int | None] | None]] = [[None] * lattice.columns for _ in range(lattice.rows)]
         nearest: dict[tuple[int, int], int] = {}
@@ -695,8 +736,12 @@ class Looks:
         # Each drawing was told from the ground it was learned on: learned again with the looks.
         self.drawings, self._alike_at = {}, None
 
-    def _learn(self, looks: list[np.ndarray], colours: list[Any]) -> None:
-        self.cut, self.cut_by_copies = _cut_between_kinds(looks)
+    def _learn(self, looks: list[np.ndarray], colours: list[Any], squares: list[np.ndarray] | None = None) -> None:
+        self.cut, self.cut_by_copies, nothing_to_cut_by = _cut_between_kinds(looks)
+        if squares is not None and nothing_to_cut_by:
+            # The cut found nothing to cut by and took every look for one kind: each look is moved as far as where it
+            # falls on the pixels can move it, and looks further apart than that are told apart.
+            self.kinds, self.cut = _kinds_past_where_they_fall(looks, [self._placement_moves(sq) for sq in squares])
         for look in looks:
             self._kind_of(look)
         if colours and np.ndim(colours[0]) == 1:
@@ -711,6 +756,30 @@ class Looks:
             self.sides = [float(np.median(light)), float(np.median(dark))]
         else:
             self.sides = [values[0]] if values else []
+
+    def _look_of(self, square: np.ndarray) -> np.ndarray | None:
+        """A square's look as a reading makes it, or None where nothing stands on it."""
+        silhouette = _against_the_empty(square, self.empty)[0] if self.empty else _silhouette(square)
+        return None if silhouette is None else _look(silhouette, square)
+
+    def _placement_moves(self, square: np.ndarray) -> float:
+        """How far a piece's look moves when it is drawn half a pixel over, any way. Two pieces of one kind on squares
+        that fall differently on the pixels are each at most half a pixel from the place between them, so they differ
+        by at most the sum of how far each moves."""
+        from scipy import ndimage
+
+        here = self._look_of(square)
+        if here is None:
+            return 0.0
+        pixels = square.astype(np.float32)
+        most = 0.0
+        for across, down in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+            shift = (down / 2.0, across / 2.0) + (0.0,) * (pixels.ndim - 2)
+            moved = np.clip(ndimage.shift(pixels, shift, order=1, mode="nearest"), 0, 255).astype(square.dtype)
+            there = self._look_of(moved)
+            if there is not None:
+                most = max(most, _apart(here, there))
+        return most
 
     def _named_as_before(self) -> None:
         """The looks just learned again, named as before: each takes the name of the look kept before that it is alike
