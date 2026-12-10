@@ -127,6 +127,42 @@ async def test_a_visible_lookalike_cannot_inherit_the_old_target_at_a_scene_boun
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("evidence", ["exact", "other_label", "overlapping", "unobserved"])
+async def test_label_and_geometry_admit_a_target_without_asking_a_model(monkeypatch, evidence):
+    from core.perception import what_is_in_a_place
+    from core.perception.the_drawing_as_objects import described
+
+    def box(x, y, width, height):
+        return {"x": x, "y": y, "width": width, "height": height}
+
+    frame = np.zeros((300, 400, 3), np.uint8)
+    scene = {
+        "source": "canvas-paint-v1", "complete": evidence != "unobserved", "width": 400, "height": 300,
+        "objects": [box(20, 20, 300, 250) | {"shape": "rectangle"},
+                    box(70, 60, 200, 100) | {"shape": "rectangle"},
+                    box(100, 100, 60, 40) | {"shape": "rectangle"}],
+        "texts": [box(111, 111, 38, 14) | {"text": "Blue Crate" if evidence == "other_label" else "Red Crate"}],
+    }
+    if evidence == "overlapping":
+        scene["objects"].append(box(108, 98, 60, 40) | {"shape": "rectangle"})
+    monkeypatch.setattr(what_is_in_a_place, "what_is_here", lambda *_: pytest.fail("a model was asked to supply a target"))
+    token = THE_GUIDE.set(_guide("Click on the red crate to open it."))
+    try:
+        hands = _Hands()
+        moves, hers, run = _world([])
+        picked = await use_controls_on_things(hands, run, moves, hers, [], 1.0, picture=described(frame, scene))
+        assert picked is (evidence == "exact")
+        if evidence == "exact":
+            assert hands.done == [("click", (0.33, 0.4))]
+            assert await use_controls_on_things(hands, run, moves, hers, [], 2.0, picture=frame) is False
+            assert not run.using.landmarks
+        else:
+            assert not hands.done
+    finally:
+        THE_GUIDE.reset(token)
+
+
+@pytest.mark.asyncio
 async def test_a_key_that_does_nothing_twice_at_a_kind_is_not_used_on_it_again():
     guide = _guide("Press RETURN to open doors.")
     token = THE_GUIDE.set(guide)
@@ -196,7 +232,7 @@ async def test_a_door_standing_in_the_place_is_gone_to_used_and_seen_to_have_ope
     try:
         hands, said = _Hands(), []
         moves, hers, run = _world([_thing(1, 1, 60.0, 250.0)])
-        run.using.landmarks, run.using.surveyed = [Landmark("door", (0.5, 0.7, 0.56, 0.9))], 0   # this screen's look, had
+        run.using.landmarks = [Landmark("door", (0.5, 0.7, 0.56, 0.9))]
         where = a_place_to_go(run, moves, hers, 1.0, lambda line, once: said.append(line))
         assert where == pytest.approx((212.0, 240.0)) and said == ["I'll go over to the door and press space."]
         picture = np.full((300, 400, 3), 200, np.uint8)
@@ -222,7 +258,6 @@ def test_she_keeps_going_to_one_thing_until_another_is_much_nearer():
         said: list[str] = []
         moves, hers, run = _world([_thing(1, 1, 200.0, 250.0)])
         run.using.landmarks = [Landmark("door", (0.2, 0.7, 0.26, 0.9)), Landmark("door", (0.74, 0.7, 0.8, 0.9))]
-        run.using.surveyed = 0
         first = a_place_to_go(run, moves, hers, 1.0, lambda line, once: said.append(once))
         for x in (190.0, 210.0, 195.0, 205.0):                        # wavering about the middle
             moves.things[1] = _thing(1, 1, x, 250.0)

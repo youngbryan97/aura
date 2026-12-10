@@ -35,7 +35,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["Landmark", "landmarks_from", "placed", "what_is_here"]
+__all__ = ["Landmark", "landmarks_from", "placed", "rendered_landmarks", "what_is_here"]
 
 logger = logging.getLogger("Aura.WhatIsInAPlace")
 
@@ -59,10 +59,57 @@ class Landmark:
 
     what: str
     box: tuple[float, float, float, float]
+    rendered_target: str = ""
 
     @property
     def middle(self) -> tuple[float, float]:
         return (self.box[0] + self.box[2]) / 2, (self.box[1] + self.box[3]) / 2
+
+
+def rendered_landmarks(picture: Any, targets: Sequence[str]) -> list[Landmark]:
+    """Bind exact displayed labels to a unique enclosing measured object."""
+    from core.perception.the_drawing_as_objects import words_in
+    from core.runtime.named_referents import name_key
+
+    names = {key for name in targets if (key := name_key(name))}
+    if not names or (words := words_in(picture)) is None:
+        return []
+    scene = picture.drawing_scene
+    width, height = scene["width"], scene["height"]
+
+    def bounds(row: dict[str, Any], scale_x: float, scale_y: float) -> tuple[float, float, float, float]:
+        x, y = row["x"], row["y"]
+        return x / scale_x, y / scale_y, (x + row["width"]) / scale_x, (y + row["height"]) / scale_y
+
+    def contains(outer: tuple, inner: tuple) -> bool:
+        return outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3]
+
+    def area(box: tuple) -> float:
+        return (box[2] - box[0]) * (box[3] - box[1])
+
+    boxes = {
+        box for item in scene["objects"] if item.get("shape") == "rectangle"
+        if contains((0.0, 0.0, 1.0, 1.0), box := bounds(item, width, height)) and 0 < area(box) < 1.0
+    }
+    matched: dict[tuple, set[str]] = {}
+    for word in words:
+        label = name_key(word["text"])
+        if label not in names:
+            continue
+        label_box = bounds(word, 1.0, 1.0)
+        if area(label_box) <= 0.0:
+            continue
+        possible = [box for box in boxes if contains(box, label_box) and box != label_box]
+        if not possible:
+            continue
+        candidate = min(possible, key=area)
+        if all(contains(box, candidate) for box in possible):
+            matched.setdefault(candidate, set()).add(label)
+    return [
+        Landmark(label, box, rendered_target=label)
+        for box, labels in sorted(matched.items()) if len(labels) == 1
+        for label in labels
+    ]
 
 
 def _box(said: Any) -> tuple[float, float, float, float] | None:

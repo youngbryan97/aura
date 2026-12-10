@@ -184,13 +184,9 @@ class UsingOnThings:
     screens: int = 0
     screen_since: float | None = None
     screen_transition_at: float = -math.inf
-    #: What her eyes saw standing in this screen (core/perception/what_is_in_a_place.py), for which screen, and when
-    #: they are asked again.
+    #: Current independently observed landmarks, refreshed against the same frame as the action.
     landmarks: list[Any] = field(default_factory=list)
-    surveyed: int = -1
-    survey_again_at: float | None = None
-    surveying: Any = None
-    surveyed_at: float = 0.0
+    landmarks_at: float = -math.inf
     #: The tracked identity or fixed landmark in this scene, kept until another is much nearer.
     heading: tuple[Any, ...] | None = None
 
@@ -202,10 +198,7 @@ class UsingOnThings:
             self.landmarks.clear()
             self.heading = None
             self.pending = None
-            self.survey_again_at = None
-            if self.surveying is not None:
-                self.surveying.cancel()
-                self.surveying = None
+            self.landmarks_at = -math.inf
         elif self.screen_since is None:
             self.screen_since = at
 
@@ -237,9 +230,7 @@ class UsingOnThings:
             self.worked.add(pair)
             self.nothing.pop(pair, None)
             if spot.landmark is not None and spot.landmark in self.landmarks:
-                # What it was is not what it is now: her eyes are asked again in a moment.
                 self.landmarks.remove(spot.landmark)
-                self.survey_again_at = at + RESURVEY_AFTER_USE_S
         else:
             self.nothing[pair] = self.nothing.get(pair, 0) + 1
         return press, did
@@ -292,49 +283,20 @@ class UsingOnThings:
         same = [one for one in found if one[1].mark == self.heading]
         return same[0] if len(same) == 1 else None
 
-    def survey(self, guide: Any, moves: Any, picture: Any, at: float) -> None:
-        """Her eyes asked, beside her play, what stands in this screen that a player could go to or use: once a screen,
-        a moment after it comes, and again a moment after a thing in it was used."""
-        import asyncio
-
-        controls = _the_controls_with_a_use(guide)
-        if not controls or not getattr(moves, "seeing", True) or (self.surveying is not None and not self.surveying.done()):
+    def observe_landmarks(self, guide: Any, picture: Any, at: float) -> None:
+        """Refresh the declared targets using the rendered label and shape evidence."""
+        if at <= self.landmarks_at:
             return
-        due = (self.surveyed != self.screens and self.screen_since is not None and at - self.screen_since >= SURVEY_AFTER_S
-               or self.survey_again_at is not None and at >= self.survey_again_at
-               # A place changes without a new screen (a door shut again, more come): looked over again now and then,
-               # sooner where nothing in it is left to use.
-               or at - self.surveyed_at >= (LOOK_AGAIN_WHEN_DONE_S if not self.landmarks else LOOK_AGAIN_S))
-        if not due:
+        self.landmarks_at = at
+        if getattr(picture, "drawing_scene", None) is None:
+            self.landmarks[:] = [one for one in self.landmarks if not one.rendered_target]
             return
-        try:
-            loop = asyncio.get_running_loop()
-        # not a failure: with no running loop there is nowhere to start it
-        except RuntimeError:
-            return
-        import numpy as np
+        from core.perception.what_is_in_a_place import rendered_landmarks
 
-        from core.perception.what_is_in_a_place import what_is_here
-
-        frame, screen = np.array(picture)[..., :3], self.screens
-        speaks_of = [c.on for c in controls if c.on]
-        self.survey_again_at = None
-        self.surveyed, self.surveyed_at = screen, at
-
-        async def looked() -> None:
-            seen = await what_is_here(frame, speaks_of)
-            if self.screens == screen:
-                self.landmarks = seen
-
-        self.surveying = loop.create_task(looked())
+        targets = [control.on for control in _the_controls_with_a_use(guide) if control.on]
+        self.landmarks = rendered_landmarks(picture, targets)
 
 
-#: How long a screen is looked at by play before her eyes are asked what stands in it, and how soon after a thing in
-#: it was used they are asked again.
-SURVEY_AFTER_S = 1.0
-RESURVEY_AFTER_USE_S = 1.2
-LOOK_AGAIN_WHEN_DONE_S = 6.0
-LOOK_AGAIN_S = 20.0
 #: How unlike, on its most different channel, a pixel must be to have changed, and how much of a place must change for
 #: a press at it to have done something.
 CHANGED_BY = 40
@@ -518,7 +480,10 @@ def _spots(guide: Any, moves: Any, mine: Any, landmarks: list[Any], at: float) -
         # Her own figure, or a thing play already follows, named once is enough.
         if mine is not None and abs(mine.x - x) < max(w, mine.w) / 2 and abs(mine.y - y) < max(h, mine.h) / 2:
             continue
-        if any(abs(s.x - x) < max(w, s.w) / 2 and abs(s.y - y) < max(h, s.h) / 2 for s in spots if s.number is not None):
+        if not landmark.rendered_target and any(
+            abs(s.x - x) < max(w, s.w) / 2 and abs(s.y - y) < max(h, s.h) / 2
+            for s in spots if s.number is not None
+        ):
             continue
         words = landmark.what.split()
         name = " ".join([*words[:-1], _one(words[-1])])                       # her eyes may say "doors" of one
@@ -531,7 +496,15 @@ def _a_use_for(guide: Any, using: UsingOnThings, spot: _Spot, at: float, *, wait
                moves: Any = None) -> Any | None:
     if waiting and at - using.last.get(spot.mark, -AGAIN_AFTER_S) < AGAIN_AFTER_S:
         return None
-    for control in _the_controls_with_a_use(guide):
+    controls = _the_controls_with_a_use(guide)
+    observed = getattr(getattr(spot, "landmark", None), "rendered_target", "")
+    if observed:
+        from core.runtime.named_referents import name_key
+
+        controls = [control for control in controls if name_key(control.on) == observed]
+        if len(controls) != 1:
+            return None
+    for control in controls:
         # What it does to this thing has been seen, twice over: the thing is left for others.
         if using.nothing_new_from(control.key, spot, moves):
             continue
@@ -539,7 +512,7 @@ def _a_use_for(guide: Any, using: UsingOnThings, spot: _Spot, at: float, *, wait
         pair = (control.key, spot.name)
         if pair not in using.worked and using.nothing.get(pair, 0) >= NOTHING_TWICE:
             continue
-        if (pair in using.worked or (spot.unnamed and control.on)
+        if (observed or pair in using.worked or (spot.unnamed and control.on)
                 or a_name_for(control.on, spot.name, spot.bears, spot.usually, control.act, spot.someone)):
             # An unnamed thing needs a stated target or an observed useful effect.
             # Unrecognized action words alone do not say to use a key on scenery.
@@ -558,8 +531,7 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
     if guide is None or using is None or getattr(guide, "seen", None) is None:
         return False
     using.new_screen(happened, at)
-    if picture is not None:
-        using.survey(guide, moves, picture, at)
+    using.observe_landmarks(guide, picture, at)
     judged = using.judged(moves, picture, at)
     if judged is not None:
         _said_what_came_of(judged, say)
@@ -607,6 +579,7 @@ def a_place_to_go(run: Any, moves: Any, hers: Any, at: float,
     guide = THE_GUIDE.get()
     if using is None or guide is None or getattr(guide, "seen", None) is None:
         return None
+    using.observe_landmarks(guide, getattr(run, "picture", None), at)
     found = using.place_to_go(guide, moves, hers, at)
     if found is None:
         return None
