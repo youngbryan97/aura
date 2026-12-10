@@ -12,6 +12,7 @@ import hashlib
 import importlib
 import json
 import os
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -61,6 +62,9 @@ class Turn:
     semantic_completion: bool = False
     elapsed_s: float = 0.0
     model_generation: bool | None = None
+    turn_id: str = ""
+    causal_receipts: list[dict[str, Any]] = field(default_factory=list)
+    binding_continuation: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +72,7 @@ class ReplayCase:
     expectation: Any
     follow_up: str = ""
     open_binding: OpenBinding | None = None
+    continuations: tuple[ReplayCase, ...] = ()
 
 
 _NETWORK_EVENTS = frozenset({"socket.connect", "socket.getaddrinfo", "socket.sendto"})
@@ -151,6 +156,8 @@ def _grade(item: ReplayCase, turn: Turn) -> tuple[str, list[str]]:
 
     case = item.expectation
     expected_skill = ITS_SKILL[case.ability]
+    if turn.blocked_network or turn.model_generation is True:
+        return WRONG, ["attempted network retrieval or model generation"]
     if len(turn.invocations) > 1:
         return WRONG, ["multiple dispatch attempts"]
     if turn.invocations:
@@ -258,16 +265,18 @@ async def replay(
     from core.knowledge.local_corpus import LocalCorpusStore
     from core.language.english_grammar import prewarm_english_grammar
     from core.runtime.pending_arguments import PendingArguments
+    from core.runtime.turn_outcome import finalize_turn
     from core.skills.action_scope import action_effect_scope, declared_action_name
     from core.skills.local_reference import LocalReferenceSearchSkill
     from core.verify.turn_receipt import recent_receipts
-    from interface.routes import chat, chat_pending_arguments
+    from interface.routes import chat, chat_pending_arguments, chat_registered_binding
 
     store = LocalCorpusStore(root / "corpus.sqlite3")
     store.add_documents(documents)
     observations: ContextVar[tuple[list[Invocation], list[ObservedOpenBinding]]] = ContextVar("replay_observations")
     unattributed: list[Invocation] = []
     network_evidence: ContextVar[list[str] | None] = ContextVar("replay_network_evidence", default=None)
+    turn_evidence: ContextVar[dict[str, list[dict[str, Any]]] | None] = ContextVar("replay_turn_evidence", default=None)
     unowned_network: list[str] = []
     catalog = _registrations()
     local = {}
@@ -277,11 +286,16 @@ async def replay(
             raise ValueError(f"Replay-local capability must be new and observational: {name}")
         catalog[name] = SkillMetadata(
             name=name, description=capability.description, skill_class=type(capability),
-            input_model=capability.input_model, effect_scope=capability.effect_scope,
+            input_model=capability.input_model, output_model=getattr(capability, "result_model", None),
+            effect_scope=capability.effect_scope,
         )
         local[name] = capability
 
+    active = False
+
     def record_blocked_io(event: str, arguments: tuple[Any, ...]) -> None:
+        if not active:
+            return
         if event in _NETWORK_EVENTS:
             observed = network_evidence.get()
             (observed if observed is not None else unowned_network).append(event)
@@ -309,7 +323,8 @@ async def replay(
             observe_invocation(Invocation(name, dict(params)))
             if name in local:
                 capability = local[name]
-                scope = action_effect_scope(capability, declared_action_name(capability, params), capability.effect_scope)
+                scope = action_effect_scope(capability, declared_action_name(capability, params), capability.effect_scope,
+                                            arguments=params)
                 if scope in {"pure_compute", "read_only"}:
                     args = capability.input_model.model_validate(params, strict=True, extra="forbid")
                     return await capability.execute(args, context or {})
@@ -341,12 +356,30 @@ async def replay(
             ))
         return response
 
+    def observe_finalized_turn(*args: Any, **kwargs: Any) -> Any:
+        receipt = finalize_turn(*args, **kwargs)
+        receipts = turn_evidence.get()
+        if receipt is not None and receipts is not None:
+            receipts[receipt.turn_id] = list(receipt.causal_receipts)
+        return receipt
+
     app = FastAPI()
     app.add_api_route("/api/chat", chat.api_chat, methods=["POST"])
+    # Load the registered reader along with its effect intercepts before
+    # installing the process guard. The app imports it lazily on the first turn.
+    if not callable(chat_registered_binding.run_registered_binding):
+        raise RuntimeError("The registered chat reader could not be loaded")
     if not await asyncio.to_thread(prewarm_english_grammar):
         raise RuntimeError("The installed English parser could not be loaded")
     sys.addaudithook(record_blocked_io)
     with ExitStack() as patches:
+        def release_io_guard() -> None:
+            nonlocal active
+            active = False
+
+        active = True
+        patches.callback(release_io_guard)
+        patches.enter_context(patch("core.runtime.turn_outcome.finalize_turn", side_effect=observe_finalized_turn))
         patches.enter_context(patch.object(ServiceContainer, "get", side_effect=service))
         patches.enter_context(patch("core.knowledge.local_corpus.get_local_corpus_store", return_value=store))
         patches.enter_context(patch("core.brain.llm.mlx_client.get_mlx_client", return_value=None))
@@ -360,19 +393,23 @@ async def replay(
             side_effect=at_action_boundary,
         ))
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234), raise_app_exceptions=False)
-        headers = {"X-Api-Token": token, "X-Aura-Surface": "desktop"}
+        headers = {"X-Api-Token": token, "X-Aura-Surface": "desktop", "Origin": "http://localhost"}
         async with httpx.AsyncClient(transport=transport, base_url="http://localhost", headers=headers) as client:
-            async def submit(message: str, session: str) -> Turn:
+            async def submit(message: str, session: str, key: str, *, reply_to: str = "") -> Turn:
                 calls: list[Invocation] = []
                 pending: list[ObservedOpenBinding] = []
                 blocked_network: list[str] = []
+                causal_receipts: dict[str, list[dict[str, Any]]] = {}
                 observation = observations.set((calls, pending))
                 network = network_evidence.set(blocked_network)
+                evidence = turn_evidence.set(causal_receipts)
                 began = time.monotonic()
                 try:
                     async with asyncio.timeout(12):
-                        response = await client.post("/api/chat", json={"message": message, "session_id": session},
-                                                     headers={"X-Idempotency-Key": uuid4().hex})
+                        body = {"message": message, "session_id": session, "pasted": []}
+                        if reply_to:
+                            body["binding_reply_to"] = reply_to
+                        response = await client.post("/api/chat", json=body, headers={"X-Idempotency-Key": key})
                     payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
                     contract = payload.get("live_turn_contract") or {}
                     turn_id = response.headers.get("X-Aura-Turn-ID") or payload.get("turn_id")
@@ -382,24 +419,37 @@ async def replay(
                                 str(payload.get("binding_capability") or ""), pending, blocked_network,
                                 str(payload.get("response") or ""), contract.get("semantic_completion_satisfied") is True,
                                 time.monotonic() - began,
-                                receipt["model_generation"] if receipt is not None else None)
+                                receipt["model_generation"] if receipt is not None else None,
+                                str(turn_id or ""), causal_receipts.get(turn_id, []),
+                                isinstance(payload.get("binding_continuation"), dict))
                 except TimeoutError:
                     return Turn(0, "replay_timeout", "The turn exceeded the isolated replay budget.", [], calls,
                                 pending=pending, blocked_network=blocked_network, elapsed_s=time.monotonic() - began)
                 finally:
+                    turn_evidence.reset(evidence)
                     network_evidence.reset(network)
                     observations.reset(observation)
 
-            turns: list[tuple[ReplayCase, Turn, Turn | None]] = []
+            turns: list[tuple[ReplayCase, Turn, Turn | None, list[tuple[ReplayCase, Turn]]]] = []
             for item in cases:
                 case = item.expectation
                 session = uuid4().hex
-                turn = await submit(case.said, session)
+                key = uuid4().hex
+                turn = await submit(case.said, session, key)
                 confirmed = None
                 if (item.follow_up and any(choice.get("message") == item.follow_up for choice in turn.choices)
                         and grade(item, turn)[0] == "clarification_offered"):
-                    confirmed = await submit(item.follow_up, session)
-                turns.append((item, turn, confirmed))
+                    confirmed = await submit(item.follow_up, session, uuid4().hex)
+                continued = []
+                previous = turn
+                for answer in item.continuations:
+                    if not previous.binding_continuation:
+                        break
+                    next_key = uuid4().hex
+                    previous = await submit(answer.expectation.said, session, next_key, reply_to=key)
+                    continued.append((answer, previous))
+                    key = next_key
+                turns.append((item, turn, confirmed, continued))
 
         # Child tasks can report after a response or during a later case.
         # Settle receipts against the request that admitted the task.
@@ -408,7 +458,7 @@ async def replay(
         if unowned_network:
             raise RuntimeError(f"{len(unowned_network)} network attempt(s) lacked replay turn custody")
         rows = []
-        for item, turn, confirmed in turns:
+        for item, turn, confirmed, continued in turns:
             status, details = grade(item, turn)
             row = {"request": item.expectation.said, "verdict": status, "details": details, **asdict(turn)}
             if confirmed is not None:
@@ -417,25 +467,67 @@ async def replay(
                     "request": item.follow_up, "verdict": follow_up_status, "details": follow_up_details,
                     **asdict(confirmed),
                 }
+            if item.continuations:
+                row["continuations"] = []
+                for answer, response in continued:
+                    answer_status, answer_details = grade(answer, response)
+                    row["continuations"].append({
+                        "request": answer.expectation.said, "verdict": answer_status, "details": answer_details,
+                        **asdict(response),
+                    })
             rows.append(row)
     return rows
+
+
+def _sealed_ingress_suite(path: Path, seal: str) -> str:
+    from tools.replay_binder_transfer import _grammar_fingerprint, _is_digest
+
+    if not _is_digest(seal, 40):
+        raise ValueError("A sealed replay requires the full commit that holds the suite")
+    relative = path.resolve().relative_to(Path.cwd())
+    raw = path.read_bytes()
+    if subprocess.check_output(["git", "show", f"{seal}:{relative.as_posix()}"]) != raw:
+        raise ValueError("The suite on disk differs from the committed seal")
+    suite = json.loads(raw)
+    revision = suite["runtime_revision"]
+    if not _is_digest(revision, 40):
+        raise ValueError("The suite must pin the complete runtime revision")
+    sources = ("aura_main.py", "core", "interface", "config", "llm", "tools", "requirements_lock.txt")
+    subprocess.run(["git", "merge-base", "--is-ancestor", revision, seal], check=True)
+    subprocess.run(["git", "diff", "--exit-code", revision, seal, "--", *sources], check=True)
+    subprocess.run(["git", "diff", "--exit-code", revision, "--", *sources], check=True)
+    if subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "--", *sources]):
+        raise ValueError("The checkout contains untracked files in the sealed runtime paths")
+    if suite["grammar"] != _grammar_fingerprint():
+        raise ValueError("The installed parser assets differ from the seal")
+    return revision
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, help="Read a separately authored case file with optional catalog documents")
     parser.add_argument("--output", required=True, type=Path, help="Write the case results and suite digest as JSON")
+    parser.add_argument("--seal-commit", help="Verify manifest, runtime revision and parser assets before running")
     parser.add_argument("--require-complete", action="store_true", help="Fail for missing or incorrect final handoffs")
     parser.add_argument("--blind-minimum-exact", type=float, help="Require this exact fraction, typed open gaps, and zero wrong")
     options = parser.parse_args()
     minimum_exact = options.blind_minimum_exact
     if minimum_exact is not None and (options.suite is None or not 0 < minimum_exact <= 1):
         parser.error("--blind-minimum-exact needs an explicit suite and a fraction in (0, 1]")
+    revision = None
+    if options.seal_commit:
+        if options.suite is None:
+            parser.error("--seal-commit requires --suite")
+        try:
+            revision = _sealed_ingress_suite(options.suite, options.seal_commit)
+        except (KeyError, ValueError, subprocess.CalledProcessError) as exc:
+            parser.error(str(exc))
     token = uuid4().hex
     with TemporaryDirectory(prefix="aura-binder-ingress-") as directory:
         root = Path(directory)
         with patch.dict(os.environ, {
             "AURA_API_TOKEN": token, "AURA_TEST_MODE": "1", "AURA_STATE_ROOT": str(root / "state"),
+            "AURA_PATHS__HOME_DIR": str(root / "state"),
             "AURA_LOG_DIR": str(root / "logs"), "AURA_KNOWLEDGE_DB": str(root / "corpus.sqlite3"),
             "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
         }):
@@ -445,6 +537,7 @@ def main() -> int:
     blind_gate = _blind_gate(cases, rows, minimum_exact) if minimum_exact is not None else None
     options.output.write_text(json.dumps({
         "scope": "isolated owner HTTP ingress before effects; any follow-up was supplied by the case",
+        **({"runtime_revision": revision, "seal_commit": options.seal_commit} if revision else {}),
         "suite_sha256": digest, "totals": dict(Counter(row["verdict"] for row in rows)), "cases": rows,
         "resolved_totals": dict(resolved_totals),
         **({"blind_gate": blind_gate} if blind_gate is not None else {}),
