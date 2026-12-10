@@ -5,7 +5,7 @@ import pytest
 from core.agency.which_one_answers_to_her import WhichIsHers
 
 
-def _played(*, counter_moves=True, synchronized=True, continuous_scene=True):
+def _played(*, counter_moves=True, synchronized=True, continuous_scene=True, same_speed=True):
     hers = WhichIsHers()
     for index, (key, began) in enumerate((("", 1.), ("drive", 2.), ("", 3.), ("drive", 4.))):
         for number, sign in ((1, 1.), (2, -1. if counter_moves else 1.)):
@@ -13,6 +13,8 @@ def _played(*, counter_moves=True, synchronized=True, continuous_scene=True):
             skew = .05 if number == 2 and not synchronized else 0.
             for step in (.24, .28, .32, .36):
                 speed = sign * 80. if key else 0.
+                if not same_speed and number == 2:
+                    speed *= .5
                 reading.add(key, speed, 0., press=began, when=began + step + skew,
                             position=(90. + sign * (10. * index if key else 0.), 100.))
     moves = SimpleNamespace(things={
@@ -25,7 +27,7 @@ def _played(*, counter_moves=True, synchronized=True, continuous_scene=True):
 
 
 def test_pixel_control_keeps_a_shared_response_without_selecting_an_owner():
-    hers = _played()
+    hers = _played(same_speed=False)
     observation, = hers.joint_control
     assert observation.key == "drive"
     assert observation.bodies == (1, 2)

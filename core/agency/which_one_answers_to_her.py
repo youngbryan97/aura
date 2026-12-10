@@ -1062,6 +1062,10 @@ class WhichIsHers(FollowsThePointer, FoundAnotherWay):
                 bodies, epoch=self.identification.epoch, since=since,
                 statistic_over=ANSWERS, effect_over=REALLY_MOVES,
             )
+            if self.joint_control and self.number is None:
+                # Keep probing. The same intervention moving two tracks
+                # cannot establish a primary body by comparing their speeds.
+                return
         # Keep an established control identity until its own response disproves
         # it. A competing object's old trial score cannot revoke a response
         # she is still measuring on her own object.
