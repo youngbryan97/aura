@@ -10,27 +10,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import time
-from typing import Any
+from weakref import WeakValueDictionary
 
 __all__ = ["look_with_her_eyes", "how_long_a_look_takes", "plainly"]
 
 logger = logging.getLogger("Aura.HerEyes")
 
-_TURN: dict[int, Any] = {}
+_TURN: WeakValueDictionary[int, asyncio.Queue[None]] = WeakValueDictionary()
 _TOOK: list[float] = []
 
 
-def _turn() -> Any:
-    """The one turn at her eyes for the running event loop."""
-    from core.runtime.lockdep import checked_async_lock
-
-    loop = asyncio.get_running_loop()
-    lock = _TURN.get(id(loop))
-    if lock is None:
-        lock = _TURN[id(loop)] = checked_async_lock("her_eyes.turn")
-    return lock
+def _turn(loop: asyncio.AbstractEventLoop) -> asyncio.Queue[None]:
+    """One inference permit per loop, kept while a caller holds or awaits it."""
+    permit = _TURN.get(id(loop))
+    if permit is None:
+        permit = asyncio.Queue(maxsize=1)
+        permit.put_nowait(None)
+        _TURN[id(loop)] = permit
+    return permit
 
 
 #: The vision model answers a look as a chat reply to whoever sent the picture. LIVE 20 October 2026, every look of a
@@ -74,12 +74,28 @@ async def look_with_her_eyes(prompt: str, image_b64: str, *, max_tokens: int, ti
     """Her eyes' answer to ``prompt`` about the picture, once it is this look's turn."""
     from core.brain.llm.mlx_vision_client import get_vision_client
 
-    async with _turn():
+    if not math.isfinite(timeout_s) or timeout_s <= 0.0:
+        raise ValueError("Vision look requires a finite positive time budget")
+    loop = asyncio.get_running_loop()
+    permit = _turn(loop)
+    deadline = loop.time() + timeout_s
+    try:
+        async with asyncio.timeout_at(deadline):
+            await permit.get()
+    except TimeoutError as exc:
+        raise TimeoutError("Vision look expired while waiting for service") from exc
+    try:
+        remaining = deadline - loop.time()
+        if remaining <= 0.0:
+            raise TimeoutError("Vision look expired before service")
         began = time.monotonic()
         answer = await get_vision_client().see_async(prompt, image_b64, max_tokens=max_tokens, temp=0.0,
-                                                     timeout_s=timeout_s)
+                                                     timeout_s=remaining)
         took = time.monotonic() - began
         _TOOK.append(took)
         del _TOOK[:-20]
         logger.info("her eyes took %.1fs for a look", took)
         return answer
+    finally:
+        permit.task_done()
+        permit.put_nowait(None)

@@ -260,3 +260,43 @@ async def test_describe_reads_bounded_image_off_loop(
     assert captured["prompt"] == "inspect"
     assert base64.b64decode(captured["payload"]) == b"real-image-bytes"
     assert client.model_path == DEFAULT_VISION_MODEL
+
+
+@pytest.mark.asyncio
+async def test_a_queued_look_expires_without_tainting_the_inference_owner(monkeypatch) -> None:
+    from core.perception.her_eyes import look_with_her_eyes
+
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+    calls = []
+
+    async def see(prompt, _image, **_options):
+        calls.append(prompt)
+        assert not get_validator().held_names()
+        if prompt == "first":
+            entered.set()
+            await finish.wait()
+        return prompt
+
+    class Client:
+        see_async = staticmethod(see)
+
+    monkeypatch.setattr(mlx_vision_client, "get_vision_client", Client)
+    first = asyncio.create_task(look_with_her_eyes("first", "", max_tokens=1, timeout_s=2.0))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1.0)
+        with pytest.raises(TimeoutError, match="waiting for service"):
+            await look_with_her_eyes("stale", "", max_tokens=1, timeout_s=0.01)
+        waiting = asyncio.create_task(look_with_her_eyes("cancelled", "", max_tokens=1, timeout_s=1.0))
+        await asyncio.sleep(0)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        after = asyncio.create_task(look_with_her_eyes("after", "", max_tokens=1, timeout_s=1.0))
+        await asyncio.sleep(0)
+        assert calls == ["first"]
+    finally:
+        finish.set()
+    assert await first == "first"
+    assert await after == "after"
+    assert calls == ["first", "after"]
