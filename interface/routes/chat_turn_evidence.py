@@ -609,7 +609,20 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
         url = ""
     if not url:
         return None
+    return await _read_named_document(user_message, url)
+
+
+async def _read_named_document(user_message: str, url: str) -> dict[str, Any]:
+    """Read one address selected from the original message's observed literals."""
     from core.cognition.invoking_herself import document_read_arguments
+
+    # The first address and later evidence reads use different entry points.
+    # Each must still own an exact literal admitted by one of those readers.
+    from core.conversation.what_the_world_says import links_in
+    from core.intent.opaque_spans import first_named_url
+
+    if url != first_named_url(user_message) and url not in links_in(user_message):
+        return {"ok": False, "url": url, "error": "This address was not supplied in the request."}
 
     arguments = await asyncio.to_thread(document_read_arguments, user_message, url)
     if arguments is None:
@@ -661,6 +674,7 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
     if turn is not None and (observation := observed_http_response(result)) is not None:
         turn.record_receipt("supporting_http_response", {
             "utterance_digest": hashlib.sha256(user_message.encode()).hexdigest(),
+            "address_digest": hashlib.sha256(url.encode()).hexdigest(),
             "status": observation.status,
             "limited": observation.limited,
         }, once=True)
@@ -684,6 +698,8 @@ async def _collect_named_url_evidence(user_message: str) -> dict[str, Any] | Non
         from core.utils.readable_text import prose_of
 
         body = prose_of(_html_to_text(body))
+    if not body.strip():
+        return {"ok": False, "url": url, "error": "the address returned nothing readable"}
     logger.info("Read the address the person named: %s (%d chars).", url[:90], len(body))
     from core.utils.readable_text import source_text_digest
 

@@ -112,17 +112,20 @@ async def test_desktop_evidence_does_not_read_the_same_named_address_twice(monke
     received = {"ok": first_read_ok, "url": first, "text": "An observed schedule."}
     addresses = []
 
-    async def read(url):
-        addresses.append(url)
-        return {"url": url, "text": "An observed calendar."}
+    async def read(name, arguments, *, objective, extra_context):
+        assert name == "http_request" and arguments["method"] == "GET"
+        assert extra_context["effect_scope"] == "read_only"
+        addresses.append(arguments["url"])
+        return {"ok": True, "result": {"text": "An observed calendar."}}
 
     async def gather(*args, fetch, **kwargs):
         assert await fetch(first) == (received if first_read_ok else None)
         assert (await fetch(second))["url"] == second
+        assert (await fetch(second))["url"] == second
         return world.WorldEvidence()
 
     monkeypatch.setattr(world, "gather_world_evidence", gather)
-    monkeypatch.setattr(route, "_read_a_page", read)
+    monkeypatch.setattr(route._chat_capability_inventory, "_execute_governed_live_skill", read)
     monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (False, "", None))
     question = f"Compare the dates given by {first} and {second}."
     await route._what_the_world_says_for_the_turn(question, question, session_id="scope", named_url_evidence=received)

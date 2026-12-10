@@ -138,6 +138,33 @@ async def test_the_failed_language_lane_keeps_the_observed_transport_status(monk
 
 
 @pytest.mark.asyncio
+async def test_transport_observations_belong_to_each_exact_address_in_the_exchange(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_no_reply, chat_turn_evidence
+
+    first = "https://example.org/one"
+    second = "https://example.org/two"
+    said = f"Compare what {first} and {second} report."
+    calls = []
+
+    async def read(name, arguments, **_kwargs):
+        address = arguments["url"]
+        calls.append(address)
+        status = 404 if address == first else 403
+        return {"ok": False, "response_received": True, "status": status, "error": "unavailable"}
+
+    monkeypatch.setattr(chat_turn_evidence._chat_capability_inventory, "_execute_governed_live_skill", read)
+    with bind_turn(TurnOutcome()):
+        await chat_turn_evidence._read_named_document(said, first)
+        assert chat_no_reply.observed_source_status(said) == "One of the addresses you supplied returned HTTP 404."
+        await chat_turn_evidence._read_named_document(said, second)
+        await chat_turn_evidence._read_named_document(said, "https://example.org/unmentioned")
+        assert chat_no_reply.observed_source_status(said) == "The addresses read for this turn returned HTTP 404, 403."
+        assert not chat_no_reply.observed_source_status(said + " Please.")
+    assert calls == [first, second]
+
+
+@pytest.mark.asyncio
 async def test_optional_read_respects_the_turn_clock_before_starting(monkeypatch):
     from core.runtime.the_turn_clock import close_the_turn_clock, open_a_turn_clock
     from interface.routes import chat
