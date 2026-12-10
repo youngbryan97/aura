@@ -813,12 +813,18 @@ def _what_it_stalled_on_has_moved(record: Any, file: str, head: str) -> bool:
     if not record.stalled_on or not head:
         return True
     root = goals.source_root()
-    shown = goals._git("diff", "--name-only", record.stalled_on, head, cwd=root)
+    shown = goals._git("diff", "--name-only", "-z", "--no-renames", record.stalled_on, head, cwd=root)
     if shown.returncode != 0:
         return True
-    changed = set(shown.stdout.splitlines())
-    return file in changed or any(name.startswith(_HER_MEANS_OF_REPAIR) for name in changed) \
-        or bool(changed & set(goals.tests_that_touch([file], root)))
+    changed = set(shown.stdout.split("\0"))
+    if file in changed or any(name.startswith(_HER_MEANS_OF_REPAIR) for name in changed):
+        return True
+    tests = {name for name in changed if name.startswith("tests/") and Path(name).name.startswith("test_")
+             and name.endswith(".py")}
+    return bool(tests) and any(
+        goals.tests_that_touch([file], root, test_paths=tests, revision=revision)
+        for revision in (head, record.stalled_on)
+    )
 
 
 async def _keep_her_recent_turns() -> None:

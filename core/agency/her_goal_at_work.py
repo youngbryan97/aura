@@ -892,7 +892,7 @@ def _failing_without_the_draft(record: GoalRecord, said: str, env: dict[str, str
     return failed if outcome is False and set(failed) <= failing_there else []
 
 
-def _imports_module(source: bytes, dotted: str) -> bool:
+def _imports_module(source: str | bytes, dotted: str) -> bool:
     """Whether code imports module ``dotted`` however the import is written: ``import a.b.c``, ``from a.b.c import x``,
     and ``from a.b import c`` with ``c`` among other names or inside parentheses."""
     try:
@@ -911,28 +911,53 @@ def _imports_module(source: bytes, dotted: str) -> bool:
     return False
 
 
-def tests_that_touch(changed: list[str], workspace: Path) -> list[str]:
+def tests_that_touch(
+    changed: list[str], workspace: Path, *, test_paths: set[str] | None = None, revision: str = "",
+) -> list[str]:
     """The test files that name a changed module, and the changed test files themselves.
 
     Named by its dotted name or its path, or imported however the import is written. LIVE 26 November 2026 her mend of
     ``_coerce_argv`` made the refusal its contract test asserts dead, and neither her repair nor her tests gate ran that
-    test: it imports ``from core.runtime import shutdown_coordinator, subprocess_gateway``, which holds neither text."""
+    test: it imports ``from core.runtime import shutdown_coordinator, subprocess_gateway``, which holds neither text.
+
+    A revision comparison may already know which tests could matter. Only
+    parse those tests, reading the same committed version that grep searched.
+    """
     tests = {name for name in changed if Path(name).name.startswith("test_") and name.endswith(".py")}
+    if test_paths is not None:
+        tests.intersection_update(test_paths)
+        if not test_paths:
+            return []
+    rev = (revision,) if revision else ()
+
+    def files(found: subprocess.CompletedProcess) -> set[str]:
+        paths = {name.partition(":")[2] if revision else name for name in found.stdout.split("\0") if name}
+        paths = {name for name in paths if Path(name).name.startswith("test_") and name.endswith(".py")}
+        return paths if test_paths is None else paths & test_paths
+
     for name in changed:
-        if not name.endswith(".py") or Path(name).name.startswith("test_") or not (workspace / name).exists():
+        if (not name.endswith(".py") or Path(name).name.startswith("test_")
+                or (not revision and not (workspace / name).exists())):
             continue
         dotted = name[:-3].removesuffix("/__init__").replace("/", ".")
         stem = dotted.rsplit(".", 1)[-1]
-        found = _git("grep", "-l", "-F", "-e", dotted, "-e", name, "--", "tests", cwd=workspace, timeout=60.0)
-        named = [line.strip() for line in found.stdout.splitlines()]
-        spelled = _git("grep", "-l", "-w", "-F", "-e", stem, "--", "tests", cwd=workspace, timeout=60.0)
-        for line in (line.strip() for line in spelled.stdout.splitlines()):
+        found = _git("grep", "-l", "-z", "-F", "-e", dotted, "-e", name, *rev, "--", "tests", cwd=workspace, timeout=60.0)
+        named = files(found)
+        spelled = _git("grep", "-l", "-z", "-w", "-F", "-e", stem, *rev, "--", "tests", cwd=workspace, timeout=60.0)
+        for line in files(spelled) - named:
             try:
-                if line not in named and _imports_module((workspace / line).read_bytes(), dotted):
-                    named.append(line)
+                if revision:
+                    committed = _git("show", f"{revision}:{line}", cwd=workspace, timeout=30.0)
+                    if committed.returncode != 0:
+                        continue
+                    source = committed.stdout
+                else:
+                    source = (workspace / line).read_bytes()
+                if _imports_module(source, dotted):
+                    named.add(line)
             except OSError:
                 continue
-        tests.update(line for line in named if Path(line).name.startswith("test_") and line.endswith(".py"))
+        tests.update(named)
     return sorted(tests)
 
 

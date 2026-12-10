@@ -158,6 +158,35 @@ def test_a_test_that_imports_the_module_beside_another_is_found_too(her_source):
     assert work.tests_that_touch(["core/notes.py"], her_source) == ["tests/test_contract.py", "tests/test_spread.py"]
 
 
+def test_a_stalled_mend_reopens_only_for_changed_dependencies_from_the_checked_revisions(her_source, monkeypatch):
+    from core.agency import mending_a_fault_of_hers as mending
+
+    monkeypatch.setattr(work, "source_root", lambda: her_source)
+    tests = her_source / "tests"
+    tests.mkdir(exist_ok=True)
+    guarding = tests / "test_guarding.py"
+    unrelated = tests / "test_unrelated.py"
+    guarding.write_text("from core import another, notes\n")
+    unrelated.write_text("from core import another\n")
+
+    def commit(message):
+        _git("add", "tests", cwd=her_source)
+        _git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message, cwd=her_source)
+        return work.source_head()
+
+    prior = commit("record guards")
+    unrelated.write_text("from core import another\nassert another is not None\n")
+    changed = commit("edit an unrelated guard")
+    root = work.GoalRecord(goal="count", slug="count", stalled_on=prior)
+    # An uncommitted modification to the live worktree must not supply evidence.
+    unrelated.write_text("from core import notes\n")
+    assert not mending._what_it_stalled_on_has_moved(root, "core/notes.py", changed)
+    unrelated.write_text("from core import another\nassert another is not None\n")
+    guarding.unlink()
+    removed = commit("remove relevant guard")
+    assert mending._what_it_stalled_on_has_moved(root, "core/notes.py", removed)
+
+
 def test_a_gate_runs_through_the_subprocess_gateway_in_a_governed_scope(tmp_path, monkeypatch):
     import core.runtime.subprocess_gateway as gateway
     from core.governance_context import get_active_governance
