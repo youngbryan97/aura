@@ -3,7 +3,7 @@ skills/social_media.py — Aura's Social Media Presence & Interaction System
 ===========================================================================
 Gives Aura a genuine, authentic social voice across platforms:
 Platforms (pluggable adapter pattern):
-  TwitterAdapter — Twitter/X API v2 via tweepy
+  TwitterAdapter — Twitter/X API v2 through her network gateway, signed by oauthlib
   RedditAdapter — Reddit API via PRAW
   LocalMemoryAdapter — local runtime adapter for testing / no credentials
 SocialVoice:
@@ -245,32 +245,33 @@ class PlatformAdapter(ABC):
 
 class TwitterAdapter(PlatformAdapter):
     """
-    Twitter/X API v2 adapter via tweepy.
-    Required credentials (env vars OR config dict keys):
-      TWITTER_BEARER_TOKEN
+    Twitter/X API v2, called through her network gateway.
+    Credentials (env vars OR config dict keys):
+      TWITTER_BEARER_TOKEN, for reading as the application
       TWITTER_API_KEY / TWITTER_API_SECRET
-      TWITTER_ACCESS_TOKEN / TWITTER_ACCESS_SECRET
+      TWITTER_ACCESS_TOKEN / TWITTER_ACCESS_SECRET, for acting as her account
+
+    What is done as her account (posting, liking, her home timeline, her mentions) is signed with OAuth 1.0a by
+    ``oauthlib``; a search goes with the bearer token where there is one. Until 9 December 2026 this went through tweepy,
+    which holds oauthlib below 4.0, and every oauthlib below 4.0.1 carries a published advisory.
     """
     platform = Platform.TWITTER
     _CHAR_LIMIT = 280
+    _API = "https://api.x.com/2"
+    _FIELDS = "author_id,created_at,public_metrics"
 
     def __init__(self, config: dict[str, Any]) -> None:
         super().__init__(config)
-        self._client: Any = None
-        self._me: Any = None
+        self._bearer: str | None = None
+        self._signer: Any = None
+        self._me: dict[str, Any] | None = None
         self._connected: bool = False
         self._rw_capable: bool = False  # True only when OAuth1 user-context creds present
         self._init_client()
 
     def _init_client(self) -> None:
-        try:
-            import tweepy  # type: ignore
-        except ImportError:
-            logger.warning("TwitterAdapter: tweepy not installed. Twitter platform disabled.")
-            return
-
         def _env(key: str) -> str | None:
-            return self.config.get(key) or os.environ.get(key.upper())
+            return self.config.get(key) or os.environ.get(f"TWITTER_{key.upper()}") or os.environ.get(key.upper())
 
         bearer = _env("bearer_token")
         api_key = _env("api_key")
@@ -282,32 +283,62 @@ class TwitterAdapter(PlatformAdapter):
         if not bearer and not oauth_ready:
             logger.info("TwitterAdapter idle: no credentials configured.")
             return
+        self._bearer = bearer or None
+        if oauth_ready:
+            try:
+                from oauthlib.oauth1 import Client
+            except ImportError:
+                logger.warning("TwitterAdapter: oauthlib not installed; her account cannot act on X.")
+            else:
+                self._signer = Client(api_key, client_secret=api_sec, resource_owner_key=acc_tok,
+                                      resource_owner_secret=acc_sec)
+        self._rw_capable = self._signer is not None
 
-        try:
-            client_kwargs: dict[str, Any] = {"wait_on_rate_limit": True}
-            if bearer:
-                client_kwargs["bearer_token"] = bearer
-            if oauth_ready:
-                client_kwargs.update(
-                    {
-                        "consumer_key": api_key,
-                        "consumer_secret": api_sec,
-                        "access_token": acc_tok,
-                        "access_token_secret": acc_sec,
-                    }
-                )
-            self._client = tweepy.Client(**client_kwargs)
-            me = self._client.get_me()
-            if me and me.data:
-                self._me = me.data
+    async def _call(self, method: str, path: str, *, params: dict[str, Any] | None = None,
+                    body: dict[str, Any] | None = None, as_her: bool = False) -> dict[str, Any]:
+        """One request to the X API through her network gateway, with what it answered read as JSON."""
+        import urllib.parse
+
+        from core.runtime.network_gateway import get_network_gateway
+
+        url = f"{self._API}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+        data = json.dumps(body) if body is not None else None
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        if as_her or not self._bearer:
+            if self._signer is None:
+                raise RuntimeError("her account's keys for X are not set")
+            # A JSON body is no part of an OAuth 1.0a signature; only the method, the address and its query are.
+            url, headers, _ = self._signer.sign(url, http_method=method, headers=headers)
+        else:
+            headers["Authorization"] = f"Bearer {self._bearer}"
+        answer = await get_network_gateway().request_async(method, url, headers=dict(headers), data=data, timeout=20.0,
+                                                           source="skills.social_media.x", read_only=method == "GET")
+        status = int(answer.get("status_code", 0) or 0)
+        if not 200 <= status < 300:
+            raise RuntimeError(f"X answered {status} for {path}")
+        content = answer.get("content", b"")
+        text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else str(content or "")
+        return json.loads(text) if text.strip() else {}
+
+    async def _her_account(self) -> dict[str, Any] | None:
+        """Her account on X, asked for once: who the keys act as."""
+        if self._me is None and self._signer is not None:
+            try:
+                me = (await self._call("GET", "/users/me", as_her=True)).get("data")
+            except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
+                logger.warning("TwitterAdapter: connection disabled — %s", exc)
+                return None
+            if isinstance(me, dict) and me.get("id"):
+                self._me = me
                 self._connected = True
-                self._rw_capable = oauth_ready
-                mode = "read-write" if self._rw_capable else "read-only"
-                logger.info("TwitterAdapter: connected as @%s (%s)", self._me.username, mode)
-        except (ConnectionError, OSError, RuntimeError, AttributeError, TimeoutError) as exc:
-            logger.warning("TwitterAdapter: connection disabled — %s", exc)
+                logger.info("TwitterAdapter: connected as @%s (read-write)", me.get("username"))
+        return self._me
 
-    # Async wrappers (all tweepy calls are blocking; we push them to executor)
+    @staticmethod
+    def _posts(answer: dict[str, Any]) -> list[dict[str, Any]]:
+        return [{"id": str(t.get("id")), "text": str(t.get("text", ""))}
+                for t in answer.get("data") or [] if isinstance(t, dict) and t.get("id")]
+
     async def post(self, content: str, reply_to_id: str | None = None) -> str | None:
         if not self._rw_capable:
             logger.warning("TwitterAdapter.post: read-only mode; tweet not sent.")
@@ -321,98 +352,76 @@ class TwitterAdapter(PlatformAdapter):
         if len(content) > self._CHAR_LIMIT:
             content = content[: self._CHAR_LIMIT - 3] + "..."
 
+        body: dict[str, Any] = {"text": content}
+        if reply_to_id:
+            body["reply"] = {"in_reply_to_tweet_id": str(reply_to_id)}
         try:
-            loop = asyncio.get_event_loop()
-            kwargs: dict[str, Any] = {"text": content}
-            if reply_to_id:
-                kwargs["in_reply_to_tweet_id"] = reply_to_id
-
-            resp = await loop.run_in_executor(None, lambda: self._client.create_tweet(**kwargs))
-            if resp and resp.data:
-                tweet_id = str(resp.data["id"])
-                logger.info("Tweet sent: %.60s… (id=%s)", content, tweet_id)
-                return tweet_id
-        except (ConnectionError, OSError, RuntimeError, AttributeError, TimeoutError) as exc:
+            made = (await self._call("POST", "/tweets", body=body, as_her=True)).get("data") or {}
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
             logger.error("TwitterAdapter.post error: %s", exc)
             return None
+        if not made.get("id"):
+            return None
+        tweet_id = str(made["id"])
+        logger.info("Tweet sent: %.60s… (id=%s)", content, tweet_id)
+        return tweet_id
 
     async def like(self, post_id: str) -> bool:
-        if not self._rw_capable or not self._me:
+        me = await self._her_account() if self._rw_capable else None
+        if not me:
             return False
         try:
-            loop = asyncio.get_event_loop()
-            resp = await loop.run_in_executor(
-                None, lambda: self._client.like(tweet_id=post_id, user_auth=True)
-            )
-            liked = bool(resp and resp.data and resp.data.get("liked"))
-            if liked:
-                logger.debug("Liked tweet %s", post_id)
-                return liked
-        except (ConnectionError, OSError, RuntimeError, AttributeError, TimeoutError) as exc:
+            answer = await self._call("POST", f"/users/{me['id']}/likes", body={"tweet_id": str(post_id)}, as_her=True)
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
             logger.debug("TwitterAdapter.like: %s", exc)
             return False
+        liked = bool((answer.get("data") or {}).get("liked"))
+        if liked:
+            logger.debug("Liked tweet %s", post_id)
+        return liked
 
     async def get_timeline(self, limit: int = 20) -> list[dict[str, Any]]:
-        if not self._client:
+        me = await self._her_account()
+        if not me:
             return []
         try:
-            loop = asyncio.get_event_loop()
-            resp = await loop.run_in_executor(
-                None,
-                lambda: self._client.get_home_timeline(
-                    max_results=min(limit, 100),
-                    tweet_fields=["author_id", "created_at", "public_metrics"],
-                ),
-            )
-            if resp and resp.data:
-                return [{"id": str(t.id), "text": t.text} for t in resp.data]
-        except (ConnectionError, OSError, RuntimeError, AttributeError, TimeoutError) as exc:
+            answer = await self._call("GET", f"/users/{me['id']}/timelines/reverse_chronological", as_her=True,
+                                      params={"max_results": max(1, min(limit, 100)), "tweet.fields": self._FIELDS})
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
             logger.debug("TwitterAdapter.get_timeline: %s", exc)
             return []
+        return self._posts(answer)
 
     async def search(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
-        if not self._client:
+        if not self._bearer and self._signer is None:
             return []
         try:
-            loop = asyncio.get_event_loop()
-            resp = await loop.run_in_executor(
-                None,
-                lambda: self._client.search_recent_tweets(
-                    query=query,
-                    max_results=min(limit, 100),
-                    tweet_fields=["author_id", "created_at", "public_metrics"],
-                ),
-            )
-            if resp and resp.data:
-                return [{"id": str(t.id), "text": t.text} for t in resp.data]
-        except (ConnectionError, OSError, RuntimeError, AttributeError, TimeoutError) as exc:
+            # The API takes between 10 and 100 at a time.
+            answer = await self._call("GET", "/tweets/search/recent",
+                                      params={"query": query, "max_results": max(10, min(limit, 100)),
+                                              "tweet.fields": self._FIELDS})
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
             logger.debug("TwitterAdapter.search: %s", exc)
             return []
+        return self._posts(answer)[:limit]
 
     async def get_notifications(self) -> list[dict[str, Any]]:
-        if not self._client or not self._me:
+        me = await self._her_account()
+        if not me:
             return []
         try:
-            loop = asyncio.get_event_loop()
-            mentions = await loop.run_in_executor(
-                None,
-                lambda: self._client.get_users_mentions(id=self._me.id, max_results=10),
-            )
-            if mentions and mentions.data:
-                return [
-                    {"id": str(t.id), "text": t.text, "type": "mention"}
-                    for t in mentions.data
-                ]
-        except (ConnectionError, OSError, RuntimeError, AttributeError, TimeoutError) as exc:
+            answer = await self._call("GET", f"/users/{me['id']}/mentions", params={"max_results": 10}, as_her=True)
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
             logger.debug("TwitterAdapter.get_notifications: %s", exc)
             return []
+        return [{**post, "type": "mention"} for post in self._posts(answer)]
 
     def get_status(self) -> dict[str, Any]:
         base = super().get_status()
         base.update({
             "connected": self._connected,
             "rw_capable": self._rw_capable,
-            "handle": f"@{self._me.username}" if self._me else None,
+            "handle": f"@{self._me.get('username')}" if self._me else None,
         })
         return base
 

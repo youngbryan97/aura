@@ -45,7 +45,7 @@ playwright-stealth>=2.0.3
 pyttsx3>=2.90
 Pygments>=2.20.0
 cryptography>=48.0.1
-tweepy
+oauthlib>=4.0.1
 praw
 pydantic-settings
 aiosqlite
