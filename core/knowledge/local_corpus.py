@@ -473,21 +473,24 @@ class LocalCorpusStore:
         self, conn: sqlite3.Connection, match: str, limit: int,
         *, source: str = "", not_source: str = "", witness_documents: bool = False,
     ) -> list[CorpusHit]:
+        # FTS5 can serve its rank order directly and stop after LIMIT.
+        # Specify BM25 explicitly because a database can override its default ranker.
         cursor = conn.execute(
             """
             SELECT f.rowid,
                    d.title,
                    d.source,
                    snippet(docs_fts, 1, '', '', ' … ', 40),
-                   bm25(docs_fts),
+                   f.rank,
                    d.ingested_at,
                    CASE WHEN ? THEN substr(f.body, 1, ?) ELSE '' END
             FROM docs_fts AS f
             JOIN docs AS d ON d.id = f.rowid
             WHERE docs_fts MATCH ?
+              AND f.rank MATCH 'bm25()'
               AND (? = '' OR d.source = ?)
               AND (? = '' OR d.source != ?)
-            ORDER BY bm25(docs_fts)
+            ORDER BY f.rank
             LIMIT ?
             """,
             (witness_documents, DOCUMENT_READ_CHARS, match, source, source, not_source, not_source, max(1, int(limit))),

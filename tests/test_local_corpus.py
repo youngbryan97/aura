@@ -79,6 +79,23 @@ class TestLocalCorpusStore:
         assert payload["metadata"]["provenance"] == "local_corpus"
         assert payload["metadata"]["store"] == "reference"
 
+    def test_ranked_reads_pin_bm25_with_filters_before_the_limit(self, tmp_path):
+        store = _seeded_store(tmp_path)
+        store.add_documents([("Plant life", "Photosynthesis repeats. Photosynthesis.", "books")])
+        with store._connect_rw() as conn:
+            conn.execute("INSERT INTO docs_fts(docs_fts, rank) VALUES ('rank', 'bm25(0.0, 0.0)')")
+        with store._connect_ro() as conn:
+            expected = conn.execute(
+                "SELECT f.rowid, bm25(docs_fts) FROM docs_fts AS f "
+                "JOIN docs AS d ON d.id = f.rowid "
+                "WHERE docs_fts MATCH 'photosynthesis' AND d.source = 'wikipedia' "
+                "ORDER BY bm25(docs_fts) LIMIT 1"
+            ).fetchone()
+        [found] = store.search("photosynthesis", limit=1, source="wikipedia", witness_documents=True)
+        assert (found.doc_id, found.rank) == expected
+        assert found.source == "wikipedia" and found.document_digest
+        assert store.search("photosynthesis", limit=1, not_source="wikipedia")[0].source == "books"
+
     def test_and_semantics_with_or_fallback(self, tmp_path):
         store = _seeded_store(tmp_path)
         # No single document contains both topics: AND finds nothing,
