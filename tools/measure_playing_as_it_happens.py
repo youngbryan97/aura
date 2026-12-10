@@ -22,6 +22,7 @@ import json
 import random
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -187,7 +188,7 @@ async def _one(browser, world, seed, seconds, player, observations="pixels", cod
         print(f"a stretch ended: {stretch.get('ended')}", flush=True)
         waits = waits or "has moved" in str(stretch.get("ended") or "")
         state = await page.evaluate("__world.state")
-        if state != "play":
+        if state != "play" and time.monotonic() - began < seconds:
             from core.skills.screen_pursuit_as_it_happens import begin_run
 
             begin_run(keep)
@@ -200,8 +201,22 @@ async def _one(browser, world, seed, seconds, player, observations="pixels", cod
     if eyes.frames is not None:
         await eyes.frames.close()
     await page.close()
+    elapsed_s = time.monotonic() - began
     return {"world": world, "seed": seed, "player": player, "observations": observations,
-            "tally": tally, "stretches": stretches}
+            "tally": tally, "stretches": stretches, "elapsed_s": elapsed_s,
+            "run_measurements": _run_measurements(tally, stretches, elapsed_s)}
+
+
+def _run_measurements(tally, stretches, elapsed_s):
+    """Count recorded rounds once and include a partial round only while it is open."""
+    completed = sum(round_["score"] for round_ in tally["ended"])
+    score = completed + (tally["score"] if tally["state"] == "play" else 0)
+    observations = Counter()
+    for stretch in stretches:
+        observations.update(stretch.get("observations", {}))
+    pictures = sum(stretch.get("pictures", 0) for stretch in stretches)
+    fps = round(pictures / elapsed_s, 1) if elapsed_s > 0 and any("pictures" in s for s in stretches) else None
+    return {"score": score, "completed_score": completed, "fps": fps, "observations": dict(observations)}
 
 
 async def main(argv):
@@ -236,13 +251,15 @@ async def main(argv):
                                         args.slowed)
                     results.append(result)
                     last = result["stretches"][-1] if result["stretches"] else {}
+                    measured = result["run_measurements"]
                     print(json.dumps({
                         "world": world, "seed": seed, "player": player, "code": args.code, "slowed": args.slowed,
                         "tally": result["tally"],
+                        "run_measurements": measured,
                         "stretches": len(result["stretches"]),
                         "learned": last.get("learned"), "hers": last.get("hers"),
-                        "fires": last.get("fires"), "fps": last.get("pictures_a_second"),
-                        "observations": last.get("observations"),
+                        "fires": last.get("fires"), "fps": measured["fps"],
+                        "observations": measured["observations"],
                         "said": [line for s in result["stretches"] for line in s.get("said", [])][:8],
                     }), flush=True)
         await browser.close()
