@@ -423,6 +423,22 @@ def test_navigation_reaches_the_exact_requested_position_inside_a_cell():
     assert result["final_distance"] <= 0.01
 
 
+@pytest.mark.parametrize(("height", "vx"), [(1.0, 0.0), (0.03, 0.0), (0.0, 3.0)])
+def test_navigation_waits_for_a_supported_stop_inside_the_goal(height, vx):
+    from core.worlds.generation import WorldBlueprint
+
+    world = _flat_world()
+    blueprint = WorldBlueprint(1, 6, "flat", [[0.0] * 6 for _ in range(6)], [], [0.0, 0.0, 0.0])
+    agent = EmbodiedAgent.spawn(world, blueprint, position=(0.0, 0.0, AGENT_RADIUS + height))
+    agent.body.velocity[0] = vx
+
+    early = agent.navigate_to((0.0, 0.0), tolerance=0.05, max_ticks=1)
+    assert early["status"] == "timed_out" and early["ticks_used"] == 1
+    finished = agent.navigate_to((0.0, 0.0), tolerance=0.05, max_ticks=300)
+    assert finished["status"] == "reached"
+    assert agent.grounded() and world.is_at_rest(agent.body.body_id)
+
+
 async def test_world_forge_cross_checks_the_realized_scene_without_mutating_it(host):
     from core.skills.world_forge import WorldForgeSkill
 

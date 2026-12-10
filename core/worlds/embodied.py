@@ -436,8 +436,7 @@ class EmbodiedAgent:
         max_ticks: int = _MAX_NAV_TICKS,
         checkpoint: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
-        """Plan and execute a walk to ``target_xy``. Reports the outcome
-        honestly: reached / no_path / timed_out, with the distance left."""
+        """Walk to a supported stop in the requested radius within the tick budget."""
         if (
             isinstance(max_ticks, bool)
             or not isinstance(max_ticks, int)
@@ -460,13 +459,16 @@ class EmbodiedAgent:
         while True:
             if checkpoint is not None:
                 checkpoint()
-            position = self.body.position[:2]
-            if float(np.linalg.norm(position - target)) <= tolerance:
+            body = self.body
+            position = body.position[:2]
+            distance = float(np.linalg.norm(position - target))
+            if (distance <= tolerance and self.world.is_at_rest(body.body_id)
+                    and self._has_arrival_support(body)):
                 result = {
                     "status": "reached",
                     "target": list(target_xy),
                     "ticks_used": ticks_used,
-                    "final_distance": round(float(np.linalg.norm(position - target)), 4),
+                    "final_distance": round(distance, 4),
                 }
                 self.state.last_navigation = result
                 return result
@@ -492,3 +494,13 @@ class EmbodiedAgent:
         }
         self.state.last_navigation = result
         return result
+
+    def _has_arrival_support(self, body: Body) -> bool:
+        """Use a measured support contact or an exactly touching surface at spawn."""
+        if self.raycast(direction=(0.0, 0.0, -1.0), max_distance=math.nextafter(body.radius, math.inf)):
+            return True
+        return self.grounded() and any(
+            (contact.body_a == body.body_id and contact.normal[2] < 0.0)
+            or (contact.body_b == body.body_id and contact.normal[2] > 0.0)
+            for contact in self.world.last_contacts
+        )

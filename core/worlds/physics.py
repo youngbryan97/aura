@@ -738,7 +738,7 @@ class PhysicsWorld:
             islands.setdefault(find(body.body_id), []).append(body)
 
         for members in islands.values():
-            if all(self._body_motion_speed(b) < _SLEEP_SPEED for b in members):
+            if all(self._body_motion_speed(body) < _SLEEP_SPEED for body in members):
                 for body in members:
                     body.still_ticks += 1
                 if all(b.still_ticks >= _SLEEP_TICKS for b in members):
@@ -750,6 +750,10 @@ class PhysicsWorld:
                 for body in members:
                     body.still_ticks = 0
                     body.sleeping = False
+
+    def is_at_rest(self, body_id: str) -> bool:
+        """Test current motion against the solver's own resting speed."""
+        return self._body_motion_speed(self.body(body_id)) < _SLEEP_SPEED
 
     # ── observability ──────────────────────────────────────────
 
