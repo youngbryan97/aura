@@ -273,7 +273,7 @@ class WhatItIsAbout:
             held = self._company.get(key)
         if held is None:
             held = []
-            for hit in self.store().search(name, limit=CHANCE_DRAWN + 2):
+            for hit in self.store().search(name, limit=CHANCE_DRAWN + 2, require_complete=True):
                 opening = self._opening(hit.doc_id, hit.title)
                 if not _lists_senses(hit.title, opening):
                     held.append(f"{hit.doc_id}\t{opening}")
@@ -323,17 +323,19 @@ class WhatItIsAbout:
                                    action="nothing was read as a subject of what was said")
             return []
         try:
-            found = self._read(said, whole)
+            result = self._read(said, whole)
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
             record_degradation("what_an_exchange_is_about", exc, severity="warning",
                                action="nothing was read as a subject of what was said")
             return []
-        if found is None:
+        if result is None:
             return []
-        with self._lock:
-            self._read_before[self._key(said)] = found
-            while len(self._read_before) > NAMES_KEPT:
-                self._read_before.pop(next(iter(self._read_before)))
+        found, complete = result
+        if complete:
+            with self._lock:
+                self._read_before[self._key(said)] = found
+                while len(self._read_before) > NAMES_KEPT:
+                    self._read_before.pop(next(iter(self._read_before)))
         return found
 
     @staticmethod
@@ -380,8 +382,8 @@ class WhatItIsAbout:
                 held.append((hit, opening))
         return (primary if held and held[0][0] is primary else None), held
 
-    def _read(self, said: list[str], whole: str) -> list[Subject] | None:
-        """The subjects of an exchange; None where it could not be read now (her encoder gave no vectors)."""
+    def _read(self, said: list[str], whole: str) -> tuple[list[Subject], bool] | None:
+        """Return the subjects supported so far and whether all comparisons finished."""
         named: dict[str, set[int]] = {}
         forms: dict[str, list[str]] = {}
         for place, text in enumerate(said):
@@ -401,7 +403,7 @@ class WhatItIsAbout:
             if found:
                 senses[phrase] = next((pair for pair in found if pair[0] is not None), found[0])
         if not senses:
-            return []
+            return [], True
         chance = self._drawn_by_chance()
         if len(chance) != CHANCE_DRAWN:
             return None
@@ -417,6 +419,7 @@ class WhatItIsAbout:
         # chance each must come.
         level = WRONG / len(senses)
         candidates = []
+        complete = True
         for phrase, (primary, held) in senses.items():
             near = [(_cosine(exchange, next(read)), hit) for hit, _opening in held]
             ranked = sorted(near, key=lambda pair: -pair[0])
@@ -435,7 +438,12 @@ class WhatItIsAbout:
             if chance_of_it >= level:
                 continue
             near_score, hit = chosen
-            company = self._company_of(phrase, hit.doc_id)
+            try:
+                company = self._company_of(phrase, hit.doc_id)
+            except (TimeoutError, LookupError) as exc:
+                logger.debug("Comparison documents unavailable for an exchange subject: %s", type(exc).__name__)
+                complete = False
+                continue
             candidates.append((phrase, near_score, hit, beyond, chance_of_it, company))
 
         # The comparison documents are independent of each other. Read the
@@ -454,10 +462,13 @@ class WhatItIsAbout:
                     # A failed joint read does not discard evidence a smaller
                     # read can still supply, including independent cohorts.
                     theirs = self._vectors(company)
-                    scores = [_cosine(exchange, vector) for vector in theirs] if len(theirs) == len(company) else []
+                    if len(theirs) != len(company):
+                        complete = False
+                        continue
+                    scores = [_cosine(exchange, vector) for vector in theirs]
                 else:
                     scores = [company_scores[passage] for passage in company]
-                if scores and near_score <= sum(scores) / len(scores):
+                if near_score <= sum(scores) / len(scores):
                     continue
             held_before = subjects.get(hit.doc_id)
             said_in = frozenset(named[phrase] | (held_before.named_in if held_before else set()))
@@ -466,7 +477,7 @@ class WhatItIsAbout:
             else:
                 subjects[hit.doc_id] = Subject(held_before.title, held_before.doc_id, held_before.near,
                                                held_before.beyond_chance, held_before.chance, held_before.said_as, said_in)
-        return sorted(subjects.values(), key=lambda subject: -subject.beyond_chance)
+        return sorted(subjects.values(), key=lambda subject: -subject.beyond_chance), complete
 
     # ── as her record of what she meets reads it ────────────────────
 

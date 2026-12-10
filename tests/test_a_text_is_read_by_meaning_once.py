@@ -24,6 +24,7 @@ def engine(monkeypatch):
     made = _Engine()
     monkeypatch.setattr(relevance, "semantic_routing_ready", lambda: True)
     monkeypatch.setattr(relevance, "_embedder", lambda *, initialize=True: made)
+    monkeypatch.setattr(relevance, "_CACHE_ENGINE_TOKEN", relevance._engine_token(made))
     relevance._MEANT.clear()
     yield made
     relevance._MEANT.clear()
@@ -56,3 +57,31 @@ def test_they_are_kept_within_their_bound(engine, monkeypatch):
     relevance.vectors_if_ready([str(n) for n in range(5)])
     assert len(relevance._MEANT) == 3
     assert list(relevance.document_cache_is_bounded()) == []
+
+
+def test_an_old_reader_cannot_take_vectors_from_the_replacement_cache(engine):
+    replacement = _Engine()
+    try:
+        relevance._bind_cache_to_engine(replacement)
+        relevance._read_by_meaning(["one"], replacement, replacement.embed_batch_by_meaning)
+        assert relevance.vectors_if_ready(["one", "another"]) == []
+        assert engine.read == []
+    finally:
+        relevance._bind_cache_to_engine(engine)
+
+
+def test_switching_away_and_back_cannot_admit_an_inflight_batch(engine, monkeypatch):
+    relevance.vectors_if_ready(["one"])
+    old_read = engine.embed_batch_by_meaning
+    replacement = _Engine()
+
+    def switched(texts):
+        relevance._bind_cache_to_engine(replacement)
+        relevance._bind_cache_to_engine(engine)
+        return old_read(texts)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "embed_batch_by_meaning", switched)
+        assert relevance.vectors_if_ready(["one", "another"]) == []
+    assert relevance.vectors_if_ready(["another"]) == [[7.0, 1.0]]
+    assert engine.read == [["one"], ["another"], ["another"]]

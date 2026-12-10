@@ -261,6 +261,7 @@ _ALIGNMENT_QUERY_CACHE: dict[str, Any] = {}
 _DOCUMENT_CACHE: OrderedDict[str, Any] = OrderedDict()
 _SHARED_ENGINE_LEASE: Any | None = None
 _CACHE_ENGINE_TOKEN: tuple[str, str, int, int] | None = None
+_CACHE_ENGINE_EPOCH = 0
 #: Bounded: this is a per-turn lookup, not a store.
 _REQUEST_CACHE_MAX = 256
 #: Texts read by meaning already, by their digest: a turn asks again about the memories and the earlier requests the turn
@@ -360,7 +361,7 @@ def _bind_cache_to_engine(engine: Any) -> None:
     both caches to the producing object and invalidate them as one operation.
     """
 
-    global _CACHE_ENGINE_TOKEN
+    global _CACHE_ENGINE_TOKEN, _CACHE_ENGINE_EPOCH
     token = _engine_token(engine)
     with _LOCK:
         if _CACHE_ENGINE_TOKEN == token:
@@ -371,6 +372,7 @@ def _bind_cache_to_engine(engine: Any) -> None:
         _DOCUMENT_CACHE.clear()
         _MEANT.clear()
         _CACHE_ENGINE_TOKEN = token
+        _CACHE_ENGINE_EPOCH += 1
     # The anchors are cold again, so the next turn may ask for a warm again.
     _WARMING["asked"] = False
 
@@ -465,16 +467,21 @@ def vectors_if_ready(texts: Sequence[str]) -> list[Any]:
     embedder = _embedder(initialize=False)
     by_meaning = getattr(embedder, "embed_batch_by_meaning", None)
     if callable(by_meaning):
-        return _read_by_meaning(wanted, by_meaning)
+        return _read_by_meaning(wanted, embedder, by_meaning)
     vectors = _encode_documents(wanted, embedder)
     return [] if any(vector is None for vector in vectors) else [[float(x) for x in vector] for vector in vectors]
 
 
-def _read_by_meaning(wanted: list[str], by_meaning: Callable[[list[str]], Any]) -> list[list[float]]:
+def _read_by_meaning(
+    wanted: list[str], engine: Any, by_meaning: Callable[[list[str]], Any],
+) -> list[list[float]]:
     """The vectors of ``wanted``, reading only the texts not read already by the engine that is loaded."""
     keys = [hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest() for text in wanted]
+    token = _engine_token(engine)
     with _LOCK:
-        generation = _CACHE_ENGINE_TOKEN
+        if token != _CACHE_ENGINE_TOKEN:
+            return []
+        epoch = _CACHE_ENGINE_EPOCH
         found = {key: _MEANT[key] for key in keys if key in _MEANT}
         for key in found:
             _MEANT.move_to_end(key)
@@ -492,12 +499,12 @@ def _read_by_meaning(wanted: list[str], by_meaning: Callable[[list[str]], Any]) 
                 return []
             found.update(zip(part, made, strict=True))
             with _LOCK:
-                # Vectors of an engine that has since been changed are for this answer alone.
-                if generation == _CACHE_ENGINE_TOKEN:
-                    for key in part:
-                        _MEANT[key] = found[key]
-                    while len(_MEANT) > _MEANT_MAX:
-                        _MEANT.popitem(last=False)
+                if epoch != _CACHE_ENGINE_EPOCH or token != _engine_token(engine):
+                    return []
+                for key in part:
+                    _MEANT[key] = found[key]
+                while len(_MEANT) > _MEANT_MAX:
+                    _MEANT.popitem(last=False)
     return [[float(x) for x in found[key]] for key in keys]
 
 

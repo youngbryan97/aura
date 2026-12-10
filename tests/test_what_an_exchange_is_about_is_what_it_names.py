@@ -145,6 +145,35 @@ def test_comparison_cohorts_share_one_read_and_keep_each_candidate_score(grammar
     assert reader.read(*said) == first
     assert len([texts for texts in received if "A village" in texts]) > 1
 
+
+@pytest.mark.parametrize("unavailable", ["search", "encoder"])
+def test_an_unmeasured_comparison_does_not_become_a_subject_or_a_completed_read(grammar, monkeypatch, unavailable):
+    reader = _reader(grammar, TIDE)
+    said = ("The tide pool has an anemone.", "An anemone holds its shell in the tide pool.")
+    company = ["A village elsewhere", "A different river"]
+    checked = False
+
+    def comparison(phrase, _doc_id):
+        if "anemone" not in phrase.casefold():
+            return []
+        if unavailable == "search" and not checked:
+            raise TimeoutError("comparison documents not read")
+        return company
+
+    def measured(texts):
+        if unavailable == "encoder" and not checked and texts == company:
+            return []
+        return _vectors(texts)
+
+    monkeypatch.setattr(reader, "_company_of", comparison)
+    monkeypatch.setattr(reader, "_vectors", measured)
+    assert {subject.title for subject in reader.read(*said)} == {"Tide pool"}
+    assert reader.read_already(*said) is None
+    checked = True
+    assert {subject.title for subject in reader.read(*said)} == {"Tide pool", "Anemone"}
+    assert reader.read_already(*said) is not None
+
+
 def test_without_her_librarys_title_index_or_her_encoder_nothing_is_a_subject(grammar, monkeypatch):
     recorded = []
     monkeypatch.setattr(about, "record_degradation", lambda *args, **kwargs: recorded.append(kwargs.get("action")))

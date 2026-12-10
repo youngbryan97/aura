@@ -96,6 +96,7 @@ def encoder(monkeypatch) -> _Encoder:
     held = _Encoder()
     monkeypatch.setattr(evidence_relevance, "semantic_routing_ready", lambda: True)
     monkeypatch.setattr(evidence_relevance, "_embedder", lambda initialize=True: held)
+    monkeypatch.setattr(evidence_relevance, "_CACHE_ENGINE_TOKEN", evidence_relevance._engine_token(held))
     monkeypatch.setattr(evidence_relevance, "_MEANT", OrderedDict())
     monkeypatch.setattr(LearnedMatcher, "save", lambda self: False)
     monkeypatch.setattr(LearnedMatcher, "load", lambda self: False)
