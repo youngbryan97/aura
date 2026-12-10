@@ -33,7 +33,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -254,14 +254,15 @@ class UsingOnThings:
         """Whether using ``key`` on ``spot`` has lately brought about only what it had brought about before."""
         return self.same_again.get(_a_use(key, spot, moves), 0) >= SAME_AGAIN_TWICE
 
-    def place_to_go(self, guide: Any, moves: Any, hers: Any, at: float) -> tuple[tuple[float, float], _Spot, Any] | None:
+    def place_to_go(self, guide: Any, moves: Any, hers: Any, at: float, *,
+                    writing: Set[int] = frozenset()) -> tuple[tuple[float, float], _Spot, Any] | None:
         """The nearest thing standing still that a key she has been told of is for, not yet given up on: where it is,
         the thing, and the control. None where there is none."""
         mine = hers.thing(moves)
         if guide is None or mine is None:
             return None
         found = []
-        for spot in _spots(guide, moves, mine, self.landmarks, at):
+        for spot in _spots(guide, moves, mine, self.landmarks, at, writing=writing):
             if spot.number is not None and moves.things[spot.number].moved:
                 continue
             control = _a_use_for(guide, self, spot, at, waiting=False, moves=moves)
@@ -447,7 +448,9 @@ def _known(name: str) -> tuple[str, str]:
     return (known.bears, known.usually) if known else ("", "")
 
 
-def _spots(guide: Any, moves: Any, mine: Any, landmarks: list[Any], at: float) -> list[_Spot]:
+def _spots(
+    guide: Any, moves: Any, mine: Any, landmarks: list[Any], at: float, *, writing: Set[int] = frozenset(),
+) -> list[_Spot]:
     """What play follows that her eyes have named, and what they saw standing in the place, but for her own."""
     seen = guide.seen
     spots: list[_Spot] = []
@@ -465,7 +468,7 @@ def _spots(guide: Any, moves: Any, mine: Any, landmarks: list[Any], at: float) -
             bears, usually = _known(seen.by_kind.get(thing.kind, "") or name)
             spots.append(_Spot(name, thing.x, thing.y, thing.w, thing.h, thing.number, thing.kind, None, bears, usually,
                                thing.kind in seen.who))
-        else:
+        elif thing.number not in writing:
             # A kind her eyes have not named is still something a control may be for, known by how it looks until a
             # press beside it shows what it is (offline 2026-10-11, with no eyes to name things: told "press the space
             # bar to open doors", she walked the hall and never pressed beside a door).
@@ -521,7 +524,8 @@ def _a_use_for(guide: Any, using: UsingOnThings, spot: _Spot, at: float, *, wait
 
 
 async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, happened: list[dict[str, Any]], at: float,
-                                 say: Callable[[str, str], Any] | None = None, picture: Any = None) -> bool:
+                                 say: Callable[[str, str], Any] | None = None, picture: Any = None, *,
+                                 writing: Set[int] = frozenset()) -> bool:
     """Press the key the game names for what is done to a thing beside her (or click the thing, where the pointer is
     named for it), and judge what came of the last such press. Whether a press or click was made now."""
     from core.cognition.a_guide_to_a_place import THE_GUIDE
@@ -538,7 +542,7 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
     mine = hers.thing(moves)
     if using.pending is not None:
         return False
-    spots = _spots(guide, moves, mine, using.landmarks, at)
+    spots = _spots(guide, moves, mine, using.landmarks, at, writing=writing)
     for spot in sorted(spots, key=lambda s: abs(s.x - mine.x) + abs(s.y - mine.y) if mine else s.x):
         control = _a_use_for(guide, using, spot, at, moves=moves)
         if control is None:
@@ -570,7 +574,8 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
 
 
 def a_place_to_go(run: Any, moves: Any, hers: Any, at: float,
-                  say: Callable[[str, str], Any] | None = None) -> tuple[float, float] | None:
+                  say: Callable[[str, str], Any] | None = None, *,
+                  writing: Set[int] = frozenset()) -> tuple[float, float] | None:
     """Where she goes when nothing more pressing is chosen: the nearest thing standing still that a key she has been
     told of is for ("Press SPACE to open doors", and a door down the hall). Said once a kind of thing."""
     from core.cognition.a_guide_to_a_place import THE_GUIDE
@@ -580,7 +585,7 @@ def a_place_to_go(run: Any, moves: Any, hers: Any, at: float,
     if using is None or guide is None or getattr(guide, "seen", None) is None:
         return None
     using.observe_landmarks(guide, getattr(run, "picture", None), at)
-    found = using.place_to_go(guide, moves, hers, at)
+    found = using.place_to_go(guide, moves, hers, at, writing=writing)
     if found is None:
         return None
     where, spot, control = found

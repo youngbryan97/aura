@@ -1310,7 +1310,10 @@ async def _play_as_it_happens(
             if rules is not None:
                 choosing.strikes = run.blows.stands_ground(run.blows.keys(rules.fire_keys, hers.makes))
             run.using.new_screen(happened, at)
-            choosing.going_to = a_place_to_go(run, moves, hers, at, lambda line, once, at=at: _say(run, say, line, at, once=once))
+            choosing.going_to = a_place_to_go(
+                run, moves, hers, at, lambda line, once, at=at: _say(run, say, line, at, once=once),
+                writing=meeting.writing,
+            )
             if choosing.mine is not None and (choosing.ways or choosing.lifts or choosing.pointing):
                 run.responsive_pictures += 1
             run.things = moves.things
@@ -1364,7 +1367,8 @@ async def _play_as_it_happens(
             context.check()
             if not reflexive:
                 await use_controls_on_things(hands, run, moves, hers, happened, at,
-                                             lambda line, once, at=at: _say(run, say, line, at, once=once), picture)
+                                             lambda line, once, at=at: _say(run, say, line, at, once=once), picture,
+                                             writing=meeting.writing)
             for line in _out_of_her_reach(run, choosing, at):
                 _say(run, say, line, at, once=line)
             if goes_over:

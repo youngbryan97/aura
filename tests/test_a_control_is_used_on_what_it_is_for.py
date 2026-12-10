@@ -78,6 +78,23 @@ async def test_beside_a_door_she_presses_the_key_that_opens_doors_and_sees_it_di
 
 
 @pytest.mark.asyncio
+async def test_writing_observed_on_an_unnamed_track_cannot_become_a_physical_target():
+    token = THE_GUIDE.set(_guide("Press the SPACE BAR to open doors."))
+    try:
+        hands = _Hands()
+        body = _thing(1, 1, 100., 200.)
+        readout, door = _thing(2, 9, 104., 200.), _thing(3, 5, 128., 200.)
+        readout.moved = door.moved = False
+        moves, hers, run = _world([body, readout, door])
+        assert a_place_to_go(run, moves, hers, 1.0, writing={readout.number}) == (door.x, door.y)
+        assert await use_controls_on_things(hands, run, moves, hers, [], 1.0, writing={readout.number})
+        assert run.using.pending.spot.number == door.number
+        assert hands.done == [("down", "space")]
+    finally:
+        THE_GUIDE.reset(token)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("instruction", "key"), [
     ("Click on the doors to open them.", "click"),
     ("Press the SPACE BAR to open doors.", "down"),
