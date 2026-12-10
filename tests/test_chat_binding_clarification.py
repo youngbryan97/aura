@@ -173,7 +173,7 @@ async def test_scope_clarification_competes_with_another_proved_capability(monke
     ("Can you ping the booking API? I haven't given you the address yet.",
      "http_request", "ping", {}, {"url"}),
     ("Send an email to sam@example.com saying 'See you at 3'. I'll give you the subject later.",
-     "email_adapter", "send", {"to": "sam@example.com", "body": "See you at 3"}, {"subject"}),
+     "email_adapter", "send", {"mode": "send", "to": "sam@example.com", "body": "See you at 3"}, {"subject"}),
     ("Could you create an image? I'll tell you what to depict later.",
      "image_gen", "create", {}, {"prompt"}),
 ])
@@ -1760,13 +1760,13 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
 
     (binding,) = _read_operations(f"Run the shell command in `{path}`.", catalog)
     assert binding.arguments is None and binding.pending is not None
-    assert binding.pending.observed == {"cwd": path} and binding.pending.missing == {"command"}
+    assert binding.pending.observed == {"action": "execute", "cwd": path} and binding.pending.missing == {"command"}
 
     for said in ("Execute a shell command.", "Run a command in the terminal.", "Execute a shell command in the terminal."):
         (binding,) = _read_operations(said, catalog)
         assert binding.registration is terminal and binding.arguments is None and binding.pending is not None
         assert binding.pending.operation == "execute" and binding.pending.missing == {"command"}
-        assert binding.pending.observed == {}
+        assert binding.pending.observed == {"action": "execute"}
     for said in ("Execute a remote shell command.", "Execute a shell command if the host accepts it."):
         assert not any(one.arguments is not None or one.pending is not None for one in _read_operations(said, catalog))
 
@@ -1793,13 +1793,13 @@ def test_declared_property_groups_preserve_literals_and_only_ask_for_missing_fie
         EmailInput, "Email lin@example.org with subject 'Shared notes'.", on_pending=pending.append,
     )[0] is None
     assert len(pending) == 1 and pending[0].missing == {"body"}
-    assert pending[0].observed == {"to": "lin@example.org", "subject": "Shared notes"}
+    assert pending[0].observed == {"mode": "send", "to": "lin@example.org", "subject": "Shared notes"}
     pending.clear()
     assert bind_exact_literal_action(
         EmailInput, "Send lin@example.org an email titled 'Shared notes'.", on_pending=pending.append,
     )[0] is None
     assert len(pending) == 1 and pending[0].missing == {"body"}
-    assert pending[0].observed == {"to": "lin@example.org", "subject": "Shared notes"}
+    assert pending[0].observed == {"mode": "send", "to": "lin@example.org", "subject": "Shared notes"}
     expected = {"to": "lin@example.org", "subject": "Shared notes", "body": "The tables are ready", "mode": "send"}
     for instruction in (
         "Email lin@example.org with subject 'Shared notes' and body 'The tables are ready'.",
@@ -2131,6 +2131,14 @@ async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(mon
         assert bind_exact_literal_action(form, "Send an email to finn@example.org saying 'At the harbor'.")[2] == (
             "The request still needs subject."
         )
+        for request, operation, known, open_fields in (
+            ("Write an email to finn@example.org.", "draft", {}, {"body"}),
+            ("Send an email to finn@example.org saying 'At the harbor'.", "send", {"body": "At the harbor"}, {"subject"}),
+        ):
+            [reading] = chat_bound_operation._read_operations(request, {registration.name: registration})
+            assert reading.pending is not None and reading.pending.operation == operation
+            assert reading.pending.observed == {"mode": operation, "to": "finn@example.org", **known}
+            assert reading.pending.missing == open_fields
         assert bind_exact_literal_action(form, "Send an email to finn@example.org or bob@example.org saying 'Hi'.")[0] is None
         assert not calls
     for index, said in enumerate((

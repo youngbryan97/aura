@@ -221,18 +221,20 @@ def read_literal_artifact(
     if any(word.i not in covered and not (word.is_space or word.is_punct)
            for word in document if word.idx >= ahead):
         return None, operation, "The artifact request contains an unverified qualifier."
-    missing = frozenset({content, *action.required_inputs}) - supplied.keys()
-    if missing:
-        question = (getattr(form, "literal_content_question", "What exact words should the artifact carry?")
-                    if missing == {content} else "The request still needs " + ", ".join(sorted(missing)) + ".")
-        if on_pending is not None:
-            on_pending(PendingArguments(operation, supplied, missing, question))
-        return None, operation, question
+    pending_operation = operation
     if action.fixed_input is not None:
         field, value = action.fixed_input
         if field not in fields or field in supplied and supplied[field] != value:
             return None, operation, "The request has a conflicting action selector."
         supplied[field] = value
+        pending_operation = value
+    missing = frozenset({content, *action.required_inputs}) - supplied.keys()
+    if missing:
+        question = (getattr(form, "literal_content_question", "What exact words should the artifact carry?")
+                    if missing == {content} else "The request still needs " + ", ".join(sorted(missing)) + ".")
+        if on_pending is not None:
+            on_pending(PendingArguments(pending_operation, supplied, missing, question))
+        return None, operation, question
     return supplied, operation, ""
 
 

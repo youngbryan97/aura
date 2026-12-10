@@ -4463,15 +4463,20 @@ def bind_exact_literal_action(
     given = inputs.given | external_options
     if action.option_fields and not any(name in given for name in action.option_fields):
         return None, "", ""
+    fixed = {}
+    pending_operation = operation
+    if action.fixed_input is not None:
+        name, value = action.fixed_input
+        if name not in form.model_fields or (name in given and given[name] != value):
+            return None, operation, "The request has a conflicting action selector."
+        fixed[name] = value
+        pending_operation = value
     missing = frozenset(action.required_inputs) - given.keys()
     other_gaps = inputs.open.keys() - missing - external_options.keys()
     if missing and not other_gaps and inputs.assignment_complete:
         question = f"The request still needs {', '.join(name.replace('_', ' ') for name in sorted(missing))}."
         if on_pending is not None:
-            observed = dict(given)
-            if action.fixed_input is not None and observed.get(action.fixed_input[0]) == action.fixed_input[1]:
-                observed.pop(action.fixed_input[0])
-            on_pending(PendingArguments(operation, observed, frozenset(missing), question))
+            on_pending(PendingArguments(pending_operation, given | fixed, frozenset(missing), question))
         return None, operation, question
     covered = {root.i, *(word.i for word in forms)}
     for child in root.children:
@@ -4492,7 +4497,7 @@ def bind_exact_literal_action(
         if (question and on_pending is not None and inputs.assignment_complete and inputs.open.keys() == {content}
                 and all(word.i in covered or word in placeholders or word.is_space or word.is_punct
                         for word in root.sent if word.idx >= ahead)):
-            on_pending(PendingArguments(operation, given, frozenset({content}), question))
+            on_pending(PendingArguments(pending_operation, given | fixed, frozenset({content}), question))
         return None, operation, question or "What exact words should Aura use?"
     source = inputs.came_from.get(content)
     admitted_roles = {ClauseContent.DIRECT_OPERAND, ClauseContent.QUOTATION}
@@ -4557,13 +4562,9 @@ def bind_exact_literal_action(
         return None, operation, "The request includes words outside the literal delivery contract."
     if external_options.keys() & rates.keys():
         return None, operation, "More than one expression supplies the same option."
-    arguments = given | rates
-    if action.fixed_input is not None:
-        name, value = action.fixed_input
-        if name not in form.model_fields or (name in arguments and arguments[name] != value):
-            return None, operation, "The request has a conflicting action selector."
-        arguments[name] = value
-    return arguments, operation, ""
+    if any(name in rates and rates[name] != value for name, value in fixed.items()):
+        return None, operation, "The request has a conflicting action selector."
+    return given | rates | fixed, operation, ""
 
 
 def _literal_action_manner(

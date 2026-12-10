@@ -548,6 +548,7 @@ def bind_registered_located_action(
     from core.cognition.located_arguments import read_audience_gap, read_located_action
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material
+    from core.skills.action_scope import action_field_and_default, declared_action_name, resolve_skill_target
 
     schema = registered_argument_schema(meta)
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
@@ -561,14 +562,18 @@ def bind_registered_located_action(
     form = form_of(meta)
     if form is None:
         return None, "", None
+    target = resolve_skill_target(meta)
+    selector, _ = action_field_and_default(target)
     args, operation, pending = read_located_action(form, request)
     if args is None:
         if pending is None:
             pending = read_audience_gap(form, request)
+        if pending is not None and selector and selector not in pending.missing:
+            observed = {selector: pending.operation} | pending.observed
+            if declared_action_name(target, observed) == pending.operation:
+                pending = replace(pending, observed=observed)
         return None, operation or (pending.operation if pending is not None else ""), pending
-    from core.skills.action_scope import action_field_and_default, resolve_skill_target
 
-    selector, _ = action_field_and_default(resolve_skill_target(meta))
     if not selector or selector in args:
         return None, "", None
     validated, _ = _validated_skill_arguments(meta, given=args | {selector: operation}, inquiry="")
