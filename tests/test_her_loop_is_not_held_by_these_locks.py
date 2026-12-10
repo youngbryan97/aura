@@ -17,7 +17,7 @@ def test_her_learning_phase_reads_the_turn_off_the_loop():
     from core.phases import learning_phase
 
     source = inspect.getsource(learning_phase.read_what_the_turn_was_worth)
-    assert "await asyncio.to_thread(met_this_turn, about, reading, said=said)" in source
+    assert "await asyncio.to_thread(met_this_turn, about, reading, said=said, conversation=conversation)" in source
 
 
 def test_the_influence_ledger_is_written_under_an_async_lock():

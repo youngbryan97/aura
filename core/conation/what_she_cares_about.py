@@ -184,6 +184,15 @@ class WhatSheCaresAbout:
         stored = dict(stored or {})
         self._turn = max(0, int(stored.get("turn", 0)))
         self._before = frozenset(str(key) for key in stored.get("before", ()))
+        self._conversation_before: dict[str, tuple[float, frozenset[str]]] = {}
+        conversations = stored.get("conversation_before")
+        if isinstance(conversations, Mapping):
+            for conversation, entry in list(conversations.items())[-_WINDOW:]:
+                if not isinstance(conversation, str) or not isinstance(entry, list) or len(entry) != 2:
+                    continue
+                at, subjects = entry
+                if isinstance(at, (int, float)) and math.isfinite(at) and isinstance(subjects, list):
+                    self._conversation_before[conversation] = (float(at), frozenset(map(str, subjects)))
         for key, held in dict(stored.get("things", {})).items():
             self._things[str(key)] = Cared.from_list(held)
 
@@ -192,6 +201,9 @@ class WhatSheCaresAbout:
             return {
                 "turn": self._turn,
                 "before": sorted(self._before),
+                "conversation_before": {
+                    key: [at, sorted(subjects)] for key, (at, subjects) in self._conversation_before.items()
+                },
                 "things": {key: cared.to_list() for key, cared in self._things.items()},
             }
 
@@ -224,29 +236,50 @@ class WhatSheCaresAbout:
             self._of(key).brought += 1
         self._changed()
 
-    def exchange(self, subjects: Iterable[str], *, theirs: Iterable[str] = ()) -> dict[str, str]:
+    def exchange(
+        self, subjects: Iterable[str], *, theirs: Iterable[str] = (), conversation: tuple[str, float] | None = None,
+    ) -> dict[str, str]:
         """One exchange's subjects, each by who put it there.
 
         `theirs` are the subjects the other party's message named. A subject
         theirs names was brought to her. One that was already under
         discussion in the exchange before is neither: staying with what is
         being talked about is not picking it. What is left she raised.
+        An admitted exchange compares only with the last observed exchange
+        in its own conversation. A late arrival cannot replace that history.
         """
         present = [str(key) for key in dict.fromkeys(subjects) if str(key).strip()]
         named = {str(key) for key in theirs}
         read: dict[str, str] = {}
         with self._lock:
+            before: frozenset[str] | None = self._before
+            if conversation is None:
+                self._before = frozenset(present)
+            else:
+                identity, at = conversation
+                current = self._conversation_before.get(identity)
+                if current is None or at > current[0]:
+                    before = current[1] if current else frozenset()
+                    self._conversation_before.pop(identity, None)
+                    self._conversation_before[identity] = at, frozenset(present)
+                    if len(self._conversation_before) > _WINDOW:
+                        del self._conversation_before[next(iter(self._conversation_before))]
+                elif at < current[0]:
+                    before = None
+                else:
+                    return {}
             self._turn += 1
             for key in present:
                 if key in named:
                     self._of(key).brought += 1
                     read[key] = "brought"
-                elif key in self._before:
+                elif before is None:
+                    read[key] = "unresolved"
+                elif key in before:
                     read[key] = "carried on"
                 else:
                     self._of(key).given += 1
                     read[key] = "given"
-            self._before = frozenset(present)
         self._changed()
         return read
 
@@ -360,11 +393,13 @@ class WhatSheCaresAbout:
         self._changed()
         return {"stake": stake, "felt": felt}
 
-    def felt(self) -> dict[str, float]:
-        """What she has felt of fates since this was last asked, by thing; then nothing."""
+    def felt(self, *, only: Iterable[str] | None = None) -> dict[str, float]:
+        """Consume pending feelings for the requested things, or for all when unscoped."""
         with self._lock:
+            if only is not None:
+                return {key: self._felt.pop(key) for key in dict.fromkeys(only) if key in self._felt}
             felt, self._felt = self._felt, {}
-        return felt
+            return felt
 
     def fate(self, key: str) -> float | None:
         """How a thing has fared as far as she has learned, or nothing learned."""

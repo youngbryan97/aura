@@ -421,6 +421,7 @@ class WhatSheWants(_WantReadouts):
         payoff: Mapping[str, float] | None = None,
         stood_out: Mapping[str, float] | None = None,
         fated: Iterable[str] = (),
+        bound_to_turn: bool = False,
     ) -> dict[str, Any]:
         """One turn's contact with everything it was about.
 
@@ -429,7 +430,8 @@ class WhatSheWants(_WantReadouts):
         way she went (see `went`). `fated` names the things she learned the
         fate of this turn: what the turn was worth is then partly the news,
         and the news is not what the thing itself is worth to her, so the turn
-        teaches nothing about them.
+        teaches nothing about them. A bound turn credits only the things
+        identified in it. Pending autonomous activity remains for its own tick.
         """
         if liking is None:
             return {"read": False}
@@ -438,15 +440,20 @@ class WhatSheWants(_WantReadouts):
         can_reach = set(reachable)
         keys = list(dict.fromkeys(str(key) for key in present if str(key).strip()))
         with self._lock:
-            went, self._went = dict(self._went), []
+            went = {}
+            if not bound_to_turn:
+                went, self._went = dict(self._went), []
             for key in went:
                 if key not in keys:
                     keys.append(key)
                 can_reach.add(key)
-            # Whatever she has under way is part of this turn whether or not
-            # the turn named it: the doing is lived turn by turn, and a thing
-            # credited only when it ends is worth nothing until it is over.
-            doing = [key for key, thing in self._things.items() if thing.open or thing.under_way]
+            # On an unbound tick, credit ongoing activity as it happens.
+            # A turn owned by a conversation has its own set of contacts.
+            named = set(keys)
+            doing = [
+                key for key, thing in self._things.items()
+                if (thing.open or thing.under_way) and (not bound_to_turn or key in named)
+            ]
             for key in doing:
                 if key not in keys:
                     keys.append(key)
@@ -1046,6 +1053,7 @@ def read_turn(
     record: WhatSheWants | None = None,
     *,
     said: Iterable[str] = (),
+    conversation: tuple[str, float] | None = None,
 ) -> dict[str, Any]:
     """Fold the turn that just ended into what she has met.
 
@@ -1081,6 +1089,7 @@ def read_turn(
         record.care.exchange(
             [*(f"topic:{term}" for term in about), *people],
             theirs=[*(f"topic:{term}" for term in about if term in theirs), *people],
+            conversation=conversation,
         )
     reachable = [key for key in keys if ":" in key and key.split(":", 1)[0] in REACHABLE_KINDS]
     labels = {key: key.split(":", 1)[1].strip() for key in reachable}
@@ -1091,7 +1100,8 @@ def read_turn(
         labels=labels,
         payoff=getattr(reading, "payoff", None),
         stood_out=stood_out,
-        fated=record.care.felt(),
+        fated=record.care.felt(only=keys if conversation is not None else None),
+        bound_to_turn=conversation is not None,
     )
 
 

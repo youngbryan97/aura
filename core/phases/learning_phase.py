@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
 from core.conversation.runtime_notice import is_the_runtimes_notice
@@ -184,7 +186,7 @@ def _with_the_person(about: list[str], person: str, sent_from: str) -> list[str]
 _THEIR_DISTRESS: dict[tuple[str, str], tuple[float, float]] = {}
 
 
-def _how_they_are_reaches_her(who: str) -> None:
+async def _how_they_are_reaches_her(who: str) -> None:
     """Her read of the person's distress against her last read of it is how they are faring.
 
     Falling distress is them doing better and rising is worse; the read is a
@@ -214,7 +216,7 @@ def _how_they_are_reaches_her(who: str) -> None:
         return
     _THEIR_DISTRESS[person] = other.at, now
     if before is not None and now != before[1]:
-        get_what_she_wants().care.fared(who, before[1] - now)
+        await asyncio.to_thread(get_what_she_wants().care.fared, who, before[1] - now)
 
 
 @timed_as("turn_learning")
@@ -269,11 +271,16 @@ async def read_what_the_turn_was_worth(
             from core.conversation.our_shared_past import current_shared_past_scope
 
             scope = current_shared_past_scope()
+            conversation = None
+            if scope is not None and all((scope.session_id, scope.principal_id, scope.principal_surface, scope.exchange_id)):
+                identity = json.dumps((scope.session_id, scope.principal_id, scope.principal_surface))
+                conversation = sha256(identity.encode()).hexdigest(), scope.admitted_at
             interlocutor = scope.principal_id if scope is not None and scope.principal_id else person
             markers = getattr(getattr(state, "affect", None), "markers", None) or {}
-            about = _with_the_person(
-                list((markers.get("feelings_about") or {}).get("present") or []), interlocutor, sent_from,
-            )
+            # The phase's unscoped affect markers can include another activity.
+            # A bound exchange gets its people from admission and its subjects from its text.
+            present = list((markers.get("feelings_about") or {}).get("present") or []) if conversation is None else []
+            about = _with_the_person(present, interlocutor, sent_from)
             if sent_from and about:
                 # She is in a conversation with them from here until she is
                 # free again; the turns between their messages are part of it.
@@ -287,14 +294,14 @@ async def read_what_the_turn_was_worth(
             # arrives with no place on it.
             who = next((key for key in about if key.startswith("person:")), "")
             if who and len(said) > 1:
-                _how_they_are_reaches_her(who)
+                await _how_they_are_reaches_her(who)
                 # Her turn in whatever she and they are doing together.
                 from core.together.taking_it_up import get_taking_it_up
 
                 get_taking_it_up().she_said(said[1], who=who)
             # Off the loop, as her other reads of this record are: it held her loop 225 ms under its lock, live
             # 13 November 2026 (lockdep).
-            await asyncio.to_thread(met_this_turn, about, reading, said=said)
+            await asyncio.to_thread(met_this_turn, about, reading, said=said, conversation=conversation)
     except _LEARNING_RECOVERABLE_ERRORS as e:
         _record_learning_degradation(
             e,

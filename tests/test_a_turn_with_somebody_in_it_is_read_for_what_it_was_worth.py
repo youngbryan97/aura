@@ -64,6 +64,37 @@ def test_reading_a_turn_puts_its_worth_on_the_state_and_its_things_on_her_record
         what_she_wants.reset_for_test(tmp_path / "after.json", engine=ConationEngine())
 
 
+def test_bound_reply_does_not_credit_another_open_conversation_or_take_its_pending_action(tmp_path, monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from tests.fixtures.things_her_library_names import NamesThese
+
+    what_it_was_worth.reset_for_test()
+    record = what_she_wants.WhatSheWants(tmp_path / "wants.json", engine=ConationEngine())
+    record.about = NamesThese("anemone")
+    record.talk.remember_talk([("Previous conversation", "Previous reply")])
+    unrelated = "game:unrelated"
+    record.started("person:somebody else", "conversation")
+    record.started(unrelated, "playing")
+    record.went(unrelated, "continue")
+    monkeypatch.setattr(what_she_wants, "_RECORD", record)
+    try:
+        for turn, valence in enumerate([0.1, 0.4, -0.2, 0.5, -0.3, 0.6, 0.2, 0.7]):
+            scope = SharedPastScope("current", "ines", "owner", exchange_id=f"current-{turn}")
+            state = _state(valence, turn)
+            state.affect.markers["feelings_about"]["present"].append(unrelated)
+            words = tuple(row["content"] for row in state.cognition.working_memory)
+            with bind_shared_past_scope(scope):
+                asyncio.run(read_what_the_turn_was_worth(state, sent_from="desktop_ui", exchange=words))
+        assert record.thing("person:ines").contacts > 0
+        assert record.thing("topic:anemone").contacts > 0
+        assert record.thing(unrelated).contacts == 0
+        assert record.thing("person:somebody else").contacts == 0
+        record.met([], 0.5)
+        assert record.thing(unrelated).ways["continue"].times == 1
+    finally:
+        what_it_was_worth.reset_for_test()
+
+
 def test_the_phase_reads_the_turn_through_the_same_function():
     assert "read_what_the_turn_was_worth(state)" in inspect.getsource(LearningPhase.execute)
 

@@ -10,6 +10,8 @@ company from is core/conation/what_she_wants.py.
 """
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from core.conation.engine import ConationEngine
@@ -146,6 +148,20 @@ def test_coming_back_to_it_after_the_talk_moved_on_is_hers():
     care.exchange([LOGS], theirs=[LOGS])
     read = care.exchange([LOGS, HERON], theirs=[LOGS])
     assert read[HERON] == "given"
+
+
+def test_scoped_conversation_only_compares_its_own_ordered_subjects_after_restart():
+    care = _care()
+    care.exchange([HERON], theirs=[HERON], conversation=("first", 1.0))
+    care.exchange([LOGS], theirs=[LOGS], conversation=("second", 2.0))
+
+    care = WhatSheCaresAbout(care.held())
+    assert care.exchange([HERON, LOGS], conversation=("first", 4.0)) == {HERON: "carried on", LOGS: "given"}
+    assert care.exchange([REEDS], conversation=("first", 3.0)) == {REEDS: "unresolved"}
+    assert care.exchange([LOGS], conversation=("first", 4.0)) == {}
+    assert care.exchange([LOGS], conversation=("second", 5.0)) == {LOGS: "carried on"}
+    assert care.exchange([HERON], conversation=("first", 6.0)) == {HERON: "carried on"}
+    assert (care.given(HERON), care.given(LOGS), care.given(REEDS)) == (0, 1, 0)
 
 
 # ── what reaches a thing from its company ───────────────────────────
@@ -444,7 +460,7 @@ def test_a_person_she_cares_about_doing_worse_is_her_loss_and_doing_better_her_g
     def read(exchange_id, *, session="chat", principal="ines", surface="owner"):
         scope = SharedPastScope(session, principal, surface, exchange_id=exchange_id)
         with bind_shared_past_scope(scope):
-            learning_phase._how_they_are_reaches_her(ines)
+            asyncio.run(learning_phase._how_they_are_reaches_her(ines))
         return record.care.felt().get(ines)
 
     readings[("chat", "ines", "owner", "absent")] = SimpleNamespace(at=1, distress=absent(source="test"))
