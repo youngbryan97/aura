@@ -338,9 +338,9 @@ def _her_mind_chooses(monkeypatch, kind: str, kit: str | None) -> list:
 
 def test_an_app_her_kit_holds_is_designed_with_no_design_of_her_models(tmp_path, monkeypatch):
     """Her mind chooses the kit before anything is designed, her readers read what it keeps, and her model is asked only what
-    it is called and what it is. Its look is made by her system and is none she has given another program."""
+    it is called. What it is is what was asked for. Its look is made by her system and is none she has given another program."""
     from core.making import what_an_app_keeps, what_an_app_works_out
-    from core.making.design import Look, Named
+    from core.making.design import Called, Look
 
     monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: _Read(_PLANTS))
     monkeypatch.setattr(what_an_app_works_out, "read", lambda asked, kinds: [])
@@ -349,8 +349,8 @@ def test_an_app_her_kit_holds_is_designed_with_no_design_of_her_models(tmp_path,
 
     async def ask(prompt, shape, _room):
         asked_of_her_model.append(shape)
-        if shape is Named:
-            return Named(name="Plant Care", about="Keeps my plants and when each was watered.")
+        if shape is Called:
+            return Called(name="Plant Care")
         raise AssertionError(f"her model is asked for {shape.__name__}")
 
     from core.making import pictures
@@ -376,8 +376,9 @@ def test_an_app_her_kit_holds_is_designed_with_no_design_of_her_models(tmp_path,
     made, design = _in_a_browser(run)
     assert readied == [paints], "her painter is made ready while an app is designed, ahead of its icon"
     assert heard_with == [None], "her mind is asked which kit before anything is designed, and hears no design"
-    assert asked_of_her_model == [Named]
+    assert asked_of_her_model == [Called]
     assert design is made.design and design.name == "Plant Care" and design.pieces == ["records"]
+    assert design.about == "An app for your plants and when each was watered."
     assert design.course["kinds"][0]["name"] == "Plant" and made._a_kit_app() is not None
     assert design.look.ground and design.look != Look(), "a look of its own"
     assert made._kit_chosen is None, "what her mind chose is not carried on once it is built on"
@@ -385,7 +386,7 @@ def test_an_app_her_kit_holds_is_designed_with_no_design_of_her_models(tmp_path,
 
 def test_where_her_mind_builds_it_on_no_kit_her_model_designs_it_and_her_mind_hears_that_design(tmp_path, monkeypatch):
     from core.making import maker as making
-    from core.making.design import Asked, Named
+    from core.making.design import Asked, Called
 
     heard_with = _her_mind_chooses(monkeypatch, "app", None)
     asked_of_her_model: list = []
@@ -406,7 +407,7 @@ def test_where_her_mind_builds_it_on_no_kit_her_model_designs_it_and_her_mind_he
     design = asyncio.run(made.designed())
     assert heard_with[0] is None and len(heard_with) == 2 and isinstance(heard_with[1], Design), \
         "asked before it was designed, and again with her model's design, which it hears and which decides nothing"
-    assert Named not in asked_of_her_model and design.name == "Plants" and not design.course
+    assert Called not in asked_of_her_model and design.name == "Plants" and not design.course
 
 
 def test_undo_steps_back_through_what_is_kept_and_never_through_where_one_is_looking(tmp_path, monkeypatch):

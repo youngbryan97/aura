@@ -9407,6 +9407,13 @@ needs her 27B free (her app down, or her app's own influence trials).
         what was asked and about 70 its design, whose 11 rules were all let go of once the kit had it. Open: games on the
         world and board kits, apps that work something out, and programs written by hand are still designed by her model,
         their rules, state, controls and look; and what was asked that the kit holds no part of is not said.
+      - From 9 December her model gives only what a program on a kit is called. What it is, for whoever opens it, is what
+        was asked for, read from the request's grammar and said back to whoever asked (`core/making/what_it_is.py`): "my
+        runs" is "your runs". Set beside her model's sentence on her 30 kept programs, its sentence said what was never
+        asked: a hedgehog game made to be seen from above was "side-scrolling", a vocabulary trainer had "spaced
+        repetition", a running log was "local-first". Where it does no better: a request for "an app for it", with "it"
+        said a sentence before, is "An app for it.", and "Finish the failure companion (1d17719c)" is "The failure
+        companion (1d17719c)."
       - A game on the world engine is made at once and checked by what it is made of, as an app that keeps things is (7
         December). Her mind chooses the engine before anything is designed, her world reading makes the game, her model
         gives what it is called and a sentence about it, and her system writes its checks: each thing to be had adds what

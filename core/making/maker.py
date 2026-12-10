@@ -38,10 +38,10 @@ from core.making.investigating import causes, contradicting, not_run_by
 from core.making.design import (
     Adds,
     Asked,
+    Called,
     Control,
     Design,
     Look,
-    Named,
     Picture,
     Rule,
     in_proportion,
@@ -75,6 +75,7 @@ from core.making.trying import (
     try_page,
 )
 from core.making.what_has_worked import functions_like, get_kept
+from core.making.what_it_is import what_it_is
 from core.making.wrong_as_written import taken_by_the_places_of_another
 from core.rebuilding.her_model import HerModelIsAwayError
 from core.runtime.matched_progress import CheckRun, MatchedProgress
@@ -444,12 +445,16 @@ class _Maker:
         kit, heard = await which_kit(self.asked, None, of=kind)
         if kit is None or kit.name not in {"records", "world"}:
             return None
-        named = await self.ask(f"Somebody asked for a program:\n{self.asked}\n\nWhat is it called, and what is it?", Named, 300)
-        if not isinstance(named, Named):
+        # Her model gives what it is called. What it is, for whoever opens it, is what was asked for, read from the request
+        # (core/making/what_it_is.py): LIVE 7 December 2026 it called a hedgehog game her system made to be seen from above
+        # "A side-scrolling arcade game".
+        named = await self.ask(f"Somebody asked for a program:\n{self.asked}\n\nWhat is it called?", Called, 120)
+        if not isinstance(named, Called):
             return None
+        about = await asyncio.to_thread(what_it_is, self.asked)
         others = await asyncio.to_thread(_looks_of_her_others, self.folder)
         looks = how.diverse_looks(Look(), named.name, 1, apart_from=others)
-        design = with_an_icon(Design(name=named.name, kind=kit.of, about=named.about, look=looks[0] if looks else Look(),
+        design = with_an_icon(Design(name=named.name, kind=kit.of, about=about, look=looks[0] if looks else Look(),
                                      **({"played": kit.played} if kit.of == "game" else {})))
         on_it = await self._on_a_kit(design, kit)
         if not on_it.course:

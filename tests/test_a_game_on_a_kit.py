@@ -313,9 +313,10 @@ def test_what_moves_of_itself_is_checked_to_move_so_and_a_chase_that_runs_away_f
 
 def test_a_game_the_world_engine_holds_is_made_with_no_design_of_her_models(tmp_path, monkeypatch):
     """Her mind chooses the world engine before anything is designed, her world reading makes the game, and her model is asked
-    only what it is called and what it is."""
+    only what it is called. What it is is what was asked for."""
     from core.making import which_kind, which_kit
-    from core.making.design import Named
+    from core.making.design import Called
+    from core.making.what_it_is import what_it_is
 
     name, about, played, who, course, _controls, painted = _WORLDS[0]
 
@@ -342,8 +343,8 @@ def test_a_game_the_world_engine_holds_is_made_with_no_design_of_her_models(tmp_
 
     async def ask(prompt, shape, _room):
         asked_of_her_model.append(shape)
-        if shape is Named:
-            return Named(name=name, about=about)
+        if shape is Called:
+            return Called(name=name)
         raise AssertionError(f"her model is asked for {shape.__name__}")
 
     async def run(browser):
@@ -351,6 +352,7 @@ def test_a_game_the_world_engine_holds_is_made_with_no_design_of_her_models(tmp_
         return made, await made.designed()
 
     made, design = _in_a_browser(run)
-    assert heard_with == [None] and asked_of_her_model == [Named]
+    assert heard_with == [None] and asked_of_her_model == [Called]
+    assert design.about == what_it_is(about)
     assert design.kind == "game" and design.pieces == ["world"] and made._a_kit_game() is not None
     assert painted <= {p.name for p in design.pictures}, "what is in it is painted"
