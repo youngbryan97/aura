@@ -1562,10 +1562,11 @@ async def _press_to_get_clear(hands: Any, run: _Run, hers: WhichIsHers, choosing
     if run.letting_go or choosing.mine is None:
         return
     press = choosing.a_press_that_clears(run.presses, held)
-    if press is None:
+    if press is None or press == held:
         return
     began = time.monotonic()
-    await hands.down(press)
+    if await hands.down(press) is False:
+        return
     run.input_key_downs[press] += 1
     run.presses.pressed(press, began, run.things.values(), choosing.mine.number)
     run.letting_go[press] = began + run.presses.held_for(press, THE_PRESS_S)

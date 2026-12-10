@@ -229,7 +229,8 @@ def plans_to_imagine(choices: Sequence[str], presses: Sequence[str], held: str, 
                 plans += [Plan(((0.0, first), (when, then))) for when in kept(CHANGES_AT)]
     for press in presses:
         for key in choices:
-            plans += [Plan(((0.0, key),), ((when, press),)) for when in kept(PRESSES_AT)]
+            if key != press:
+                plans += [Plan(((0.0, key),), ((when, press),)) for when in kept(PRESSES_AT)]
     # The key held now first, so that among plans that come out alike she goes on as she is.
     return sorted(plans, key=lambda plan: plan.first != held)
 

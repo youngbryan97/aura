@@ -7,7 +7,18 @@ from types import SimpleNamespace
 import numpy as np
 
 from core.agency.a_way_through import AWayThrough
-from core.agency.imagining_ahead import HORIZON_S, STEP_S, Plan, _her_path, _Scene, _the_scene, _what_stops_her, best_plan
+from core.agency.choosing_where_to_be import _Choosing
+from core.agency.imagining_ahead import (
+    HORIZON_S,
+    STEP_S,
+    Plan,
+    _her_path,
+    _Scene,
+    _the_scene,
+    _what_stops_her,
+    best_plan,
+    plans_to_imagine,
+)
 from core.cognition.swept_boxes import SweptBoxes
 
 SIZE = (20.0, 20.0)
@@ -208,3 +219,18 @@ def test_an_obstructed_approach_uses_the_forecast_when_a_jump_makes_progress():
     assert result.plan.first == "right"
     assert result.plan.presses
     assert result.ends_at[0] > ledge.x + ledge.w / 2 + mine.w / 2
+
+
+def test_an_independent_press_cannot_be_planned_on_the_held_key():
+    plans = plans_to_imagine(["", "up", "right"], ["up"], "")
+    assert any(plan.first == "right" and plan.press_now() == "up" for plan in plans)
+    assert all(key != plan.first for plan in plans for _, key in plan.presses)
+
+
+def test_a_rejected_steering_forecast_cannot_authorize_its_secondary_press():
+    state = SimpleNamespace(
+        planned=SimpleNamespace(decides=True, plan=Plan(((0.0, "right"),), ((0.0, "up"),))),
+        lifts=["up"], ways={}, danger=lambda _: 0.0,
+    )
+    assert _Choosing.a_press_that_clears(state, None, "right") == "up"
+    assert _Choosing.a_press_that_clears(state, None, "") is None

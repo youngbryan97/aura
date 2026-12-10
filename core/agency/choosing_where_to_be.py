@@ -673,7 +673,8 @@ class _Choosing:
     def a_press_that_clears(self, presses: Any, held: str) -> str | None:
         """A key whose press takes her clear of what is coming where holding ``held`` on runs into it; else None. Where
         she has imagined the moment ahead and it decided, its plan says whether to press now."""
-        if self.planned is not None and self.planned.decides and self.lifts:
+        if (self.planned is not None and self.planned.decides and self.lifts
+                and self.planned.plan.first == held):
             return self.planned.plan.press_now()
         way = self.ways.get(held, (0.0, 0.0))
         staying = self.danger(way)
@@ -763,6 +764,7 @@ class _Choosing:
         ``offset`` moves where she wants to be by that much: meeting a thing
         with the end of her paddle instead of its middle.
         """
+        self.planned = None
         (gx, gy), why, aim = self.target()
         if why == "meet":
             gx = gx - offset[0] if gx is not None else None
