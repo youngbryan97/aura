@@ -69,3 +69,30 @@ Use paired seeds and identical wall-clock budgets. Record collisions, missed or 
 Build scenarios where the easy shortcut fails. A moving camera makes two unrelated tracks look controlled. A selector hands one channel between bodies. One control truly moves two bodies. A moving platform ceases to support a body. A changed window invalidates the old click target. A door, destroyed wall or scroll action changes part of a route. A hidden object can move through more than one possible region.
 
 Measure transfer to a new representation or interface after the behavior is frozen. Use an original world and a distinct desktop workflow with the same abstract effect. Keep any slowdowns or unchanged outcomes in the record. Record the time of delivered input and the observation that confirmed it so that frame-rate effects are visible.
+
+### Initial swept-body comparison
+
+The original candidate was `a994f428a` in the handoff worktree. The first baseline was `8b49ff133`, which differed from `92649cd57` in board-piece perception and documentation. The held-out baseline was `92649cd57`. Every arm used a 60-second wall-clock budget, screenshot observations and the same seeds within each world. The existing play loop used its normal visual readers. No fixture state entered action selection.
+
+Scores below include completed rounds and any still-open round. The earlier final-frame field could report zero after a restart. For the old recordings, frame rate is recomputed from the total captured pictures and the sum of the reported stretch durations. Different runs had different capture rates and resource availability. Scores are comparable only within a world.
+
+| World | Seed | Baseline score | Candidate score | Baseline losses | Candidate losses |
+| --- | --- | --- | --- | --- | --- |
+| Rooms | 1, 2, 3 | 0, 0, 0 | 0, 0, 10 | 0, 0, 0 | 0, 0, 0 |
+| Posts | 1, 2, 3 | 0, 1, 0 | 0, 0, 0 | 30, 47, 34 | 42, 49, 2 |
+| Steps | 1, 2, 3 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| Switch | 1, 2, 3 | 1, 5, 2 | 2, 7, 2 | 0, 0, 0 | 0, 0, 0 |
+| Stomp | 1, 2, 3 | 3, 6, 11 | 2, 1, 6 | 21, 18, 13 | 25, 24, 17 |
+| Jump | 1, 2, 3 | 17, 12, 18 | 8, 17, 14 | 12, 17, 9 | 22, 12, 13 |
+| Dodge, held out | 1 | 55 | 55 | 12 | 11 |
+| Shooter, held out | 1 | 10 | 60 | 18 | 18 |
+| Collect, held out | 1 | 100 | 25 | 1 | 4 |
+| Gallery, held out | 1 | 45 | 45 | 1 | 0 |
+| Tops, held out | 1 | 27 | 34 | 16 | 12 |
+| Launch, held out | 1 | 119 | 203 | 0 | 0 |
+| Bump, held out | 1 | 0 | 0 | 0 | 0 |
+| Tiles, held out | 1 | 0 | 0 | 0 | 0 |
+
+Median capture rate across the 18 primary runs was 16.2 to 16.0 frames per second. It fell from 12.0 to 9.9 in the four general held-out games and rose from 12.3 to 16.1 in the four other held-out games. These runs establish the observed mix of gains and regressions. The effects of collision handling and frame rate require a controlled comparison.
+
+The original candidate passed 1,496 related tests and failed 15. A rerun on the parent reproduced all 15 failures. Twelve of them came from calibration in the finite observation area and now pass with [the calibration repair](https://github.com/youngbryan97/aura/commit/f56684527). The other failures were browser checks for brawling, charge release, and timed input. Lint, layering, retained-world checks, and smoke passed on the original candidate.
