@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import hashlib
 import importlib.util
 import logging
 import multiprocessing as mp
@@ -297,7 +298,25 @@ def _python_source_for_command(command: Sequence[str]) -> str | None:
         return None
 
 
+#: What a source was found to declare, by its SHA-256. A sandbox spawns the same bootstrap every time, and parsing and
+#: walking it cost 2 of the 6.6 ms the gateway added to each evaluation (9 December 2026). Only digests are kept, so a
+#: large source costs no memory here; the table is emptied when it grows past its bound.
+_ACCELERATOR_IMPORTS_BY_DIGEST: dict[bytes, bool] = {}
+_ACCELERATOR_IMPORTS_KEPT = 1024
+
+
 def _source_declares_accelerator_import(source_text: str) -> bool:
+    digest = hashlib.sha256(source_text.encode("utf-8", "surrogatepass")).digest()
+    found = _ACCELERATOR_IMPORTS_BY_DIGEST.get(digest)
+    if found is None:
+        found = _scan_for_accelerator_import(source_text)
+        if len(_ACCELERATOR_IMPORTS_BY_DIGEST) >= _ACCELERATOR_IMPORTS_KEPT:
+            _ACCELERATOR_IMPORTS_BY_DIGEST.clear()
+        _ACCELERATOR_IMPORTS_BY_DIGEST[digest] = found
+    return found
+
+
+def _scan_for_accelerator_import(source_text: str) -> bool:
     try:
         module = ast.parse(source_text)
     except (SyntaxError, ValueError):

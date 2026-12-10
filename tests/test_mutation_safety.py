@@ -311,6 +311,38 @@ def test_importing_mutations_keep_site_bootstrap_available():
     assert SafeMutationEvaluator._python_startup_flags("x = 1\n", "import pytest\n") == []
 
 
+def test_a_passing_mutation_loads_neither_json_nor_traceback_in_its_child(tmp_path):
+    """Every evaluation pays the child's start; json's package and traceback were 5.8 ms of a 22 ms child on
+    9 December 2026. They load only when something failed and a traceback is to be told."""
+    import subprocess
+    import sys
+
+    boot = tmp_path / "boot.py"
+    boot.write_text(mutation_safety_mod._BOOTSTRAP_SOURCE, encoding="utf-8")
+    candidate = tmp_path / "candidate.py"
+    candidate.write_text("x = 1\n", encoding="utf-8")
+    ran = subprocess.run([sys.executable, "-S", "-X", "importtime", str(boot), str(candidate)],
+                         capture_output=True, text=True, timeout=30)
+    assert ran.returncode == 0
+    loaded = {line.rsplit("|", 1)[-1].strip() for line in ran.stderr.splitlines() if "|" in line}
+    assert not loaded & {"json", "traceback", "types"}
+    result = json.loads(ran.stdout.rsplit("__MUTATION_RESULT__:", 1)[1])
+    assert result == {"outcome": "passed", "traceback": "", "extra": {}}
+
+
+def test_what_the_child_says_is_what_json_would_have_said(monkeypatch):
+    import sys
+
+    # The bootstrap sets the process's excepthook as it loads; this one is put back after the test.
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    namespace: dict = {"__name__": "bootstrap_under_test"}
+    exec(compile(mutation_safety_mod._BOOTSTRAP_SOURCE, "bootstrap", "exec"), namespace)
+    for payload in ({"outcome": "passed", "traceback": "", "extra": {}},
+                    {"outcome": "compile_fail", "traceback": 'Trac\u00e9 "q"\n\tx\\y \u2603',
+                     "extra": {"err": "bad", "uncaught": True, "n": 3, "seen": [1, None, False], "took": 1.5}}):
+        assert namespace["_json"](payload) == json.dumps(payload)
+
+
 def test_quarantine_is_per_invocation(evaluator):
     # Two different broken mutations get two different quarantine dirs.
     a = evaluator.evaluate("syntax error here:::")
