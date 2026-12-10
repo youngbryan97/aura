@@ -1,6 +1,7 @@
 """What she writes for work is sized by what it has to hold, is not steered, and goes on from where it was cut."""
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -76,6 +77,40 @@ async def test_a_write_goes_on_past_its_room_only_so_often(lane):
 async def test_part_of_a_write_stopped_for_somebody_is_not_the_write(lane):
     lane.client = _Client(("half of ", "soft_cancelled"), ("the rest", "eos"))
     assert await hers.write("write it", 600) == "half of the rest"
+
+
+@pytest.mark.parametrize("stop_work", [False, True])
+async def test_the_work_drains_only_its_own_generation_before_releasing_the_lane(lane, monkeypatch, stop_work):
+    from core.brain import llm_health_router
+    from core.understanding.workbench import Work, working_on
+
+    started, closing, drained = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    released = []
+
+    async def generates(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            closing.set()
+            await drained.wait()
+
+    lane.client = SimpleNamespace(generate_text_async=generates)
+    monkeypatch.setattr(llm_health_router, "release_external_generation_gate_lease", released.append)
+    work = Work("work", "experiment")
+    with working_on(work):
+        task = asyncio.create_task(hers.write("write it", 600))
+    await asyncio.wait_for(started.wait(), 2.0)
+    if stop_work:
+        work.put_down()
+    else:
+        task.cancel()
+    await asyncio.wait_for(closing.wait(), 2.0)
+    assert not released and not task.done()
+    drained.set()
+    with pytest.raises(hers.PutDown if stop_work else asyncio.CancelledError):
+        await asyncio.wait_for(task, 2.0)
+    assert len(released) == 1
 
 
 async def test_part_of_a_typed_answer_is_asked_again(lane):

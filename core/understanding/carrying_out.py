@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["BY_THE_TURN", "CameTo", "Carrier", "begin", "carriers", "carry_out", "is_under_way", "put_down",
+__all__ = ["BY_THE_TURN", "CameTo", "Carrier", "begin", "cancel_put_down_experiment", "carriers", "carry_out", "is_under_way", "put_down",
            "told_what_it_came_to"]
 
 #: The kinds a turn does for itself where its own words say what is wanted. One whose words do not, as "do it" does not,
@@ -171,8 +171,7 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         try:
             came = await carrier(request, tell)
         except asyncio.CancelledError:
-            request.tries.append(Try(at=began, how=LEFT_OFF if is_shutdown_requested() else "it was stopped", came_to="cut short"))
-            await ledger.changed(request, stands=CUT_SHORT)
+            await _record_interruption(ledger, request, began, this_work())
             raise
         except HerModelIsAwayError as exc:
             # Her model gone is not the work having come to an end. Where she is being closed it is left off, to be gone on
@@ -330,8 +329,16 @@ async def _keeps_the_bench() -> None:
 
 
 async def _bench_kept() -> None:
+    from core.runtime.task_ownership import drain_owned_awaitable
+
     try:
-        await asyncio.to_thread(get_workbench().keep)
+        completion = await drain_owned_awaitable(
+            asyncio.to_thread(get_workbench().keep), name="WorkbenchWrite",
+            owner="understanding.carrying_out", allow_during_shutdown=True,
+        )
+        completion.task.result()
+        if completion.cancellation is not None:
+            raise completion.cancellation
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("carrying_out", exc, severity="info", action="what happened in a work was not written down")
 
@@ -344,6 +351,32 @@ def put_down(request: Request) -> bool:
         return False
     work.put_down()
     return True
+
+
+def cancel_put_down_experiment(request: Request) -> bool:
+    """Interrupt an autonomous experiment that has not reached its requested yield point."""
+    if (request.conversation != HERSELF or not request.experiment or request.retained_at
+            or request.removed_at or is_held(request)):
+        return False
+    work = get_workbench().get(request.id)
+    task = _UNDER_WAY.get(request.id)
+    return bool(work is not None and work.for_later and task is not None and not task.cancelling()
+                and task.cancel())
+
+
+async def _record_interruption(
+    ledger: RequestsOfHer, request: Request, began: float, work: Any,
+) -> None:
+    if work is not None and work.stopped and not work.for_later:
+        how, status = "it was stopped by them", SET_ASIDE
+    elif is_shutdown_requested():
+        how, status = LEFT_OFF, CUT_SHORT
+    elif work is not None and work.for_later:
+        how, status = PUT_DOWN, CUT_SHORT
+    else:
+        how, status = "it was stopped", CUT_SHORT
+    request.tries.append(Try(at=began, how=how, came_to="set aside" if status == SET_ASIDE else "cut short"))
+    await ledger.changed(request, stands=status, now="")
 
 
 def told_what_it_came_to(request: Request) -> bool:
@@ -383,6 +416,7 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
             work_somebody_asked_for.begun(request.id)
         keeper = get_task_tracker().create_task(_keeps_the_bench(), name=f"request.bench.{request.id}")
         held_back = None
+        carrying = False
         try:
             # Give the foreground conversation its turn before consuming the model and compute lanes.
             bench.waits("the conversation, which comes first")
@@ -400,17 +434,22 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
                 return
             with working_on(bench):
                 await bench.may_go_on()
+                carrying = True
                 await carry_out(request, carrier, tell=tell, ledger=ledger)
+        except asyncio.CancelledError:
+            if not carrying or request.stands == WORKING:
+                await _record_interruption(ledger or get_requests_of_her(), request, bench.began, bench)
+            raise
         except PutDown:
             await (ledger or get_requests_of_her()).changed(request, stands=SET_ASIDE)
         finally:
-            _UNDER_WAY.pop(request.id, None)
             work_somebody_asked_for.ended(request.id)
             if request.user_held and not bench.stopped:
                 bench.hold()
             else:
                 bench.finished("stopped" if held_back or bench.stopped or request.stands in {CUT_SHORT, SET_ASIDE} else "done")
             keeper.cancel()
+            await asyncio.gather(keeper, return_exceptions=True)
             await _bench_kept()
         if request.stands not in {OPEN, SET_ASIDE, CUT_SHORT}:
             await told(request)

@@ -258,14 +258,14 @@ class Workbench:
     def __init__(self, path: Path | None = None) -> None:
         self._lock, self._path = checked_lock("understanding.workbench"), path
         self._works: OrderedDict[str, Work] = OrderedDict()
-        self._kept_at: dict[str, int] = {}
+        self._kept_at: dict[str, tuple[int, str, float]] = {}
 
     def keep(self) -> bool:
         """Write the works, where anything has happened in any of them since; whether it was written. Not on the event loop."""
         from core.rebuilding.her_build_writes import governed
 
         works = self.all()
-        stands = {work.id: work._n for work in works}
+        stands = {work.id: (work._n, work.state, work.ended) for work in works}
         if self._path is None or stands == self._kept_at:
             return False
         rows = [{"id": w.id, "title": w.title, "kind": w.kind, "state": w.state, "began": w.began, "ended": w.ended, "n": w._n,
@@ -301,6 +301,7 @@ class Workbench:
                 self._works[work_id] = work
             else:  # taken up again: it goes on in the same place
                 work.state, work._stop, work.ended = "going", False, 0.0
+                work.for_later = False
                 work._go.set()
                 work.happened("taken up again")
             while len(self._works) > WORKS:

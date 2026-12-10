@@ -297,10 +297,18 @@ class RequestsOfHer:
 
     async def keep(self) -> None:
         """Write what is held."""
+        from core.runtime.task_ownership import drain_owned_awaitable
+
         async with self._writing:
             with self._lock:
                 kept = self._snapshot()
-            await self._write_snapshot(kept)
+            completion = await drain_owned_awaitable(
+                self._write_snapshot(kept), name="WorkRequestLedgerWrite",
+                owner="understanding.requests_of_her", allow_during_shutdown=True,
+            )
+            completion.task.result()
+            if completion.cancellation is not None:
+                raise completion.cancellation
 
     async def keep_work_hold(self, request: Request, *, held: bool, stopped: bool = False) -> None:
         """Persist the user's instruction independently of the running attempt."""

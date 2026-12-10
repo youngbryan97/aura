@@ -150,16 +150,18 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
                 return "", "deadline_exceeded"
             return text, how_it_ended(text)
         with watched(seen):
-            task = asyncio.ensure_future(written())
-            put_down = False
-            while not task.done():
-                await asyncio.wait({task}, timeout=0.5)
-                if not put_down and not task.done() and (work.stopped or work.somebody_spoke()):
-                    put_down = True
-                    from core.brain.llm.mlx_client import soft_cancel_active_generations
-
-                    soft_cancel_active_generations(reason="somebody spoke to the work it is for")
-            return task.result(), how_it_ended(task.result())
+            task = asyncio.create_task(written())
+            try:
+                while not task.done():
+                    await asyncio.wait({task}, timeout=0.5)
+                    if not task.done() and (work.stopped or work.somebody_spoke()):
+                        return "", "soft_cancelled"
+                text = task.result()
+                return text, how_it_ended(text)
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
     finally:
         if work is not None:
             work.wrote_it()

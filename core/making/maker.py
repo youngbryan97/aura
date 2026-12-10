@@ -2350,8 +2350,16 @@ class _Maker:
 
         html = site_of(self.design, parts.text) if self.design.kind == "site" else page_of(
             self.design, parts.code(), pictures=await asyncio.to_thread(as_data, self.folder, self.design))
-        await asyncio.to_thread(governed, "write_text", path, html)
+        from core.runtime.task_ownership import drain_owned_awaitable
+
         try:
+            write = await drain_owned_awaitable(
+                asyncio.to_thread(governed, "write_text", path, html),
+                name="WorkTrialPageWrite", owner="making.maker", allow_during_shutdown=True,
+            )
+            write.task.result()
+            if write.cancellation is not None:
+                raise write.cancellation
             open_document = functools.partial(
                 open_trial, self.browser, source="making.maker.unfinished", timeout_ms=10_000,
             )
@@ -2366,7 +2374,13 @@ class _Maker:
                                                 *([Result(IN_USE, not seen.in_use, ("; ".join(seen.in_use) or "used: " + "; ".join(seen.used))[:400])] if seen.used else [])]
             return found
         finally:
-            await asyncio.to_thread(governed, "delete_file", path)
+            deletion = await drain_owned_awaitable(
+                asyncio.to_thread(governed, "delete_file", path),
+                name="WorkTrialPageDelete", owner="making.maker", allow_during_shutdown=True,
+            )
+            deletion.task.result()
+            if deletion.cancellation is not None:
+                raise deletion.cancellation
 
     async def _a_mend(self, failing: list[Result], *, warm: float) -> Parts | None:
         design = self.design
@@ -2741,11 +2755,25 @@ class _Maker:
         await self.kept()
         return True
 
-    async def kept(self) -> Path:
+    async def kept(self, *, under: Path | None = None) -> Path:
         """The program, whole, in its folder, with what it was made from beside it."""
+        from core.runtime.task_ownership import drain_owned_awaitable
+
+        completion = await drain_owned_awaitable(
+            self._keep_checkpoint(under), name="WorkProgramCheckpoint",
+            owner="making.maker", allow_during_shutdown=True,
+        )
+        path = completion.task.result()
+        if completion.cancellation is not None:
+            raise completion.cancellation
+        return path
+
+    async def _keep_checkpoint(self, under: Path | None) -> Path:
         from core.rebuilding.her_build_writes import governed
 
         assert self.design is not None
+        if under is not None:
+            self.folder = await asyncio.to_thread(_a_folder, under, self.design.name)
         self._note_its_best()
         design = self.design
         if design.kind == "tool":
@@ -3087,9 +3115,8 @@ async def make(asked: str, *, ask: Asks, write: Writes, work: Work, where: Path,
     async def first() -> None:
         if await maker.designed() is None:
             return
-        maker.folder = await asyncio.to_thread(_a_folder, where, maker.design.name if maker.design else "program")
         # Kept as soon as it is designed: what cuts the work short from here leaves the design to go on from, and not nothing.
-        await maker.kept()
+        await maker.kept(under=where)
         await maker.built()
 
     return await _run(maker, first)

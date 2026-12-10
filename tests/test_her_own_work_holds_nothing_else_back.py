@@ -126,21 +126,24 @@ def test_somebodys_is_not_put_down_when_her_time_for_it_is_over(works, monkeypat
     assert asyncio.run(run()) == (True, 0), "nothing has told it to stop, and it goes on"
 
 
-def test_one_that_does_not_end_when_it_is_put_down_is_said_to_be_going(works, monkeypatch, caplog):
+def test_experiment_that_misses_its_yield_point_is_interrupted_and_can_resume(works, monkeypatch):
     async def never_looks(_request, _tell):
         await asyncio.sleep(30.0)
 
     monkeypatch.setattr(carrying_out, "carriers", lambda: {"program": never_looks})
     monkeypatch.setattr(route, "PUT_DOWN_S", 0.1)
+    monkeypatch.setattr(route, "DRAIN_S", 0.2)
     request = _asked(works)
 
     async def run():
         await route._make_her_own(request)
-        still = carrying_out.is_under_way(request)
-        await _let_go(request)
-        return still
+        assert not carrying_out.is_under_way(request)
 
-    assert asyncio.run(run()) is True and "is still under way" in caplog.text
+    asyncio.run(run())
+    stored = RequestsOfHer(works.ledger._path).get(request.id)
+    assert request.stands == stored.stands == CUT_SHORT
+    assert request.tries[-1].how == stored.tries[-1].how == PUT_DOWN
+    assert works.bench.get(request.id).state == "stopped"
 
 
 def test_her_time_for_it_and_for_putting_it_down_are_within_what_an_act_is_given():
@@ -149,7 +152,8 @@ def test_her_time_for_it_and_for_putting_it_down_are_within_what_an_act_is_given
     from core.agency.her_own_time import AN_ACT_S
 
     fresh = importlib.import_module("interface.routes.her_own_time")
-    assert 0.0 < fresh.PUT_DOWN_S and fresh.CARRIED_S + fresh.PUT_DOWN_S < AN_ACT_S
+    assert min(fresh.PUT_DOWN_S, fresh.DRAIN_S) > 0
+    assert fresh.CARRIED_S + fresh.PUT_DOWN_S + fresh.DRAIN_S < AN_ACT_S
 
 
 @pytest.mark.parametrize(("says", "stands"), [

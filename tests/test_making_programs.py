@@ -1703,6 +1703,39 @@ def test_what_runs_is_not_put_out_by_a_change_that_does_not(tmp_path, monkeypatc
     assert "does not" in asyncio.run(made.kept()).read_text(encoding="utf-8")
 
 
+async def test_cancellation_finishes_the_first_program_checkpoint(tmp_path, monkeypatch):
+    from threading import Event
+
+    from core.rebuilding import her_build_writes
+
+    admitted, finish = Event(), Event()
+    original = her_build_writes.governed
+    notified = []
+
+    def writes(action, path, *args):
+        if action == "write_text" and path.name == "index.html":
+            admitted.set()
+            assert finish.wait(10.0)
+        return original(action, path, *args)
+
+    monkeypatch.setattr(her_build_writes, "governed", writes)
+    made = maker._Maker("a clock", ask=None, write=None, work=Work("w", "a clock"), folder=tmp_path, browser=None)
+    made.design = _design()
+    made.when_kept = notified.append
+    monkeypatch.setattr(made, "page", lambda: "<p>A clock</p>")
+    checkpoint = asyncio.create_task(made.kept(under=tmp_path))
+    assert await asyncio.to_thread(admitted.wait, 3.0)
+    checkpoint.cancel()
+    await asyncio.sleep(0)
+    assert not checkpoint.done() and not notified
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await checkpoint
+    assert notified == [made.folder / "index.html"]
+    assert notified[0].read_text(encoding="utf-8") == "<p>A clock</p>"
+    assert maker.parts_of(made.folder)[2] == "a clock"
+
+
 def _said_by(work: Work) -> list[str]:
     return [row["words"] for row in work.seen()["happened"] if row.get("what") == "says"]
 

@@ -40,7 +40,7 @@ HALF_AS_NEAR_S = 600.0
 #: How long her request of her own work is waited for, before what it has come to so far is what it came to, in seconds;
 #: and how long work of her own that is put down then is given to keep the best of it. Both are within what an act is
 #: given (core/agency/her_own_time.py AN_ACT_S).
-CARRIED_S, PUT_DOWN_S = 1700.0, 80.0
+CARRIED_S, PUT_DOWN_S, DRAIN_S = 1700.0, 80.0, 10.0
 
 
 async def _while_under_way(request: Any, for_s: float, *, yield_when: Callable[[], bool] | None = None) -> bool:
@@ -51,7 +51,7 @@ async def _while_under_way(request: Any, for_s: float, *, yield_when: Callable[[
     while carrying_out.is_under_way(request) and monotonic_time() < ends:
         if yield_when is not None and yield_when():
             return False
-        await asyncio.sleep(min(2.0, for_s))
+        await asyncio.sleep(max(0.0, min(2.0, ends - monotonic_time())))
     return not carrying_out.is_under_way(request)
 
 
@@ -87,11 +87,16 @@ async def _make_her_own(request: Any) -> None:
 
     if not carrying_out.begin(request, tell=as_it_goes, told=made):
         return
-    if not await _while_under_way(request, CARRIED_S, yield_when=foreground_waits) and carrying_out.put_down(request):
-        logger.info("Putting down experiment %s for %s.", request.id,
-                    "foreground work" if foreground_waits() else "the end of its time slice")
-        if not await _while_under_way(request, PUT_DOWN_S):
-            logger.warning("%s was put down %.0f s ago and is still under way.", request.id, PUT_DOWN_S)
+    try:
+        await _while_under_way(request, CARRIED_S, yield_when=foreground_waits)
+    finally:
+        if not request.user_held and not request.retained_at and carrying_out.put_down(request):
+            logger.info("Putting down experiment %s for %s.", request.id,
+                        "foreground work" if foreground_waits() else "the end of its time slice")
+            if (not await _while_under_way(request, PUT_DOWN_S)
+                    and carrying_out.cancel_put_down_experiment(request)
+                    and not await _while_under_way(request, DRAIN_S)):
+                logger.warning("Experiment %s is still draining its last operation.", request.id)
 
 
 def _what_her_thinking_takes() -> int:
