@@ -1,0 +1,416 @@
+{
+  "runtime_revision": "86429c71f799de20c67559b349351018cb0a1dff",
+  "grammar": {
+    "python": "3.12.13",
+    "packages": {
+      "numpy": "2.4.4",
+      "pydantic": "2.13.3",
+      "spacy": "3.8.18",
+      "thinc": "8.3.14"
+    },
+    "assets": {
+      "en_core_web_lg": "9adcde161a3dacda815bd25d7d8e4683f8e2e5d7112836fd548146de60a9fd1c",
+      "en_core_web_md": "120c7f381910b0d758cfb516311234abf327bd214e01ea228fa262d286550543",
+      "en_core_web_sm": "73f2edb10445716532a17c3acee2fe3e2304182f6e74e96448ec5555853493d9"
+    }
+  },
+  "collections": [
+    {
+      "title": "Thermocline depth",
+      "text": "Thermoclines separate water layers by temperature.",
+      "source": "Ocean Manual"
+    },
+    {
+      "title": "Seasonal thermoclines",
+      "text": "Thermoclines rise and fall with seasons.",
+      "source": "Ocean Manual"
+    },
+    {
+      "title": "Turbulence",
+      "text": "Vertical mixing redistributes heat and dissolved substances.",
+      "source": "Ocean Manual"
+    },
+    {
+      "title": "Kelp forests",
+      "text": "Kelp forests create habitats alongside coastlines.",
+      "source": "Ocean Manual"
+    },
+    {
+      "title": "Capillarity",
+      "text": "Capillary action can drive flow through narrow pores.",
+      "source": "Materials Manual"
+    }
+  ],
+  "cases": [
+    {
+      "ability": "file",
+      "said": "Read lines 11 through 17 in /tmp/aura-holdout/roster.txt.",
+      "given": {
+        "action": "read",
+        "path": "/tmp/aura-holdout/roster.txt",
+        "start_line": 11,
+        "end_line": 17
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Does /tmp/aura-holdout/ledger.csv exist?",
+      "given": {
+        "action": "exists",
+        "path": "/tmp/aura-holdout/ledger.csv"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Move /tmp/aura-holdout/ice.csv to /tmp/aura-holdout/archive/ice.csv, not a copy.",
+      "given": {
+        "action": "move",
+        "path": "/tmp/aura-holdout/ice.csv",
+        "destination": "/tmp/aura-holdout/archive/ice.csv",
+        "destination_mode": "exact"
+      }
+    },
+    {
+      "ability": "file",
+      "said": "Copy /tmp/aura-holdout/seed.txt.",
+      "given": {
+        "action": "copy",
+        "path": "/tmp/aura-holdout/seed.txt"
+      },
+      "open_binding": {
+        "operation": "copy",
+        "missing": [
+          "destination"
+        ]
+      }
+    },
+    {
+      "ability": "http",
+      "said": "What are the headers of https://status.example.org/harbor?",
+      "given": {
+        "method": "HEAD",
+        "url": "https://status.example.org/harbor"
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Fetch https://status.example.org/pressure with a timeout of 13 seconds.",
+      "given": {
+        "method": "GET",
+        "url": "https://status.example.org/pressure",
+        "timeout_seconds": 13
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Send a PATCH request to https://status.example.org/buoy with JSON body {\"depth\":0,\"alert\":false}.",
+      "given": {
+        "method": "PATCH",
+        "url": "https://status.example.org/buoy",
+        "json_body": {
+          "depth": 0,
+          "alert": false
+        }
+      }
+    },
+    {
+      "ability": "http",
+      "said": "Ping the lake monitoring API.",
+      "given": {
+        "method": "HEAD"
+      },
+      "open_binding": {
+        "operation": "ping",
+        "missing": [
+          "url"
+        ]
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Run `pip install pint`.",
+      "given": {
+        "package_name": "pint"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Install the Python package `networkx`.",
+      "given": {
+        "package_name": "networkx"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Please set up `pydantic` for Python.",
+      "given": {
+        "package_name": "pydantic"
+      }
+    },
+    {
+      "ability": "package",
+      "said": "Could you install a Python plotting package?",
+      "given": {},
+      "open_binding": {
+        "operation": "install",
+        "missing": [
+          "package_name"
+        ]
+      }
+    },
+    {
+      "ability": "search",
+      "said": "On the internet, search `copper weathering in coastal air`.",
+      "given": {
+        "query": "copper weathering in coastal air"
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Return 2 articles on basalt column formation from the web.",
+      "given": {
+        "query": "basalt column formation",
+        "num_results": 2
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Give me 4 fresh results for dune restoration on the web.",
+      "given": {
+        "query": "dune restoration",
+        "num_results": 4,
+        "require_uncached": true
+      }
+    },
+    {
+      "ability": "search",
+      "said": "Search for that.",
+      "given": {},
+      "open_binding": {
+        "operation": "search",
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Find 2 entries about thermoclines in your library.",
+      "given": {
+        "query": "thermoclines",
+        "limit": 2
+      }
+    },
+    {
+      "ability": "library",
+      "said": "In the Ocean Manual, search `vertical mixing`.",
+      "given": {
+        "query": "vertical mixing",
+        "collection": "Ocean Manual"
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Give me 1 entry on kelp forests from your local library.",
+      "given": {
+        "query": "kelp forests",
+        "limit": 1
+      }
+    },
+    {
+      "ability": "library",
+      "said": "Search your library for `capillary action`.",
+      "given": {
+        "query": "capillary action"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Show a notification saying 'Check the west shutter'.",
+      "given": {
+        "message": "Check the west shutter"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Notify me. Use 'Gauge' as the title and 'Pressure steady' as the message.",
+      "given": {
+        "title": "Gauge",
+        "message": "Pressure steady"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Pop up a notification titled 'Workshop' with 'The bench is clear' as the body.",
+      "given": {
+        "title": "Workshop",
+        "message": "The bench is clear"
+      }
+    },
+    {
+      "ability": "notify",
+      "said": "Remind me with a desktop notification.",
+      "given": {},
+      "open_binding": {
+        "operation": "remind",
+        "missing": [
+          "delay",
+          "message"
+        ]
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'The instruments are ready' out loud.",
+      "given": {
+        "text": "The instruments are ready"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Read out 'Water level unchanged' to me.",
+      "given": {
+        "text": "Water level unchanged"
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Say 'Start the survey' aloud at 160 words per minute.",
+      "given": {
+        "text": "Start the survey",
+        "rate": 160
+      }
+    },
+    {
+      "ability": "speak",
+      "said": "Speak up and tell the audience that we are ready.",
+      "given": {},
+      "open_binding": {
+        "operation": "speak",
+        "missing": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Draft an email to atlas@example.org with subject 'Sundial' and body 'Meet at noon'.",
+      "given": {
+        "mode": "draft",
+        "to": "atlas@example.org",
+        "subject": "Sundial",
+        "body": "Meet at noon"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Send an email to mariner@example.net saying 'The ferry is delayed'.",
+      "given": {
+        "mode": "send",
+        "to": "mariner@example.net",
+        "body": "The ferry is delayed"
+      },
+      "open_binding": {
+        "operation": "send",
+        "missing": [
+          "subject"
+        ]
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Check my inbox for 3 unread emails.",
+      "given": {
+        "mode": "check",
+        "limit": 3,
+        "mailbox_selection": "unread"
+      }
+    },
+    {
+      "ability": "email",
+      "said": "Write an email to editor@example.org.",
+      "given": {
+        "mode": "draft",
+        "to": "editor@example.org"
+      },
+      "open_binding": {
+        "operation": "draft",
+        "missing": [
+          "body"
+        ]
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Generate an image of a paper bridge under a desk lamp.",
+      "given": {
+        "prompt": "a paper bridge under a desk lamp"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Create an image of a brass compass on a white table at 640 by 480 pixels.",
+      "given": {
+        "prompt": "a brass compass on a white table",
+        "width": 640,
+        "height": 480
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Draw an image of a ceramic teapot beside a lemon.",
+      "given": {
+        "prompt": "a ceramic teapot beside a lemon"
+      }
+    },
+    {
+      "ability": "image",
+      "said": "Make me an image.",
+      "given": {},
+      "open_binding": {
+        "operation": "draw",
+        "missing": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run `pwd` in the terminal.",
+      "given": {
+        "action": "execute",
+        "command": "pwd"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Execute `date` with a time limit of 7 seconds.",
+      "given": {
+        "action": "execute",
+        "command": "date",
+        "timeout": 7
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Open /tmp/aura-holdout/route.txt in the terminal.",
+      "given": {
+        "action": "view_file",
+        "target": "/tmp/aura-holdout/route.txt"
+      }
+    },
+    {
+      "ability": "terminal",
+      "said": "Run a shell command in the terminal.",
+      "given": {
+        "action": "execute"
+      },
+      "open_binding": {
+        "operation": "execute",
+        "missing": [
+          "command"
+        ]
+      }
+    }
+  ]
+}
