@@ -249,7 +249,7 @@ def best_plan(choosing: Any, held: str, goal: tuple[float | None, float | None],
         cadence = max(STEP_S, float(getattr(choosing, 'next_picture_s', STEP_S)))
         plans.extend(Plan(sequence) for sequence in braking_pulse_holds(scene.pushes, cadence, horizon))
     arrival = None
-    if arrive_at is not None and scene.pushes is not None:
+    if arrive_at is not None and scene.pushes:
         cadence = max(STEP_S, float(getattr(choosing, "next_picture_s", STEP_S)))
         near = ((scene.size[0] + arrive_at.w) / 2, (scene.size[1] + arrive_at.h) / 2)
         gentle = choosing.meeting.gentle_below(arrive_at.kind) if hasattr(choosing.meeting, "gentle_below") else None
@@ -328,8 +328,7 @@ def _what_she_sees(choosing: Any, scene: _Scene, imagined: Sequence[Imagined]) -
 def _the_scene(choosing: Any, horizon: float, *, goal: tuple | None = None) -> _Scene | None:
     mine = getattr(choosing, "mine", None)
     ways = dict(getattr(choosing, "ways", {}) or {})
-    # Nothing to imagine with: no thing of hers, no way she knows of moving it, or no world seen around it.
-    if mine is None or not ways or getattr(choosing, "moves", None) is None or not hasattr(choosing, "others"):
+    if mine is None or getattr(choosing, "moves", None) is None or not hasattr(choosing, "others"):
         return None
     tall, wide = choosing.moves.shape
     times = np.arange(1, int(round(horizon / STEP_S)) + 1) * STEP_S
@@ -343,6 +342,8 @@ def _the_scene(choosing: Any, horizon: float, *, goal: tuple | None = None) -> _
         path = presses(key) if callable(presses) else None
         if path is not None:
             paths[key] = path
+    if not ways and not paths:
+        return None
     scene = _Scene(times=times, start=start, size=(float(mine.w), float(mine.h)),
                    bounds=(mine.w / 2, mine.h / 2, wide - mine.w / 2, tall - mine.h / 2), ways=ways,
                    rest=tuple(getattr(choosing, "rest", (0.0, 0.0))), paths=paths,

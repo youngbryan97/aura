@@ -117,3 +117,7 @@ The integrated code also limits obstacles to current observations, reuses broad-
 The integrated suite passed 1,530 tests and failed three. The charge-release and brawling browser checks also failed on the original baseline. The third failure was an older test fixture missing the new shared-control observation field. Updating that fixture and verifying the empty field passed in the subsequent 45-test run. Lint, layering, and governance checks passed after rebasing onto current main.
 
 The subsequent screen-only jump replay exercised the integrated physics at `ac41e96ca`. It scored 12, 3, and 18, with 18, 26, and 9 lives lost. The baseline scored 17, 12, and 18, with 12, 17, and 9 lives lost. The first two seeds still regressed, and the third matched. The next input fix prevents a secondary press from relying on a different steering action or treating a held key as a new physical press. The replay predates that fix.
+
+A repeat of Jump seed 2 at `26e8d16c0` scored 2 with 27 losses. It establishes that the steering and press correction alone did not recover this case.
+
+The planner now admits a body with a measured transient press and no measured steering. A geometry test shows that a press-only body can forecast a jump clipped by a known ceiling. The 60-second, pixel-only seed 2 repeat with this change scored 12 with 17 losses, matching the baseline on that seed. Capture averaged 16.6 frames per second. This repeat covers one seed.

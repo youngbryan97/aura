@@ -227,6 +227,22 @@ def test_an_independent_press_cannot_be_planned_on_the_held_key():
     assert all(key != plan.first for plan in plans for _, key in plan.presses)
 
 
+def test_a_body_with_only_a_measured_press_can_forecast_its_clearance():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    ceiling = _thing(2, 5, 100.0, 161.0, 120.0, 10.0)
+    choosing = _choosing([ceiling], solid={5})
+    choosing.mine, choosing.moves = mine, SimpleNamespace(shape=(600, 800))
+    choosing.ways, choosing.lifts, choosing.caution = {}, ["jump"], 1.0
+    choosing.press_paths = lambda _: _jump
+    scene = _the_scene(choosing, HORIZON_S)
+    assert scene is not None
+    _, heights, *_ = _her_path(scene, Plan(((0.0, ""),), ((0.0, "jump"),)))
+    assert heights.min() == 176.0
+    assert best_plan(choosing, "", (None, 176.0)) is not None
+    choosing.press_paths = lambda _: None
+    assert _the_scene(choosing, HORIZON_S) is None
+
+
 def test_a_rejected_steering_forecast_cannot_authorize_its_secondary_press():
     state = SimpleNamespace(
         planned=SimpleNamespace(decides=True, plan=Plan(((0.0, "right"),), ((0.0, "up"),))),
