@@ -735,6 +735,7 @@ def test_runtime_revision_contract_covers_exact_source_workspace_and_shell_ident
         "capture_stable": False,
         "launch_mode": "unknown",
         "issues": ["runtime_revision_initializing"],
+        "verification_pending": True,
     }
 
 
@@ -1657,7 +1658,8 @@ def test_legacy_shell_handoff_preserves_draft_active_and_queued_turns():
     assert "function reconcileRuntimeShellRevision(payload)" in source
     assert "if (reconcileRuntimeShellRevision(d)) return;" in source
     assert "'X-Idempotency-Key': item.idempotencyKey" in source
-    assert "!visibleUserMessageMatches(msg)" in source
+    assert "!messageAlreadyRendered && !chatUserBubble(item)" in source
+    assert "chatRequestKey: item.idempotencyKey" in source
     assert "item.approvalResumeToken = item.turnId;" in source
     assert "void runChatRequest(item, { messageAlreadyRendered: true });" in source
     assert "function chatDeliveryDecision(" in source
