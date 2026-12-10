@@ -46,6 +46,15 @@ def test_a_lane_answering_a_turn_counts_as_serving() -> None:
     assert conversation_lane_is_available(_SERVING) is True
 
 
+def test_background_generation_cannot_stand_in_for_a_chat_reply() -> None:
+    lane = _SERVING | {"foreground_owned": False, "conversation_ready": True}
+    assert not conversation_lane_is_serving(lane)
+    assert not conversation_lane_is_busy(lane)
+    assert conversation_lane_is_available(lane)
+    assert not conversation_lane_is_available(lane | {"conversation_ready": False})
+    assert conversation_lane_is_serving(lane | {"foreground_owned": True})
+
+
 def test_a_lane_still_warming_up_does_not() -> None:
     """Habituating busy to ready must not swallow a lane that cannot serve."""
     assert conversation_lane_is_serving(_WARMING) is False

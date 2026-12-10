@@ -8,29 +8,37 @@ from __future__ import annotations
 from typing import Any
 
 
+def _foreground_activity(lane: dict[str, Any], blockers: set[str], reason: str) -> bool:
+    # The worker count includes background work. Prefer the lane's explicit
+    # ownership observation when a current report provides one.
+    if lane.get("foreground_owned") is False:
+        return False
+    try:
+        active_generations = int(lane.get("active_generations", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+        active_generations = 0
+    return (
+        active_generations > 0
+        or "active_generation_in_flight" in blockers
+        or reason == "active_generation_in_flight"
+    )
+
+
+def _lane_markers(lane: dict[str, Any]) -> tuple[str, set[str], str]:
+    return (
+        str(lane.get("state") or "").strip().lower(),
+        {str(item).strip() for item in lane.get("readiness_blockers") or () if item},
+        str(lane.get("last_failure_reason") or lane.get("last_error") or "").strip(),
+    )
+
+
 def conversation_lane_is_busy(lane: dict[str, Any] | None) -> bool:
     """Return true when the foreground conversation lane is actively working."""
 
     if not isinstance(lane, dict):
         return False
-    state = str(lane.get("state", "") or "").strip().lower()
-    blockers = {
-        str(item or "").strip()
-        for item in (lane.get("readiness_blockers") or [])
-        if str(item or "").strip()
-    }
-    reason = str(lane.get("last_failure_reason", "") or lane.get("last_error", "") or "").strip()
-    try:
-        active_generations = int(lane.get("active_generations", 0) or 0)
-    # not a failure: a value that is not a number is not one this can read.
-    except (TypeError, ValueError, OverflowError):
-        active_generations = 0
-    active_work = (
-        active_generations > 0
-        or "active_generation_in_flight" in blockers
-        or reason == "active_generation_in_flight"
-    )
-    if active_work:
+    state, blockers, reason = _lane_markers(lane)
+    if _foreground_activity(lane, blockers, reason):
         return True
     if state in {"spawning", "handshaking"}:
         return True
@@ -71,22 +79,5 @@ def conversation_lane_is_serving(lane: dict[str, Any] | None) -> bool:
     """
     if not isinstance(lane, dict):
         return False
-    state = str(lane.get("state", "") or "").strip().lower()
-    if state != "ready":
-        return False
-    blockers = {
-        str(item or "").strip()
-        for item in (lane.get("readiness_blockers") or [])
-        if str(item or "").strip()
-    }
-    reason = str(lane.get("last_failure_reason", "") or lane.get("last_error", "") or "").strip()
-    try:
-        active_generations = int(lane.get("active_generations", 0) or 0)
-    # not a failure: a value that is not a number is not one this can read.
-    except (TypeError, ValueError, OverflowError):
-        active_generations = 0
-    return (
-        active_generations > 0
-        or "active_generation_in_flight" in blockers
-        or reason == "active_generation_in_flight"
-    )
+    state, blockers, reason = _lane_markers(lane)
+    return state == "ready" and _foreground_activity(lane, blockers, reason)
