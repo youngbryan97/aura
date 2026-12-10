@@ -374,6 +374,27 @@ def test_silence_is_what_telling_came_to_where_nobody_speaks(tmp_path, monkeypat
     assert again.told is None and second.reward < told_then and second.came["what"] == "nobody answered"
 
 
+def test_a_telling_is_learned_from_however_much_she_did_after_it(tmp_path, monkeypatch):
+    """Until 9 December 2026 an answer looked for the telling among her last 40 choices only, three or four hours of
+    hers; one made before them was never learned from."""
+    hers = _hers(tmp_path)
+    chooses = hers.chooser.choose
+    monkeypatch.setattr(hers.chooser, "choose", lambda options: chooses(options, can_rest=False))
+
+    async def tell(find):
+        return True
+
+    hers.offers("finds", lambda: what_she_could_do.things_to_tell(hers, tell, lambda: 1.0))
+    hers.finds("limpets", "Limpets find their own scar again", "https://tide.example/limpets")
+    asyncio.run(hers.once())
+    telling = hers.chooser.choices(1)[0]
+    told_then = telling.reward
+    for which in range(45):
+        chooses([_option("goal", which)], can_rest=False)
+    hers.somebody_spoke()
+    assert telling.reward > told_then and telling.came["what"] == "they answered"
+
+
 def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(tmp_path, monkeypatch):
     from core.conation import what_she_wants
 

@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
 from core.agency.her_inquiries import KEPT, Inquiry
+from core.agency.what_she_does_next import KEPT as CHOICES_KEPT
 from core.agency.what_she_does_next import CameOf, Chosen, Option, WhatSheDoesNext, get_what_she_does_next
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock, checked_lock
@@ -378,7 +379,9 @@ class HerOwnTime:
         self._telling_came_to(told, answered=False)
 
     def _telling_came_to(self, told: dict[str, Any], *, answered: bool) -> None:
-        for chosen in self.chooser.choices():
+        # Among every choice kept: until 9 December 2026 only the last 40, three or four hours of hers, so somebody who
+        # spoke later than that taught telling nothing. None of the 53 tellings kept on 8 and 9 December was learned from.
+        for chosen in self.chooser.choices(CHOICES_KEPT):
             if chosen.at == told["choice"]:
                 self.chooser.learn(chosen, CameOf(got=1.0 if answered else 0.0, worth=0.5 if answered else -0.3,
                                                   what="they answered" if answered else "nobody answered"), cost_s=30.0)
