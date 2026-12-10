@@ -98,24 +98,8 @@ AFFECTIVE_NODE_NAMES = COMPLEX_NODE_NAMES[:8]
 N_AFFECTIVE_NODES = 8
 N_AFFECTIVE_STATES = 2 ** N_AFFECTIVE_NODES  # 256
 
-# The 8 nodes of the computational complex (sampled from neural mesh executive tier).
-# These are actual computational units, not derived summaries.
-# Indices correspond to neurons in the executive tier (columns 44-63) of the 4096-neuron mesh.
-MESH_COMPLEX_INDICES = [
-    44 * 64 + 0,   # Executive column 44, neuron 0
-    46 * 64 + 16,  # Executive column 46, neuron 16
-    48 * 64 + 32,  # Executive column 48, neuron 32
-    50 * 64 + 48,  # Executive column 50, neuron 48
-    52 * 64 + 0,   # Executive column 52, neuron 0
-    54 * 64 + 16,  # Executive column 54, neuron 16
-    56 * 64 + 32,  # Executive column 56, neuron 32
-    58 * 64 + 48,  # Executive column 58, neuron 48
-]
-
-MESH_COMPLEX_NAMES = [
-    "exec_c44_n0", "exec_c46_n16", "exec_c48_n32", "exec_c50_n48",
-    "exec_c52_n0", "exec_c54_n16", "exec_c56_n32", "exec_c58_n48",
-]
+# Default computational complex for callers passing a raw standard mesh field.
+MESH_COMPLEX_INDICES = [(48 + 2 * i) * 64 + (i % 4) * 16 for i in range(8)]
 
 RESIDUAL_COMPLEX_NAMES = [
     "resid_chunk_0", "resid_chunk_1", "resid_chunk_2", "resid_chunk_3",
@@ -601,6 +585,8 @@ class PhiCore:
         self._mesh_tpm_n_samples: int = 0
         self._mesh_state_visits: np.ndarray = np.ones(n_mesh_states, dtype=np.float32)
         self._mesh_last_result: PhiResult | None = None
+        self._mesh_observation_lock = checked_lock("phi_core.mesh_observation")
+        self._mesh_sampling_cells: tuple[tuple[int, int], ...] = ()
         self._mesh_bipartitions = self._precompute_bipartitions(n_nodes=n_mesh_nodes)
         self._mesh_bit_tables = self._precompute_bit_tables(
             bipartitions=self._mesh_bipartitions, n_nodes=n_mesh_nodes
@@ -728,36 +714,47 @@ class PhiCore:
         self._affective_state_history.append(affective_state)
         self._affective_state_visits[affective_state] += 1.0
 
-    def record_mesh_state(self, mesh_activations: np.ndarray):
-        """Record neural mesh activations for the computational complex.
+    def record_completed_mesh_state(self, mesh: Any, tick: int, field: np.ndarray) -> bool:
+        """Accept one fresh observation of the declared computational complex."""
+        config = mesh.cfg
+        first, columns, width = config.association_end, config.columns, config.neurons_per_column
+        if columns - first < 8 or width < 1 or field.shape != (columns * width,):
+            return False
+        cells = tuple((first + i * (columns - first) // 8, (i % 4) * width // 4) for i in range(8))
+        states = field[[column * width + neuron for column, neuron in cells]]
+        if not np.isfinite(states).all():
+            return False
 
-        Unlike record_state (which uses affect-derived values), this records
-        actual computational unit activations from the 4096-neuron mesh.
-        Computing IIT on these is NOT a proxy — it's measuring integration
-        of real computational dynamics.
+        with self._mesh_observation_lock:
+            previous_mesh, previous_tick = getattr(self, "_last_mesh_observation", (None, 0))
+            if tick <= 0 or (mesh is previous_mesh and tick <= previous_tick):
+                return False
+            if mesh is not previous_mesh or cells != self._mesh_sampling_cells:
+                self._mesh_state_history.clear()
+                self._mesh_state_visits.fill(1.0)
+                self._mesh_medians.fill(0.0)
+                for history in self._mesh_node_history:
+                    history.clear()
+                self._mesh_last_result = None
+            self._record_mesh_values(states)
+            self._mesh_sampling_cells = cells
+            self._last_mesh_observation = mesh, tick
+        return True
 
-        The mesh complex is still 8 nodes (executive tier neurons).
+    def record_mesh_state(self, mesh_activations: np.ndarray) -> None:
+        """Record a raw standard 64-column mesh field."""
+        if len(mesh_activations) > max(MESH_COMPLEX_INDICES):
+            with self._mesh_observation_lock:
+                self._record_mesh_values(mesh_activations[MESH_COMPLEX_INDICES])
 
-        Args:
-            mesh_activations: Full mesh activation vector (4096,)
-        """
-        if len(mesh_activations) < max(MESH_COMPLEX_INDICES) + 1:
-            return
-
-        n_mesh = len(MESH_COMPLEX_INDICES)  # 8
-        x = mesh_activations[MESH_COMPLEX_INDICES]
-
-        for i, val in enumerate(x):
-            self._mesh_node_history[i].append(float(val))
-
-        for i in range(n_mesh):
-            if len(self._mesh_node_history[i]) >= 3:
-                self._mesh_medians[i] = float(np.median(list(self._mesh_node_history[i])))
-
-        binary = (x > self._mesh_medians[:n_mesh]).astype(int)
-        state_int = int(sum(int(b) << i for i, b in enumerate(binary)))
-        self._mesh_state_history.append(state_int)
-        self._mesh_state_visits[state_int] += 1.0
+    def _record_mesh_values(self, state: np.ndarray) -> None:
+        self._record_eight_node_complex(
+            state,
+            node_history=self._mesh_node_history,
+            medians=self._mesh_medians,
+            state_history=self._mesh_state_history,
+            state_visits=self._mesh_state_visits,
+        )
 
     def record_residual_stream(
         self,
@@ -1022,7 +1019,10 @@ class PhiCore:
         units, not on derived affect summaries.  The mesh complex is 8 nodes,
         so exact exhaustive search (127 bipartitions, 256 states) is used.
         """
-        if len(self._mesh_state_history) < 50:
+        with self._mesh_observation_lock:
+            history = tuple(self._mesh_state_history)
+            visits = self._mesh_state_visits.copy()
+        if len(history) <= MIN_HISTORY_FOR_TPM:
             return None
 
         n_mesh = len(MESH_COMPLEX_INDICES)  # 8
@@ -1031,15 +1031,9 @@ class PhiCore:
         # Build TPM from mesh history
         tpm = np.zeros((n_mesh_states, n_mesh_states), dtype=np.float64)
         alpha = 0.01
-        transitions = 0
-        for i in range(len(self._mesh_state_history) - 1):
-            s = self._mesh_state_history[i]
-            s_next = self._mesh_state_history[i + 1]
-            tpm[s, s_next] += 1.0
-            transitions += 1
-
-        if transitions < 50:
-            return None
+        transitions = len(history) - 1
+        for state, successor in zip(history, history[1:]):
+            tpm[state, successor] += 1.0
 
         # Laplace smoothing + normalize
         tpm += alpha
@@ -1048,7 +1042,7 @@ class PhiCore:
         tpm /= row_sums
 
         # Stationary distribution
-        p = self._mesh_state_visits / self._mesh_state_visits.sum()
+        p = visits / visits.sum()
 
         # MIP search (exact exhaustive — 127 bipartitions on 8 nodes)
         min_phi = float("inf")
@@ -2691,6 +2685,7 @@ class PhiCore:
             "phi_structure_entropy": round(result.phi_structure_entropy, 4) if result else None,
             "last_compute_ago_s": round(time.time() - self._last_compute_time, 1),
             "mesh_history_length": len(self._mesh_state_history),
+            "mesh_sampled_cells": self._mesh_sampling_cells,
             "residual_history_length": len(self._residual_state_history),
             "residual_phi_s": round(self._residual_last_result.phi_s, 6) if self._residual_last_result else None,
             "grassmann_history_length": len(self._grassmann_state_history),

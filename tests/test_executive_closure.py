@@ -2,6 +2,7 @@ import asyncio
 import threading
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from core.brain.llm.mlx_client import _notify_closed_loop_output as notify_mlx_closed_loop
@@ -492,3 +493,27 @@ async def test_a_held_task_does_not_answer_for_what_the_person_has_just_asked(se
     assert result.cognition.current_objective == question
     assert result.cognition.modifiers["executive_background_commitment"] == task
     assert engine._commitment is not None and engine._commitment.objective == task
+
+
+@pytest.mark.asyncio
+async def test_closed_loop_measures_completed_mesh_once_per_tick(monkeypatch, service_container):
+    from unittest.mock import AsyncMock
+
+    from core.consciousness.neural_mesh import NeuralMesh
+    from core.consciousness.phi_core import PhiCore
+
+    mesh, phi = NeuralMesh(), PhiCore()
+    service_container.register_instance("neural_mesh", mesh)
+    service_container.register_instance("phi_core", phi)
+    loop = ClosedCausalLoop()
+    monkeypatch.setattr(loop, "_get_substrate", AsyncMock(return_value=SimpleNamespace(x=np.zeros(64))))
+    monkeypatch.setattr(loop, "_maybe_schedule_phi_core_refresh", lambda _core: None)
+    await loop.step()
+    assert phi.get_status()["mesh_history_length"] == 0
+    mesh._tick()
+    await loop.step()
+    await loop.step()
+    assert phi.get_status()["mesh_history_length"] == 1
+    mesh._tick()
+    await loop.step()
+    assert phi.get_status()["mesh_history_length"] == 2

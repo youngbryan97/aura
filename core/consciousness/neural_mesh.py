@@ -815,6 +815,7 @@ class NeuralMesh(_LearnsBySpikeTiming, _SpikeClock, _CarriesModulation, MeshWiri
         self._tier_energies: dict[CorticalTier, float] = {t: 0.0 for t in CorticalTier}
         initial_state = np.concatenate([col.x for col in self.columns]).astype(np.float32, copy=False)
         self._cached_field_state = initial_state.copy()
+        self._completed_field_snapshot: tuple[int, np.ndarray] | None = None
         self._cached_executive_projection = np.tanh(
             self._projection @ self._cached_field_state
         ).astype(np.float32)
@@ -1301,6 +1302,7 @@ class NeuralMesh(_LearnsBySpikeTiming, _SpikeClock, _CarriesModulation, MeshWiri
         self._update_stats()
 
         self._tick_count += 1
+        self._completed_field_snapshot = self._tick_count, self._cached_field_state
 
     # ── live state surface ───────────────────────────────────────────
     # The mesh's real dynamical state, published under the names its consumers
@@ -1633,6 +1635,14 @@ class NeuralMesh(_LearnsBySpikeTiming, _SpikeClock, _CarriesModulation, MeshWiri
         """
         self._refresh_cached_snapshots_if_idle()
         return self._cached_executive_projection.copy()
+
+    def get_completed_field_snapshot(self) -> tuple[int, np.ndarray] | None:
+        """Read the immutable publication of the latest completed mesh tick."""
+        frame = self._completed_field_snapshot
+        if frame is None:
+            return None
+        tick, field = frame
+        return tick, field.copy()
 
     def get_field_state(self) -> np.ndarray:
         """Full 4096-dimensional activation snapshot."""

@@ -954,3 +954,25 @@ class TestStressAndProperties:
             ob._phase_timestamps[f"source_{i}"] = now
         ob._compute_synchronization()
         assert 0.0 <= ob.get_psi() <= 1.0
+
+
+
+def test_phi_records_only_fresh_completed_mesh_frames():
+    from core.consciousness.neural_mesh import NeuralMesh
+    from core.consciousness.phi_core import PhiCore
+
+    mesh = NeuralMesh()
+    phi = PhiCore()
+    assert mesh.get_completed_field_snapshot() is None
+    mesh._tick()
+    tick, field = mesh.get_completed_field_snapshot()
+    assert phi.record_completed_mesh_state(mesh, tick, field)
+    assert not phi.record_completed_mesh_state(mesh, tick, field)
+    assert phi.get_status()["mesh_history_length"] == 1
+
+    mesh._tick()
+    next_tick, next_field = mesh.get_completed_field_snapshot()
+    assert next_tick > tick
+    assert phi.record_completed_mesh_state(mesh, next_tick, next_field)
+    assert phi.get_status()["mesh_history_length"] == 2
+    assert all(column >= mesh.cfg.association_end for column, _ in phi.get_status()["mesh_sampled_cells"])

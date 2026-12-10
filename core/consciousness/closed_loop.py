@@ -1143,31 +1143,24 @@ class ClosedCausalLoop:
                 from core.container import ServiceContainer
 
                 phi_core = ServiceContainer.get("phi_core", default=None)
+                hphi = ServiceContainer.get("hierarchical_phi", default=None)
+                mesh_field = None
+                if phi_core is not None or hphi is not None:
+                    mesh = ServiceContainer.get("neural_mesh", default=None)
+                    published = getattr(mesh, "get_completed_field_snapshot", None)
+                    frame = published() if callable(published) else None
+                    if frame is not None:
+                        tick, mesh_field = frame
+                        if phi_core is not None:
+                            phi_core.record_completed_mesh_state(mesh, tick, mesh_field)
+
                 if phi_core is not None:
                     cognitive_vals = self._build_phi_core_cognitive_values(current_x)
-                    phi_core.record_state(
-                        current_x,
-                        cognitive_values=cognitive_vals,
-                    )
+                    phi_core.record_state(current_x, cognitive_values=cognitive_vals)
                     self._maybe_schedule_phi_core_refresh(phi_core)
 
-                # Hierarchical 32-node + K-subsystem φ (runs alongside phi_core)
-                hphi = ServiceContainer.get("hierarchical_phi", default=None)
+                # Both measurements now use the same published mesh frame.
                 if hphi is not None:
-                    mesh = ServiceContainer.get("neural_mesh", default=None)
-                    mesh_field = None
-                    if mesh is not None and hasattr(mesh, "get_field_state"):
-                        try:
-                            mesh_field = mesh.get_field_state()
-                        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
-                            _emit_closed_loop_fault(
-                                exc,
-                                action="continued hierarchical phi pass without mesh field snapshot",
-                                severity="warning",
-                                stage="closed_loop_hphi_mesh_field",
-                            )
-                            logger.debug("Hierarchical phi mesh field read failed: %s", exc)
-                            mesh_field = None
                     if mesh_field is not None and len(mesh_field) >= 4096:
                         cog_aff = np.zeros(16, dtype=np.float64)
                         cog_aff[: min(len(current_x), 16)] = current_x[:16]
