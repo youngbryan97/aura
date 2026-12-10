@@ -83,7 +83,7 @@ def test_what_is_searched_is_short_and_says_what_it_is_written_in():
     ("app", {"used": "keeping things and what is so of each"}, ["records"], "app for keeping things and what is so of each"),
     ("app", {"used": "something else"}, ["engine"], ""),
     ("game", {"played": "onward along land, seen from the side"}, ["world"], "game played onward along land, seen from the side"),
-    ("game", {"played": "on a board, a grid or cards"}, ["board"], "game played on a board, a grid or cards"),
+    ("game", {"played": "with pieces on a board of squares, in turns"}, ["game"], "game played with pieces on a board of squares, in turns"),
 ], ids=["records", "engine", "side", "board"])
 def test_what_is_asked_of_her_sources_names_the_kind_of_program_as_its_kit_has_it(tmp_path, kind, how, pieces, genre):
     from core.making import maker
