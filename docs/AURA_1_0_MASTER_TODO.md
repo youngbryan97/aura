@@ -9412,10 +9412,10 @@ needs her 27B free (her app down, or her app's own influence trials).
         gives what it is called and a sentence about it, and her system writes its checks: each thing to be had adds what
         it is worth and is counted, each that harms takes a life, a shot beats what a shot beats, the last life lost loses
         it, its goal or its far end wins it and its time ends it. On ten games every check held, the slowest game in eight
-        seconds; each of eight breaks made in the engine failed a check of every game it reached. Open: landing on what is
-        beaten by it and what moves of itself are not tried; where nothing the player does matters it is said and not
-        designed again; a picture that could not be painted fails its check and is not drawn with the pen; her fence run
-        was read with "Game" and "Squirrel" among what harms.
+        seconds; each of eight breaks made in the engine failed a check of every game it reached. What is beaten by
+        landing on it, and what moves of itself, are checked since 7 December (740b671cd). Open: where nothing the player
+        does matters it is said and not designed again; a picture that could not be painted fails its check and is not
+        drawn with the pen; her fence run was read with "Game" and "Squirrel" among what harms.
       - Her film app, built live in 70.2 seconds and all 36 of its checks holding, was then used as a person uses it (7
         December). It said "Add a people", whether a film was watched could be changed only in its form, and Undo after a
         removal went back to the tab last left. One and many of a thing kept are now as English says them, a yes or no
