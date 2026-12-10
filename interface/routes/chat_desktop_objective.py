@@ -149,42 +149,43 @@ def _the_task_this_turn_answers(said: str) -> str:
 
 def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
     """Resolve an unnamed continuation against the owner's retained board."""
-    from dataclasses import replace
-
     from core.capabilities import window_server
     from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
-    from core.runtime.watched_goal import read_watched_goal
-    from core.runtime.what_this_turn_asks import asked_by
+    from core.runtime.what_this_turn_asks import this_turn
     from core.skills.retained_board_session import kept_for
     from core.skills.watching_together import watching_with
     from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
+    from core.understanding.what_is_meant import names_something
 
-    asked = asked_by(said)
-    if not the_owner_is_speaking() or asked is None or not asked.acts or asked.effect != "resume" or asked.request_id:
+    asked = this_turn()
+    if (not the_owner_is_speaking() or asked is None or not asked.acts or not asked.resume_interrupted_work
+            or asked.request_id or asked.said != said):
         return None
-    if watching_with() or not _asks_to_watch(said) or _blocks_consequential_desktop_execution(said):
-        return None
-    watched = read_watched_goal(said)
-    if watched is None or watched.target_app or watched.where or watched.detail.get("trip"):
+    if watching_with() or names_something(said) is not False or _blocks_consequential_desktop_execution(said):
         return None
     waiting = latest_resumable(WhyItStopped.SOMEONE_CAME)
-    if waiting is None:
+    question = latest_resumable(WhyItStopped.ASKED_A_PERSON)
+    if waiting is None or (question is not None and question.at >= waiting.at):
         return None
-    # Older checkpoints named their interrupted game in the record's key.
-    # The checkpoint and owning window must both confirm that target.
-    prefix = "her game in "
-    if not waiting.what.startswith(prefix):
+    pending = waiting.was_about_to
+    if isinstance(pending, dict) and pending.get("kind") == "retained_board":
+        app = pending.get("target_app")
+    elif pending is None and waiting.what.startswith("her game in "):
+        # Earlier records put the target in the interruption's key.
+        app = waiting.what.removeprefix("her game in ")
+    else:
         return None
-    app = waiting.what[len(prefix):]
-    if not app:
+    if not isinstance(app, str) or not app:
         return None
     window = window_server.window_of(app)
-    retained = kept_for(window.owner.casefold()) if window is not None else None
+    if window is None or (pending is not None and pending.get("window") != [window.pid, window.number]):
+        return app, None
+    retained = kept_for(window.owner.casefold())
     if retained is None or retained[0] != (window.pid, window.number):
         return app, None
     if retained[1].get("target_app") != app or retained[1].get("practice") is not True:
         return None
-    return app, replace(watched, target_app=app, resume=True)
+    return app, WatchedGoal(goal=said, success_when="", target_app=app, resume=True)
 
 def _her_tool_names() -> list[str]:
     """The names of the tools she has, as the capability engine holds them; none where it is not running."""

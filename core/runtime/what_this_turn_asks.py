@@ -37,6 +37,7 @@ class Asked:
     at: float = 0.0
     #: The request this turn belongs to, once one is open for it.
     request_id: str = ""
+    resume_interrupted_work: bool = False
 
     @property
     def acts(self) -> bool:

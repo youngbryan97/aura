@@ -62,7 +62,8 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
     may_be = named or held
     latest = may_be[-1] if may_be else None
     if (asked.effect == "resume" and not named and latest is not None
-            and latest.stands == SET_ASIDE and not (latest.tries or latest.made)):
+            and latest.stands == SET_ASIDE and not (latest.tries or latest.made)
+            and hers_stopped_at <= _touched(latest)):
         # A launch that never ran cannot anchor an unnamed continuation.
         return Settled(replace(asked, effect=TALK, decision="talk", request_id=""))
     asked = _of_what_was_made(asked, named)
@@ -90,7 +91,7 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
             return settle(_without(asked, "resume"), ledger, conversation=conversation, before=before, about=about, left=left)
         if request is None or (not named and hers_stopped_at > _touched(request)):
             # Her own work stopped for them after anything they asked for was last touched: it is what goes on.
-            return Settled(asked, None, "hers_goes_on")
+            return Settled(replace(asked, resume_interrupted_work=bool(hers_stopped_at)), None, "hers_goes_on")
         if request.stands == MET and request.effect == "program" and request.made.get("page"):
             return Settled(replace(asked, effect="program_changed"), request, "on_with")
         return Settled(replace(asked, effect=request.effect), request,

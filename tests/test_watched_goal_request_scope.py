@@ -97,15 +97,22 @@ async def test_resume_reaches_governed_existing_board_without_a_second_read(monk
 
     from core.runtime.what_this_turn_asks import Asked, hold, in_request_reading
     from core.state.stopping_and_starting_again import WhyItStopped
+    from core.understanding.requests_of_her import RequestsOfHer, SET_ASIDE
+    from core.understanding.taking_up import settle
     from interface.routes import chat_desktop_objective as route
 
     message = "Sorry. Continue on. Keep playing"
     app = "Example Board"
     window = SimpleNamespace(owner=app, pid=12, number=34)
     monkeypatch.setattr("core.memory.what_she_was_asked_to_keep.the_owner_is_speaking", lambda: True)
-    monkeypatch.setattr("core.runtime.watched_goal._an_application_here", lambda *_a, **_k: "")
+    monkeypatch.setattr("core.understanding.what_is_meant.names_something", lambda _message: False)
+    ledger = RequestsOfHer()
+    launch = ledger.asked("Build a calculator", effect="program", conversation="owner")
+    launch.stands = SET_ASIDE
+    stopped_at = max(launch.opened_at, launch.changed_at) + 1
+    interruption = SimpleNamespace(what=f"her game in {app}", at=stopped_at, was_about_to=None)
     monkeypatch.setattr("core.state.stopping_and_starting_again.latest_resumable",
-                        lambda reason: SimpleNamespace(what=f"her game in {app}") if reason is WhyItStopped.SOMEONE_CAME else None)
+                        lambda reason: interruption if reason is WhyItStopped.SOMEONE_CAME else None)
     monkeypatch.setattr("core.capabilities.window_server.window_of", lambda name: window if name == app else None)
     monkeypatch.setattr("core.skills.retained_board_session.kept_for",
                         lambda key: ((12, 34), {"target_app": app, "practice": True}) if key == app.casefold() else None)
@@ -113,7 +120,12 @@ async def test_resume_reaches_governed_existing_board_without_a_second_read(monk
     monkeypatch.setattr(route._chat_capability_inventory, "_execute_governed_live_skill", run)
     monkeypatch.setattr("core.skills.watching_together.stop_for_the_next", AsyncMock())
     with in_request_reading():
-        hold(Asked(said=message, effect="resume", decision="act"))
+        reading = Asked(said=message, effect="resume", decision="act")
+        hold(reading)
+        assert route._interrupted_board_for(message) is None
+        settled = settle(reading, ledger, conversation="owner", hers_stopped_at=stopped_at)
+        assert settled.what == "hers_goes_on"
+        hold(settled.asked)
         target, goal = route._interrupted_board_for(message)
         assert target == app and goal.resume
         answer = await route._execute_desktop_objective_from_chat(message, cognitive_reply="", retained_board=goal)
@@ -125,10 +137,12 @@ async def test_resume_reaches_governed_existing_board_without_a_second_read(monk
         selected = json.loads(step["target"])
         assert selected["resume"] is True and selected["target_app"] == app
 
+        interruption.was_about_to = {"kind": "retained_board", "target_app": app, "window": [12, 34]}
+        assert route._interrupted_board_for(message)[1] == goal
         window.number = 55
         assert route._interrupted_board_for(message) == (app, None)
         hold(Asked(said=message, effect="resume", decision="act", request_id="other-work"))
         assert route._interrupted_board_for(message) is None
-        hold(Asked(said=message, effect="resume", decision="act"))
+        hold(settled.asked)
         monkeypatch.setattr("core.memory.what_she_was_asked_to_keep.the_owner_is_speaking", lambda: False)
         assert route._interrupted_board_for(message) is None
