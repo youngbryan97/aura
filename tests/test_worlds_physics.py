@@ -757,3 +757,25 @@ def test_the_contact_broadphase_preserves_order_and_exact_world_dynamics():
         world.step()
         oracle.step()
         assert world.to_dict() == oracle.to_dict()
+
+
+@pytest.mark.parametrize(("params", "expected"), [
+    ({}, "read_only"),
+    ({"action": "inspect", "world_id": "lab"}, "read_only"),
+    ({"action": "agent", "world_id": "lab"}, "read_only"),
+    ({"action": "agent", "world_id": "lab", "command": "plan_route", "target": (1.0, 2.0)}, "read_only"),
+    ({"action": "agent", "world_id": "lab", "command": "navigate", "target": (1.0, 2.0)}, "state_mutation"),
+    ({"action": "agent", "world_id": "lab", "command": None}, "state_mutation"),
+    ({"action": "agent", "world_id": "lab", "command": "unrecognized"}, "state_mutation"),
+    ({"action": "conjure", "world_id": "lab", "command": "look"}, "state_mutation"),
+])
+def test_world_forge_assigns_the_effect_of_the_typed_invocation(params, expected):
+    from core.executive.execution_policy import resolve_execution_effect_scope
+    from core.skills.action_scope import action_within_scope, declared_action_name
+    from core.skills.world_forge import WorldForgeSkill
+
+    action = declared_action_name(WorldForgeSkill, params)
+    assert resolve_execution_effect_scope("world_forge", params) == expected
+    assert action_within_scope(
+        WorldForgeSkill, action, WorldForgeSkill.effect_scope, "read_only", arguments=params,
+    ) is (expected == "read_only")

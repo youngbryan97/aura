@@ -36,8 +36,8 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
         registered_argument_schema,
     )
     from core.skills.action_scope import (
+        action_effect_scope,
         declared_action_name,
-        declared_action_scopes,
         resolve_skill_target,
     )
     from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
@@ -70,7 +70,7 @@ def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationRe
         scope = effect_scope_of(name, registration)
         if arguments is not None:
             target = resolve_skill_target(registration)
-            scope = declared_action_scopes(target).get(declared_action_name(target, arguments), scope)
+            scope = action_effect_scope(target, declared_action_name(target, arguments), scope, arguments=arguments)
         readings.append(_OperationReading(
             name, registration, operation, scope, arguments, gap, pending[0] if len(pending) == 1 else None,
         ))

@@ -291,7 +291,7 @@ def _stays_within(meta: Any, params: Mapping[str, Any], most: str) -> bool:
     try:
         target = resolve_skill_target(meta)
         return action_within_scope(target, declared_action_name(target, dict(params)),
-                                   str(getattr(meta, "effect_scope", "") or "unknown"), most)
+                                   str(getattr(meta, "effect_scope", "") or "unknown"), most, arguments=params)
     except _UNTOLD as why:
         logger.info("what a use of a skill would do could not be told, so it is refused: %s", type(why).__name__)
         return False
@@ -304,7 +304,8 @@ def _does(meta: Any, params: Mapping[str, Any]) -> str:
     try:
         target = resolve_skill_target(meta)
         return str(action_effect_scope(target, declared_action_name(target, dict(params)),
-                                       str(getattr(meta, "effect_scope", "") or "unknown")) or "unknown")
+                                       str(getattr(meta, "effect_scope", "") or "unknown"),
+                                       arguments=params) or "unknown")
     except _UNTOLD:
         return "unknown"
 

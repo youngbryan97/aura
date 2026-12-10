@@ -507,6 +507,7 @@ def resolve_execution_effect_scope(
     # true at the moment of the call, so a reader added tomorrow is scoped as a
     # read without an edit to this chain.
     from core.skills.action_scope import (
+        action_effect_scope,
         declared_action_name,
         declared_action_scopes,
         resolve_skill_target,
@@ -516,9 +517,9 @@ def resolve_execution_effect_scope(
     target = resolve_skill_target(_skill_meta_for(name)) or skill_class_named(name)
     scopes = declared_action_scopes(target) or declared_action_scopes(skill_class_named(name))
     if scopes:
-        scoped = scopes.get(declared_action_name(target, arguments))
-        if scoped:
-            return scoped
+        action = declared_action_name(target, arguments)
+        if action in scopes:
+            return action_effect_scope(target, action, declared, arguments=arguments)
 
     # A skill that declares one scope for all its actions says so in
     # ``effect_scope`` on the class, which is where catalog_policy asks new

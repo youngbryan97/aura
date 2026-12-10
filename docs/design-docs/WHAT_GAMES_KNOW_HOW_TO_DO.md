@@ -206,7 +206,9 @@ A typed World Forge call can preview a route without moving the body. The
 preview carries the exact hosted state and target revision into a later
 navigation call. A changed target or scene leaves the old plan stale with
 zero movement ticks. An accepted call still computes a fresh route and
-records what actually arrived.
+records what actually arrived. The capability gate reads the typed
+subcommand's own effect. A caller with permission to preview a route or
+corroborate a scan still needs mutation authority to move the agent.
 
 ### Contact work scales with nearby bodies
 

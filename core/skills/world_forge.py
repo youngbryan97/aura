@@ -210,6 +210,19 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
         "and remember their history."
     )
     effect_scope = "state_mutation"
+    ACTION_EFFECT_SCOPES = {
+        "create": "state_mutation", "list": "read_only", "inspect": "read_only",
+        "step": "state_mutation", "impulse": "state_mutation", "spawn_agent": "state_mutation",
+        "agent": "state_mutation", "fork": "state_mutation", "compare": "read_only",
+        "practice": "state_mutation", "practice_summary": "read_only", "conjure": "state_mutation",
+        "banish": "state_mutation", "sculpt": "state_mutation", "environment": "state_mutation",
+        "structure": "state_mutation",
+    }
+    ACTION_SUBCOMMAND_SCOPES = {
+        "agent": ("command", {
+            "proprioception": "read_only", "look": "read_only", "plan_route": "read_only",
+        }),
+    }
     input_model = WorldForgeInput
     output = "World summaries with state digests and journal excerpts"
     execution_profile = "cpu"

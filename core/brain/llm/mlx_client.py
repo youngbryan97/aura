@@ -12580,9 +12580,9 @@ def _refuse_action_beyond_authority(
         # Reading only a literal "action" scoped every http_request as its
         # worst method and refused a GET the turn was entitled to.
         action = declared_action_name(target, tool_args)
-        if action_within_scope(target, action, skill_scope, authorised):
+        if action_within_scope(target, action, skill_scope, authorised, arguments=tool_args):
             return None
-        needed = action_effect_scope(target, action, skill_scope)
+        needed = action_effect_scope(target, action, skill_scope, arguments=tool_args)
     except (AttributeError, ImportError, TypeError, ValueError) as exc:
         logger.debug("Action scope unavailable, no authority verdict: %s", exc)
         return None

@@ -262,17 +262,43 @@ def declared_action_scopes(target: Any) -> dict[str, str]:
     }
 
 
-def action_effect_scope(target: Any, action: Any, skill_scope: Any) -> str:
-    """The effect scope of THIS call.
+def _subcommand_effect(target: Any, action: str, arguments: Mapping[str, Any]) -> str:
+    declarations = getattr(target, "ACTION_SUBCOMMAND_SCOPES", {})
+    clause = declarations.get(action) if isinstance(declarations, Mapping) else None
+    if not isinstance(clause, tuple) or len(clause) != 2:
+        return ""
+    selector, scopes = clause
+    if not isinstance(selector, str) or not isinstance(scopes, Mapping):
+        return ""
+    field = getattr(getattr(target, "input_model", None), "model_fields", {}).get(selector)
+    if field is None:
+        return ""
+    alias = field.validation_alias
+    if alias is not None and not isinstance(alias, str):
+        return ""
+    values = [arguments[name] for name in dict.fromkeys((selector, alias))
+              if name is not None and name in arguments] or [field.default]
+    if any(not isinstance(value, str) or value != values[0] for value in values):
+        return ""
+    value = values[0]
+    if value not in _literal_choices(field.annotation):
+        return ""
+    scoped = scopes.get(value)
+    return scoped if isinstance(scoped, str) and scoped in EFFECT_SCOPE_RANK else ""
 
-    Falls back to the skill's own scope for an action it never described,
-    because an undescribed action is unknown rather than safe.
-    """
+
+def action_effect_scope(
+    target: Any, action: Any, skill_scope: Any, *, arguments: Mapping[str, Any] | None = None,
+) -> str:
+    """The effect scope of a declared action and its typed subcommand."""
     declared = declared_action_scopes(target)
     key = str(action or "").strip().lower()
-    if not key or key not in declared:
-        return str(skill_scope or "unknown").strip().lower()
-    return declared[key]
+    scope = declared.get(key, str(skill_scope or "unknown").strip().lower())
+    if key in declared and arguments is not None and declared_action_name(target, dict(arguments)) == key:
+        override = _subcommand_effect(target, key, arguments)
+        if override:
+            return override
+    return scope
 
 
 def within_scope(scope: Any, authorised: Any) -> bool:
@@ -280,9 +306,10 @@ def within_scope(scope: Any, authorised: Any) -> bool:
     return _rank(scope) <= _rank(authorised)
 
 
-def action_within_scope(target: Any, action: Any, skill_scope: Any, authorised: Any) -> bool:
-    """True when this call is no more dangerous than what was authorised."""
-    return within_scope(action_effect_scope(target, action, skill_scope), authorised)
+def action_within_scope(
+    target: Any, action: Any, skill_scope: Any, authorised: Any, *, arguments: Mapping[str, Any] | None = None,
+) -> bool:
+    return within_scope(action_effect_scope(target, action, skill_scope, arguments=arguments), authorised)
 
 
 def skill_has_action_within(target: Any, skill_scope: Any, authorised: Any) -> bool:
