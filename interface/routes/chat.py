@@ -5517,11 +5517,12 @@ async def _the_lane_formed_no_reply(
     status_override: str = "",
     **fields: Any,
 ) -> JSONResponse:
-    """A turn the lane could not serve: the lane's notice, with any exact answer the runtime holds beside it.
-
-    A fact the machine holds is not the lane's to withhold, and it is not hers
-    to have said either: it goes in the notice under its own heading.
-    """
+    """Recover a complete native answer or report what the lane could serve."""
+    complete = await _chat_no_reply.recover_complete_runtime_answer(
+        user_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id,
+    )
+    if complete is not None:
+        return complete
     return await _chat_no_reply.no_reply_response(
         why=_conversation_lane_user_message(lane, timed_out=timed_out, status_override=status_override),
         held=_known_answer_for_this_turn() or _chat_no_reply.observed_source_status(user_message),

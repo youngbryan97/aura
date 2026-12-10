@@ -124,6 +124,49 @@ def test_a_notice_is_delivered_as_a_failed_turn():
     assert _chat_delivery_state_for_response(payload, 200).value == "failed"
 
 
+async def test_a_complete_native_answer_survives_a_lane_failure(monkeypatch):
+    from core.conversation.computable_math import complete_integer_arithmetic
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, bind_turn_evidence_custody
+    from core.verify.turn_receipt import current_receipt, record_response_path
+    from interface.routes import chat, chat_no_reply, chat_preflight
+    from interface.routes.chat_delivery import _chat_delivery_state_for_response
+
+    message = "71 * 33 = ?"
+    completions = []
+
+    async def complete(exchange_id, request, reply, *, record_experience):
+        completions.append((exchange_id, request, reply, record_experience))
+
+    async def receipt(*args, **kwargs):
+        return None
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Recovery should use the complete computational result")
+
+    monkeypatch.setattr(chat, "_anything_better_than_giving_up", unexpected)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", receipt)
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
+    with bind_turn_evidence_custody(session_id="test-session", turn_id="test-turn") as custody:
+        native = await chat_preflight._read_native_chat_answer(message, complete_integer_arithmetic(message))
+        assert native is not None and native.text == "2343"
+        record_response_path("generation_timed_out", model_generation=True)
+        response = await chat_no_reply.what_a_turn_with_no_reply_returns(
+            semantic_message=message, original_message=message, session_id="test-session",
+            pending_exchange_id="exchange", status="timeout", reason="test_timeout", lane={"state": "failed"},
+            reply_source="live", is_benchmark=False, budget_s=0, live_turn_contract=lambda **kwargs: kwargs,
+        )
+        payload = json.loads(response.body)
+        assert payload["response"] == "2343"
+        assert payload["response_confidence"] == "computed" and not is_no_reply(payload)
+        assert _chat_delivery_state_for_response(payload, response.status_code).value == "completed"
+        assert current_receipt().model_generation
+        assert completions == [("exchange", message, "2343", False)]
+        assert custody.complete_answer("71 * 34") is None
+        custody.record_complete_answer(CompleteRuntimeAnswer(message, "a different answer", "other_result", "observed"))
+        assert custody.complete_answer(message) is None
+    assert custody.complete_answer(message) is None
+
+
 async def test_the_exchange_keeps_the_persons_words_and_no_reply_of_hers(monkeypatch):
     from core.conversation.delivered_history import _attested_pairs
     from core.utils.injected_blocks import GROUNDING_STAMP, _PAYLOAD_STAMP_KEY

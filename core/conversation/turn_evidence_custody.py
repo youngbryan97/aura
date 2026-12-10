@@ -31,7 +31,8 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from core.conversation.delivered_history import delivered_exchange_messages
 from core.conversation.session_scope import (
@@ -47,6 +48,7 @@ from core.runtime.context_budget_usage import ContextBudgetUsage
 from core.runtime.lockdep import checked_lock
 
 __all__ = [
+    "CompleteRuntimeAnswer",
     "READ_IN_HER_BROWSER",
     "READ_ON_HER_SCREEN",
     "TurnEvidenceCustody",
@@ -56,6 +58,7 @@ __all__ = [
     "record_turn_capability_availability",
     "record_turn_tools_offered",
     "record_turn_model_generation",
+    "record_complete_runtime_answer",
     "record_turn_grounding",
     "record_turn_operational_self",
     "record_turn_context_budget",
@@ -77,6 +80,16 @@ __all__ = [
 
 
 _logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class CompleteRuntimeAnswer:
+    """A response that a native producer established for the complete request."""
+
+    request: str
+    text: str
+    status: str
+    confidence: Literal["computed", "observed"]
 
 
 def _the_same_call(one: dict[str, Any], other: dict[str, Any]) -> bool:
@@ -109,6 +122,7 @@ class TurnEvidenceCustody:
         self._receipts: list[dict[str, Any]] = []
         self._capability_dispatches: dict[str, str] = {}
         self._solved_answers: dict[str, str] = {}
+        self._complete_answers: dict[str, set[CompleteRuntimeAnswer]] = {}
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
         self._operational_self = ""
@@ -249,6 +263,20 @@ class TurnEvidenceCustody:
             if self._closed or not self._identity_matches():
                 return {}
             return dict(self._solved_answers)
+
+    def record_complete_answer(self, answer: CompleteRuntimeAnswer) -> None:
+        if not (answer.request.strip() and answer.text.strip() and answer.status):
+            return
+        with self._lock:
+            if not self._closed and self._identity_matches():
+                self._complete_answers.setdefault(answer.request, set()).add(answer)
+
+    def complete_answer(self, request: str) -> CompleteRuntimeAnswer | None:
+        with self._lock:
+            answers = self._complete_answers.get(request)
+            if self._closed or not self._identity_matches() or answers is None or len(answers) != 1:
+                return None
+            return next(iter(answers))
 
     def append_generation(self, generation: dict[str, Any]) -> bool:
         """Record that a model generated text for this turn."""
@@ -528,6 +556,7 @@ class TurnEvidenceCustody:
             self._receipts.clear()
             self._capability_dispatches.clear()
             self._solved_answers.clear()
+            self._complete_answers.clear()
             self._runtime_notices.clear()
             self._grounding.clear()
             self._operational_self = ""
@@ -549,6 +578,12 @@ _ACTIVE_CUSTODY: contextvars.ContextVar[TurnEvidenceCustody | None] = contextvar
 
 def current_turn_evidence_custody() -> TurnEvidenceCustody | None:
     return _ACTIVE_CUSTODY.get()
+
+
+def record_complete_runtime_answer(answer: CompleteRuntimeAnswer) -> None:
+    """Retain a native answer under the live turn that established it."""
+    if (custody := current_turn_evidence_custody()) is not None:
+        custody.record_complete_answer(answer)
 
 
 def record_turn_grounding(evidence: Any) -> bool:

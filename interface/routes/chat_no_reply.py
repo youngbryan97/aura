@@ -185,6 +185,46 @@ def no_reply_payload(
     return JSONResponse({**fields, "status": status, **notice}, status_code=status_code, headers=headers)
 
 
+async def recover_complete_runtime_answer(
+    message: str, *, lane: Any, failed_status: str, exchange_id: str | None, session_id: Any = None,
+) -> JSONResponse | None:
+    """Deliver a complete native answer through the ordinary transcript and receipt path."""
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.verify.turn_receipt import current_receipt, record_response_path
+
+    from .chat import _emit_chat_output_receipt
+
+    custody = current_turn_evidence_custody()
+    if custody is None or (session_id and session_id != custody.session_id):
+        return None
+    answer = custody.complete_answer(message)
+    if answer is None:
+        return None
+    if exchange_id:
+        await _chat_preflight._complete_logged_exchange(exchange_id, message, answer.text, record_experience=False)
+    else:
+        await _chat_preflight._log_exchange(message, answer.text, session_id=custody.session_id, record_experience=False)
+    receipt = current_receipt()
+    record_response_path(answer.status, model_generation=bool(custody.generations() or receipt and receipt.model_generation))
+    await _emit_chat_output_receipt(
+        answer.text, cause="chat_response",
+        metadata={"status": answer.status, "path": "native_answer_recovery",
+                  "response_confidence": answer.confidence, "recovered_from": failed_status},
+    )
+    return JSONResponse({
+        "response": answer.text,
+        "status": answer.status,
+        "response_confidence": answer.confidence,
+        "conversation_lane": lane,
+        "live_turn_contract": {
+            "response_authority_kind": "native_runtime_result",
+            "response_authority_proven": True,
+            "semantic_completion_satisfied": True,
+            "recovered_from": failed_status,
+        },
+    })
+
+
 def what_the_runtime_held(
     message: str, *, session_id: Any = None, include_tool_observations: bool = True,
 ) -> str:
@@ -262,7 +302,8 @@ async def what_a_turn_with_no_reply_returns(
 ) -> JSONResponse:
     """The end of a turn her cognitive engine could not serve.
 
-    A grounded answer or an unresolved action stays in the runtime notice.
+    A complete native answer can finish the exchange. Partial evidence or an
+    unresolved action can still accompany a notice.
     A raw tool observation leaves the local language recovery available.
     Its answer is marked "fallback". If recovery cannot answer, the notice
     can still describe what the tools returned.
@@ -271,6 +312,11 @@ async def what_a_turn_with_no_reply_returns(
 
     from . import chat as _chat
 
+    complete = await recover_complete_runtime_answer(
+        original_message, lane=lane, failed_status=status, exchange_id=pending_exchange_id, session_id=session_id,
+    )
+    if complete is not None:
+        return complete
     turn = current_turn()
     interrupted = turn is not None and any(
         receipt["kind"] == "generation_aborted_memory_pressure" and receipt["payload"].get("foreground")
