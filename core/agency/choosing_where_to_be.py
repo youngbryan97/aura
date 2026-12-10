@@ -443,7 +443,7 @@ class _Choosing:
         speed = max(self.speed(0), self.speed(1))
         # Where walls are known on a floor, a still thing is as far as the way round them to it
         # (core/agency/a_way_through.py), not as far as a straight line through them.
-        through = self.way_through if self.way_through is not None and self.way_through.floor and self.way_through.walls \
+        through = self.way_through if self.way_through is not None and self.way_through.floor and self.way_through.obstructions \
             else None
         # A thing she pushes, whose place is on the screen, is got there from behind (core/agency/pushing_a_thing.py).
         pushed = self._a_thing_to_push()
@@ -595,6 +595,15 @@ class _Choosing:
         cells, cell = self.barred
         return (int(thing.x // cell), int(thing.y // cell)) in cells
 
+    def _ground_route_distance(self) -> Callable[[float, float], float] | None:
+        through, mine = self.way_through, self.mine
+        if through is None or mine is None or not through.floor or not through.cell or not through.obstructions:
+            return None
+        tall, wide = self.moves.shape
+        cell = through.cell
+        distances = through.distances_from(float(mine.x), float(mine.y), wide, tall)
+        return lambda x, y: cell * distances.get((math.floor(x / cell), math.floor(y / cell)), math.inf)
+
     def _ground_not_yet_covered(self, line: int | None = None) -> tuple[float, float] | None:
         """Where the rules ask for a place to be gone over, the middle of the nearest part of it her thing has not been over.
 
@@ -613,6 +622,7 @@ class _Choosing:
         covered, cell = self.covered
         tall, wide = self.moves.shape
         columns, rows = max(1, int(wide // cell)), max(1, int(tall // cell))
+        route_distance = self._ground_route_distance()
         heading = (self.hers.last_velocity[0], self.hers.last_velocity[1])
         best = None
         for row in range(rows):
@@ -620,7 +630,9 @@ class _Choosing:
                 if (column, row) in covered or line is not None and (column, row)[line] != int((mine.x, mine.y)[line] // cell):
                     continue
                 x, y = (column + 0.5) * cell, (row + 0.5) * cell
-                far = math.hypot(x - mine.x, y - mine.y)
+                far = route_distance(x, y) if route_distance is not None else math.hypot(x - mine.x, y - mine.y)
+                if math.isinf(far):
+                    continue
                 ahead = (x - mine.x) * heading[0] + (y - mine.y) * heading[1]
                 rank = far - (0.25 * cell if ahead > 0 else 0.0)
                 if best is None or rank < best[0]:
@@ -635,13 +647,16 @@ class _Choosing:
         mx, my = ground.mark_of(float(mine.x), float(mine.y))
         heading = (self.hers.last_velocity[0], self.hers.last_velocity[1])
         size = min(ground.cell)
+        route_distance = self._ground_route_distance()
         best = None
         for column, row in ground.left_to_do():
             x, y = ground.where_to_be_for(column, row)
             if line is not None and abs((x, y)[line] - (mine.x, mine.y)[line]) > size / 2:
                 continue
             cx, cy = ground.middle_of(column, row)
-            far = math.hypot(cx - mx, cy - my)
+            far = route_distance(x, y) if route_distance is not None else math.hypot(cx - mx, cy - my)
+            if math.isinf(far):
+                continue
             ahead = (cx - mx) * heading[0] + (cy - my) * heading[1]
             rank = far - (0.25 * size if ahead > 0 else 0.0)
             if best is None or rank < best[0]:

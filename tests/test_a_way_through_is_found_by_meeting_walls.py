@@ -4,11 +4,13 @@ end. Making straight for it, she presses into the wall for good; finding a way t
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from core.agency.a_way_through import AWayThrough
+from core.agency.choosing_where_to_be import _Choosing
 
 pytestmark = pytest.mark.unit
 
@@ -104,3 +106,60 @@ def test_with_no_wall_met_the_way_is_straight_and_with_none_there_is_none():
     planner.cell = 16.0
     planner.walls = {(c, 5) for c in range(0, 31)}
     assert planner.next_step(100, 40, 100, 200, 480, 320) is None
+
+
+def test_a_seen_object_can_leave_a_passage_and_reopen_the_same_route():
+    planner = AWayThrough(cell=10, walls={(2, 0), (2, 2), (2, 3)}, floor=True)
+    assert planner._shortest((0, 1), (3, 1), 4, 4) == [(1, 1), (2, 1), (3, 1)]
+    route = planner._route
+
+    planner.see_blocking_objects([(20, 10, 30, 20)])
+    assert planner._shortest((0, 1), (3, 1), 4, 4) == []
+    assert math.isinf(planner.way_length(5, 15, 35, 15, 39, 39))
+
+    planner.see_blocking_objects([(0, 30, 10, 40)])
+    assert planner._route is route
+    assert planner._shortest((0, 1), (3, 1), 4, 4) == [(1, 1), (2, 1), (3, 1)]
+    assert planner.way_length(5, 15, 35, 15, 39, 39) == 30.0
+    assert planner.obstructions == {(0, 3), (2, 0), (2, 2), (2, 3)}
+
+
+def test_ground_coverage_resumes_when_the_passage_is_observed_open():
+    planner = AWayThrough(cell=10, walls={(2, 0), (2, 2), (2, 3)}, floor=True)
+    choosing = object.__new__(_Choosing)
+    choosing.mine = SimpleNamespace(x=5, y=15)
+    choosing.moves = SimpleNamespace(shape=(39, 39))
+    choosing.hers = SimpleNamespace(last_velocity=(0, 0))
+    choosing.way_through = planner
+    choosing.covered = ({(x, y) for x in range(3) for y in range(3)} - {(2, 1)}, 10)
+
+    planner.see_blocking_objects([(20, 10, 30, 20)])
+    assert choosing._ground_not_yet_covered() is None
+    planner.see_blocking_objects([])
+    assert choosing._ground_not_yet_covered() == (25.0, 15.0)
+
+
+def test_stopping_at_a_seen_object_leaves_no_wall_in_the_next_observation():
+    planner = AWayThrough()
+    planner.stopped(15, 25, (1, 0), (10, 10), at_observed_object=True)
+    planner.see_blocking_objects([(20, 20, 30, 30)])
+    assert planner.obstructions == {(2, 2)}
+    planner.see_blocking_objects([])
+    assert not planner.obstructions
+
+
+def test_raster_inference_updates_without_overwriting_a_contact_observation():
+    planner = AWayThrough(cell=10, walls={(0, 0)}, wall_colours=[(250, 250, 250)])
+    picture = np.zeros((40, 40, 3), dtype=np.uint8)
+    picture[10:20, 20:30] = 250
+    assert planner.walls_seen(picture, 1.0, 40, 40) == 1
+    assert planner.obstructions == {(0, 0), (2, 1)}
+
+    picture[:] = 0
+    picture[20:30, 10:20] = 250
+    assert planner.walls_seen(picture, 1.0, 40, 40) == 1
+    assert planner.obstructions == {(0, 0), (1, 2)}
+
+    planner.new_screen()
+    assert not planner.obstructions
+    assert not planner.wall_colours

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,9 +51,18 @@ class AWayThrough:
     _route_shape: tuple[int, int, float] | None = field(default=None, init=False, repr=False, compare=False)
     _route_path: tuple[Cell, tuple[Cell, ...]] | None = field(default=None, init=False, repr=False, compare=False)
     _route_walls: frozenset[Cell] = field(default_factory=frozenset, init=False, repr=False, compare=False)
+    _drawn_cells: frozenset[Cell] = field(default_factory=frozenset, init=False, repr=False)
+    _object_cells: frozenset[Cell] = field(default_factory=frozenset, init=False, repr=False)
+
+    @property
+    def obstructions(self) -> frozenset[Cell]:
+        return self._drawn_cells.union(self.walls, self._object_cells)
 
     def new_screen(self) -> None:
         self.walls.clear()
+        self.wall_colours.clear()
+        self._drawn_cells = frozenset()
+        self._object_cells = frozenset()
         self._field = None
         self._path.clear()
         self._route = None
@@ -90,19 +99,8 @@ class AWayThrough:
         self.wall_colours.append(wall)
         return True
 
-    def drawn_like(self, picture: Any, scale: float, thing: Any) -> bool:
-        """A thing she has found in her way: the colour it is drawn in is a wall's, so every wall drawn like it is one,
-        thing or not. Whether a colour was learned."""
-        if picture is None or not scale:
-            return False
-        colour = _colour_at(picture, scale, float(thing.x), float(thing.y))
-        if colour is None or any(_apart(colour, known) <= SAME_COLOUR for known in self.wall_colours):
-            return False
-        self.wall_colours.append(colour)
-        return True
-
     def walls_seen(self, picture: Any, scale: float, wide: float, tall: float) -> int:
-        """Every cell drawn mostly in a wall's colour, marked a wall: how many were."""
+        """Update inferred terrain using the current frame, retaining contact evidence."""
         if picture is None or not scale or not self.cell or not self.wall_colours:
             return 0
         import numpy as np
@@ -112,29 +110,35 @@ class AWayThrough:
         for colour in self.wall_colours:
             near |= np.abs(image - np.array(colour, dtype=np.int16)).max(axis=2) <= SAME_COLOUR
         step = self.cell / scale
-        found = 0
+        drawn = set()
         for cx in range(int(wide // self.cell) + 1):
             for cy in range(int(tall // self.cell) + 1):
                 block = near[int(cy * step):int((cy + 1) * step), int(cx * step):int((cx + 1) * step)]
-                if block.size and block.mean() >= MOSTLY and (cx, cy) not in self.walls:
-                    self.walls.add((cx, cy))
-                    found += 1
+                if block.size and block.mean() >= MOSTLY:
+                    drawn.add((cx, cy))
+        found = len(drawn - self._drawn_cells - self.walls)
+        self._drawn_cells = frozenset(drawn)
         return found
 
-    def a_wall_at(self, box: tuple[float, float, float, float]) -> None:
-        """A thing she knows is in her way, standing over ``box`` (left, top, right, bottom): every cell it covers."""
+    def see_blocking_objects(self, boxes: Iterable[tuple[float, float, float, float]]) -> None:
+        """Replace object footprints with what is present in the current observation."""
         if not self.cell:
             return
-        left, top, right, bottom = box
-        for cx in range(int((left + 1) // self.cell), int((right - 1) // self.cell) + 1):
-            for cy in range(int((top + 1) // self.cell), int((bottom - 1) // self.cell) + 1):
-                self.walls.add((cx, cy))
+        cells = set()
+        for left, top, right, bottom in boxes:
+            if not all(math.isfinite(v) for v in (left, top, right, bottom)) or left >= right or top >= bottom:
+                continue
+            cells.update((cx, cy)
+                         for cx in range(math.floor(left / self.cell), math.ceil(right / self.cell))
+                         for cy in range(math.floor(top / self.cell), math.ceil(bottom / self.cell)))
+        self._object_cells = frozenset(cells)
 
     def ahead_is_a_wall(self, x: float, y: float, way: tuple[float, float], size: tuple[float, float]) -> bool:
         """Whether going ``way`` from (x, y) runs straight into a wall she knows: what holding that key would do."""
-        if not self.walls or not self.cell or not any(way):
+        walls = self.obstructions
+        if not walls or not self.cell or not any(way):
             return False
-        return bool(self._ahead(x, y, way, size) & self.walls)
+        return bool(self._ahead(x, y, way, size) & walls)
 
     def _ahead(self, x: float, y: float, way: tuple[float, float], size: tuple[float, float]) -> set[Cell]:
         """The cells just ahead of her going ``way``, across her own breadth."""
@@ -151,17 +155,20 @@ class AWayThrough:
             cells.add((int(spot[0] // cell), int(spot[1] // cell)))
         return cells
 
-    def stopped(self, x: float, y: float, way: tuple[float, float], size: tuple[float, float]) -> None:
-        """Add a coarse obstruction at the failed crossing.
+    def stopped(self, x: float, y: float, way: tuple[float, float], size: tuple[float, float], *,
+                at_observed_object: bool = False) -> None:
+        """Record an unattributed obstruction at the failed crossing.
 
         The failed move locates an obstruction in its swept footprint. It
         cannot establish that every cell across the footprint is occupied.
-        Record the centerline crossing for routing. Image and object evidence
-        can establish a wall extending into neighboring cells.
+        For an observed object, the current footprint supplies the obstacle.
+        Otherwise record the centerline crossing for routing.
         """
         if not any(way):
             return
         self.cell = self.cell or max(8.0, max(size))
+        if at_observed_object:
+            return
         along = 0 if abs(way[0]) >= abs(way[1]) else 1
         crossing = [x, y]
         crossing[along] += math.copysign((size[along] + self.cell) / 2, way[along])
@@ -172,7 +179,8 @@ class AWayThrough:
         """Where to make for next, on the shortest way from (x, y) to (to_x, to_y) round the walls found: the furthest
         cell along it that can be gone to in a straight line through open cells. None where no wall is known, where she
         is there already, or where there is no way."""
-        if not self.walls or not self.cell:
+        walls = self.obstructions
+        if not walls or not self.cell:
             return None
         start, goal = self._at(x, y), self._at(to_x, to_y)
         if start == goal:
@@ -183,7 +191,7 @@ class AWayThrough:
             return None
         here = (x / self.cell, y / self.cell)
         body = (1.0, 1.0) if size is None else (size[0] / self.cell, size[1] / self.cell)
-        obstacles = SweptBoxes((((cx + 0.5, cy + 0.5), (1.0, 1.0)) for cx, cy in self.walls), body)
+        obstacles = SweptBoxes((((cx + 0.5, cy + 0.5), (1.0, 1.0)) for cx, cy in walls), body)
         furthest = None
         for cell in path:
             middle = (cell[0] + 0.5, cell[1] + 0.5)
@@ -209,18 +217,23 @@ class AWayThrough:
         """How far, in pixels, the shortest way round the walls found is from (x, y) to (to_x, to_y): the straight
         distance where no wall is known, and infinite where the walls found leave no way. Read off the distances from
         her cell to every cell, worked out once each time she comes to a new cell or a wall is found."""
-        if not self.walls or not self.cell:
+        if not self.obstructions or not self.cell:
             return math.hypot(to_x - x, to_y - y)
         start, goal = self._at(x, y), self._at(to_x, to_y)
         if start == goal:
             return math.hypot(to_x - x, to_y - y)
-        columns, rows = max(1, int(wide // self.cell) + 1), max(1, int(tall // self.cell) + 1)
-        far = self._distances(start, columns, rows).get(goal)
+        far = self.distances_from(x, y, wide, tall).get(goal)
         return math.inf if far is None else far * self.cell
+
+    def distances_from(self, x: float, y: float, wide: float, tall: float) -> dict[Cell, float]:
+        """Return distances in grid units for the current origin and obstructions."""
+        columns, rows = max(1, int(wide // self.cell) + 1), max(1, int(tall // self.cell) + 1)
+        return self._distances(self._at(x, y), columns, rows)
 
     def _distances(self, start: Cell, columns: int, rows: int) -> dict[Cell, float]:
         """How far every cell is from ``start``, eight ways round the walls, a corner not cut between two walls."""
-        key = (start, frozenset(self.walls), columns, rows)
+        walls = self.obstructions
+        key = (start, walls, columns, rows)
         if self._field is not None and self._field[0] == key:
             return self._field[1]
         far: dict[Cell, float] = {start: 0.0}
@@ -229,7 +242,7 @@ class AWayThrough:
             cost, here = heapq.heappop(frontier)
             if cost > far.get(here, math.inf):
                 continue
-            for there, step in self._neighbors(here, columns, rows):
+            for there, step in self._neighbors(here, columns, rows, walls):
                 distance = cost + step
                 if distance < far.get(there, math.inf):
                     far[there] = distance
@@ -242,7 +255,7 @@ class AWayThrough:
         and it is not plainly longer than the shortest. Two ways of about one length, chosen afresh each picture, turn
         her back and forth between them and she goes neither (offline 2026-10-11, up and down at the foot of a wall).
         A wall found anywhere, by being stopped or by seeing it, and the way is chosen again."""
-        walls = frozenset(self.walls)
+        walls = self.obstructions
         if self._path and new and self._path[-1] == goal and self._path_walls == walls:
             near = [i for i, cell in enumerate(self._path) if max(abs(cell[0] - start[0]), abs(cell[1] - start[1])) <= 1]
             if near:
@@ -257,22 +270,24 @@ class AWayThrough:
     def _at(self, x: float, y: float) -> Cell:
         return int(x // self.cell), int(y // self.cell)
 
-    def _neighbors(self, here: Cell, columns: int, rows: int) -> Iterator[tuple[Cell, float]]:
+    def _neighbors(self, here: Cell, columns: int, rows: int,
+                   walls: frozenset[Cell] | None = None) -> Iterator[tuple[Cell, float]]:
+        walls = self.obstructions if walls is None else walls
         x, y = here
         for dx, dy, cost in _STEPS:
             there = x + dx, y + dy
-            if not _within(there, columns, rows) or there in self.walls:
+            if not _within(there, columns, rows) or there in walls:
                 continue
-            if dx and dy and ((x + dx, y) in self.walls or (x, y + dy) in self.walls):
+            if dx and dy and ((x + dx, y) in walls or (x, y + dy) in walls):
                 continue
             yield there, cost
 
     def _shortest(self, start: Cell, goal: Cell, columns: int, rows: int) -> list[Cell]:
         """Repair the previous search using only edges affected by changed cells."""
-        if not _within(start, columns, rows) or not _within(goal, columns, rows) or goal in self.walls:
+        walls = self.obstructions
+        if not _within(start, columns, rows) or not _within(goal, columns, rows) or goal in walls:
             return []
         shape = columns, rows, self.cell
-        walls = frozenset(self.walls)
 
         def adjacent(here: Cell) -> Iterator[Cell]:
             x, y = here
@@ -282,17 +297,18 @@ class AWayThrough:
                     yield cell
 
         route = self._route
+        previous_walls, self._route_walls = self._route_walls, walls
         if route is None or self._route_shape != shape or route.goal != goal:
-            route = IncrementalRoutes(goal, lambda here: self._neighbors(here, columns, rows), adjacent, _grid_distance)
+            route = IncrementalRoutes(goal, lambda here: self._neighbors(here, columns, rows, self._route_walls),
+                                      adjacent, _grid_distance)
             self._route = route
             self._route_shape = shape
             self._route_path = None
-        elif walls != self._route_walls:
+        elif walls != previous_walls:
             # Entry into a changed cell and diagonals past its corners share
             # this same neighborhood of possible edge sources.
-            route.changed({source for cell in walls ^ self._route_walls for source in adjacent(cell)})
+            route.changed({source for cell in walls ^ previous_walls for source in adjacent(cell)})
             self._route_path = None
-        self._route_walls = walls
         if self._route_path is None or self._route_path[0] != start:
             self._route_path = start, tuple(route.path(start) or ())
         return list(self._route_path[1])

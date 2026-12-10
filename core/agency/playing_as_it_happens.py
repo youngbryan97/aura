@@ -348,7 +348,7 @@ class _Run:
     #: The way held, where her thing was, and since when, while it stays put under it.
     stuck: tuple[str, float, float, float] | None = None
     #: The place she is making for, the nearest she has got to it, and since when.
-    making_for: tuple[tuple[int, int], float, float, int] | None = None
+    making_for: tuple[tuple[int, int], float, float, frozenset[tuple[int, int]]] | None = None
     #: The walls she has been stopped by on this screen, and the way round them (core/agency/a_way_through.py).
     way_through: Any = None
     control_probe_retries: int = 0
@@ -771,13 +771,10 @@ def _what_she_plays_for(run: _Run, choosing: _Choosing, moves: WhatMoves, hers: 
                    and who.of(thing).name == FRIENDLY)
     run.allies.saw(threats, allies)
     choosing.allies, choosing.allies_here = run.allies, allies
-    # What she has found is in her way stands in the way of every plan to go round it (core/agency/a_way_through.py):
-    # each thing of a kind that stopped her is a wall over all it covers, before she has bumped into the rest of it.
-    for thing in things:
-        if run.way_through.cell and who.of(thing).name == IN_HER_WAY:
-            run.way_through.a_wall_at(thing.box())
-            if run.way_through.drawn_like(run.picture, moves.scale, thing):
-                run.walls_seen_at = -math.inf
+    run.way_through.see_blocking_objects(
+        thing.box() for thing in things if thing.seen == at and not thing.moved
+        and (role := who.of(thing)).sure and role.name == IN_HER_WAY
+    )
     choosing.seconds_left = run.pressures.seconds_left()
     choosing.caution *= goes.care(at, choosing.seconds_left)
     choosing.plays_for, choosing.who = goes, who

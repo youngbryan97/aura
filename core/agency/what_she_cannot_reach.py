@@ -51,11 +51,10 @@ def out_of_her_reach(run: Any, choosing: Any, at: float) -> list[str]:
     (gx, gy), why, _aim = choosing.target()
     if why in ("meet", "cover") and gx is not None and gy is not None:
         place, far = (int(gx // cell), int(gy // cell)), math.hypot(gx - mine.x, gy - mine.y)
-        walls = len(through.walls) if through is not None else 0
+        walls = through.obstructions if through is not None else frozenset()
         if through is not None and walls:
             far = through.way_length(float(mine.x), float(mine.y), gx, gy, wide, tall)
         if math.isinf(far):
-            run.barred.add(place)
             run.making_for = None
         elif (run.making_for is None or run.making_for[0] != place or far < run.making_for[1] - 0.25 * cell
                 or walls != run.making_for[3]):
@@ -84,14 +83,17 @@ def out_of_her_reach(run: Any, choosing: Any, at: float) -> list[str]:
         return said
     # What she was stopped by, where it is a thing on the screen, is a thing in her way (core/agency/who_is_who.py).
     who = getattr(run, "who", None)
-    if who is not None:
-        who.stopped(mine, way, choosing.moves.things.values())
+    others = [thing for thing in choosing.moves.things.values()
+              if thing.number != mine.number and thing.seen == at] if who is not None or through is not None else []
+    blocker = who.stopped(mine, way, others) if who is not None else None
     if through is not None:
-        through.stopped(float(mine.x), float(mine.y), way, (float(mine.w), float(mine.h)))
+        through.stopped(float(mine.x), float(mine.y), way, (float(mine.w), float(mine.h)),
+                        at_observed_object=blocker is not None)
         # What stopped her, seen: every cell drawn in its colour is a wall too.
-        others = [t for t in choosing.moves.things.values() if t.number != mine.number]
-        if through.a_wall_colour(getattr(run, "picture", None), choosing.moves.scale, float(mine.x), float(mine.y), way,
-                                 (float(mine.w), float(mine.h)), others):
+        if blocker is None and through.a_wall_colour(
+            getattr(run, "picture", None), choosing.moves.scale, float(mine.x), float(mine.y), way,
+            (float(mine.w), float(mine.h)), others,
+        ):
             through.walls_seen(run.picture, choosing.moves.scale, wide, tall)
         run.stuck = None
         return said
