@@ -2495,9 +2495,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         self._mlx_client = None
         self._initialized = False
         self._init_error = None
-        self._cached_identity_prompt: str | None = None
-        self._identity_prompt_time: float = 0.0
-        self._identity_prompt_state_key: tuple[Any, ...] | None = None
         self._cortex_recovery_in_progress: bool = False
         self._last_cortex_check: float = 0.0
         self._cortex_recovery_attempts: int = 0
@@ -8000,19 +7997,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             self._say_when_the_thinking_ate_the_answer(label, origin, cleaned)
             return self._strip_silence(cleaned)
         return None
-
-    #: State the identity prompt is built FROM. ContextAssembler reads far
-    #: more than the six fields the old key covered — personality, goals,
-    #: beliefs, memory, governance, permissions — so a change in any of them
-    #: left the cached prompt describing a state that had moved on, for up to
-    #: a minute of live conversation. Fingerprinting the assembler's own output
-    #: would defeat the cache (you must build it to hash it), so the key is
-    #: the ASSEMBLER'S declared inputs plus a coarse content digest of the
-    #: state graph.
-    _IDENTITY_CACHE_FIELDS = (
-        "version",
-        "updated_at",
-    )
 
     def _living_mind_token_budget(self, prompt: str, explicit: int | None) -> int:
         """How much of the context window living-mind scaffold may occupy.

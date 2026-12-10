@@ -16,9 +16,7 @@ import math
 logger = logging.getLogger("Aura.InferenceGate")
 
 import copy
-import hashlib
 import re
-import time
 from typing import Any
 
 from core.brain.living_mind_context import (
@@ -51,48 +49,6 @@ def _prefill_ceiling_chars(answer_tokens: int = 0) -> int:
 class _BuildsAndFitsThePrompt:
     """Lifted whole from InferenceGate; see inference_gate.py."""
 
-    @classmethod
-    def _identity_prompt_cache_key(cls, state: Any) -> tuple[Any, ...] | None:
-        """A key that changes whenever the prompt would.
-
-        Best effort by construction: anything unhashable or unreadable makes
-        this return None, and a None key means "do not reuse", which is the
-        safe direction — a rebuilt prompt costs milliseconds and a stale one
-        describes the wrong mind.
-        """
-        # Imported here rather than at module level: the module these
-        # came from imports this one to build the class. A call-time
-        # import also still sees a test's patch of the original.
-        try:
-            parts: list[Any] = [id(state)]
-            for field in cls._IDENTITY_CACHE_FIELDS:
-                parts.append(repr(getattr(state, field, None)))
-            # The sections the assembler actually reads. A digest, so a long
-            # working memory does not make the key enormous, and content-based
-            # so an in-place mutation that leaves `version` untouched still
-            # invalidates.
-            digest = hashlib.sha256()
-            for section in (
-                "cognition",
-                "affect",
-                "motivation",
-                "soma",
-                "identity",
-                "governance",
-                "permissions",
-            ):
-                value = getattr(state, section, None)
-                if value is None:
-                    digest.update(b"\x00")
-                    continue
-                snapshot = getattr(value, "__dict__", None)
-                digest.update(repr(sorted(snapshot.items()) if isinstance(snapshot, dict) else value).encode("utf-8", "ignore"))
-            parts.append(digest.hexdigest())
-            return tuple(parts)
-        except (AttributeError, TypeError, ValueError, RecursionError) as exc:
-            logger.debug("Identity prompt cache key unavailable: %s", exc)
-            return None
-
     def _system_text_for(self, brief: str, origin: str, is_background: bool) -> str:
         """The system text the gate writes for a dispatch that brought no messages of its own.
 
@@ -107,22 +63,14 @@ class _BuildsAndFitsThePrompt:
         return self._build_system_prompt(brief)
 
     def _build_system_prompt(self, brief: str = "") -> str:
-        """Build Aura's full identity system prompt.
-
-        Pulls from ContextAssembler if AuraState is available, otherwise
-        falls back to the static identity prompt. Caches for 60s to avoid
-        rebuilding on every message in rapid conversation.
-        """
+        """Assemble live evidence under the caller's current request context."""
         from .inference_gate import (
             _INFERENCE_RECOVERABLE_ERRORS,
             _record_inference_degradation,
         )
 
-        now = time.monotonic()
-        base = ""
-        state = None
-        state_key: tuple[Any, ...] | None = None
         try:
+            from core.brain.llm.context_assembler import ContextAssembler
             from core.container import ServiceContainer
 
             repo = ServiceContainer.get("state_repository", default=None)
@@ -132,53 +80,24 @@ class _BuildsAndFitsThePrompt:
                 if repo is not None
                 else None
             )
-            if state is not None:
-                state_key = self._identity_prompt_cache_key(state)
+            if state is None:
+                raise ValueError("No live state available")
+            # The assembler reads current consent, scoped memories and
+            # services in addition to state. Render those in this call,
+            # including a fresh provenance envelope for its content.
+            base = ContextAssembler.build_system_prompt(state)
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             _record_inference_degradation(
                 exc,
-                action="continued identity prompt assembly without cached live state",
+                action="continued prompt assembly with base system prompt only",
             )
-
-        # Reuse only a prompt built from the same live-state revision. A
-        # time-only cache can describe the previous objective or affect for up
-        # to a minute, causing state/process desynchronization in live chat.
-        if (
-            self._cached_identity_prompt
-            and state_key is not None
-            and state_key == self._identity_prompt_state_key
-            and (now - self._identity_prompt_time) < 60.0
-        ):
-            base = self._cached_identity_prompt
-        else:
-            # Try the full ContextAssembler path (includes affect, personality, etc.)
             try:
-                if state is None:
-                    raise ValueError("No cached state available")
-                from core.brain.llm.context_assembler import ContextAssembler
+                from core.brain.aura_persona import AURA_IDENTITY
+                from core.synthesis import get_identity_lock
 
-                base = ContextAssembler.build_system_prompt(state)
-                self._cached_identity_prompt = base
-                self._identity_prompt_time = now
-                self._identity_prompt_state_key = state_key
-                logger.debug("Built full identity system prompt (len=%d)", len(base))
-            except _INFERENCE_RECOVERABLE_ERRORS as e:
-                _record_inference_degradation(
-                    e,
-                    action="continued prompt assembly with base system prompt only",
-                )
-                logger.debug("ContextAssembler unavailable (%s), using static identity", e)
-                # Fallback: Use the static identity prompt
-                try:
-                    from core.brain.aura_persona import AURA_IDENTITY
-                    from core.synthesis import get_identity_lock
-
-                    base = f"{get_identity_lock()}\n\n{AURA_IDENTITY}"
-                    self._cached_identity_prompt = base
-                    self._identity_prompt_time = now
-                    self._identity_prompt_state_key = None
-                except _INFERENCE_RECOVERABLE_ERRORS:
-                    base = "Aura Luna is the local cognitive runtime."
+                base = f"{get_identity_lock()}\n\n{AURA_IDENTITY}"
+            except _INFERENCE_RECOVERABLE_ERRORS:
+                base = "Aura Luna is the local cognitive runtime."
 
         # Append the cognitive brief if provided. The brief is internal
         # cognition output, but it still crosses into system-instruction

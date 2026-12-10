@@ -90,6 +90,8 @@ def relational_memory_allows(user_id: str, kind: str, operation: str) -> bool:
 
     With no authority to ask there is no refusal on record either, and she remembers people as anyone does.
     """
+    if not user_id:
+        return False
     try:
         authority = service_access.optional_service("relational_memory", default=None)
         if authority is None or not hasattr(authority, "allows"):
@@ -158,7 +160,8 @@ async def record_shared_ground_callbacks(
 
 
 def build_conversational_context_blocks(state: Any, objective: str = "") -> list[str]:
-    user_id = resolve_primary_user_id(state)
+    user_id = (current_relational_principal() if relational_principal_scope_is_bound()
+               else resolve_primary_user_id(state))
     priority_blocks: list[str] = []
     blocks: list[str] = []
 

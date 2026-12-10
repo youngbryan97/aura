@@ -85,8 +85,6 @@ class TestConversationStatus:
         gate._mlx_client = None
         gate._initialized = False
         gate._init_error = None
-        gate._cached_identity_prompt = None
-        gate._identity_prompt_time = 0.0
         gate._cloud_backoff_until = 0.0
         gate._cortex_recovery_in_progress = False
         gate._last_cortex_check = 0.0
@@ -210,8 +208,6 @@ class TestCortexRecovery:
         gate._created_at = time.monotonic()
         gate._initialized = True
         gate._init_error = None
-        gate._cached_identity_prompt = None
-        gate._identity_prompt_time = 0.0
         gate._cloud_backoff_until = 0.0
         gate._cortex_recovery_in_progress = False
         gate._last_cortex_check = 0.0

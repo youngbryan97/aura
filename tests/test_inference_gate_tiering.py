@@ -280,58 +280,44 @@ def test_build_messages_uses_canonical_state_without_mutating_working_memory(mon
     assert messages[-1] == {"role": "user", "content": "new objective"}
 
 
-def test_system_prompt_cache_tracks_live_state_revision(monkeypatch):
+def test_system_prompt_reads_current_principal_and_consent_under_one_live_state(monkeypatch):
+    from core.runtime.principal_context import relational_principal_scope
+
     state = AuraState.default()
-    state.cognition.current_objective = "first objective"
+    state.cognition.current_origin = "user"
+    state.cognition.current_objective = "Keep our current discussion in view"
     repo = SimpleNamespace(_current=state)
+    granted = {"local-a": "first person's retained detail", "local-b": "second person's retained detail"}
     original_get = ServiceContainer.get
 
-    def _get(name, default=None):
+    def get(name, default=None):
         if name == "state_repository":
             return repo
+        if name == "relational_memory":
+            return SimpleNamespace(
+                prompt_block=lambda agent: granted.get(agent, ""),
+                allows=lambda agent, kind, operation: agent in granted,
+            )
+        if name == "other_agent_model":
+            return SimpleNamespace(active_agent_id="local-a")
+        if name == "conversational_profiler":
+            return SimpleNamespace(get_context_injection=lambda agent: f"Profile for {agent}")
         return original_get(name, default)
 
-    monkeypatch.setattr(ServiceContainer, "get", staticmethod(_get))
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(get))
     gate = InferenceGate()
-
-    first = gate._build_system_prompt()
-    first_key = gate._identity_prompt_state_key
-    state.cognition.current_objective = "second objective"
-    second = gate._build_system_prompt()
-    second_key = gate._identity_prompt_state_key
-
-    assert first
-    assert second
-    assert first_key is not None
-    assert second_key is not None
-    # The contract is that the key CHANGES when the state the prompt is built
-    # from changes — not that a particular field sits at a particular index.
-    # Asserting the position pinned the old six-field tuple, which is what let
-    # personality, goals, beliefs, memory and permissions change without
-    # invalidating the cache.
-    assert second_key != first_key
-
-
-def test_the_identity_cache_key_covers_more_than_objective_and_affect(monkeypatch):
-    """Every section ContextAssembler reads has to invalidate the cache."""
-    state = AuraState.default()
-
-    baseline = InferenceGate._identity_prompt_cache_key(state)
-    assert baseline is not None
-
-    state.motivation.__dict__["_cache_probe"] = "changed"
-    assert InferenceGate._identity_prompt_cache_key(state) != baseline
-
-
-def test_an_unreadable_state_yields_no_cache_key():
-    """No key means do not reuse, which is the safe direction: a rebuilt
-    prompt costs milliseconds and a stale one describes the wrong mind."""
-
-    class _Hostile:
-        def __getattr__(self, name):
-            raise TypeError("unreadable")
-
-    assert InferenceGate._identity_prompt_cache_key(_Hostile()) is None
+    with relational_principal_scope("local-a"):
+        assert granted["local-a"] in gate._build_system_prompt()
+    with relational_principal_scope("local-b"):
+        second = gate._build_system_prompt()
+        assert granted["local-b"] in second and granted["local-a"] not in second
+        assert "Profile for local-b" in second and "Profile for local-a" not in second
+        revoked = granted.pop("local-b")
+        current = gate._build_system_prompt()
+        assert revoked not in current and "Profile for local-b" not in current
+    with relational_principal_scope(""):
+        anonymous = gate._build_system_prompt()
+        assert granted["local-a"] not in anonymous and "Profile for local-a" not in anonymous
 
 
 class CallProbe:

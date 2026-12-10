@@ -1246,7 +1246,8 @@ class ContextAssembler(_BuildsThePromptBlocks):
             )
 
             estimator = ServiceContainer.get("other_agent_model", default=None)
-            if relational_principal_scope_is_bound():
+            principal_bound = relational_principal_scope_is_bound()
+            if principal_bound:
                 bound_agent = current_relational_principal()
             situation_frame = response_mods.get(
                 "cognitive_situation_frame"
@@ -1263,7 +1264,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
                 )[:160]
             # Theory-of-mind colour may run on a hint: it is a model of who she
             # is talking to, not a disclosure of what someone told her.
-            tom_agent = bound_agent or hinted_agent
+            tom_agent = bound_agent if principal_bound else hinted_agent
             if (
                 not cognitive_situation_context
                 and estimator
@@ -1333,7 +1334,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
             record_degradation('context_assembler', _e)
             logger.debug("DiscourseState injection failed (non-critical): %s", _e)
 
-        # A cached identity prompt has no current utterance to bind work to.
+        # Without a current utterance there is no request to bind work to.
         for index, block in enumerate(
             build_conversational_context_blocks(state, objective=turn_text)
         ):
