@@ -96,3 +96,20 @@ Scores below include completed rounds and any still-open round. The earlier fina
 Median capture rate across the 18 primary runs was 16.2 to 16.0 frames per second. It fell from 12.0 to 9.9 in the four general held-out games and rose from 12.3 to 16.1 in the four other held-out games. These runs establish the observed mix of gains and regressions. The effects of collision handling and frame rate require a controlled comparison.
 
 The original candidate passed 1,496 related tests and failed 15. A rerun on the parent reproduced all 15 failures. Twelve of them came from calibration in the finite observation area and now pass with [the calibration repair](https://github.com/youngbryan97/aura/commit/f56684527). The other failures were browser checks for brawling, charge release, and timed input. Lint, layering, retained-world checks, and smoke passed on the original candidate.
+
+### First-contact and observed-support comparison
+
+The frozen refinement `06e28dcb3` resolves the earliest swept contact and slides along its face. It also forecasts a fall after leaving a surface when the surface and local gravity were measured. We repeated all 18 primary screen-only runs with the same worlds, seeds, and 60-second budgets. Each cell lists seeds 1, 2, and 3 in order.
+
+| World | Baseline score | Refined score | Baseline losses | Refined losses |
+| --- | --- | --- | --- | --- |
+| Rooms | 0, 0, 0 | 0, 0, 10 | 0, 0, 0 | 0, 0, 0 |
+| Posts | 0, 1, 0 | 1, 1, 0 | 30, 47, 34 | 1, 50, 30 |
+| Steps | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| Switch | 1, 5, 2 | 7, 3, 2 | 0, 0, 0 | 0, 0, 0 |
+| Stomp | 3, 6, 11 | 9, 11, 9 | 21, 18, 13 | 13, 16, 14 |
+| Jump | 17, 12, 18 | 9, 11, 12 | 12, 17, 9 | 21, 18, 15 |
+
+Stomp recovered the first candidate's score losses on two seeds and improved survival on those seeds. Steps still had no scored progress. Jump scored lower and lost more lives on each seed. Median capture rate was 14.9 frames per second against 16.2 for the baseline. Jump's median capture rate rose from 17.1 to 18.5, so slower capture alone cannot account for that world's regression.
+
+The integrated code also limits obstacles to current observations, reuses broad-phase candidates across one slide, and lets a forecast guide movement when it shows progress beyond a known obstruction. Those changes have geometry and integration tests. The paired gameplay table describes the frozen refinement. The earlier held-out table describes the original candidate. They measure different revisions.
