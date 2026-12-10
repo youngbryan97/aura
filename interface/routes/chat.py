@@ -8325,13 +8325,14 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             return metadata or None
 
         async def _run_desktop_objective_tracked(
-            message: str, *, cognitive_reply: str, her_reply_first: bool = False, her_reply_stands: bool = False
+            message: str, *, cognitive_reply: str, her_reply_first: bool = False, her_reply_stands: bool = False,
+            retained_board: Any = None,
         ) -> dict[str, Any] | None:
             """Forwards to the lifted _lifted_run_desktop_objective_tracked."""
             return await _lifted_run_desktop_objective_tracked(
                 message=message,
                 cognitive_reply=cognitive_reply, her_reply_first=her_reply_first, her_reply_stands=her_reply_stands,
-                _desktop_exec_state=_desktop_exec_state,
+                retained_board=retained_board, _desktop_exec_state=_desktop_exec_state,
                 conversation_only_surface=conversation_only_surface,
                 pending_exchange_id=pending_exchange_id,
             )
@@ -9319,6 +9320,25 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 on_admitted=watch_work_delivery,
             )
         )
+        if (not taken_up and not is_benchmark and not conversation_only_surface
+                and not _qualified_state_serialization_owner and not body.attachments
+                and _chat_carrying_out.typed_by_them(body) == _semantic_user_message.strip()):
+            resumed = await asyncio.to_thread(_chat_desktop_objective._interrupted_board_for, _semantic_user_message)
+            if resumed is not None:
+                app, goal = resumed
+                if goal is None:
+                    return await _finalize_fastpath(
+                        f"I couldn't verify that the game I stopped in {app} is still open.",
+                        status="desktop_objective_resume_unavailable",
+                    )
+                executed = await _run_desktop_objective_tracked(
+                    _semantic_user_message, cognitive_reply="", retained_board=goal,
+                )
+                return await _finalize_fastpath(
+                    str((executed or {}).get("response") or f"I couldn't confirm the game resumed in {app}."),
+                    status=str((executed or {}).get("status") or "desktop_objective_resume_unavailable"),
+                )
+
         if not _qualified_state_serialization_owner and not taken_up:
             try:
                 (

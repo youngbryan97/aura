@@ -87,3 +87,48 @@ def test_live_followup_cannot_bypass_cognition_into_desktop_execution():
     from interface.routes.chat import _desktop_objective_self_sufficient_without_cognitive_text
 
     assert not _desktop_objective_self_sufficient_without_cognitive_text(DISCUSSION[0])
+
+
+
+@pytest.mark.asyncio
+async def test_resume_reaches_governed_existing_board_without_a_second_read(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.runtime.what_this_turn_asks import Asked, hold, in_request_reading
+    from core.state.stopping_and_starting_again import WhyItStopped
+    from interface.routes import chat_desktop_objective as route
+
+    message = "Sorry. Continue on. Keep playing"
+    app = "Example Board"
+    window = SimpleNamespace(owner=app, pid=12, number=34)
+    monkeypatch.setattr("core.memory.what_she_was_asked_to_keep.the_owner_is_speaking", lambda: True)
+    monkeypatch.setattr("core.runtime.watched_goal._an_application_here", lambda *_a, **_k: "")
+    monkeypatch.setattr("core.state.stopping_and_starting_again.latest_resumable",
+                        lambda reason: SimpleNamespace(what=f"her game in {app}") if reason is WhyItStopped.SOMEONE_CAME else None)
+    monkeypatch.setattr("core.capabilities.window_server.window_of", lambda name: window if name == app else None)
+    monkeypatch.setattr("core.skills.retained_board_session.kept_for",
+                        lambda key: ((12, 34), {"target_app": app, "practice": True}) if key == app.casefold() else None)
+    run = AsyncMock(return_value={"ok": False, "status": "require_fresh_user_auth"})
+    monkeypatch.setattr(route._chat_capability_inventory, "_execute_governed_live_skill", run)
+    monkeypatch.setattr("core.skills.watching_together.stop_for_the_next", AsyncMock())
+    with in_request_reading():
+        hold(Asked(said=message, effect="resume", decision="act"))
+        target, goal = route._interrupted_board_for(message)
+        assert target == app and goal.resume
+        answer = await route._execute_desktop_objective_from_chat(message, cognitive_reply="", retained_board=goal)
+        assert answer["status"] == "approval_required"
+        skill, params = run.await_args.args
+        assert skill == "desktop_task"
+        [step] = params["steps"]
+        assert step["action"] == "pursue_on_screen"
+        selected = json.loads(step["target"])
+        assert selected["resume"] is True and selected["target_app"] == app
+
+        window.number = 55
+        assert route._interrupted_board_for(message) == (app, None)
+        hold(Asked(said=message, effect="resume", decision="act", request_id="other-work"))
+        assert route._interrupted_board_for(message) is None
+        hold(Asked(said=message, effect="resume", decision="act"))
+        monkeypatch.setattr("core.memory.what_she_was_asked_to_keep.the_owner_is_speaking", lambda: False)
+        assert route._interrupted_board_for(message) is None

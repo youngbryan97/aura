@@ -45,6 +45,7 @@ async def _lifted_run_desktop_objective_tracked(
     message: str, *, cognitive_reply: str,
     her_reply_first: bool = False,
     her_reply_stands: bool = False,
+    retained_board: Any = None,
     _desktop_exec_state: Any,
     conversation_only_surface: Any,
     pending_exchange_id: Any,
@@ -82,8 +83,10 @@ async def _lifted_run_desktop_objective_tracked(
         # and the door after her reply served the first run's empty response over it.
         return None if first.get("status") in _HANDED_TO_HER_TURN else first
     _desktop_exec_state["attempted"] = True
+    options = {"retained_board": retained_board} if retained_board is not None else {}
     executed = await _chat_desktop_objective._execute_desktop_objective_from_chat(
-        message, cognitive_reply=cognitive_reply, her_reply_first=her_reply_first, her_reply_stands=her_reply_stands
+        message, cognitive_reply=cognitive_reply, her_reply_first=her_reply_first, her_reply_stands=her_reply_stands,
+        **options,
     )
     if isinstance(executed, dict):
         _desktop_exec_state["executed"] = executed

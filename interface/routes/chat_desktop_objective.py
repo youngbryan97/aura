@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from core.runtime.watched_goal import WatchedGoal
 from interface.routes.chat_common import (  # noqa: E402
     _CHAT_BLOCKING_PREFLIGHT_TIMEOUT_S,  # noqa: F401
     _CHAT_RECOVERABLE_ERRORS,  # noqa: F401
@@ -29,6 +31,7 @@ from interface.routes import chat_capability_inventory as _chat_capability_inven
 from interface.routes import chat_desktop_repair as _chat_desktop_repair
 from interface.routes import chat_preflight as _chat_preflight
 import asyncio
+import json
 import re
 import time
 import uuid
@@ -142,6 +145,46 @@ def _the_task_this_turn_answers(said: str) -> str:
     logger.info("this turn goes on with a desktop task that waited on them (read as %s, %.2f)", read.effect, read.sure)
     return waiting.what[len(WAITS_ON_THEM):]
 
+
+
+def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
+    """Resolve an unnamed continuation against the owner's retained board."""
+    from dataclasses import replace
+
+    from core.capabilities import window_server
+    from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
+    from core.runtime.watched_goal import read_watched_goal
+    from core.runtime.what_this_turn_asks import asked_by
+    from core.skills.retained_board_session import kept_for
+    from core.skills.watching_together import watching_with
+    from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
+
+    asked = asked_by(said)
+    if not the_owner_is_speaking() or asked is None or not asked.acts or asked.effect != "resume" or asked.request_id:
+        return None
+    if watching_with() or not _asks_to_watch(said) or _blocks_consequential_desktop_execution(said):
+        return None
+    watched = read_watched_goal(said)
+    if watched is None or watched.target_app or watched.where or watched.detail.get("trip"):
+        return None
+    waiting = latest_resumable(WhyItStopped.SOMEONE_CAME)
+    if waiting is None:
+        return None
+    # Older checkpoints named their interrupted game in the record's key.
+    # The checkpoint and owning window must both confirm that target.
+    prefix = "her game in "
+    if not waiting.what.startswith(prefix):
+        return None
+    app = waiting.what[len(prefix):]
+    if not app:
+        return None
+    window = window_server.window_of(app)
+    retained = kept_for(window.owner.casefold()) if window is not None else None
+    if retained is None or retained[0] != (window.pid, window.number):
+        return app, None
+    if retained[1].get("target_app") != app or retained[1].get("practice") is not True:
+        return None
+    return app, replace(watched, target_app=app, resume=True)
 
 def _her_tool_names() -> list[str]:
     """The names of the tools she has, as the capability engine holds them; none where it is not running."""
@@ -360,6 +403,7 @@ async def _execute_desktop_objective_from_chat(
     cognitive_reply: str,
     her_reply_first: bool = False,
     her_reply_stands: bool = False,
+    retained_board: WatchedGoal | None = None,
 ) -> dict[str, Any] | None:
     """Execute a desktop objective through the generic desktop_task skill.
 
@@ -373,8 +417,10 @@ async def _execute_desktop_objective_from_chat(
         )
         return None
     # A turn that answers what a stopped task of hers asked them goes on with that task, its words added to the task's.
-    answered = await asyncio.to_thread(_the_task_this_turn_answers, user_message)
-    if not answered and not (await asyncio.to_thread(_chat_preflight._looks_like_desktop_objective, user_message)):
+    answered = "" if retained_board else await asyncio.to_thread(_the_task_this_turn_answers, user_message)
+    if retained_board is None and not answered and not (await asyncio.to_thread(
+        _chat_preflight._looks_like_desktop_objective, user_message,
+    )):
         return None
 
     # When this turn's work begins, so a report can only draw on records this
@@ -388,10 +434,20 @@ async def _execute_desktop_objective_from_chat(
     # explicit callers can still opt into model synthesis by invoking
     # desktop_task directly with allow_desktop_task_model_synthesis=True.
     allow_research_synthesis = False
+    steps = []
+    if retained_board is not None:
+        target = retained_board.as_target()
+        now = time.monotonic()
+        target["deadline_at"] = now + retained_board.max_seconds
+        target["finish_by"] = now + target["finishing_seconds"]
+        steps.append({
+            "action": "pursue_on_screen", "target": json.dumps(target), "critical": True,
+            "reason": "Resume the retained game", "expect": "The same game continues",
+        })
     action_expectation = _desktop_task_action_expectation(objective)
     desktop_params = {
         "objective": objective,
-        "steps": [],
+        "steps": steps,
         "desktop_execution_contract": True,
         "allow_heuristic_desktop_plan": True,
         "disable_outer_skill_retry": True,
@@ -406,7 +462,7 @@ async def _execute_desktop_objective_from_chat(
     }
     if her_reply_first:
         _say_before_working_a_page(objective, cognitive_reply)
-    if _asks_to_watch(objective):
+    if retained_board is not None or _asks_to_watch(objective):
         # Asked to watch something else while something plays: it is stopped first (watching_together.stop_for_the_next).
         from core.skills.watching_together import stop_for_the_next
 
@@ -486,6 +542,8 @@ async def _execute_desktop_objective_from_chat(
         # Stopped for want of being told something: what she asks is hers, held to the task's steps as every reply of
         # this lane is.
         await asyncio.to_thread(_kept_until_they_answer, objective, need)
+        if retained_board is not None:
+            return {"ok": False, "status": "desktop_objective_needs_person", "response": need, "result": result}
         told = await _her_turn_on_where_she_stopped(objective, need)
         if told:
             told = await _what_her_steps_leave(objective, told, result.get("receipts"))
@@ -496,7 +554,7 @@ async def _execute_desktop_objective_from_chat(
         # move(s) of mine and 20 of theirs; it ended over", then every line she had said as she played, again). Handed
         # on with no reply, the turn found none: this lane is the one that answers a desktop objective.
         record = str(result.get("evidence") or "").strip()
-        told = await _her_account_of_a_game(objective, record)
+        told = "" if retained_board is not None else await _her_account_of_a_game(objective, record)
         # Held to the task's steps as every reply of this lane is. LIVE 23 November 2026, a game that ended at no move
         # was told as "I'm looking at an empty white screen ... Let me click on the En Croissant icon", none of it done.
         if told:
@@ -507,7 +565,7 @@ async def _execute_desktop_objective_from_chat(
         return {"ok": bool(result.get("ok")),
                 "status": "desktop_objective_completed" if result.get("ok") else "desktop_objective_failed",
                 "response": told or record, "result": result}
-    if not her_reply_first and _what_it_came_to_goes_to_her_turn(result, objective):
+    if retained_board is None and not her_reply_first and _what_it_came_to_goes_to_her_turn(result, objective):
         # The same for a step that did not complete: what it came to is beside her turn, and the answer is hers.
         return {"ok": False, "status": "desktop_objective_failure_read", "response": "", "result": result}
     status = "desktop_objective_completed" if result.get("ok") else "desktop_objective_failed"

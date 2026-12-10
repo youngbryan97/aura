@@ -92,6 +92,7 @@ def _record(application: str) -> dict[str, Any]:
 # surfaces. Old aggregate histories cannot reconstruct their before/after pairs.
 _TRANSITIONS = "what-each-surface-led-to-v1"
 _TRANSITIONS_KEPT = 128
+_TRANSITION_RECORD_CHARS = 48_000
 _MAX_LABELS_IN_SURFACE = 256
 _MAX_SURFACE_BYTES = 8192
 
@@ -141,7 +142,14 @@ def observed_transition(application: str, before: Iterable[str], pressed: str, a
         # A control with conflicting results isn't a deterministic edge from
         # this observation. Keep the conflict until the observation expires.
         record[key] = list(end) if previous is None or previous == list(end) else []
-        return dict(list(record.items())[-_TRANSITIONS_KEPT:])
+        retained: dict[str, Any] = {}
+        size = 0
+        for name, result in reversed(list(record.items())[-_TRANSITIONS_KEPT:]):
+            size += len(json.dumps(name)) + len(json.dumps(result)) + 4
+            if size > _TRANSITION_RECORD_CHARS:
+                break
+            retained[name] = result
+        return dict(reversed(retained.items()))
 
     change(scope, keep)
 
