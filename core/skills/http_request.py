@@ -274,7 +274,7 @@ class HttpRequestResult(BaseModel):
     headers: dict[str, str] | None = None
 
     @model_validator(mode="after")
-    def validate_header_names(self):
+    def validate_header_names(self) -> HttpRequestResult:
         if self.headers is not None and any(not _HEADER_FIELD_NAME.fullmatch(name) for name in self.headers):
             raise ValueError("invalid response header field name")
         return self

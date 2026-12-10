@@ -235,7 +235,8 @@ def _load_fixture(path: Path, source: bytes) -> tuple[Any, ...]:
         raise ValueError("The fixture module name is already loaded")
     sys.modules[name] = module
     try:
-        exec(compile(source, str(path), "exec", dont_inherit=True), vars(module))
+        # The committed fixture's own bytes, checked against their sealed digest before they are given here.
+        exec(compile(source, str(path), "exec", dont_inherit=True), vars(module))  # noqa: S102 - the sealed fixture, run
         return tuple(module.CAPABILITIES)
     except BaseException:
         sys.modules.pop(name, None)

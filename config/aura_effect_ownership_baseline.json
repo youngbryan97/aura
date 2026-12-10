@@ -9308,7 +9308,7 @@
       "callee": "pyautogui.moveTo",
       "canonical_owner": false,
       "category": "raw_desktop",
-      "count": 2,
+      "count": 1,
       "path": "core/capabilities/host_automation.py",
       "scope": "<module>.HostAutomationProvider.drag_with_the_pointer"
     },
@@ -17666,6 +17666,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "be32abcdaec84abf8643f06847ab2b461323e27f5174dbf13a0d95f545522f0a",
+  "inventory_sha256": "622cf93dbe42f61219d733f35dd6b79a0899f16fe843357559065c66788952d7",
   "schema_version": 1
 }
