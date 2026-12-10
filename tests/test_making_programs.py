@@ -530,6 +530,32 @@ def test_an_app_is_tried_by_its_controls(tmp_path):
     assert {"removing"} <= {r.name for r in dead}
 
 
+def test_a_test_that_reads_back_only_what_it_set_is_the_tests_fault(tmp_path):
+    """No program makes such a test hold: nothing of the program runs between what the test puts in its state and what it reads
+    of it, and the program beginning from another state altogether changes nothing of what it reads. LIVE 7 December 2026 a
+    plant tracker's tests set its list in one order and read that order back, and four mends of its program changed nothing."""
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": [{"name": "rye"}]})
+    tests = ('test("set and read back", t => { t.s.items = [{ name: "rye" }, { name: "oat" }]; t.expect(t.s.items[0].name === "oat", "oat first"); });'
+             'test("set whole and read back", t => { t.s = { name: "", items: [{ name: "rye" }] }; t.expect(t.s.items.length === 2, "two"); });'
+             # What begins it is the program's: one that began with a loaf would hold.
+             'test("read what it begins with", t => { t.expect(t.s.items.length === 1, "one to begin with"); });'
+             # What the program shows is the program's, though nothing of the state was changed by it.
+             'test("set and looked for", t => { t.s.items = [{ name: "rye" }]; t.expect(t.sees("Remove oat"), "no oat"); });'
+             # What the program does with what it is given is the program's.
+             'test("set, added and read", t => { t.s.items = []; t.type("Loaf", "rye").click("Add"); t.expect(t.s.items.length === 2, "two"); });'
+             # A name it begins with that the test does not set is the program's, though it is nothing to begin with.
+             'test("read a name never set", t => { t.s.items = []; t.expect(t.s.name === "rye", "rye"); });')
+    got = {r.name: r for r in _tried(page_of(design, APP, tests=tests), tmp_path).rules}
+    said = "it reads back only what it put there itself, and no program makes it hold as it is written"
+    assert all(not r.ok for r in got.values()), [n for n, r in got.items() if r.ok]
+    assert {n for n, r in got.items() if said in r.why} == {"set and read back", "set whole and read back"}
+    assert got["set and read back"].the_test and got["set whole and read back"].the_test
+    # What it begins with may yet be the fault of a test written to the design's example (the test above); not of one that reads
+    # back what it set.
+    assert not any(got[n].the_test for n in ("set and looked for", "set, added and read", "read a name never set"))
+    assert said not in got["read what it begins with"].why
+
+
 def test_a_failing_test_is_told_where_what_it_wants_is_written_and_nothing_ran(tmp_path):
     """The browser's count of what ran, laid beside where the words a test looked for are written and where what it reads is
     set. LIVE 5 December 2026 a run tracker's "Runs" label was written in a card its view never called, and five mends took

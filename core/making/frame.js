@@ -696,10 +696,10 @@ const Frame = (() => {
   // What a test expects: that something is so, or, in the manner of most tests, what something is.
   let waiting = [];
   function expect(value, why) {
-    const told = { value, why, judged: false }; waiting.push(told);
+    const told = { value, why, judged: false, ran: ranNow ? [...ranNow] : null }; waiting.push(told);
     const show = (x) => { try { return JSON.stringify(x); } catch (e) { return String(x); } };
     const same = (a, b) => a === b || (Number.isNaN(a) && Number.isNaN(b)) || (a && b && typeof a === "object" && show(a) === show(b));
-    const judge = (ok, what, not) => { told.judged = true; if (ok === !!not) throw expected(why || `${show(value)} is ${not ? "" : "not "}${what}`); return true; };
+    const judge = (ok, what, not) => { told.judged = true; if (ok === !!not) throw Object.assign(expected(why || `${show(value)} is ${not ? "" : "not "}${what}`), { ranBefore: told.ran }); return true; };
     const ways = (not) => ({ toBe: (x) => judge(same(value, x), show(x), not), toEqual: (x) => judge(same(value, x), show(x), not), toStrictEqual: (x) => judge(same(value, x), show(x), not),
       toBeCloseTo: (x, n = 2) => judge(Math.abs(value - x) < 0.5 * 10 ** -n, `near ${x}`, not), toBeGreaterThan: (x) => judge(value > x, `more than ${x}`, not), toBeGreaterThanOrEqual: (x) => judge(value >= x, `at least ${x}`, not),
       toBeLessThan: (x) => judge(value < x, `less than ${x}`, not), toBeLessThanOrEqual: (x) => judge(value <= x, `at most ${x}`, not), toBeTruthy: () => judge(!!value, "so", not), toBeFalsy: () => judge(!value, "not so", not),
@@ -710,8 +710,8 @@ const Frame = (() => {
   // A failure of what a test expects, told from one of what it did: a change of the program that only the second tells apart is
   // told apart by what the test uses, and not by anything it expects (core/making/searching.py, how_strongly_each_test_holds).
   const expected = (why) => { const e = new Error(why); e.expected = true; return e; };
-  function judged() { const left = waiting.filter((w) => !w.judged); waiting = []; for (const w of left) if (!w.value) throw expected(w.why || "what was expected is not so"); }
-  function tryOne(name, act) { const at = performance.now(); try { const note = act(); return { name, ok: true, why: note || "", ms: Math.round(performance.now() - at) }; } catch (e) { return { name, ok: false, got: (e && e.got) || 0, theTest: !!(e && e.theTest), expected: !!(e && e.expected), unseen: (e && e.unseen) || [], reads: (e && e.reads) || [], pressed: (e && e.pressed) || [], broke: e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError, why: String((e && e.message) || e).slice(0, 760) + has(String((e && e.message) || e)) + where(e), ms: Math.round(performance.now() - at) }; } }
+  function judged() { const left = waiting.filter((w) => !w.judged); waiting = []; for (const w of left) if (!w.value) throw Object.assign(expected(w.why || "what was expected is not so"), { ranBefore: w.ran }); }
+  function tryOne(name, act) { const at = performance.now(); try { const note = act(); return { name, ok: true, why: note || "", ms: Math.round(performance.now() - at) }; } catch (e) { return { name, ok: false, got: (e && e.got) || 0, theTest: !!(e && e.theTest), expected: !!(e && e.expected), unseen: (e && e.unseen) || [], reads: (e && e.reads) || [], pressed: (e && e.pressed) || [], ranBefore: (e && e.ranBefore) || null, broke: e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError, why: String((e && e.message) || e).slice(0, 760) + has(String((e && e.message) || e)) + where(e), ms: Math.round(performance.now() - at) }; } }
   // Where something went wrong, by the names of the program's own functions, the innermost first.
   const OURS = new Set(["apply", "run", "once", "explore", "tryOne", "check", "generic", "rules", "ruled", "tried", "wander", "look", "act", "shown", "judged", "fail", "must", "expect", "expected", "judge", "ways", "every", "words", "pen", "tester", "body", "map", "filter", "forEach", "reduce", "some", "every", "find", "eval", "evaluate", "__try", "get", "send", "tick", "hold", "press", "point", "click", "type", "test"]);
   const where = (e) => { const names = []; for (const line of String((e && e.stack) || "").split("\n").slice(1)) { const m = /at (?:async )?(?:Object\.|Proxy\.|PROGRAM\.)?([A-Za-z_$][\w$]*)(?: \[as [^\]]+\])? \(/.exec(line); if (m && !OURS.has(m[1]) && names[names.length - 1] !== m[1]) names.push(m[1]); if (names.length >= 4) break; } return names.length ? ` (in ${names.join(", called by ")})` : ""; };
@@ -1045,15 +1045,19 @@ const Frame = (() => {
   // that fail ran and those that hold did not (core/making/maker.py, where_the_fault_is).
   // Whether the program's functions are watched for what is thrown from within them (rules).
   let watched = false;
+  // Which of the program's own functions have run so far in the test being tried: an expectation keeps what had run when it was
+  // made, for what it expects can come of nothing that ran after it.
+  let ranNow = null;
   function rules(tests, nothing) {
     const own = Object.keys(P).filter((k) => typeof P[k] === "function" && !(P.beside || []).includes(k)), was = {}; let ran = null;
     // What is thrown from within a function of the program is marked as it passes out of it: the program's code runs only in its own
     // functions, and in what they call.
     for (const k of own) { const f = P[k]; was[k] = f; P[k] = function (...a) { if (ran) ran.add(k); try { return f.apply(this, a); } catch (e) { if (e && typeof e === "object" && !e.ofTheProgram) { try { e.ofTheProgram = k; } catch (x) { /* a frozen throw is left as it is */ } } throw e; } }; P[k].inner = f; }
-    try { watched = true; return (tests || []).map(([name, body]) => { ran = new Set(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
-    finally { for (const k of own) P[k] = was[k]; ran = null; watched = false; }
+    try { watched = true; return (tests || []).map(([name, body]) => { ran = ranNow = new Set(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
+    finally { for (const k of own) P[k] = was[k]; ran = ranNow = null; watched = false; }
   }
-  function ruled(name, body, nothing) { const was = tryOne(name, () => once(body)); if (!was.ok && !was.broke && !was.theTest && !nothing) writtenToTheExample(name, body, was);
+  function ruled(name, body, nothing) { const was = tryOne(name, () => once(body)); if (!was.ok && !was.broke && !was.theTest && !nothing) readsOnlyWhatItSet(name, body, was);
+    delete was.ranBefore; if (!was.ok && !was.broke && !was.theTest && !nothing) writtenToTheExample(name, body, was);
     if (!was.ok && !was.broke && !was.theTest && !nothing && !isGame()) pressedAnother(name, body, was); delete was.pressed;
     if (was.ok || was.broke || was.theTest || nothing || !isGame()) return was;
     // What the test does not name may be what came between: a crow that was near takes the letter before it is had. So it is tried again with nothing else about.
@@ -1066,6 +1070,22 @@ const Frame = (() => {
     const begins = P.initial, had = cameTo; P.initial = function (...a) { return { ...begins.apply(this, a), ...copy(P.designed) }; };
     let from; try { from = tryOne(name, () => once(body)); } finally { P.initial = begins; cameTo = had; }
     if (from.ok) { was.theTest = true; was.why += "; it holds where it begins from the design's example of its state, which is some way in and not where it begins: the test is written to the example"; } }
+  // A test that fails where nothing of the program had run when it made what it expects, but what begins it, and fails the same,
+  // reading the same, where the program begins from another state altogether, reads back only what it put there itself: no
+  // program makes it hold as it is written, and the fault is the test's. LIVE 7 December 2026 a plant tracker's tests set its
+  // list in one order and read that order back with nothing between, and four mends of its program in an hour changed nothing.
+  function readsOnlyWhatItSet(name, body, was) {
+    const before = was.ranBefore, paths = readAt(body); if (!before || before.some((k) => k !== "initial") || typeof P.initial !== "function" || !paths.length || !cameTo) return;
+    const read = (t) => paths.map((path) => { try { return JSON.stringify(path.split(/[.[\]]/).filter(Boolean).reduce((x, k) => (x == null ? undefined : x[k]), t.s)); } catch (e) { return "?"; } }).join("|");
+    const had = cameTo, first = read(had), begins = P.initial; let other, then = null;
+    P.initial = function (...a) { return otherwise(begins.apply(this, a)); };
+    try { other = tryOne(name, () => once(body)); then = cameTo; } finally { P.initial = begins; cameTo = had; }
+    if (!other.ok && then && then !== had && other.why.split(";")[0] === was.why.split(";")[0] && read(then) === first) { was.theTest = true;
+      was.why += "; nothing of the program had run when it made what it expects, but what begins it, and it fails the same, reading the same, where the program begins from another state altogether: it reads back only what it put there itself, and no program makes it hold as it is written"; } }
+  // Another state altogether: every number, word and yes-or-no in it changed, what is nothing made something, and every list
+  // turned round and made one longer.
+  function otherwise(x) { if (x === null || x === undefined) return "~"; if (typeof x === "number") return x + 7; if (typeof x === "string") return x + "~"; if (typeof x === "boolean") return !x;
+    if (Array.isArray(x)) return [...x.map(otherwise).reverse(), x.length ? otherwise(x[0]) : 7]; if (typeof x === "object") { const o = {}; for (const k of Object.keys(x)) o[k] = otherwise(x[k]); return o; } return x; }
   // A test that fails and holds where, in place of the last control it pressed, it presses another that was shown beside it, is
   // told so: which of the two is wrong, the test or what the program calls its controls, is not told by that. Only the last:
   // what comes of the whole test is what comes of that, where pressing another earlier sends it down another way. LIVE 5
