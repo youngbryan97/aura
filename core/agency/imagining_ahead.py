@@ -679,8 +679,9 @@ def _what_stops_her(choosing: Any, mine: Any) -> Any:
     boxes: list[tuple[tuple[float, float], tuple[float, float]]] = []
     through = getattr(choosing, "way_through", None)
     cell = float(getattr(through, "cell", 0.0) or 0.0) if through is not None else 0.0
-    if cell > 0.0:
-        boxes += [(((cx + 0.5) * cell, (cy + 0.5) * cell), (cell, cell)) for cx, cy in sorted(through.walls)]
+    if cell > 0.0 and not getattr(choosing.moves, "view_is_moving", False):
+        boxes += [(((cx + 0.5) * cell, (cy + 0.5) * cell), (cell, cell))
+                  for cx, cy in sorted(through.terrain_obstructions)]
     meetings = getattr(getattr(choosing, "physics", None), "meetings", None)
     solid = meetings.solid_to(int(mine.kind)) if meetings is not None else {}
     who = getattr(choosing, "who", None)

@@ -55,8 +55,13 @@ class AWayThrough:
     _object_cells: frozenset[Cell] = field(default_factory=frozenset, init=False, repr=False)
 
     @property
+    def terrain_obstructions(self) -> frozenset[Cell]:
+        """Raster and contact evidence before adding rounded object footprints."""
+        return self._drawn_cells.union(self.walls)
+
+    @property
     def obstructions(self) -> frozenset[Cell]:
-        return self._drawn_cells.union(self.walls, self._object_cells)
+        return self.terrain_obstructions | self._object_cells
 
     def new_screen(self) -> None:
         self.wall_colours.clear()

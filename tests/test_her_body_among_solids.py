@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from core.agency.a_way_through import AWayThrough
 from core.agency.imagining_ahead import HORIZON_S, STEP_S, Plan, _her_path, _Scene, _the_scene, _what_stops_her
 from core.cognition.swept_boxes import SweptBoxes
 
@@ -91,7 +92,8 @@ def _choosing(things, *, solid=(), stance="ignore", walls=(), cell=0.0):
     return SimpleNamespace(
         others=lambda: list(things), physics=SimpleNamespace(meetings=meetings), who=None,
         stance=lambda thing: stance,
-        way_through=SimpleNamespace(cell=cell, walls=set(walls)),
+        moves=SimpleNamespace(view_is_moving=False),
+        way_through=AWayThrough(cell=cell, walls=set(walls)),
     )
 
 
@@ -125,6 +127,17 @@ def test_the_walls_her_way_round_has_found_stop_her():
     assert solids is not None
     assert not solids.clear((150.0, 220.0), (250.0, 220.0))
     assert solids.clear((150.0, 150.0), (250.0, 150.0))
+
+
+def test_terrain_snapshot_does_not_duplicate_object_cells_or_survive_a_moving_view():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    choosing = _choosing([], walls={(5, 5)}, cell=40.0)
+    choosing.way_through.see_blocking_objects([(80, 80, 120, 120)])
+    solids = _what_stops_her(choosing, mine)
+    assert solids.clear((60.0, 100.0), (140.0, 100.0))
+    assert not solids.clear((150.0, 220.0), (250.0, 220.0))
+    choosing.moves.view_is_moving = True
+    assert _what_stops_her(choosing, mine) is None
 
 
 def test_diagonal_motion_cannot_detour_around_an_obstacle_during_one_step():
