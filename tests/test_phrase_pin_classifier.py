@@ -13,6 +13,15 @@ are not pinned production wording:
   never parse, because they are half an expression, so the parse-based
   discriminator rejected them and they were counted as sentences.
 
+On 9 December it counted 508 where 258 were pins, for three more reasons:
+
+* **a removal guard.** ``assert "RESPONSE GUARANTEE" not in source`` keeps a
+  deleted thing deleted, and cannot fail when a message is reworded.
+* **a fragment cut from a longer line.** ``phase_name == ``, ``domain=`` and
+  ``"ok": False`` are code that does not parse alone.
+* **an escaped quote.** Where its window was clipped mid-statement, the
+  line-wise regex read ``"verb_class_of(\\"x"`` as ``verb_class_of(\\``.
+
 A gate that miscounts by 62% is a gate whose number nobody can act on, and
 loosening it without a test is how it drifts back. These are the cases that
 define it — including the two REAL pins the tool's own docstring names as the
@@ -53,6 +62,16 @@ _CAUGHT = [
     pytest.param('assert "just a language model" in source', id="a_self_description"),
     pytest.param('assert "I am here now" in source, "wording changed"', id="prose_with_a_message"),
     pytest.param('assert "what is the capital of Peru" in source', id="a_prompt"),
+    pytest.param('assert "Synth: acting on" in source', id="a_log_label"),
+    pytest.param('assert "Nothing in " in source', id="words_that_parse_beside_a_placeholder"),
+    pytest.param(
+        """assert '"cannot_see": "the screen could not be read at all"' in source""",
+        id="a_dictionary_entry_holding_a_sentence",
+    ),
+    pytest.param(
+        'assert "RESPONSE GUARANTEE" not in source and "Answer the question." in source',
+        id="a_pin_beside_a_removal_guard",
+    ),
 ]
 
 _NOT_CAUGHT = [
@@ -69,7 +88,25 @@ _NOT_CAUGHT = [
     ),
     pytest.param('assert "reverse=True" in source', id="a_keyword_argument"),
     pytest.param('assert "def _drain_phi_residual_ring" in source', id="a_function_exists"),
+    pytest.param('assert "RESPONSE GUARANTEE" not in source', id="a_removal_guard"),
+    pytest.param('assert "phase_name == " in source', id="an_open_comparison"),
+    pytest.param('assert "domain=" in source', id="a_keyword_cut_at_its_value"),
+    pytest.param('assert "asyncio.to_thread(_note_want" in source', id="a_call_cut_at_its_argument"),
+    pytest.param('assert ")[0] in {" in source', id="a_piece_from_mid_expression"),
+    pytest.param("""assert '"ok": False' in source""", id="a_dictionary_entry"),
 ]
+
+
+def test_a_clipped_window_reads_each_assert_whole() -> None:
+    """A window cut mid-statement no longer falls to the line-wise regex.
+
+    Each assert is parsed from its own first line, so an escaped quote stays
+    inside its literal, and a sentence is still found.
+    """
+    module = _load()
+    clipped = "thing = call(\n"
+    assert module._phrase_pins(_READ + 'assert "verb_class_of(\\"x" in source\n' + clipped) == 0
+    assert module._phrase_pins(_READ + 'assert "I am here now" in source\n' + clipped) == 1
 
 
 @pytest.mark.parametrize("assertion", _CAUGHT)

@@ -96,7 +96,72 @@ def _is_structural(literal: str) -> bool:
     # exists" writes exactly this, and it can never parse because it is half an
     # expression. Judged by shape rather than by parseability: an identifier
     # (dotted allowed) followed by an opening bracket, nothing else.
-    return bool(re.fullmatch(r"[A-Za-z_][\w.]*\s*[({\[][\s({\[]*", candidate))
+    if re.fullmatch(r"[A-Za-z_][\w.]*\s*[({\[][\s({\[]*", candidate):
+        return True
+    return _completes_as_code(literal)
+
+
+_OPENERS, _CLOSERS = "([{", ")]}"
+
+
+def _completes_as_code(fragment: str) -> bool:
+    """Is this a piece cut out of an expression or a statement?
+
+    ``phase_name == ``, ``domain=``, ``asyncio.to_thread(_note_want``,
+    ``"ok": False`` and ``)[0] in {`` are what a structural test asserts when
+    the line it guards is longer than the part that matters. None of them
+    parses. Each does once a placeholder stands for the operand cut off at
+    either end, and the brackets and quote it opens or closes are matched. A
+    sentence does not: ``Synth: acting on`` stays prose with anything put
+    beside it.
+
+    A fragment of words and spaces alone is left to count. ``Nothing in `` is
+    the start of a message, though ``Nothing in _`` would parse.
+    """
+    if not re.search(r"[^\w\s]", fragment):
+        return False
+    open_brackets: list[str] = []
+    unopened: list[str] = []
+    for char in fragment:
+        if char in _OPENERS:
+            open_brackets.append(char)
+        elif char in _CLOSERS:
+            match = _OPENERS[_CLOSERS.index(char)]
+            if open_brackets and open_brackets[-1] == match:
+                open_brackets.pop()
+            elif open_brackets:
+                return False
+            else:
+                unopened.append(match)
+    head = "".join(reversed(unopened))
+    tail = "".join(_CLOSERS[_OPENERS.index(char)] for char in reversed(open_brackets))
+    quotes = [""] + [mark for mark in "\"'" if fragment.count(mark) % 2]
+    for quote in quotes:
+        for left in ("", "_ ", quote):
+            for right in ("", " _", quote):
+                text = f"{head}{left}{fragment}{right}{tail}"
+                for whole in (text, f"({text})", f"_({text})", f"{{{text}}}"):
+                    try:
+                        tree = ast.parse(whole)
+                    except SyntaxError:
+                        continue
+                    return not _holds_prose(tree)
+    return False
+
+
+def _holds_prose(tree: ast.AST) -> bool:
+    """Does code carry a sentence of its own?
+
+    ``"cannot_see": "the screen could not be read at all"`` completes as a
+    dictionary entry, and still pins the sentence it holds.
+    """
+    return any(
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and len(node.value) >= 4
+        and not _is_structural(node.value)
+        for node in ast.walk(tree)
+    )
 
 
 def _asserted_literals(window: str) -> list[str]:
@@ -114,23 +179,49 @@ def _asserted_literals(window: str) -> list[str]:
     can be isolated correctly by parsing.
     """
     try:
-        tree = ast.parse(textwrap.dedent(window))
+        return _literals_in(ast.parse(textwrap.dedent(window)))
     except SyntaxError:
-        # A window clipped mid-statement. Fall back to the line-wise regex,
-        # minus anything after a top-level comma on the assert.
-        out: list[str] = []
-        for line in window.splitlines():
-            if "assert" not in line:
+        pass
+    # A window clipped mid-statement. Each assert in it is parsed on its own,
+    # from its first line to the first line that closes it. The line-wise regex
+    # is kept only for an assert the window cuts off: it cannot see an escaped
+    # quote, and read ``"verb_class_of(\"x"`` as the literal ``verb_class_of(\``.
+    lines = window.splitlines()
+    out: list[str] = []
+    for start, line in enumerate(lines):
+        if not line.lstrip().startswith("assert"):
+            continue
+        for end in range(start + 1, len(lines) + 1):
+            try:
+                tree = ast.parse(textwrap.dedent("\n".join(lines[start:end])))
+            except SyntaxError:
                 continue
-            head = line.split(",")[0]
-            out.extend(_ASSERT_LITERAL.findall(head))
-        return out
+            out.extend(_literals_in(tree))
+            break
+        else:
+            out.extend(_ASSERT_LITERAL.findall(line.split(",")[0]))
+    return out
 
+
+def _literals_in(tree: ast.AST) -> list[str]:
+    """The literals the asserts in ``tree`` test, less those they forbid.
+
+    ``assert "RESPONSE GUARANTEE" not in source`` keeps a removed thing from
+    coming back. It cannot fail when somebody rewords a message, which is the
+    defect this tool counts, so a literal on the left of ``not in`` is no pin.
+    """
+    forbidden: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and all(isinstance(op, ast.NotIn) for op in node.ops):
+            for operand in (node.left, *node.comparators[:-1]):
+                forbidden.update(id(inner) for inner in ast.walk(operand))
     literals: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assert):
             continue
         for inner in ast.walk(node.test):
+            if id(inner) in forbidden:
+                continue
             if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
                 if len(inner.value) >= 4:
                     literals.append(inner.value)
