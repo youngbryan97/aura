@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
 NEED = "How do I choose Export in tide charts? It is step 2 of 3 of how to export a chart, as docs.example.org gives it"
@@ -97,6 +98,12 @@ TASK = "Export the tide chart for Tuesday"
 ANSWER = "It's under the File menu, then Export as."
 
 
+@pytest.fixture(autouse=True)
+def conversation():
+    with bind_shared_past_scope(SharedPastScope("s", "owner", "owner")):
+        yield
+
+
 @pytest.fixture
 def nothing_waits():
     from core.runtime.what_this_turn_asks import clear
@@ -142,7 +149,7 @@ async def test_a_task_stopped_to_ask_them_something_waits_on_their_answer(monkey
     chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, []), looks_like_desktop_work=True)
     with bind_turn_evidence_custody(session_id="s", turn_id="t"):
         await chat_routes._execute_desktop_objective_from_chat(TASK, cognitive_reply="On it.", her_reply_first=True)
-    waiting = latest_resumable(WhyItStopped.ASKED_A_PERSON)
+    waiting = latest_resumable(WhyItStopped.ASKED_A_PERSON, scope=route._desktop_question_scope())
     assert waiting is not None and waiting.what == route.WAITS_ON_THEM + TASK
     assert waiting.was_about_to == {"asked": NEED}
 
@@ -154,7 +161,10 @@ async def test_their_answer_goes_on_with_the_task_that_asked_with_its_words_adde
 
     given: list[str] = []
     chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, given), looks_like_desktop_work=False)
-    interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    interrupt(
+        route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED},
+        scope=route._desktop_question_scope(),
+    )
     # Her reading of the turn, with her question before it: it goes on with work already asked for.
     hold(Asked(said=ANSWER, effect="resume", decision="act", sure=0.8))
     with bind_turn_evidence_custody(session_id="s", turn_id="t"):
@@ -162,7 +172,7 @@ async def test_their_answer_goes_on_with_the_task_that_asked_with_its_words_adde
     assert result is not None
     assert given == [f"{TASK}\n{ANSWER}"], "the task was not taken up with their answer added"
     # Taken up once: the task waits again only as what it is now, stopped again with their answer in it.
-    assert set(what_was_interrupted()["each"]) == {route.WAITS_ON_THEM + f"{TASK}\n{ANSWER}"}
+    assert set(what_was_interrupted(scope=route._desktop_question_scope())["each"]) == {route.WAITS_ON_THEM + f"{TASK}\n{ANSWER}"}
 
 
 @pytest.mark.asyncio
@@ -172,13 +182,16 @@ async def test_talk_after_her_question_leaves_the_task_waiting(monkeypatch, noth
 
     given: list[str] = []
     chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, given), looks_like_desktop_work=False)
-    interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    interrupt(
+        route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED},
+        scope=route._desktop_question_scope(),
+    )
     said = "Ha, that program confuses everybody."
     hold(Asked(said=said, effect="talk", decision="talk"))
     with bind_turn_evidence_custody(session_id="s", turn_id="t"):
         result = await chat_routes._execute_desktop_objective_from_chat(said, cognitive_reply="", her_reply_first=True)
     assert result is None and given == []
-    assert latest_resumable(WhyItStopped.ASKED_A_PERSON).what == route.WAITS_ON_THEM + TASK
+    assert latest_resumable(WhyItStopped.ASKED_A_PERSON, scope=route._desktop_question_scope()).what == route.WAITS_ON_THEM + TASK
 
 
 @pytest.mark.asyncio
@@ -188,7 +201,10 @@ async def test_a_turn_her_ledger_took_for_other_work_is_not_an_answer(monkeypatc
 
     given: list[str] = []
     chat_routes, route = _route_to(monkeypatch, _recording(STOPPED, given), looks_like_desktop_work=False)
-    interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    interrupt(
+        route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED},
+        scope=route._desktop_question_scope(),
+    )
     said = "Keep going with it."
     hold(Asked(said=said, effect="resume", decision="act", sure=0.8, request_id="r-the-garden-planner"))
     with bind_turn_evidence_custody(session_id="s", turn_id="t"):
@@ -202,5 +218,34 @@ def test_work_stopped_to_ask_them_is_what_a_turn_going_on_goes_on_with(nothing_w
     from interface.routes import chat_desktop_objective as route
 
     assert chat_carrying_out._hers_stopped_at() == 0.0
-    waiting = interrupt(route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED})
+    waiting = interrupt(
+        route.WAITS_ON_THEM + TASK, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": NEED},
+        scope=route._desktop_question_scope(),
+    )
     assert chat_carrying_out._hers_stopped_at() == waiting.at
+
+
+def test_scoped_questions_survive_restart_without_crossing_conversation_or_principal(nothing_waits):
+    from core.runtime.what_this_turn_asks import Asked, hold
+    from core.state.stopping_and_starting_again import reload_from_disk
+    from interface.routes import chat_carrying_out, chat_desktop_objective as route
+
+    route._kept_until_they_answer(TASK, NEED)
+    first = route._desktop_question_waiting()
+    assert first is not None
+    hold(Asked(said=ANSWER, effect="resume", decision="act"))
+
+    with bind_shared_past_scope(SharedPastScope("other-session", "owner", "owner")):
+        assert chat_carrying_out._hers_stopped_at() == 0.0
+        assert route._the_task_this_turn_answers(ANSWER) == ""
+        route._kept_until_they_answer(TASK, "Which menu opens the export controls?")
+
+    with bind_shared_past_scope(SharedPastScope("s", "paired-device", "paired")):
+        assert route._the_task_this_turn_answers(ANSWER) == ""
+
+    assert reload_from_disk() == 2
+    assert route._desktop_question_waiting().was_about_to == {"asked": NEED}
+    assert route._the_task_this_turn_answers(ANSWER) == TASK
+    assert route._desktop_question_waiting() is None
+    with bind_shared_past_scope(SharedPastScope("other-session", "owner", "owner")):
+        assert route._desktop_question_waiting().was_about_to == {"asked": "Which menu opens the export controls?"}

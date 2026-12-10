@@ -288,7 +288,8 @@ async def _take_up(
     exchange = await _the_exchange_before(session_id, said)
     before = [str(exchange.get("user") or "")] if exchange else []
     about, left = await _what_it_is_about(said, session_id, exchange)
-    settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=_hers_stopped_at(), about=about, left=left)
+    stopped_at = await asyncio.to_thread(_hers_stopped_at)
+    settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=stopped_at, about=about, left=left)
     asked = settled.asked
     hold(asked)
     if settled.what == "ambiguous":
@@ -387,7 +388,11 @@ def _hers_stopped_at() -> float:
     work then goes on with that, not with something asked for days before."""
     from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
 
-    stopped = [latest_resumable(why) for why in (WhyItStopped.SOMEONE_CAME, WhyItStopped.ASKED_A_PERSON)]
+    from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
+    from interface.routes.chat_desktop_objective import _desktop_question_waiting
+
+    board = latest_resumable(WhyItStopped.SOMEONE_CAME) if the_owner_is_speaking() else None
+    stopped = (board, _desktop_question_waiting())
     return max((one.at for one in stopped if one is not None), default=0.0)
 
 

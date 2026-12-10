@@ -31,12 +31,17 @@ from interface.routes import chat_capability_inventory as _chat_capability_inven
 from interface.routes import chat_desktop_repair as _chat_desktop_repair
 from interface.routes import chat_preflight as _chat_preflight
 import asyncio
+import hashlib
 import json
 import re
 import time
 import uuid
 from core.runtime.errors import describe_error, record_degradation
 from core.skills.watching_together import her_answer_before_it_plays, her_answer_when_nothing_plays
+
+
+if TYPE_CHECKING:
+    from core.state.stopping_and_starting_again import AnInterruption
 
 
 async def _her_account_of_a_game(request: str, record: str) -> str:
@@ -111,13 +116,34 @@ async def _her_turn_on_where_she_stopped(request: str, need: str) -> str:
 WAITS_ON_THEM = "a desktop task waiting on them: "
 
 
+def _desktop_question_scope() -> str | None:
+    """Bind a pending question to the authenticated conversation that received it."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if scope is None or not all((scope.session_id, scope.principal_id, scope.principal_surface)):
+        return None
+    identity = json.dumps([scope.principal_id, scope.principal_surface, scope.session_id], ensure_ascii=True)
+    return hashlib.sha256(identity.encode("ascii")).hexdigest()
+
+
+def _desktop_question_waiting() -> AnInterruption | None:
+    from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
+
+    scope = _desktop_question_scope()
+    return latest_resumable(WhyItStopped.ASKED_A_PERSON, scope=scope) if scope is not None else None
+
+
 def _kept_until_they_answer(objective: str, need: str) -> None:
     """A task she stopped to ask the person something, kept as waiting for them, so the turn that answers it goes on
     with it. Waiting for a person is resumable the moment they answer."""
     from core.state.stopping_and_starting_again import WhyItStopped, interrupt
 
+    scope = _desktop_question_scope()
+    if scope is None:
+        return
     try:
-        interrupt(WAITS_ON_THEM + objective, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": need})
+        interrupt(WAITS_ON_THEM + objective, WhyItStopped.ASKED_A_PERSON, was_about_to={"asked": need}, scope=scope)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         record_degradation("chat", exc, severity="info", action="what she asked is not kept for their answer")
 
@@ -132,16 +158,16 @@ def _the_task_this_turn_answers(said: str) -> str:
     answer seldom looks like desktop work by itself ("It's under the File menu"), and taken as a request of its own it
     named no application to act in."""
     from core.runtime.what_this_turn_asks import asked_by
-    from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable, resume
+    from core.state.stopping_and_starting_again import resume
 
-    waiting = latest_resumable(WhyItStopped.ASKED_A_PERSON)
+    waiting = _desktop_question_waiting()
     if waiting is None or not waiting.what.startswith(WAITS_ON_THEM):
         return ""
     read = asked_by(said)
     # Read as going on with a request in her ledger, it is that request's (interface/routes/chat_carrying_out.py).
     if read is None or read.effect != "resume" or read.decision == "talk" or read.request_id:
         return ""
-    _, claimed = resume(waiting.what, expected=waiting)
+    _, claimed = resume(waiting.what, expected=waiting, scope=waiting.scope)
     if claimed is None:
         return ""
     logger.info("this turn goes on with a desktop task that waited on them (read as %s, %.2f)", read.effect, read.sure)
@@ -166,7 +192,7 @@ def _interrupted_board_for(said: str) -> tuple[str, WatchedGoal | None] | None:
     if watching_with() or names_something(said) is not False or _blocks_consequential_desktop_execution(said):
         return None
     waiting = latest_resumable(WhyItStopped.SOMEONE_CAME)
-    question = latest_resumable(WhyItStopped.ASKED_A_PERSON)
+    question = _desktop_question_waiting()
     if waiting is None or (question is not None and question.at >= waiting.at):
         return None
     pending = waiting.was_about_to

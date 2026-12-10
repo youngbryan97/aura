@@ -94,6 +94,7 @@ class AnInterruption:
     said: str = ""
     at: float = field(default_factory=lambda: time.time())
     resumed: int = 0
+    scope: str = ""
 
     @property
     def resumable(self) -> bool:
@@ -108,6 +109,7 @@ class AnInterruption:
             "said": self.said,
             "at": self.at,
             "resumed": self.resumed,
+            "scope": self.scope,
             "resumable": self.resumable,
         }
 
@@ -137,6 +139,7 @@ class AnInterruption:
             said=str(row.get("said") or ""),
             at=at,
             resumed=resumed,
+            scope=str(row.get("scope") or ""),
         )
 
 
@@ -145,8 +148,8 @@ class AnInterruption:
 #: recovery path is a file that eventually stops being readable.
 MOST_KEPT = 200
 
-_INTERRUPTED: dict[str, AnInterruption] = {}
-_RESUMING: set[str] = set()
+_INTERRUPTED: dict[tuple[str, str], AnInterruption] = {}
+_RESUMING: set[tuple[str, str]] = set()
 _LOADED = False
 _LOCK = checked_lock("stopping_and_starting_again")
 
@@ -188,7 +191,7 @@ def _load_if_needed() -> None:
             continue
         one = AnInterruption.from_dict(row)
         if one is not None and one.what:
-            _INTERRUPTED[one.what] = one
+            _INTERRUPTED[one.scope, one.what] = one
     if _INTERRUPTED:
         logger.info(
             "%d interruption(s) survived the last process", len(_INTERRUPTED)
@@ -280,6 +283,7 @@ def interrupt(
     checkpoint: str = "",
     was_about_to: Any = None,
     said: str = "",
+    scope: str = "",
 ) -> AnInterruption:
     """Record that this work stopped here.
 
@@ -292,10 +296,11 @@ def interrupt(
         checkpoint=str(checkpoint),
         was_about_to=was_about_to,
         said=str(said),
+        scope=scope,
     )
     with _LOCK:
         _load_if_needed()
-        _INTERRUPTED[one.what] = one
+        _INTERRUPTED[scope, one.what] = one
         generation, body = _snapshot()
     _write(generation, body)
     logger.info("%s stopped: %s", one.what, one.why)
@@ -303,10 +308,10 @@ def interrupt(
 
 
 def resume(
-    what: str, *, channels: Any = None, expected: AnInterruption | None = None,
+    what: str, *, channels: Any = None, expected: AnInterruption | None = None, scope: str = "",
 ) -> tuple[Any, AnInterruption | None]:
     """Pick up the current interruption once, optionally requiring the exact record already observed."""
-    key = str(what)
+    key = (scope, str(what))
     with _LOCK:
         _load_if_needed()
         one = _INTERRUPTED.get(key)
@@ -337,24 +342,25 @@ def resume(
     return one.was_about_to, one
 
 
-def latest_resumable(why: WhyItStopped | None = None) -> AnInterruption | None:
-    """The work stopped most lately and not yet picked up that can be, of ``why`` where given."""
+def latest_resumable(why: WhyItStopped | None = None, *, scope: str = "") -> AnInterruption | None:
+    """The latest resumable work within the supplied scope and reason."""
     with _LOCK:
         _load_if_needed()
         kept = [
             one for key, one in _INTERRUPTED.items()
-            if key not in _RESUMING and one.resumable and (why is None or one.why == why)
+            if one.scope == scope and key not in _RESUMING and one.resumable and (why is None or one.why == why)
         ]
     return max(kept, key=lambda one: one.at, default=None)
 
 
-def what_was_interrupted() -> dict[str, Any]:
-    """Everything stopped and not yet picked up."""
+def what_was_interrupted(*, scope: str = "") -> dict[str, Any]:
+    """Everything stopped in the supplied scope and not yet picked up."""
     with _LOCK:
         _load_if_needed()
-        each = {name: one.to_dict() for name, one in sorted(_INTERRUPTED.items())}
-        resumable = sum(1 for one in _INTERRUPTED.values() if one.resumable)
-        count = len(_INTERRUPTED)
+        held = sorted((one for one in _INTERRUPTED.values() if one.scope == scope), key=lambda one: one.what)
+        each = {one.what: one.to_dict() for one in held}
+        resumable = sum(one.resumable for one in held)
+        count = len(held)
     return {
         "interrupted": count,
         "resumable": resumable,
