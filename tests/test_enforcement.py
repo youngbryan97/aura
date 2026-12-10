@@ -166,3 +166,15 @@ def test_install_registers_mitigations_and_scanner():
         "test", "exploit", severity=0.9, origin="9.9.9.9", targeted_vuln="v",
     )
     assert get_firewall().is_blocked("9.9.9.9")
+
+
+def test_an_immune_system_made_since_the_install_gets_the_backends_too(monkeypatch):
+    """The install was remembered by a flag, so an immune system made after it started with no backends and kept none:
+    a threat it assessed was answered by nothing."""
+    from core.security import immune_system
+
+    install_default_enforcement()
+    fresh = immune_system.ImmuneSystem()
+    monkeypatch.setattr(immune_system, "get_immune_system", lambda: fresh)
+    assert install_default_enforcement().get("already") is not True
+    assert {"isolate", "quarantine", "rate_limit"} <= set(fresh._handlers)

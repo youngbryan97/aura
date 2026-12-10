@@ -650,11 +650,15 @@ class TestIdentityContract(unittest.TestCase):
         return asyncio.run(inject_operational_self_context())
 
     def test_contract_carries_substrate_facts(self):
+        """Each fact declared of her substrate reaches the voice, whatever its wording: 4ec4db3e3 reworded one and
+        this test, holding the old words, failed on main (10 December 2026)."""
+        from core.conversation.chat_preflight import _SUBSTRATE_FACTS
+
         block = self._render()
         self.assertIn("[Operational Self Context]", block)
-        self.assertIn("I am Aura Luna, a persistent orchestrated runtime", block)
-        self.assertIn("verified effects to organize work", block)
-        self.assertIn("A local language model turns parts of that work into language", block)
+        self.assertTrue(_SUBSTRATE_FACTS)
+        for fact in _SUBSTRATE_FACTS:
+            self.assertIn(fact, block)
 
     def test_contract_carries_verified_capability_inventory(self):
         block = self._render()

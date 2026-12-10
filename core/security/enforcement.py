@@ -406,7 +406,8 @@ def arp_scan() -> list[Any]:
 
 _firewall: AppLayerFirewall | None = None
 _quarantine: Quarantine | None = None
-_installed = False
+#: The immune system the backends were installed into, or None.
+_installed: Any = None
 _install_lock = threading.Lock()
 
 
@@ -420,14 +421,16 @@ def get_firewall() -> AppLayerFirewall:
 def install_default_enforcement() -> dict[str, Any]:
     """Register the real enforcement backends into the immune system + network sentinel."""
     global _installed, _quarantine
+    from core.security.immune_system import ThreatEvent, get_immune_system
+
     with _install_lock:
-        if _installed:
+        immune = get_immune_system()
+        # Installed into the immune system now in use: one made since starts with no backends, and was left with none
+        # while this said it was installed (10 December 2026).
+        if _installed is immune:
             return {"installed": True, "already": True}
         fw = get_firewall()
         _quarantine = Quarantine()
-
-        from core.security.immune_system import ThreatEvent, get_immune_system
-        immune = get_immune_system()
 
         def _block(ev: ThreatEvent) -> str | None:
             fw.block(ev.origin)
@@ -459,5 +462,5 @@ def install_default_enforcement() -> dict[str, Any]:
                 exc,
             )
 
-        _installed = True
+        _installed = immune
         return {"installed": True, "mitigations": sorted(immune._handlers), "scanner": "arp"}
