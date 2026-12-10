@@ -213,9 +213,13 @@ def test_evaluator_uses_gateways_for_temp_files_and_child_process(tmp_path, monk
     file_write_sources = []
     subprocess_calls = []
 
+    durable_writes = []
+
     class FakeFileWriteGateway:
-        def write_text(self, path, text, *, encoding="utf-8", source="unknown"):
+        def write_text(self, path, text, *, encoding="utf-8", source="unknown", durable=True):
             file_write_sources.append(source)
+            if durable:
+                durable_writes.append(source)
             target = Path(path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding=encoding)
@@ -263,6 +267,8 @@ def test_evaluator_uses_gateways_for_temp_files_and_child_process(tmp_path, monk
         "core.self_modification.mutation_safety.test_source",
         "core.self_modification.mutation_safety.bootstrap_source",
     }.issubset(set(file_write_sources))
+    # What the child reads is gone with its directory when the evaluation ends: none of it waits on a sync to disk.
+    assert durable_writes == []
     assert subprocess_calls
     _argv, kwargs = subprocess_calls[0]
     assert kwargs["source"] == "core.self_modification.mutation_safety.evaluator_subprocess"

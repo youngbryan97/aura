@@ -354,11 +354,14 @@ class SafeMutationEvaluator:
             test_path = tmp / "test.py" if test_source else None
             bootstrap_path = tmp / "_bootstrap.py"
             file_gateway = get_file_write_gateway()
+            # What the child reads lives only as long as this directory, so nothing is gained by syncing it to the
+            # disk: each sync cost the evaluation a wait that on CI's virtual disks ran to tens of milliseconds.
             file_gateway.write_text(
                 source_path,
                 source,
                 encoding="utf-8",
                 source="core.self_modification.mutation_safety.candidate_source",
+                durable=False,
             )
             if test_path is not None:
                 file_gateway.write_text(
@@ -366,12 +369,14 @@ class SafeMutationEvaluator:
                     test_source or "",
                     encoding="utf-8",
                     source="core.self_modification.mutation_safety.test_source",
+                    durable=False,
                 )
             file_gateway.write_text(
                 bootstrap_path,
                 _BOOTSTRAP_SOURCE,
                 encoding="utf-8",
                 source="core.self_modification.mutation_safety.bootstrap_source",
+                durable=False,
             )
 
             cmd = [

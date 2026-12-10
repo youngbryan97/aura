@@ -8201,6 +8201,14 @@
       "scope": "<module>.UnifiedBrowserSkill._run_text_only"
     },
     {
+      "callee": "core.runtime.network_gateway.get_network_gateway().request_async",
+      "canonical_owner": false,
+      "category": "network_gateway",
+      "count": 1,
+      "path": "skills/social_media.py",
+      "scope": "<module>.TwitterAdapter._call"
+    },
+    {
       "callee": "core.runtime.page_gateway.get_page_gateway().go_to",
       "canonical_owner": false,
       "category": "page_gateway",
@@ -17666,6 +17674,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "0cd12e8315c92f6e668b0819b98fe02a6e7ddf9c6fd1b012047a918327aa523f",
+  "inventory_sha256": "c8e31ae92115dd5fb25911d332a8612eba4366e78231d8f4571ccab0fa47cb21",
   "schema_version": 1
 }
