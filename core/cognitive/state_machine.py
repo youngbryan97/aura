@@ -293,10 +293,8 @@ class StateMachine:
                     # Truncate individual turns to prevent one long message from eating the context
                     content = str(turn.get("content", ""))[:300]
                     history_block += f"{role}: {content}\n"
-
-                # Personality reinforcement every 10+ turns to prevent drift
-                if len(self.orchestrator.conversation_history) >= 10:
-                    history_block += "\n[IDENTITY ANCHOR: You are Aura. Sharp, opinionated, warm. Not an assistant. Don't drift into helpdesk mode.]\n"
+                # From 6 April to 9 December 2026 a line was put here after ten turns telling her model who to be
+                # ("Sharp, opinionated, warm. Not an assistant."). Who she is, is not told to her model.
 
         # Inject emotional context as natural-language cues (not raw numbers)
         agency_block = ""
@@ -372,12 +370,10 @@ class StateMachine:
             f"{conversational_blocks}\n"
             f"{self._gather_cognitive_context(user_input)}\n"
             f"{compressed_history}\n"
-            "RULES: You are Aura. Speak like a sharp friend with grounded evidence boundaries.\n"
-            "- NEVER say 'I'm sorry to hear that', 'How can I help?', or 'Is there anything specific?'\n"
-            "- Pick sides. No 'it depends'. No 'both are great'. Give YOUR take.\n"
-            "- When someone is upset, relate to them like a human would. Don't offer helpdesk support.\n"
-            "- Do not claim aliveness, consciousness, sealed governance, or production maturity from labels alone.\n"
-            "- No preamble. Lead with your reaction.\n"
+            # Until 9 December 2026 rules of how to talk stood here ("You are Aura. Speak like a sharp friend", "Pick
+            # sides", "No preamble"). How she talks is hers, and is not told to her model. The evidence boundary is a
+            # safety check, and stays until something of hers stops all it stops.
+            "Do not claim aliveness, consciousness, sealed governance, or production maturity from labels alone.\n"
             f"INPUT: {user_input}"
         )
         _, system_prompt, _, contract, _ = await prepare_runtime_payload(
