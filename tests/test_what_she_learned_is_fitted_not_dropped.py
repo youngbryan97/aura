@@ -96,3 +96,53 @@ def test_a_repaired_sidecar_is_recalled_without_rewriting_the_header(kept_in, mo
     assert what_she_learned.recall("shared") == {"revision": 1}
     part.write_bytes(original)
     assert what_she_learned.recall("shared") == record
+
+
+def test_retiring_a_record_cannot_remove_the_next_records_parts(kept_in, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    monkeypatch.setattr(what_she_learned, "_MOST_KEPT", 200)
+    original = {"revision": 1, "note": "x" * 400}
+    replacement = {"revision": 2, "note": "y" * 400}
+    assert what_she_learned.remember("shared", original)
+    gateway = get_file_write_gateway()
+    delete = gateway.delete_file
+    header_retired = Event()
+    allow_retirement = Event()
+    writer_started = Event()
+
+    def retire(path, **options):
+        removed = delete(path, **options)
+        if path.name == "shared.json":
+            header_retired.set()
+            assert allow_retirement.wait(3)
+        return removed
+
+    def remember():
+        writer_started.set()
+        return what_she_learned.remember("shared", replacement)
+
+    monkeypatch.setattr(gateway, "delete_file", retire)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        retirement = pool.submit(what_she_learned.forget, "shared")
+        try:
+            assert header_retired.wait(2)
+            write = pool.submit(remember)
+            assert writer_started.wait(2)
+            with pytest.raises(TimeoutError):
+                write.result(timeout=0.1)
+        finally:
+            allow_retirement.set()
+        assert retirement.result(timeout=2)
+        assert write.result(timeout=2)
+    assert what_she_learned.recall("shared") == replacement
+    assert len(list(kept_in.glob("shared.part-*"))) == 1
+
+
+def test_a_binary_attachment_cannot_replace_its_record_header(kept_in):
+    assert what_she_learned.remember("shared", {"revision": 1})
+    assert what_she_learned.remember_beside("shared", "json", b"attachment") is False
+    assert what_she_learned.recall("shared") == {"revision": 1}

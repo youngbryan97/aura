@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.errors import record_degradation
 from core.runtime.evidence_ancestry import (
     note_evidence,
@@ -67,8 +68,6 @@ TRUST_CARRIED_OVER = 0.5
 #: How much can be kept about any one thing. A record that grows without a
 #: bound is a record nobody reads.
 _MOST_KEPT = 60_000
-#: One change to what she keeps at a time (``change``), wherever it is made from.
-_CHANGING = checked_lock("what_she_learned.changing")
 _INDEXED_TABLES = "_indexed_tables"
 #: The lists in a record that grow as she goes, oldest first, where the record names them: each a pattern of field
 #: names, "*" for any. A record that names them has no other list that may be shortened to fit it, because every other
@@ -85,8 +84,12 @@ _MISSING = object()
 #: moves. A part's file is named for what it holds, so a record never reads a part written for another keep.
 _BESIDE = "_kept_beside"
 _PART = "part-"
-#: One keep of a record and its parts at a time, so one keep never lets go of a part another has just written.
-_WRITING = checked_lock("what_she_learned.writing")
+
+
+
+def _mutating_records():
+    """Serialize record changes and sidecar retirement across processes."""
+    return interprocess_file_lock(_kept_in() / ".mutation.lock")
 
 
 @dataclass(frozen=True)
@@ -621,7 +624,7 @@ def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None],
     def apply() -> None:
         kept = False
         try:
-            with _CHANGING, observe_evidence():
+            with _mutating_records(), observe_evidence():
                 changed = how(dict(recall(world) or {}))
                 if changed is not None:
                     kept = remember(world, changed)
@@ -701,7 +704,7 @@ def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mappi
                 "what she learned about %r was %d over, so %s",
                 key, original_size - _MOST_KEPT, "; ".join(let_go),
             )
-        with _WRITING, local_internal_governed_scope(
+        with _mutating_records(), local_internal_governed_scope(
             "what_she_learned.remember",
             domain="state_mutation",
             constraints={"world": key},
@@ -811,7 +814,7 @@ def remember_beside(world: str, what: str, payload: bytes) -> bool:
     """Keep beside a thing's record what a record cannot hold: numbers gathered about it, as one file of bytes named
     ``what``, packed as small as it goes and given back exactly (``kept_smaller``). What a record may hold (_MOST_KEPT)
     does not bound it, so its caller does. A name the record's own parts are kept under is not a caller's to use."""
-    if not payload or not re.fullmatch(r"[a-z0-9-]+", what or "") or what.startswith(_PART):
+    if not payload or not re.fullmatch(r"[a-z0-9-]+", what or "") or what == "json" or what.startswith(_PART):
         return False
     try:
         from core.governance_context import local_internal_governed_scope
@@ -823,7 +826,7 @@ def remember_beside(world: str, what: str, payload: bytes) -> bool:
             payload = b"".join((_BINARY_ANCESTRY, header, b"\n", smaller(payload)))
         else:
             payload = smaller(payload)
-        with local_internal_governed_scope(
+        with _mutating_records(), local_internal_governed_scope(
             "what_she_learned.remember_beside",
             domain="state_mutation",
             constraints={"world": named(world), "what": what},
@@ -918,12 +921,13 @@ def forget(world: str) -> bool:
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     try:
-        get_file_write_gateway().delete_file(
-            _kept_in() / f"{named(world)}.json", source="what_she_learned"
-        )
-        for name, path in _files_of(_kept_in(), world).items():
-            if name.startswith(f"{named(world)}.{_PART}"):
-                get_file_write_gateway().delete_file(path, source="what_she_learned")
+        with _mutating_records():
+            get_file_write_gateway().delete_file(
+                _kept_in() / f"{named(world)}.json", source="what_she_learned"
+            )
+            for name, path in _files_of(_kept_in(), world).items():
+                if name.startswith(f"{named(world)}.{_PART}"):
+                    get_file_write_gateway().delete_file(path, source="what_she_learned")
         return True
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         # False says "there was nothing to forget", and a delete that failed
@@ -960,7 +964,9 @@ def _written_whole(directory: Path, world: str, files: dict[str, bytes]) -> None
 
     gateway = get_file_write_gateway()
     gateway.ensure_directory(directory, source="what_she_learned")
-    gateway.write_bytes_batch([FileWriteBatchEntry(directory / name, payload) for name, payload in files.items()],
+    header = f"{named(world)}.json"
+    ordered = sorted(files, key=lambda name: name == header)
+    gateway.write_bytes_batch([FileWriteBatchEntry(directory / name, files[name]) for name in ordered],
                               source="what_she_learned")
     for name, path in _files_of(directory, world).items():
         if name not in files:
@@ -973,19 +979,19 @@ def keep_as_it_held(world: str) -> bool:
     before is replaced whole. Off the event loop: the copy runs to megabytes."""
     from core.governance_context import local_internal_governed_scope
 
-    with _CHANGING:
-        files = _files_of(_kept_in(), world)
-        if f"{named(world)}.json" not in files:
-            return False
-        try:
+    try:
+        with _mutating_records():
+            files = _files_of(_kept_in(), world)
+            if f"{named(world)}.json" not in files:
+                return False
             with local_internal_governed_scope("what_she_learned.keep_as_it_held", domain="state_mutation",
                                                constraints={"world": named(world)}):
                 _written_whole(_kept_in() / _HELD, world, {name: path.read_bytes() for name, path in files.items()})
             return True
-        except Exception as exc:  # noqa: BLE001 - a copy not kept leaves the one before it to go back to
-            record_degradation("what_she_learned", exc, severity="info",
-                               action=f"kept {named(world)!r} without a new copy to go back to")
-            return False
+    except Exception as exc:  # noqa: BLE001 - a copy not kept leaves the one before it to go back to
+        record_degradation("what_she_learned", exc, severity="info",
+                           action=f"kept {named(world)!r} without a new copy to go back to")
+        return False
 
 
 def as_it_held(world: str) -> dict[str, Any]:
@@ -1013,11 +1019,11 @@ def put_back_as_it_held(world: str) -> bool:
     there is no copy to go back to, or it could not be put back. Off the event loop."""
     from core.governance_context import local_internal_governed_scope
 
-    with _CHANGING:
-        held = _files_of(_kept_in() / _HELD, world)
-        if f"{named(world)}.json" not in held:
-            return False
-        try:
+    try:
+        with _mutating_records():
+            held = _files_of(_kept_in() / _HELD, world)
+            if f"{named(world)}.json" not in held:
+                return False
             with local_internal_governed_scope("what_she_learned.put_back_as_it_held", domain="state_mutation",
                                                constraints={"world": named(world)}):
                 now = _files_of(_kept_in(), world)
@@ -1026,7 +1032,7 @@ def put_back_as_it_held(world: str) -> bool:
                                    {name: path.read_bytes() for name, path in now.items()})
                 _written_whole(_kept_in(), world, {name: path.read_bytes() for name, path in held.items()})
             return True
-        except Exception as exc:  # noqa: BLE001 - reported, and the record is left as it stood
-            record_degradation("what_she_learned", exc, severity="warning",
-                               action=f"left {named(world)!r} as it stood, not put back as it last held")
-            return False
+    except Exception as exc:  # noqa: BLE001 - reported, and the record is left as it stood
+        record_degradation("what_she_learned", exc, severity="warning",
+                           action=f"left {named(world)!r} as it stood, not put back as it last held")
+        return False
