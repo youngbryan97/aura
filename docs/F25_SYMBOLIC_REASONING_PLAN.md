@@ -855,3 +855,22 @@ signed build, the same compound question (`60b70e1cf34a47478c1594cade477a37`) co
 sealed a full cognitive-engine reply after 226.62 seconds. It outlasted the probe client's
 56-second HTTP wait while retaining its delivery lease. The runtime receipt reports one
 foreground generation and 1,992 generated tokens. End-to-end latency remains open.
+
+### Signed desktop checks after conditional reduction, 9 December 2026
+
+The signed runtime loaded source revision `e7dfbe3b355e7133a5d35fc4410f6a18068036c5`.
+Two new owner chat requests completed in isolated sessions and their replies
+were present in the durable delivery journal.
+
+- `b560340bffb04b3e91eac943b39b697e` proved value `1` and maximizing action
+  `x = 1` for
+  `max x in [-1, 1] min y in [0, 499]: y*y - 2*y*(200+8*x) + (200+8*x)*(200+8*x) + x`.
+  The native Floor receipt recorded a fresh proof and 1,483 work units.
+  The request took 1.84 seconds end to end, with zero model generations.
+- `d72f755ecfc34304863f11d155a64011` returned two local entries for
+  “From your local library, give me 2 entries on erratic boulders.”
+  The bound inquiry supplied the observed library results in 1.89 seconds
+  end to end, with zero model generations.
+
+The binder change for parameters in separate sentences was pushed after
+these desktop checks. Its application to unseen requests remains open.

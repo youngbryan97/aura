@@ -379,7 +379,7 @@ class LocalCorpusStore:
     def search(
         self, query: str, limit: int = 5, *, deadline_s: float = SEARCH_DEADLINE_S,
         source: str = "", not_source: str = "", require_complete: bool = False, as_written: bool = False,
-        witness_documents: bool = False,
+        witness_documents: bool = False, opening_chars: int | None = None,
     ) -> list[CorpusHit]:
         """BM25 search; AND semantics with an OR fallback pass. ``as_written`` finds only the documents that hold the
         query's words in its order, with no fallback.
@@ -387,6 +387,9 @@ class LocalCorpusStore:
         Never raises on malformed input; missing/empty corpus returns [].
         ``source`` keeps only documents from that source and ``not_source``
         leaves one out, so one shelf of the corpus cannot crowd out another.
+
+        Pass ``opening_chars`` to return the document opening as the snippet in
+        the same ranked read.
 
         Bounded in TIME, not just in rows. The any-term fallback exists so a
         query that shares no single document still returns something, and over
@@ -416,7 +419,7 @@ class LocalCorpusStore:
         conn.set_progress_handler(lambda: 1 if time.monotonic() > expires_at else 0, 2000)
         try:
             rows = self._search_conn(conn, match, limit, source=source, not_source=not_source,
-                                     witness_documents=witness_documents)
+                                     witness_documents=witness_documents, opening_chars=opening_chars)
             if not rows and not as_written:
                 fallback = self._fts_query(query, any_term=True)
                 if fallback and fallback != match:
@@ -427,7 +430,7 @@ class LocalCorpusStore:
                         return []
                     conn.execute(f"PRAGMA busy_timeout = {int(remaining * 1000)}")
                     rows = self._search_conn(conn, fallback, limit, source=source, not_source=not_source,
-                                             witness_documents=witness_documents)
+                                             witness_documents=witness_documents, opening_chars=opening_chars)
             return rows
         except sqlite3.DatabaseError as exc:
             if require_complete:
@@ -471,16 +474,18 @@ class LocalCorpusStore:
 
     def _search_conn(
         self, conn: sqlite3.Connection, match: str, limit: int,
-        *, source: str = "", not_source: str = "", witness_documents: bool = False,
+        *, source: str = "", not_source: str = "", witness_documents: bool = False, opening_chars: int | None = None,
     ) -> list[CorpusHit]:
         # FTS5 can serve its rank order directly and stop after LIMIT.
         # Specify BM25 explicitly because a database can override its default ranker.
+        opening = max(1, int(opening_chars)) if opening_chars is not None else None
         cursor = conn.execute(
             """
             SELECT f.rowid,
                    d.title,
                    d.source,
-                   snippet(docs_fts, 1, '', '', ' … ', 40),
+                   CASE WHEN ? IS NOT NULL THEN substr(f.body, 1, ?)
+                        ELSE snippet(docs_fts, 1, '', '', ' … ', 40) END,
                    f.rank,
                    d.ingested_at,
                    CASE WHEN ? THEN substr(f.body, 1, ?) ELSE '' END
@@ -493,7 +498,8 @@ class LocalCorpusStore:
             ORDER BY f.rank
             LIMIT ?
             """,
-            (witness_documents, DOCUMENT_READ_CHARS, match, source, source, not_source, not_source, max(1, int(limit))),
+            (opening, opening, witness_documents, DOCUMENT_READ_CHARS, match,
+             source, source, not_source, not_source, max(1, int(limit))),
         )
         return [
             CorpusHit(

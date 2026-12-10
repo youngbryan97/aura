@@ -147,9 +147,11 @@ def _t_beyond(value: float, drawn: Sequence[float]) -> tuple[float, float]:
     from scipy.stats import t as student
 
     n = len(drawn)
-    mean = sum(drawn) / n
-    spread = math.sqrt(sum((x - mean) ** 2 for x in drawn) / (n - 1))
-    beyond = (value - mean) / (spread * math.sqrt(1.0 + 1.0 / n)) if spread > 0.0 else math.inf
+    if all(x == drawn[0] for x in drawn):
+        return (math.inf, 0.0) if value > drawn[0] else (-math.inf, 1.0)
+    mean = math.fsum(drawn) / n
+    spread = math.sqrt(math.fsum((x - mean) ** 2 for x in drawn) / (n - 1))
+    beyond = (value - mean) / (spread * math.sqrt(1.0 + 1.0 / n))
     return beyond, float(student.sf(beyond, n - 1))
 
 
@@ -285,8 +287,10 @@ class WhatItIsAbout:
             held = self._company.get(key)
         if held is None:
             held = []
-            for hit in self.store().search(name, limit=CHANCE_DRAWN + 2, require_complete=True):
-                opening = self._opening(hit.doc_id, hit.title)
+            for hit in self.store().search(
+                name, limit=CHANCE_DRAWN + 2, require_complete=True, opening_chars=OPENING_CHARS,
+            ):
+                opening = f"{hit.title}: " + " ".join(hit.snippet.split())
                 if not _lists_senses(hit.title, opening):
                     held.append(f"{hit.doc_id}\t{opening}")
             with self._lock:

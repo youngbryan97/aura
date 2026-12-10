@@ -96,6 +96,19 @@ class TestLocalCorpusStore:
         assert found.source == "wikipedia" and found.document_digest
         assert store.search("photosynthesis", limit=1, not_source="wikipedia")[0].source == "books"
 
+    def test_ranked_openings_keep_rank_provenance_and_witness_across_fallback(self, tmp_path):
+        store = _seeded_store(tmp_path)
+        query = "photosynthesis Armstrong"
+        standard = store.search(query, witness_documents=True)
+        readings = store.search(query, witness_documents=True, opening_chars=40)
+        assert len(standard) == len(readings) == 3
+        for original, reading in zip(standard, readings, strict=True):
+            assert reading.doc_id == original.doc_id
+            assert reading.rank == original.rank
+            assert reading.source == original.source
+            assert reading.document_digest == original.document_digest
+            assert reading.snippet == store.body(reading.doc_id, max_chars=40)
+
     def test_and_semantics_with_or_fallback(self, tmp_path):
         store = _seeded_store(tmp_path)
         # No single document contains both topics: AND finds nothing,

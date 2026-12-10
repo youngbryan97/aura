@@ -67,9 +67,10 @@ class Library:
     def documents(self, doc_ids):
         return [self._hit(i) for i in doc_ids if i in self.docs]
 
-    def search(self, words, limit=5, **_how):
+    def search(self, words, limit=5, *, opening_chars=None, **_how):
         used = [(body.lower().count(words.lower()), i) for i, (_title, body) in self.docs.items() if words.lower() in body.lower()]
-        return [self._hit(i) for _count, i in sorted(used, reverse=True)[:limit]]
+        return [replace(self._hit(i), snippet=self.body(i, max_chars=opening_chars))
+                for _count, i in sorted(used, reverse=True)[:limit]]
 
 
 @pytest.fixture(scope="module")
@@ -255,3 +256,9 @@ def test_her_record_lets_go_of_the_subjects_it_kept_as_words_once(tmp_path):
     flush_writes_behind()
     again = WhatSheWants(path)
     assert again.thing("topic:Tide pool") is not None, "a subject read as a thing is kept as one"
+
+
+def test_tied_null_comparisons_do_not_support_a_subject():
+    assert about._t_beyond(0.15, [0.15] * 21) == (float("-inf"), 1.0)
+    assert about._t_beyond(0.125, [0.25] * 21) == (float("-inf"), 1.0)
+    assert about._t_beyond(0.5, [0.25] * 21) == (float("inf"), 0.0)
