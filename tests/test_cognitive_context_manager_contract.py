@@ -209,6 +209,7 @@ async def test_memory_read_failure_reuses_only_the_same_query_in_the_same_scope(
     with relational_principal_scope("owner"):
         original = await manager.build_unified_context("What do you remember about the painting?")
         assert original["sources"]["memory"]["status"] == "ok"
+        original["sources"]["memory"]["data"]["items"][0]["content"] = "A downstream draft altered this copy"
         monkeypatch.setattr(memory, "retrieve_unified_context", unavailable)
         unrelated = await manager.build_unified_context("What do you remember about the recipe?")
         original_retry = await manager.build_unified_context("What do you remember about the painting?")
@@ -218,7 +219,7 @@ async def test_memory_read_failure_reuses_only_the_same_query_in_the_same_scope(
     assert unrelated["sources"]["memory"]["status"] == "error"
     assert other_principal["sources"]["memory"]["status"] == "error"
     assert original_retry["sources"]["memory"]["status"] == "stale"
-    assert original_retry["sources"]["memory"]["data"] == original["sources"]["memory"]["data"]
+    assert original_retry["sources"]["memory"]["data"]["items"][0]["content"] == "The painting is blue"
 
 
 @pytest.mark.asyncio

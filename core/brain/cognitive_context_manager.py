@@ -16,6 +16,7 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
+from copy import deepcopy
 from typing import Any
 
 from core.brain.evidence_provider import get_evidence_provider
@@ -225,7 +226,7 @@ class CognitiveContextManager:
                 return name, _source_record("unavailable", started_at=started_at)
             record = _source_record("ok", started_at=started_at, data=data)
             if self.stale_source_ttl_s:
-                self._last_success[scoped_cache_key] = (time.monotonic(), record["data"])
+                self._last_success[scoped_cache_key] = (time.monotonic(), deepcopy(record["data"]))
                 self._last_success.move_to_end(scoped_cache_key)
                 if len(self._last_success) > _MAX_RETAINED_SOURCE_READS:
                     self._last_success.popitem(last=False)
