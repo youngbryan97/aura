@@ -170,6 +170,7 @@ class HerOwnTime:
         try:
             if not await self.restore():
                 return None
+            await asyncio.to_thread(self.nobody_answered_in_time)
             await asyncio.to_thread(self.reads_what_her_agents_found)
             options = await self.options()
             picked = await asyncio.to_thread(self.chooser.choose, options)
@@ -345,23 +346,42 @@ class HerOwnTime:
         return len(runs)
 
     def has_told(self, find: dict[str, Any]) -> None:
-        """Something she found was told to somebody here: whether they answer is what telling it came to."""
+        """Something she found was told to somebody here: whether they answer is what telling it came to. What she told
+        before it, with no answer yet, was not answered.
+
+        Until 9 December 2026 the new telling took the old one's place unlearned, and whether anybody answered was
+        learned only when somebody next spoke. Silence cost telling nothing and any reply paid it, so her chooser learned
+        that telling works: 302 times from 5 to 9 December she told whoever was here what she had just done."""
         with self._lock:
             self.found = [f for f in self.found if f is not find]
             choices = self.chooser.choices(1)
-            self.told = {"at": time.time(), "about": find.get("about"), "choice": choices[-1].at if choices else 0.0}
+            before, self.told = self.told, {"at": time.time(), "about": find.get("about"),
+                                            "choice": choices[-1].at if choices else 0.0}
+        if before is not None:
+            self._telling_came_to(before, answered=False)
 
     def somebody_spoke(self) -> None:
         """Somebody spoke to her: where she had told them something a little before, they answered it."""
         self._spoken_to += 1
-        told = self.told
-        if told is None:
-            return
-        self.told = None
-        soon = time.time() - float(told["at"]) <= ANSWERED_WITHIN_S
+        with self._lock:
+            told, self.told = self.told, None
+        if told is not None:
+            self._telling_came_to(told, answered=time.time() - float(told["at"]) <= ANSWERED_WITHIN_S)
+
+    def nobody_answered_in_time(self) -> None:
+        """What she told somebody, once the time to answer it has gone by with no answer, was not answered."""
+        with self._lock:
+            told = self.told
+            if told is None or time.time() - float(told["at"]) <= ANSWERED_WITHIN_S:
+                return
+            self.told = None
+        self._telling_came_to(told, answered=False)
+
+    def _telling_came_to(self, told: dict[str, Any], *, answered: bool) -> None:
         for chosen in self.chooser.choices():
             if chosen.at == told["choice"]:
-                self.chooser.learn(chosen, CameOf(got=1.0 if soon else 0.0, worth=0.5 if soon else -0.3, what="they answered" if soon else "nobody answered"), cost_s=30.0)
+                self.chooser.learn(chosen, CameOf(got=1.0 if answered else 0.0, worth=0.5 if answered else -0.3,
+                                                  what="they answered" if answered else "nobody answered"), cost_s=30.0)
 
     def begin_inquiry(self, key: str) -> bool:
         """Reserve an inquiry across own time and the task engine."""
@@ -430,6 +450,7 @@ class HerOwnTime:
             inquiries = {str(key): Inquiry.of(row) for key, row in dict(kept.get("inquiries") or {}).items()}
             thoughts = list(kept.get("thoughts") or [])
             agents_read_until = float(kept.get("agents_read_until") or 0.0)
+            told = kept.get("told") if isinstance(kept.get("told"), dict) else None
             doing = dict(kept.get("doing") or {})
             before = dict(kept.get("before") or {})
             if doing:
@@ -445,6 +466,7 @@ class HerOwnTime:
             self.inquiries = {**{key: one for key, one in inquiries.items() if one is not None}, **self.inquiries}
             self.thoughts = [*thoughts, *self.thoughts][-THOUGHTS:]
             self.agents_read_until = max(self.agents_read_until, agents_read_until)
+            self.told = self.told or told
             self.before = self.before or before
             self._loaded = True
         return True
@@ -463,7 +485,7 @@ class HerOwnTime:
             with self._lock:
                 kept = {"at": time.time(), "doing": self.doing.copy(), "before": self.before.copy(),
                         "found": self.found.copy(), "read": self._read.copy(), "thoughts": self.thoughts.copy(),
-                        "agents_read_until": self.agents_read_until,
+                        "agents_read_until": self.agents_read_until, "told": dict(self.told) if self.told else None,
                         "inquiries": {of: one.kept() for of, one in self.inquiries.items()}}
             governed("ensure_directory", self._where().parent, source="agency.her_own_time")
             governed("write_text", self._where(), json.dumps(kept, ensure_ascii=False), source="agency.her_own_time")

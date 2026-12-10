@@ -341,6 +341,39 @@ def test_whether_somebody_answers_is_what_telling_them_came_to(tmp_path, monkeyp
     assert hers.chooser.choices(1)[0].reward < before
 
 
+def test_silence_is_what_telling_came_to_where_nobody_speaks(tmp_path, monkeypatch):
+    """Until 9 December 2026 a telling nobody answered was learned only when somebody next spoke, and the next telling
+    took its place unlearned, so silence cost telling nothing: 302 tellings from 5 to 9 December. Told again before any
+    answer, or left past the time to answer, it was not answered; and what is waiting on an answer outlasts a restart."""
+    hers = _hers(tmp_path)
+    chooses = hers.chooser.choose
+    monkeypatch.setattr(hers.chooser, "choose", lambda options: chooses(options, can_rest=False))
+    told: list[str] = []
+
+    async def tell(find):
+        told.append(find["about"])
+        return True
+
+    hers.offers("finds", lambda: what_she_could_do.things_to_tell(hers, tell, lambda: 1.0))
+    hers.finds("limpets", "Limpets find their own scar again", "https://tide.example/limpets")
+    asyncio.run(hers.once())
+    first = hers.chooser.choices(1)[0]
+    told_then = first.reward
+    hers.finds("tides", "Neap tides come after the quarter moons")
+    asyncio.run(hers.once())
+    assert told == ["limpets", "tides"]
+    assert first.reward < told_then and first.came["what"] == "nobody answered"
+
+    second = hers.chooser.choices(1)[0]
+    told_then = second.reward
+    asyncio.run(hers.keep())
+    again = HerOwnTime(hers.chooser, tmp_path / "t.json")
+    assert asyncio.run(again.restore()) and again.told == hers.told
+    again.told["at"] -= 2 * her_own_time.ANSWERED_WITHIN_S
+    again.nobody_answered_in_time()
+    assert again.told is None and second.reward < told_then and second.came["what"] == "nobody answered"
+
+
 def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(tmp_path, monkeypatch):
     from core.conation import what_she_wants
 
