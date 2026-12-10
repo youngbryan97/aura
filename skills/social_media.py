@@ -299,7 +299,7 @@ class TwitterAdapter(PlatformAdapter):
         """One request to the X API through her network gateway, with what it answered read as JSON."""
         import urllib.parse
 
-        from core.runtime.network_gateway import get_network_gateway
+        from core.runtime.public_http_transport import request_public_http
 
         url = f"{self._API}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
         data = json.dumps(body) if body is not None else None
@@ -311,11 +311,16 @@ class TwitterAdapter(PlatformAdapter):
             url, headers, _ = self._signer.sign(url, http_method=method, headers=headers)
         else:
             headers["Authorization"] = f"Bearer {self._bearer}"
-        answer = await get_network_gateway().request_async(method, url, headers=dict(headers), data=data, timeout=20.0,
-                                                           source="skills.social_media.x", read_only=method == "GET")
+        answer = await request_public_http(
+            method, url, headers=dict(headers), data=data, timeout_s=20.0,
+            source="skills.social_media.x", max_response_bytes=2 * 1024 * 1024,
+            follow_redirects=False,
+        )
         status = int(answer.get("status_code", 0) or 0)
         if not 200 <= status < 300:
             raise RuntimeError(f"X answered {status} for {path}")
+        if answer.get("ok") is not True:
+            raise RuntimeError(f"The X response for {path} could not be read")
         content = answer.get("content", b"")
         text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else str(content or "")
         return json.loads(text) if text.strip() else {}

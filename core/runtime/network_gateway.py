@@ -180,6 +180,7 @@ class NetworkGateway:
         suppress_degradation: bool = False,
         max_response_bytes: int | None = None,
         public_network_only: bool = False,
+        follow_redirects: bool = True,
     ) -> dict[str, Any]:
         """Perform a synchronous HTTP request."""
         method_text = _coerce_method(method)
@@ -199,6 +200,8 @@ class NetworkGateway:
         )
         if type(public_network_only) is not bool:
             raise TypeError("public_network_only must be boolean")
+        if type(follow_redirects) is not bool:
+            raise TypeError("follow_redirects must be boolean")
 
         try:
             from core.security.defensive_runtime import validate_outbound_network
@@ -247,8 +250,16 @@ class NetworkGateway:
             record_degradation(
                 "network_gateway.defensive_runtime",
                 exc,
-                action="continued network request after defensive preflight failed",
+                action="refused the request because defensive preflight could not be read",
+                enforce_failure_policy=False,
             )
+            return {
+                "status_code": 0,
+                "headers": {},
+                "content": b"",
+                "ok": False,
+                "error": "defensive_network_preflight_unavailable",
+            }
 
         telemetry_bypass = _validate_operational_telemetry_bypass(
             operational_telemetry=operational_telemetry,
@@ -295,13 +306,16 @@ class NetworkGateway:
             if public_network_only:
                 if request_proxies:
                     raise ValueError("public-pinned requests do not accept caller proxies")
-                opener = _build_public_pinned_opener()
+                opener = _build_public_pinned_opener(follow_redirects=follow_redirects)
+            elif request_proxies or not follow_redirects:
+                handlers: list[urllib.request.BaseHandler] = []
+                if request_proxies:
+                    handlers.append(urllib.request.ProxyHandler(request_proxies))
+                if not follow_redirects:
+                    handlers.append(_NoHTTPRedirect())
+                opener = urllib.request.build_opener(*handlers)
             else:
-                opener = (
-                    urllib.request.build_opener(urllib.request.ProxyHandler(request_proxies))
-                    if request_proxies
-                    else None
-                )
+                opener = None
             open_request = opener.open if opener is not None else urllib.request.urlopen
             with open_request(req, timeout=timeout_s) as response:
                 # The turn has now read text somebody else wrote — possibly
@@ -397,6 +411,7 @@ class NetworkGateway:
         suppress_degradation: bool = False,
         max_response_bytes: int | None = None,
         public_network_only: bool = False,
+        follow_redirects: bool = True,
     ) -> dict[str, Any]:
         return await asyncio.to_thread(
             self.request,
@@ -412,6 +427,7 @@ class NetworkGateway:
             suppress_degradation=suppress_degradation,
             max_response_bytes=max_response_bytes,
             public_network_only=public_network_only,
+            follow_redirects=follow_redirects,
         )
 
     async def connect_websocket(
@@ -953,13 +969,19 @@ class _PublicPinnedHTTPSHandler(urllib.request.HTTPSHandler):
         )
 
 
-def _build_public_pinned_opener() -> urllib.request.OpenerDirector:
+class _NoHTTPRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _build_public_pinned_opener(*, follow_redirects: bool = True) -> urllib.request.OpenerDirector:
     """Build a redirect-aware opener that pins and validates every HTTP hop."""
 
     return urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
         _PublicPinnedHTTPHandler(),
         _PublicPinnedHTTPSHandler(context=ssl.create_default_context()),
+        *(() if follow_redirects else (_NoHTTPRedirect(),)),
     )
 
 

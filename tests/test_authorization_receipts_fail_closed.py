@@ -148,3 +148,18 @@ class TestTheNetworkBoundaryUsesIt:
         )
         assert result["ok"] is False
         assert result["defensive_verdict"]["state"] == UNSTATED
+
+    def test_failed_preflight_blocks_before_transport(self, monkeypatch):
+        from core.runtime import network_gateway
+
+        def unavailable(**_kwargs):
+            raise RuntimeError("preflight unavailable")
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("HTTP transport was reached without a defensive verdict")
+
+        monkeypatch.setattr("core.security.defensive_runtime.validate_outbound_network", unavailable)
+        monkeypatch.setattr(network_gateway.urllib.request, "urlopen", unexpected)
+        result = network_gateway.NetworkGateway().request("GET", "https://example.com/x", source="test")
+        assert result["ok"] is False
+        assert result["error"] == "defensive_network_preflight_unavailable"

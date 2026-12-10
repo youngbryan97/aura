@@ -20,13 +20,15 @@ async def request_public_http(
     timeout_s: float = 30.0,
     source: str,
     max_response_bytes: int,
+    follow_redirects: bool = True,
 ) -> dict[str, Any]:
     """Make one governed, redirect-safe, size-bounded public HTTP request.
 
     The caller cannot label a mutating verb as read-only or opt into private
     address space. NetworkGateway pins each DNS answer and repeats admission
     for every redirect, so preflight resolution cannot be swapped before the
-    socket connects.
+    socket connects. A requester whose signature binds the original address
+    can disable redirect delivery entirely.
     """
 
     verb = str(method or "").strip().upper()
@@ -52,6 +54,7 @@ async def request_public_http(
         read_only=verb in _READ_METHODS,
         max_response_bytes=max_response_bytes,
         public_network_only=True,
+        follow_redirects=follow_redirects,
     )
 
 
