@@ -976,30 +976,20 @@ def _report_an_empty_answer_as_one(
         # The last resort's notice, carried here down the path her replies
         # take. It leaves as the runtime's notice, never as her reply.
         payload.update({"response": "", "notice": said, "said_by": RUNTIME, "response_confidence": "failed"})
-        rewritten = JSONResponse(payload, status_code=response.status_code, background=response.background)
-        rewritten.raw_headers.extend(
-            (name, value) for name, value in response.raw_headers if name not in {b"content-length", b"content-type"}
-        )
-        return rewritten
-    if only_owned_notice:
+    elif only_owned_notice or said or str(payload.get("notice") or "").strip():
         return response
-    # A turn that already carries the runtime's notice reports itself.
-    if str(payload.get("response") or "").strip() or str(payload.get("notice") or "").strip():
-        return response
-    status = str(payload.get("status") or "")
-    # Substring, deliberately: `status` is a status CODE, as above.
-    if not any(token in status for token in _A_STATUS_THAT_CLAIMS_AN_ANSWER):
-        return response
-
-    logger.warning(
-        "An empty reply was about to be served as %r; reporting it as a turn "
-        "that produced no answer instead.",
-        status,
-    )
-    payload.update(no_reply_fields(NO_REPLY_FORMED))
-    payload["status"] = f"empty_answer_withheld:{status}" if status else "empty_answer_withheld"
-    payload["empty_answer_original_status"] = status
-    return JSONResponse(payload, status_code=response.status_code)
+    else:
+        status = str(payload.get("status") or "")
+        # Status codes can include an answer state and a more specific result.
+        if not any(token in status for token in _A_STATUS_THAT_CLAIMS_AN_ANSWER):
+            return response
+        logger.warning("Reported an empty reply under status %r as a runtime notice.", status)
+        payload.update(no_reply_fields(NO_REPLY_FORMED))
+        payload["status"] = f"empty_answer_withheld:{status}"
+        payload["empty_answer_original_status"] = status
+    response.body = response.render(payload)
+    response.headers["content-length"] = str(len(response.body))
+    return response
 
 
 def _body_and_request(args: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[Any, Request | None]:

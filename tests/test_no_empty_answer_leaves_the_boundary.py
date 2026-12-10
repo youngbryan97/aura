@@ -21,6 +21,7 @@ import json
 
 import pytest
 from fastapi.responses import JSONResponse
+from starlette.background import BackgroundTask
 
 from interface.routes.chat_delivery import _no_empty_answer_leaves_this_boundary
 
@@ -56,6 +57,20 @@ def test_a_real_answer_is_untouched() -> None:
     original = {"response": "5050", "status": "cognitive_engine", "extra": 1}
     guarded = _no_empty_answer_leaves_this_boundary(JSONResponse(dict(original)))
     assert _payload(guarded) == original
+
+
+def test_an_empty_success_preserves_delivery_metadata_and_cleanup() -> None:
+    background = BackgroundTask(lambda: None)
+    original = JSONResponse({"response": "", "status": "ok"}, status_code=202,
+                            headers={"X-Trace-Test": "retained"}, background=background)
+    original.raw_headers.extend([(b"warning", b"first"), (b"warning", b"second")])
+    guarded = _no_empty_answer_leaves_this_boundary(original)
+    assert guarded.status_code == 202
+    assert guarded.headers["X-Trace-Test"] == "retained"
+    assert guarded.headers.getlist("warning") == ["first", "second"]
+    assert int(guarded.headers["content-length"]) == len(guarded.body)
+    assert guarded.background is background
+    assert _payload(guarded)["said_by"] == "runtime"
 
 
 def test_a_turn_that_already_reports_failure_is_left_alone() -> None:
