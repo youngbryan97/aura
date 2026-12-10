@@ -204,6 +204,9 @@ class _Scene:
     swerve_shares: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     #: The things run forward, in the order of their columns.
     things: tuple = ()
+    #: What stops her body, as the world's own physics holds still solid things (core/worlds/physics.py): boxes her
+    #: whole body is swept against at every step, in the frame her thing is seen in. None where nothing is known to.
+    solids: Any = None
 
 
 def plans_to_imagine(choices: Sequence[str], presses: Sequence[str], held: str, *, every: float = 0.0) -> list[Plan]:
@@ -352,6 +355,7 @@ def _the_scene(choosing: Any, horizon: float, *, goal: tuple | None = None) -> _
             last = PACES.index(1.)
             scene.relation_velocity = tuple((scene.relation_bounds[last, -1, :2]
                                              - scene.relation_bounds[last, -2, :2]) / dt)
+    scene.solids = _what_stops_her(choosing, mine)
     _the_world_run_forward(choosing, scene)
     return scene
 
@@ -533,7 +537,10 @@ def _told_ahead(physics: Any, thing: Any, seconds: float) -> Callable[[float], t
 def _her_path(scene: _Scene, plan: Plan) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, float],
                                                    tuple[float, float]]:
     """Where her thing goes under ``plan``, step by step, and how fast at each; how a carried body is going at the
-    end, and the way she last went."""
+    end, and the way she last went. Where something is known to stop her (``scene.solids``), her whole body is moved
+    against it, what a press does with the rest (``_moved_against``)."""
+    if scene.solids is not None:
+        return _her_path_among_solids(scene, plan)
     times = scene.times
     vx, vy = scene.rest
     xs, ys = np.empty(len(times)), np.empty(len(times))
@@ -569,6 +576,131 @@ def _her_path(scene: _Scene, plan: Plan) -> tuple[np.ndarray, np.ndarray, np.nda
                 xs[index] += dx
                 ys[index] += dy
     return xs, ys, speeds, going, (vx, vy)
+
+
+def _her_path_among_solids(scene: _Scene, plan: Plan) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                                                tuple[float, float], tuple[float, float]]:
+    """Her path where something is known to stop her: at each step what her keys move her, moved against what stops
+    her, and then what her presses move her since the step before, moved against it too.
+
+    A press's path is how far it carries her from where she would otherwise be. What she was stopped short of is still
+    to come and is tried again at the next step, so a jump into a ledge above her waits under it until its path comes
+    back down past where she is, and a jump onto a ledge stays on it: the rest of its path is down into the ledge."""
+    times = scene.times
+    vx, vy = scene.rest
+    xs, ys = np.empty(len(times)), np.empty(len(times))
+    speeds = np.zeros(len(times))
+    x, y = scene.start
+    previous = 0.0
+    going = scene.going
+    presses = [(at, scene.paths[press]) for at, press in plan.presses if press in scene.paths]
+    carried = (0.0, 0.0)
+    for index, when in enumerate(times):
+        key = next(key for start, key in reversed(plan.held) if start <= when - STEP_S / 2 or start == 0.0)
+        step = float(when) - previous
+        if scene.pushes is not None:
+            push = scene.pushes.get(key, scene.pushes.get("", (0.0, 0.0)))
+            going = (going[0] + push[0] * step, going[1] + push[1] * step)
+            vx, vy = going
+        else:
+            vx, vy = scene.ways.get(key, scene.rest) if key else scene.rest
+        speeds[index] = math.hypot(vx, vy)
+        previous = float(when)
+        if not _barred(scene.barred, x + vx * step, y + vy * step):
+            x, y, stopped = _moved_against(scene.solids, (x, y), (vx * step, vy * step))
+            if scene.pushes is not None and stopped:
+                # A carried body stopped along a way keeps none of its going that way, as a body does at a face that
+                # gives nothing back (core/worlds/physics.py).
+                going = tuple(0.0 if axis in stopped else part for axis, part in enumerate(going))
+                vx, vy = going
+        x, y = _within(x, y, scene.bounds)
+        if presses:
+            meant = [0.0, 0.0]
+            for at, path in presses:
+                if when >= at:
+                    dx, dy = path(float(when) - at)
+                    meant[0], meant[1] = meant[0] + dx, meant[1] + dy
+            if meant[0] != carried[0] or meant[1] != carried[1]:
+                before = (x, y)
+                x, y, _stopped = _moved_against(scene.solids, (x, y), (meant[0] - carried[0], meant[1] - carried[1]))
+                x, y = _within(x, y, scene.bounds)
+                carried = (carried[0] + x - before[0], carried[1] + y - before[1])
+        xs[index], ys[index] = x, y
+    return xs, ys, speeds, going, (vx, vy)
+
+
+def _within(x: float, y: float, bounds: tuple[float, float, float, float]) -> tuple[float, float]:
+    low_x, low_y, high_x, high_y = bounds
+    x = min(max(x, low_x), high_x) if high_x >= low_x else x
+    y = min(max(y, low_y), high_y) if high_y >= low_y else y
+    return x, y
+
+
+def _moved_against(solids: Any, at: tuple[float, float], by: tuple[float, float]) -> tuple[float, float, set[int]]:
+    """Her body moved ``by`` from ``at`` against ``solids`` (core/cognition/swept_boxes.py), and the ways it was stopped.
+
+    The whole move where nothing is in its way; else one way at a time, the longer first, each as far as the first thing
+    it meets: a body against a wall slides along it, as a character is moved in a physics engine (Box2D's character
+    mover; the world's own physics stops a box at its first contact the same way, core/worlds/physics.py). Walls known
+    only as cells as big as her can hold her a little inside them: from there she may go along them or out of them,
+    never further in (``SweptBoxes.clear`` with a free start)."""
+    here = np.array(at, dtype=float)
+    move = np.array(by, dtype=float)
+    if not move.any() or solids.clear(here, here + move, observed_free_start=True):
+        return float(here[0] + move[0]), float(here[1] + move[1]), set()
+    stopped: set[int] = set()
+    for axis in sorted(range(len(move)), key=lambda a: -abs(move[a])):
+        if not move[axis]:
+            continue
+        part = np.zeros_like(move)
+        part[axis] = move[axis]
+        if solids.clear(here, here + part, observed_free_start=True):
+            here = here + part
+            continue
+        entries = solids.first_entries(here, here + part)
+        here = here + part * (entries[0].fraction if entries else 0.0)
+        stopped.add(axis)
+    return float(here[0]), float(here[1]), stopped
+
+
+def _what_stops_her(choosing: Any, mine: Any) -> Any:
+    """What stops her body, as boxes to sweep it against (core/cognition/swept_boxes.py), or None where nothing is known
+    to: the walls her way round them has found (core/agency/a_way_through.py), and the still things she meets as
+    nothing but in her way, of a kind seen to stop her (core/cognition/what_a_meeting_does_to_a_going.py) or found
+    to be in her way (core/agency/who_is_who.py). What is worth meeting or costs her is not among them: meeting it is
+    weighed, not stopped at."""
+    from core.agency.what_meeting_things_does import IGNORE
+    from core.cognition.swept_boxes import SweptBoxes
+
+    boxes: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    through = getattr(choosing, "way_through", None)
+    cell = float(getattr(through, "cell", 0.0) or 0.0) if through is not None else 0.0
+    if cell > 0.0:
+        boxes += [(((cx + 0.5) * cell, (cy + 0.5) * cell), (cell, cell)) for cx, cy in sorted(through.walls)]
+    meetings = getattr(getattr(choosing, "physics", None), "meetings", None)
+    solid = meetings.solid_to(int(mine.kind)) if meetings is not None else {}
+    who = getattr(choosing, "who", None)
+    stance = getattr(choosing, "stance", None)
+    others = getattr(choosing, "others", None)
+    for thing in (others() if callable(others) else ()):
+        if getattr(thing, "moved", False) or not float(thing.w) > 0.0 or not float(thing.h) > 0.0:
+            continue
+        in_her_way = who is not None and _found_in_her_way(who, thing)
+        if int(thing.kind) not in solid and not in_her_way:
+            continue
+        if callable(stance) and stance(thing) != IGNORE:
+            continue
+        boxes.append(((float(thing.x), float(thing.y)), (float(thing.w), float(thing.h))))
+    if not boxes:
+        return None
+    return SweptBoxes(boxes, (float(mine.w), float(mine.h)))
+
+
+def _found_in_her_way(who: Any, thing: Any) -> bool:
+    from core.agency.who_is_who import IN_HER_WAY
+
+    found = who.of(thing)
+    return bool(getattr(found, "sure", False)) and getattr(found, "name", None) == IN_HER_WAY
 
 
 def _run(scene: _Scene, plan: Plan, goal: tuple[float | None, float | None], held: str, caution: float) -> Imagined:

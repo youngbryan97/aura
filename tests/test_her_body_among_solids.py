@@ -1,0 +1,127 @@
+"""Her imagined body is moved against what stops her, as the world's own physics moves a box: stopped at the first face
+it meets, sliding along it, a press's path cut short where something is in the way (core/agency/imagining_ahead.py)."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+
+from core.agency.imagining_ahead import HORIZON_S, STEP_S, Plan, _her_path, _Scene, _what_stops_her
+from core.cognition.swept_boxes import SweptBoxes
+
+SIZE = (20.0, 20.0)
+
+
+def _scene(solids=None, *, start=(100.0, 200.0), ways=None, paths=None):
+    times = np.arange(1, int(round(HORIZON_S / STEP_S)) + 1) * STEP_S
+    return _Scene(times=times, start=start, size=SIZE, bounds=(10.0, 10.0, 790.0, 590.0),
+                  ways=ways or {"right": (200.0, 0.0), "left": (-200.0, 0.0), "down": (0.0, 200.0)},
+                  rest=(0.0, 0.0), paths=paths or {}, solids=solids)
+
+
+def _wall(*boxes):
+    return SweptBoxes(list(boxes), SIZE)
+
+
+def test_held_into_a_wall_she_stops_at_its_face():
+    wall = ((200.0, 200.0), (40.0, 200.0))  # left face at x = 180
+    xs, ys, *_ = _her_path(_scene(_wall(wall)), Plan(held=((0.0, "right"),)))
+    assert abs(xs.max() - (180.0 - SIZE[0] / 2)) < 1e-6
+    assert np.allclose(ys, 200.0)
+
+
+def test_with_nothing_known_to_stop_her_she_goes_through_as_before():
+    xs, _ys, *_ = _her_path(_scene(None), Plan(held=((0.0, "right"),)))
+    assert xs[-1] > 300.0
+
+
+def test_against_a_wall_she_slides_along_it():
+    # Going down and right into a wall on her right: the right part is stopped, the down part goes on.
+    wall = ((200.0, 300.0), (40.0, 400.0))
+    scene = _scene(_wall(wall), ways={"down-right": (200.0, 100.0)})
+    xs, ys, *_ = _her_path(scene, Plan(held=((0.0, "down-right"),)))
+    assert abs(xs.max() - 170.0) < 1e-6
+    assert ys[-1] > 200.0 + 100.0 * HORIZON_S * 0.9
+
+
+def _jump(seconds: float) -> tuple[float, float]:
+    """Up 120 pixels and back down over 0.8 s, as a watched press of a lifting key would be kept."""
+    t = min(seconds, 0.8)
+    return 0.0, -600.0 * t + 750.0 * t * t
+
+
+def test_a_jump_onto_a_ledge_stays_on_it():
+    # A ledge whose top is 50 pixels above her middle, reached by going right while she is up.
+    ledge = ((260.0, 225.0), (200.0, 150.0))  # top at y = 150, left face at x = 160
+    scene = _scene(_wall(ledge), paths={"jump": _jump})
+    xs, ys, *_ = _her_path(scene, Plan(held=((0.0, "right"),), presses=((0.0, "jump"),)))
+    assert xs[-1] > 160.0
+    assert abs(ys[-1] - (150.0 - SIZE[1] / 2)) < 1e-6
+
+
+def test_a_jump_under_a_ceiling_comes_back_down_to_where_it_began():
+    ceiling = ((100.0, 150.0), (200.0, 20.0))  # under face at y = 160
+    scene = _scene(_wall(ceiling), paths={"jump": _jump})
+    _xs, ys, *_ = _her_path(scene, Plan(held=((0.0, ""),), presses=((0.0, "jump"),)))
+    assert ys.min() >= 160.0 + SIZE[1] / 2 - 1e-6
+    assert abs(ys[-1] - 200.0) < 1e-6
+
+
+def test_a_jump_with_nothing_in_the_way_is_the_watched_path():
+    scene = _scene(_wall(((700.0, 500.0), (20.0, 20.0))), paths={"jump": _jump})
+    _xs, ys, *_ = _her_path(scene, Plan(held=((0.0, ""),), presses=((0.0, "jump"),)))
+    free = _her_path(_scene(None, paths={"jump": _jump}), Plan(held=((0.0, ""),), presses=((0.0, "jump"),)))[1]
+    assert np.allclose(ys, free)
+
+
+def test_a_body_carried_on_by_its_going_keeps_none_of_it_into_a_wall():
+    wall = ((200.0, 200.0), (40.0, 400.0))
+    scene = _scene(_wall(wall))
+    scene.pushes, scene.going = {"": (0.0, 0.0)}, (300.0, 50.0)
+    _xs, _ys, _speeds, going, _last = _her_path(scene, Plan(held=((0.0, ""),)))
+    assert going[0] == 0.0 and going[1] == 50.0
+
+
+def _thing(number, kind, x, y, w=40.0, h=40.0, moved=False):
+    return SimpleNamespace(number=number, kind=kind, x=x, y=y, w=w, h=h, moved=moved)
+
+
+def _choosing(things, *, solid=(), stance="ignore", walls=(), cell=0.0):
+    meetings = SimpleNamespace(solid_to=lambda kind: {k: 0.0 for k in solid})
+    return SimpleNamespace(
+        others=lambda: list(things), physics=SimpleNamespace(meetings=meetings), who=None,
+        stance=lambda thing: stance,
+        way_through=SimpleNamespace(cell=cell, walls=set(walls)),
+    )
+
+
+def test_a_still_thing_of_a_kind_seen_to_stop_her_stops_her():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    block = _thing(2, 5, 200.0, 200.0)
+    solids = _what_stops_her(_choosing([block], solid={5}), mine)
+    assert solids is not None
+    assert not solids.clear((100.0, 200.0), (200.0, 200.0))
+
+
+def test_what_moves_is_weighed_where_it_will_be_not_held_still():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    assert _what_stops_her(_choosing([_thing(2, 5, 200.0, 200.0, moved=True)], solid={5}), mine) is None
+
+
+def test_a_kind_never_seen_to_stop_her_does_not():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    assert _what_stops_her(_choosing([_thing(2, 6, 200.0, 200.0)], solid={5}), mine) is None
+
+
+def test_what_is_worth_meeting_or_costs_her_is_weighed_not_stopped_at():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    for stance in ("meet", "avoid"):
+        assert _what_stops_her(_choosing([_thing(2, 5, 200.0, 200.0)], solid={5}, stance=stance), mine) is None
+
+
+def test_the_walls_her_way_round_has_found_stop_her():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    solids = _what_stops_her(_choosing([], walls={(5, 5)}, cell=40.0), mine)
+    assert solids is not None
+    assert not solids.clear((150.0, 220.0), (250.0, 220.0))
+    assert solids.clear((150.0, 150.0), (250.0, 150.0))
