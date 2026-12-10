@@ -139,7 +139,11 @@ side to move, and a moment from her own play in a moving world.
   one or two moves reach. Adding the overlay to her judgement has to be
   measured against Stockfish first, and that has not been done.
 - **Hulls go through walls.** A thing's reach is the hull of its ways, taken
-  in open space. Her own field respects walls because it comes from her
+  in open space. Since 9 December 2026 a route round the solid things that
+  stop it is also found (`bent_round`, through `round_what_stops_it`), but it
+  is only counted in her play report: the overlay still reads the hull. A
+  missing route does not prove a place unreachable, so the hull cannot simply
+  be swapped for it. Her own field respects walls because it comes from her
   imagined paths.
 - **Unseen floors.** Where the floor is the backdrop colour, her imagined falls
   go through it. Cells below the floor then count as places she could be and
