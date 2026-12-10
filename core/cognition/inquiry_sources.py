@@ -203,6 +203,12 @@ def _requested_result_count(
             return None
     noun, = nouns
     quantity = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
+    if not quantity:
+        # A sentence-initial imperative can pull the immediately following
+        # numeral onto its verb. The adjacent result nominal supplies the
+        # unit only when there is no intervening argument or punctuation.
+        quantity = [word for word in root.children if word.dep_ == "nummod" and word.like_num
+                    and root.i < word.i == noun.left_edge.i - 1]
     if not rule.names_unit(noun.lemma_) or not quantity:
         return None
     if len(quantity) != 1:
@@ -227,7 +233,7 @@ def _requested_result_count(
 
 
 def _requested_result_conditions(
-    form: type, root: Any, *, delivery: bool,
+    form: type, root: Any, *, delivery: bool, inline_result: Any = None,
 ) -> tuple[dict[str, bool], set[int]]:
     """Read conditions on declared results, outside the topic's argument span."""
     conditions = [(name, rule) for name, info in form.model_fields.items() for rule in info.metadata
@@ -235,14 +241,15 @@ def _requested_result_conditions(
     if not conditions:
         return {}, set()
     units = [rule for info in form.model_fields.values() for rule in info.metadata
-             if isinstance(rule, InquiryResultCount) and (not delivery or root.lemma_ == rule.delivery)]
+             if isinstance(rule, InquiryResultCount)
+             and (not delivery or root.lemma_ in {rule.delivery, rule.delivery_to_caller})]
     def detached(word: Any) -> bool:
         begin = word.left_edge.i
         return begin > root.i and word.doc[begin - 1].text == ","
 
     nouns = [word for word in root.children if word.pos_ == "NOUN"
              and any(rule.names_unit(word.lemma_) for rule in units) and word.dep_ in {"dobj", "obj", "conj", "appos"}
-             and (word.dep_ in {"dobj", "obj"} and delivery or detached(word))]
+             and (word == inline_result or word.dep_ in {"dobj", "obj"} and delivery or detached(word))]
     if not nouns:
         return {}, set()
     anchor, *others = nouns
@@ -840,11 +847,23 @@ def _read_counted_source_inquiry(
     sentences = tuple(doc.sents) if doc is not None else ()
     if len(sentences) != 1:
         return None, ""
-    root = sentences[0].root
-    if (root.lemma_ not in getattr(owner, "inquiry_locator_predicates", ())
-            or requested_predicates(doc) != {root.i} or the_verbs_asked_of_her(doc.text) != [root.lemma_]):
+    sentence, = sentences
+    root = sentence.root
+    acts = requested_predicates(doc)
+    fronted = [edge for edge in root.children if edge.dep_ == "prep" and edge.left_edge.i == sentence.start
+               and edge.right_edge.i in {root.i - 2, root.i - 1} and doc[root.i - 1].text == ","
+               and all(word in edge.subtree for word in doc[sentence.start:root.i - 1])]
+    if acts == {root.i}:
+        directive = doc.text
+    elif not acts and len(fronted) == 1:
+        remainder, _ = _read_as_asked(doc[root.i:sentence.end].text)
+        directive = remainder.text if remainder is not None else ""
+    else:
         return None, ""
-    count = _requested_result_count(form, root, delivery=False)
+    if the_verbs_asked_of_her(directive) != [root.lemma_]:
+        return None, ""
+    delivery = root.lemma_ not in getattr(owner, "inquiry_locator_predicates", ())
+    count = _requested_result_count(form, root, delivery=delivery)
     if not isinstance(count, tuple):
         return None, ""
     name, amount, covered = count
@@ -855,19 +874,26 @@ def _read_counted_source_inquiry(
     if len(topics) != 1:
         return None, ""
     (result, marker, topic), = topics
-    locators = [(edge, noun) for governor in (root, marker.head, topic) for edge in governor.children
-                if edge.dep_ == "prep" and admits_inquiry_relation(owner, ("", root.lemma_, edge.lemma_))
-                for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}]
-    if len(locators) != 1:
-        return None, ""
-    (locator, noun), = locators
-    mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
     identity = contract.source_identity or contract.qualified_source_identity
     catalog = tuple(source for source in registered_inquiry_sources(owner) if source.identity == identity)
-    matches = _matching_sources(mention, catalog)
-    if len(matches) != 1:
+    locators = []
+    location_word = getattr(owner, "inquiry_locator", None)
+    for governor in (root, result, topic):
+        for edge in governor.children:
+            # The declared result noun licenses a source of acquisition. The
+            # topic preposition already has a separate semantic role.
+            if edge == marker or edge.dep_ != "prep" or edge.lemma_ not in {location_word, "from"}:
+                continue
+            for noun in edge.children:
+                if noun.dep_ != "pobj" or noun.pos_ not in {"NOUN", "PROPN"}:
+                    continue
+                mention = " ".join(word.text for word in noun.subtree if word.dep_ != "det" or word.head != noun)
+                locators.extend((edge, mention, source) for source in _matching_sources(mention, catalog))
+    if len(locators) != 1:
         return None, ""
-    source, = matches
+    (locator, mention, source), = locators
+    if not acts and locator != fronted[0]:
+        return None, ""
     locator_terms = {word.i for word in locator.subtree}
     literal = positions.get(topic.idx - ahead)
     if literal is not None and written[literal][0] == "quoted words":
@@ -882,7 +908,7 @@ def _read_counted_source_inquiry(
             if selected is None or not any(
                 key == selected[0] and name_key(value) == selected[1] for key, value in source.parameters
             ):
-                return None, ""
+                return None, "Does the named source specify where to look, or is it part of the topic?"
         terms = tuple(word for word in topic.subtree if word.i not in locator_terms and not word.is_punct)
         if not terms or any(terms[0].i <= index <= terms[-1].i for index in locator_terms):
             return None, ""
@@ -891,6 +917,8 @@ def _read_counted_source_inquiry(
         sort, value = "words", request[first:last]
         topic_terms = {word.i for word in terms}
     covered.update((marker.i, *topic_terms, *locator_terms))
+    conditions, condition_terms = _requested_result_conditions(form, root, delivery=delivery, inline_result=result)
+    covered.update(condition_terms)
     for phrase in result.children:
         if phrase.dep_ == "det" and "Art" in phrase.morph.get("PronType"):
             covered.add(phrase.i)
@@ -912,7 +940,7 @@ def _read_counted_source_inquiry(
     if not source.available or scope is None or not scope.principal_id or not scope.session_id:
         return None, "The selected source is unavailable for this turn."
     settings = dict(source.parameters)
-    if settings.keys() & {field, name}:
+    if settings.keys() & {field, name, *conditions}:
         return None, "The inquiry conflicts with the selected source's scope."
     observations = [item for item in held_in(request) if item.at == (first, last) and item.value == value
                     and not (item.asks or item.reference or item.outside)]
@@ -920,7 +948,7 @@ def _read_counted_source_inquiry(
         return None, ""
     observation = Held(value, sort, "scoped topic", "what was said", (first, last))
     valid, query = _could_be(observation, form.model_fields[field])
-    return (settings | {field: query, name: amount}, "") if valid else (None, "")
+    return (settings | {field: query, name: amount} | conditions, "") if valid else (None, "")
 
 
 def bind_registered_inquiry_arguments(

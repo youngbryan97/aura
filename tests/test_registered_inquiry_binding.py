@@ -38,6 +38,38 @@ def test_inquiry_mode_belongs_to_the_action_and_composes_with_a_result_count():
     assert not problem and bound == {"query": "deep ocean currents"}
 
 
+def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path, monkeypatch):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Moraines", "Glaciers carry debris.", "Geomorphology")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    bound, problem = bind_registered_inquiry_arguments(
+        LocalReferenceSearchSkill, LocalReferenceInput,
+        "From your local library, give me 2 entries on saline lakes.", scope=scope,
+    )
+    assert not problem and bound == {"query": "saline lakes", "limit": 2}
+    bound, problem = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput,
+        "From the web, return 3 fresh results for brine channels.", scope=scope,
+    )
+    assert not problem and bound == {"query": "brine channels", "num_results": 3, "require_uncached": True}
+    for request in (
+        "From your local library, give me 2 fresh entries on saline lakes.",
+        "From your local library, give me 2 entries on saline lakes and email them.",
+        "From your local library, give Alice 2 entries on saline lakes.",
+    ):
+        bound, _ = bind_registered_inquiry_arguments(LocalReferenceSearchSkill, LocalReferenceInput, request, scope=scope)
+        assert bound is None
+    bound, problem = bind_registered_inquiry_arguments(
+        LocalReferenceSearchSkill, LocalReferenceInput,
+        "Give me 2 entries on loans from your local library.", scope=scope,
+    )
+    assert bound is None and "part of the topic" in problem
+
+
 @pytest.mark.parametrize(("said", "topic"), [
     ("Look up online how long an oak takes to grow.", "how long an oak takes to grow"),
     ("Look online for when the spring bulbs bloom.", "when the spring bulbs bloom"),
