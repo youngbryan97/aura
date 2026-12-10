@@ -1300,16 +1300,26 @@ def _collect_runtime_revision_uncached() -> dict[str, Any]:
     after_actual = after.get("actual") if isinstance(after, dict) else None
     after_actual = after_actual if isinstance(after_actual, dict) else {}
     after_source_root = after_actual.get("source_root") or config.paths.project_root
-    shell_digest_after = _runtime_shell_assets_sha256(after_source_root)
-    capture_stable = (
-        _runtime_provenance_observation(before)
-        == _runtime_provenance_observation(after)
-        and shell_digest_before == shell_digest_after
+    provenance_stable = (
+        _runtime_provenance_observation(before) == _runtime_provenance_observation(after)
     )
+    may_publish = (
+        provenance_stable
+        and isinstance(after, dict)
+        and after.get("required") is True
+        and after.get("verified") is True
+        and after.get("source_verified") is True
+    )
+    if may_publish:
+        # The second read can keep exactly the bytes it hashes for publication.
+        shell_digest_after, frozen_assets = _capture_runtime_shell_assets(after_source_root)
+    else:
+        shell_digest_after = _runtime_shell_assets_sha256(after_source_root)
+        frozen_assets = {}
     result = _runtime_revision_from_provenance(
         after,
         shell_assets_sha256=shell_digest_after,
-        capture_stable=capture_stable,
+        capture_stable=provenance_stable and shell_digest_before == shell_digest_after,
     )
     if shell_digest_before != shell_digest_after:
         result["issues"] = sorted(
@@ -1318,23 +1328,16 @@ def _collect_runtime_revision_uncached() -> dict[str, Any]:
         )
     if result.get("verified") is True:
         try:
-            frozen_digest, frozen_assets = _capture_runtime_shell_assets(after_source_root)
-            if frozen_digest != shell_digest_after:
-                raise RuntimeError("shell assets changed before immutable publication")
-            _publish_runtime_shell_snapshot(
-                revision_token=str(result.get("revision_token") or ""),
-                shell_assets_sha256=frozen_digest,
-                assets=frozen_assets,
-            )
             from core.runtime.runtime_shell_snapshot import runtime_shell_revision
 
             shell_revision = runtime_shell_revision(
-                str(result.get("actual_source_root_sha256") or ""), frozen_digest,
+                str(result.get("actual_source_root_sha256") or ""), shell_digest_after,
             )
             _publish_runtime_shell_snapshot(
-                revision_token=shell_revision,
-                shell_assets_sha256=frozen_digest,
+                revision_token=str(result.get("revision_token") or ""),
+                shell_assets_sha256=shell_digest_after,
                 assets=frozen_assets,
+                alias_revision_token=shell_revision,
             )
             result["shell_revision_token"] = shell_revision
         except _SYSTEM_RECOVERABLE_ERRORS as exc:

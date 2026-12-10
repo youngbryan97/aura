@@ -6,7 +6,7 @@ import hashlib
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Mapping
 
@@ -58,12 +58,18 @@ def publish_runtime_shell_snapshot(
     revision_token: str,
     shell_assets_sha256: str,
     assets: Mapping[str, bytes],
+    alias_revision_token: str | None = None,
 ) -> RuntimeShellSnapshot:
     """Publish only a complete snapshot whose bytes match its signed shell digest."""
 
     revision = str(revision_token or "").strip().lower()
+    alias = str(alias_revision_token).strip().lower() if alias_revision_token is not None else None
     expected_digest = str(shell_assets_sha256 or "").strip().lower()
-    if not _valid_revision(revision) or not _valid_revision(expected_digest):
+    if (
+        not _valid_revision(revision)
+        or not _valid_revision(expected_digest)
+        or (alias is not None and not _valid_revision(alias))
+    ):
         raise RuntimeError("runtime shell snapshot identity is malformed")
     frozen_assets = {name: bytes(content) for name, content in assets.items()}
     actual_digest = runtime_shell_assets_digest(frozen_assets)
@@ -78,6 +84,9 @@ def publish_runtime_shell_snapshot(
     with _LOCK:
         _SNAPSHOTS[revision] = snapshot
         _SNAPSHOTS.move_to_end(revision)
+        if alias is not None and alias != revision:
+            _SNAPSHOTS[alias] = replace(snapshot, revision_token=alias)
+            _SNAPSHOTS.move_to_end(alias)
         while len(_SNAPSHOTS) > _MAX_RETAINED_REVISIONS:
             _SNAPSHOTS.popitem(last=False)
     return snapshot

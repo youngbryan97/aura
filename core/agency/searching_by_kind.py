@@ -17,7 +17,7 @@ import json
 import logging
 import math
 import time
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
 from core.agency.pieces_by_their_kind import (
@@ -68,7 +68,8 @@ class Weights:
     habits: dict[str, float] = field(default_factory=dict)
 
     def as_json(self) -> str:
-        return json.dumps(asdict(self))
+        # Let the encoder walk the existing tables without a recursive copy.
+        return json.dumps({item.name: getattr(self, item.name) for item in fields(self)}, default=asdict)
 
     def under_other_names(self, names: dict[str, str], *, turned_round: bool = False) -> Weights:
         """These weights for a board that begins as theirs does with each kind called what ``names`` maps it to, seen

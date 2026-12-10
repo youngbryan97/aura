@@ -111,6 +111,20 @@ def test_in_a_game_a_situation_worked_out_ahead_is_answered_from_it() -> None:
     assert _worked_out_ahead(None, game, CHESS, weights, moves(CHESS, start)) is None
 
 
+def test_live_search_keeps_the_weight_format_used_by_prepared_answers() -> None:
+    import json
+    from dataclasses import asdict
+
+    from core.agency.thinking_before_it_comes import judged_by
+
+    weights = first_weights(CHESS)
+    weights.learned = {"own": {"N": [[0.25, -0.5], [0.75, 1.0]]}}
+    assert weights.as_json() == json.dumps(asdict(weights))
+    before = judged_by(weights)
+    weights.learned["own"]["N"][0][0] = 0.5
+    assert judged_by(weights) != before
+
+
 def test_practice_goes_where_it_has_paid_without_leaving_the_rest_untried(monkeypatch) -> None:
     """Each kind of round is tried first once; then a round that changed what she will do (situations worked out
     ahead) is chosen over one that did not (a rehearsal that kept nothing), and the other is still tried now and then

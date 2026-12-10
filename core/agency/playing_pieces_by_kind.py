@@ -384,8 +384,8 @@ def _the_areas(game: _Game, family: Family, weights: Any) -> Any:
         return None
 
 
-def _decided_with_no_look(game: _Game, family: Family, weights: Any, legal: list[Move], set_aside: list[Move],
-                          prepared: Any, endings: Any) -> tuple[Any, Any]:
+def _decided_with_no_look(game: _Game, family: Family, legal: list[Move], set_aside: list[Move],
+                          ready: Any, endings: Any) -> tuple[Any, Any]:
     """What decides her move before any look, and an answer worked out earlier for a look to check. Her only move
     is made without weighing (core/cognition/when_the_situation_decides.py); an ending she has worked out to the end,
     won or lost, under the rules she plays by, is answered from every situation that can follow
@@ -398,7 +398,6 @@ def _decided_with_no_look(game: _Game, family: Family, weights: Any, legal: list
 
     left = [m for m in legal if m not in set_aside]
     only = nothing_to_decide(left) if not set_aside else None
-    ready = _worked_out_ahead(prepared, game, family, weights, legal) if not set_aside else None
     if ready is None and not set_aside:
         ready = _answer_worked_out_on_their_time(game, family, legal)
     ended = worked_to_the_end(endings, family, game.believed, left) if endings else None
@@ -1600,7 +1599,11 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             # Retries and comparisons spend from the same allowance as the first search.
             most = min(_the_most_a_look_may_take(thinks, on_her_clock, time_left),
                        search_deadline - monotonic_time())
-            decided, ready = _decided_with_no_look(game, family, weights, legal, set_aside, prepared, endings)
+            ready = None
+            if prepared is not None and not set_aside:
+                ready = await asyncio.to_thread(_worked_out_ahead, prepared, game, family, weights, legal)
+            decided, ready = _decided_with_no_look(game, family, legal, set_aside, ready, endings)
+            most = min(most, search_deadline - monotonic_time())
             if decided is not None:
                 found = decided
             elif most <= 0:
@@ -2016,14 +2019,15 @@ def _worked_out_ahead(prepared: Any, game: _Game, family: Family, weights: Any, 
     from core.agency.searching_by_kind import Found
     from core.agency.thinking_before_it_comes import among
 
-    held = prepared.answer(_a_place(game.believed, game.learned.start, family), among(legal),
-                           count=game.believed.count, limit=family.count_to_draw)
+    position = game.believed
+    held = prepared.answer(_a_place(position, game.learned.start, family), among(legal),
+                           count=position.count, limit=family.count_to_draw)
     move = next((m for m in legal if held is not None and _named(m) == held.get("move")), None)
     if move is None:
         return None
     # A move that brings back a situation of this game was worked out without the game's history, which a repeat
     # can end: it is checked like any hint (suggestions of 23 November 2026: a key that leaves out repetitions).
-    there = after(family, game.believed, move)
+    there = after(family, position, move)
     repeats = any(key == there.key() for key in there.seen)
     by = "worked out ahead" if prepared.certified(held, family, weights) and not repeats else \
         "worked out ahead, to check"

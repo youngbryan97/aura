@@ -89,11 +89,13 @@ def test_published_revision_keeps_exact_bytes_after_source_mutation(tmp_path: Pa
         revision_token=revision,
         shell_assets_sha256=digest,
         assets=assets,
+        alias_revision_token="c" * 64,
     )
     (tmp_path / "interface/static/aura.js").write_bytes(b"mutated after attestation")
 
     assert runtime_shell_snapshot_known(revision) is True
     assert runtime_shell_snapshot_asset(revision, "/static/aura.js") == expected
+    assert runtime_shell_snapshot_asset("c" * 64, "/static/aura.js") == expected
     assert runtime_shell_snapshot_asset("b" * 64, "/static/aura.js") is None
 
 
@@ -107,7 +109,10 @@ def test_snapshot_publication_rejects_tampered_bytes(tmp_path: Path):
             revision_token="a" * 64,
             shell_assets_sha256=digest,
             assets=assets,
+            alias_revision_token="c" * 64,
         )
+    assert not runtime_shell_snapshot_known("a" * 64)
+    assert not runtime_shell_snapshot_known("c" * 64)
 
 
 def test_shell_address_survives_backend_revisions_but_not_asset_changes(tmp_path):

@@ -819,9 +819,11 @@ def test_runtime_revision_collection_rejects_workspace_change_during_capture(
     assert result["source_current"] is False
 
 
-def test_runtime_revision_collection_rejects_shell_change_during_capture(
+@pytest.mark.parametrize("shell_changes", [False, True])
+def test_runtime_revision_hashes_and_publishes_the_same_shell_capture(
     monkeypatch,
     tmp_path,
+    shell_changes,
 ):
     from core.runtime import launch_provenance
     from interface.routes import system as system_routes
@@ -848,31 +850,51 @@ def test_runtime_revision_collection_rejects_shell_change_during_capture(
         "manifest": {"shell_assets_sha256": final_shell},
         "issues": [],
     }
-    shell_observations = iter(("c" * 64, final_shell))
+    observed = []
+    published = []
+    frozen_assets = {"interface/static/aura.js": b"observed contents"}
+
+    def hash_shell(source):
+        observed.append(("hash", source))
+        return "c" * 64 if shell_changes else final_shell
+
+    def capture_shell(source):
+        observed.append(("capture", source))
+        return final_shell, frozen_assets
+
     monkeypatch.setattr(
         launch_provenance,
         "collect_runtime_launch_provenance",
         lambda _root: provenance,
     )
-    monkeypatch.setattr(
-        system_routes,
-        "_runtime_shell_assets_sha256",
-        lambda _root: next(shell_observations),
-    )
+    monkeypatch.setattr(system_routes, "_runtime_shell_assets_sha256", hash_shell)
+    monkeypatch.setattr(system_routes, "_capture_runtime_shell_assets", capture_shell)
+    monkeypatch.setattr(system_routes, "_publish_runtime_shell_snapshot", lambda **snapshot: published.append(snapshot))
     monkeypatch.setattr(
         system_routes,
         "_invalidate_launch_provenance_source_observation_cache",
         lambda: None,
     )
+    monkeypatch.setattr(system_routes, "_clear_runtime_shell_snapshots", lambda: None)
 
     result = system_routes._collect_runtime_revision_uncached()
 
+    assert observed == [("hash", str(root)), ("capture", str(root))]
     assert result["expected_shell_assets_sha256"] == final_shell
     assert result["actual_shell_assets_sha256"] == final_shell
-    assert result["capture_stable"] is False
-    assert result["verified"] is False
-    assert result["revision_token"] == ""
-    assert "shell_assets_changed_during_revision_capture" in result["issues"]
+    assert result["capture_stable"] is not shell_changes
+    assert result["verified"] is not shell_changes
+    if shell_changes:
+        assert result["revision_token"] == ""
+        assert "shell_assets_changed_during_revision_capture" in result["issues"]
+        assert published == []
+    else:
+        assert published == [{
+            "revision_token": result["revision_token"],
+            "alias_revision_token": result["shell_revision_token"],
+            "shell_assets_sha256": final_shell,
+            "assets": frozen_assets,
+        }]
 
 
 def test_required_runtime_revision_failure_withholds_all_readiness_claims():
