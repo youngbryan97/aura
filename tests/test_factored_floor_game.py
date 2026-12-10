@@ -72,6 +72,26 @@ def test_a_large_final_axis_is_eliminated_against_each_admitted_prior_choice(exp
     assert solved.next_action(()) == ("first", 1)
 
 
+def test_an_oversized_coupling_of_individually_small_axes_uses_the_exact_conditional_table():
+    allocation, response = V("allocation"), V("response")
+    target = PLUS(N(40), TIMES(N(8), allocation))
+    reward = PLUS(
+        MINUS(TIMES(response, response), TIMES(N(2), TIMES(response, target))),
+        PLUS(TIMES(target, target), allocation),
+    )
+    payoff = OpenFloorProgram.from_expression(reward, ("allocation", "response"))
+    choices = (FloorDecision("allocation", "max", range(-1, 2)),
+               FloorDecision("response", "min", range(80)))
+
+    solved = solve_factored_floor_game(choices, payoff, fuel=1800, max_table_entries=100)
+
+    assert solved.value == 1 and solved.unresolved is None
+    assert solved.peak_table_entries < 16
+    for first in choices[0].choices:
+        assert solved.next_action((first,)) == ("response", 40 + 8 * first)
+    assert solved.next_action(()) == ("allocation", 1)
+
+
 def test_overlapping_factors_match_exhaustive_minimax():
     scope = ("allocation", "demand", "response")
     decisions = (

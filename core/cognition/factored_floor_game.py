@@ -144,21 +144,37 @@ def _dependencies(code: Code, scope: tuple[str, ...], meter: _Meter) -> frozense
 
 def _payoff_factors(
     payoff: OpenFloorProgram, fixed: frozenset[str], order: Mapping[str, int],
-    large_axes: frozenset[str], meter: _Meter,
+    sizes: tuple[int, ...], max_table_entries: int, meter: _Meter,
 ) -> list[tuple[Code, frozenset[str]]]:
-    """Join the factors a large axis can eliminate at its actual decision turn."""
+    """Combine an oversized decision's payoffs when its exact conditional table can fit."""
     terms = []
+    needs_reduction: set[str] = set()
     blocked: set[str] = set()
+    separators: dict[str, set[str]] = {}
     for term in _additive_terms(payoff.code, meter):
         needed = _dependencies(term, payoff.scope, meter) - fixed
         latest = max(needed, key=order.__getitem__, default=None)
         if latest is not None:
-            blocked.update((needed & large_axes) - {latest})
+            earlier = needed - {latest}
+            blocked.update(earlier)
+            separators.setdefault(latest, set()).update(earlier)
+            meter.step(len(needed))
+            if math.prod(sizes[order[name]] for name in needed) > max_table_entries:
+                needs_reduction.add(latest)
         terms.append((term, needed, latest))
+
+    reducible = set()
+    for axis in needs_reduction - blocked:
+        earlier = separators[axis]
+        meter.step(len(earlier))
+        # Each earlier assignment leaves one proved optimum and one policy action.
+        if 2 * math.prod(sizes[order[name]] for name in earlier) <= max_table_entries:
+            reducible.add(axis)
+
     joined: list[tuple[Code, frozenset[str]]] = []
     groups: dict[str, int] = {}
     for term, needed, latest in terms:
-        if latest is not None and latest in large_axes and latest not in blocked:
+        if latest is not None and latest in reducible:
             index = groups.setdefault(latest, len(joined))
             if index < len(joined):
                 meter.step()
@@ -371,8 +387,7 @@ def solve_factored_floor_game(
 
     phase = "compiling the payoff"
     try:
-        large_axes = frozenset(name for name, size in zip(names, sizes, strict=True) if size > max_table_entries)
-        terms = _payoff_factors(payoff, frozenset(fixed), position_by_name, large_axes, meter)
+        terms = _payoff_factors(payoff, frozenset(fixed), position_by_name, sizes, max_table_entries, meter)
         uses = Counter(name for _, needed in terms for name in needed)
         scheduled: dict[int | None, list[tuple[Code, frozenset[str], tuple[int, ...]]]] = {}
         for term, needed in terms:
