@@ -109,32 +109,31 @@ class _RecallsEpisodes:
             if episode.episode_id in projected_ids or episode.episode_id in rehearsed
         ]
 
-    def recall_recent(self, limit: int = 10) -> list[Episode]:
-        """Retrieve the most recent episodes, ranked by memory strength.
-        
-        Applies Ebbinghaus decay: old, unimportant, unrehearsed memories
-        are ranked lower. Fully decayed memories (strength < 0.05) are
-        excluded entirely.
-        """
-
+    def _rank_recent_episodes(self, limit: int) -> tuple[list[Episode], list[Episode]]:
+        """Read recent persisted and projected episodes through a single ranking path."""
         with self._get_conn() as conn:
-            # Fetch more than needed so we can filter out decayed ones
             rows = conn.execute(
                 "SELECT * FROM episodes WHERE source_authoritative=1 "
                 "ORDER BY timestamp DESC LIMIT ?",
-                (limit * 3,)
+                (limit * 3,),
             ).fetchall()
-        
+
         projected = self._project_gateway_episodes(limit * 3)
         projected_ids = {episode.episode_id for episode in projected}
-        episodes = projected + [self._row_to_episode(r) for r in rows if r["episode_id"] not in projected_ids]
-        
-        # Filter out fully decayed memories
-        alive = [e for e in episodes if e.current_strength() >= 0.05]
-        
-        # Sort by strength (recency + importance + emotional salience)
-        alive.sort(key=lambda e: e.current_strength(), reverse=True)
+        episodes = projected + [self._row_to_episode(row) for row in rows if row["episode_id"] not in projected_ids]
+        scored = [(episode.current_strength(), episode) for episode in episodes]
+        alive = [episode for strength, episode in sorted(scored, key=lambda item: item[0], reverse=True)
+                 if strength >= 0.05]
+        return alive, projected
 
+    def inspect_recent(self, limit: int = 10) -> list[Episode]:
+        """Browse the ranked memory view without rehearsing or modifying it."""
+        alive, _ = self._rank_recent_episodes(limit)
+        return alive[:limit]
+
+    def recall_recent(self, limit: int = 10) -> list[Episode]:
+        """Retrieve recent memories and register deliberate recall of what is returned."""
+        alive, projected = self._rank_recent_episodes(limit)
         self._observe_ranked_recall(alive, returned_count=limit)
         return self._deliver_episode_recall(alive[:limit], projected)
 

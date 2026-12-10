@@ -85,9 +85,12 @@ async def _build_episodic_memory_response(limit: int, offset: int) -> JSONRespon
     degradation_reasons: List[str] = []
     try:
         ep_mem = ServiceContainer.get("episodic_memory", default=None)
-        if ep_mem and hasattr(ep_mem, "recall_recent"):
-            episodes = ep_mem.recall_recent(limit=window_limit)
-            items = [e.to_dict() for e in episodes]
+        read_recent = getattr(ep_mem, "inspect_recent", None) or getattr(ep_mem, "recall_recent", None)
+        if callable(read_recent):
+            def snapshot() -> list[dict[str, Any]]:
+                return [episode.to_dict() for episode in read_recent(limit=window_limit)]
+
+            items = await asyncio.to_thread(snapshot)
             return JSONResponse(
                 _memory_page_payload(
                     items,

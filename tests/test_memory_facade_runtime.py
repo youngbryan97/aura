@@ -1348,3 +1348,33 @@ async def test_recall_never_reads_a_source_reference_outside_its_repository(tmp_
         row = await facade._verify_memory_result({"metadata": {"file_path": path, "symbol": "outside"}})
         assert row["metadata"]["source_reference"] == {"status": "outside_source_scope"}
         assert row["metadata"]["verification_state"] == "unverified"
+
+
+@pytest.mark.asyncio
+async def test_memory_panel_inspection_does_not_rehearse_episodes(monkeypatch, tmp_path):
+    from core.memory.episodic_memory import Episode, EpisodicMemory
+
+    memory = EpisodicMemory(str(tmp_path / "episodes.sqlite3"))
+    identity = memory.record_episode("An example", "read a trace", "Retained the example", True)
+    stored = memory._fetch_by_ids([identity])[0]
+    gateway = Episode(
+        episode_id="retained-interaction", timestamp=time.time(), context="A recorded observation",
+        action="observed", outcome="Kept its receipt", success=True, importance=0.8,
+    )
+    monkeypatch.setattr(memory, "_project_gateway_episodes", lambda limit: [gateway])
+    monkeypatch.setattr(
+        "interface.routes.memory.ServiceContainer.get",
+        staticmethod(lambda name, default=None: memory if name == "episodic_memory" else default),
+    )
+
+    def must_not_rehearse(*args, **kwargs):
+        pytest.fail("Opening the panel rehearsed a memory.")
+
+    monkeypatch.setattr(memory, "_register_recall", must_not_rehearse)
+    monkeypatch.setattr(memory, "_observe_ranked_recall", must_not_rehearse)
+    for _ in range(2):
+        response = await _build_episodic_memory_response(limit=10, offset=0)
+        payload = json.loads(response.body)
+        assert not payload["degraded"]
+        assert {item["episode_id"] for item in payload["items"]} == {identity, gateway.episode_id}
+    assert memory._fetch_by_ids([identity])[0].access_count == stored.access_count
