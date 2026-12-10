@@ -534,7 +534,7 @@ def _a_use_for(guide: Any, using: UsingOnThings, spot: _Spot, at: float, *, wait
 
 async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, happened: list[dict[str, Any]], at: float,
                                  say: Callable[[str, str], Any] | None = None, picture: Any = None, *,
-                                 writing: Set[int] = frozenset()) -> bool:
+                                 writing: Set[int] = frozenset(), allow_input: bool = True) -> bool:
     """Press the key the game names for what is done to a thing beside her (or click the thing, where the pointer is
     named for it), and judge what came of the last such press. Whether a press or click was made now."""
     from core.cognition.a_guide_to_a_place import THE_GUIDE
@@ -549,7 +549,7 @@ async def use_controls_on_things(hands: Any, run: Any, moves: Any, hers: Any, ha
     judged = using.judged(moves, picture, at, mine=mine)
     if judged is not None:
         _said_what_came_of(judged, say)
-    if using.pending is not None:
+    if using.pending is not None or not allow_input:
         return False
     spots = _spots(guide, moves, mine, using.landmarks, at, writing=writing)
     for spot in sorted(spots, key=lambda s: abs(s.x - mine.x) + abs(s.y - mine.y) if mine else s.x):

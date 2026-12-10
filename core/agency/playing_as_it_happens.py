@@ -65,6 +65,7 @@ from core.agency.how_far_her_blow_reaches import HerBlows
 from core.agency.how_the_contest_stands import ContestStands
 from core.agency.inputs_while_measuring_control import (
     body_probe_is_active,
+    current_owned_control_trial,
     hold_control,
 )
 from core.agency.inputs_while_measuring_control import (
@@ -1368,7 +1369,8 @@ async def _play_as_it_happens(
             if not reflexive:
                 await use_controls_on_things(hands, run, moves, hers, happened, at,
                                              lambda line, once, at=at: _say(run, say, line, at, once=once), picture,
-                                             writing=meeting.writing)
+                                             writing=meeting.writing,
+                                             allow_input=current_owned_control_trial(run, hers, at) is None)
             for line in _out_of_her_reach(run, choosing, at):
                 _say(run, say, line, at, once=line)
             if goes_over:

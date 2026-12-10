@@ -78,6 +78,27 @@ async def test_beside_a_door_she_presses_the_key_that_opens_doors_and_sees_it_di
 
 
 @pytest.mark.asyncio
+async def test_an_owned_observation_can_receive_an_outcome_without_starting_another_input():
+    token = THE_GUIDE.set(_guide("Press the SPACE BAR to open doors."))
+    try:
+        hands = _Hands()
+        target = _thing(2, 5, 120., 200.)
+        moves, hers, run = _world([_thing(1, 1, 100., 200.), target])
+        assert not await use_controls_on_things(hands, run, moves, hers, [], 1., allow_input=False)
+        assert not hands.done and run.using.pending is None
+        assert await use_controls_on_things(hands, run, moves, hers, [], 1.1)
+        target.w = 7.
+        run.letting_go.clear()
+        moves.things[3] = _thing(3, 5, 118., 200.)
+        assert not await use_controls_on_things(hands, run, moves, hers, [], 2., allow_input=False)
+        assert run.using.pending is None
+        assert ("space", "wooden door") in run.using.worked
+        assert hands.done == [("down", "space")]
+    finally:
+        THE_GUIDE.reset(token)
+
+
+@pytest.mark.asyncio
 async def test_writing_observed_on_an_unnamed_track_cannot_become_a_physical_target():
     token = THE_GUIDE.set(_guide("Press the SPACE BAR to open doors."))
     try:
