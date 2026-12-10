@@ -1475,8 +1475,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 record_degradation('memory_facade', e)
                 logger.debug("Memory live verification failed: %s", e)
                 normalized = dict(item)
-                metadata = self._safe_metadata(normalized.get("metadata"))
-                metadata.setdefault("verification_state", "unverified")
+                metadata = dict(self._safe_metadata(normalized.get("metadata")))
+                for key in ("verification_evidence", "resolved_path", "source_reference"):
+                    metadata.pop(key, None)
+                metadata["verification_state"] = "unverified"
                 normalized["metadata"] = metadata
             normalized["_retrieval_order"] = order
             verified_results.append(normalized)

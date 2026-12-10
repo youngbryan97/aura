@@ -1292,3 +1292,59 @@ async def test_episodic_recall_checks_custody_before_competition_and_rehearsal(m
     assert completed.episode_id == own
     assert competed == [[own]]
     assert rehearsed == [[own], [own]]
+
+
+@pytest.mark.asyncio
+async def test_recall_checks_the_declared_owner_and_does_not_verify_the_remembered_claim(tmp_path):
+    module = tmp_path / "module.py"
+    module.write_text(
+        "# Caller.missing appeared in an old patch.\n"
+        "class Caller:\n"
+        "    async def run(self): pass\n"
+        "class Other:\n"
+        "    def run(self): pass\n",
+        encoding="utf-8",
+    )
+    facade = MemoryFacade()
+    facade._repo_root = tmp_path
+
+    async def recalled(symbol):
+        row = {
+            "content": "I fixed and shipped this method in an older turn.",
+            "metadata": {"file_path": "module.py", "symbol": symbol, "verification_state": "verified_live"},
+        }
+        copy = await facade._verify_memory_result(row)
+        assert row["metadata"]["verification_state"] == "verified_live"
+        return copy["metadata"]
+
+    exact = await recalled("module.Caller.run")
+    assert exact["verification_state"] == "unverified"
+    assert exact["source_reference"] == {
+        "path": "module.py", "status": "declaration_observed", "requested_symbol": "module.Caller.run",
+        "qualified_name": "Caller.run", "line": 3, "sha256": hashlib.sha256(module.read_bytes()).hexdigest(),
+    }
+    stale = await recalled("Caller.missing")
+    assert stale["verification_state"] == "stale"
+    assert stale["source_reference"]["status"] == "declaration_missing"
+    ambiguous = await recalled("run")
+    assert ambiguous["source_reference"]["status"] == "ambiguous_declaration"
+
+
+@pytest.mark.asyncio
+async def test_recall_never_reads_a_source_reference_outside_its_repository(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.py"
+    outside.write_text("def outside(): pass", encoding="utf-8")
+    (root / "linked.py").symlink_to(outside)
+    facade = MemoryFacade()
+    facade._repo_root = root
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("opened a file outside the source scope")
+
+    monkeypatch.setattr("core.memory.memory_about_code.observe_regular_file", forbidden)
+    for path in ("../outside.py", "linked.py", str(outside)):
+        row = await facade._verify_memory_result({"metadata": {"file_path": path, "symbol": "outside"}})
+        assert row["metadata"]["source_reference"] == {"status": "outside_source_scope"}
+        assert row["metadata"]["verification_state"] == "unverified"
