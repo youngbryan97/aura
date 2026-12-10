@@ -328,3 +328,75 @@ def test_the_latest_work_stopped_for_someone_is_found_until_it_goes_on(tmp_path,
     stops.resume("her game in a board app")
     assert stops.latest_resumable(stops.WhyItStopped.SOMEONE_CAME) is None
     stops.forget_everything()
+
+
+def test_an_older_slow_publication_cannot_restore_an_obsolete_interruption(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+
+    from core.state import stopping_and_starting_again as stops
+
+    kept = tmp_path / "interruptions.json"
+    monkeypatch.setattr(stops, "where_it_is_kept", lambda: kept)
+    started = Event()
+    release = Event()
+    published_newer = Event()
+
+    def write(target, body, **_):
+        if "original pause" in body:
+            started.set()
+            assert release.wait(3)
+        else:
+            published_newer.set()
+        target.write_text(body, encoding="utf-8")
+
+    gateway = SimpleNamespace(ensure_directory=lambda *args, **kwargs: None, write_text=write)
+    monkeypatch.setattr("core.runtime.file_write_gateway.get_file_write_gateway", lambda: gateway)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        older = pool.submit(interrupt, "a task", WhyItStopped.OUT_OF_TIME, was_about_to="original pause")
+        try:
+            assert started.wait(3)
+            newer = pool.submit(interrupt, "a task", WhyItStopped.SOMEONE_CAME, was_about_to="next pause")
+            assert not published_newer.wait(0.1)
+        finally:
+            release.set()
+        older.result(timeout=3)
+        later = newer.result(timeout=3)
+
+    assert stops.reload_from_disk() == 1
+    loaded = stops.latest_resumable()
+    assert loaded is not None and loaded.was_about_to == later.was_about_to
+
+
+def test_an_in_progress_restore_neither_duplicates_it_nor_consumes_a_newer_stop(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+
+    from core.state import stopping_and_starting_again as stops
+
+    monkeypatch.setattr(stops, "where_it_is_kept", lambda: tmp_path / "interruptions.json")
+    started = Event()
+    release = Event()
+
+    def restore(checkpoint):
+        assert checkpoint == "first checkpoint"
+        started.set()
+        assert release.wait(3)
+
+    first = interrupt("a task", WhyItStopped.OUT_OF_TIME, checkpoint="first checkpoint")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(resume, "a task", channels=SimpleNamespace(restore=restore), expected=first)
+        try:
+            assert started.wait(3)
+            assert resume("a task") == (None, None)
+            later = interrupt("a task", WhyItStopped.SOMEONE_CAME, was_about_to="new next action")
+        finally:
+            release.set()
+        assert pending.result(timeout=3) == (None, None)
+
+    assert stops.latest_resumable() is later
+    assert resume("a task", expected=first) == (None, None)
+    assert resume("a task", expected=later) == ("new next action", later)

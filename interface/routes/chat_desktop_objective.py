@@ -141,7 +141,9 @@ def _the_task_this_turn_answers(said: str) -> str:
     # Read as going on with a request in her ledger, it is that request's (interface/routes/chat_carrying_out.py).
     if read is None or read.effect != "resume" or read.decision == "talk" or read.request_id:
         return ""
-    resume(waiting.what)
+    _, claimed = resume(waiting.what, expected=waiting)
+    if claimed is None:
+        return ""
     logger.info("this turn goes on with a desktop task that waited on them (read as %s, %.2f)", read.effect, read.sure)
     return waiting.what[len(WAITS_ON_THEM):]
 

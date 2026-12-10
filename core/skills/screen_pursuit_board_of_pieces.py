@@ -566,14 +566,16 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                 return False
             logger.info("someone is using the machine; her game in %r waits for them to finish", target_app)
             # Stopped for them, where going on is looked for: what a turn of theirs saying go on is about.
-            await asyncio.to_thread(
+            interruption = await asyncio.to_thread(
                 interrupt, waits_for_them, WhyItStopped.SOMEONE_CAME,
                 was_about_to={"kind": "retained_board", "target_app": target_app, "window": list(owner)},
             )
             back = await their_use.finished(window_server.seconds_since_someone_touched_it, until=game_ends_at,
                                             given_up=under_way)
             if back:
-                await asyncio.to_thread(resume, waits_for_them)
+                _, claimed = await asyncio.to_thread(resume, waits_for_them, expected=interruption)
+                if claimed is None:
+                    return False
                 sat_down[0] = time.monotonic()
                 logger.info("the machine has been quiet for longer than any pause in its use (%.1f s); her game in %r"
                             " goes on", their_use.longest_pause_s, target_app)

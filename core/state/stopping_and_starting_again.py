@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -120,9 +121,13 @@ class AnInterruption:
         """
         try:
             why = WhyItStopped(str(row.get("why") or ""))
+            at = float(row.get("at") or 0.0)
+            resumed = int(row.get("resumed") or 0)
+            if not math.isfinite(at) or at < 0 or resumed < 0:
+                return None
         # not a failure: the docstring above says it: guessing at a reason nobody wrote
         # would resume work under a rule nobody wrote.
-        except ValueError:
+        except (OverflowError, TypeError, ValueError):
             return None
         return cls(
             what=str(row.get("what") or ""),
@@ -130,8 +135,8 @@ class AnInterruption:
             checkpoint=str(row.get("checkpoint") or ""),
             was_about_to=row.get("was_about_to"),
             said=str(row.get("said") or ""),
-            at=float(row.get("at") or 0.0),
-            resumed=int(row.get("resumed") or 0),
+            at=at,
+            resumed=resumed,
         )
 
 
@@ -141,6 +146,7 @@ class AnInterruption:
 MOST_KEPT = 200
 
 _INTERRUPTED: dict[str, AnInterruption] = {}
+_RESUMING: set[str] = set()
 _LOADED = False
 _LOCK = checked_lock("stopping_and_starting_again")
 
@@ -191,6 +197,8 @@ def _load_if_needed() -> None:
 
 _GENERATION = 0
 _WRITTEN = 0
+_WRITE_IDLE = threading.Event()
+_WRITE_IDLE.set()
 
 
 def _snapshot() -> tuple[int, str]:
@@ -213,16 +221,18 @@ def _snapshot() -> tuple[int, str]:
 
 
 def _write(generation: int, body: str) -> None:
-    """Put it on disk. Called with no lock held, and never raises.
-
-    A generation counter rather than a second lock: two writers can leave the
-    lock in one order and reach the disk in the other, and the older one
-    landing last would undo a stop that has already happened. A write older
-    than what has already landed is dropped.
-    """
+    """Publish snapshots in generation order without holding the registry lock during filesystem I/O."""
     global _WRITTEN
-    if generation <= _WRITTEN:
-        return
+    while True:
+        with _LOCK:
+            if generation <= _WRITTEN:
+                return
+            if _WRITE_IDLE.is_set():
+                _WRITE_IDLE.clear()
+                break
+        _WRITE_IDLE.wait()
+
+    published = False
     try:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
@@ -240,9 +250,14 @@ def _write(generation: int, body: str) -> None:
                 path.parent, source="stopping_and_starting_again"
             )
             gateway.write_text(path, body, source="stopping_and_starting_again")
-        _WRITTEN = max(_WRITTEN, generation)
+        published = True
     except Exception as exc:  # noqa: BLE001 - recording a stop must not stop anything
         logger.warning("interruptions could not be written down: %s", exc)
+    finally:
+        with _LOCK:
+            if published:
+                _WRITTEN = generation
+            _WRITE_IDLE.set()
 
 
 def reload_from_disk() -> int:
@@ -287,35 +302,37 @@ def interrupt(
     return one
 
 
-def resume(what: str, *, channels: Any = None) -> tuple[Any, AnInterruption | None]:
-    """Pick the work up where it stopped.
-
-    Returns what it was about to do, and the interruption it came from. The
-    checkpoint is restored where one was recorded and a store was given.
-
-    Refuses a reason that will not clear. Resuming into the same wall is how a
-    retry loop is born, and the caller has to decide something different
-    instead.
-    """
+def resume(
+    what: str, *, channels: Any = None, expected: AnInterruption | None = None,
+) -> tuple[Any, AnInterruption | None]:
+    """Pick up the current interruption once, optionally requiring the exact record already observed."""
+    key = str(what)
     with _LOCK:
         _load_if_needed()
-        one = _INTERRUPTED.get(str(what))
-    if one is None:
-        return None, None
-    if not one.resumable:
-        logger.info("%s will not resume: %s", one.what, one.why)
-        return None, one
-    if one.checkpoint and channels is not None:
-        try:
-            channels.restore(one.checkpoint)
-        except Exception as exc:  # noqa: BLE001 — a missing checkpoint is not a crash
-            logger.warning(
-                "%s could not restore %s: %s", one.what, one.checkpoint, exc
-            )
-    one.resumed += 1
-    with _LOCK:
-        _INTERRUPTED.pop(str(what), None)
-        generation, body = _snapshot()
+        one = _INTERRUPTED.get(key)
+        if one is None or key in _RESUMING or (expected is not None and one is not expected):
+            return None, None
+        if not one.resumable:
+            logger.info("%s will not resume: %s", one.what, one.why)
+            return None, one
+        _RESUMING.add(key)
+
+    try:
+        if one.checkpoint and channels is not None:
+            try:
+                channels.restore(one.checkpoint)
+            except Exception as exc:  # noqa: BLE001 — a missing checkpoint is not a crash
+                logger.warning("%s could not restore %s: %s", one.what, one.checkpoint, exc)
+        with _LOCK:
+            if _INTERRUPTED.get(key) is not one:
+                return None, None
+            one.resumed += 1
+            del _INTERRUPTED[key]
+            generation, body = _snapshot()
+    finally:
+        with _LOCK:
+            _RESUMING.discard(key)
+
     _write(generation, body)
     return one.was_about_to, one
 
@@ -324,7 +341,10 @@ def latest_resumable(why: WhyItStopped | None = None) -> AnInterruption | None:
     """The work stopped most lately and not yet picked up that can be, of ``why`` where given."""
     with _LOCK:
         _load_if_needed()
-        kept = [one for one in _INTERRUPTED.values() if one.resumable and (why is None or one.why == why)]
+        kept = [
+            one for key, one in _INTERRUPTED.items()
+            if key not in _RESUMING and one.resumable and (why is None or one.why == why)
+        ]
     return max(kept, key=lambda one: one.at, default=None)
 
 
