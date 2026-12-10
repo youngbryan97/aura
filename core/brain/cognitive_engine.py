@@ -2995,7 +2995,10 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
                     entry["content"] = strip_injected_blocks(existing)
             # Check if already in history to avoid duplication
             # vResilience: Workaround for Pyre2 slice limitations
-            from core.conversation.session_scope import conversation_message_identity, entries_in_current_conversation
+            from core.conversation.session_scope import (
+                conversation_message_identity,
+                entries_in_current_conversation,
+            )
 
             history = entries_in_current_conversation(state.cognition.working_memory)
             recent_count = min(5, len(history))

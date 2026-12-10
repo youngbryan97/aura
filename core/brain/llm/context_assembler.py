@@ -482,7 +482,10 @@ class ContextAssembler(_BuildsThePromptBlocks):
         objective: str,
         working_memory: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        from core.conversation.session_scope import current_conversation_session, current_conversation_turn
+        from core.conversation.session_scope import (
+            current_conversation_session,
+            current_conversation_turn,
+        )
         from core.utils.injected_blocks import is_stamped_grounding
 
         session_id = current_conversation_session()

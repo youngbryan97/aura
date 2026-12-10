@@ -560,8 +560,8 @@ def test_context_assembly_keeps_history_and_tool_evidence_under_the_admitted_ide
     from core.conversation.session_scope import (
         conversation_message_identity,
         conversation_session_scope,
-        stamp_working_evidence,
         conversation_turn_var,
+        stamp_working_evidence,
     )
 
     state = AuraState.default()
