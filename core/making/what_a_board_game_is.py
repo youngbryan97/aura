@@ -473,6 +473,9 @@ def _clauses(rules: _Rules, name: str) -> list[str]:
 
     said = [s.format(name) for s in (*MOVES_SAID.values(), *TAKES_SAID.values())]
     texts = [rules.asked, *rules.sentences, *rules._near(said, most=2 * NEAREST)[1:]]
+    # What a colon is followed by is a clause of its own: read across it, "A puzzle ...: jump a peg over ..." made the
+    # puzzle what jumps (9 December 2026).
+    texts = [part for text in texts for part in re.split(r":\s+", text) if part.strip()]
     out: list[str] = []
     for text in texts:
         # The large model, which reads "moves ... and captures by moving onto it" as two doings where the medium one reads a
