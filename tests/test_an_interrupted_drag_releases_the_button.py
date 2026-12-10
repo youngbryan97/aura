@@ -5,7 +5,7 @@ import pytest
 
 from core.capabilities import window_server
 
-_POST_DRAG = window_server.post_drag
+_POST_DRAG = window_server.post_drag_delivery
 _PATH = [(10.0, 20.0), (20.0, 30.0), (30.0, 40.0)]
 
 
@@ -54,7 +54,7 @@ def test_a_missing_motion_event_releases_the_press(monkeypatch, fail_later_relea
     monkeypatch.setattr(window_server, "_quartz", lambda: quartz)
     monkeypatch.setattr(window_server, "her_hands_posted", lambda: posted.append(True))
 
-    assert not _POST_DRAG(_PATH, between_s=0.0)
+    assert _POST_DRAG(_PATH, between_s=0.0) is window_server.DragDelivery.INTERRUPTED
     assert quartz.posted == [("move", _PATH[0]), ("down", _PATH[0]), ("up", _PATH[0])]
     assert posted == [True]
 
@@ -62,12 +62,12 @@ def test_a_missing_motion_event_releases_the_press(monkeypatch, fail_later_relea
 def test_a_press_requires_a_reserved_release(monkeypatch):
     quartz = _Quartz(allocation_failure="up")
     monkeypatch.setattr(window_server, "_quartz", lambda: quartz)
-    assert not _POST_DRAG(_PATH, between_s=0.0)
+    assert _POST_DRAG(_PATH, between_s=0.0) is window_server.DragDelivery.NOT_STARTED
     assert quartz.posted == []
 
 
 def test_an_unacknowledged_press_is_released(monkeypatch):
     quartz = _Quartz(post_failure="down")
     monkeypatch.setattr(window_server, "_quartz", lambda: quartz)
-    assert not _POST_DRAG(_PATH, between_s=0.0)
+    assert _POST_DRAG(_PATH, between_s=0.0) is window_server.DragDelivery.INTERRUPTED
     assert quartz.posted == [("move", _PATH[0]), ("down", _PATH[0]), ("up", _PATH[0])]

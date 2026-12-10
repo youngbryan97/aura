@@ -21,11 +21,14 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.capabilities.window_server import DragDelivery
 
 logger = logging.getLogger("Aura.HerHand")
 
-__all__ = ["GLIDE_S", "dragged", "frames_per_second", "path", "scrolled", "settled", "shown", "smooth"]
+__all__ = ["GLIDE_S", "drag_delivery", "dragged", "frames_per_second", "path", "scrolled", "settled", "shown", "smooth"]
 
 #: The time her neuron takes to glide from one place to the next: her browser's (browser_presence.js, the cursor's
 #: transition). A drag or a scroll of hers takes the same time, so her neuron and what it moves stay together.
@@ -127,13 +130,21 @@ def scrolled(at: tuple[float, float] | None, across: float, down: float, *, usin
 
 
 def dragged(start: tuple[float, float], end: tuple[float, float], *, using: str = "") -> bool:
-    """Drag from ``start`` to ``end`` as a hand drags, carried through a point each frame, her neuron shown carrying
-    it; whether Quartz took it. Blocks for the glide: not on the event loop."""
+    """Whether the whole drag was posted. Blocks for the glide."""
+    from core.capabilities.window_server import DragDelivery
+
+    return drag_delivery(start, end, using=using) is DragDelivery.POSTED
+
+
+def drag_delivery(start: tuple[float, float], end: tuple[float, float], *, using: str = "") -> DragDelivery:
+    """Show and post a drag through one point each frame. Run off the event loop."""
     from core.capabilities import window_server
 
     per_second = frames_per_second()
     shown("drag", "started", at=start, to=end, using=using)
-    return window_server.post_drag([start, *path(start, end, per_second=per_second)], between_s=1.0 / per_second)
+    return window_server.post_drag_delivery(
+        [start, *path(start, end, per_second=per_second)], between_s=1.0 / per_second,
+    )
 
 
 def settled(within_s: float = 1.0) -> bool:

@@ -23,7 +23,7 @@ from core.capabilities import window_server
 from core.capabilities.host_automation import AutomationReceipt, HostAutomationProvider
 
 #: The posting itself, taken before any test puts its stand-in over it (tests/conftest.py).
-POST_SCROLL, POST_DRAG = window_server.post_scroll, window_server.post_drag
+POST_SCROLL, POST_DRAG = window_server.post_scroll, window_server.post_drag_delivery
 
 
 @pytest.fixture
@@ -135,7 +135,7 @@ def test_a_drag_is_pressed_carried_through_every_point_and_let_go_however_it_end
     quartz = _Quartz()
     monkeypatch.setattr(window_server, "_quartz", lambda: quartz)
     route = [(10.0, 10.0), *hand.path((10.0, 10.0), (90.0, 50.0), per_second=60)]
-    assert POST_DRAG(route, between_s=0.0)
+    assert POST_DRAG(route, between_s=0.0) is window_server.DragDelivery.POSTED
     kinds = [kind for kind, _point in quartz.posted]
     assert kinds[:2] == ["kCGEventMouseMoved", "kCGEventLeftMouseDown"] and kinds[-1] == "kCGEventLeftMouseUp"
     assert kinds.count("kCGEventLeftMouseDragged") == len(route) - 1
@@ -143,7 +143,7 @@ def test_a_drag_is_pressed_carried_through_every_point_and_let_go_however_it_end
     # Refused part of the way: the button is still let go.
     quartz = _Quartz(refuse_after=4)
     monkeypatch.setattr(window_server, "_quartz", lambda: quartz)
-    assert not POST_DRAG(route, between_s=0.0)
+    assert POST_DRAG(route, between_s=0.0) is window_server.DragDelivery.INTERRUPTED
     assert quartz.posted[-1][0] == "kCGEventLeftMouseUp"
 
 

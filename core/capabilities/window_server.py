@@ -33,11 +33,13 @@ import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 logger = logging.getLogger("Aura.WindowServer")
 
 __all__ = [
+    "DragDelivery",
     "Window",
     "capture",
     "display_bounds",
@@ -46,6 +48,7 @@ __all__ = [
     "pixels_per_line",
     "post_click",
     "post_drag",
+    "post_drag_delivery",
     "post_keys",
     "post_scroll",
     "window_of",
@@ -442,15 +445,27 @@ def pixels_per_line() -> float:
         return 0.0
 
 
+class DragDelivery(Enum):
+    NOT_STARTED = "not_started"
+    INTERRUPTED = "interrupted"
+    POSTED = "posted"
+
+
 def post_drag(path: Sequence[tuple[float, float]], *, between_s: float) -> bool:
+    """Whether Quartz posted the entire drag."""
+    return post_drag_delivery(path, between_s=between_s) is DragDelivery.POSTED
+
+
+def post_drag_delivery(path: Sequence[tuple[float, float]], *, between_s: float) -> DragDelivery:
     """A drag along ``path``, posted where a mouse posts it: pressed at its first point, carried through every point
-    after it, one each ``between_s``, and let go at its last. False where Quartz is not here or would not take it.
+    after it, one each ``between_s``, and let go at its last. An interrupted drag may already have affected its
+    destination and needs a fresh observation before another attempt.
 
     A drag of three points (down, the middle, up) is a jump to an application that follows the pointer while the
     button is held: a slider or a piece carried across a board sees it nowhere between."""
     quartz = _quartz()
     if quartz is None or len(path) < 2:
-        return False
+        return DragDelivery.NOT_STARTED
     button_may_be_down = False
     last_posted: tuple[float, float] | None = None
     release = None
@@ -462,7 +477,7 @@ def post_drag(path: Sequence[tuple[float, float]], *, between_s: float) -> bool:
         # Reserve the release before any press, even if allocation later fails.
         release = quartz.CGEventCreateMouseEvent(None, up, end, left)
         if release is None:
-            return False
+            return DragDelivery.NOT_STARTED
         quartz.CGEventSetIntegerValueField(release, quartz.kCGMouseEventClickState, 1)
         moves = [(quartz.kCGEventMouseMoved, path[0]), (down, path[0]),
                  *((quartz.kCGEventLeftMouseDragged, point) for point in path[1:])]
@@ -470,7 +485,7 @@ def post_drag(path: Sequence[tuple[float, float]], *, between_s: float) -> bool:
             point = (float(x), float(y))
             event = quartz.CGEventCreateMouseEvent(None, kind, point, left)
             if event is None:
-                return False
+                return DragDelivery.INTERRUPTED if button_may_be_down else DragDelivery.NOT_STARTED
             if kind == down:
                 quartz.CGEventSetIntegerValueField(event, quartz.kCGMouseEventClickState, 1)
                 button_may_be_down = True
@@ -480,10 +495,10 @@ def post_drag(path: Sequence[tuple[float, float]], *, between_s: float) -> bool:
                 time.sleep(between_s)
         quartz.CGEventPost(quartz.kCGHIDEventTap, release)
         button_may_be_down = False
-        return True
+        return DragDelivery.POSTED
     except (AttributeError, RuntimeError, TypeError, ValueError) as why:
         logger.info("a drag was not posted from %s: %s", path[0], why)
-        return False
+        return DragDelivery.INTERRUPTED if button_may_be_down else DragDelivery.NOT_STARTED
     finally:
         if button_may_be_down:
             _let_go(quartz, release, last_posted)

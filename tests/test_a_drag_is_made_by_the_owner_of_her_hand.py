@@ -10,6 +10,8 @@ import asyncio
 import sys
 import types
 
+import pytest
+
 from core.capabilities import window_server
 from core.capabilities.host_automation import get_host_automation
 from core.skills import screen_pursuit_surface
@@ -46,6 +48,31 @@ def test_the_pursuits_drag_goes_through_the_owner(monkeypatch) -> None:
     assert made and made[0][0] == "down"
     monkeypatch.setitem(sys.modules, "pyautogui", _a_pointer([], fails=True))
     assert not screen_pursuit_surface._drag_with_pyautogui((1, 2), (3, 4))
+
+
+@pytest.mark.parametrize("delivery, fallback", [
+    (window_server.DragDelivery.NOT_STARTED, True),
+    (window_server.DragDelivery.INTERRUPTED, False),
+])
+def test_fallback_requires_that_the_native_press_was_never_attempted(monkeypatch, delivery, fallback) -> None:
+    attempts = []
+
+    async def spawn(*args, **kwargs):
+        attempts.append("cliclick")
+        raise FileNotFoundError
+
+    def pyautogui(start, end):
+        attempts.append("pyautogui")
+        return True
+
+    monkeypatch.setattr("core.runtime.proof_policy.proof_run_active", lambda: False)
+    monkeypatch.setattr(window_server, "post_drag_delivery", lambda *args, **kwargs: delivery)
+    monkeypatch.setattr("core.runtime.subprocess_gateway.get_subprocess_gateway",
+                        lambda: types.SimpleNamespace(spawn_async=spawn))
+    monkeypatch.setattr(screen_pursuit_surface, "_drag_with_pyautogui", pyautogui)
+
+    assert asyncio.run(screen_pursuit_surface._drag_on_the_host((1, 2), (3, 4))) is fallback
+    assert attempts == (["cliclick", "pyautogui"] if fallback else [])
 
 
 def test_interrupted_fallback_releases_at_the_last_posted_point(monkeypatch) -> None:
