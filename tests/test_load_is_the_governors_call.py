@@ -88,6 +88,28 @@ async def test_memory_repair_uses_fresh_memory_tier_and_measures_its_effect(monk
 
 
 @pytest.mark.asyncio
+async def test_unreadable_host_memory_cannot_authorize_a_pressure_repair(monkeypatch):
+    from core.runtime.resource_observation import SimulatedResourceObserver, resource_observer_scope
+
+    observer = SimulatedResourceObserver(total_memory_bytes=2**36, available_memory_bytes=2**32)
+    monitor = MetabolicMonitor(ram_threshold_mb=40_000)
+    monitor._last_snapshot = _reading(97.0)
+    monkeypatch.setattr(monitor, "_sync_registry", lambda _: None)
+    calls = []
+    governor = SimpleNamespace(reclaim=calls.append)
+    monkeypatch.setattr(resource_governor, "get_resource_governor", lambda: governor)
+
+    observer.configure_memory(observation_available=False)
+    with resource_observer_scope(observer):
+        result = await monitor.recover_memory_pressure()
+
+    assert not calls
+    assert result.change is None and "unavailable" in result.detail
+    assert monitor.observe_health().score is None
+    assert monitor.observe_memory_reclamation_tier() is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("footprint_after", "reported_release", "expected_release"),
     [(None, 0, None), ("failed", 0, None), (4096, 0, 0), (0, 0, 4096), (None, 1024, 1024)],

@@ -266,6 +266,15 @@ class MetabolicMonitor:
     def _sample_now(self, *, apply_pressure: bool = True) -> MetabolismSnapshot:
         """Collect and apply a physical pressure observation off the loop."""
         try:
+            from core.runtime.disk_budget import state_volume_percent
+            from core.runtime.resource_observation import get_resource_observer
+
+            memory = get_resource_observer().memory(include_process_tree=False)
+            if (not memory.available or memory.total_bytes <= 0
+                    or not 0 <= memory.available_bytes <= memory.total_bytes
+                    or not 0 <= memory.percent <= 100):
+                raise RuntimeError(memory.error or "host memory pressure could not be measured")
+
             self._refresh_process()
             if self.process is None:
                 raise RuntimeError("process handle unavailable")
@@ -273,10 +282,8 @@ class MetabolicMonitor:
             mem_info = self.process.memory_info()
             rss_mb = float(mem_info.rss) / _BYTES_PER_MB
 
-            cpu, rss_mb = self._sanitize_metrics(cpu, rss_mb)
-            system_ram_percent = _clamp(float(psutil.virtual_memory().percent), 0.0, 100.0)
-            from core.runtime.disk_budget import state_volume_percent
-
+            cpu, rss_mb = self._sanitize_metrics(cpu, rss_mb, total_ram_mb=memory.total_bytes / _BYTES_PER_MB)
+            system_ram_percent = memory.percent
             disk_percent = _clamp(float(state_volume_percent()), 0.0, 100.0)
 
             with self._lock:
@@ -342,11 +349,7 @@ class MetabolicMonitor:
                 severity="degraded",
             )
 
-    def _sanitize_metrics(self, cpu: float, rss_mb: float) -> tuple[float, float]:
-        try:
-            total_ram_mb = psutil.virtual_memory().total / _BYTES_PER_MB
-        except psutil.Error:
-            total_ram_mb = max(float(self.ram_threshold_mb), 1024.0)
+    def _sanitize_metrics(self, cpu: float, rss_mb: float, *, total_ram_mb: float) -> tuple[float, float]:
         max_reasonable_rss = max(total_ram_mb * 1.25, float(self.ram_threshold_mb) * 2)
         if cpu < 0 or cpu > 1000 or rss_mb < 0 or rss_mb > max_reasonable_rss:
             _record_metabolic_degradation(
