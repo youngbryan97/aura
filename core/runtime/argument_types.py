@@ -355,13 +355,20 @@ class ArtifactSubject:
     """The content described in the request for a produced artifact."""
 
     relation: str
+    operation: str | None = None
 
     def __post_init__(self) -> None:
         if not self.relation.isalpha() or self.relation != self.relation.casefold():
             raise ValueError("an artifact description needs a canonical relation")
+        if self.operation is not None and (not self.operation.isidentifier()
+                                           or self.operation != self.operation.casefold()):
+            raise ValueError("an artifact operation needs a canonical identifier")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        return {**handler(schema), "auraArtifactSubject": self.relation}
+        result = {**handler(schema), "auraArtifactSubject": self.relation}
+        if self.operation is not None:
+            result["auraArtifactOperation"] = self.operation
+        return result
 
 
 @dataclass(frozen=True, slots=True)

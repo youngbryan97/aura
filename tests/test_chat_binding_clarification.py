@@ -196,7 +196,7 @@ async def test_scope_clarification_competes_with_another_proved_capability(monke
     ("Send an email to sam@example.com saying 'See you at 3'. I'll give you the subject later.",
      "email_adapter", "send", {"mode": "send", "to": "sam@example.com", "body": "See you at 3"}, {"subject"}),
     ("Could you create an image? I'll tell you what to depict later.",
-     "image_gen", "create", {}, {"prompt"}),
+     "image_gen", "draw", {}, {"prompt"}),
 ])
 def test_trailing_speaker_statement_preserves_the_typed_gap(monkeypatch, said, skill, operation, observed, missing):
     from core.skills.email_adapter import EmailAdapterSkill
@@ -2080,7 +2080,7 @@ def test_artifact_subject_and_measured_options_have_separate_original_spans(inst
     arguments, _, _ = bind_exact_literal_action(ImageGenInput, instruction, on_pending=pending.append)
     assert arguments == expected
     if expected is None:
-        assert len(pending) == 1 and pending[0].missing == {"prompt"}
+        assert len(pending) == 1 and pending[0].missing == {"prompt"} and pending[0].operation == "draw"
     else:
         assert not pending
 
@@ -2113,14 +2113,17 @@ def test_nominal_product_binding_transfers_to_another_declared_artifact():
 
     class Report(BaseModel):
         literal_content_question: ClassVar[str] = "What should the report cover?"
-        subject: Annotated[str, ArtifactSubject("of"), LiteralAction("make", object_kind="report")]
+        subject: Annotated[str, ArtifactSubject("of", operation="compile"),
+                           LiteralAction("make", object_kind="report"), LiteralAction("create", object_kind="report")]
 
-    supplied, _, _ = bind_exact_literal_action(Report, "Make me a report of a bridge inspection.")
-    assert supplied == {"subject": "a bridge inspection"}
+    supplied, operation, _ = bind_exact_literal_action(Report, "Make me a report of a bridge inspection.")
+    assert supplied == {"subject": "a bridge inspection"} and operation == "compile"
 
-    pending = []
-    supplied, _, _ = bind_exact_literal_action(Report, "Make me a report.", on_pending=pending.append)
-    assert supplied is None and len(pending) == 1 and pending[0].missing == {"subject"}
+    for request in ("Make me a report.", "Create a report."):
+        pending = []
+        supplied, _, _ = bind_exact_literal_action(Report, request, on_pending=pending.append)
+        assert supplied is None and len(pending) == 1
+        assert pending[0].operation == "compile" and pending[0].missing == {"subject"}
 
 
 def test_ingress_replay_requires_a_completed_response_and_keeps_wrong_handoffs_visible():

@@ -76,7 +76,7 @@ class ImageGenInput(BaseModel):
     literal_product_units: ClassVar[tuple[tuple[str, str, str], ...]] = (("dimensions", "pixel", "at"),)
 
     prompt: Annotated[
-        str, ArtifactSubject("of"),
+        str, ArtifactSubject("of", operation="draw"),
         LiteralAction("generate", object_kind="image"), LiteralAction("create", object_kind="image"),
         LiteralAction("make", object_kind="image"), LiteralAction("draw", object_kind="image"),
         LiteralAction("draw", requires_option=("width", "seed")),

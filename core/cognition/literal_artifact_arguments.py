@@ -278,7 +278,7 @@ def read_artifact_description(
         attached_instruments, declared_product, product_governed_by_artifact, trailing_named_sequence,
     )
 
-    operation = action.predicate
+    operation = description.operation or action.predicate
     objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ in {"NOUN", "PROPN"}]
     def bounds(token: Any) -> tuple[int, int]:
         return (_back(written, token.idx - ahead), _back(written, token.idx + len(token.text) - ahead))
