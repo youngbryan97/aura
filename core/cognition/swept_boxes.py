@@ -199,7 +199,12 @@ class SweptBoxes:
         caller's contact solver. An exact tangent does not enter an interior.
         """
         a, b, candidates = self._sweep(start, end)
-        candidates &= ~((self._lower < a) & (a < self._upper)).all(axis=1)
+        if not candidates.any():
+            return ()
+        return self._first_entries(a, b, candidates)
+
+    def _first_entries(self, a: np.ndarray, b: np.ndarray, candidates: np.ndarray) -> tuple[SweepEntry, ...]:
+        candidates = candidates & ~((self._lower < a) & (a < self._upper)).all(axis=1)
         if not candidates.any() or (a == b).all():
             return ()
         enter, leave, near = self._slabs(a, b, candidates)
@@ -226,7 +231,9 @@ class SweptBoxes:
         remaining = np.asarray(displacement, dtype=float)
         if remaining.shape != (self._dims,):
             raise ValueError("displacement must be in the box coordinate frame")
-        position, _, _ = self._sweep(origin, origin + remaining)
+        position, destination, candidates = self._sweep(origin, origin + remaining)
+        if not candidates.any() or not remaining.any():
+            return destination, frozenset()
         blocked: set[int] = set()
         inside = ((self._lower < position) & (position < self._upper)).all(axis=1)
         if inside.any():
@@ -242,8 +249,9 @@ class SweptBoxes:
                 remaining[list(blocked)] = 0.0
                 if not self._leaves_overlap(position, remaining, inside):
                     return position, frozenset(int(axis) for axis in np.flatnonzero(displacement))
+                position, destination, candidates = self._sweep(position, position + remaining)
         while remaining.any():
-            entries = self.first_entries(position, position + remaining)
+            entries = self._first_entries(position, destination, candidates)
             if not entries:
                 return position + remaining, frozenset(blocked)
             fraction = entries[0].fraction
@@ -262,6 +270,7 @@ class SweptBoxes:
             blocked.update(axes)
             remaining = remaining * (1.0 - fraction)
             remaining[list(axes)] = 0.0
+            position, destination, candidates = self._sweep(position, position + remaining)
         return position, frozenset(blocked)
 
     def touches_toward(self, at: Sequence[float], direction: Sequence[float]) -> bool:
