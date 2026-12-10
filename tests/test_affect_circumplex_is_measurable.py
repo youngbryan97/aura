@@ -116,3 +116,39 @@ def test_living_context_reads_unit_valence_on_the_signed_axis():
             result = _BuildsTheLivingContext._build_living_mind_context_part_3(caller, observed, source, None, None)
             assert result == (0.25, signed)
             assert observed == {"valence": True, "arousal": True}
+
+
+def test_resting_chemistry_and_absent_resource_pressure_leave_valence_at_zero(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.affect.affective_circumplex import AffectiveCircumplex
+    from core.container import ServiceContainer
+    from core.runtime import resource_psutil
+
+    fatigue = 0.0
+    chemical_valence = 0.0
+    integrity = SimpleNamespace(integrity=1.0)
+
+    def body():
+        return {"metrics": {"cpu": 0, "ram": 0}, "affects": {"stress": 0.0, "fatigue": fatigue}}
+
+    def departure():
+        return {"valence": chemical_valence, "arousal": 0.0}
+
+    services = {"soma": SimpleNamespace(get_body_snapshot=body),
+                "neurochemical_system": SimpleNamespace(get_mood_departure=departure),
+                "homeostasis": integrity}
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: services.get(name, default))
+    monkeypatch.setattr(resource_psutil, "swap_memory", lambda: SimpleNamespace(total=1, percent=0))
+    axes = AffectiveCircumplex()
+    resting_valence, resting_arousal = axes._sample_raw_axes()
+    assert resting_valence == 0.5
+    fatigue = 0.4
+    integrity.integrity = 0.8
+    pressured_valence, _ = axes._sample_raw_axes()
+    assert pressured_valence < resting_valence
+    fatigue = 0.0
+    integrity.integrity = 1.0
+    chemical_valence = 0.3
+    changed_valence, changed_arousal = axes._sample_raw_axes()
+    assert changed_valence > resting_valence and changed_arousal == resting_arousal

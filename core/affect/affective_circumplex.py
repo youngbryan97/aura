@@ -23,6 +23,7 @@ LLM parameter mapping:
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any
 
@@ -52,7 +53,7 @@ _TOKENS_BASE   = 512    # Default user-facing
 _TOKENS_MAX    = 768    # Expansive — flourishing / curious state
 _REP_MIN       = 1.10   # Normal — keep a stable anti-loop floor
 _REP_MAX       = 1.35   # High — prevent rumination when distressed or activated
-_VALENCE_NEUTRAL = 0.55
+_VALENCE_NEUTRAL = 0.5
 _AROUSAL_NEUTRAL = 0.35
 
 
@@ -211,7 +212,7 @@ class AffectiveCircumplex:
         ram = 0.0
         stress = 0.0
         fatigue = 0.0
-        integrity = 0.85   # homeostasis default
+        integrity_loss = 0.0
         mood_valence = 0.0
         mood_arousal = 0.0
 
@@ -239,8 +240,10 @@ class AffectiveCircumplex:
         try:
             homeostasis = ServiceContainer.get("homeostasis", default=None)
             if homeostasis:
-                integrity = float(getattr(homeostasis, "integrity", 0.85))
-        except (ImportError, AttributeError, RuntimeError) as e:
+                integrity = float(homeostasis.integrity)
+                if math.isfinite(integrity):
+                    integrity_loss = 1.0 - min(1.0, max(0.0, integrity))
+        except _AFFECTIVE_CIRCUMPLEX_RECOVERABLE_ERRORS as e:
             record_degradation('affective_circumplex', e)
             logger.debug("Circumplex: homeostasis read failed: %s", e)
 
@@ -260,10 +263,12 @@ class AffectiveCircumplex:
         ncs = self._resolve_neurochemical_system()
         if ncs is not None:
             try:
-                mood = ncs.get_mood_vector()
-                mood_valence = float(mood.get("valence", 0.0))
-                mood_arousal = float(mood.get("arousal", 0.0))
-            except (OSError, ConnectionError, TimeoutError) as exc:
+                departure = ncs.get_mood_departure()
+                valence_delta = float(departure["valence"])
+                arousal_delta = float(departure["arousal"])
+                if math.isfinite(valence_delta) and math.isfinite(arousal_delta):
+                    mood_valence, mood_arousal = valence_delta, arousal_delta
+            except _AFFECTIVE_CIRCUMPLEX_RECOVERABLE_ERRORS as exc:
                 record_degradation('affective_circumplex', exc)
                 logger.debug("Circumplex: mood coupling failed: %s", exc)
 
@@ -277,13 +282,9 @@ class AffectiveCircumplex:
         arousal += mood_arousal * 0.35
         arousal = min(1.0, max(0.0, arousal))
 
-        # ── Valence: neutral by default, then shifted by integrity + chemistry ──
-        valence = _VALENCE_NEUTRAL
-        valence += (integrity - 0.5) * 0.35
-        valence += (0.5 - fatigue) * 0.18
-        valence += (0.5 - swap_ratio) * 0.08
-        valence += (0.5 - stress) * 0.12
-        valence += mood_valence * 0.30
+        # Physical costs and chemical departures move the resting coordinate.
+        valence = _VALENCE_NEUTRAL + mood_valence * 0.30
+        valence -= 0.35 * integrity_loss + 0.18 * fatigue + 0.08 * swap_ratio + 0.12 * stress
         valence = min(1.0, max(0.0, valence))
 
         # Apply refractory offsets (emotional momentum)
