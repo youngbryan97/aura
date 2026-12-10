@@ -160,6 +160,7 @@ def _simulation_capabilities() -> dict[str, Any]:
             "rotational_sphere_dynamics": True,
             "oriented_box_sat_manifolds": True,
             "continuous_axis_aligned_box_contact": True,
+            "continuous_sphere_through_static_box_detection": True,
             "frame_correct_raycast": True,
             "position_feedback_for_navigation": True,
             "tensor_inertia": True,

@@ -714,3 +714,14 @@ async def test_cancelled_world_computation_is_off_loop_and_never_publishes(host,
     assert await asyncio.to_thread(stopped.wait, 1)
     assert world.physics.state_digest() == before
     assert hosting.WorldHost(tmp_path / "worlds").load_world("draft").physics.state_digest() == before
+
+
+def test_sphere_sweep_detects_a_thin_wall_and_resolves_the_contact():
+    world = PhysicsWorld(gravity=0.0, dt=0.1)
+    world.add_body(Body("thin", "box", (0, 0, 0), (0, 0, 0), mass=0.0,
+                        half_extents=(0.01, 5, 5), restitution=0.0))
+    sphere = world.add_body(_sphere("mover", (-5, 0, 0), (100, 0, 0), radius=0.1, restitution=0.0))
+    world.step()
+    assert sphere.position[0] == pytest.approx(-0.11)
+    assert sphere.velocity[0] == pytest.approx(0.0)
+    assert world.last_contacts[0].body_a == "mover"

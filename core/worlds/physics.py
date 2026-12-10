@@ -324,6 +324,7 @@ class PhysicsWorld:
         )
         geometry = [(body.position, 2.0 * body.half_extents) for body in static_boxes]
         casts: dict[tuple[float, ...], SweptBoxes] = {}
+        ball_casts = None
         contacts: list[Contact] = []
         for body in self._dynamic_bodies():
             if body.sleeping:
@@ -347,6 +348,14 @@ class PhysicsWorld:
                             normal[axis] = math.copysign(1.0, float(travel[axis]))
                             contacts.append(Contact(body.body_id, obstacle.body_id, normal, 0.0,
                                                     manifold_index=axis))
+            elif static_boxes and body.shape == "sphere":
+                if ball_casts is None:
+                    ball_casts = SweptBoxes(geometry, (0.0, 0.0, 0.0))
+                entries_at_wall = ball_casts.first_ball_entries(body.position, target, body.radius, tunneling_only=True)
+                if entries_at_wall:
+                    target = body.position + travel * entries_at_wall[0].fraction
+                    contacts.extend(Contact(body.body_id, static_boxes[hit.box_index].body_id, hit.normal, 0.0)
+                                    for hit in entries_at_wall)
             body.position = target
             if body.rotates and float(
                 body.angular_velocity @ body.angular_velocity

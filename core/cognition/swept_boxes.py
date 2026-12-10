@@ -7,6 +7,8 @@ and contact at one instant does not count as penetration.
 """
 from __future__ import annotations
 
+import math
+from itertools import pairwise
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -45,6 +47,47 @@ class SweepEntry:
     box_index: int
     fraction: float
     axes: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BallEntry:
+    """A ball touches a box, with the normal pointing from ball to box."""
+
+    box_index: int
+    fraction: float
+    normal: np.ndarray
+
+
+def _ball_entry(
+    a: np.ndarray, delta: np.ndarray, lower: np.ndarray, upper: np.ndarray, radius_squared: float,
+) -> float | None:
+    # The nearest point on a box changes affine form only as a coordinate
+    # crosses a face. Within each span the squared distance is a quadratic.
+    moving = delta != 0.0
+    near, far = _axis_intervals(lower[moving], upper[moving], a[moving], delta[moving])
+    boundaries = sorted({0.0, 1.0, *(float(t) for t in np.r_[near, far] if 0.0 < t < 1.0)})
+    for left, right in pairwise(boundaries):
+        middle = a + delta * ((left + right) / 2)
+        clipped = np.clip(middle, lower, upper)
+        outside = middle != clipped
+        offset = (a + delta * left)[outside] - clipped[outside]
+        velocity = delta[outside]
+        square = float(velocity @ velocity)
+        cross = float(offset @ velocity)
+        constant = float(offset @ offset) - radius_squared
+        if square == 0.0:
+            if constant < 0.0:
+                return left
+            continue
+        discriminant = cross * cross - square * constant
+        if discriminant <= 0.0:
+            continue
+        pivot = -cross - math.copysign(math.sqrt(discriminant), cross)
+        first, second = sorted((pivot / square, constant / pivot))
+        entry = max(0.0, first)
+        if entry < min(right - left, second):
+            return left + entry
+    return None
 
 
 class SweptBoxes:
@@ -124,14 +167,56 @@ class SweptBoxes:
             for row in np.flatnonzero((enter == earliest) & (enter < leave))
         )
 
+    def first_ball_entries(
+        self, start: Sequence[float], end: Sequence[float], radius: float, *, tunneling_only: bool = False,
+    ) -> tuple[BallEntry, ...]:
+        """Continuous contact with a translating ball in any dimension.
+
+        An initial overlap remains a current contact. If the caller is using
+        a discrete solver at the endpoint, it can ask only for the intervals
+        that would otherwise cross a box between two non-overlapping poses.
+        """
+        if not math.isfinite(radius) or radius <= 0.0:
+            raise ValueError("the ball needs a finite positive radius")
+        a, b, candidates = self._sweep(start, end, margin=radius)
+        if not candidates.any() or (a == b).all():
+            return ()
+        indices = np.flatnonzero(candidates)
+        lower, upper = self._lower[candidates], self._upper[candidates]
+        radius_squared = radius * radius
+        offset = a - np.clip(a, lower, upper)
+        eligible = np.einsum("ij,ij->i", offset, offset) >= radius_squared
+        if tunneling_only:
+            offset = b - np.clip(b, lower, upper)
+            eligible &= np.einsum("ij,ij->i", offset, offset) >= radius_squared
+
+        delta = b - a
+        entries: list[BallEntry] = []
+        earliest = math.inf
+        for row in np.flatnonzero(eligible):
+            hit = _ball_entry(a, delta, lower[row], upper[row], radius_squared)
+            if hit is None or hit > earliest:
+                continue
+            center = a + delta * hit
+            toward = np.clip(center, lower[row], upper[row]) - center
+            norm = float(np.linalg.norm(toward))
+            if norm == 0.0:
+                continue
+            if hit < earliest:
+                earliest = hit
+                entries.clear()
+            entries.append(BallEntry(int(indices[row]), hit, toward / norm))
+        return tuple(entries)
+
     def _sweep(
-        self, start: Sequence[float], end: Sequence[float],
+        self, start: Sequence[float], end: Sequence[float], *, margin: float = 0.0,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         a, b = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
         if (a.shape != (self._dims,) or b.shape != a.shape
                 or not np.isfinite(a).all() or not np.isfinite(b).all()):
             raise ValueError("the segment must be finite and in the box coordinate frame")
-        candidates = ((np.minimum(a, b) < self._upper) & (np.maximum(a, b) > self._lower)).all(axis=1)
+        candidates = ((np.minimum(a, b) - margin < self._upper)
+                      & (np.maximum(a, b) + margin > self._lower)).all(axis=1)
         return a, b, candidates
 
     def _slabs(

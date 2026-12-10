@@ -105,3 +105,17 @@ def test_a_sweep_in_an_arbitrary_frame_distinguishes_tangency_and_penetration():
     assert wall.clear((-5.0, 0.0, 1.5), (5.0, 0.0, 1.5))
     assert not wall.clear((-5.0, 0.0, 1.499), (5.0, 0.0, 1.499))
     assert wall.clear((-5.0, 0.0, 1.49), (5.0, 0.0, 2.0))
+
+
+def test_ball_sweep_can_clear_a_corner_that_a_box_envelope_would_hit():
+    from core.cognition.swept_boxes import SweptBoxes
+
+    obstacles = [((0.0, 0.0, 0.0), (2.0, 2.0, 2.0))]
+    boxes = SweptBoxes(obstacles, (0.0, 0.0, 0.0))
+    grown = SweptBoxes(obstacles, (1.0, 1.0, 1.0))
+    assert not grown.clear((-3.0, 1.4, 1.4), (3.0, 1.4, 1.4))
+    assert boxes.first_ball_entries((-3.0, 1.4, 1.4), (3.0, 1.4, 1.4), 0.5) == ()
+    hit, = boxes.first_ball_entries((-3.0, 1.3, 1.3), (3.0, 1.3, 1.3), 0.5)
+    assert hit.fraction == pytest.approx((2.0 - math.sqrt(0.25 - 2 * 0.09)) / 6.0)
+    assert hit.normal[0] > 0 > hit.normal[1] and hit.normal[1] == pytest.approx(hit.normal[2])
+    assert np.linalg.norm(hit.normal) == pytest.approx(1.0)
