@@ -33,6 +33,43 @@ connects them to perception, turn timing, and action. As of the reviewed
 revision it can begin reading the next frames while the current comparison
 runs. [Source change](https://github.com/youngbryan97/aura/commit/2619d7d9f)
 
+### Marks drawn under the pieces
+
+A game's window draws marks under its pieces: the squares of the last
+move, a glow under a piece that must be kept safe when it is attacked,
+the piece picked up, and the squares it may go to. A piece's look is cut
+from the empty square around it, so a mark under the piece changes its
+look. At the start of a game nothing is marked, and each piece's drawing
+is kept: its colours on a 48 by 48 grid, and the cells it wholly covers.
+A square that shows more of a drawing's own cells than any other drawing
+or a bare square shows of them is read as that piece, whatever is drawn
+under it. Across 42 piece sets on two boards, pieces under these four
+marks were read wrong 1,895 times in 3,712 by their looks alone, and no
+times with their drawings.
+
+When the board shows something her moves do not explain, the move she
+made and saw accepted is read first, and no explanation may take a piece
+the game keeps safe. On 9 December 2026 the glow under her attacked king
+was read as another piece. Her record then had her king taken, and every
+move she made after that was refused.
+[Piece reader](../core/perception/pieces_by_their_look.py) ·
+[Moves seen](../core/agency/how_the_pieces_move.py)
+
+### The same kind on either colour of square
+
+A board drawn at whole pixels draws two pieces of one kind identically on
+squares of one colour. On squares of the other colour the same piece
+differs at its rim, where its smoothed edge takes in the square below it.
+Before 10 December 2026 each of those looks was read as a kind of its own,
+so a knight would have become another kind every time it moved. Looks are
+now joined where only the colour of their square, or the end of the board
+they began at, tells them apart. Each side's colour is read at the level
+of its pieces' brightness that parts the two ends of the board at the
+start. Across the same 42 piece sets on two boards, 72 pixels to a
+square, the start was read right on 16 of 84 boards before and on 73
+after. On 5 of them a king and a queen differ by less than any two kinds
+that stand on one colour of square, and are still read as one kind.
+
 ## Looking ahead and practising
 
 Search explores moves allowed by the rules learned so far. It can use time

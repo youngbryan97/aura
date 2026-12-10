@@ -148,6 +148,24 @@ class Seat:
                                  else str(seen.nearest.get(self.seen_square(square), 0)))
         return cells
 
+    def learn_drawings_where_held(self, picture: Any, seen: PiecesSeen, believed: dict) -> None:
+        """The pieces' own drawings not kept yet, of the kinds the board began with, from squares read as the kind she
+        holds there: a game picked up where it was left, from a record kept before drawings were, has no start to learn
+        them from. A piece read as its kind is not under a mark that changes its look."""
+        wanted = {(self.her_seen_side if side == FIRST else 1 - self.her_seen_side, int(kind))
+                  for side, kind in self.start.values() if str(kind).isdecimal()} - set(self.looks.drawings)
+        if not wanted:
+            return
+        read = self.as_rules(seen)
+        cells: list[list[tuple[int, int | None] | None]] = [[None] * len(line) for line in seen.cells]
+        for square, held in believed.items():
+            row, column = self.seen_square(square)
+            cell = seen.cells[row][column] if 0 <= row < len(seen.cells) else None
+            if read.get(square) == held and cell is not None and (cell[0], cell[1]) in wanted:
+                cells[row][column] = cell
+        if any(cell is not None for line in cells for cell in line):
+            self.looks.learn_drawings(picture, self.lattice, PiecesSeen(seen.lattice, cells))
+
     def centre_share(self, square: tuple[int, int], picture: Any) -> tuple[float, float]:
         row, column = self.seen_square(square)
         x, y = self.lattice.centre(row, column)
@@ -226,6 +244,14 @@ def a_board_of_two_sides_at_its_start(picture: Any, looks: Looks | None = None, 
         seen = looks.read(picture, lattice)
         if seen is None:
             return None
+    # Each side begins at its own end: a look seen only at one end, on one ground, may be a look seen at the other end,
+    # or on the other ground, drawn there.
+    at_the_top = lambda row, _column: row < lattice.rows // 2  # noqa: E731
+    if looks.alike_but_for_where_they_stand(picture, lattice, seen, at_the_top):
+        seen = looks.read(picture, lattice)
+    # Each side's colour, from where each side began, where its pieces' colours did not part the two ends.
+    if looks.sides_told_by_where_they_began(picture, lattice, seen, at_the_top):
+        seen = looks.read(picture, lattice)
     seen = _sided_by_where_they_began(looks, picture, lattice, seen)
     rows_of: dict[int, list[int]] = {}
     for row, line in enumerate(seen.cells):
@@ -243,6 +269,8 @@ def a_board_of_two_sides_at_its_start(picture: Any, looks: Looks | None = None, 
         return None
     seat = Seat(lattice=lattice, looks=looks, her_seen_side=other, rows=lattice.rows, columns=lattice.columns)
     seat.start = seat.as_rules(seen)
+    # Nothing is marked on a board at its start: each piece is drawn here as it is drawn under any mark later.
+    looks.learn_drawings(picture, lattice, seen)
     return seat
 
 
@@ -1342,9 +1370,15 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                               _where_it_may_have_become(game, landed))
         shown = _what_arrived_changed(seat, picture, shown, game.believed.cells, others, landed)
         game.became_on_landing(shown)
+        if _agrees(shown, game.believed.cells):
+            seat.learn_drawings_where_held(picture, seen, game.believed.cells)
         if not _agrees(shown, game.believed.cells):
             game.learned.knows_of({kind for _side, kind in shown.values() if kind is not None})
-            seen_moves = moves_seen(game.believed, shown, game.believed.turn, game.learned.family())
+            from_hers = _from_her_move_shown(seat, seen, game, session, others)
+            if from_hers is not None:
+                seen_moves, shown = from_hers
+            else:
+                seen_moves = moves_seen(game.believed, shown, game.believed.turn, game.learned.family())
             if seen_moves is None:
                 # A look she cannot read on a square she held empty is a mark as likely as a piece (a glow round her
                 # piece under attack spilling onto the next square): where the board is explained without it, it was
@@ -2544,6 +2578,36 @@ def _what_arrived_changed(seat: Seat, picture: Any, shown: dict, believed: dict,
             if learned is not None:
                 out[square] = (side, str(learned))
     return out
+
+
+def _from_her_move_shown(seat: Seat, seen: PiecesSeen, game: _Game, session: BoardSession | None,
+                         others: dict[int, set[str]]) -> tuple[list[Move], dict] | None:
+    """Her move she saw shown, and the answer to it if one has been made, where the board read as her move left it
+    shows just that: the moves, and the board so read. None where it does not, and the board is read as it was before.
+
+    A look she cannot read on a square takes its side from the board she reads against, and her move was seen shown
+    on the board as her move left it. Read against the board before it, the square her move took on holds the side of
+    the piece taken there, so the same picture says two things. LIVE 9 December 2026 her king took on e2, was seen
+    there, and was checked there by the answer; drawn under the game's glow, read against the board before her move,
+    it was the piece it had taken, and her king was believed gone to g1 and taken. Every move she sent after was one
+    the game refused, and the game was given up three times as unconfirmed."""
+    confirmed = session.confirmed_move if session is not None else None
+    if confirmed is None or game.believed.turn != FIRST:
+        return None
+    family = game.learned.family()
+    made = after(family, game.believed, confirmed)
+    # Where her piece landed, a look her side never held is a mark over it, as anywhere else, but on its far row, the
+    # one row her rules make a piece another kind on.
+    held = made.cells.get(confirmed.end)
+    far = held is not None and game.learned._row_from_its_back(held[0], confirmed.end) == game.learned.rows - 1
+    shown = _read_against(seat.as_rules(seen), made.cells, others, _held_by_each(game.learned),
+                          confirmed.end if far else None)
+    if _agrees(shown, made.cells):
+        return [confirmed], shown
+    answer = moves_seen(made, shown, made.turn, family)
+    if answer is None or len(answer) != 1:
+        return None
+    return [confirmed, *answer], shown
 
 
 def _where_it_may_have_become(game: _Game, landed: tuple[int, int] | None) -> tuple[int, int] | None:

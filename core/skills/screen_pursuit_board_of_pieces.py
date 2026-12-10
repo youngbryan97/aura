@@ -1151,6 +1151,26 @@ def _what_no_longer_holds_of_her_rules(world: str, _record: dict[str, Any]) -> l
     return wrong
 
 
+@replays("looks")
+def _what_no_longer_holds_of_her_looks(_world: str, record: dict[str, Any]) -> list[str]:
+    """Her looks of a board as this code reads them back: as many looks and drawings as were kept, and, written out
+    again and read back, the same looks, drawings, other drawings of a kind, and level her sides are read at. The looks
+    name every kind the rest of her record is kept under."""
+    from core.perception.pieces_by_their_look import Looks
+
+    kept = record.get("looks") or {}
+    looks = Looks.from_memory(kept)
+    wrong: list[str] = []
+    for part, key, held in (("looks", "kinds", looks.kinds), ("drawings", "drawings", looks.drawings)):
+        if len(held) != len(kept.get(key) or []):
+            wrong.append(f"{len(kept.get(key) or [])} {part} kept and {len(held)} read back")
+    again = Looks.from_memory(looks.as_memory())
+    if (len(again.kinds) != len(looks.kinds) or set(again.drawings) != set(looks.drawings)
+            or again.drawn_also != looks.drawn_also or again.side_level != looks.side_level):
+        wrong.append("written out and read back, her looks are not the ones read")
+    return wrong
+
+
 def _what_no_longer_holds_of_what_she_was_shown(world: str, record: dict[str, Any]) -> list[str]:
     """What was kept of where games showed her wrong, and a run of trying how she looks under way, as this code reads
     them back: as many positions as first looks, longer looks and games, within the caps, every part on the board; and

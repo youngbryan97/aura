@@ -1867,6 +1867,15 @@ def moves_seen(before: Position, after_cells: dict[Square, tuple[int, str | None
     def allowed(position: Position, move: Move) -> bool:
         return a_move_her_rules_allow(family, position, move)
 
+    def takes_what_is_kept_safe(position: Position, move: Move) -> bool:
+        # Her rules end a game before a piece that must be kept safe can be taken: a side may not leave it where it
+        # can be, and a side that cannot keep it safe has lost. A board that seems to show one taken, with the game
+        # going on, shows it where she did not read it. LIVE 9 December 2026 her king took on e2 and was checked
+        # there; drawn under the game's glow it read as the piece it had taken, and "her king went to g1 and was
+        # taken from e5" was believed. Her record never held her king again, and every move she sent after was one
+        # the game refused.
+        return any(family.kind(position.cells[square][1]).royal for square in move.taken() if square in position.cells)
+
     # A move her rules allow that makes exactly what is seen, the only one that does, is the move.
     exactly = [move for move in legal_moves(family, Position(cells=before.cells, turn=side, unmoved=before.unmoved,
                                                              passable=before.passable))
@@ -1876,7 +1885,7 @@ def moves_seen(before: Position, after_cells: dict[Square, tuple[int, str | None
     royal = frozenset(letter for letter, kind in family.kinds.items() if kind.royal)
     fitting: list[tuple[tuple[int, int, int], list[Move]]] = []
     one = a_move_seen(before, after_cells, side, (family.rows, family.columns), royal)
-    if one is not None and made_shows(after(family, before, one)):
+    if one is not None and not takes_what_is_kept_safe(before, one) and made_shows(after(family, before, one)):
         if allowed(before, one):
             return [one]
         # A move her rules do not allow is weighed against her move and their answer, which may be made of moves she
@@ -1899,9 +1908,12 @@ def moves_seen(before: Position, after_cells: dict[Square, tuple[int, str | None
                 continue
             taken = end if end in before.cells and before.cells[end][0] != side else None
             mine = as_shown(Move(start, end, taken_at=taken))
+            if takes_what_is_kept_safe(before, mine):
+                continue
             middle = after(family, before, mine)
             answer = a_move_seen(middle, after_cells, 1 - side, (family.rows, family.columns), royal)
-            if answer is not None and made_shows(after(family, middle, answer)):
+            if (answer is not None and not takes_what_is_kept_safe(middle, answer)
+                    and made_shows(after(family, middle, answer))):
                 rank = (_how_new(family, before, mine, allowed(before, mine)),
                         _how_new(family, middle, answer, allowed(middle, answer)), int(bool(answer.becomes)))
                 fitting.append((rank, [mine, answer]))
@@ -1920,7 +1932,8 @@ def moves_seen(before: Position, after_cells: dict[Square, tuple[int, str | None
         mine = as_shown(mine)
         middle = after(family, before, mine)
         answer = a_move_seen(middle, after_cells, 1 - side, (family.rows, family.columns), royal)
-        if answer is not None and made_shows(after(family, middle, answer)):
+        if (answer is not None and not takes_what_is_kept_safe(middle, answer)
+                and made_shows(after(family, middle, answer))):
             fitting.append(((0, _how_new(family, middle, answer, allowed(middle, answer)), int(bool(answer.becomes))),
                             [mine, answer]))
     if not fitting:

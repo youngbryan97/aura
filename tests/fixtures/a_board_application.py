@@ -21,6 +21,7 @@ from core.agency.pieces_by_their_kind import (
     Move,
     Position,
     after,
+    in_check,
     moves,
     outcome,
 )
@@ -30,33 +31,62 @@ SHAPES = ("circle", "triangle", "square", "diamond", "cross", "star", "bar", "ri
 LIGHT, DARK = (235, 236, 239), (139, 146, 155)
 LAST_LIGHT, LAST_DARK = (205, 210, 120), (170, 175, 95)
 PICKED = (120, 170, 120)
+#: The glow drawn below a piece that must be kept safe while it is attacked: red at its middle, gone by its corners, as
+#: chessground draws it (lichess-org/chessground, assets/chessground.base.css, "square.check").
+GLOW = ((0.0, (255, 0, 0, 1.0)), (0.25, (231, 0, 0, 1.0)), (0.89, (169, 0, 0, 0.0)), (1.0, (158, 0, 0, 0.0)))
 
 
-def _shape(draw: ImageDraw.ImageDraw, shape: str, x: float, y: float, s: float, fill: tuple, out: tuple) -> None:
+def _glow_below(image: Image.Image, x0: int, y0: int, size: int) -> None:
+    """The glow laid over one square's ground, before its piece is drawn."""
+    y, x = np.mgrid[0:size, 0:size] + 0.5
+    reach = np.hypot(x - size / 2, y - size / 2) / (size / 2 * math.sqrt(2))
+    colour, alpha = np.zeros((size, size, 3)), np.zeros((size, size, 1))
+    for (t0, c0), (t1, c1) in zip(GLOW, GLOW[1:]):
+        inside = (reach >= t0) & (reach <= t1)
+        f = np.clip((reach - t0) / (t1 - t0), 0, 1)[..., None]
+        mixed = np.array(c0) * (1 - f) + np.array(c1) * f
+        colour[inside], alpha[inside] = mixed[inside][:, :3], mixed[inside][:, 3:]
+    ground = np.asarray(image.crop((x0, y0, x0 + size, y0 + size)), dtype=np.float64)
+    image.paste(Image.fromarray(np.round(ground * (1 - alpha) + colour * alpha).astype(np.uint8)), (x0, y0))
+
+
+def _smoothly(image: Image.Image, shape: str, x0: int, y0: int, size: int, fill: tuple) -> None:
+    """A piece drawn over one square at four times its size on that square's own ground, and brought down to it by the
+    mean of each four by four: its rim takes in the ground it stands on."""
+    times = 4
+    ground = image.crop((x0, y0, x0 + size, y0 + size)).resize((size * times, size * times), Image.NEAREST)
+    _shape(ImageDraw.Draw(ground), shape, size * times / 2, size * times / 2, size * 0.34 * times, fill, (20, 20, 20),
+           line=times)
+    image.paste(ground.resize((size, size), Image.BOX), (x0, y0))
+
+
+def _shape(draw: ImageDraw.ImageDraw, shape: str, x: float, y: float, s: float, fill: tuple, out: tuple,
+           line: int = 1) -> None:
+    """One piece's shape, its outline ``line`` times as wide as the board draws it."""
     if shape == "circle":
-        draw.ellipse([x - s, y - s, x + s, y + s], fill=fill, outline=out, width=3)
+        draw.ellipse([x - s, y - s, x + s, y + s], fill=fill, outline=out, width=3 * line)
     elif shape == "triangle":
-        draw.polygon([(x, y - s), (x - s, y + s), (x + s, y + s)], fill=fill, outline=out)
+        draw.polygon([(x, y - s), (x - s, y + s), (x + s, y + s)], fill=fill, outline=out, width=line)
     elif shape == "square":
-        draw.rectangle([x - s * 0.8, y - s * 0.8, x + s * 0.8, y + s * 0.8], fill=fill, outline=out, width=3)
+        draw.rectangle([x - s * 0.8, y - s * 0.8, x + s * 0.8, y + s * 0.8], fill=fill, outline=out, width=3 * line)
     elif shape == "diamond":
-        draw.polygon([(x, y - s), (x + s, y), (x, y + s), (x - s, y)], fill=fill, outline=out)
+        draw.polygon([(x, y - s), (x + s, y), (x, y + s), (x - s, y)], fill=fill, outline=out, width=line)
     elif shape == "cross":
         t = s / 3
         draw.polygon([(x - t, y - s), (x + t, y - s), (x + t, y - t), (x + s, y - t), (x + s, y + t), (x + t, y + t),
                       (x + t, y + s), (x - t, y + s), (x - t, y + t), (x - s, y + t), (x - s, y - t), (x - t, y - t)],
-                     fill=fill, outline=out)
+                     fill=fill, outline=out, width=line)
     elif shape == "star":
         points = []
         for i in range(10):
             radius = s if i % 2 == 0 else s * 0.45
             angle = math.pi / 2 + i * math.pi / 5
             points.append((x + radius * math.cos(angle), y - radius * math.sin(angle)))
-        draw.polygon(points, fill=fill, outline=out)
+        draw.polygon(points, fill=fill, outline=out, width=line)
     elif shape == "bar":
-        draw.rectangle([x - s, y - s * 0.35, x + s, y + s * 0.35], fill=fill, outline=out, width=3)
+        draw.rectangle([x - s, y - s * 0.35, x + s, y + s * 0.35], fill=fill, outline=out, width=3 * line)
     else:
-        draw.ellipse([x - s, y - s, x + s, y + s], fill=fill, outline=out, width=3)
+        draw.ellipse([x - s, y - s, x + s, y + s], fill=fill, outline=out, width=3 * line)
         draw.ellipse([x - s * 0.4, y - s * 0.4, x + s * 0.4, y + s * 0.4], fill=out)
 
 
@@ -65,8 +95,15 @@ class BoardApplication:
 
     def __init__(self, family: Family, *, she_goes_first: bool = True, square: int = 64, margin: int = 80,
                  answers_in_s: float = 0.05, seed: int = 0, keeps_it_picked: bool = False,
-                 lags_looks: int = 0, leaves_it_going: bool = False) -> None:
+                 lags_looks: int = 0, leaves_it_going: bool = False, glows: bool = False,
+                 smooth: bool = False) -> None:
         self.family = family
+        #: Whether it draws a glow below the piece the side to move must keep safe while that piece is attacked.
+        self.glows = glows
+        #: Whether its pieces' edges are smoothed against the ground below them, as a browser draws a vector image:
+        #: a piece on a light square and the same piece on a dark one differ at their rims, while two on squares of one
+        #: ground are drawn alike to the pixel.
+        self.smooth = smooth
         #: Whether the other side makes no move that ends the game while it has another. It knows the rules and she is
         #: learning them, so it can win in three moves.
         self.leaves_it_going = leaves_it_going
@@ -128,9 +165,19 @@ class BoardApplication:
                 if picked == (row, column):
                     colour = PICKED
                 draw.rectangle([x0, y0, x0 + self.square - 1, y0 + self.square - 1], fill=colour)
+        if self.glows and in_check(self.family, self.position):
+            for square, (side, kind) in self.position.cells.items():
+                if side != self.position.turn or not self.family.kind(kind).royal:
+                    continue
+                x, y = self._centre(square)
+                _glow_below(image, int(x - self.square / 2), int(y - self.square / 2), self.square)
         for square, (side, kind) in self.position.cells.items():
             x, y = self._centre(square)
             fill = (250, 250, 250) if side == FIRST else (60, 55, 50)
+            if self.smooth:
+                _smoothly(image, self.shape[kind], int(x - self.square / 2), int(y - self.square / 2), self.square,
+                          fill)
+                continue
             _shape(draw, self.shape[kind], x, y, self.square * 0.34, fill, (20, 20, 20))
         for square in offers:
             x, y = self._centre(square)

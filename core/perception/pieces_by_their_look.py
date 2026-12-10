@@ -14,7 +14,16 @@ as three by six.
 A piece is what differs from the ground of its own square, measured against that square's corners, so a square tinted
 for the last move is read against its own tint; its silhouette, holes filled, is its look. Two pieces of one kind look
 alike whatever their side, so looks are compared as silhouettes and sides by colour. How alike two looks must be to be
-one kind is not a constant: it is the widest gap in how far apart the looks on this board are.
+one kind is not a constant: it is the widest gap in how far apart the looks on this board are. A board drawn at whole
+pixels draws a kind alike to the pixel on squares of one ground and otherwise on the other, where its smoothed rim takes
+in the ground: looks told apart only by where they stand are joined, and each side's colour is read at whatever level of
+its pieces' brightness parts the two ends of a board at its start.
+
+A board is drawn in layers: its squares, then the game's marks on them (the last move, a piece under attack, a piece
+picked up, where it may go), then the pieces over all of it. A mark changes the ground round a piece and leaves the
+piece's own pixels as they were, so each piece's own drawing is kept from a board at its start, where nothing is marked,
+and a piece is found by its drawing first: what differs from the ground takes in a mark, and the look it gives is the
+mark's as much as the piece's.
 
 Nothing here knows a game, a piece set or a colour scheme.
 """
@@ -22,6 +31,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from collections.abc import Callable, Hashable
 from typing import Any
 
 import numpy as np
@@ -48,6 +58,9 @@ LOOK_SIDE = 24
 _PACKED = "z:"
 #: The longest side a picture is read at; a larger one is halved first.
 READ_AT_MOST = 1800
+#: The side of the grid a piece's own drawing is kept and compared on, twice a look's: a piece's drawing holds its
+#: lines as well as its outline.
+DRAWING_SIDE = 2 * LOOK_SIDE
 
 
 @dataclass(frozen=True)
@@ -281,6 +294,42 @@ def _against_the_empty(square: np.ndarray, empty: list[np.ndarray]) -> tuple[np.
     return largest, np.median(pixels[edge], axis=0)
 
 
+def _whole_at_drawing_side(square: np.ndarray, own: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A square's colours on the drawing's grid, and which of its cells are wholly a piece's own pixels: every pixel the
+    cell covers is one ``own`` holds. A pixel at a piece's rim is part ground, whatever its ground is, so the rim is
+    left out first; what is left of a piece's pixels under any mark is its own colour."""
+    from PIL import Image
+    from scipy import ndimage
+
+    side = (DRAWING_SIDE, DRAWING_SIDE)
+    colours = np.asarray(Image.fromarray(np.clip(square[..., :3], 0, 255).astype(np.uint8)).resize(side, Image.BOX),
+                         dtype=np.float32)
+    inner = ndimage.binary_erosion(own)
+    covered = np.asarray(Image.fromarray(inner.astype(np.uint8) * 255).resize(side, Image.BOX), dtype=np.float32)
+    return colours, covered >= 255.0
+
+
+def _alike_on(colours: np.ndarray, drawing: np.ndarray, whole: np.ndarray, within: np.ndarray) -> float:
+    """The share of a drawing's own cells that ``colours`` shows as the drawing has them: each no further off in any
+    channel than ``within`` holds for that cell."""
+    if not whole.any():
+        return 0.0
+    return float((np.abs(colours[whole] - drawing[whole]).max(axis=1) <= within[whole]).mean())
+
+
+@dataclass(frozen=True)
+class _AlikeAt:
+    """The drawings stacked, drawing on drawing, with how far off each cell may be and still be its own, and the most of
+    its own cells anything else shows of each (``Looks._alike_where_not``)."""
+
+    keys: list[tuple[int, int]]
+    #: Channel first: each channel of every drawing, then the next.
+    drawings: np.ndarray
+    whole: np.ndarray
+    within: np.ndarray
+    at: np.ndarray
+
+
 def _spilled_from_below(silhouettes: dict[tuple[int, int], np.ndarray]) -> set[tuple[int, int]]:
     """Squares whose silhouette is the top of a piece standing on the square below, drawn taller than its square: it
     runs off its own square's bottom edge where the one below runs off its top edge. LIVE 11 October 2026 a figure
@@ -348,13 +397,21 @@ def _apart(one: np.ndarray, other: np.ndarray) -> float:
 
 
 def _widest_gap(looks: list[np.ndarray]) -> float:
+    """The cut between alike and unlike (``_cut_between_kinds``)."""
+    return _cut_between_kinds(looks)[0]
+
+
+def _cut_between_kinds(looks: list[np.ndarray]) -> tuple[float, bool]:
     """The cut between alike and unlike, from the steps of the tree that joins every look to its nearest (a
-    single-linkage tree). Steps of exactly nothing are pieces drawn identically. Among the rest, one jump that dwarfs
-    every other splits noise from kinds; where none does, the rest are all differences between kinds if any pieces were
-    drawn identically, and all noise of one kind if none were."""
+    single-linkage tree), and whether it was cut by copies. Steps of exactly nothing are pieces drawn identically. Among
+    the rest, one jump that dwarfs every other splits noise from kinds; where none does, the rest are all differences
+    between kinds if any pieces were drawn identically (cut by copies), and all noise of one kind if none were.
+
+    Drawn identically, two pieces stood on squares of one ground: a piece drawn on another ground differs from them at
+    its rim, and cut by copies it is a kind of its own (``Looks.alike_but_for_where_they_stand``)."""
     count = len(looks)
     if count < 2:
-        return 0.0
+        return 0.0, False
     apart = np.array([[_apart(a, b) for b in looks] for a in looks])
     joined, steps = {0}, []
     nearest = apart[0].copy()
@@ -377,10 +434,10 @@ def _widest_gap(looks: list[np.ndarray]) -> float:
         widest, at = jumps[0]
         next_widest = jumps[1][0] if len(jumps) > 1 else 0.0
         if widest > 2.0 * next_widest:
-            return float(np.sqrt(some[at] * some[at + 1]))
+            return float(np.sqrt(some[at] * some[at + 1])), False
     if some and identical:
-        return some[0] / 2.0
-    return (some[-1] if some else 0.0) * 2.0 + 1e-9
+        return some[0] / 2.0, True
+    return (some[-1] if some else 0.0) * 2.0 + 1e-9, False
 
 
 @dataclass
@@ -424,6 +481,20 @@ class Looks:
     #: look learned again takes the name of the one it is alike with.
     before: list[np.ndarray] = field(default_factory=list, repr=False)
     cut_before: float = field(default=0.0, repr=False)
+    #: Each piece's own drawing, by side and kind, from a board at its start: its colours on the drawing's grid, and the
+    #: cells wholly its own. A piece is found by it under whatever mark the game draws below it.
+    drawings: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = field(default_factory=dict, repr=False)
+    #: For each drawing, how far off each of its cells may be and still be its own: nearer its colour than any ground
+    #: of the board; and the most of its own cells any other drawing, or a square's bare ground, shows so. A square
+    #: that shows more of them than that shows that drawing. Worked out again when the drawings change, and kept
+    #: stacked, drawing on drawing, so a square is held against all of them at once.
+    _alike_at: _AlikeAt | None = field(default=None, repr=False, compare=False)
+    #: Whether the looks just learned were told apart by pieces drawn identically, so that every look unlike another
+    #: was taken for a kind of its own, until they are joined where only where they stand tells them apart.
+    cut_by_copies: bool = field(default=False, repr=False, compare=False)
+    #: How far through the brightness of a piece's pixels its colour is read, in hundredths: the middle, unless the two
+    #: sides of a board at its start were parted at another (``sides_told_by_where_they_began``).
+    side_level: float = 50.0
 
     def is_the_kind(self, look: int, kind: int) -> None:
         """The look named ``look`` is the kind named ``kind``: the two looks trade names, so the look read now is read
@@ -432,6 +503,9 @@ class Looks:
         if not (0 <= look < len(self.kinds) and 0 <= kind < len(self.kinds)) or look == kind:
             return
         self.kinds[look], self.kinds[kind] = self.kinds[kind], self.kinds[look]
+        swapped = {look: kind, kind: look}
+        self.drawings = {(side, swapped.get(k, k)): drawn for (side, k), drawn in self.drawings.items()}
+        self._alike_at = None
         sides = {kind: self.side_of_kind[look]} if look in self.side_of_kind else {}
         sides.update({look: self.side_of_kind[kind]} if kind in self.side_of_kind else {})
         self.side_of_kind = {k: v for k, v in self.side_of_kind.items() if k not in (look, kind)} | sides
@@ -465,13 +539,19 @@ class Looks:
         return {"kinds": [_PACKED + base64.b64encode(zlib.compress(
                               np.round(np.clip(kind, 0.0, 1.0) * 255).astype(np.uint8).tobytes(), 9)).decode("ascii")
                           for kind in self.kinds],
-                "cut": self.cut, "sides": list(self.sides),
+                "cut": self.cut, "sides": list(self.sides), "side_level": self.side_level,
                 "empty": [{"shape": list(e.shape), "pixels": base64.b64encode(np.clip(e, 0, 255).astype(np.uint8)
                                                                                .tobytes()).decode("ascii")}
                           for e in self.empty],
                 "side_colours": [list(c) for c in self.side_colours],
                 "side_of_kind": {str(k): int(v) for k, v in self.side_of_kind.items()},
-                "drawn_also": {str(k): int(v) for k, v in self.drawn_also.items()}}
+                "drawn_also": {str(k): int(v) for k, v in self.drawn_also.items()},
+                "drawings": [{"side": side, "kind": kind, "of": DRAWING_SIDE,
+                              "colours": _PACKED + base64.b64encode(zlib.compress(
+                                  np.clip(colours, 0, 255).astype(np.uint8).tobytes(), 9)).decode("ascii"),
+                              "whole": _PACKED + base64.b64encode(zlib.compress(
+                                  np.packbits(whole).tobytes(), 9)).decode("ascii")}
+                             for (side, kind), (colours, whole) in sorted(self.drawings.items())]}
 
     @classmethod
     def from_memory(cls, kept: dict) -> Looks:
@@ -497,13 +577,32 @@ class Looks:
             empty = [np.frombuffer(base64.b64decode(e["pixels"]), dtype=np.uint8).reshape(e["shape"]).astype(np.float32)
                      for e in kept.get("empty", [])]
             drawn = {int(k): int(v) for k, v in (kept.get("drawn_also") or {}).items()}
-            return cls(kinds=kinds, cut=float(kept.get("cut", 0.0)), sides=[float(s) for s in kept.get("sides", [])],
-                       empty=empty, side_colours=[[float(v) for v in c] for c in kept.get("side_colours", [])],
-                       side_of_kind={int(k): int(v) for k, v in kept.get("side_of_kind", {}).items()},
-                       drawn_also={k: v for k, v in drawn.items()
-                                   if 0 <= k < len(kinds) and 0 <= v < len(kinds) and k != v})
+            looks = cls(kinds=kinds, cut=float(kept.get("cut", 0.0)), sides=[float(s) for s in kept.get("sides", [])],
+                        side_level=min(100.0, max(0.0, float(kept.get("side_level", 50.0)))),
+                        empty=empty, side_colours=[[float(v) for v in c] for c in kept.get("side_colours", [])],
+                        side_of_kind={int(k): int(v) for k, v in kept.get("side_of_kind", {}).items()},
+                        drawn_also={k: v for k, v in drawn.items()
+                                    if 0 <= k < len(kinds) and 0 <= v < len(kinds) and k != v})
         except (TypeError, ValueError, binascii.Error, zlib.error):
             return cls()
+        # Drawings kept another way, or of kinds no longer kept, are left out; the looks are kept whatever they hold.
+        for drawn in kept.get("drawings") or []:
+            try:
+                if int(drawn["of"]) != DRAWING_SIDE or not 0 <= int(drawn["kind"]) < len(kinds):
+                    continue
+                cells = DRAWING_SIDE * DRAWING_SIDE
+                colours = np.frombuffer(zlib.decompress(base64.b64decode(drawn["colours"].removeprefix(_PACKED))),
+                                        dtype=np.uint8)
+                whole = np.unpackbits(np.frombuffer(zlib.decompress(base64.b64decode(
+                    drawn["whole"].removeprefix(_PACKED))), dtype=np.uint8))[:cells]
+                if colours.size != 3 * cells or whole.size != cells:
+                    continue
+                looks.drawings[(int(drawn["side"]), int(drawn["kind"]))] = (
+                    colours.reshape(DRAWING_SIDE, DRAWING_SIDE, 3).astype(np.float32),
+                    whole.reshape(DRAWING_SIDE, DRAWING_SIDE).astype(bool))
+            except (KeyError, TypeError, ValueError, binascii.Error, zlib.error):
+                continue
+        return looks
 
     def read(self, picture: np.ndarray, lattice: Lattice | None = None, *, settled: bool = False) -> PiecesSeen | None:
         """The board in ``picture`` read square by square; None where there is no board.
@@ -518,6 +617,7 @@ class Looks:
         if lattice is None:
             return None
         found: dict[tuple[int, int], tuple[np.ndarray, float]] = {}
+        shown: dict[tuple[int, int], np.ndarray] = {}
         silhouettes: dict[tuple[int, int], np.ndarray] = {}
         if self.empty:
             for row in range(lattice.rows):
@@ -544,14 +644,22 @@ class Looks:
                     silhouette = _silhouette(square)
                     if silhouette is None:
                         continue
-                    colour = float(np.median(square[..., :3][silhouette].astype(np.float32)))
+                    colour = float(np.percentile(square[..., :3][silhouette].astype(np.float32), self.side_level))
                 found[(row, column)] = (_look(silhouette, square), colour)
+                if self.drawings:
+                    shown[(row, column)] = square
+        drawn = dict(zip(shown, self._drawn_in(list(shown.values()))))
         if not self.kinds and found:
             self._learn([v[0] for v in found.values()], [v[1] for v in found.values()])
             self._named_as_before()
         cells: list[list[tuple[int, int | None] | None]] = [[None] * lattice.columns for _ in range(lattice.rows)]
         nearest: dict[tuple[int, int], int] = {}
         for (row, column), (look, colour) in found.items():
+            if drawn.get((row, column)) is not None:
+                # A piece's own drawing found where it stands: it is that piece, under whatever the game drew there.
+                side, kind = drawn[(row, column)]
+                cells[row][column] = (side, self._drawn(kind))
+                continue
             if settled and self.kinds:
                 apart = [_apart(look, kind) for kind in self.kinds]
                 closest = int(np.argmin(apart))
@@ -584,9 +692,11 @@ class Looks:
         if self.kinds:
             self.before, self.cut_before = list(self.kinds), self.cut
         self.kinds, self.cut, self.sides, self.side_colours = [], 0.0, [], []
+        # Each drawing was told from the ground it was learned on: learned again with the looks.
+        self.drawings, self._alike_at = {}, None
 
     def _learn(self, looks: list[np.ndarray], colours: list[Any]) -> None:
-        self.cut = _widest_gap(looks)
+        self.cut, self.cut_by_copies = _cut_between_kinds(looks)
         for look in looks:
             self._kind_of(look)
         if colours and np.ndim(colours[0]) == 1:
@@ -657,10 +767,209 @@ class Looks:
         from dataclasses import replace
 
         kinds = list(kept.kinds)
+        also = dict(kept.drawn_also)
         for current, previous in by_kind.items():
             kinds[previous] = self.kinds[current]
+        # A kind drawn otherwise where it stands elsewhere (``alike_but_for_where_they_stand``) keeps each drawing.
+        for look, kind in self.drawn_also.items():
+            if kind in by_kind and look not in by_kind:
+                also[len(kinds)] = by_kind[kind]
+                kinds.append(self.kinds[look])
         return replace(self, kinds=kinds, side_of_kind={by_kind[k]: side for k, side in self.side_of_kind.items()
-                                                       if k in by_kind}, drawn_also=dict(kept.drawn_also))
+                                                       if k in by_kind}, drawn_also=also,
+                       drawings={(side, by_kind[k]): drawn for (side, k), drawn in self.drawings.items()
+                                 if k in by_kind}, _alike_at=None)
+
+    def _own_pixels(self, square: np.ndarray) -> np.ndarray:
+        """The pixels a piece draws on its square: those off its flat ground by more than one level, as flat ground
+        never is; or unlike the nearest of the board's empty squares where they are drawn with more than flat ground.
+        Off by less than a piece must be to be told from ground while the ground is unknown, a light piece's fill on a
+        light square is still its own: drawn where nothing is marked, the ground is known."""
+        alike = [e for e in self.empty if e.shape == square[..., :3].shape]
+        if not alike:
+            return np.abs(square[..., :3].astype(np.float32) - _ground_of(square)).max(axis=2) > (1 << LEVELS_SHIFT)
+        pixels = square[..., :3].astype(np.float32)
+        nearest = min(alike, key=lambda e: float(np.abs(pixels - e).mean()))
+        return np.abs(pixels - nearest).max(axis=2) > UNLIKE_GROUND
+
+    def sides_told_by_where_they_began(self, picture: np.ndarray, lattice: Lattice, seen: PiecesSeen,
+                                       end: Callable[[int, int], bool]) -> bool:
+        """At a game's start each side stands at its own ``end``: where the sides she reads do not hold one end each,
+        the level of her pieces' brightness that parts the two ends widest is the one their colours are read at from
+        then on, and each side's colour is its own edge of that gap, so a piece is the side whose edge it is nearer.
+        Whether it changed.
+
+        A piece drawn with a thick dark outline and a light fill is mostly outline: the middle of its brightness is
+        dark, and a light side's piece read by it is the dark side's. And where the middle of each piece's brightness
+        does part the ends, the middles of the two sides may not: a light piece darker than most of its side was nearer
+        the dark side's middle. Of 42 piece sets drawn as a browser draws them, each on two boards, 13 boards were read
+        at their start with pieces of both sides at each end, and were no game to her; 26, once kinds were joined
+        across the two ends (``alike_but_for_where_they_stand``); and none, with sides told this way."""
+        if self.side_colours:
+            return False
+        picture = np.asarray(picture)
+        pixels: dict[bool, list[np.ndarray]] = {True: [], False: []}
+        for row, column in seen.occupied():
+            square = lattice.square(picture, row, column)
+            silhouette = _silhouette(square) if square.size and not self.empty else None
+            if silhouette is None:
+                continue
+            pixels[end(row, column)].append(square[..., :3][silhouette].astype(np.float32).ravel())
+        if not pixels[True] or not pixels[False]:
+            return False
+        read = {at_end: {self._side_of(float(np.percentile(each, self.side_level))) for each in some}
+                for at_end, some in pixels.items()}
+        if len(read[True]) == len(read[False]) == 1 and read[True] != read[False]:
+            return False
+        levels = np.arange(1, 100, dtype=np.float64)
+        at = {at_end: np.stack([np.percentile(each, levels) for each in some]) for at_end, some in pixels.items()}
+
+        def gap(level: int) -> tuple[float, float]:
+            """The two edges of the gap between the ends at a level, lighter first; the lighter below where none is."""
+            one, other = at[True][:, level], at[False][:, level]
+            return max((float(one.min()), float(other.max())), (float(other.min()), float(one.max())),
+                       key=lambda edges: edges[0] - edges[1])
+
+        best = max(range(len(levels)), key=lambda level: gap(level)[0] - gap(level)[1])
+        light, dark = gap(best)
+        if light <= dark:
+            return False
+        self.side_level, self.sides = float(levels[best]), [light, dark]
+        logger.info("the two sides of a board at its start parted at %d hundredths of their pieces' brightness, "
+                    "between %.0f and %.0f", levels[best], dark, light)
+        return True
+
+    def alike_but_for_where_they_stand(self, picture: np.ndarray, lattice: Lattice, seen: PiecesSeen,
+                                       place: Callable[[int, int], Hashable]) -> bool:
+        """Looks told apart only by where they stand, joined as one kind each: whether any were.
+
+        Cut by copies (``_cut_between_kinds``), every look unlike another was taken for a kind of its own. Two pieces
+        drawn alike to the pixel stood alike: on one ground, and in one ``place`` of the board's (at a game's start, the
+        end of it each side began at). Where pieces stand alike, two looks that differ are two kinds, and the least two
+        such differ by is the least that tells kinds apart here. A look never seen standing where another is seen may
+        be that other drawn on another ground or for the other side: the nearest two are joined first, while they
+        differ by less than that least, and never so that one kind holds two looks seen standing alike.
+
+        Measured on 42 piece sets drawn on two boards at whole pixels: a start read with each kind under one name and no
+        two kinds under one went from 16 of 84 to 47, and to 73 with each side's colour told by where it began
+        (``sides_told_by_where_they_began``). Where two kinds that never stand alike at a start differ by less than any
+        two that do (a king and a queen, in 5 of the 84), they are joined, and that is not yet told apart."""
+        if not self.cut_by_copies:
+            return False
+        self.cut_by_copies = False
+        picture = np.asarray(picture)
+        stands: dict[int, set[tuple[Any, Hashable]]] = {}
+        for row, column in seen.occupied():
+            kind = seen.cells[row][column][1]
+            square = lattice.square(picture, row, column)
+            if kind is None or square.size == 0:
+                continue
+            ground = tuple(int(v) >> LEVELS_SHIFT for v in _ground_of(square))
+            stands.setdefault(kind, set()).add((ground, place(row, column)))
+        names = sorted(stands)
+        drawn = {name: [i for i in range(len(self.kinds)) if self._drawn(i) == name] for name in names}
+
+        def apart(one: int, other: int) -> float:
+            return min(_apart(self.kinds[a], self.kinds[b]) for a in drawn[one] for b in drawn[other])
+
+        pairs = [(apart(a, b), a, b) for i, a in enumerate(names) for b in names[i + 1:]]
+        least = min((d for d, a, b in pairs if stands[a] & stands[b]), default=None)
+        if least is None:
+            return False
+        group = {name: name for name in names}
+        held = {name: set(stands[name]) for name in names}
+        for d, a, b in sorted(pair for pair in pairs if not stands[pair[1]] & stands[pair[2]]):
+            if d >= least:
+                break
+            one, other = group[a], group[b]
+            if one == other or held[one] & held[other]:
+                continue
+            kept, gone = min(one, other), max(one, other)
+            group = {name: kept if was == gone else was for name, was in group.items()}
+            held[kept] |= held.pop(gone)
+        joined = {name: was for name, was in group.items() if name != was}
+        for name, was in joined.items():
+            self.also_drawn_as(name, was)
+        if joined:
+            logger.info("looks told apart only by where they stand, as one kind each: %d looks read as %d kinds",
+                        len(names), len(names) - len(joined))
+        return bool(joined)
+
+    def learn_drawings(self, picture: np.ndarray, lattice: Lattice, seen: PiecesSeen) -> None:
+        """Each piece's own drawing, from a board where nothing is marked, as at a game's start: for each side and kind
+        read there, its colours, and the cells that are wholly its own in every one of them standing on one ground.
+        Every piece of a kind is drawn alike, each a little differently on the pixel grid; the cells all of them hold
+        wholly are the ones any of them holds under a mark. A piece shows less of itself on a ground near its own
+        colour (a light piece on a light square shows its lines and little else), so a drawing is taken from the
+        pieces on the ground it shows most of itself against."""
+        picture = np.asarray(picture)
+        taken: dict[tuple[int, int], dict[tuple[int, ...], list[tuple[np.ndarray, np.ndarray]]]] = {}
+        for row, column in seen.occupied():
+            side, kind = seen.cells[row][column]
+            square = lattice.square(picture, row, column)
+            if kind is None or square.size == 0:
+                continue
+            ground = tuple(int(v) >> LEVELS_SHIFT for v in _ground_of(square))
+            taken.setdefault((side, kind), {}).setdefault(ground, []).append(
+                _whole_at_drawing_side(square, self._own_pixels(square)))
+        for key, by_ground in taken.items():
+            each = max(by_ground.values(), key=lambda some: np.mean([w.sum() for _c, w in some]))
+            whole = np.logical_and.reduce([w for _c, w in each])
+            if whole.any():
+                self.drawings[key] = (np.median(np.stack([c for c, _w in each]), axis=0), whole)
+        self._alike_at = None
+        if taken:
+            logger.info("the pieces' own drawings kept from a board where nothing is marked: %d", len(self.drawings))
+
+    def _alike_where_not(self) -> _AlikeAt:
+        """For each drawing, how far off each cell may be, and the most of its own cells another drawing, or a bare
+        square of any ground, shows within that. A drawing is only told from the others by more than that.
+
+        A cell is the piece's where it is nearer the piece's colour there than any ground the board has: halfway to the
+        nearest ground, and never further than a piece's pixels are from ground at all. A light piece on a light board
+        differs from the ground by less than that, and a bare square would show the piece's fill as its own."""
+        if self._alike_at is None:
+            # The ground round each drawing, as a square of it bare: a square with nothing on it is no piece.
+            grounds = {tuple(int(v) >> LEVELS_SHIFT for v in np.median(colours[~whole], axis=0)):
+                       np.median(colours[~whole], axis=0)
+                       for colours, whole in self.drawings.values() if (~whole).any()}
+            bare = [np.broadcast_to(ground, (DRAWING_SIDE, DRAWING_SIDE, 3)) for ground in grounds.values()]
+            keys, withins, ats = list(self.drawings), [], []
+            for key in keys:
+                colours, whole = self.drawings[key]
+                within = np.full(whole.shape, float(UNLIKE_GROUND))
+                for ground in grounds.values():
+                    within = np.minimum(within, np.abs(colours - ground).max(axis=2) / 2.0)
+                others = [c for k, (c, _w) in self.drawings.items() if k != key] + bare
+                withins.append(within)
+                ats.append(max((_alike_on(other, colours, whole, within) for other in others), default=0.0))
+            self._alike_at = _AlikeAt(keys, np.ascontiguousarray(np.stack([self.drawings[k][0] for k in keys])
+                                                                 .transpose(3, 0, 1, 2)),
+                                      np.stack([self.drawings[k][1] for k in keys]), np.stack(withins), np.array(ats))
+        return self._alike_at
+
+    def _drawn_in(self, squares: list[np.ndarray]) -> list[tuple[int, int] | None]:
+        """For each square, the side and kind whose own drawing it shows: more of its own cells as it has them than any
+        other drawing or bare ground shows of them, and more than the square shows of any other drawing past theirs.
+        Every square is held against every drawing at once: one by one, this was half of each look at the board."""
+        if not self.drawings or not squares:
+            return [None] * len(squares)
+        from PIL import Image
+
+        side = (DRAWING_SIDE, DRAWING_SIDE)
+        shown = np.stack([np.asarray(Image.fromarray(np.clip(square[..., :3], 0, 255).astype(np.uint8))
+                                     .resize(side, Image.BOX), dtype=np.float32) for square in squares])
+        alike = self._alike_where_not()
+        # Channel by channel: a maximum across a last axis of three is many times slower than across whole planes.
+        planes = np.ascontiguousarray(shown.transpose(3, 0, 1, 2))
+        off = np.abs(planes[0][:, None] - alike.drawings[0][None])
+        for channel in (1, 2):
+            np.maximum(off, np.abs(planes[channel][:, None] - alike.drawings[channel][None]), out=off)
+        held = ((off <= alike.within[None]) & alike.whole[None]).sum(axis=(2, 3))
+        cells = alike.whole.sum(axis=(1, 2))
+        past = np.where(cells > 0, held / np.maximum(cells, 1), 0.0) - alike.at[None]
+        best = past.argmax(axis=1)
+        return [alike.keys[b] if past[n, b] > 0.0 else None for n, b in enumerate(best)]
 
     def _kind_of(self, look: np.ndarray, among: set[int] | None = None) -> int:
         """The kind a look is, a new one where it is like none kept; a kind's look is kept as the first seen of it."""

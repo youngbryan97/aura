@@ -25,12 +25,17 @@ def _record_of(start: dict) -> SimpleNamespace:
     return SimpleNamespace(start=dict(start), seen={kind: {"1,0": object()} for _side, kind in start.values()})
 
 
-def _one_look_learned_again(looks: Looks, kind: int) -> int:
+def _one_look_learned_again(looks: Looks, kind: int, *, drawing_too: bool = True) -> int:
     """The kind's look kept under a new name, and its old name holding a look no piece has: what a look learned again
-    that matched none kept leaves."""
+    that matched none kept leaves. With ``drawing_too``, the piece's drawing went the same way, as where its drawing,
+    too, matched none kept."""
     looks.kinds.append(looks.kinds[kind].copy())
     looks.kinds[kind] = np.ones_like(looks.kinds[kind])
-    return len(looks.kinds) - 1
+    new = len(looks.kinds) - 1
+    if drawing_too:
+        looks.drawings = {(side, new if k == kind else k): drawn for (side, k), drawn in looks.drawings.items()}
+        looks._alike_at = None
+    return new
 
 
 def test_a_piece_learned_again_under_a_new_look_is_read_under_its_name_again() -> None:
@@ -47,6 +52,19 @@ def test_a_piece_learned_again_under_a_new_look_is_read_under_its_name_again() -
     seat.looks.is_the_kind(new, int(kind))
     read = playing.a_board_of_two_sides_at_its_start(app.draw(), seat.looks)
     assert read.start == record.start, "read again, the board is the start her record keeps"
+
+
+def test_a_piece_whose_drawing_still_matches_keeps_its_name_when_its_look_is_learned_again() -> None:
+    """Where only the look was learned again, the piece's own drawing still finds it, and it is read under its name:
+    the renaming of 5 December does not begin."""
+    app = BoardApplication(NOBODYS_GAME, seed=5)
+    seat = playing.a_board_of_two_sides_at_its_start(app.draw())
+    kind = sorted({k for _side, k in seat.start.values()})[1]
+    assert any(k == int(kind) for _side, k in seat.looks.drawings)
+    new = _one_look_learned_again(seat.looks, int(kind), drawing_too=False)
+
+    again = playing.a_board_of_two_sides_at_its_start(app.draw(), seat.looks)
+    assert again.start == seat.start and str(new) not in {k for _side, k in again.start.values()}
 
 
 def test_a_new_kind_her_rules_have_seen_move_is_a_kind_of_its_own() -> None:
