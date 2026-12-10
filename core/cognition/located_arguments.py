@@ -213,13 +213,14 @@ def _read_recent_collection(
         counts = [word for word in noun.children if word.dep_ == "nummod" and word.like_num]
         edges = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == "last"]
         restriction = [word for word in noun.children if word.dep_ == "amod" and word.lemma_ == spec.restriction]
-        if len(counts) != 1 or len(edges) != 1 or len(restriction) != bool(spec.restriction):
+        order_counts = {0, 1} if spec.ordered_by_default else {1}
+        if len(counts) != 1 or len(edges) not in order_counts or len(restriction) != bool(spec.restriction):
             continue
         count, = counts
         size = _count_value(count.text)
         if size is None or not 1 <= size <= spec.maximum:
             continue
-        covered = {root.i, source.i, prep.i, noun.i, count.i, edges[0].i, *(word.i for word in restriction)}
+        covered = {root.i, source.i, prep.i, noun.i, count.i, *(word.i for word in edges + restriction)}
         covered.update(word.i for parent in (source, noun) for word in parent.children
                        if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
         covered.update(word.i for word in source.children if word.dep_ == "poss" and word.pos_ in {"DET", "PRON"}

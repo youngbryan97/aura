@@ -2192,8 +2192,12 @@ async def test_mail_literal_envelope_keeps_address_subject_and_body_disjoint(mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("qualifier", "criterion", "lost_header"), [("", "ALL", False), (" unread", "UNSEEN", True)])
-async def test_recent_inbox_reads_a_bounded_snapshot_and_reports_observed_previews(monkeypatch, qualifier, criterion, lost_header):
+@pytest.mark.parametrize(("requested", "criterion", "lost_header"), [
+    ("the last two", "ALL", False),
+    ("the last two unread", "UNSEEN", True),
+    ("two unread", "UNSEEN", False),
+])
+async def test_recent_inbox_reads_a_bounded_snapshot_and_reports_observed_previews(monkeypatch, requested, criterion, lost_header):
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from core.skills import email_adapter
     from core.skills.email_adapter import EmailAdapterSkill, EmailInput
@@ -2231,18 +2235,46 @@ async def test_recent_inbox_reads_a_bounded_snapshot_and_reports_observed_previe
     async def execute(name, arguments, **context):
         assert name == registration.name and context["extra_context"]["authorised_effect_scope"] == "read_only"
         assert arguments["mode"] == "check" and arguments["limit"] == 2
-        assert arguments["mailbox_selection"] == ("unread" if qualifier else "all")
+        assert arguments["mailbox_selection"] == ("unread" if criterion == "UNSEEN" else "all")
         return await skill._handle_check(EmailInput(**arguments))
 
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
     with _owned_turn("inbox-window"), bind_turn(TurnOutcome()):
-        response = await chat_bound_operation.run_bound_operation(f"Check my inbox for the last two{qualifier} emails.")
+        response = await chat_bound_operation.run_bound_operation(f"Check my inbox for {requested} emails.")
     payload = json.loads(response.body)
     assert "Latest note" in payload["response"]
     assert ("Earlier note" in payload["response"]) is not lost_header
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is not lost_header
     if lost_header:
         assert "Showing 1 of 2" in payload["response"]
+
+
+def test_a_bounded_collection_inherits_only_its_declared_order():
+    from typing import Annotated
+
+    from pydantic import BaseModel
+
+    from core.cognition.located_arguments import read_located_action
+    from core.runtime.argument_types import RecentCollection
+
+    class MissingPallets(BaseModel):
+        count: Annotated[int, RecentCollection(
+            "inspect", "depot", "for", "pallet", "inspect", 10, restriction="available", ordered_by_default=True,
+        )]
+
+    class OrderedPallets(BaseModel):
+        count: Annotated[int, RecentCollection(
+            "inspect", "depot", "for", "pallet", "inspect", 10, restriction="available",
+        )]
+
+    plain = "Inspect the depot for two available pallets."
+    assert read_located_action(MissingPallets, plain) == ({"count": 2}, "inspect", None)
+    assert read_located_action(OrderedPallets, plain) == (None, "", None)
+    assert read_located_action(OrderedPallets, "Inspect the depot for the last two available pallets.") == (
+        {"count": 2}, "inspect", None,
+    )
+    for unsupported in ("the first two available", "two missing", "eleven available"):
+        assert read_located_action(MissingPallets, f"Inspect the depot for {unsupported} pallets.") == (None, "", None)
 
 
 def test_named_app_binding_requires_one_current_inventory_identity(monkeypatch):
