@@ -726,7 +726,6 @@ class PromptCacheLRU:
         *,
         can_trim_prompt_cache: Any,
         trim_prompt_cache: Any,
-        describe: Any = None,
     ) -> tuple[list[Any] | None, list[int]]:
         result = self._search(model_key, tokens)
         # Whether prefix reuse actually happens decides whether a conversation
@@ -815,74 +814,20 @@ class PromptCacheLRU:
             )
             return cache_entry.prompt_cache, tokens[prefix_len:]
 
-        # A total miss was the one case with no diagnosis: the partial-hit
-        # path named the divergent block, and the case that costs a FULL
-        # prefill said only that it had happened. The trie walk already knows
-        # how far the prompt matched before it left the tree, and that number
-        # is the whole answer — a handful of tokens means something volatile
-        # sits at the front of the prompt and no conversation will ever reuse
-        # anything.
+        # Log the reuse boundary and cache identity without decoding private
+        # conversation or runtime evidence into the worker's process logs.
         matched = result.common_prefix
         self._diverged_at[model_key] = matched
-        divergent = ""
-        if describe is not None and matched < len(tokens):
-            try:
-                divergent = describe(tokens[matched : matched + 24])
-            except (AttributeError, RuntimeError, TypeError, ValueError):
-                divergent = "<undecodable>"
-
-        # And what the STORED prompts start with, when nothing matched at all.
-        #
-        # A miss at token zero is the worst case and the one this line could
-        # not diagnose: it printed how far the new prompt reached and what
-        # came next, which for `matched 0` is just the top of the prompt. The
-        # question is what the entries in the trie begin with instead, and the
-        # trie knows.
-        #
-        # LIVE, 2026-09-08: `known_keys=2 matched 0 (0.0%) before diverging;
-        # divergent text begins: '<|im_start|>system\nYou are Aura Luna...'`,
-        # twice, on consecutive turns of one conversation — with 1,812 tokens
-        # retained from the turn before.
-        held = ""
-        if matched == 0:
-            root = self._cache.get(model_key) or {}
-            try:
-                head: list[int] = []
-                node = root
-                while len(head) < 24:
-                    branches = [token for token in node if token != "cache"]
-                    if not branches:
-                        break
-                    token = branches[0]
-                    head.append(token)
-                    node = node[token]
-                if not head:
-                    held = f"<{len(root)} branch(es), none walkable>"
-                elif describe is None:
-                    held = f"<{len(head)} tokens, no decoder>"
-                else:
-                    held = describe(head)
-            except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as exc:
-                held = f"<unreadable: {type(exc).__name__}>"
-            if not held:
-                held = "<nothing stored under this key>"
-            # Which cache this is. Offline the insert and the search round-trip
-            # correctly, so a live miss against an entry retained a moment
-            # earlier under the same key means the two calls are reaching
-            # different LRU objects — and nothing in either log line could say
-            # so.
-            held = f"{held} (cache {id(self):x}, {len(self._cache)} key(s))"
         logger.info(
-            "[PROMPT CACHE] miss — prefilling all %d tokens; key=%s known_keys=%d "
+            "[PROMPT CACHE] miss — prefilling all %d tokens; key=%s cache=%x known_keys=%d "
             "matched %d (%.1f%%) before diverging%s",
             len(tokens),
             model_key,
+            id(self),
             len(self._cache),
             matched,
             100.0 * matched / max(1, len(tokens)),
-            (f"; divergent text begins: {divergent[:160]!r}" if divergent else "")
-            + (f"; a stored prompt begins: {held[:160]!r}" if held else "")
-            + refused,
+            refused,
         )
         return None, tokens
 

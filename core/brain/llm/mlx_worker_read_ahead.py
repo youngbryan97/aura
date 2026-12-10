@@ -40,7 +40,7 @@ def read_ahead(job: dict[str, Any], *, model: Any, tokenizer: Any, model_path: A
 
         cache, remaining = prompt_cache_lru.fetch_nearest_cache(
             model_key, tokens, can_trim_prompt_cache=can_trim_prompt_cache, trim_prompt_cache=trim_prompt_cache,
-            describe=getattr(tokenizer, "decode", None))
+        )
         if cache is None:
             cache, remaining = make_prompt_cache(model), tokens
         step = max(1, int(_runtime_prefill_step_size(model_path)))

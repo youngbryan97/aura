@@ -5234,63 +5234,6 @@ def _mlx_worker_loop_refusing_response_nothing(_output_reserve, _request_context
         )
     return prompt, tokens
 
-def _mlx_worker_loop_reuse_pays_prompts(cache, job, logger, prompt, remaining_tokens, tokenizer, tokens):
-    # Reuse only pays if the prompts share a LONG
-    # prefix. Measured live, hits reused 13-125
-    # tokens of 790-2211 — real hits worth almost
-    # nothing, because something volatile sits near
-    # the front of the prompt. The hit/miss line
-    # alone cannot say what; naming the first
-    # divergent tokens can.
-    if (
-        cache is not None
-        and len(tokens) > 512
-        and 0
-        < len(tokens) - len(remaining_tokens)
-        < len(tokens) * 0.5
-    ):
-        _reused = len(tokens) - len(remaining_tokens)
-        try:
-            _divergent = tokenizer.decode(
-                tokens[_reused : _reused + 24]
-            )
-        except (
-            AttributeError,
-            RuntimeError,
-            TypeError,
-            ValueError,
-        ):
-            _divergent = "<undecodable>"
-        try:
-            # The REUSED head is the other half of
-            # the story: knowing reuse stopped at
-            # token 13 is useless without seeing
-            # what those 13 tokens were, because
-            # that names the block whose volatility
-            # is capping every conversation.
-            _stable_head = tokenizer.decode(tokens[:_reused])
-        except (
-            AttributeError,
-            RuntimeError,
-            TypeError,
-            ValueError,
-        ):
-            _stable_head = "<undecodable>"
-        logger.info(
-            "[PROMPT CACHE] prefix diverges at token %d "
-            "(%.0f%% of %d reused) scope=%s; stable head: %r; "
-            "divergent text begins: %r",
-            _reused,
-            100.0 * _reused / max(1, len(tokens)),
-            len(tokens),
-            _prompt_cache_scope_for_job(job),
-            _stable_head[:200],
-            _divergent[:160],
-        )
-
-    gen_prompt = remaining_tokens if cache is not None else prompt
-    return gen_prompt
-
 def _mlx_worker_loop_single_post_generation(disable_prompt_cache, final_prompt_cache, job, logger, model_key, prompt_cache_lru, sentinel_aborted, tokens):
     # Single post-generation cache insert: the final
     # cache object exactly matches the final token
@@ -7596,7 +7539,6 @@ def _mlx_worker_loop(
                                                 tokens,
                                                 can_trim_prompt_cache=_can_trim,
                                                 trim_prompt_cache=_do_trim,
-                                                describe=getattr(tokenizer, "decode", None),
                                             )
                                         )
                                         if cache is None:
@@ -7626,7 +7568,7 @@ def _mlx_worker_loop(
                                         cache = _mlx_make_cache(model)
                                         remaining_tokens = tokens
 
-                                    gen_prompt = _mlx_worker_loop_reuse_pays_prompts(cache, job, logger, prompt, remaining_tokens, tokenizer, tokens)
+                                    gen_prompt = remaining_tokens if cache is not None else prompt
                                     if cache is not None:
                                         kwargs["prompt_cache"] = cache
                                         # mlx_lm mutates this object in place as
