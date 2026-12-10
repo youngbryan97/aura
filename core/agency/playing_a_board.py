@@ -16,13 +16,17 @@ Nothing here knows a game.
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from core.agency.rules_of_a_board import KING, SPECIAL, Draughts, Move, Position
+from core.agency.rules_of_a_board import KING, SPECIAL, Draughts, Move, Placing, Position
+from core.cognition.bounded_choice_search import search_choices
+from core.runtime.cancelling_the_call_and_not_just_the_wait import ACall, call
 from core.runtime.wall_clock import monotonic_time
 
 __all__ = ["Searched", "a_board_game", "a_move_told", "draughts_said", "is_draughts", "placing_said", "position_of", "search"]
@@ -133,62 +137,54 @@ class Searched:
     worth: float
     depth: int
     looked_at: int
-
-
-def search(rules: Draughts, position: Position, *, seconds: float = 1.0, deepest: int = 12) -> Searched:
-    """The best move for the side whose turn it is, searched as deep as ``seconds`` allows (alpha-beta, deepening one
-    move at a time, the best line of the last depth tried first)."""
-    side = position.turn
-    ends_at = time.monotonic() + seconds
-    best = Searched(None, -math.inf, 0, 0)
-    moves = rules.moves(position)
-    if not moves:
-        return best
-    if len(moves) == 1:
-        return Searched(moves[0], 0.0, 0, 1)
-    looked = [0]
-    ordered = list(moves)
-    for depth in range(1, deepest + 1):
-        alpha, chosen, chosen_worth = -math.inf, None, -math.inf
-        try:
-            for move in ordered:
-                worth = -_negamax(rules, rules.after(position, move), depth - 1, -math.inf, -alpha, side, ends_at, looked)
-                if worth > chosen_worth:
-                    chosen, chosen_worth = move, worth
-                alpha = max(alpha, worth)
-        except TimeoutError:
-            break
-        best = Searched(chosen, chosen_worth, depth, looked[0])
-        ordered = [chosen, *(m for m in ordered if m != chosen)]
-        if abs(chosen_worth) >= _WON:
-            break
-    return best
+    reused: int = 0
 
 
 _WON = 1000.0
 
 
-def _negamax(rules: Draughts, position: Position, depth: int, alpha: float, beta: float, root: str, ends_at: float,
-             looked: list[int]) -> float:
-    looked[0] += 1
-    if looked[0] % 256 == 0 and time.monotonic() > ends_at:
-        raise TimeoutError
-    winner = rules.winner(position)
-    if winner == "-":
-        return 0.0  # a board filled with no winner is drawn
-    if winner:
-        return (_WON + depth) if winner == position.turn else -(_WON + depth)
-    if depth <= 0:
-        return rules.worth(position, position.turn)
-    best = -math.inf
-    for move in rules.moves(position):
-        worth = -_negamax(rules, rules.after(position, move), depth - 1, -beta, -alpha, root, ends_at, looked)
-        if worth > best:
-            best = worth
-        alpha = max(alpha, worth)
-        if alpha >= beta:
-            break
-    return best
+def search(
+    rules: Draughts | Placing, position: Position, *, seconds: float = 1.0, deepest: int = 12,
+    refused: frozenset[Move] = frozenset(), stop_requested: Callable[[], bool] | None = None,
+) -> Searched:
+    """Choose from the legal moves using only completed search horizons."""
+    ends_at = time.monotonic() + seconds
+    moves = tuple(move for move in rules.moves(position) if move not in refused)
+    if not moves or seconds <= 0 or (stop_requested is not None and stop_requested()):
+        return Searched(None, -math.inf, 0, 0)
+    if len(moves) == 1:
+        return Searched(moves[0], 0.0, 0, 1)
+
+    def evaluate(current: Position, remaining: int) -> float | None:
+        winner = rules.winner(current)
+        if winner == "-":
+            return 0.0
+        if winner:
+            return (_WON + remaining) if winner == position.turn else -(_WON + remaining)
+        if remaining == 0:
+            worth = rules.worth(current, position.turn)
+            return min(_WON - 1.0, max(1.0 - _WON, worth))
+        return None
+
+    found = search_choices(
+        position, legal=rules.moves, follow=rules.after, maximizing=lambda state: state.turn == position.turn,
+        evaluate=evaluate, maximum_depth=deepest, root_actions=moves, deadline=ends_at, stop_requested=stop_requested,
+        decided=lambda value: abs(value) >= _WON,
+    )
+    return Searched(
+        found.action, found.value if found.value is not None else -math.inf, found.depth, found.visited, found.reused,
+    )
+
+
+async def _look_for_move(
+    rules: Draughts | Placing, position: Position, seconds: float, refused: frozenset[Move],
+) -> Searched:
+    async def think(owner: ACall) -> Searched:
+        return await asyncio.to_thread(
+            search, rules, position, seconds=seconds, refused=refused, stop_requested=owner.should_stop,
+        )
+
+    return await call("Search the observed board", think, by="board play")
 
 
 #: How long the board must stand still before a turn is taken to have ended, and the longest a move is waited on.
@@ -235,7 +231,6 @@ async def play_a_board(look: Any, hands: Any, words: str, *, seconds: float, say
     """Play the board in front of her for ``seconds``: wait for her turn, search the move, make it by clicking its
     squares, see it made, and wait for the answer. ``look`` gives a picture and its time; ``hands.click(x, y)`` clicks
     at shares of it. What came of it, for whoever handed the game over."""
-    import asyncio
 
     from core.perception.a_board_seen import a_board_in
 
@@ -310,14 +305,16 @@ async def play_a_board(look: Any, hands: Any, words: str, *, seconds: float, say
             continue
         if winner:
             return tally.came_of(made, "won" if winner == mine else "lost", board=said)
-        found = search(rules, position, seconds=THINKS_S)
+        available = min(THINKS_S, seconds - (monotonic_time() - began))
+        refused_here = frozenset(move for board_id, move in refused if board_id == said)
+        found = await _look_for_move(rules, position, available, refused_here)
         move = found.move
-        if move is None or (said, move) in refused:
-            options = [m for m in rules.moves(position) if (said, m) not in refused]
-            move = options[0] if options else None
-        if move is None and not rules.moves(position):
-            return tally.came_of(made, "no move is left to her", board=said)
         if move is None:
+            legal = rules.moves(position)
+            if not legal:
+                return tally.came_of(made, "no move is left to her", board=said)
+            if any(candidate not in refused_here for candidate in legal):
+                return tally.came_of(made, "the search did not finish inside its budget", board=said)
             # Every move the rules give was not taken: the game is not ready for one yet (a word put up over play), and
             # they are tried again in a moment. Offline 2026-10-11 her one jump was not taken while "YOUR OPPONENT
             # CAPTURES 1 PIECE" was up, and she gave the game up with no move left to her.
@@ -325,6 +322,13 @@ async def play_a_board(look: Any, hands: Any, words: str, *, seconds: float, say
             last_seen = ""
             await asyncio.sleep(MOVE_SHOWS_S)
             continue
+        latest = await _board_still_at(a_board_in, look, sides, known, said)
+        if latest is None:
+            last_seen = ""
+            continue
+        if monotonic_time() - began >= seconds:
+            break
+        board, picture = latest
         tried = tries.get((said, move), 0)
         if not tried:
             tell(a_move_told(position, move, found))
@@ -426,7 +430,6 @@ def _made_and_answered(here: set[tuple[int, int]], wanted: set[tuple[int, int]],
 async def _shown(look: Any, sides: Any, expected: Position, mine: str, move: Move = (), known: Any = None) -> bool:
     """Whether the board comes to show the move she made: her pieces where the move leaves them, or the move made and
     answered already."""
-    import asyncio
 
     from core.perception.a_board_seen import a_board_in
 
@@ -454,7 +457,6 @@ async def _shown(look: Any, sides: Any, expected: Position, mine: str, move: Mov
 async def _play_placing(look: Any, hands: Any, rules: Any, *, seconds: float, tell: Any) -> dict[str, Any]:
     """A placing game played: her side is whatever her first piece is, it is her turn when the count of pieces says so,
     and each move is a click on the place (or the column) the search chooses."""
-    import asyncio
     from dataclasses import replace
 
     from core.perception.a_board_seen import a_board_in
@@ -512,10 +514,20 @@ async def _play_placing(look: Any, hands: Any, rules: Any, *, seconds: float, te
         if not her_turn:
             await asyncio.sleep(0.2)
             continue
-        found = search(game, position, seconds=THINKS_S)
-        move = found.move if found.move not in refused else next((m for m in game.moves(position) if m not in refused), None)
+        available = min(THINKS_S, seconds - (monotonic_time() - began))
+        found = await _look_for_move(game, position, available, frozenset(refused))
+        move = found.move
         if move is None:
-            return {"moves": made, "ended": "no move is left to her", "board": said}
+            eligible = any(candidate not in refused for candidate in game.moves(position))
+            ended = "the search did not finish inside its budget" if eligible else "no move is left to her"
+            return {"moves": made, "ended": ended, "board": said}
+        latest = await _board_still_at(a_board_in, look, sides, known, said)
+        if latest is None:
+            last_seen = ""
+            continue
+        if monotonic_time() - began >= seconds:
+            break
+        board, picture = latest
         tell(f"Placing at {a_square_named(position, move[0])}.")
         x, y = board.centre(*move[0])
         await hands.click(x / picture.shape[1], y / picture.shape[0])
@@ -529,13 +541,24 @@ async def _play_placing(look: Any, hands: Any, rules: Any, *, seconds: float, te
     return {"moves": made, "ended": "out of time"}
 
 
+async def _board_still_at(
+    read: Callable, look: Any, sides: Any, known: Any, expected: str,
+) -> tuple[Any, Any] | None:
+    """Verify the position and bind clicks to its most recently observed frame."""
+    seen = await look()
+    if seen is None:
+        return None
+    picture = seen[0]
+    board = read(picture, sides, known)
+    return (board, picture) if board is not None and board.says() == expected else None
+
+
 def _apart(one: Any, other: Any) -> float:
     return float(sum((float(a) - float(b)) ** 2 for a, b in zip(one, other, strict=False)))
 
 
 async def _a_piece_comes(look: Any, sides: Any, square: tuple[int, int], mine: str, known: Any = None) -> Any:
     """The colour of the side of the piece that comes onto ``square`` after her click; None where none comes in time."""
-    import asyncio
 
     from core.perception.a_board_seen import a_board_in
 

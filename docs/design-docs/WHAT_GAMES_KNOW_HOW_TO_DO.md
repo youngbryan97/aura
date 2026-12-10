@@ -145,6 +145,24 @@ visual wall evidence it still took 7.77 s. Continuous steering reached in 18.60 
 before seeing the opening. The grid's shortest path is conditional on its current
 map, and the contact map remains a coarse approximation.
 
+### Bounded choices over declared rules
+
+Board play and Floor now share alpha-beta search over deterministic
+transitions. It narrows work with lower and upper bounds, stores completed
+values for equivalent states at the same horizon, and retains the last
+completed horizon across a time or work cutoff. Board play checks the position
+again after search and binds its move to the latest screen geometry. The
+existing compiled engine for piece-defined families remains on its own
+normal path. [Knuth and Moore, *An Analysis of Alpha-Beta Pruning*](https://doi.org/10.1016/0004-3702(75)90019-3).
+
+Floor tries its compressed policy solver first. When that representation
+runs out of space, the shared search can establish the value and next action
+for the observed position with the remaining fuel. Floor first proves integer
+definedness over the entire declared continuation domain so pruning cannot hide
+an invalid payoff. The receipt limits the claim to the current position. On a
+1600-continuation problem with a 1024-entry policy budget, chat's formal path
+proved the exact current value after 79 concrete payoff evaluations.
+
 ## Sources
 
 - Schaul, T. (2013). A video game description language for model-based or

@@ -9,11 +9,13 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
+from core.cognition.bounded_choice_search import search_choices
 from core.cognition.floor_classes import (
     IntegerChoices,
     OpenFloorProgram,
     _choices_size,
     affine_extremizing_assignment,
+    bound_integer_floor_program,
     classify_floor_program,
     integer_choices,
 )
@@ -404,3 +406,69 @@ def solve_factored_floor_game(
     policy = tuple(rules[index] for index in range(origin, len(decisions)))
     return FloorGameResult(total, policy, leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
                            peak_table_entries, largest_separator, None, decisions, payoff, observed_prefix)
+
+
+
+@dataclass(frozen=True, slots=True)
+class FloorTurnProof:
+    """An exact value and first decision for the declared, observed position."""
+
+    value: int | None
+    next_action: tuple[str, int] | None
+    work: int
+    evaluated: int
+    visited: int
+    reason: str | None = None
+
+
+def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 4096) -> FloorTurnProof:
+    """Search only the remaining turn when the full policy exceeds memory.
+
+    Alpha-beta can skip branches only after proving the payoff defined for
+    every admitted continuation. The original meter still governs concrete
+    evaluation, and no depth-limited estimate can escape as a proof.
+    """
+    meter = _Meter(fuel, integer_bits=integer_bits)
+    depth = len(game.decisions) - len(game.observed_prefix)
+    domains = {decision.name: integer_choices(decision.choices) for decision in game.decisions}
+    indices = {decision.name: position for position, decision in enumerate(game.decisions)}
+    outcome_order = tuple(indices[name] for name in reversed(game.payoff.scope))
+    evaluated = visited = 0
+
+    def follow(prefix: tuple[int, ...], action: int) -> tuple[int, ...]:
+        nonlocal visited
+        meter.step()
+        visited += 1
+        return (*prefix, action)
+
+    def payoff(prefix: tuple[int, ...], remaining: int) -> int | None:
+        nonlocal evaluated
+        if remaining:
+            return None
+        value = run(game.payoff.code, tuple(prefix[index] for index in outcome_order), meter=meter)
+        evaluated += 1
+        if type(value) is not int:
+            raise Stuck("the payoff is not an integer")
+        return value
+
+    try:
+        if depth == 0:
+            value = payoff(game.observed_prefix, 0)
+            return FloorTurnProof(value, None, meter.used, evaluated, visited)
+        if bound_integer_floor_program(game.payoff, domains, meter=meter) is None:
+            return FloorTurnProof(None, None, meter.used, evaluated, visited,
+                                  "could not prove the payoff defined over the admitted continuations")
+        # Prefixes are distinct: this representation does not admit transpositions.
+        found = search_choices(
+            game.observed_prefix,
+            legal=lambda prefix: _ordered(domains[game.decisions[len(prefix)].name]),
+            follow=follow,
+            maximizing=lambda prefix: game.decisions[len(prefix)].objective == "max",
+            evaluate=payoff, maximum_depth=depth, initial_depth=depth, cache_entries=0,
+        )
+    except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
+        return FloorTurnProof(None, None, meter.used, evaluated, visited, str(exc))
+    if type(found.value) is not int or found.action is None or found.depth != depth:
+        return FloorTurnProof(None, None, meter.used, evaluated, visited, "no complete search at the required depth")
+    return FloorTurnProof(found.value, (game.decisions[len(game.observed_prefix)].name, found.action),
+                          meter.used, evaluated, visited)

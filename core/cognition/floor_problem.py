@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
+from core.cognition.factored_floor_game import FloorDecision, prove_floor_turn, solve_factored_floor_game
 from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, joint_floor_outcomes
 from core.cognition.floor_domain_discovery import (
     discover_action_domain, discover_action_witnesses, discover_decision_choices, discover_regime_domain,
@@ -299,17 +299,24 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         moves, payoff, observed_prefix=problem.observed_prefix,
         fuel=request.fuel - work, max_table_entries=request.space,
     )
+    remaining = request.fuel - work - solved.work
+    turn = prove_floor_turn(solved, fuel=remaining) if solved.unresolved is not None and remaining > 0 else None
+    if turn is not None:
+        work += turn.work
+    turn_proved = turn is not None and turn.reason is None
     return {
-        "status": "proved" if solved.unresolved is None else "unresolved",
-        "reason": solved.unresolved,
-        "value": solved.value,
+        "status": "proved" if solved.unresolved is None or turn_proved else "unresolved",
+        "reason": None if turn_proved else solved.unresolved,
+        "value": turn.value if turn_proved else solved.value,
         "observed_prefix": problem.observed_prefix,
-        "next_action": solved.next_action(problem.observed_prefix),
+        "next_action": turn.next_action if turn_proved else solved.next_action(problem.observed_prefix),
+        "proof_scope": "current_position" if turn_proved else "full_policy" if solved.unresolved is None else "open",
+        "state_search": None if turn is None else {"visited": turn.visited, "open_reason": turn.reason},
         "work": work + solved.work,
         "discovered_choices": inferred,
         "possible_sequences": _population(solved.possible_sequences),
         "possible_sequences_bits": solved.possible_sequences.bit_length(),
-        "payoff_evaluations": solved.payoff_evaluations,
+        "payoff_evaluations": solved.payoff_evaluations + (turn.evaluated if turn is not None else 0),
         "abstract_factors": solved.abstract_factors,
         "reduction_rows": solved.reduction_rows,
         "largest_separator": solved.largest_separator,

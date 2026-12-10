@@ -355,3 +355,34 @@ def test_coupled_discrete_difference_is_proved_over_the_whole_choice_box():
     assert receipt["value"] == extent**3 and receipt["next_action"] == ("y", extent)
     assert receipt["possible_sequences"] == str((extent + 1)**3)
     assert receipt["payoff_evaluations"] == 1 and receipt["work"] < 2_000
+
+
+async def test_the_chat_floor_can_prove_the_current_turn_when_the_policy_exceeds_memory():
+    from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+    from interface.routes.chat_preflight import _read_native_chat_answer
+
+    message = "max x in [0,39] min y in [0,39]: x*y % 17"
+    raw = read_quantified_integer_problem(message)
+    request = FloorProblemRequest.model_validate(raw)
+    result = solve_floor_problem(request)
+    assert floor_receipt_matches(result, request)
+    assert result["status"] == "proved" and result["proof_scope"] == "current_position"
+    assert result["value"] == 0 and result["next_action"] == ("x", 0)
+    assert result["payoff_evaluations"] < 100 < int(result["possible_sequences"])
+
+    response = await _read_native_chat_answer(message, None, floor_only=True)
+    assert response is not None and response.status == "floor_proved"
+    assert "The exact minimax value is 0." in response.text
+
+
+@pytest.mark.parametrize("expression,fuel", [("1 // (x-y)", 5000), ("x*y % 17", 250)])
+def test_turn_search_leaves_undefined_or_unfinished_payoffs_open(expression, fuel):
+    from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+
+    raw = read_quantified_integer_problem(f"max x in [0,39] min y in [0,39]: {expression}")
+    result = solve_floor_problem(FloorProblemRequest.model_validate({**raw, "fuel": fuel}))
+    assert result["status"] == "unresolved"
+    assert result["value"] is None and result["next_action"] is None
+    assert result["work"] <= fuel
