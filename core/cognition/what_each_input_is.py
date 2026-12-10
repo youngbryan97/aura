@@ -435,12 +435,16 @@ def unresolved_endpoint_request(form: Any, said: str) -> tuple[str, str] | None:
     ]
     if not contracts or _written_in(said):
         return None
-    document, _ = _read_as_asked(said)
+    document, ahead = _read_as_asked(said)
     first = _closed_endpoint_request(document, contracts)
     if first is not None:
         return first
     predicates = {entry.predicate for _, entry in contracts}
-    if document is None or not document or document[0].text.casefold() not in predicates:
+    if document is None or not document:
+        return None
+    directed = {document[index].lemma_.casefold() for index in requested_predicates(document)}
+    leading = next((word.text.casefold() for word in document if word.idx >= ahead and not word.is_space), "")
+    if not predicates.intersection(directed | {leading}):
         return None
     document, _ = _read_as_asked(said, grammar=LARGE)
     return _closed_endpoint_request(document, contracts)
@@ -459,7 +463,10 @@ def _closed_endpoint_request(
         return None
     noun, = nouns
     nominal = set(noun.subtree)
-    if any(word != noun and word.dep_ not in {"det", "compound", "amod", "nummod"} for word in nominal):
+    if any(word != noun and not word.is_punct and word.dep_ not in {"det", "compound", "amod", "nummod"}
+           and not (word.dep_ == "npadvmod" and word.pos_ in {"NOUN", "PROPN"} and word.head.tag_ == "VBG"
+                    and word.head.dep_ in {"compound", "amod"} and word.head.head == noun)
+           for word in nominal):
         return None
     covered = {root, *nominal}
     covered.update(word for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})

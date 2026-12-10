@@ -6,6 +6,7 @@ import pytest
 from core.cognition.what_each_input_is import (
     bind_exact_operation_request,
     bind_named_command,
+    unresolved_endpoint_request,
     unresolved_named_endpoint_request,
 )
 from core.engineering.units import QuantityInput
@@ -148,6 +149,24 @@ def test_named_http_method_cannot_create_an_unobserved_endpoint():
     assert not unresolved_named_endpoint_request(
         HttpRequestInput, "Could you make a HEAD request every hour?", eligible={"head"},
     )
+
+
+@pytest.mark.parametrize("said", (
+    "Ping the lake monitoring API.",
+    "Ping the regional ocean monitoring API.",
+    "Ping the lake-monitoring API.",
+))
+def test_a_complete_endpoint_description_keeps_the_missing_address_open(said):
+    assert unresolved_endpoint_request(HttpRequestInput, said) == ("ping", "url")
+
+
+@pytest.mark.parametrize("said", (
+    "Don't ping the lake monitoring API.",
+    "Ping the lake monitoring API and notify the operator.",
+    "Ping the lake monitoring API every day.",
+))
+def test_a_nominal_endpoint_cannot_drop_another_requirement(said):
+    assert unresolved_endpoint_request(HttpRequestInput, said) is None
 
 
 def test_structured_operation_binds_the_complete_payload_at_its_owned_span():
