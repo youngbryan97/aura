@@ -260,9 +260,9 @@ class InteriorityService:
         self._census_every = 25
         self._last: Arbitrated | None = None
         self._last_frame: AppraisalFrame | None = None
-        #: Her last read of whoever a turn was with, for what reads how
-        #: they are faring (core/phases/learning_phase.py).
         self.last_other: OtherEstimate | None = None
+        #: A delivered turn can use only its own appraisal of its speaker.
+        self._exchange_appraisals: dict[tuple[str, str, str, str], OtherEstimate] = {}
         self._last_activations: tuple[Activation, ...] = ()
         self._ticks = 0
         self._applied = 0
@@ -745,14 +745,19 @@ class InteriorityService:
     def attune(
         self, message: str, *, subject: str | None = None, species: str = "human",
         observations: Mapping[str, Reading] | None = None,
+        conversation_exchange: tuple[str, str, str, str] | None = None,
     ) -> OtherEstimate:
-        """A read on another agent. Replaces the resonance word lists."""
-        sensed = live_channels()
+        """Appraise another agent from the observed channels."""
+        from core.interiority.text_features import channels
+
+        # A persisted exchange owns the written message. Ambient samples can
+        # participate where the caller has custody of that observation too.
+        sensed = live_channels() if conversation_exchange is None else {}
         event = InteriorEvent(
             kind=EventKind.SOCIAL,
             summary=str(message)[:200],
             subject=subject or "unknown",
-            observations={**sensed, **dict(observations or {})},
+            observations={**sensed, **channels(message), **dict(observations or {})},
             source="attune",
         )
         estimate = self.other_minds.estimate(event, species=species)
@@ -772,7 +777,18 @@ class InteriorityService:
             record_degradation(
                 "interiority.service", exc, action="turn not appraised"
             )
+        else:
+            if conversation_exchange is not None and conversation_exchange[1] == estimate.entity:
+                with self._lock:
+                    self._exchange_appraisals[conversation_exchange] = estimate
+                    if len(self._exchange_appraisals) > 256:
+                        self._exchange_appraisals.pop(next(iter(self._exchange_appraisals)))
         return estimate
+
+    def appraisal_of_exchange(self, exchange: tuple[str, str, str, str]) -> OtherEstimate | None:
+        """Observe a specific exchange's appraisal."""
+        with self._lock:
+            return self._exchange_appraisals.get(exchange)
 
     def _hold_retention(self, state: Arbitrated) -> None:
         """Move this turn's retention claims into the standing hold.

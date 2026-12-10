@@ -422,7 +422,10 @@ def test_the_same_news_of_a_thing_she_has_given_nothing_to_is_not_felt(record):
 
 
 def test_a_person_she_cares_about_doing_worse_is_her_loss_and_doing_better_her_gain(record, monkeypatch):
+    from types import SimpleNamespace
+
     from core.container import ServiceContainer
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.interiority.evidence import absent, inferred
     from core.phases import learning_phase
 
@@ -430,27 +433,69 @@ def test_a_person_she_cares_about_doing_worse_is_her_loss_and_doing_better_her_g
     _gives_herself_to(record, ines)
     monkeypatch.setattr("core.conation.what_she_wants._RECORD", record)
     monkeypatch.setattr(learning_phase, "_THEIR_DISTRESS", {})
+    readings = {}
 
-    class Other:
-        distress = absent(source="test")
-
-    class Interior:
-        last_other = Other()
-
+    interior = SimpleNamespace(appraisal_of_exchange=readings.get)
     monkeypatch.setattr(
-        ServiceContainer, "get",
-        classmethod(lambda cls, name, default=None: Interior() if name == "interiority" else default),
+        ServiceContainer, "peek",
+        classmethod(lambda cls, name, default=None: interior if name == "interiority" else default),
     )
+
+    def read(exchange_id, *, session="chat", principal="ines", surface="owner"):
+        scope = SharedPastScope(session, principal, surface, exchange_id=exchange_id)
+        with bind_shared_past_scope(scope):
+            learning_phase._how_they_are_reaches_her(ines)
+        return record.care.felt().get(ines)
+
+    readings[("chat", "ines", "owner", "absent")] = SimpleNamespace(at=1, distress=absent(source="test"))
+    assert read("absent") is None
     stake = record.care.stake(ines)
-    learning_phase._how_they_are_reaches_her(ines)
-    assert record.care.fate(ines) is None  # no read of them is no news
-    for distress, felt in ((0.2, None), (0.8, -0.6 * stake), (0.3, 0.5 * stake)):
-        Other.distress = inferred(distress, confidence=1.0, source="test")
-        record.care.felt()
-        learning_phase._how_they_are_reaches_her(ines)
-        got = record.care.felt().get(ines)
-        assert got == (pytest.approx(felt) if felt is not None else None)
+    for at, distress, felt in ((2, 0.2, None), (3, 0.8, -0.6 * stake), (4, 0.3, 0.5 * stake)):
+        exchange = str(at)
+        readings[("chat", "ines", "owner", exchange)] = SimpleNamespace(
+            at=at, distress=inferred(distress, confidence=1.0, source="test"),
+        )
+        assert read(exchange, session="other") is None
+        assert read(exchange, principal="somebody else") is None
+        assert read(exchange, surface="paired_device") is None
+        assert read(exchange) == (pytest.approx(felt) if felt is not None else None)
+        assert read(exchange) is None
+    assert read("3") is None
     assert record.care.concerns() == []
+
+
+
+def test_attunement_binds_the_writers_channels_without_using_ambient_samples(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.interiority import service
+    from core.interiority.ledger import RelationalLedger
+
+    interior = service.InteriorityService(ledger=RelationalLedger())
+    monkeypatch.setattr(interior, "tick", lambda *args, **kwargs: None)
+    sensed = []
+
+    def ambient():
+        sensed.append(True)
+        return {}
+
+    monkeypatch.setattr(service, "live_channels", ambient)
+    events = []
+
+    def estimate(event, **kwargs):
+        events.append(event)
+        return SimpleNamespace(entity=event.subject)
+
+    monkeypatch.setattr(interior, "other_minds", SimpleNamespace(estimate=estimate))
+    key = ("chat-1", "ines", "owner", "exchange")
+    reading = interior.attune("The glass held. How much did it flex?", subject="ines", conversation_exchange=key)
+
+    assert interior.appraisal_of_exchange(key) is reading
+    assert interior.appraisal_of_exchange(("chat-2", *key[1:])) is None
+    assert {"lexical", "text"} <= set(events[0].present_channels())
+    assert not sensed
+    interior.attune("The glass held.", subject="ines")
+    assert sensed == [True]
 
 
 def test_what_a_process_was_in_the_middle_of_ended_with_it(record, tmp_path):

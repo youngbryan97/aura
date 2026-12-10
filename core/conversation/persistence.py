@@ -527,6 +527,7 @@ class ConversationPersistence:
                 cid=cid,
                 session_id=sid,
                 turn_id=turn_id,
+                principal=_principal_binding(principal_id, principal_surface),
             )
         return turn_id
 
@@ -687,6 +688,7 @@ class ConversationPersistence:
                 cid=user_cid,
                 session_id=sid,
                 turn_id=user_turn_id,
+                principal=_principal_binding(principal_id, principal_surface),
             )
         if publish_aura:
             self._publish_turn_recorded(
@@ -1189,7 +1191,7 @@ class ConversationPersistence:
             )
 
     @staticmethod
-    def _appraise_turn(content: str, *, session_id: str, turn_id: str) -> None:
+    def _appraise_turn(content: str, *, session_id: str, cid: str, principal: tuple[str, str]) -> None:
         """Run the interiority layer on a turn that actually happened.
 
         Every turn is recorded here, whichever lane produced it, which is
@@ -1206,7 +1208,14 @@ class ConversationPersistence:
         try:
             from core.interiority.service import get_interiority
 
-            get_interiority().attune(content, subject=session_id or "user")
+            exchange_id, _, role = cid.rpartition(":")
+            owner = (session_id, principal[0], principal[1], exchange_id)
+            exchange = owner if role == "user" and all(owner) else None
+            get_interiority().attune(
+                content,
+                subject=principal[0] or session_id or "user",
+                conversation_exchange=exchange,
+            )
         except Exception as exc:  # noqa: BLE001 — a turn must not fail for this
             from core.runtime.errors import record_degradation
 
@@ -1225,9 +1234,10 @@ class ConversationPersistence:
         cid: str,
         session_id: str,
         turn_id: str,
+        principal: tuple[str, str] = ("", ""),
     ) -> None:
         if role == "user":
-            self._appraise_turn(content, session_id=session_id, turn_id=turn_id)
+            self._appraise_turn(content, session_id=session_id, cid=cid, principal=principal)
         try:
             from core.event_bus import get_event_bus
 

@@ -181,7 +181,7 @@ def _with_the_person(about: list[str], person: str, sent_from: str) -> list[str]
 
 
 #: Her last read of each person's distress, to set the next against.
-_THEIR_DISTRESS: dict[str, float] = {}
+_THEIR_DISTRESS: dict[tuple[str, str], tuple[float, float]] = {}
 
 
 def _how_they_are_reaches_her(who: str) -> None:
@@ -194,16 +194,27 @@ def _how_they_are_reaches_her(who: str) -> None:
     """
     from core.conation.what_she_wants import get_what_she_wants
     from core.container import ServiceContainer
+    from core.conversation.our_shared_past import current_shared_past_scope
 
-    other = getattr(ServiceContainer.get("interiority", default=None), "last_other", None)
+    scope = current_shared_past_scope()
+    if scope is None:
+        return
+    key = (scope.session_id, scope.principal_id, scope.principal_surface, scope.exchange_id)
+    if not all(key) or who != f"person:{scope.principal_id}":
+        return
+    read = getattr(ServiceContainer.peek("interiority", default=None), "appraisal_of_exchange", None)
+    other = read(key) if callable(read) else None
     distress = getattr(other, "distress", None)
-    if distress is None or getattr(getattr(distress, "provenance", None), "name", "ABSENT") == "ABSENT":
+    if distress is None or not distress.present:
         return
     now = max(0.0, min(1.0, float(distress.value) * float(distress.confidence)))
-    before = _THEIR_DISTRESS.get(who)
-    _THEIR_DISTRESS[who] = now
-    if before is not None and now != before:
-        get_what_she_wants().care.fared(who, before - now)
+    person = (scope.principal_surface, who)
+    before = _THEIR_DISTRESS.get(person)
+    if before is not None and other.at <= before[0]:
+        return
+    _THEIR_DISTRESS[person] = other.at, now
+    if before is not None and now != before[1]:
+        get_what_she_wants().care.fared(who, before[1] - now)
 
 
 @timed_as("turn_learning")
@@ -255,9 +266,13 @@ async def read_what_the_turn_was_worth(
 
             if not get_what_she_wants().talk.talked_before():
                 await asyncio.to_thread(_recall_her_talk)
+            from core.conversation.our_shared_past import current_shared_past_scope
+
+            scope = current_shared_past_scope()
+            interlocutor = scope.principal_id if scope is not None and scope.principal_id else person
             markers = getattr(getattr(state, "affect", None), "markers", None) or {}
             about = _with_the_person(
-                list((markers.get("feelings_about") or {}).get("present") or []), person, sent_from
+                list((markers.get("feelings_about") or {}).get("present") or []), interlocutor, sent_from,
             )
             if sent_from and about:
                 # She is in a conversation with them from here until she is

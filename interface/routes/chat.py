@@ -7030,9 +7030,10 @@ async def api_chat(
     try:
         # Recovery and computed answers can return before the normal generation
         # branch. The admitted turn owns its transcript before choosing a route.
-        await _chat_preflight._begin_logged_exchange(
+        exchange_id = await _chat_preflight._begin_logged_exchange(
             visible_user_message, session_id=conversation_session,
         )
+        shared_scope = dataclasses.replace(shared_scope, exchange_id=str(exchange_id or ""))
         # One turn, spanning generation AND delivery.
         #
         # The ledger used to be opened inside cognitive_engine.think() and

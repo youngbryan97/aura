@@ -57,6 +57,7 @@ class SharedPastScope:
     principal_surface: str
     desktop_continuity: bool = False
     admitted_at: float = field(default_factory=time.time)
+    exchange_id: str = ""
 
     @property
     def desktop_host(self) -> str | None:

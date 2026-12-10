@@ -114,6 +114,28 @@ def test_terminal_notices_are_scoped_to_the_exact_user_turn(tmp_path):
     assert "terminal_notice" not in store.get_session_history("desk", include_terminal_notices=True)[0]
 
 
+
+def test_persistence_attaches_exact_authenticated_exchange_to_appraisal(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    observed = []
+    monkeypatch.setattr(
+        "core.interiority.service.get_interiority",
+        lambda: SimpleNamespace(attune=lambda message, **keys: observed.append((message, keys))),
+    )
+    store = ConversationPersistence(tmp_path / "appraisal.db")
+    identity = {"principal_id": "person-a", "principal_surface": "owner"}
+    store.record_turn("user", "First question", session_id="first", cid="one:user", **identity)
+    store.record_turn("user", "First question", session_id="first", cid="one:user", **identity)
+    store.record_exchange("Second question", "A reply", session_id="second", cid="one", **identity)
+    store.record_turn("user", "Legacy question", session_id="legacy", cid="one:user")
+    assert observed == [
+        ("First question", {"subject": "person-a", "conversation_exchange": ("first", "person-a", "owner", "one")}),
+        ("Second question", {"subject": "person-a", "conversation_exchange": ("second", "person-a", "owner", "one")}),
+        ("Legacy question", {"subject": "legacy", "conversation_exchange": None}),
+    ]
+
+
 def test_conversation_persistence_records_turn_and_publishes_threadsafe(monkeypatch, tmp_path):
     published: list[tuple[str, dict[str, object]]] = []
 
