@@ -231,10 +231,11 @@ class EpisodicMemory(_RecallsEpisodes, _RanksWhatToRecall):
     }
     RELATIONAL_IMPORTANCE_BOOST = 0.85  # Prevent loss of bonding conversations
 
-    def __init__(self, db_path: str = None, vector_memory=None):
+    def __init__(self, db_path: str = None, vector_memory=None, *, use_gateway_records: bool = False):
 
         self._db_path = db_path or str(config.paths.home_dir / "episodic.db")
         self._vector_memory = vector_memory
+        self._use_gateway_records = use_gateway_records
         self._lock = threading.Lock()
         self._last_record_time = 0.0
         self._init_db()
@@ -2108,5 +2109,5 @@ def get_episodic_memory(vector_memory=None) -> EpisodicMemory:
     """Singleton accessor."""
     global _instance
     if _instance is None:
-        _instance = EpisodicMemory(vector_memory=vector_memory)
+        _instance = EpisodicMemory(vector_memory=vector_memory, use_gateway_records=True)
     return _instance

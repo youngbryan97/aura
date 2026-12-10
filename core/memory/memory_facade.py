@@ -26,6 +26,7 @@ from .memory_about_code import _ChecksMemoriesAboutCode
 from .memory_facade_normalisation import _NormalisesWhatItReturns
 
 logger = logging.getLogger("Aura.Memory")
+_INTERACTION_WRITE_CAUSE = "memory_facade.commit_interaction"
 
 # ── Probe-harness memory hygiene ─────────────────────────────────────────────
 # Endurance/soak probes drive the REAL /api/chat lane on purpose (that is the
@@ -363,6 +364,10 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         personal = bool(
             metadata.get("conversation_lane")
             or metadata.get("conversation_turn")
+            or metadata.get("session_id")
+            or metadata.get("chat_session_id")
+            or metadata.get("exchange_id")
+            or metadata.get("action") == "conversation_reply"
             or record_principal
             or memory_type in cls.PRINCIPAL_SCOPED_MEMORY_TYPES
             or str(metadata.get("source") or "").strip().casefold()
@@ -1090,7 +1095,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     }
                     receipt = await gw.write(MemoryWriteRequest(
                         content=f"Interaction: {context} -> {action} -> {outcome}",
-                        metadata=payload, cause="memory_facade.commit_interaction",
+                        metadata=payload, cause=_INTERACTION_WRITE_CAUSE,
                     ))
                     return receipt.record_id
                 except PermissionError as e:
@@ -1191,22 +1196,33 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             self._last_commit_time = datetime.now()
         return committed
 
-    def _recent_gateway_interactions(self, limit: int) -> list[Any]:
-        """Read recent episodes from the same records that own the writes."""
+    @classmethod
+    def _gateway_interactions(cls, limit: int, *, query: str | None = None) -> list[Any]:
+        """Project committed interaction receipts into episodes in the current recall scope."""
         from pydantic import ValidationError
 
         from core.memory.episodic_memory import Episode
         from core.memory.gateway_record_index import get_gateway_record_index
         from core.memory.memory_write_gateway import get_memory_write_gateway
 
+        def admits(content: str, metadata: Mapping[str, Any]) -> bool:
+            return (
+                cls._hot_memory_visible(metadata)
+                and not _probe_harness_reason(content, metadata)
+                and all(isinstance(metadata.get(key), str) for key in ("context", "action", "outcome"))
+            )
+
         index = get_gateway_record_index(Path(get_memory_write_gateway().root))
+        pool = cls.candidate_pool(limit)
+        if query is None:
+            entries = index.recent_matching(pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE)
+        else:
+            entries = (entry for _, entry in index.search(query, pool, admits=admits, cause=_INTERACTION_WRITE_CAUSE))
         episodes = []
-        for entry in index.recent(cause="memory_facade.commit_interaction"):
+        for entry in entries:
+            if not entry.receipt_id:
+                continue
             metadata = entry.metadata
-            if not self._hot_memory_visible(metadata) or _probe_harness_reason(entry.content, metadata):
-                continue
-            if not all(isinstance(metadata.get(key), str) for key in ("context", "action", "outcome")):
-                continue
             try:
                 episode = Episode(
                     episode_id=entry.memory_id, timestamp=entry.written_at,
@@ -1214,24 +1230,26 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     success=metadata.get("success", True), importance=metadata.get("importance", 0.5),
                     emotional_valence=metadata.get("emotional_valence", 0.0),
                     source=str(metadata.get("source") or "memory_write_gateway"),
-                    source_ref=f"memory:{entry.memory_id}", source_metadata=dict(metadata),
+                    source_ref=f"memory:{entry.memory_id}",
+                    source_metadata={**metadata, "memory_write_receipt_id": entry.receipt_id},
                     source_session_id=str(metadata.get("session_id") or ""),
                     source_exchange_id=str(metadata.get("exchange_id") or ""),
                 )
             except ValidationError as exc:
-                record_degradation("memory_facade", exc, action="omitted an unreadable interaction from recent memory")
+                record_degradation("memory_facade", exc, action="omitted an unreadable interaction from episodic recall")
                 continue
             episodes.append(episode)
             if len(episodes) >= limit:
                 break
         return episodes
 
-    def _hot_memory_visible(self, metadata: Mapping[str, Any]) -> bool:
+    @classmethod
+    def _hot_memory_visible(cls, metadata: Mapping[str, Any]) -> bool:
         scope = current_shared_past_scope()
         if scope is None or not scope.principal_id or not scope.principal_surface:
-            return self._memory_visible_to_principal(metadata, principal_id="", principal_surface="", shared_only=True)
-        return (self._memory_visible_to_principal(metadata, principal_id=scope.principal_id,
-                                                   principal_surface=scope.principal_surface)
+            return cls._memory_visible_to_principal(metadata, principal_id="", principal_surface="", shared_only=True)
+        return (cls._memory_visible_to_principal(metadata, principal_id=scope.principal_id,
+                                                  principal_surface=scope.principal_surface)
                 and recall_matches_transcript(metadata, scope.session_id, desktop_host=scope.desktop_host))
 
     def _episode_recall_metadata(self, episode: Any) -> dict[str, Any]:
@@ -1268,7 +1286,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         limit = self._normalize_search_limit(limit)
         recent = []
         try:
-            gateway = await asyncio.to_thread(self._recent_gateway_interactions, limit)
+            gateway = await asyncio.to_thread(self._gateway_interactions, limit)
         except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
             record_degradation("memory_facade", exc, action="continued recent recall without the gateway index")
             gateway = []
@@ -1412,7 +1430,9 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 logger.debug("Graph search failed: %s", e)
 
         # 3. Strict-runtime gateway records
-        for item in await self._search_gateway_records(query, limit=backend_limit, admits=admitted):
+        gateway_results = await self._search_gateway_records(query, limit=backend_limit, admits=admitted)
+        gateway_ids = {item["id"] for item in gateway_results}
+        for item in gateway_results:
             _append(item)
 
         # Direct episodic recall also serves quick chat through this facade.
@@ -1435,8 +1455,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                     if not admitted_episode(episode):
                         continue
                     metadata = self._episode_recall_metadata(episode)
+                    episode_id = getattr(episode, "episode_id", "")
+                    if (episode_id in gateway_ids and metadata.get("memory_write_receipt_id")
+                            and metadata.get("source_ref") == f"memory:{episode_id}"):
+                        continue
                     _append({
-                        "id": getattr(episode, "episode_id", ""),
+                        "id": episode_id,
                         "content": getattr(episode, "full_description", ""),
                         "metadata": metadata,
                     })

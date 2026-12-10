@@ -1064,6 +1064,79 @@ async def test_recent_interactions_read_canonical_receipts_inside_the_admitted_t
 
 
 @pytest.mark.asyncio
+async def test_gateway_interactions_replay_into_episodic_recall_with_current_receipts(tmp_path, monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.memory import episodic_memory, gateway_record_index
+    from core.memory.memory_write_gateway import ConcreteMemoryWriteGateway
+
+    gateway = ConcreteMemoryWriteGateway(
+        root=tmp_path / "records", governance_decide=lambda **_: {"approved": True, "receipt_id": "consent-test"},
+    )
+    monkeypatch.setattr(gateway_record_index, "_INDEX", None)
+    monkeypatch.setattr(episodic_memory, "_instance", None)
+    monkeypatch.setattr(episodic_memory, "config", SimpleNamespace(paths=SimpleNamespace(home_dir=tmp_path)))
+    monkeypatch.setattr("core.memory.memory_write_gateway.get_memory_write_gateway", lambda: gateway)
+    monkeypatch.setattr(
+        "core.constitution.get_constitutional_core",
+        lambda *_args, **_kwargs: SimpleNamespace(approve_memory_write=AsyncCallFixture((True, "ok"))),
+    )
+    facade = MemoryFacade()
+    monkeypatch.setattr(facade, "_extract_and_track_entity_mentions", lambda *_: None)
+    monkeypatch.setattr(facade, "_detect_relational_significance", lambda *_: 1.0)
+    mine = SharedPastScope("first-work", "local-owner", "owner")
+    other = SharedPastScope("second-work", "local-owner", "owner")
+
+    async def record(scope, observation):
+        with bind_shared_past_scope(scope):
+            return await facade.commit_interaction(
+                context=observation, action="conversation_reply", outcome="The work record was checked.", success=True,
+                metadata={"memory_write_receipt_id": "untrusted-metadata", "record_id": scope.session_id},
+            )
+
+    record_id = await record(mine, "Glacier history from the old edition")
+    await record(other, "Glacier history from a different conversation")
+    assert await facade.commit_interaction(
+        context="A private calibration", action="take_observation", outcome="The value became stable", success=True,
+        metadata={"session_id": "legacy-session"},
+    )
+    current = episodic_memory.get_episodic_memory()
+
+    async def episode_in(memory, scope):
+        with bind_shared_past_scope(scope):
+            [recent] = await memory.recall_recent_async(limit=1)
+            [matching] = await memory.recall_similar_async("glacier history", limit=1)
+            assert recent == matching
+            return recent
+
+    first = await episode_in(current, mine)
+    assert first.episode_id == record_id
+    assert first.source_metadata["memory_write_receipt_id"].startswith("memwr-")
+    assert first.full_description.startswith("User: Glacier history from the old edition")
+    assert not await current.recall_similar_async("glacier history")
+    assert not await current.recall_similar_async("private calibration")
+    assert not await current.recall_recent_async()
+    assert current._fetch_by_ids([record_id]) == []
+
+    # Rebuild both readers from the durable owner and replay the same episode.
+    monkeypatch.setattr(gateway_record_index, "_INDEX", None)
+    monkeypatch.setattr(episodic_memory, "_instance", None)
+    index = gateway_record_index.get_gateway_record_index(gateway.root)
+    await asyncio.to_thread(index.resync)
+    restarted = episodic_memory.get_episodic_memory()
+    assert await episode_in(restarted, mine) == first
+
+    assert await record(mine, "Glacier history from the revised edition") == record_id
+    second = await episode_in(restarted, mine)
+    assert second.context.endswith("revised edition")
+    assert second.source_metadata["memory_write_receipt_id"] != first.source_metadata["memory_write_receipt_id"]
+    await gateway.quarantine(record_id, "withdrew custody")
+    with bind_shared_past_scope(mine):
+        assert not await restarted.recall_recent_async()
+        assert not await restarted.recall_similar_async("glacier history")
+    assert (await episode_in(restarted, other)).context.endswith("different conversation")
+
+
+@pytest.mark.asyncio
 async def test_legacy_query_reads_committed_records_with_exact_metadata_and_custody(tmp_path, monkeypatch):
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.memory import gateway_record_index as index_module

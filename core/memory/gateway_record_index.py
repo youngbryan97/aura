@@ -70,6 +70,7 @@ class GatewayRecordEntry:
     metadata: dict[str, Any]
     pin_boost: bool
     cause: str = ""
+    receipt_id: str = ""
 
     def detached(self) -> GatewayRecordEntry:
         return replace(self, metadata=deepcopy(self.metadata))
@@ -104,6 +105,7 @@ def _parse_record(path: Path, mtime: float) -> GatewayRecordEntry | None:
         haystack=haystack,
         metadata=metadata,
         cause=str(payload.get("cause") or ""),
+        receipt_id=str(payload.get("memory_write_receipt_id") or ""),
         pin_boost=bool(
             metadata.get("session_memory_pin") or metadata.get("explicit_memory_request")
         ),
@@ -394,20 +396,22 @@ class GatewayRecordIndex:
         return [entry.detached() for entry in snapshot.values() if entry.metadata.get(key)]
 
     def recent_matching(
-        self, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool],
+        self, limit: int, *, admits: Callable[[str, Mapping[str, Any]], bool], cause: str | None = None,
     ) -> list[GatewayRecordEntry]:
         """Return the newest admitted records without using their text as a query."""
         snapshot = self._entries
         self._kick_refresh()
         found = nlargest(
-            limit, (entry for entry in snapshot.values() if admits(entry.content, MappingProxyType(entry.metadata))),
+            limit,
+            (entry for entry in snapshot.values()
+             if (cause is None or entry.cause == cause) and admits(entry.content, MappingProxyType(entry.metadata))),
             key=lambda entry: (entry.written_at, entry.memory_id),
         )
         return [entry.detached() for entry in found]
 
     def search(
         self, query: str, limit: int = 5, *,
-        admits: Callable[[str, Mapping[str, Any]], bool] | None = None,
+        admits: Callable[[str, Mapping[str, Any]], bool] | None = None, cause: str | None = None,
     ) -> list[tuple[float, GatewayRecordEntry]]:
         """Score records against the query; returns (score, entry) best-first.
 
@@ -423,6 +427,8 @@ class GatewayRecordIndex:
 
         scored: list[tuple[float, float, GatewayRecordEntry]] = []
         for entry in snapshot.values():
+            if cause is not None and entry.cause != cause:
+                continue
             if admits is not None and not admits(entry.content, MappingProxyType(entry.metadata)):
                 continue
             score = self._score(entry, terms)

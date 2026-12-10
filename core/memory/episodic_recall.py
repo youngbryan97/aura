@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -72,6 +72,43 @@ class _RecallsEpisodes:
 
         return await asyncio.to_thread(self.recall_by_tool, tool_name, limit)
 
+    def _project_gateway_episodes(self, limit: int, *, query: str | None = None) -> list[Episode]:
+        if not self._use_gateway_records or limit <= 0:
+            return []
+        from .episodic_memory import record_degradation
+        from .memory_facade import MemoryFacade
+
+        try:
+            return MemoryFacade._gateway_interactions(limit, query=query)
+        except (OSError, RuntimeError, AttributeError, ValueError, TypeError) as exc:
+            record_degradation("episodic_memory", exc, action="continued episodic recall without the gateway index")
+            return []
+
+    def _deliver_episode_recall(
+        self,
+        selected: list[Episode],
+        projected: list[Episode],
+        *,
+        competition_weights: Mapping[str, float] | None = None,
+    ) -> list[Episode]:
+        if not projected:
+            if competition_weights is None:
+                return self._register_recall(selected)
+            return self._register_recall(selected, competition_weights=competition_weights)
+        # The receipt owns projected episodes. Only SQLite-owned traces can be rewritten here.
+        projected_ids = {episode.episode_id for episode in projected}
+        rehearsed = {
+            episode.episode_id: episode for episode in self._register_recall(
+                [episode for episode in selected if episode.episode_id not in projected_ids],
+                competition_weights=competition_weights,
+            )
+        }
+        return [
+            episode if episode.episode_id in projected_ids else rehearsed[episode.episode_id]
+            for episode in selected
+            if episode.episode_id in projected_ids or episode.episode_id in rehearsed
+        ]
+
     def recall_recent(self, limit: int = 10) -> list[Episode]:
         """Retrieve the most recent episodes, ranked by memory strength.
         
@@ -88,7 +125,9 @@ class _RecallsEpisodes:
                 (limit * 3,)
             ).fetchall()
         
-        episodes = [self._row_to_episode(r) for r in rows]
+        projected = self._project_gateway_episodes(limit * 3)
+        projected_ids = {episode.episode_id for episode in projected}
+        episodes = projected + [self._row_to_episode(r) for r in rows if r["episode_id"] not in projected_ids]
         
         # Filter out fully decayed memories
         alive = [e for e in episodes if e.current_strength() >= 0.05]
@@ -97,7 +136,7 @@ class _RecallsEpisodes:
         alive.sort(key=lambda e: e.current_strength(), reverse=True)
 
         self._observe_ranked_recall(alive, returned_count=limit)
-        return self._register_recall(alive[:limit])
+        return self._deliver_episode_recall(alive[:limit], projected)
 
     def recall_similar(
         self, query: str, limit: int = 5, *, admits: Callable[[Episode], bool] | None = None,
@@ -183,9 +222,15 @@ class _RecallsEpisodes:
         # (anti-confabulation). Falls back to the static importance+recency blend.
         took["association"] = time.monotonic() - stage
         stage = time.monotonic()
-        ranked, weights = self._competitive_rank(combined, query)
+        projected = [
+            episode for episode in self._project_gateway_episodes(limit, query=query)
+            if admits is None or admits(episode)
+        ]
+        projected_ids = {episode.episode_id for episode in projected}
+        candidates = projected + [episode for episode in combined if episode.episode_id not in projected_ids]
+        ranked, weights = self._competitive_rank(candidates, query)
         self._observe_ranked_recall(ranked, returned_count=limit)
-        recalled = self._register_recall(ranked[:limit], competition_weights=weights)
+        recalled = self._deliver_episode_recall(ranked[:limit], projected, competition_weights=weights)
         took["ranking"] = time.monotonic() - stage
         whole = time.monotonic() - began
         if whole >= _SLOW_RECALL_S:
