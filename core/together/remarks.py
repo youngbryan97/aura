@@ -105,7 +105,7 @@ def _what_was_said_since(began: float) -> list[dict[str, str]]:
 async def _her_remark(held: With, capture: str, source: str) -> str:
     from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, stamp_grounding
 
-    messages = _what_was_said_since(held.began)
+    messages = await asyncio.to_thread(_what_was_said_since, held.began)
     screen = "\n".join(part for part in (source, capture[:SCREEN_CHARS]) if part)
     if any(message["role"] == "user" for message in messages):
         messages.append(stamp_grounding({"role": RUNTIME_EVIDENCE_ROLE,
@@ -117,9 +117,13 @@ async def _her_remark(held: With, capture: str, source: str) -> str:
         # sitting there is no turn of hers to write here; at the desk her own turn speaks from the screen alone.
         from core.brain.her_unprompted_turn import A_LOOK_AT_THE_SCREEN, her_conversation_now_with
 
-        messages = her_conversation_now_with("WHAT IS ON THE SCREEN", screen, looked_with=A_LOOK_AT_THE_SCREEN)
+        messages = await asyncio.to_thread(
+            her_conversation_now_with, "WHAT IS ON THE SCREEN", screen, looked_with=A_LOOK_AT_THE_SCREEN,
+        )
         if not any(message["role"] == "user" and str(message.get("content") or "").strip() for message in messages):
             return ""
+    if not held.open:
+        return ""
     try:
         from core.brain.llm.llm_tier import LLMTier
         from core.container import ServiceContainer
@@ -193,10 +197,13 @@ async def remark_in_a_with(
     if not say.speak:
         return ""
     text = await (compose(observation) if compose is not None else _her_remark(held, capture, source))
-    if text and _said_already(text):
+    if not text or not held.open:
+        return ""
+    if await asyncio.to_thread(_said_already, text):
         logger.info("Watching with %s: what formed repeats what she said, so it is not said again.", held.who)
         return ""
-    if text:
-        said_at = time.time()
-        held.said(HER, said_at, about=[thing or shown], until=said_at, unprompted=True)
+    said_at = time.time()
+    if not held.open or held.speaking(said_at) or held.she_has_said_her_piece(thing or shown):
+        return ""
+    held.said(HER, said_at, about=[thing or shown], until=said_at, unprompted=True)
     return text

@@ -786,10 +786,14 @@ def _watching_with_ines(monkeypatch, *, said_since=True, interest_of=0.9):
 
     from core.conversation import sitting
 
+    import threading
+    event_loop_thread = threading.get_ident()
+
     class Store:
         def get_session_history(self, session, *, limit, principal_id, principal_surface, include_work_notices):
             assert session == "watching-session" and principal_id == "ines"
             assert principal_surface == "owner" and include_work_notices is False
+            assert threading.get_ident() != event_loop_thread
             return stored[:limit]
 
     conversation = sitting.DeskConversation("watching-session", "ines", "watch-request", 1001.0)
@@ -829,6 +833,24 @@ def test_in_a_lull_she_says_something_about_what_they_are_watching(monkeypatch):
     # The field moved, and her remark is a turn of the with that waits to be taken up.
     assert held.in_view(later).what == "A heron stands in the shallows"
     assert held.turns[-1].by == HER and held.remarks == 7
+
+
+
+def test_a_finished_remark_cannot_take_the_floor_after_someone_started_talking(monkeypatch):
+    import asyncio
+
+    from core.together.remarks import remark_in_a_with
+
+    held, _ = _watching_with_ines(monkeypatch)
+    later = held.turns[-1].until + 60.0
+
+    async def compose(_observation):
+        held.said(THEM, time.time() - 1.0)
+        return "Here is something from the earlier silence."
+
+    said = asyncio.run(remark_in_a_with(held, _Screen("A heron in the shallows"), now=later, compose=compose))
+    assert said == ""
+    assert held.turns[-1].by == THEM and held.remarks == 6
 
 
 def test_she_does_not_talk_over_him_and_the_field_still_moves(monkeypatch):
