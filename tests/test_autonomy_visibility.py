@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -658,19 +660,33 @@ async def test_growth_ladder_advancement_routes_through_unified_will(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_what_proactive_presence_writes_to_a_script_is_not_said_to_anybody(monkeypatch):
+async def test_proactive_presence_writes_nothing_of_its_own(monkeypatch):
     """LIVE 20 October 2026: its scripted lines reached Bryan's chat once a minute while she was idle, among them
-    "I'm not Aura. I'm an AI assistant" and a reviewer's "The proposed answer is cut off mid-sentence, which violates
-    the '1-2 sentences'". Kept in her background record until they are her own turns."""
-    presence = ProactivePresence(orchestrator=SimpleNamespace(_last_thought_time=0.0))
+    "I'm not Aura. I'm an AI assistant". Kept in her background record after that, they narrated a self-integrity scan
+    that never ran (94 of 160, 6 to 9 December). With nothing queued, a quiet moment hands her model nothing and
+    posts nothing anywhere."""
+    from core.autonomy import proactive_presence
 
-    async def scripted():
-        return "Honestly, the growth alert is starting to feel like an identity crisis."
+    brain = SimpleNamespace(generate=AsyncMock(return_value="Just finished the self-integrity scan."))
+    orchestrator = SimpleNamespace(cognitive_engine=brain, _last_thought_time=0.0, _last_user_interaction_time=0.0,
+                                   emit_spontaneous_message=AsyncMock())
+    presence = ProactivePresence(orchestrator=orchestrator)
+    emitted = AsyncMock()
+    monkeypatch.setattr(presence, "_emit", emitted)
+    monkeypatch.setattr(presence, "_should_speak_now", lambda **_how: True)
+    monkeypatch.setattr(proactive_presence, "PRESENCE_LOOP_INTERVAL_SECONDS", 0.0)
+    rounds = []
 
-    monkeypatch.setattr(presence, "_goal_update", scripted)
-    monkeypatch.setattr(presence, "_topic_emission", scripted)
-    monkeypatch.setattr(presence, "_checkin_message", scripted)
-    for checking_in in (False, True):
-        monkeypatch.setattr(presence, "_should_offer_checkin", lambda _now, due=checking_in: due)
-        content, _source, visible, _initiative = await presence._generate_spontaneous_output()
-        assert content and visible is False
+    def nothing_queued():
+        rounds.append(1)
+        presence._running = len(rounds) < 5
+        return None
+
+    monkeypatch.setattr(presence, "_next_ready_queued_message", nothing_queued)
+    presence._running = True
+    await asyncio.wait_for(presence._presence_loop(), timeout=5.0)
+
+    assert len(rounds) == 5
+    brain.generate.assert_not_awaited()
+    emitted.assert_not_awaited()
+    orchestrator.emit_spontaneous_message.assert_not_awaited()

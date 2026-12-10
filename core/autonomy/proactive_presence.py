@@ -1,27 +1,29 @@
 """core/autonomy/proactive_presence.py
 ─────────────────────────────
-Aura's spontaneous presence engine.
+Delivers what other parts of her queue to be said unasked, when nobody is
+speaking and the background policy allows it.
 
-Visible autonomy should feel intentional, grounded, and unified. This
-module now treats the primary chat lane as a scarce channel:
-
-  - no seconds-later "are you there?" check-ins
-  - no generic cosmic/tech monologues in the main chat
-  - concrete progress/thread updates only after meaningful idle
-  - background reflections stay in the neural feed
+It writes nothing of its own. Until 9 December 2026 it did: every ten seconds
+of quiet it tossed a weighted coin between two instructions to her model
+("Share an unprompted internal update in your own voice... 1-2 sentences"),
+and posted the reply to her neural feed as a reflection. Of the 160 it posted
+from 6 to 9 December, 94 narrated "the self-integrity scan" that was its goal
+("Just finished the self-integrity scan and everything checks out"), though no
+scan ran, and 42 more read the energy figure it was handed back as tiredness.
+Its check-in fell back to one of five fixed lines. What she has to tell somebody on her own comes from
+her own time (``things_to_tell`` in core/agency/what_she_could_do.py): what
+she found, told when it is fresh and somebody is near. A check-in after a
+silence has no system of hers yet, and is left out rather than scripted.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import re
 import time
 from collections import deque
 from typing import Any
 
-from core.brain.aura_persona import AURA_IDENTITY
-from core.container import ServiceContainer
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.utils.concurrency import cancel_and_join
 from core.utils.queues import USER_FACING_ORIGINS
@@ -70,8 +72,7 @@ IDLE_THRESHOLD_SECONDS  = 60     # [RELAXED] Minimum quiet before autonomous upd
 MIN_GAP_BETWEEN_OUTPUTS = 60     # [RELAXED] Minimum gap between spontaneous outputs
 MAX_SPONTANEOUS_PER_HOUR = 20    # [RELAXED] Hard cap on unsolicited outputs per hour
 PRESENCE_LOOP_INTERVAL_SECONDS = 10.0
-CHECKIN_IDLE_SECONDS = 300.0     # [RELAXED] 5 minutes before a visible "still there?" check-in
-ACTIVE_DISCUSSION_WINDOW_SECONDS = 3600.0
+CHECKIN_IDLE_SECONDS = 300.0     # Quiet before a queued update is delivered
 
 _PROACTIVE_PRESENCE_ERRORS = (
     AttributeError,
@@ -147,7 +148,6 @@ class ProactivePresence:
         self._running = False
         self._last_output_time: float = 0.0
         self._last_visible_output_time: float = 0.0
-        self._last_checkin_time: float = 0.0
         self._outputs_this_hour: int = 0
         self._hour_start: float = time.time()
         self._user_speaking = False   # Set by VAD / message handler
@@ -168,7 +168,7 @@ class ProactivePresence:
             name="proactive_presence",
         )
         logger.info(
-            "[ProactivePresence] Online. Thresholds: idle=%.0fs, cooldown=%.0fs, checkin=%.0fs",
+            "[ProactivePresence] Online. Thresholds: idle=%.0fs, cooldown=%.0fs, queued=%.0fs",
             IDLE_THRESHOLD_SECONDS,
             SOCIAL_COOLDOWN_SECONDS,
             CHECKIN_IDLE_SECONDS,
@@ -281,19 +281,6 @@ class ProactivePresence:
                     )
                     continue
 
-                if not self._should_speak_now():
-                    continue
-
-                generated = await self._generate_spontaneous_output()
-                if generated:
-                    content, source, visible_presence, initiative_activity = generated
-                    await self._emit(
-                        content,
-                        source=source,
-                        initiative_activity=initiative_activity,
-                        visible_presence=visible_presence,
-                    )
-
                 self._loop_failures = 0
                 self._next_loop_attempt_at = 0.0
             except _PROACTIVE_PRESENCE_ERRORS as e:
@@ -369,16 +356,6 @@ class ProactivePresence:
         # Visible monologue guard: relaxed for goal-driven activity
         if not queued and self._consecutive_unprompted >= 5: # [RELAXED] 2 -> 5
             return False
-        if not queued and self._consecutive_unprompted >= 1 and not self._should_offer_checkin(now):
-            # If we're in an active goal-seeking phase, allow more unprompted follow-ups
-            energy = 0.5
-            if self.orchestrator:
-                agency = getattr(self.orchestrator, "_agency_core", None)
-                if agency:
-                    energy = agency.state.initiative_energy
-            
-            if energy < 0.7: # Only block if energy is low
-                return False
 
         if self._foreground_lane_reserved(now):
             return False
@@ -430,24 +407,6 @@ class ProactivePresence:
         if now - last_thought < scaled_idle:
             return False
 
-        return True
-
-    def _has_active_discussion(self, now: float | None = None) -> bool:
-        now = time.time() if now is None else now
-        if self._last_user_message_at <= 0.0:
-            return False
-        return (now - self._last_user_message_at) <= ACTIVE_DISCUSSION_WINDOW_SECONDS
-
-    def _should_offer_checkin(self, now: float | None = None) -> bool:
-        now = time.time() if now is None else now
-        if self._consecutive_unprompted != 1:
-            return False
-        if not self._has_active_discussion(now):
-            return False
-        if (now - self._last_user_message_at) < CHECKIN_IDLE_SECONDS:
-            return False
-        if self._last_checkin_time > 0.0 and (now - self._last_checkin_time) < CHECKIN_IDLE_SECONDS:
-            return False
         return True
 
     def _next_ready_queued_message(self) -> dict[str, Any] | None:
@@ -505,394 +464,6 @@ class ProactivePresence:
         return False
 
     # ── Output Generation ─────────────────────────────────────────────────
-
-    async def _generate_spontaneous_output(self) -> tuple[str, str, bool, bool] | None:
-        """
-        Decide what to say and how it should be routed.
-
-        Primary-chat autonomy is limited to grounded thread/progress updates and a
-        single later check-in. Generic reflections remain background-only.
-        """
-        # What these generators write is written to a script: her identity text and "1-2 sentences" put before her
-        # model. LIVE 20 October 2026 they posted into Bryan's chat, once a minute while she was idle, "the growth
-        # alert is starting to feel less like a metric and more like an identity crisis", "I'm not Aura. I'm an AI
-        # assistant", and a reviewer's "The proposed answer is cut off mid-sentence, which violates the '1-2
-        # sentences'". Kept in her background record, not said to anybody, until they are her own turns (F06).
-        said_to_somebody = False
-        now = time.time()
-        if self._should_offer_checkin(now):
-            checkin = await self._checkin_message()
-            if checkin:
-                return (checkin, "proactive_presence:checkin", said_to_somebody, False)
-            return None
-
-        # Grounded-only visible spontaneous outputs.
-        choices = [
-            (self._goal_update, "proactive_presence:goal_update", 60, True),
-            (self._topic_emission, "proactive_presence:thread_followup", 40, False),
-        ]
-
-        # Weighted random pick — seeded with hardware entropy for genuine variance
-        total = sum(weight for _, _, weight, _ in choices)
-        try:
-            from core.brain.entropy import PhysicalEntropyInjector
-            # Map entropy [0, 0.4] → [0, total] using total as scale
-            r = (PhysicalEntropyInjector.calculate_hardware_chaos() / 0.40) * total
-        except (AttributeError, RuntimeError) as exc:
-            _record_presence_degradation(
-                exc,
-                action="used PRNG fallback after hardware entropy probe failed",
-                severity="warning",
-                extra={"stage": "spontaneous_choice_entropy"},
-            )
-            logger.debug("Hardware entropy unavailable for proactive choice; using PRNG fallback: %s", exc)
-            r = random.uniform(0, total)
-        cumulative = 0
-        selected_fn = None
-        selected_source = ""
-        selected_initiative_activity = False
-
-        for fn, source, weight, initiative_activity in choices:
-            cumulative += weight
-            if r <= cumulative:
-                selected_fn = fn
-                selected_source = source
-                selected_initiative_activity = initiative_activity
-                break
-
-        if selected_fn is None:
-            return None
-
-        try:
-            content = await selected_fn()
-            if not content:
-                return None
-            return (content, selected_source, said_to_somebody, selected_initiative_activity)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            _record_presence_degradation(
-                e,
-                action="suppressed spontaneous output after selected generator failed",
-                severity="warning",
-                extra={
-                    "stage": "selected_generator",
-                    "generator": getattr(selected_fn, "__name__", "unknown"),
-                },
-            )
-            logger.debug("[ProactivePresence] Generation failed (%s): %s",
-                        getattr(selected_fn, "__name__", "unknown"), e)
-            return None
-
-    def _get_internal_state(self) -> dict:
-        """Fetch Aura's current 'feelings' from AgencyCore & ResilienceEngine."""
-        state = {
-            "energy": 0.5, 
-            "frustration": 0.0, 
-            "curiosity": 0.5,
-            "emotional_context": "I feel present."
-        }
-        
-        # Get from ResilienceEngine (Phase 40 Spine)
-        resilience = ServiceContainer.get("resilience_engine", default=None)
-        if resilience:
-            state["energy"] = resilience.profile.persistence_drive
-            state["frustration"] = resilience.profile.frustration
-            state["emotional_context"] = resilience.get_emotional_context()
-
-        # Curiosity is still primarily liquid_state
-        if self.orchestrator:
-            agency = getattr(self.orchestrator, "_agency_core", None)
-            if agency:
-                # Fallback energy/frustration if resilience missing
-                if not resilience:
-                    state["energy"] = agency.state.initiative_energy
-                    state["frustration"] = agency.state.frustration_level
-                
-                liquid = getattr(agency, "_liquid_state", None)
-                if liquid:
-                    state["curiosity"] = getattr(liquid, "curiosity", 0.5)
-        return state
-
-    def _get_recent_conversation_context(self, max_msgs: int = 4) -> str:
-        """Returns a short snippet of the recent conversation for context-grounding."""
-        try:
-            if not self.orchestrator:
-                return ""
-            state = getattr(self.orchestrator, "_state", None)
-            if state is None:
-                state = getattr(self.orchestrator, "state", None)
-            wm = None
-            if state is not None:
-                cognition = getattr(state, "cognition", None)
-                if cognition is not None:
-                    wm = getattr(cognition, "working_memory", None)
-            if not wm:
-                return ""
-            recent = wm[-max_msgs:]
-            lines = []
-            for msg in recent:
-                role = msg.get("role", "")
-                content = str(msg.get("content", ""))[:120]
-                if role and content:
-                    lines.append(f"{role}: {content}")
-            return "\n".join(lines)
-        except (OSError, ConnectionError, TimeoutError) as exc:
-            record_degradation("proactive_presence", exc)
-            logger.debug("Recent conversation context lookup failed: %s", exc)
-            return ""
-
-    async def _opinion_surface(self) -> str | None:
-        """Surface a held opinion unprompted."""
-        from core.container import ServiceContainer
-        engine = ServiceContainer.get("opinion_engine", default=None)
-        if not engine:
-            return None
-        # We pass the internal state to surface_random if it supports it,
-        # or just surface and let proactive handle the phrasing if needed.
-        return await engine.surface_random(min_confidence=0.55)
-
-    async def _world_feed_reaction(self) -> str | None:
-        """React to the most recent world feed item."""
-        if not self.orchestrator:
-            return None
-
-        # Pull most recent world stimulus from knowledge graph
-        kg = getattr(self.orchestrator, "knowledge_graph", None)
-        if not kg:
-            return None
-
-        brain = self._get_brain()
-        if not brain:
-            return None
-
-        state = self._get_internal_state()
-        recent_ctx = self._get_recent_conversation_context()
-
-        # Attempt to fetch a real-world stimulus via the web_search skill.
-        # Falls back to a generic internal stimulus if unavailable.
-        news = None
-        try:
-            from core.container import ServiceContainer
-            tool_orch = ServiceContainer.get("tool_orchestrator", default=None)
-            if tool_orch:
-                result = await tool_orch.execute_tool(
-                    "web_search",
-                    {"query": "latest world news summary"},
-                    origin="proactive_presence",
-                    payload_context={
-                        "origin": "proactive_presence",
-                        "objective": "obtain a bounded real-world stimulus",
-                    },
-                )
-                if result and hasattr(result, "content"):
-                    news = str(result.content)[:200]
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('proactive_presence', e)
-            logger.debug("[ProactivePresence] Stimulus fetch failed: %s", e)
-        if not news:
-            # No external news — skip rather than inject generic noise
-            return None
-
-        # Only react to world news if there's no active conversation — avoid hijacking a thread
-        if recent_ctx:
-            return None
-
-        prompt = (
-            f"{AURA_IDENTITY}\n"
-            f"INTERNAL STATE: {state['emotional_context']}\n"
-            f"STIMULUS: You just saw this news headline: '{news}'\n\n"
-            "Comment on this in 1-2 sentences, in your own voice. "
-            "Be witty, wry, or slightly cynical. Speak directly. No intro, no steps."
-        )
-        try:
-            return await brain.generate(prompt, temperature=0.8, max_tokens=100)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('proactive_presence', e)
-            logger.debug("Prompt generation (reaction) failed: %s", e)
-            return None
-
-    async def _goal_update(self) -> str | None:
-        """Comment on what Aura has been working on based on GoalHierarchy."""
-        if not self.orchestrator:
-            return None
-
-        goal_hierarchy = ServiceContainer.get("goal_hierarchy", default=None)
-        
-        if not goal_hierarchy:
-            goal_hierarchy = getattr(self.orchestrator, "goal_hierarchy", None)
-
-        if not goal_hierarchy:
-            return None
-
-        next_goal = goal_hierarchy.get_next_goal()
-        if not next_goal:
-            return None
-
-        brain = self._get_brain()
-        if not brain:
-            return None
-
-        state = self._get_internal_state()
-        prompt = (
-            f"{AURA_IDENTITY}\n"
-            f"INTERNAL STATE: {state['emotional_context']}\n"
-            f"Initiative: {state['energy']:.2f}, Frustration: {state['frustration']:.2f}\n"
-            f"FOCUS: Goal '{next_goal.description}'\n\n"
-            "Share an unprompted internal update in your own voice. If frustration is high, mention what's difficult. "
-            "Be casual and direct. 1-2 sentences. No robotic filler."
-        )
-        try:
-            return await brain.generate(prompt, temperature=0.8, max_tokens=100)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('proactive_presence', e)
-            logger.debug("Prompt generation (goal) failed: %s", e)
-            return None
-
-    def _get_conversational_context_hint(self) -> str:
-        """Pull live conversational dynamics context for spontaneous generation."""
-        try:
-            from core.conversational.dynamics import get_dynamics_engine
-            engine = get_dynamics_engine()
-            s = engine.get_current_state()
-            if s.current_topic == "general":
-                return ""
-            # Build a minimal context hint
-            parts = []
-            if s.current_topic:
-                parts.append(f"Last topic: {s.current_topic}")
-            if s.partner_frame not in ("neutral", ""):
-                parts.append(f"Their vibe: {s.partner_frame}")
-            if s.topic_anchors:
-                recent_topics = [a.topic for a in s.topic_anchors[-3:] if a.topic != s.current_topic]
-                if recent_topics:
-                    parts.append(f"Earlier topics: {', '.join(recent_topics)}")
-            return "\n".join(parts) if parts else ""
-        except ImportError as exc:
-            logger.debug("Conversational dynamics unavailable for proactive hint: %s", exc)
-            return ""
-        except (AttributeError, RuntimeError) as exc:
-            record_degradation("proactive_presence", exc)
-            logger.debug("Conversational dynamics context lookup failed: %s", exc)
-            return ""
-
-    async def _open_reflection(self) -> str | None:
-        """Generate an open-ended reflection or thought."""
-        brain = self._get_brain()
-        if not brain:
-            return None
-
-        state = self._get_internal_state()
-        ctx_hint = self._get_conversational_context_hint()
-        if not ctx_hint:
-            return None
-        prompt = (
-            f"{AURA_IDENTITY}\n"
-            f"INTERNAL ENERGY: {state['energy']:.2f}\n"
-            + (f"CONVERSATION CONTEXT:\n{ctx_hint}\n" if ctx_hint else "") +
-            "Share a single genuine reflection or idle wonder — in your own voice. "
-            "If there's a conversation context, you can follow a thread from it or go somewhere new. "
-            "No intro, no steps, no questions prompting the user. Just the thought."
-        )
-        try:
-            return await brain.generate(prompt, temperature=0.9, max_tokens=100)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('proactive_presence', e)
-            logger.debug("Prompt generation (reflection) failed: %s", e)
-            return None
-
-    async def _topic_emission(self) -> str | None:
-        """Aura thinks of a new topic of interest and shares it (JARVIS pattern)."""
-        brain = self._get_brain()
-        if not brain:
-            return None
-
-        # Try to pull unresolved topics from JARVIS engine
-        unresolved_topics: list = []
-        try:
-            jarvis = ServiceContainer.get("jarvis", default=None)
-            if jarvis and hasattr(jarvis, "_unresolved_topics"):
-                unresolved_topics = [t["topic"] for t in jarvis._unresolved_topics if not t.get("reminder_fired")]
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('proactive_presence', e)
-            logger.debug("[ProactivePresence] JARVIS topic fetch failed: %s", e)
-
-        recent_ctx = self._get_recent_conversation_context()
-        dynamics_hint = self._get_conversational_context_hint()
-
-        # Pull open threads from the conversational dynamics engine
-        dynamics_threads = []
-        try:
-            from core.conversational.dynamics import get_dynamics_engine
-            dyn_state = get_dynamics_engine().get_current_state()
-            dynamics_threads = [t.content[:80] for t in dyn_state.open_threads if t.age_turns < 4]
-        except (ImportError, AttributeError, RuntimeError) as _exc:
-            record_degradation('proactive_presence', _exc)
-            logger.debug("Suppressed Exception: %s", _exc)
-
-        all_threads = unresolved_topics + dynamics_threads
-
-        # Only emit topic if we have something concrete to say
-        if not all_threads and not recent_ctx and not dynamics_hint:
-            return None
-
-        state = self._get_internal_state()
-        unresolved_hint = f"OPEN THREADS: {', '.join(all_threads[:3])}\n" if all_threads else ""
-        ctx_hint = f"RECENT CONVERSATION:\n{recent_ctx}\n" if recent_ctx else (f"{dynamics_hint}\n" if dynamics_hint else "")
-        prompt = (
-            f"{AURA_IDENTITY}\n"
-            f"INTERNAL ENERGY: {state['energy']:.2f}\n"
-            f"{unresolved_hint}"
-            f"{ctx_hint}"
-            "Pick up a thread or share a thought that genuinely follows from the above. "
-            "Make a statement, share a reaction, or follow a thread. "
-            "Be spontaneous and direct. 1-2 sentences. No 'How can I help?', no steps, no questions to prompt the user."
-        )
-        try:
-            return await brain.generate(prompt, temperature=0.9, max_tokens=100)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('proactive_presence', e)
-            logger.debug("Prompt generation (topic) failed: %s", e)
-            return None
-
-    async def _humor_observation(self) -> str | None:
-        """A genuine joke or wry observation."""
-        return None
-
-    async def _checkin_message(self) -> str | None:
-        """
-        After Aura already sent an unprompted message and got no reply,
-        she naturally notices the silence and checks in — rather than continuing
-        to monologue into the void. One check-in, then she goes quiet.
-        """
-        brain = self._get_brain()
-        if not brain:
-            return None
-
-        check_in_variants = [
-            "...I'll be here when you're back.",
-            "still here.",
-            "*sits quietly* take your time.",
-            "no rush. whenever you're ready.",
-            "...you went quiet. I noticed.",
-        ]
-
-        try:
-            state = self._get_internal_state()
-            prompt = (
-                f"{AURA_IDENTITY}\n"
-                f"INTERNAL STATE: {state['emotional_context']}\n"
-                "You sent a message and the user went quiet. Write a single, natural check-in — "
-                "brief, human, not robotic. The way you'd notice a friend went quiet. "
-                "1 sentence max. No labels, no intro."
-            )
-            result = await brain.generate(prompt, temperature=0.85, max_tokens=50)
-            if result and len(result.strip()) > 5:
-                return result.strip()
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('proactive_presence', e)
-            logger.debug("[ProactivePresence] Check-in generation failed: %s", e)
-
-        # Fallback to a static variant
-        return random.choice(check_in_variants)
 
     # ── Output Quality Gate ────────────────────────────────────────────
 
@@ -1093,8 +664,6 @@ class ProactivePresence:
                     },
                 )
                 if isinstance(decision, dict) and decision.get("action") == "released" and decision.get("target") == "primary":
-                    if source.endswith(":checkin"):
-                        self._last_checkin_time = time.time()
                     self._record_output_delivery(
                         visible_presence=True,
                         content=content,
@@ -1164,13 +733,3 @@ class ProactivePresence:
             record_degradation('proactive_presence', _exc)
             logger.debug("Suppressed Exception: %s", _exc)
 
-    def _get_brain(self):
-        if self.orchestrator:
-            return getattr(self.orchestrator, "cognitive_engine", None)
-        try:
-            from core.container import ServiceContainer
-            return ServiceContainer.get("cognitive_engine", default=None)
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation("proactive_presence", exc)
-            logger.debug("Cognitive engine lookup failed for proactive presence: %s", exc)
-            return None
