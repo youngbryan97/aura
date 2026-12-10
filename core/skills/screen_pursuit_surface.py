@@ -8,6 +8,7 @@ success.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Sequence
@@ -47,14 +48,19 @@ async def window_bounds(app_name: str) -> tuple[int, int, int, int] | None:
         # name. System Events would give the same answer, after a subprocess
         # and, for a name no process has, a timeout.
         return None
-    from core.capabilities.host_automation import get_host_automation
+    from core.capabilities.host_automation import _as_applescript_string, get_host_automation
+    from core.runtime.desktop_action_gateway import refused_in_this_context
 
+    # Metadata becoming unavailable does not give a pursuit authority to
+    # execute a general script. Use the scoped read when it is admissible.
+    if await asyncio.to_thread(refused_in_this_context):
+        return None
     script = (
-        f'tell application "System Events" to tell process {app_name!r} '
+        f'tell application "System Events" to tell process {_as_applescript_string(app_name)} '
         "to get {position, size} of front window"
-    ).replace("'", '"')
+    )
     try:
-        receipt = await get_host_automation().execute_applescript(script)
+        receipt = await get_host_automation().inspect_applescript(script, source="screen_pursuit.window_bounds")
     except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as why:
         logger.debug("could not read the window's bounds: %s", why)
         return None

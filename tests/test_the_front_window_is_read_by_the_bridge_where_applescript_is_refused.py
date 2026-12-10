@@ -69,3 +69,26 @@ def test_a_check_that_cannot_be_made_refuses(monkeypatch):
 
     monkeypatch.setattr(rule_of_two, "get_rule_of_two_registry", broken)
     assert refused_in_this_context() is True
+
+
+@pytest.mark.asyncio
+async def test_pursuit_window_bounds_do_not_attempt_script_when_provenance_refuses(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.capabilities import host_automation, window_server
+    from core.runtime import desktop_action_gateway
+    from core.skills.screen_pursuit_surface import window_bounds
+
+    provider = host_automation.HostAutomationProvider()
+    inspect = AsyncMock(return_value=SimpleNamespace(success=True, result="-200, 20, 900, 700"))
+    monkeypatch.setattr(provider, "inspect_applescript", inspect)
+    monkeypatch.setattr(host_automation, "get_host_automation", lambda: provider)
+    monkeypatch.setattr(window_server, "windows", lambda **_kwargs: ())
+    monkeypatch.setattr(desktop_action_gateway, "refused_in_this_context", lambda: True)
+    assert await window_bounds("Example Board") is None
+    inspect.assert_not_called()
+
+    monkeypatch.setattr(desktop_action_gateway, "refused_in_this_context", lambda: False)
+    assert await window_bounds("Example Board") == (-200, 20, 900, 700)
+    assert inspect.await_args.kwargs["source"] == "screen_pursuit.window_bounds"
