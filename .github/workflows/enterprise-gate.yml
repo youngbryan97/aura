@@ -34,7 +34,7 @@ jobs:
             numpy scipy \
             requests httpx aiosqlite \
             pyyaml structlog pybreaker psutil tenacity \
-            prometheus-client prometheus-fastapi-instrumentator
+            prometheus-client prometheus-fastapi-instrumentator \
             snowballstemmer cryptography
       - name: Run enterprise regression tests
         env:

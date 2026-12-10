@@ -16961,7 +16961,7 @@
       "scope": "<module>.SensoryLocalClient._start_blocking"
     },
     {
-      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run",
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
       "count": 1,
