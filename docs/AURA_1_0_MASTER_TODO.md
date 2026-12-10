@@ -9843,6 +9843,8 @@ needs her 27B free (her app down, or her app's own influence trials).
   each of these is measured on held-out questions against what it replaces, and seen live:
   - [Symbolic reasoning and verified discovery](F25_SYMBOLIC_REASONING_PLAN.md) tracks class-wide computation, proof-backed
     refutation, invariant discovery and witness policies across the same F25 consumers.
+  - The [ten-family sealed assessment](F25_SYMBOLIC_REASONING_PLAN.md#ten-family-sealed-owner-ingress-assessment-9-december-2026)
+    records the frozen suite, runtime, and first result. Its closure gate remains open.
   - [Sealed unified binding assessment](F25_SYMBOLIC_REASONING_PLAN.md#sealed-unified-binding-assessment-7-december-2026)
     failed the held-out gate on 7 December 2026. The plan records the sealed revision, both digests, and all 50 outcomes.
   - The [December 8 assessment](F25_SYMBOLIC_REASONING_PLAN.md#passing-post-repair-unified-binding-assessment-8-december-2026)

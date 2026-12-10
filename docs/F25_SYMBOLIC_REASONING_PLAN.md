@@ -805,3 +805,27 @@ search time as well as execution. The regression supplies an unowned value
 before planning, verifies that a registered producer can replace it, and
 holds execution when the required provenance disappears. The proof for a
 new sealed binding suite and live autonomous completion are still open.
+
+### Ten-family sealed owner-ingress assessment, 9 December 2026
+
+The [suite](../tests/fixtures/binder_ingress_ten_families_seal.json) was
+committed at `9f41bea002c1785c25d35fda32252de440d5c571` before its first run.
+It pinned runtime and harness revision `86429c71f799de20c67559b349351018cb0a1dff`
+and the installed parser assets. The suite digest is
+`44a59c49d866dc22469cd8da5dfabf34db5c42565d7222ababd20f8fc448199b`.
+All cases entered through the same owner chat handler. External effects
+were intercepted at dispatch. The [first-run receipt](evidence/F25_BINDER_TEN_FAMILIES_SEALED_2026-12-09.json)
+records 18 exact, 3 intended typed gaps, 18 incomplete, and 1 disagreement.
+The disagreement is the HTTP timeout gold encoded as integer `13` while
+the contract returns floating-point `13.0`. No case attempted network
+access. The preregistered gate stays failed. The receipt and its suite
+retain the first-run record.
+
+The misses exposed distinct gaps in range and resource attachments,
+negative effect alternatives, installed distribution identity, source
+qualifiers, multi-sentence delivery arguments, and typed clarification
+for partly specified commands. The replay also exercises new registered
+property schemas in a separate integration test. That test keeps an
+observed operand across a durable clarification and checks the typed
+result from the normal chat finalizer. Fresh new-schema generalization
+still needs its own sealed cases.
