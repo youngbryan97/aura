@@ -91,14 +91,22 @@ class _PolynomialAlgebra:
 
 
 def polynomial_floor_form(
-    code: Code, values: Sequence[int | None], *, meter: _Meter,
+    code: Code, values: Sequence[int | None], *, meter: _Meter, origins: Sequence[int] = (),
 ) -> dict[Monomial, int] | None:
-    """Compute exact coefficients, with a variable for each missing input in evaluator order."""
+    """Compute exact coefficients in coordinates displaced from the supplied origins."""
     width = values.count(None)
+    if origins and len(origins) != width:
+        raise ValueError("each varying input needs one polynomial origin")
     meter.step(len(values) + width * width)
     algebra = _PolynomialAlgebra(meter, (0,) * width)
-    basis = iter(_Polynomial({tuple(int(i == j) for j in range(width)): 1}) for i in range(width))
-    environment = tuple(next(basis) if value is None else value for value in values)
+    basis = []
+    for i in range(width):
+        terms = {tuple(int(i == j) for j in range(width)): 1}
+        if origins and origins[i]:
+            terms[algebra.constant] = origins[i]
+        basis.append(_Polynomial(terms))
+    variables = iter(basis)
+    environment = tuple(next(variables) if value is None else value for value in values)
     meter.algebra = algebra
     try:
         return algebra.terms(run(code, environment, meter=meter))

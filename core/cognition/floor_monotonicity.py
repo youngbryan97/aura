@@ -170,11 +170,12 @@ def monotone_extremizing_assignment(
 
 def _probe_polynomial(
     program: OpenFloorProgram, values: tuple[int | None, ...], meter: _Meter,
+    *, origins: tuple[int, ...] = (),
 ) -> dict[Monomial, int] | None:
     # Reserve work for other exact solving methods if normalization grows too large.
     probe = _Meter((meter.limit - meter.used) // 4, integer_bits=meter.integer_bits)
     try:
-        return polynomial_floor_form(program.code, values, meter=probe)
+        return polynomial_floor_form(program.code, values, meter=probe, origins=origins)
     except OutOfFuel:
         return None
     finally:
@@ -225,8 +226,20 @@ def _normalised_difference(
     return total
 
 
+def _coordinate_origin(domain: IntegerChoices, meter: _Meter) -> int:
+    """Use a nearby origin without expanding a range."""
+    if isinstance(domain, range):
+        first, last = domain[0], domain[-1]
+    elif isinstance(domain, IntegerProgressions):
+        first, last = domain.pieces[0][0], domain.pieces[-1][-1]
+    else:
+        meter.step(2 * len(domain))
+        first, last = min(domain), max(domain)
+    return first if first > 0 else min(0, last)
+
+
 def _quadratic_points(
-    choices: IntegerChoices, slope: int, curvature: int, maximize: bool, meter: _Meter,
+    choices: IntegerChoices, slope: int, curvature: int, maximize: bool, meter: _Meter, *, origin: int = 0,
 ) -> Iterable[int]:
     """Yield endpoints and, where it can improve them, points beside the vertex."""
     if isinstance(choices, frozenset):
@@ -241,7 +254,7 @@ def _quadratic_points(
         if curvature and (curvature < 0) == maximize:
             # Express -slope/(2*curvature) in progression coordinates,
             # so rounding and clamping never convert a large integer to float.
-            vertex = -(slope + 2 * curvature * part.start) // (2 * curvature * part.step)
+            vertex = -(slope + 2 * curvature * (part.start - origin)) // (2 * curvature * part.step)
             indices.update(max(0, min(last, index)) for index in (vertex, vertex + 1))
         for index in sorted(indices):
             meter.step()
@@ -256,7 +269,9 @@ def separable_quadratic_assignment(
     assignment = {name: next(iter(values)) for name, values in domains.items() if choices_size(values) == 1}
     order = tuple(reversed(program.scope))
     axes = tuple(name for name in order if name not in assignment)
-    form = _probe_polynomial(program, tuple(assignment.get(name) for name in order), meter)
+    origins = {name: _coordinate_origin(domains[name], meter) for name in axes}
+    form = _probe_polynomial(program, tuple(assignment.get(name) for name in order), meter,
+                             origins=tuple(origins.values()))
     if form is None:
         return None
     coefficients: dict[tuple[str, int], int] = {}
@@ -269,18 +284,26 @@ def separable_quadratic_assignment(
             if len(support) != 1 or support[0][1] > 2:
                 return None
             coefficients[support[0]] = coefficient
-    for axis in axes:
-        slope = coefficients.get((axis, 1), 0)
-        curvature = coefficients.get((axis, 2), 0)
-        maximize = objectives[axis]
-        direction = -1 if maximize else 1
-        points = _quadratic_points(domains[axis], slope, curvature, maximize, meter)
-
-        optimum, assignment[axis] = min(
-            (direction * meter.check_value(point * (point * curvature + slope)), point) for point in points
-        )
-        expected = meter.check_value(expected + direction * optimum)
-    witnessed = run(program.code, tuple(assignment[name] for name in order), meter=meter)
+    try:
+        for axis in axes:
+            slope = coefficients.get((axis, 1), 0)
+            curvature = coefficients.get((axis, 2), 0)
+            maximize = objectives[axis]
+            direction = -1 if maximize else 1
+            origin = origins[axis]
+            offsets = (point - origin for point in
+                       _quadratic_points(domains[axis], slope, curvature, maximize, meter, origin=origin))
+            optimum, best_offset = min(
+                (direction * meter.check_value(offset * (offset * curvature + slope)), offset)
+                for offset in offsets
+            )
+            assignment[axis] = origin + best_offset
+            expected = meter.check_value(expected + direction * optimum)
+        witnessed = run(program.code, tuple(assignment[name] for name in order), meter=meter)
+    except FloorResourceLimit:
+        # A representation may exhaust the bit budget while other solving
+        # methods can still prove the same payoff inside its actual domain.
+        return None
     return (expected, assignment) if type(witnessed) is int and witnessed == expected else None
 
 
@@ -290,12 +313,13 @@ def _quadratic_extremum(
 ) -> tuple[int, dict[str, int], int] | None:
     """Prove a degree bound and check only endpoints and integers beside the vertex."""
     values = tuple(None if key == name else fixed[key] for key in reversed(program.scope))
-    form = _probe_polynomial(program, values, meter)
+    origin = _coordinate_origin(choices, meter)
+    form = _probe_polynomial(program, values, meter, origins=(origin,))
     if form is None or any(power > 2 for (power,) in form):
         return None
     best: tuple[int, int] | None = None
     evaluations = 0
-    for point in _quadratic_points(choices, form.get((1,), 0), form.get((2,), 0), maximize, meter):
+    for point in _quadratic_points(choices, form.get((1,), 0), form.get((2,), 0), maximize, meter, origin=origin):
         meter.step(len(program.scope))
         score = run(program.code, tuple(point if key == name else fixed[key]
                                         for key in reversed(program.scope)), meter=meter)

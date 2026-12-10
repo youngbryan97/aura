@@ -442,3 +442,21 @@ def test_current_turn_checks_every_conditional_payoff_without_a_symbolic_coverag
     proved = prove_floor_turn(limited, fuel=1000)
     assert proved.value == 0 and proved.next_action == ("x", 0)
     assert not proved.symbolic_coverage and proved.evaluated == 8 and proved.reason is None
+
+
+def test_offset_polynomial_proves_a_small_payoff_inside_its_bit_budget():
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    # The terms of the expanded polynomial exceed eight bits at the actual
+    # coordinates. Each evaluation of the original payoff is small.
+    choices = range(19, 22)
+    decisions = (FloorDecision("x", "max", choices), FloorDecision("y", "min", choices))
+    payoff = compile_open_integer_expression("(x-y)*(x+y-40)")
+    assert payoff is not None
+    expected = max(min(run(payoff.code, (y, x)) for y in choices) for x in choices)
+
+    solved = solve_factored_floor_game(decisions, payoff, max_table_entries=2, fuel=1200, integer_bits=8)
+
+    assert solved.unresolved is None and solved.value == expected == 0
+    assert solved.next_action(()) == ("x", 19)
+    assert all(solved.next_action((x,)) == ("y", 19) for x in choices)
