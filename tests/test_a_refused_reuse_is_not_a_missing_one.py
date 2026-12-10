@@ -69,6 +69,41 @@ def test_a_trimmable_prefix_is_reused(caplog) -> None:
     assert "trimmed hit" in " ".join(r.getMessage() for r in caplog.records)
 
 
+def test_a_longer_trimmable_match_wins_over_a_shorter_snapshot() -> None:
+    lru = _lru()
+    key = ("model", "user_surface")
+    lru.insert_cache(key, [1, 2], ["short"])
+    lru.insert_cache(key, [1, 2, 3, 4, 8], ["untrimmable"])
+    longer = ["trimmable"]
+    lru.insert_cache(key, [1, 2, 3, 4, 9, 9], longer)
+    trims = []
+
+    cache, remaining = lru.fetch_nearest_cache(
+        key, [1, 2, 3, 4, 5], can_trim_prompt_cache=lambda value: value is longer,
+        trim_prompt_cache=lambda value, count: trims.append((value, count)),
+    )
+
+    assert cache is longer and remaining == [5]
+    assert trims == [(longer, 2)]
+    assert lru._holds(key, [1, 2])
+    assert lru._holds(key, [1, 2, 3, 4, 8])
+
+
+def test_an_untrimmable_exact_match_keeps_the_best_strict_prefix() -> None:
+    lru = _lru()
+    prefix = [1, 2, 3]
+    asked = [*prefix, 4]
+    lru.insert_cache("model", prefix, ["prefix"])
+    lru.insert_cache("model", asked, ["exact"])
+
+    cache, remaining = lru.fetch_nearest_cache(
+        "model", asked, can_trim_prompt_cache=lambda _: False, trim_prompt_cache=lambda *_: pytest.fail("trim"),
+    )
+
+    assert cache == ["prefix"] and remaining == [4]
+    assert lru._holds("model", asked) and lru._holds("model", prefix)
+
+
 def test_a_real_absence_does_not_claim_a_refusal(caplog) -> None:
     """Nothing stored is a different fact and must read as one."""
 

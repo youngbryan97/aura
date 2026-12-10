@@ -46,7 +46,6 @@ class PromptCacheEntry:
 class PromptCacheSearchResult:
     exact: list[int] | None
     shorter: list[int] | None
-    longer: list[int] | None
     common_prefix: int
 
 
@@ -664,41 +663,24 @@ class PromptCacheLRU:
 
     def _search(self, model_key: Any, tokens: list[int]) -> PromptCacheSearchResult:
         if model_key not in self._cache:
-            return PromptCacheSearchResult(None, None, None, 0)
+            return PromptCacheSearchResult(None, None, 0)
 
         current = self._cache[model_key]
         last_cache_index = -1
+        exact = None
         index = 0
 
         while index < len(tokens) and tokens[index] in current:
             current = current[tokens[index]]
             if "cache" in current:
-                last_cache_index = index
+                if index == len(tokens) - 1:
+                    exact = tokens
+                else:
+                    last_cache_index = index
             index += 1
 
-        if last_cache_index == len(tokens) - 1:
-            return PromptCacheSearchResult(tokens, None, None, 0)
-
-        # Index 0 is a valid one-token cached prefix; the old > 0 test threw
-        # it away and forced an avoidable full prefill.
         shorter = tokens[: last_cache_index + 1] if last_cache_index >= 0 else None
-        longer = None
-        common_prefix = index
-        if index > 0 and last_cache_index < 0:
-            best = None
-            stack = [(current, [])]
-            while stack:
-                node, extra = stack.pop()
-                if "cache" in node:
-                    if best is None or len(extra) < len(best):
-                        best = extra
-                else:
-                    for tok in node:
-                        stack.append((node[tok], extra + [tok]))
-            if best is not None:
-                longer = tokens[:index] + best
-
-        return PromptCacheSearchResult(None, shorter, longer, common_prefix)
+        return PromptCacheSearchResult(exact, shorter, index)
 
     def _get(self, model_key: int, tokens: list[int]) -> PromptCacheEntry:
         current = self._cache[model_key]
@@ -754,12 +736,14 @@ class PromptCacheLRU:
         # budget shrinking 81.1s -> 73.2s -> 55.8s against a first token that
         # never arrived in under 58s. None of that was visible: there was no hit/miss
         # signal anywhere, so reuse could only be inferred from latency.
+        refused = ""
         if result.exact is not None and len(tokens) > 1:
             # Never hand back an EMPTY remainder: mlx_lm has to be given at
             # least one token to run a decode step, so an exact hit reuses
             # everything but the final token and replays that one.
-            cache_entry = self._extract(model_key, result.exact)
-            if can_trim_prompt_cache(cache_entry.prompt_cache):
+            exact_cache = self._get(model_key, result.exact).prompt_cache
+            if can_trim_prompt_cache(exact_cache):
+                cache_entry = self._extract(model_key, result.exact)
                 trim_prompt_cache(cache_entry.prompt_cache, 1)
                 logger.info(
                     "[PROMPT CACHE] exact hit — reused %d/%d tokens, 1 to prefill.",
@@ -767,10 +751,35 @@ class PromptCacheLRU:
                     len(tokens),
                 )
                 return cache_entry.prompt_cache, tokens[-1:]
-            # Untrimmable cache: putting it back keeps it available for the
-            # prefix path instead of silently dropping a live entry.
-            self.insert_cache(model_key, list(result.exact), cache_entry.prompt_cache)
-            self._reused.add((model_key, tuple(result.exact)))
+            refused = f"; the entry holding them refuses to trim ({_why_it_will_not_trim(exact_cache)})"
+        # Every longer match trims back to the same token boundary. Check the
+        # bounded list of retained paths and prefer the smallest trim. This
+        # avoids rebuilding a growing list at every node of a long trie branch.
+        prefix = min(len(tokens) - 1, result.common_prefix)
+        if prefix > len(result.shorter or ()):
+            shared = tuple(tokens[:result.common_prefix])
+            lane = self._lru.get(self._lane_of(model_key), ())
+            extensions = sorted(
+                (held for key, held in lane if key == model_key and held[:len(shared)] == shared),
+                key=len,
+            )
+            for held in extensions:
+                if result.exact is not None and len(held) == len(tokens):
+                    # The exact entry was already checked.
+                    continue
+                path = list(held)
+                cache = self._get(model_key, path).prompt_cache
+                if not can_trim_prompt_cache(cache):
+                    if not refused:
+                        refused = f"; the entry holding them refuses to trim ({_why_it_will_not_trim(cache)})"
+                    continue
+                trimmed = self._extract(model_key, path)
+                trim_prompt_cache(trimmed.prompt_cache, len(path) - prefix)
+                logger.info(
+                    "[PROMPT CACHE] trimmed hit — reused %d/%d tokens, %d to prefill.",
+                    prefix, len(tokens), len(tokens) - prefix,
+                )
+                return trimmed.prompt_cache, tokens[prefix:]
 
         if result.shorter is not None:
             cache_entry = self._extract(model_key, result.shorter)
@@ -805,45 +814,6 @@ class PromptCacheLRU:
                 len(tokens) - prefix_len,
             )
             return cache_entry.prompt_cache, tokens[prefix_len:]
-
-        refused = ""
-        if result.longer is not None:
-            cache_entry = self._get(model_key, result.longer)
-            if not can_trim_prompt_cache(cache_entry.prompt_cache):
-                # A refusal, not an absence.
-                #
-                # The miss line below reports how far the prompt matched, and
-                # a reader seeing "matched 5202 (54.7%)" concludes the trie
-                # found nothing usable. What actually happened is that it
-                # found the entry, and mlx_lm declined to trim it — so five
-                # thousand tokens of reusable prefix were re-read with nothing
-                # anywhere saying why.
-                #
-                # LIVE, 2026-09-07: every turn of a five-step tool loop, each
-                # matching more than the last (17%, 35%, 47%, 55%), each
-                # prefilling in full. The loop then exhausted its 178.8s turn
-                # budget and the person got an unfinished answer.
-                refused = (
-                    "; the entry holding them refuses to trim ("
-                    + _why_it_will_not_trim(cache_entry.prompt_cache)
-                    + ")"
-                )
-            if can_trim_prompt_cache(cache_entry.prompt_cache):
-                prefix = min(len(tokens) - 1, result.common_prefix)
-                num_to_trim = len(result.longer) - prefix
-                # _extract already copies when the entry is shared and hands
-                # over the live object when it is not. Deep-copying here
-                # unconditionally cost a second full KV allocation — ~1.5GB on
-                # the 32B geometry — on the hot path of every diverging turn.
-                trimmed = self._extract(model_key, result.longer)
-                trim_prompt_cache(trimmed.prompt_cache, num_to_trim)
-                logger.info(
-                    "[PROMPT CACHE] trimmed hit — reused %d/%d tokens, %d to prefill.",
-                    prefix,
-                    len(tokens),
-                    len(tokens) - prefix,
-                )
-                return trimmed.prompt_cache, tokens[prefix:]
 
         # A total miss was the one case with no diagnosis: the partial-hit
         # path named the divergent block, and the case that costs a FULL
