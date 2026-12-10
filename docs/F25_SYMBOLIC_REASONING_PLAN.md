@@ -778,3 +778,30 @@ turn. Partial tool observations and conflicting answers remain evidence for
 the turn. The regression checks transcript completion after a lane failure,
 preserves the model-use record, and rejects evidence from another request
 or a closed turn.
+
+### Live Work after restart and evidence at planning time
+
+The signed app reported revision `a20a88c7b` with verified source and
+healthy integrity. The owner chat HTTP route returned three entries from
+the installed Wikipedia library in 3.75 seconds (`bound_inquiry_observed`,
+turn `9c16710d5a8a4f1f93463a0ae9270865`). The earlier Work ledger records
+credited public web links for the library request. The new chat result
+identifies its local source explicitly. The same live route proved the
+maximum of `d * (14 - d)` on `[0, 14]` to be 49 at `d = 7` in 1.09
+seconds (turn `fe3c5befd1f7421296ed939e1cbc57dc`). The Work endpoint
+retained the inquiry and reflection lists after restart and read the
+registered values, live drive budgets, and preference weights.
+
+An experiment now yields first at its own checkpoint. If that checkpoint
+is missed, the work owner cancels the exact generation task and drains
+admitted file writes before releasing the work. Verification covers
+resumption, cancellation during the initial program checkpoint, and
+generation lease ownership. Checked chat follow-ups carry their exchange
+delivery receipt into the action outcome. The receipt anchors that outcome
+when a later message changes subject or the conversation goes quiet.
+
+Owned native procedure planning now uses the provenance requirement at
+search time as well as execution. The regression supplies an unowned value
+before planning, verifies that a registered producer can replace it, and
+holds execution when the required provenance disappears. The proof for a
+new sealed binding suite and live autonomous completion are still open.
