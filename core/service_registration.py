@@ -804,8 +804,7 @@ def _register_self_and_goal_services(container) -> None:
         from core.interiority.service import current_goal_priority_bias
         from core.motivation.goal_hierarchy import GoalHierarchy
 
-        cognitive_engine = container.get("cognitive_engine", default=None)
-        return GoalHierarchy(cognitive_engine, appraisal_bias=current_goal_priority_bias)
+        return GoalHierarchy(appraisal_bias=current_goal_priority_bias)
     def _create_internal_simulator():
         from core.simulation.internal_simulator import InternalSimulator
         return InternalSimulator()

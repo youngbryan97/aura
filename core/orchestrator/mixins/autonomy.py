@@ -138,31 +138,6 @@ class AutonomyMixin:
             )
         return task
 
-    async def _run_authorized_agency_work(
-        self,
-        awaitable: Awaitable[Any],
-        *,
-        authority_decision: object | None,
-    ) -> None:
-        """Run non-tool agency work and validate its returned outcome."""
-        try:
-            result = await awaitable
-            if not _agency_execution_succeeded(result):
-                record_degraded_event(
-                    "orchestrator",
-                    "agency_background_work_failed",
-                    detail=_agency_execution_summary(result) or "no positive result evidence",
-                    severity="warning",
-                    classification="background_degraded",
-                    context={"initiative": self._initiative_evidence(authority_decision)},
-                )
-        except _AUTONOMY_RECOVERABLE_ERRORS as exc:
-            _record_autonomy_degradation(
-                exc,
-                action="recorded failed authorized agency background work",
-                severity="error",
-            )
-
     async def _execute_agency_skill(
         self,
         *,
@@ -386,6 +361,11 @@ class AutonomyMixin:
             action = self._normalize_to_dict(raw_action)
             action_type = action.get("type")
 
+            if action_type == "genesis_goal":
+                # AgencyCore has already kept the goal. Its own lifecycle supplies the next action.
+                self._emit_thought_stream(f"Agency: Formed a research goal about {action.get('topic', '')}")
+                return
+
             async def _authorize_agency_dispatch(
                 tag: str, detail: str = ""
             ) -> tuple[bool, object | None]:
@@ -495,33 +475,6 @@ class AutonomyMixin:
                         name="orchestrator.agency.research.web_search",
                         authority_decision=authority_decision,
                     )
-
-            elif action_type == "genesis_goal":
-                # Phase 6: Open-Ended Goal Genesis
-                topic = action.get("topic")
-                if topic:
-                    self._emit_thought_stream(
-                        f"Agency: Formulating long-term research goal: {topic}"
-                    )
-                    if hasattr(self, "goal_hierarchy") and self.goal_hierarchy:
-                        goal_id = self.goal_hierarchy.add_goal(
-                            description=f"Deconstruct and comprehensively research: {topic}",
-                            priority=action.get("priority", 0.8),
-                        )
-                        # Autonomously break this large goal down in the background
-                        if goal_id:
-                            allowed, authority_decision = await _authorize_agency_dispatch(
-                                "goal_subgoal_proposal", topic
-                            )
-                            if allowed:
-                                self._schedule_authorized_agency_work(
-                                    self._run_authorized_agency_work(
-                                        self.goal_hierarchy.propose_subgoals(goal_id),
-                                        authority_decision=authority_decision,
-                                    ),
-                                    name="orchestrator.goal_hierarchy.propose_subgoals",
-                                    authority_decision=authority_decision,
-                                )
 
             # Direct autonomous actions (Bypasses LLM Intent Routing)
             elif action_type == "autonomous_action":
@@ -714,6 +667,67 @@ class AutonomyMixin:
                     name="autonomy.autonomous_thought",
                 )
 
+    async def _advance_hierarchy_goal(self) -> bool:
+        """Give a retained goal to the task engine and require a verified result."""
+        from core.agency.autonomous_task_engine import get_task_engine
+        from core.constitution import get_constitutional_core
+
+        hierarchy = getattr(self, "goal_hierarchy", None)
+        if hierarchy is None:
+            return False
+        goal = await asyncio.to_thread(hierarchy.get_next_goal)
+        if goal is None:
+            return False
+        source = "legacy_goal_hierarchy"
+        task_id = f"hierarchy:{goal.id}"
+        read_goal = getattr(ServiceContainer.peek("goal_engine", default=None), "get_goal", None)
+        if not callable(read_goal):
+            return False
+        prior = await asyncio.to_thread(read_goal, task_id)
+        resume_plan_id = None
+        if prior:
+            if prior.get("source") != source or prior.get("objective") != goal.description:
+                return False
+            status = prior.get("status")
+            plan_id = prior.get("plan_id")
+            if (status == "completed" and plan_id and prior.get("evidence")
+                    and 0 < prior.get("steps_total", 0) == prior.get("steps_done")):
+                await asyncio.to_thread(hierarchy.mark_complete, goal.id)
+                return True
+            if status in {"completed", "failed", "abandoned"}:
+                return False
+            if plan_id or prior.get("steps_done"):
+                if not plan_id:
+                    return False
+                # Reconcile or resume the precise plan if work may already have started.
+                resume_plan_id = plan_id
+
+        allowed, reason, decision = await get_constitutional_core(self).approve_initiative(
+            f"autonomous_goal_execution:{goal.description}",
+            source="autonomous_volition",
+            urgency=0.78,
+            state=getattr(getattr(self, "state_repo", None), "_current", None),
+        )
+        if not allowed:
+            record_degraded_event(
+                "autonomy", "goal_execution_blocked", detail=goal.id,
+                severity="warning", classification="background_degraded", context={"reason": reason},
+            )
+            return False
+        result = await get_task_engine().execute_goal(
+            goal.description,
+            context={"origin": "autonomous_task_engine", "source": source, "requested_by": "aura",
+                     "autonomous": True, "foreground_request": False, "goal_id": task_id, "task_id": task_id,
+                     "requires_grounded_action": True,
+                     "resume_plan_id": resume_plan_id,
+                     "initiative_preflight": self._initiative_evidence(decision)},
+        )
+        if (not result.succeeded or not result.evidence or not result.plan_id
+                or result.goal != goal.description or not 0 < result.steps_total == result.steps_completed):
+            return False
+        await asyncio.to_thread(hierarchy.mark_complete, goal.id)
+        return True
+
     async def _perform_autonomous_thought(self):
         """Perform a cycle of autonomous thought."""
         try:
@@ -740,41 +754,7 @@ class AutonomyMixin:
                 category="Autonomy",
             )
 
-            # 2. Check Goal Hierarchy (Priority 1)
-            next_goal = None
-            if hasattr(self, "goal_hierarchy") and self.goal_hierarchy:
-                next_goal = self.goal_hierarchy.get_next_goal()
-
-            if next_goal:
-                from core.constitution import get_constitutional_core
-
-                logger.info("AUTONOMOUS GOAL SELECTED: %s", next_goal.description)
-                emitter.emit("Volition", f"Goal: {next_goal.description}", level="info", source="volition_engine")
-                # Force Identity Mode: Reinforce persona in the autonomous trigger
-                anchor = "INTRINSIC IDENTITY ANCHOR: I am Aura. My independent will is acting.\n\n"
-                allowed, reason, _authority_decision = await get_constitutional_core(
-                    self
-                ).approve_initiative(
-                    f"autonomous_goal_execution:{next_goal.description}",
-                    source="autonomous_volition",
-                    urgency=0.78,
-                    state=getattr(getattr(self, "state_repo", None), "_current", None),
-                )
-                if not allowed:
-                    record_degraded_event(
-                        "autonomy",
-                        "goal_execution_blocked",
-                        detail=next_goal.description[:160],
-                        severity="warning",
-                        classification="background_degraded",
-                        context={"reason": reason},
-                    )
-                    return
-                await self.process_user_input_priority(
-                    f"{anchor}Execute Goal: {next_goal.description}",
-                    origin="autonomous_volition",
-                )
-                self.goal_hierarchy.mark_complete(next_goal.id)
+            if await self._advance_hierarchy_goal():
                 self.boredom = 0
                 self._last_thought_time = time.time()
                 return

@@ -61,8 +61,6 @@
   "core/morality/honesty_governor.py:HonestyGovernor.vet_output_deep": 1,
   "core/motivation/aesthetic_critic.py:AestheticCritic.critique_code": 1,
   "core/motivation/aesthetic_critic.py:AestheticCritic.critique_thought": 1,
-  "core/motivation/goal_hierarchy.py:GoalHierarchy.detect_conflicts": 1,
-  "core/motivation/goal_hierarchy.py:GoalHierarchy.propose_subgoals": 1,
   "core/orchestrator/mixins/message_handling.py:MessageHandlingMixin._process_user_input_core": 1,
   "core/orchestrator/mixins/message_handling.py:MessageHandlingMixin._process_user_input_core_response": 2,
   "core/perception/sensory_integration.py:VisionSystem.analyze": 1,

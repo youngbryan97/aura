@@ -967,7 +967,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 plan_id=plan.plan_id, goal=plan.goal, succeeded=False, trace_id=trace_id,
                 summary=str(unbound), steps_completed=0, steps_total=0,
             )
-        if not plan.steps and plan.context.get("not_planned") and _her_own_goal(context) and HER_GOALS_WORKED_BY_HER.value():
+        if (not plan.steps and plan.context.get("not_planned") and _her_own_goal(context)
+                and context.get("requires_grounded_action") is not True and HER_GOALS_WORKED_BY_HER.value()):
             return await _worked_by_her(goal, plan.plan_id, trace_id)
 
         if self._plan_needs_grounding_repair(plan, goal, plan.context):
@@ -1013,6 +1014,15 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 steps_completed=0,
                 steps_total=0,
                 trace_id=trace_id,
+            )
+
+        if context.get("requires_grounded_action") is True and any(
+            step.tool in self.NON_EXECUTING_TOOLS for step in plan.steps
+        ):
+            return TaskResult(
+                plan_id=plan.plan_id, goal=goal, succeeded=False, trace_id=trace_id,
+                summary="The goal needs steps with verified effects.",
+                steps_completed=len(plan.succeeded_steps), steps_total=len(plan.steps),
             )
 
         contract_errors = self._plan_argument_errors(plan)
@@ -1127,6 +1137,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         # Wrap in try/finally so the plan is always cleaned up even if
         # the goal engine write fails — prevents zombie active plans.
         try:
+            if result.succeeded and context.get("requires_grounded_action") is True:
+                plan.context["evidence"] = list(result.evidence)
             await asyncio.to_thread(self._update_state_goals, plan)
             # Mark the associated goal as completed via lifecycle when plan succeeded
             if result.succeeded:
@@ -1332,6 +1344,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
 
     def _requires_grounded_action(self, goal: str, context: dict[str, Any] | None) -> bool:
+        if context and context.get("requires_grounded_action") is True:
+            return True
         # Structured learning bundles are grounded by parsing + memory
         # ingestion. Incidental copied verbs/URLs or stale skill metadata must
         # not turn them into "perform this external action" requests.

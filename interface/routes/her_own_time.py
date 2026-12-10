@@ -428,6 +428,7 @@ def _current_inquiry_views(inquiries: list[tuple[str, Any]]) -> list[dict[str, A
 async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
     """What she is doing on her own time, what she chose it over, and what she has learned of what is worth doing."""
     from core.agency.her_own_time import get_her_own_time, recorded_action_account
+    from core.container import ServiceContainer
 
     hers = get_her_own_time()
     if not await hers.restore():
@@ -435,10 +436,12 @@ async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
     learned = await asyncio.to_thread(hers.chooser.how_she_chooses)
     choices = await asyncio.to_thread(hers.chooser.choices, 30)
     inquiry_views = await asyncio.to_thread(_current_inquiry_views, list(hers.inquiries.items()))
+    hierarchy = ServiceContainer.peek("goal_hierarchy", default=None)
+    priorities = await asyncio.to_thread(hierarchy.get_summary) if hierarchy is not None else None
     return JSONResponse({
         "doing": hers.doing, "before": hers.before, "found": len(hers.found), "learned": learned, "goals": dict(_READ),
         "thoughts": [{**thought, "account": recorded_action_account(thought)}
                      for thought in reversed(hers.thoughts[-8:])],
-        "finding_out": inquiry_views,
+        "finding_out": inquiry_views, "priorities": priorities,
         "choices": [{"at": c.at, "what": c.what, "kind": c.kind, "why": c.says(), "over": c.over[:4], "came": c.came.get("what", ""),
                      "reward": None if c.reward is None or math.isnan(c.reward) else round(c.reward, 3)} for c in reversed(choices)]})

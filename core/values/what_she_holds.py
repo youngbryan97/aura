@@ -49,6 +49,7 @@ __all__ = [
     "declare_what_she_holds",
     "disagreements",
     "may_this_move",
+    "resolve_what_she_holds",
     "what_she_holds",
 ]
 
@@ -218,13 +219,8 @@ def disagreements(claims: Iterable[Claim] | None = None) -> dict[str, tuple[Clai
     }
 
 
-def declare_what_she_holds(claims: Iterable[Claim] | None = None) -> tuple[Value, ...]:
-    """Declare the canonical level of every value she holds. The resolution.
-
-    The strictest claim wins. Nothing becomes easier to change by being
-    mentioned twice, which is the only merge rule that is safe when what is
-    being merged is authority over what may change.
-    """
+def resolve_what_she_holds(claims: Iterable[Claim] | None = None) -> tuple[Value, ...]:
+    """Read the strictest declared level for each value without changing the registry."""
 
     found = tuple(claims) if claims is not None else what_she_holds()
     strictest: dict[str, Claim] = {}
@@ -232,22 +228,23 @@ def declare_what_she_holds(claims: Iterable[Claim] | None = None) -> tuple[Value
         held = strictest.get(claim.name)
         if held is None or claim.level > held.level:
             strictest[claim.name] = claim
-    declared: list[Value] = []
-    the_registry = registry()
+    resolved: list[Value] = []
     for name, claim in sorted(strictest.items()):
         sources = sorted({c.source for c in found if c.name == name})
-        declared.append(
-            the_registry.declare(
-                Value(
-                    name=name,
-                    level=claim.level,
-                    statement=(
-                        f"{claim.because} — held by {', '.join(sources)}"
-                    ),
-                )
+        resolved.append(
+            Value(
+                name=name,
+                level=claim.level,
+                statement=f"{claim.because} — held by {', '.join(sources)}",
             )
         )
-    return tuple(declared)
+    return tuple(resolved)
+
+
+def declare_what_she_holds(claims: Iterable[Claim] | None = None) -> tuple[Value, ...]:
+    """Register the canonical level of every value she holds."""
+    the_registry = registry()
+    return tuple(the_registry.declare(value) for value in resolve_what_she_holds(claims))
 
 
 def may_this_move(name: str, process: str, *, gives_up: str = "") -> Any:

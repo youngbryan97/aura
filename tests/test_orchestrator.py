@@ -2635,33 +2635,99 @@ def safe_set(obj, key, val):
 
 
 @pytest.mark.asyncio
-async def test_perform_autonomous_thought_goal(orchestrator):
-    from core.orchestrator import RobustOrchestrator
+@pytest.mark.parametrize(("succeeded", "verified_steps", "evidence", "finished"), [
+    (True, 2, ["read receipt", "effect receipt"], True),
+    (False, 1, ["read receipt"], False),
+    (True, 2, [], False),
+])
+async def test_autonomous_hierarchy_goal_requires_verified_task_outcome(
+    orchestrator, monkeypatch, succeeded, verified_steps, evidence, finished,
+):
+    from types import SimpleNamespace
 
-    goal_mock = _CallRecorder(description="Clean up database", id="g1")
-    hierarchy_mock = _CallRecorder()
-    hierarchy_mock.get_next_goal.return_value = goal_mock
+    from core.agency.autonomous_task_engine import TaskResult
 
-    orchestrator._handle_incoming_message = _AsyncCallRecorder()
-    orchestrator.process_user_input_priority = _AsyncCallRecorder()
-    orchestrator._last_user_interaction_time = time.time() - 400
-    approval = _CallRecorder()
-    approval.approve_initiative = _AsyncCallRecorder(return_value=(True, "approved", None))
-    with swap.object(
-        RobustOrchestrator,
-        "goal_hierarchy",
-        new_callable=_PropertyRecorder,
-        return_value=hierarchy_mock,
-        create=True,
-    ):
-        with swap("core.thought_stream.get_emitter"):
-            with swap(
-                "core.orchestrator.mixins.autonomy.background_activity_reason", return_value=None
-            ):
-                with swap("core.constitution.get_constitutional_core", return_value=approval):
-                    await orchestrator._perform_autonomous_thought()
-                    hierarchy_mock.mark_complete.assert_called_with("g1")
-                    assert orchestrator.boredom == 0
+    objective = "Read the measurements and calculate their average."
+    goal = SimpleNamespace(description=objective, id="g1")
+    completed = _CallRecorder()
+    orchestrator.goal_hierarchy = SimpleNamespace(get_next_goal=lambda: goal, mark_complete=completed)
+    monkeypatch.setattr(
+        "core.orchestrator.mixins.autonomy.ServiceContainer.peek",
+        lambda *args, **kwargs: SimpleNamespace(get_goal=lambda _: None),
+    )
+    approval = _AsyncCallRecorder(return_value=(True, "approved", SimpleNamespace(will_receipt_id="will-1")))
+    runner = _AsyncCallRecorder(return_value=TaskResult(
+        "plan-1", objective, succeeded, "Task result", "trace-1", verified_steps, 2, evidence,
+    ))
+    monkeypatch.setattr("core.constitution.get_constitutional_core", lambda *_: SimpleNamespace(approve_initiative=approval))
+    monkeypatch.setattr("core.agency.autonomous_task_engine.get_task_engine", lambda: SimpleNamespace(execute_goal=runner))
+
+    async def chat(*args, **kwargs):
+        pytest.fail("An autonomous goal was passed to the user-input lane")
+
+    orchestrator.process_user_input_priority = chat
+    assert await orchestrator._advance_hierarchy_goal() is finished
+    assert approval.await_count == 1
+    args, kwargs = runner.await_args
+    assert args == (objective,)
+    assert kwargs["context"]["goal_id"] == kwargs["context"]["task_id"] == "hierarchy:g1"
+    assert kwargs["context"]["requires_grounded_action"] is True
+    assert kwargs["context"]["initiative_preflight"]["will_receipt_id"] == "will-1"
+    if finished:
+        completed.assert_called_once_with("g1")
+    else:
+        completed.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "evidence", "finished", "resume"), [
+    ("completed", ["effect receipt"], True, False),
+    ("completed", [], False, False),
+    ("failed", ["effect receipt"], False, False),
+    ("blocked", ["effect receipt"], False, True),
+])
+async def test_autonomous_hierarchy_goal_retains_plan_identity(
+    orchestrator, monkeypatch, status, evidence, finished, resume,
+):
+    from types import SimpleNamespace
+
+    from core.agency.autonomous_task_engine import TaskResult
+
+    objective = "Reconcile the receipt and verify the stored total."
+    goal = SimpleNamespace(description=objective, id="g1")
+    completed = _CallRecorder()
+    orchestrator.goal_hierarchy = SimpleNamespace(get_next_goal=lambda: goal, mark_complete=completed)
+    ledger = _CallRecorder(return_value={
+        "source": "legacy_goal_hierarchy",
+        "objective": objective,
+        "plan_id": "stored-plan",
+        "status": status,
+        "evidence": evidence,
+        "steps_total": 2,
+        "steps_done": 2 if status == "completed" else 1,
+    })
+    approval = _AsyncCallRecorder(return_value=(True, "approved", None))
+    runner = _AsyncCallRecorder(return_value=TaskResult(
+        "stored-plan", objective, False, "Awaiting reconciliation", "trace-1", 1, 2, [],
+    ))
+    monkeypatch.setattr(
+        "core.orchestrator.mixins.autonomy.ServiceContainer.peek",
+        lambda *args, **kwargs: SimpleNamespace(get_goal=ledger),
+    )
+    monkeypatch.setattr("core.constitution.get_constitutional_core", lambda *_: SimpleNamespace(approve_initiative=approval))
+    monkeypatch.setattr("core.agency.autonomous_task_engine.get_task_engine", lambda: SimpleNamespace(execute_goal=runner))
+
+    assert await orchestrator._advance_hierarchy_goal() is finished
+    ledger.assert_called_once_with("hierarchy:g1")
+    if finished:
+        completed.assert_called_once_with("g1")
+    else:
+        completed.assert_not_called()
+    if resume:
+        assert runner.await_args.kwargs["context"]["resume_plan_id"] == "stored-plan"
+    else:
+        approval.assert_not_awaited()
+        runner.assert_not_awaited()
 
 
 @pytest.mark.asyncio

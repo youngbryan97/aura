@@ -62,6 +62,11 @@ async def test_task_engine_cognitive_planning_goal_uses_deterministic_plan():
     assert len(plan.steps) == 1
     assert plan.steps[0].tool == "think"
     assert plan.steps[0].success_criterion == "response is non-empty"
+    required = await engine.execute_goal(
+        "Formulate a self-debug plan for a Python script that encounters a RecursionError during deep tree traversal.",
+        context={"requires_grounded_action": True, "requested_by": "aura"},
+    )
+    assert not required.succeeded and required.steps_completed == 0
     llm.think.assert_not_awaited()
 
 

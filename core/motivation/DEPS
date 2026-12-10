@@ -14,12 +14,12 @@ include_rules = [
     "+core.motivation",
 
     # What this package reaches for today.
-    "+core.brain",
     "+core.conation",
     "+core.config",
     "+core.constitution",
     "+core.container",
     "+core.drive_engine",
+    "+core.governance",
     "+core.health",
     "+core.runtime",
     # A reading of her state is never a goal (core/state/readings_of_her.py).

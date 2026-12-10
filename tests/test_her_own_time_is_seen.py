@@ -10,6 +10,8 @@ import pytest
 _STATIC = Path(__file__).resolve().parents[1] / "interface" / "static"
 _HERS = {
     "doing": {"what": "find out more about limpets", "why": "its turns were worth more"}, "before": {}, "found": 1,
+    "priorities": {"values": [{"name": "honesty", "level": "constitutive"}],
+                   "preferences": {"play": 0.8}, "drive_budgets": {"curiosity": 0.25}},
     "learned": {"kinds": {"find_out": {"expected": 0.31, "done": 4}, "tell": {"expected": -0.2, "done": 1}, "goal": {"expected": 0.0, "done": 0}}, "before": -0.1, "lately": 0.2},
     "finding_out": [{"of": "want:limpets", "about": "limpets", "met": 0.5, "done": False, "questions": [
         {"question": "Where does a limpet go <b>at low tide</b>?", "stands": "answered", "answer": "Back to its own scar.", "where": "https://www.example.org/limpets"},
@@ -64,6 +66,7 @@ def test_her_own_time_is_chosen_like_a_work_and_shows_what_she_is_finding_out(tm
         await page.click("[data-work=her-own-time]")
         await page.wait_for_selector(".wb-own-now")
         await page.click(".wb-card[data-of='want:limpets'] summary")
+        await page.get_by_text("Values and motivations", exact=True).click()
         seen = await page.evaluate("""() => ({ text: document.querySelector('.wb-log').innerText, title: document.querySelector('.wb-title').textContent,
           links: [...document.querySelectorAll('.wb-log a')].map((a) => a.href), bold: document.querySelectorAll('.wb-log b').length,
           foot: getComputedStyle(document.querySelector('.wb-foot')).display, canvas: getComputedStyle(document.querySelector('.wb-canvas')).display,
@@ -81,6 +84,7 @@ def test_her_own_time_is_chosen_like_a_work_and_shows_what_she_is_finding_out(tm
     assert seen["title"] == "Her own time" and seen["state"] == "Doing something"
     assert "Where does a limpet go <b>at low tide</b>?" in seen["text"] and seen["bold"] == 0, "what she asked is shown as words"
     assert "Back to its own scar." in seen["text"] and "1 of 3 answered" in seen["text"] and "She did not establish an answer." in seen["text"]
+    assert all(text in seen["text"] for text in ("Honesty", "constitutive", "Play", "Curiosity", "25% remaining"))
     assert seen["links"] == ["https://www.example.org/limpets"]
     assert "+0.90" in seen["text"] and "−0.40" in seen["text"] and "Finding out" in seen["text"]
     assert seen["foot"] == "none" and seen["canvas"] == "none" and streamed == [], "it is no work, and is asked for as none"

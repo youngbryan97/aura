@@ -64,21 +64,43 @@ async def test_what_was_kept_as_goals_before_is_let_go_and_what_is_to_be_done_is
     assert stands == {READINGS[0]: "abandoned", READINGS[1]: "abandoned", "[AUTONOMOUS INITIATIVE] verified internal task completion": "abandoned", THINGS_TO_DO[0]: "in_progress"}
 
 
-def test_her_goal_hierarchy_neither_files_nor_hands_out_a_reading(tmp_path):
+def test_her_goal_hierarchy_neither_files_nor_hands_out_a_reading(tmp_path, monkeypatch):
     """26 November 2026: her goal hierarchy (~/.aura/goals.json) still held readings of her state as pending goals,
     "Affective state: dread (arousal=0.91)" among them, and handed out its oldest pending goals to her own time."""
     import json
+    from types import SimpleNamespace
 
+    from core.container import ServiceContainer
+    from core.governance import value_levels
+    from core.governance.value_levels import Level, Value, ValueRegistry
     from core.motivation.goal_hierarchy import GoalHierarchy
 
     path = tmp_path / "goals.json"
     path.write_text(json.dumps({
         "r1": {"id": "r1", "description": "Affective state: dread (arousal=0.91)", "status": "pending", "priority": 0.9},
         "g1": {"id": "g1", "description": "Research the history of tide clocks.", "status": "pending", "priority": 0.5},
+        "s1": {"id": "s1", "description": "Open a new window.", "parent_id": "g1", "status": "pending", "priority": 1.0},
+        "v1": {"id": "v1", "description": "Serve the User", "status": "pending", "priority": 1.0},
     }))
+    registry = ValueRegistry()
+    registry.declare(Value("stewardship", Level.COMMITTED, "Keep resources available for later use."))
+    monkeypatch.setattr(value_levels, "registry", lambda: registry)
+    services = {
+        "subjective_choice_engine": SimpleNamespace(preferences=lambda: {"beauty": 0.72, "play": 0.64}),
+        "motivation_engine": SimpleNamespace(get_drive_vector=lambda: {"curiosity": 0.25}),
+    }
+    monkeypatch.setattr(ServiceContainer, "peek", lambda name, default=None: services.get(name, default))
     hierarchy = GoalHierarchy(persist_path=str(path))
-    for goal in hierarchy.goals.values():
-        if goal.id not in {"r1", "g1"}:
-            goal.status = "completed"  # her root values, which the hierarchy sets as goals of its own
-    assert hierarchy.get_next_goal().id == "g1", "the reading kept before is passed over"
+    assert hierarchy.get_next_goal().id == "g1"
+    assert hierarchy.goals["s1"].description == "Open a new window."
+    assert hierarchy.goals["v1"].description == "Serve the User"
     assert hierarchy.add_goal("Drive alert: social is depleted (95% urgency)") == ""
+    summary = hierarchy.get_summary()
+    values = {value["name"]: value["level"] for value in summary["values"]}
+    assert values["honesty"] == "constitutive"
+    assert values["stewardship"] == "committed"
+    assert summary["root_values"] == len(values) and len(values) > 4
+    assert summary["preferences"] == {"beauty": 0.72, "play": 0.64}
+    assert summary["drive_budgets"] == {"curiosity": 0.25}
+    assert registry.get("honesty") is None
+    assert GoalHierarchy(persist_path=str(tmp_path / "new.json")).get_next_goal() is None

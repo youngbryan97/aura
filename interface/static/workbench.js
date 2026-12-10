@@ -89,6 +89,16 @@
   const asked = (q) => `<li class="${{ answered: 'ok', partly: 'ok part' }[q.stands] || (q.stands === 'let go' ? 'no' : 'open')}">${icon({ answered: 'ok', partly: 'ok', 'let go': 'no' }[q.stands] || 'asks')}<span>${esc(q.question)}${q.answer ? `<div class="wb-answer">${esc(q.answer)}${/^https?:/.test(q.where || '') ? ` <a href="${esc(q.where)}" target="_blank" rel="noopener noreferrer">${esc(site(q.where))}</a>` : ''}</div>` : q.stands === 'let go' ? '<div class="wb-why">She did not establish an answer.</div>' : ''}</span></li>`;
   // What she does is said as she would begin a sentence of it.
   const up = (t) => { t = String(t || ''); return t ? t[0].toUpperCase() + t.slice(1) : t; };
+  function ownPriorities(priorities) {
+    const label = (name) => esc(up(name.replace(/_/g, ' ')));
+    const values = (priorities.values || []).map(({ name, level }) => `<li>${label(name)} <span class="wb-why">${esc(level)}</span></li>`);
+    const preferences = Object.entries(priorities.preferences || {}).sort((a, b) => b[1] - a[1]).map(([name]) => label(name));
+    const budgets = Object.entries(priorities.drive_budgets || {}).map(([name, level]) => `<li>${label(name)} <span class="wb-why">${Math.round(level * 100)}% remaining</span></li>`);
+    if (!values.length && !preferences.length && !budgets.length) return '';
+    const list = (title, items) => items.length ? `<h4>${title}</h4><ul class="wb-plain">${items.join('')}</ul>` : '';
+    return `<details class="wb-card" data-of="own-priorities"><summary>${icon('layer')}<span class="wb-card-name">Values and motivations</span><span class="wb-chev">${icon('chevron')}</span></summary><div class="wb-card-in">
+      ${list('Values', values)}${preferences.length ? `<h4>Preferences</h4><p>${preferences.join(', ')}</p>` : ''}${list('Drive budgets', budgets)}</div></details>`;
+  }
   function ownTime(h) {
     const b = h.before || {}, now = h.doing && h.doing.what ? `<div class="wb-own-now"><span class="wb-spin"></span><div><strong>${esc(up(h.doing.what))}</strong></div></div>`
       : `<div class="wb-own-now">${icon('hold')}<div><strong>At rest</strong>${b.what ? `<div class="wb-why">Last: ${esc(up(b.what))}${b.came ? `. ${esc(b.came)}` : ''}</div>` : ''}</div></div>`;
@@ -101,7 +111,7 @@
       const account = t.account ? `<details class="wb-why"><summary>What happened</summary><p>${esc(t.account)}</p></details>` : '';
       return `<div class="wb-her-view"><div class="wb-her-head">${icon('eye')}<span class="wb-card-name">${esc(up(t.of))}</span><span class="wb-about">${clock(t.at)}${t.worth == null ? '' : ' ' + signed(t.worth)}</span></div><div class="wb-says">${prose(t.thinks)}</div>${account}</div>`;
     }).join('');
-    return now + part('Finding out', finding) + part('Reflections', thought) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
+    return now + part('Finding out', finding) + ownPriorities(h.priorities || {}) + part('Reflections', thought) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };
   const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete' };
