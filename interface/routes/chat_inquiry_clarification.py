@@ -394,17 +394,12 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
         )
         if recent and recent[-1].get("exchange_id"):
             prior = recent[-1]
-            # A repeat can carry an earlier public query. Other exchanges
-            # have no evidence of a topic admitted to a public source.
+            # Rebind the same-session antecedent in the current catalog.
+            # Carry its complete source contract into the new read.
             earlier = await asyncio.to_thread(_bound_inquiries, str(prior.get("user") or ""))
-            if len(earlier) == 1:
-                name, registration, identity, arguments, gap = earlier[0]
-                query_contract = _query_field(registration, "auraOptionalInquirySource")
-                if identity == "public_web" and arguments is not None and query_contract:
-                    query_name, _ = query_contract
-                    if query_name in arguments:
-                        bound = [(name, registration, identity, {query_name: arguments[query_name]}, gap)]
-                        reference_exchange = str(prior["exchange_id"])
+            if len(earlier) == 1 and earlier[0][3] is not None:
+                bound = earlier
+                reference_exchange = str(prior["exchange_id"])
         if not bound:
             question = "What would you like Aura to search for?"
             sources = tuple(_source_registrations("auraOptionalInquirySource"))

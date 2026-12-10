@@ -1527,12 +1527,18 @@ def test_fronted_resource_and_ordered_replacement_bind_as_one_effect():
 
 
 @pytest.mark.asyncio
-async def test_referential_inquiry_requires_a_same_session_public_query(monkeypatch):
+async def test_referential_inquiry_reuses_the_complete_same_session_source_contract(monkeypatch, tmp_path):
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.skills.local_reference import LocalReferenceSearchSkill
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_capability_inventory, chat_memory_state, chat_no_reply
 
     web = _registration(EnhancedWebSearchSkill)
-    _registry(monkeypatch, web)
+    library = _registration(LocalReferenceSearchSkill)
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Dunes", "Wind moves sand.", "Field Archive")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    _registry(monkeypatch, web, library)
     history = []
     calls = []
 
@@ -1566,6 +1572,17 @@ async def test_referential_inquiry_requires_a_same_session_public_query(monkeypa
         receipt, = [row for row in outcome.receipts() if row["kind"] == "inquiry_arguments_bound"]
         assert receipt["payload"]["query_from_exchange"] == "owned-referent"
     assert calls == [(web.name, {"query": "coastal dune restoration"})]
+
+    history[-1]["user"] = "From the Field Archive, find 2 entries on `coastal dune restoration`."
+    with _owned_turn("local-repeat"), bind_turn(TurnOutcome()) as outcome:
+        result = await clarification.run_bound_inquiry("Search that")
+        assert json.loads(result.body)["status"] == "replay_effect_intercepted"
+        receipt, = [row for row in outcome.receipts() if row["kind"] == "inquiry_arguments_bound"]
+        assert receipt["payload"]["source"] == "local_corpus"
+        assert receipt["payload"]["query_from_exchange"] == "owned-referent"
+    assert calls[-1] == (library.name, {
+        "query": "coastal dune restoration", "limit": 2, "collection": "Field Archive",
+    })
 
 
 @pytest.mark.asyncio
