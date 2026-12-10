@@ -111,7 +111,10 @@ def test_what_puts_an_act_down_says_nothing_and_does_not_undo_what_came_of_it(tm
 def test_somebody_who_answers_what_she_told_them_makes_it_one_act(tmp_path):
     from core.agency.her_own_time import HerOwnTime
 
+    from core.runtime.lockdep import checked_lock
+
     hers = HerOwnTime.__new__(HerOwnTime)
+    hers._lock = checked_lock("agency.her_own_time")
     hers.chooser, chosen = WhatSheDoesNext(tmp_path / "x.json"), _chosen(1.0, "tell")
     hers.chooser._choices.append(chosen)
     hers.chooser.learn(chosen, CameOf(got=0.5, worth=0.5, seconds=62.0))
