@@ -2324,6 +2324,8 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Install the plotkit package, please.",
         "Can you get the plotkit package installed?",
         "I need the plotkit library installed.",
+        "Install the Python package `plotkit`.",
+        "Please install the `plotkit` package.",
     ):
         assert bind_registered_command(registration, said) == ({"package_name": "plotkit"}, "install", "")
     for said in (
@@ -2338,6 +2340,9 @@ def test_package_setup_projects_a_named_outcome_in_its_declared_environment(monk
         "Set up plotkit for Java.",
         "Set up plotkit.",
         "Run `pip install plotkit` if the remote machine is ready.",
+        "Don't install the Python package `plotkit`.",
+        "Install the Java package `plotkit`.",
+        "Install the Python package `plotkit` on a different machine.",
     ):
         assert bind_registered_command(registration, said)[0] is None
 

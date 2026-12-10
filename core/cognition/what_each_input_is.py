@@ -2618,14 +2618,14 @@ def _prenominal_resource_name(
 
 
 def _declared_resource_operand(
-    said: str, operation: str, role: ArgumentRole, info: Any,
+    said: str, operation: str, role: ArgumentRole, info: Any, *, grammar: str = PARSER,
 ) -> tuple[Held | None, bool]:
     """Read a named typed resource, or retain the requested resource as open."""
     from core.language.concepts import object_class_of
 
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
-    doc, ahead = _read_as_asked(plain)
+    doc, ahead = _read_as_asked(plain, grammar=grammar)
     if doc is None or len(tuple(doc.sents)) != 1:
         return None, False
     root = next(doc.sents).root
@@ -2643,12 +2643,19 @@ def _declared_resource_operand(
     covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
     covered.update(word.i for word in noun.children if word.dep_ == "det"
                    or (word.dep_ in {"amod", "compound"} and word.lemma_.casefold() in environments))
-    # The exact quoted name may be attached as an appositive or as a second
-    # complement of the action. Accept the latter only at the noun boundary.
-    names = [(word, written[index]) for word in root.sent
-             if (index := begins.get(word.idx - ahead)) is not None and written[index][0] == "quoted words"
-             and word.head in {root, noun} and word.dep_ in {"appos", "dobj", "obj", "oprd"}
-             and word.i > noun.i and all(child.dep_ == "det" and child.head == word for child in doc[noun.i + 1:word.i])]
+    # Either an adjacent appositive or an adjacent identifying modifier
+    # ties the literal to the role noun. Every other word still needs coverage.
+    names = []
+    for word in root.sent:
+        index = begins.get(word.idx - ahead)
+        if index is None or written[index][0] != "quoted words":
+            continue
+        follows_role = (word.i > noun.i and word.head in {root, noun}
+                        and word.dep_ in {"appos", "dobj", "obj", "oprd"}
+                        and all(child.dep_ == "det" and child.head == word for child in doc[noun.i + 1:word.i]))
+        identifies_role = word.i + 1 == noun.i and word.head == noun and word.dep_ in {"compound", "amod"}
+        if follows_role or identifies_role:
+            names.append((word, written[index]))
     if len(names) == 1:
         word, (_, value, begin, end) = names[0]
         covered.update((word.i, *(part.i for part in word.children if part.dep_ == "det")))
@@ -2704,6 +2711,12 @@ def bind_named_command(
     described_operand = False
     if result is None and not instrumented and not explicit:
         result, described_operand = _declared_resource_operand(said, operation, roles[0], info)
+        if result is None and sum(sort == "quoted words" for sort, *_ in _written_in(said)) == 1:
+            # The protected literal is unchanged. A second grammar may
+            # recover its nominal attachment, which still has to cover the
+            # full request and resolve to a current typed identity.
+            result, recognized = _declared_resource_operand(said, operation, roles[0], info, grammar=LARGE)
+            described_operand |= recognized
     if result is not None or instrumented or described_operand:
         at = None
     elif explicit:
