@@ -160,6 +160,8 @@ class OpenQuestion:
     #: telling met again in a later round of research is the same telling, and is not weighed twice.
     told: list[dict[str, str]] = field(default_factory=list)
     evidence_schema: int = 2
+    research_rounds: int = 0
+    suspension_reason: str = ""
 
     def age_days(self) -> float:
         return (time.time() - self.opened_at) / 86400
@@ -172,6 +174,8 @@ class OpenQuestion:
     def to_context_snippet(self, reliability: dict[str, list[int]] | None = None) -> str:
         standing = possible_answers(self)
         parts = [f"OPEN INQUIRY: {self.question}", f"  Status: {self.status}"]
+        if self.suspension_reason:
+            parts.append(f"  Research paused: {self.suspension_reason}")
         if standing:
             # The candidate set is open. Normalized weights over supplied
             # candidates are conditional on that set, even after calibration.
@@ -550,7 +554,7 @@ class InquiryEngine:
         eligible = (
             q for q in self._questions
             if q.status in {"open", "forming", "contested"}
-            and q.research_attempts < self.MAX_RESEARCH_ATTEMPTS
+            and max(q.research_attempts, q.research_rounds) < self.MAX_RESEARCH_ATTEMPTS
         )
         return max(eligible, key=lambda q: q.urgency * q.freshness(), default=None)
 
@@ -612,7 +616,7 @@ class InquiryEngine:
         await self._reconcile_verified_disputes()
         q = min(
             (q for q in self._questions if q.status == "open"
-             and q.research_attempts < self.MAX_RESEARCH_ATTEMPTS),
+             and max(q.research_attempts, q.research_rounds) < self.MAX_RESEARCH_ATTEMPTS),
             key=lambda item: (item.last_research_at, -item.urgency),
             default=None,
         )
@@ -636,6 +640,10 @@ class InquiryEngine:
                 if q.opposing_readings != readings[q.id]:
                     q.opposing_readings = readings[q.id]
                     q.research_attempts = 0
+                    q.research_rounds = 0
+                    if q.suspension_reason:
+                        q.status = "open"
+                        q.suspension_reason = ""
                     changed = True
                 continue
             answer = await off_the_loop(checked_answer, q.question)
@@ -664,6 +672,8 @@ class InquiryEngine:
             await off_the_loop(self._save)
 
     async def _research_question(self, q: OpenQuestion) -> None:
+        if q.status == "suspended" or max(q.research_attempts, q.research_rounds) >= self.MAX_RESEARCH_ATTEMPTS:
+            return
         question = q.question
         try:
             answer = await off_the_loop(checked_answer, question)
@@ -685,6 +695,7 @@ class InquiryEngine:
             reads, answer = (), None
         if self._get_by_id(q.id) is not q or q.question != question:
             return
+        q.research_rounds = max(q.research_attempts, q.research_rounds) + 1
         q.last_research_at = time.time()
         if answer is not None and answer.matches(question):
             self._settle_checked_question(q, answer)
@@ -701,6 +712,13 @@ class InquiryEngine:
                 ]}
                 for read in reads
             ]
+        if q.status != "settled" and q.research_rounds >= self.MAX_RESEARCH_ATTEMPTS:
+            q.status = "suspended"
+            q.suspension_reason = (
+                "The independent sources did not establish a checked answer."
+                if reads and all(read.completed for read in reads)
+                else "The research budget ended with source observations unavailable."
+            )
         await off_the_loop(self._save)
 
     # ─── Seeding ─────────────────────────────────────────────────────────────
@@ -725,7 +743,7 @@ class InquiryEngine:
         """Keep only MAX_ACTIVE questions. Suspend lowest-urgency ones."""
         if len(self._questions) <= self.MAX_ACTIVE:
             return
-        sorted_q = sorted(self._questions, key=lambda q: q.urgency, reverse=True)
+        sorted_q = sorted(self._questions, key=lambda q: (q.status != "suspended", q.urgency), reverse=True)
         keep    = sorted_q[:self.MAX_ACTIVE]
         suspend = sorted_q[self.MAX_ACTIVE:]
         for q in suspend:
@@ -811,6 +829,11 @@ class InquiryEngine:
         )
         if "last_research_at" not in payload:
             question.research_attempts = 0
+        question.research_rounds = max(question.research_attempts, int(payload.get("research_rounds", 0) or 0))
+        question.suspension_reason = str(payload.get("suspension_reason") or "")[:240]
+        if question.status == "open" and question.research_rounds >= self.MAX_RESEARCH_ATTEMPTS:
+            question.status = "suspended"
+            question.suspension_reason = "The research budget ended before an answer could be checked."
         local_reads = payload.get("local_reads", [])
         if isinstance(local_reads, list):
             question.local_reads = [item for item in local_reads if isinstance(item, dict)]
@@ -944,15 +967,17 @@ class InquiryEngine:
                 logger.debug("Skipped invalid settled inquiry: %s", exc)
 
     def get_status(self) -> dict[str, Any]:
+        active = [q for q in self._questions if q.status in {"open", "forming", "contested"}]
         return {
-            "active_questions": len(self._questions),
+            "active_questions": len(active),
+            "suspended_questions": sum(q.status == "suspended" for q in self._questions),
             "settled":          sum(q.answer_evidence is not None and q.answer_evidence.matches(q.question) for q in self._settled),
-            "most_urgent":      self._questions[0].question[:60] if self._questions else None,
+            "most_urgent":      max(active, key=lambda q: q.urgency).question[:60] if active else None,
             "avg_confidence":   round(
-                sum(q.confidence for q in self._questions) / max(1, len(self._questions)), 2
+                sum(q.confidence for q in active) / max(1, len(active)), 2
             ),
-            "told_claims_open": sum(q.id.startswith(_TOLD_ID_PREFIX) for q in self._questions),
-            "her_wonderings_open": sum(q.id.startswith(_WONDERED_ID_PREFIX) for q in self._questions),
+            "told_claims_open": sum(q.id.startswith(_TOLD_ID_PREFIX) for q in active),
+            "her_wonderings_open": sum(q.id.startswith(_WONDERED_ID_PREFIX) for q in active),
             "how_often_each_source_was_right": {
                 where: {"right": right, "of": of} for where, (right, of, *_) in self._reliability_record().items()
             },

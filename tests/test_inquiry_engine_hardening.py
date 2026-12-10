@@ -144,6 +144,50 @@ def test_local_read_cannot_settle_a_question(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source_status", ["empty", "unavailable"])
+async def test_inquiry_stops_spending_its_budget_and_remembers_why(monkeypatch, tmp_path, source_status):
+    from core.cognition.asking_her_sources import LIBRARY, MEMORY, SourceRead
+    from core.epistemics import inquiry_engine as module
+
+    engine = _blank_engine(tmp_path)
+    question = engine.open_question("How did the landslide begin?", "geology")
+    monkeypatch.setattr(engine, "MAX_RESEARCH_ATTEMPTS", 2)
+    monkeypatch.setattr(module, "checked_answer", lambda _: None)
+    monkeypatch.setattr(module, "_held_publications", lambda _: [])
+    monkeypatch.setattr(module, "checked_passage_answer", lambda *_: None)
+    monkeypatch.setattr(module, "_local_publications", lambda *_: [])
+    calls = []
+
+    async def reconcile():
+        return None
+
+    async def read_locally(asked):
+        calls.append(asked)
+        return tuple(SourceRead(source, source_status, time.time()) for source in (LIBRARY, MEMORY))
+
+    monkeypatch.setattr(engine, "_reconcile_verified_disputes", reconcile)
+    monkeypatch.setattr(module, "read_local_sources", read_locally)
+    await engine._research_once()
+    assert question.status == "open"
+    await engine._research_once()
+    assert question.status == "suspended"
+    assert question.research_rounds == 2
+    assert question.research_attempts == (2 if source_status == "empty" else 0)
+    assert question.answer_evidence is None
+    assert question.suspension_reason
+    assert engine.get_status()["active_questions"] == 0
+    assert engine.get_status()["suspended_questions"] == 1
+
+    engine._questions.clear()
+    engine._load()
+    [restored] = engine._questions
+    assert restored.suspension_reason == question.suspension_reason
+    await engine._research_once()
+    assert engine.get_active_question() is None
+    assert calls == [question.question, question.question]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("second_kind", ["independent", "canonical_copy", "stale", "unproven"])
 async def test_inquiries_check_the_original_publications_after_library_reload(tmp_path, monkeypatch, second_kind):
     from core.agency.her_inquiries import Inquiry, Question
