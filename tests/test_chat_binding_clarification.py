@@ -374,14 +374,25 @@ async def test_registered_group_keeps_denied_and_incomplete_actions_out_of_dispa
 
 
 @pytest.mark.asyncio
-async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(monkeypatch):
+@pytest.mark.parametrize("property_question", [False, True])
+async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(monkeypatch, property_question):
+    from typing import Annotated
+
     from core.ethics.conscience import Verdict
+    from core.runtime.argument_types import ArgumentType, ClauseContent, OperationObservation
     from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
     from core.security.defensive_runtime import IngressDecision
     from interface.routes import chat, chat_capability_inventory, chat_operation_continuation
     from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
 
-    capability = DeviceEnergy()
+    class EnergyReading(DeviceEnergy.input_model):
+        device: Annotated[str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
+                          OperationObservation("energy", "estimate")]
+
+    class DeviceReading(DeviceEnergy):
+        input_model = EnergyReading
+
+    capability = DeviceReading() if property_question else DeviceEnergy()
     registration = _registration(capability, "pure_compute")
     registry = _registry(monkeypatch, registration)
     monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: registry)
@@ -405,7 +416,8 @@ async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(mon
         return response.status_code, json.loads(response.body)
 
     first_key = "continuation-first-question"
-    _, pending = await submit("Estimate 'pump'.", first_key)
+    question = "What is the energy of 'pump'?" if property_question else "Estimate 'pump'."
+    _, pending = await submit(question, first_key)
     assert pending["binding_continuation"]["observed"] == {"command": "estimate", "device": "pump"}
     assert pending["binding_missing"] == ["interval_s"] and calls == []
 
@@ -911,7 +923,9 @@ def test_elapsed_limit_is_owned_by_the_fetch_and_survives_document_prefetch():
 def test_property_questions_use_registered_observations_across_domains():
     from typing import Annotated
 
+    from core.cognition.invoking_herself import observe_read_arguments
     from core.runtime.argument_types import ArgumentType, ClauseContent, OperationObservation
+    from core.runtime.pending_arguments import PendingArguments
     from core.skills.http_request import HttpRequestSkill
     from interface.routes.chat_bound_operation import _read_operations
     from tests.fixtures.binder_transfer_capabilities import MaterialCut, PanelGeometry
@@ -919,6 +933,7 @@ def test_property_questions_use_registered_observations_across_domains():
     class PanelObservation(MaterialCut):
         panel: Annotated[
             str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, OperationObservation("width", "measure"),
+            OperationObservation("span", "trim"),
         ]
 
     class PanelWithObservation(PanelGeometry):
@@ -934,20 +949,30 @@ def test_property_questions_use_registered_observations_across_domains():
         (reading,) = _read_operations(said, catalog)
         assert reading.name == capability and reading.effect_scope == "read_only"
         assert args.items() <= reading.arguments.items()
+    question = "What is the span of 'cedar panel'?"
+    (partial,) = _read_operations(question, catalog)
+    assert partial.arguments is None and partial.pending is not None
+    assert partial.pending.operation == "trim"
+    assert partial.pending.observed == {"action": "trim", "panel": "cedar panel"}
+    assert partial.pending.missing == {"margin_mm"}
+    arguments, gap = observe_read_arguments(catalog[PanelWithObservation.name], question)
+    assert arguments is None and isinstance(gap, PendingArguments) and gap == partial.pending
     for said in (
         f"What were the headers of {resource}?",
         f"What are the headers of {resource} and {resource}/alternate?",
         f"What are the headers of {resource} if it is up?",
         f"What is the body of {resource}?",
         "What is the width of 'cedar panel' after trimming it?",
+        "What is the span of 'cedar panel' before selling it?",
     ):
-        assert all(reading.arguments is None for reading in _read_operations(said, catalog))
+        assert all(reading.arguments is None and reading.pending is None for reading in _read_operations(said, catalog))
 
     class PanelWithEffect(PanelWithObservation):
-        ACTION_EFFECT_SCOPES = PanelWithObservation.ACTION_EFFECT_SCOPES | {"measure": "external_io"}
+        ACTION_EFFECT_SCOPES = {"measure": "external_io", "trim": "external_io"}
 
     unsafe = _registration(PanelWithEffect, "external_io")
     assert not _read_operations("What is the width of 'cedar panel'?", {unsafe.name: unsafe})
+    assert not _read_operations(question, {unsafe.name: unsafe})
 
 
 @pytest.mark.asyncio

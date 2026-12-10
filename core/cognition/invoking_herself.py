@@ -468,7 +468,9 @@ def observe_read_arguments(
     if not operation_contract:
         return None, ""
     scopes = frozenset(scope for scope in declared_action_scopes(target).values() if within_scope(scope, "read_only"))
-    return _bind_scoped_operation_arguments(meta, target, request, scopes)
+    pending: list[PendingArguments] = []
+    args, detail = _bind_scoped_operation_arguments(meta, target, request, scopes, on_pending=pending.append)
+    return args, pending[0] if len(pending) == 1 else detail
 
 
 def bind_scoped_operation_arguments(
@@ -600,7 +602,12 @@ def _bind_scoped_operation_arguments(
 ) -> tuple[dict[str, Any] | None, str]:
     from core.cognition.operation_observations import bind_operation_observation
     from core.cognition.what_each_input_is import bind_exact_operation_request
-    from core.skills.action_scope import action_field_and_default, declared_action_name, declared_action_scopes
+    from core.runtime.pending_arguments import PendingArguments
+    from core.skills.action_scope import (
+        action_field_and_default,
+        declared_action_name,
+        declared_action_scopes,
+    )
 
     declared = declared_action_scopes(target)
     admitted = {operation for operation, scope in declared.items() if scope in scopes}
@@ -612,6 +619,10 @@ def _bind_scoped_operation_arguments(
     selector, _ = action_field_and_default(target)
     read_operations = {action for action in admitted if declared[action] in {"read_only", "pure_compute"}}
     observed = bind_operation_observation(form, request, selector=selector, eligible=read_operations) if selector else None
+    if isinstance(observed, PendingArguments):
+        if on_pending is not None:
+            on_pending(observed)
+        return None, observed.question
     detail = ""
     if observed is None:
         observed, detail = bind_exact_operation_request(

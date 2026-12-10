@@ -19,6 +19,7 @@ from core.cognition.what_each_input_is import (
     requested_predicates,
 )
 from core.runtime.argument_types import OperationObservation, operation_argument_contracts
+from core.runtime.pending_arguments import PendingArguments
 
 
 def declared_operation_observations(
@@ -35,11 +36,13 @@ def declared_operation_observations(
     return tuple(
         (field, rule) for field, rule in declarations
         if (contract := contracts.get(rule.operation)) is not None
-        and not contract.required - {field} and field not in contract.inactive
+        and field != selector and field not in contract.inactive
     )
 
 
-def bind_operation_observation(form: type, said: str, *, selector: str, eligible: Collection[str]) -> Inputs | None:
+def bind_operation_observation(
+    form: type, said: str, *, selector: str, eligible: Collection[str],
+) -> Inputs | PendingArguments | None:
     """Read the present property of one literally named operand."""
     declarations = declared_operation_observations(form, selector, eligible)
     if not declarations:
@@ -83,9 +86,14 @@ def bind_operation_observation(form: type, said: str, *, selector: str, eligible
     valid, value = _could_be(observed, info, _semantic_type(info))
     if not valid:
         return None
+    given = {selector: rule.operation, field: value}
+    missing = operation_argument_contracts(form, selector)[rule.operation].required - given.keys()
+    if missing:
+        names = ", ".join(name.replace("_", " ") for name in sorted(missing))
+        return PendingArguments(rule.operation.casefold(), given, frozenset(missing), f"What should Aura use for {names}?")
     property_span = (_back(written, property_words[0].idx - ahead), _back(written, subject.idx + len(subject.text) - ahead))
     return Inputs(
-        given={selector: rule.operation, field: value},
+        given=given,
         came_from={
             selector: Held(rule.operation, "operation", "observed property", observed.source, property_span,
                            utterance_digest=digest),
