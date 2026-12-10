@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -10,6 +11,9 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.cognition.invoking_herself import result_form_of
+from core.runtime.argument_types import OperationObservation
+from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.pending_arguments import PendingArguments
 from core.runtime.tool_result_contracts import literal_tool_output
 from interface.routes.chat_http_shapes import OperationOutput
@@ -25,6 +29,7 @@ class _OperationReading:
     gap: str
     pending: PendingArguments | None = None
     inquiry_source: str = ""
+    observation: OperationObservation | None = None
 
 
 def _read_operations(said: str, catalog: Mapping[str, Any]) -> list[_OperationReading]:
@@ -114,14 +119,22 @@ def _read_scoped_operation(name: str, registration: Any, form: type, said: str) 
         return (_OperationReading(name, registration, partial.operation, None, None, partial.question, partial)
                 if partial is not None else None)
     pending: list[PendingArguments] = []
+    observations: list[OperationObservation] = []
     arguments, gap = bind_scoped_operation_arguments(
         registration, said, scopes=_SCOPED_OPERATION_EFFECTS, on_pending=pending.append,
+        on_observation=observations.append,
     )
     if arguments is None and not gap and not pending:
         return None
     operation = declared_action_name(target, arguments) if arguments is not None else ""
+    observation = observations[0] if observations else None
+    if observation is not None and (
+        (output := result_form_of(registration)) is None or observation.result_field not in output.model_fields
+    ):
+        return _OperationReading(name, registration, operation, None, None,
+                                 f"The capability has no validated result field for {observation.label}.")
     return _OperationReading(name, registration, operation, scopes.get(operation), arguments, gap,
-                             pending[0] if len(pending) == 1 else None)
+                             pending[0] if len(pending) == 1 else None, observation=observation)
 
 
 def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, body_limit: int) -> OperationOutput:
@@ -155,6 +168,44 @@ def _inbox_output(arguments: Mapping[str, Any], result: Mapping[str, Any], *, bo
         if entries:
             text += "\n\n" + literal_tool_output("\n".join(entries))
     return OperationOutput(text, complete)
+
+
+def _observed_property_output(
+    said: str, reading: _OperationReading, result: Mapping[str, Any], *, verified: bool, body_limit: int,
+    text: str | None = None,
+) -> OperationOutput:
+    from core.runtime.turn_outcome import current_turn
+
+    observation = reading.observation
+    if observation is None:
+        raise ValueError("the call did not ask for a declared property")
+    field = observation.result_field
+    output = result_form_of(reading.registration)
+    missing = OperationOutput(f"The capability did not return a verified {observation.label}.")
+    if not verified or output is None or field not in result or field not in output.model_fields:
+        return missing
+    try:
+        supplied = {name: result[name] for name in output.model_fields if name in result}
+        observed = output.model_validate(supplied, strict=True)
+        value = observed.model_dump(mode="json", include={field}).get(field)
+        if value is None:
+            return missing
+        projection = {field: value}
+        rendered = text if text is not None else literal_tool_output(json.dumps(projection, ensure_ascii=False))
+        value_digest = canonical_request_hash(projection)
+        argument_digest = canonical_request_hash(reading.arguments or {})
+    except ValueError:
+        return missing
+    if len(rendered) > body_limit:
+        return OperationOutput(f"The observed {observation.label} exceeds the display limit.")
+    if (turn := current_turn()) is not None:
+        turn.record_receipt("operation_property_observed", {
+            "capability": reading.name, "operation": reading.operation, "property": observation.label,
+            "result_field": field, "result_digest": value_digest, "argument_digest": argument_digest,
+            "utterance_digest": sha256(said.encode()).hexdigest(),
+            "result_schema": canonical_request_hash(output.model_json_schema()),
+        })
+    return OperationOutput(rendered, True)
 
 
 async def execute_bound_operation(said: str, reading: _OperationReading, *, body_limit: int = 12_000) -> OperationOutput:
@@ -204,6 +255,8 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
         return _inbox_output(arguments, result, body_limit=body_limit)
     complete = result.get("effect_verified") is True
     terminal_view = None
+    if reading.observation is not None and name != HttpRequestSkill.name:
+        return _observed_property_output(said, reading, result, verified=complete, body_limit=body_limit)
     if name == HttpRequestSkill.name:
         if http is None:
             return OperationOutput("The request returned without an HTTP status.", status="operation_unverified")
@@ -222,6 +275,8 @@ async def execute_bound_operation(said: str, reading: _OperationReading, *, body
             body_limit=body_limit if read_only and operation != "head" else 0,
             mutation_unverified=not read_only and not complete, show_headers=operation == "head",
         )
+        if reading.observation is not None and complete:
+            return _observed_property_output(said, reading, result, verified=True, body_limit=body_limit, text=text)
     elif complete and name == SovereignTerminalSkill.name and operation == "view_file":
         candidate = result.get("terminal_view")
         if (not isinstance(candidate, dict) or candidate.get("path") != arguments.get("target")
@@ -289,7 +344,9 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         from interface.routes.chat_operation_continuation import continuation_receipt
         from interface.routes.chat_pending_arguments import serve_pending_arguments
 
-        continuation = await asyncio.to_thread(continuation_receipt, registration, reading.pending, scope.session_id)
+        continuation = await asyncio.to_thread(
+            continuation_receipt, registration, reading.pending, scope.session_id, observation=reading.observation,
+        )
         return await serve_pending_arguments(name, reading.pending, said=said, continuation=continuation)
     if arguments is None or effect_scope is None:
         return await notice(gap or "The operation’s execution contract could not be established.",

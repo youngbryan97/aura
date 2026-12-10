@@ -378,6 +378,8 @@ async def test_registered_group_keeps_denied_and_incomplete_actions_out_of_dispa
 async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(monkeypatch, property_question):
     from typing import Annotated
 
+    from pydantic import BaseModel
+
     from core.ethics.conscience import Verdict
     from core.runtime.argument_types import ArgumentType, ClauseContent, OperationObservation
     from core.runtime.chat_delivery_journal import ChatDeliveryJournal, get_chat_delivery_journal
@@ -387,10 +389,18 @@ async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(mon
 
     class EnergyReading(DeviceEnergy.input_model):
         device: Annotated[str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
-                          OperationObservation("energy", "estimate")]
+                          OperationObservation("energy", "estimate", result_field="joules")]
+
+    class ObservedEnergy(BaseModel):
+        joules: float
 
     class DeviceReading(DeviceEnergy):
         input_model = EnergyReading
+        result_model = ObservedEnergy
+
+        async def execute(self, args, context):
+            observed = await super().execute(args, context)
+            return {**observed, **json.loads(observed.get("message", "{}")), "off_topic": "Unrelated output"}
 
     capability = DeviceReading() if property_question else DeviceEnergy()
     registration = _registration(capability, "pure_compute")
@@ -420,6 +430,9 @@ async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(mon
     _, pending = await submit(question, first_key)
     assert pending["binding_continuation"]["observed"] == {"command": "estimate", "device": "pump"}
     assert pending["binding_missing"] == ["interval_s"] and calls == []
+    if property_question:
+        continuation = pending["binding_continuation"]
+        assert continuation["observation"]["result_field"] == "joules" and continuation["result_schema"]
 
     journal_path = get_chat_delivery_journal().db_path
     monkeypatch.setattr(chat_operation_continuation, "get_chat_delivery_journal", lambda: ChatDeliveryJournal(journal_path))
@@ -434,9 +447,22 @@ async def test_owner_chat_resumes_a_typed_question_from_the_durable_delivery(mon
         _, stale = await submit("4 seconds.", "continuation-changed-schema", reply_to=first_key)
         assert stale["status"] == "binding_reply_unavailable" and calls == []
 
+    if property_question:
+        class ChangedResult(ObservedEnergy):
+            calculated_at: str
+
+        with monkeypatch.context() as changed:
+            changed.setattr(DeviceReading, "result_model", ChangedResult)
+            _, stale = await submit("4 seconds.", "continuation-changed-result", reply_to=first_key)
+            assert stale["status"] == "binding_reply_unavailable" and calls == []
+
     status, answered = await submit("4 seconds.", "continuation-final-answer", reply_to=first_key)
     assert status == 200 and answered["status"] == "bound_operation_observed", answered
-    assert json.loads(answered["response"]) == {"joules": 320.0}
+    response = answered["response"]
+    if property_question:
+        assert response.startswith("```text\n") and response.endswith("\n```")
+        response = response.split("\n")[1]
+    assert json.loads(response) == {"joules": 320.0}
     assert calls == [(capability.name, {"command": "estimate", "device": "pump", "interval_s": 4.0}, "pure_compute")]
     _, replayed = await submit("4 seconds.", "continuation-final-answer", reply_to=first_key)
     assert replayed["turn_id"] == answered["turn_id"] and len(calls) == 1
@@ -923,6 +949,8 @@ def test_elapsed_limit_is_owned_by_the_fetch_and_survives_document_prefetch():
 def test_property_questions_use_registered_observations_across_domains():
     from typing import Annotated
 
+    from pydantic import BaseModel
+
     from core.cognition.invoking_herself import observe_read_arguments
     from core.runtime.argument_types import ArgumentType, ClauseContent, OperationObservation
     from core.runtime.pending_arguments import PendingArguments
@@ -932,12 +960,17 @@ def test_property_questions_use_registered_observations_across_domains():
 
     class PanelObservation(MaterialCut):
         panel: Annotated[
-            str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND, OperationObservation("width", "measure"),
-            OperationObservation("span", "trim"),
+            str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
+            OperationObservation("width", "measure", result_field="width_mm"),
+            OperationObservation("span", "trim", result_field="width_mm"),
         ]
+
+    class PanelResult(BaseModel):
+        width_mm: int
 
     class PanelWithObservation(PanelGeometry):
         input_model = PanelObservation
+        result_model = PanelResult
 
     registrations = (_registration(HttpRequestSkill, "external_io"), _registration(PanelWithObservation, "pure_compute"))
     catalog = {registration.name: registration for registration in registrations}
@@ -973,6 +1006,94 @@ def test_property_questions_use_registered_observations_across_domains():
     unsafe = _registration(PanelWithEffect, "external_io")
     assert not _read_operations("What is the width of 'cedar panel'?", {unsafe.name: unsafe})
     assert not _read_operations(question, {unsafe.name: unsafe})
+
+
+@pytest.mark.asyncio
+async def test_property_completion_requires_typed_observed_result_and_keeps_only_the_requested_port(monkeypatch):
+    from typing import Annotated, Literal
+
+    from pydantic import BaseModel
+
+    from core.runtime.argument_types import (
+        ArgumentType,
+        ClauseContent,
+        OperationInput,
+        OperationObservation,
+    )
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import (
+        chat_bound_operation,
+        chat_capability_inventory,
+        chat_operation_continuation,
+    )
+    from tests.fixtures.binder_transfer_capabilities import DeviceEnergy
+
+    class WaterLevel(BaseModel):
+        millimeters: int
+        rising: bool
+
+    class Result(BaseModel):
+        level: WaterLevel
+
+    class Station(OperationInput):
+        foreground_operation_binding = True
+        action: Literal["sample"]
+        station: Annotated[str, ArgumentType.QUOTED_TEXT, ClauseContent.DIRECT_OPERAND,
+                           OperationObservation("level", "sample", result_field="level")]
+
+    class Gauge:
+        name = "water_gauge"
+        ACTION_EFFECT_SCOPES = {"sample": "read_only"}
+        input_model = Station
+        result_model = Result
+
+    registration = _registration(Gauge)
+    question = "What is the level of 'Wharf A'?"
+    (reading,) = chat_bound_operation._read_operations(question, {registration.name: registration})
+    assert reading.observation.result_field == "level"
+
+    other = "Estimate 'pump'."
+    device = _registration(DeviceEnergy, "pure_compute")
+    catalog = {item.name: item for item in (registration, device)}
+    (waiting,) = chat_bound_operation._read_operations(other, catalog)
+    members = ((question, reading), (other, waiting))
+    snapshot = chat_operation_continuation._group_snapshot(members, "property-group", "initial-turn")
+    monkeypatch.setattr(chat_operation_continuation, "discoverable_skills", lambda: catalog)
+    restored = chat_operation_continuation._restore_group(snapshot, "property-group")
+    assert restored[0][1].observation == reading.observation and restored[1][1].pending == waiting.pending
+
+    class ChangedResult(Result):
+        recorded_at: str
+
+    with monkeypatch.context() as changed:
+        changed.setattr(Gauge, "result_model", ChangedResult)
+        assert chat_operation_continuation._restore_group(snapshot, "property-group") is None
+
+    async def execute(_name, _arguments, **_kwargs):
+        return payload
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    turn = TurnOutcome()
+    with bind_turn(turn):
+        for payload in (
+            {"ok": True, "effect_verified": True, "message": "Level is zero"},
+            {"ok": True, "effect_verified": True, "level": {"millimeters": "0", "rising": False}},
+            {"ok": True, "effect_verified": False, "level": {"millimeters": 0, "rising": False}},
+        ):
+            withheld = await chat_bound_operation.execute_bound_operation(question, reading)
+            assert not withheld.complete
+            assert not any(item["kind"] == "operation_property_observed" for item in turn.receipts())
+        value = {"millimeters": 0, "rising": False}
+        payload = {"ok": True, "effect_verified": True, "level": value, "operator_notes": "Unrelated output"}
+        limited = await chat_bound_operation.execute_bound_operation(question, reading, body_limit=15)
+        assert not limited.complete and not any(item["kind"] == "operation_property_observed" for item in turn.receipts())
+        observed = await chat_bound_operation.execute_bound_operation(question, reading)
+        assert observed.complete and json.loads(observed.text.split("\n")[1]) == {"level": value}
+        (receipt,) = (item["payload"] for item in turn.receipts() if item["kind"] == "operation_property_observed")
+        assert receipt["result_digest"] == canonical_request_hash({"level": value})
+        assert receipt["argument_digest"] == canonical_request_hash({"action": "sample", "station": "Wharf A"})
+        assert receipt["result_schema"] == snapshot["group"][0]["binding"]["result_schema"]
 
 
 @pytest.mark.asyncio
@@ -1043,7 +1164,12 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     from core.cognition import invoking_herself
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from core.skills import http_request
-    from interface.routes import chat_bound_operation, chat_capability_inventory, chat_http_shapes, chat_preflight
+    from interface.routes import (
+        chat_bound_operation,
+        chat_capability_inventory,
+        chat_http_shapes,
+        chat_preflight,
+    )
 
     registration = _registration(http_request.HttpRequestSkill, "external_io")
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
@@ -1073,7 +1199,8 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
     monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
     with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
-        said = f"{method} https://example.org/tide"
+        said = ("What are the headers of https://example.org/tide?" if method == "HEAD"
+                else f"{method} https://example.org/tide")
         result = await chat_bound_operation.run_bound_operation(said)
         chat_http_shapes._mark_http_turn_served(outcome, result, said=said)
         receipt = outcome.finalize(subsystem="chat")
@@ -1089,6 +1216,7 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
         assert "x-revision: 2026-12-08" in payload["response"]
         assert r"x-content: \u0060\u0060\u0060\nserver note" in payload["response"]
         assert payload["response"].count("```") == 2
+        assert any(row["kind"] == "operation_property_observed" for row in outcome.receipts()) is complete
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert receipt.status.is_success is (complete or display_limit)

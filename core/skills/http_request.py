@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from core.engineering.units import QuantityInput
 from core.runtime.argument_types import (
@@ -163,7 +163,7 @@ class HttpRequestInput(OperationInput):
         WebAddress, ClauseContent.DIRECT_OPERAND, PrepositionalOperand("on"), PrepositionalOperand("to"),
         PrepositionalOperand("against"), PrepositionalOperand("for"),
         UnresolvedEndpoint("ping", "api"), UnresolvedEndpoint("ping", "endpoint"),
-        OperationObservation("header", "HEAD"),
+        OperationObservation("header", "HEAD", result_field="headers"),
     ] = Field(
         ..., description="Absolute http:// or https:// URL to request."
     )
@@ -267,11 +267,28 @@ def check_url(url: str) -> tuple[str, str]:
     return text, ""
 
 
+class HttpRequestResult(BaseModel):
+    """The status of a request and its headers, when the transport observed them."""
+
+    ok: bool
+    headers: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def validate_header_names(self):
+        if self.headers is not None and any(not _HEADER_FIELD_NAME.fullmatch(name) for name in self.headers):
+            raise ValueError("invalid response header field name")
+        return self
+
+
 class HttpRequestSkill(BaseSkill):
-    #: What a caller gets back. The shared part only: every skill
-    #: here returns `ok`, and a schema claiming to be complete
-    #: would be wrong for every one that adds a field.
-    result_schema = THE_SHARED_RESULT
+    result_schema = {
+        **THE_SHARED_RESULT,
+        "properties": {
+            **THE_SHARED_RESULT["properties"],
+            "headers": HttpRequestResult.model_json_schema()["properties"]["headers"],
+        },
+    }
+    result_model = HttpRequestResult
 
     name = "http_request"
     description = (

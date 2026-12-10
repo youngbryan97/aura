@@ -40,6 +40,7 @@ from pydantic import BaseModel, ValidationError
 
 if TYPE_CHECKING:
     from core.cognition.what_each_input_is import InquiryScopeGap
+    from core.runtime.argument_types import OperationObservation
     from core.runtime.pending_arguments import PendingArguments
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
@@ -333,6 +334,17 @@ def form_of(meta: Any, *, load_class: bool = True) -> type[BaseModel] | None:
     return model if isinstance(model, type) and issubclass(model, BaseModel) else None
 
 
+def result_form_of(meta: Any) -> type[BaseModel] | None:
+    """Find the validator behind a capability's declared result."""
+    for owner, field in ((meta, "output_model"), (getattr(meta, "instance", None), "result_model"),
+                         (getattr(meta, "skill_class", None), "result_model")):
+        model = getattr(owner, field, None)
+        if isinstance(model, type) and issubclass(model, BaseModel):
+            return model
+    model = getattr(_the_class(meta), "result_model", None)
+    return model if isinstance(model, type) and issubclass(model, BaseModel) else None
+
+
 def _bound_skill(name: str, meta: Any, concern: Concern) -> dict[str, Any] | None:
     return _inspect_skill_call(name, meta, concern)[0]
 
@@ -475,6 +487,7 @@ def observe_read_arguments(
 
 def bind_scoped_operation_arguments(
     meta: Any, request: str, *, scopes: frozenset[str], on_pending: Callable[[PendingArguments], None] | None = None,
+    on_observation: Callable[[OperationObservation], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """Prove one invocation within the caller's admitted effect family."""
     from core.conversation.request_coverage import markdown_fences
@@ -484,7 +497,9 @@ def bind_scoped_operation_arguments(
     if (not request or len(request) > 4096 or not getattr(meta, "enabled", True)
             or markdown_fences(request) or extract_supplied_material(request).has_material):
         return None, ""
-    return _bind_scoped_operation_arguments(meta, resolve_skill_target(meta), request, scopes, on_pending=on_pending)
+    return _bind_scoped_operation_arguments(
+        meta, resolve_skill_target(meta), request, scopes, on_pending=on_pending, on_observation=on_observation,
+    )
 
 
 
@@ -599,6 +614,7 @@ def bind_registered_literal_action(
 def _bind_scoped_operation_arguments(
     meta: Any, target: Any, request: str, scopes: frozenset[str], *,
     on_pending: Callable[[PendingArguments], None] | None = None,
+    on_observation: Callable[[OperationObservation], None] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     from core.cognition.operation_observations import bind_operation_observation
     from core.cognition.what_each_input_is import bind_exact_operation_request
@@ -618,13 +634,17 @@ def _bind_scoped_operation_arguments(
         return None, ""
     selector, _ = action_field_and_default(target)
     read_operations = {action for action in admitted if declared[action] in {"read_only", "pure_compute"}}
-    observed = bind_operation_observation(form, request, selector=selector, eligible=read_operations) if selector else None
-    if isinstance(observed, PendingArguments):
-        if on_pending is not None:
-            on_pending(observed)
-        return None, observed.question
+    observation = bind_operation_observation(form, request, selector=selector, eligible=read_operations) if selector else None
     detail = ""
-    if observed is None:
+    if observation is not None:
+        rule, observed = observation
+        if on_observation is not None:
+            on_observation(rule)
+        if isinstance(observed, PendingArguments):
+            if on_pending is not None:
+                on_pending(observed)
+            return None, observed.question
+    else:
         observed, detail = bind_exact_operation_request(
             form, request, eligible=admitted, action_selector=selector or None, on_pending=on_pending,
         )

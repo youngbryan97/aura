@@ -42,7 +42,7 @@ def declared_operation_observations(
 
 def bind_operation_observation(
     form: type, said: str, *, selector: str, eligible: Collection[str],
-) -> Inputs | PendingArguments | None:
+) -> tuple[OperationObservation, Inputs | PendingArguments] | None:
     """Read the present property of one literally named operand."""
     declarations = declared_operation_observations(form, selector, eligible)
     if not declarations:
@@ -90,9 +90,11 @@ def bind_operation_observation(
     missing = operation_argument_contracts(form, selector)[rule.operation].required - given.keys()
     if missing:
         names = ", ".join(name.replace("_", " ") for name in sorted(missing))
-        return PendingArguments(rule.operation.casefold(), given, frozenset(missing), f"What should Aura use for {names}?")
+        return rule, PendingArguments(
+            rule.operation.casefold(), given, frozenset(missing), f"What should Aura use for {names}?",
+        )
     property_span = (_back(written, property_words[0].idx - ahead), _back(written, subject.idx + len(subject.text) - ahead))
-    return Inputs(
+    return rule, Inputs(
         given=given,
         came_from={
             selector: Held(rule.operation, "operation", "observed property", observed.source, property_span,

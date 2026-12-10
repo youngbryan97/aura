@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
+from dataclasses import asdict, replace
 from hashlib import sha256
 from typing import Any
 
 from fastapi.responses import JSONResponse
 
 from core.cognition.invoking_herself import (
-    _validated_skill_arguments, discoverable_skills, form_of, registered_argument_schema,
+    _validated_skill_arguments,
+    discoverable_skills,
+    form_of,
+    registered_argument_schema,
+    result_form_of,
 )
+from core.cognition.operation_observations import declared_operation_observations
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.runtime_notice import the_runtimes_notice
 from core.conversation.transcript_scope import desktop_transcript_host, is_desktop_epoch
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+from core.runtime.argument_types import OperationObservation
 from core.runtime.chat_delivery_journal import (
     ChatDeliveryJournalError,
     DeliveryIdentity,
@@ -32,7 +38,7 @@ from core.skills.action_scope import (
     resolve_skill_target,
 )
 from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
-from core.skills.file_operation import FileOpInput, FileOperationSkill
+from core.skills.file_operation import FileOperationSkill, FileOpInput
 from interface.routes.chat_bound_operation import _OperationReading, run_bound_operation
 from interface.routes.chat_no_reply import no_reply_response
 from interface.routes.chat_pending_arguments import serve_pending_arguments
@@ -51,6 +57,7 @@ def _continuation_scope(session_id: str) -> str:
 
 def _operation_snapshot(
     registration: Any, arguments: dict[str, Any], operation: str, missing: frozenset[str], session_id: str,
+    *, observation: OperationObservation | None = None,
 ) -> dict[str, Any] | None:
     """Keep a declared read or computation with an established selector."""
     form = form_of(registration, load_class=False) or form_of(registration)
@@ -65,6 +72,16 @@ def _operation_snapshot(
     scope = declared_action_scopes(target).get(operation)
     if scope not in _RESUMABLE_EFFECTS:
         return None
+    result_contract = {}
+    if observation is not None:
+        output = result_form_of(registration)
+        if (output is None or observation.result_field not in output.model_fields
+                or all(rule != observation for _, rule in declared_operation_observations(form, selector, {operation}))):
+            return None
+        result_contract = {
+            "observation": asdict(observation),
+            "result_schema": canonical_request_hash(output.model_json_schema()),
+        }
     return {
         "session": _continuation_scope(session_id),
         "schema": canonical_request_hash(form.model_json_schema()),
@@ -74,11 +91,17 @@ def _operation_snapshot(
         "scope": scope,
         "observed": arguments,
         "missing": sorted(missing),
+        **result_contract,
     }
 
 
-def continuation_receipt(registration: Any, pending: PendingArguments, session_id: str) -> dict[str, Any] | None:
-    return _operation_snapshot(registration, dict(pending.observed), pending.operation.casefold(), pending.missing, session_id)
+def continuation_receipt(
+    registration: Any, pending: PendingArguments, session_id: str, *, observation: OperationObservation | None = None,
+) -> dict[str, Any] | None:
+    return _operation_snapshot(
+        registration, dict(pending.observed), pending.operation.casefold(), pending.missing, session_id,
+        observation=observation,
+    )
 
 
 def _inquiry_snapshot(reading: _OperationReading, session_id: str) -> dict[str, Any] | None:
@@ -108,10 +131,11 @@ def _group_snapshot(
             continue
         pending, arguments = reading.pending, reading.arguments
         if pending is not None:
-            snapshot = continuation_receipt(reading.registration, pending, session_id)
+            snapshot = continuation_receipt(reading.registration, pending, session_id, observation=reading.observation)
         elif arguments is not None:
             snapshot = _operation_snapshot(
                 reading.registration, dict(arguments), reading.operation, frozenset(), session_id,
+                observation=reading.observation,
             )
         else:
             return None
@@ -170,7 +194,8 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
             continue
         operation, observed = snapshot["operation"], snapshot["observed"]
         missing = frozenset(snapshot["missing"])
-        if _operation_snapshot(registration, observed, operation, missing, session_id) != snapshot:
+        observation = OperationObservation(**snapshot["observation"]) if "observation" in snapshot else None
+        if _operation_snapshot(registration, observed, operation, missing, session_id, observation=observation) != snapshot:
             return None
         arguments = None
         pending = None
@@ -181,7 +206,7 @@ def _restore_group(saved: dict[str, Any], session_id: str) -> tuple[tuple[str, _
             if arguments is None or not _same_constant(arguments, observed):
                 return None
         readings.append((clause, _OperationReading(
-            name, registration, operation, snapshot["scope"], arguments, "", pending,
+            name, registration, operation, snapshot["scope"], arguments, "", pending, observation=observation,
         )))
     return tuple(readings)
 
@@ -263,17 +288,22 @@ async def resume_operation(said: str, *, reply_to: str, delivery_session: str) -
         return await unavailable("The original capability is no longer available.")
     try:
         pending = PendingArguments(saved["operation"], saved["observed"], frozenset(saved["missing"]), response["notice"])
+        observation = OperationObservation(**saved["observation"]) if "observation" in saved else None
     except (KeyError, TypeError, ValueError):
         return await unavailable("The original operation has no usable argument record.")
-    if await asyncio.to_thread(continuation_receipt, registration, pending, scope.session_id) != saved:
+    if await asyncio.to_thread(continuation_receipt, registration, pending, scope.session_id, observation=observation) != saved:
         return await unavailable("The capability contract changed. Please restate the full request.")
 
-    reading = _OperationReading(name, registration, pending.operation, saved["scope"], None, "", pending)
+    reading = _OperationReading(
+        name, registration, pending.operation, saved["scope"], None, "", pending, observation=observation,
+    )
     updated, answered, failure = await asyncio.to_thread(_advance_operation, reading, said)
     if updated is None:
         return await unavailable(failure)
     if updated.pending is not None:
-        continuation = await asyncio.to_thread(continuation_receipt, registration, updated.pending, scope.session_id)
+        continuation = await asyncio.to_thread(
+            continuation_receipt, registration, updated.pending, scope.session_id, observation=observation,
+        )
         return await serve_pending_arguments(name, updated.pending, said=said, continuation=continuation)
     turn.record_receipt("operation_arguments_continued", {
         "original_turn_id": record.turn_id, "answered_fields": answered,
