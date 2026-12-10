@@ -92,3 +92,33 @@ async def test_pursuit_window_bounds_do_not_attempt_script_when_provenance_refus
     monkeypatch.setattr(desktop_action_gateway, "refused_in_this_context", lambda: False)
     assert await window_bounds("Example Board") == (-200, 20, 900, 700)
     assert inspect.await_args.kwargs["source"] == "screen_pursuit.window_bounds"
+
+
+@pytest.mark.asyncio
+async def test_browser_observations_check_provenance_before_authorization_or_script(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.capabilities.browser_controller import BrowserController
+    from core.runtime import desktop_action_gateway
+
+    browser = BrowserController()
+    browser._preferred_browser = "Google Chrome"
+    authorize = AsyncMock(return_value=SimpleNamespace(approved=True))
+    read = AsyncMock(return_value=AutomationReceipt(
+        action="get_open_tabs", target="Chrome", adapter="applescript",
+        success=True, result="https://example.com/|Example",
+    ))
+    monkeypatch.setattr(browser, "_authorize_effect", authorize)
+    monkeypatch.setattr(AppleScriptRunner, "run", read)
+    monkeypatch.setattr(desktop_action_gateway, "refused_in_this_context", lambda: True)
+    assert await browser.get_open_tabs() == []
+    assert not (await browser.current_page())["url"]
+    authorize.assert_not_called()
+    read.assert_not_called()
+
+    monkeypatch.setattr(desktop_action_gateway, "refused_in_this_context", lambda: False)
+    assert await browser.get_open_tabs() == [{"url": "https://example.com/", "title": "Example"}]
+    assert authorize.await_args.kwargs["read_only"] is True
+    assert read.await_args.kwargs["source"] == "browser_controller.get_open_tabs"
+    assert read.await_args.kwargs["read_only"] is True

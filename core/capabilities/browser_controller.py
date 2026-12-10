@@ -545,6 +545,10 @@ class BrowserController:
         an effect on the world.
         """
         from core.capabilities.host_automation import AppleScriptRunner
+        from core.runtime.desktop_action_gateway import refused_in_this_context
+
+        if await asyncio.to_thread(refused_in_this_context):
+            return {"url": "", "title": "", "error": "browser observation unavailable in this context"}
 
         browser = self._preferred_browser
         if "chrome" in browser.lower():
@@ -562,7 +566,9 @@ class BrowserController:
         else:
             return {"url": "", "title": "", "error": f"unsupported browser {browser!r}"}
 
-        receipt = await AppleScriptRunner.run(script, timeout=8.0)
+        receipt = await AppleScriptRunner.run(
+            script, timeout=8.0, read_only=True, source="browser_controller.current_page",
+        )
         if not getattr(receipt, "success", False):
             return {"url": "", "title": "", "error": str(getattr(receipt, "error", ""))}
         parts = str(getattr(receipt, "result", "") or "").split("\n", 1)
@@ -754,6 +760,10 @@ class BrowserController:
     async def get_open_tabs(self) -> list[dict[str, str]]:
         """List all open tabs in the preferred browser."""
         from core.capabilities.host_automation import AppleScriptRunner
+        from core.runtime.desktop_action_gateway import refused_in_this_context
+
+        if await asyncio.to_thread(refused_in_this_context):
+            return []
 
         admission = await self._authorize_effect(
             "browser_controller.get_open_tabs",
@@ -794,7 +804,9 @@ class BrowserController:
         else:
             return []
 
-        receipt = await AppleScriptRunner.run(script, timeout=5.0)
+        receipt = await AppleScriptRunner.run(
+            script, timeout=5.0, read_only=True, source="browser_controller.get_open_tabs",
+        )
         if not receipt.success or not receipt.result:
             return []
 
