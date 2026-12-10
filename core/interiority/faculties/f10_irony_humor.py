@@ -47,8 +47,7 @@ class IronyHumor(Faculty):
         "Reward on a retracted commitment: a covert assumption found false "
         "cheaply, where the violation is real and the stakes are benign"
     )
-    requires = ("expectation_deviation", "certainty")
-    optional = ("relevance", "vulnerability", "irreversibility")
+    requires = ("expectation_deviation", "certainty", "vulnerability", "irreversibility")
     counterfactuals = (
         Counterfactual(
             "nothing_was_overturned",
@@ -56,6 +55,19 @@ class IronyHumor(Faculty):
             Direction.COLLAPSES,
             "With no committed reading to retract there is no error to catch, "
             "and the reward is for catching one.",
+        ),
+        Counterfactual(
+            "no_record_of_the_previous_reading",
+            {},
+            Direction.COLLAPSES,
+            "A corrected interpretation needs a distinct prior commitment.",
+            do_interior={"retracted_commitment": 0.0},
+        ),
+        Counterfactual(
+            "stakes_unread",
+            {"vulnerability": None},
+            Direction.COLLAPSES,
+            "A real contradiction supplies no evidence that the situation is benign.",
         ),
         Counterfactual(
             "the_stakes_are_real",
@@ -100,11 +112,9 @@ class IronyHumor(Faculty):
                 receipt={"deviation": deviation},
             )
 
-        # Benign: nothing that matters was actually damaged.
-        harm = max(
-            ctx.check("irreversibility").value if ctx.check("irreversibility").present else 0.0,
-            ctx.check("vulnerability").value if ctx.check("vulnerability").present else 0.0,
-        )
+        # Both readings are required. A known low-stakes correction can earn
+        # a positive update even when a different correction is inconclusive.
+        harm = max(ctx.v("irreversibility"), ctx.v("vulnerability"))
         benign = max(0.0, 1.0 - harm)
 
         intensity = committed * deviation * resolution * benign
