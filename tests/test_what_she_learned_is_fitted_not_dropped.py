@@ -98,6 +98,28 @@ def test_a_repaired_sidecar_is_recalled_without_rewriting_the_header(kept_in, mo
     assert what_she_learned.recall("shared") == record
 
 
+def test_verified_snapshot_reopens_when_its_parts_were_retired(kept_in, monkeypatch):
+    monkeypatch.setattr(what_she_learned, "_MOST_KEPT", 200)
+    old, new = {"revision": 1, "note": "x" * 400}, {"revision": 2, "note": "y" * 400}
+    assert what_she_learned.remember("shared", old)
+    assert what_she_learned.keep_as_it_held("shared")
+    assert what_she_learned.remember("shared", new)
+    [previous_part] = (kept_in / what_she_learned._HELD).glob("shared.part-*")
+    contents = what_she_learned._record_contents
+    received = []
+
+    def replace_snapshot(header, key, directory, **options):
+        received.append(header["revision"])
+        if header["revision"] == 1:
+            assert what_she_learned.keep_as_it_held("shared")
+            assert not previous_part.exists()
+        return contents(header, key, directory, **options)
+
+    monkeypatch.setattr(what_she_learned, "_record_contents", replace_snapshot)
+    assert what_she_learned.as_it_held("shared") == new
+    assert received == [1, 2]
+
+
 def test_retiring_a_record_cannot_remove_the_next_records_parts(kept_in, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor, TimeoutError
     from threading import Event

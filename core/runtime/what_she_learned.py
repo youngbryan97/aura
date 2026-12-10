@@ -756,6 +756,36 @@ def _file_revision(stat: os.stat_result) -> tuple[int, ...]:
     return stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size
 
 
+@dataclass(frozen=True)
+class _RecordSnapshot:
+    revision: tuple[int, ...]
+    contents: dict[str, Any]
+    roots: frozenset[str]
+    missing: list[tuple[str | None, Exception]]
+
+
+def _read_record_snapshot(path: Path) -> _RecordSnapshot | None:
+    """Read a record and its parts from a single on-disk generation."""
+    for _ in range(3):
+        missing: list[tuple[str | None, Exception]] = []
+        try:
+            with path.open("rb") as record:
+                revision = _file_revision(os.fstat(record.fileno()))
+                held = json.load(record)
+                if _file_revision(os.fstat(record.fileno())) != revision:
+                    continue
+            if not isinstance(held, dict):
+                return None
+            # A replacement can retire this generation's parts during a
+            # read. Retry from the new header before reporting any loss.
+            contents, roots = _record_contents(held, path.stem, path.parent, missing=missing)
+            if _file_revision(path.stat()) == revision:
+                return _RecordSnapshot(revision, contents, roots, missing)
+        except (OSError, ValueError, TypeError):
+            return None
+    return None
+
+
 def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
     """What she worked out about this thing last time, if she has been here. A record read and checked before, and not
     written since, is not read and checked again; what comes back is always her own copy."""
@@ -773,38 +803,20 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
         encoded, roots = cached
         note_evidence(roots)
         return json.loads(encoded)
-    for _ in range(3):
-        missing: list[tuple[str | None, Exception]] = []
-        try:
-            with path.open("rb") as record:
-                revision = _file_revision(os.fstat(record.fileno()))
-                held = json.load(record)
-                if _file_revision(os.fstat(record.fileno())) != revision:
-                    continue
-            if not isinstance(held, dict):
-                return {}
-            # The header can be replaced and its sidecars retired while
-            # another process is reading them. Only publish or cache a
-            # snapshot from the same on-disk generation throughout.
-            held, roots = _record_contents(held, key, path.parent, missing=missing)
-            if _file_revision(path.stat()) != revision:
-                continue
-        except (OSError, ValueError, TypeError):
-            return {}
-        break
-    else:
+    snapshot = _read_record_snapshot(path)
+    if snapshot is None:
         return {}
-    note_evidence(roots)
-    checked = validate_indexed_state(held, indexed_tables=indexed_tables)
-    if missing:
-        _report_missing_parts(missing)
+    note_evidence(snapshot.roots)
+    checked = validate_indexed_state(snapshot.contents, indexed_tables=indexed_tables)
+    if snapshot.missing:
+        _report_missing_parts(snapshot.missing)
         return checked
     try:
         encoded = json.dumps(checked)
     except (TypeError, ValueError):
         return checked
     with _RECALL_CACHE_LOCK:
-        _RECALLED[(str(path), revision, tables)] = (encoded, roots)
+        _RECALLED[(str(path), snapshot.revision, tables)] = (encoded, snapshot.roots)
         while len(_RECALLED) > _MOST_RECALLED:
             del _RECALLED[next(iter(_RECALLED))]
     return json.loads(encoded)
@@ -996,16 +1008,12 @@ def keep_as_it_held(world: str) -> bool:
 
 def as_it_held(world: str) -> dict[str, Any]:
     """The record of ``world`` as it was when it was last kept as it held; empty where it never was."""
-    try:
-        held = json.loads((_kept_in() / _HELD / f"{named(world)}.json").read_text())
-    # not a failure: a record never kept as it held has no copy to read.
-    except (OSError, ValueError):
+    snapshot = _read_record_snapshot(_kept_in() / _HELD / f"{named(world)}.json")
+    if snapshot is None:
         return {}
-    if not isinstance(held, dict):
-        return {}
-    held, roots = _record_contents(held, named(world), _kept_in() / _HELD)
-    note_evidence(roots)
-    return held
+    note_evidence(snapshot.roots)
+    _report_missing_parts(snapshot.missing)
+    return snapshot.contents
 
 
 def as_it_held_beside(world: str, what: str) -> bytes | None:
