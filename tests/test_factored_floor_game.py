@@ -374,6 +374,7 @@ async def test_the_chat_floor_can_prove_the_current_turn_when_the_policy_exceeds
     response = await _read_native_chat_answer(message, None, floor_only=True)
     assert response is not None and response.status == "floor_proved"
     assert "The exact minimax value is 0." in response.text
+    assert "An optimal next choice at this position is x = 0." in response.text
 
 
 @pytest.mark.parametrize("expression,fuel", [("1 // (x-y)", 5000), ("x*y % 17", 250)])
@@ -386,3 +387,16 @@ def test_turn_search_leaves_undefined_or_unfinished_payoffs_open(expression, fue
     assert result["status"] == "unresolved"
     assert result["value"] is None and result["next_action"] is None
     assert result["work"] <= fuel
+
+
+def test_current_turn_checks_every_conditional_payoff_without_a_symbolic_coverage_proof():
+    from core.cognition.factored_floor_game import prove_floor_turn
+
+    decisions = (FloorDecision("x", "max", range(2)), FloorDecision("y", "min", range(4)))
+    x, y = V("x"), V("y")
+    payoff = OpenFloorProgram.from_expression(IF(SAME(x, y), PLUS(x, N(2)), TIMES(x, y)), ("x", "y"))
+    limited = solve_factored_floor_game(decisions, payoff, max_table_entries=2, fuel=1000)
+    assert limited.unresolved
+    proved = prove_floor_turn(limited, fuel=1000)
+    assert proved.value == 0 and proved.next_action == ("x", 0)
+    assert not proved.symbolic_coverage and proved.evaluated == 8 and proved.reason is None

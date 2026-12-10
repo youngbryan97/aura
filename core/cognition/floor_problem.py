@@ -311,7 +311,10 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         "observed_prefix": problem.observed_prefix,
         "next_action": turn.next_action if turn_proved else solved.next_action(problem.observed_prefix),
         "proof_scope": "current_position" if turn_proved else "full_policy" if solved.unresolved is None else "open",
-        "state_search": None if turn is None else {"visited": turn.visited, "open_reason": turn.reason},
+        "state_search": None if turn is None else {
+            "visited": turn.visited, "open_reason": turn.reason,
+            "payoff_coverage": None if not turn_proved else "symbolic" if turn.symbolic_coverage else "enumerated",
+        },
         "work": work + solved.work,
         "discovered_choices": inferred,
         "possible_sequences": _population(solved.possible_sequences),

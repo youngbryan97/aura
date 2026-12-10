@@ -59,6 +59,7 @@ def search_choices(
     stop_requested: Callable[[], bool] | None = None,
     decided: Callable[[Value], bool] | None = None,
     cache_entries: int = 16_384,
+    allow_pruning: bool = True,
 ) -> SearchDecision[Action]:
     """Choose over a deterministic graph with two opposed objectives.
 
@@ -67,6 +68,7 @@ def search_choices(
     may stop on a completed value known to settle its objective. A cutoff
     retains the last completed horizon and records work on unfinished ones.
     The transition model and action order must stay stable during the search.
+    Disable pruning when evaluating every terminal continuation is required.
     """
     if not 1 <= initial_depth <= maximum_depth:
         raise ValueError("search depths must be positive and ordered")
@@ -125,12 +127,13 @@ def search_choices(
             value = descend(follow(state, action), depth - 1, alpha, beta)
             if best_action is None or (value > best_value if maximize else value < best_value):
                 best_action, best_value = action, value
-            if maximize:
-                alpha = max(alpha, best_value)
-            else:
-                beta = min(beta, best_value)
-            if alpha >= beta:
-                break
+            if allow_pruning:
+                if maximize:
+                    alpha = max(alpha, best_value)
+                else:
+                    beta = min(beta, best_value)
+                if alpha >= beta:
+                    break
         return best_action, best_value
 
     completed_action = completed_value = None

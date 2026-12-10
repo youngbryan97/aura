@@ -419,14 +419,16 @@ class FloorTurnProof:
     evaluated: int
     visited: int
     reason: str | None = None
+    symbolic_coverage: bool = False
 
 
 def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 4096) -> FloorTurnProof:
     """Search only the remaining turn when the full policy exceeds memory.
 
     Alpha-beta can skip branches only after proving the payoff defined for
-    every admitted continuation. The original meter still governs concrete
-    evaluation, and no depth-limited estimate can escape as a proof.
+    every admitted continuation. If an abstract branch remains open, prove
+    definedness by evaluating every continuation that survives observation.
+    The same meter governs both forms of evidence.
     """
     meter = _Meter(fuel, integer_bits=integer_bits)
     depth = len(game.decisions) - len(game.observed_prefix)
@@ -455,9 +457,10 @@ def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 40
         if depth == 0:
             value = payoff(game.observed_prefix, 0)
             return FloorTurnProof(value, None, meter.used, evaluated, visited)
-        if bound_integer_floor_program(game.payoff, domains, meter=meter) is None:
+        symbolic_coverage = bound_integer_floor_program(game.payoff, domains, meter=meter) is not None
+        if not symbolic_coverage and game.possible_sequences > meter.limit - meter.used:
             return FloorTurnProof(None, None, meter.used, evaluated, visited,
-                                  "could not prove the payoff defined over the admitted continuations")
+                                  "definedness needs more continuation checks than the remaining fuel allows")
         # Prefixes are distinct: this representation does not admit transpositions.
         found = search_choices(
             game.observed_prefix,
@@ -465,10 +468,11 @@ def prove_floor_turn(game: FloorGameResult, *, fuel: int, integer_bits: int = 40
             follow=follow,
             maximizing=lambda prefix: game.decisions[len(prefix)].objective == "max",
             evaluate=payoff, maximum_depth=depth, initial_depth=depth, cache_entries=0,
+            allow_pruning=symbolic_coverage,
         )
     except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return FloorTurnProof(None, None, meter.used, evaluated, visited, str(exc))
     if type(found.value) is not int or found.action is None or found.depth != depth:
         return FloorTurnProof(None, None, meter.used, evaluated, visited, "no complete search at the required depth")
     return FloorTurnProof(found.value, (game.decisions[len(game.observed_prefix)].name, found.action),
-                          meter.used, evaluated, visited)
+                          meter.used, evaluated, visited, symbolic_coverage=symbolic_coverage)

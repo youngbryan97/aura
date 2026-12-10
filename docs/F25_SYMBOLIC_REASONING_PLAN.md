@@ -728,3 +728,16 @@ seconds during startup recovery. The Work isolation regression exercises
 unrelated and ambiguous references across tasks and principals. Project
 recovery reopens the same durable experiment when its objective was interrupted
 before it could record the handoff.
+
+
+### Signed desktop bounded decision proof
+
+The signed desktop on `3e2a18d1d` accepted
+`max x in [0,39] min y in [0,39]: x*y % 17` from its normal composer. It
+displayed the exact minimax value of zero and the first choice `x = 0`.
+Turn `0115512ccb4b` recorded `floor_proved` and delivery in 1.52 seconds.
+The durable delivery journal recorded the completed response with HTTP 200.
+This uses the current-position proof after the full policy exceeds its
+table budget. Where interval analysis cannot establish that every payoff
+is defined, the same search checks all surviving continuations under its
+remaining fuel and carries the coverage mode in its receipt.

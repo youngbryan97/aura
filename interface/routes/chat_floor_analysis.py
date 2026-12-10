@@ -64,7 +64,10 @@ def _summarize_game_result(problem: FloorGameProblem, receipt: dict[str, Any]) -
     summary = f"The exact minimax value{position} is {value}."
     if next_action is not None:
         name, choice = next_action
-        summary += f" The policy chooses {choice} for {name} at the supplied position."
+        if receipt.get("proof_scope") == "current_position":
+            summary += f" An optimal next choice at this position is {name} = {choice}."
+        else:
+            summary += f" The policy chooses {choice} for {name} at the supplied position."
     return summary
 
 
