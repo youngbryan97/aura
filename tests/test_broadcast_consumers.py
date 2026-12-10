@@ -205,6 +205,28 @@ async def test_inquiry_coverage_changes_recurrent_state_only_through_the_workspa
     assert len(set(states)) == (3 if broadcast else 1)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broadcast", [False, True])
+async def test_confirmed_presence_and_absence_change_recurrence_only_through_broadcast(tmp_path, broadcast):
+    from core.consciousness.broadcast_consumers import FILE_OBSERVATION_SOURCE, FileDisposition
+    from core.consciousness.liquid_substrate import LiquidSubstrate, SubstrateConfig
+
+    states = []
+    for disposition in (FileDisposition.PRESENT, FileDisposition.ABSENT):
+        substrate = LiquidSubstrate(SubstrateConfig(neuron_count=128, state_file=tmp_path / f"{disposition}.npz"))
+        initial = substrate.x.copy()
+        workspace = _Workspace()
+        register_broadcast_consumers(workspace, substrate=substrate)
+        if broadcast:
+            await workspace.broadcast(SimpleNamespace(
+                source=FILE_OBSERVATION_SOURCE, content="Observed the requested file operation",
+                effective_priority=0.5, metadata={"payload": disposition.workspace_payload()},
+            ))
+        assert (not np.array_equal(initial, substrate.x)) == broadcast
+        states.append(substrate.x.copy())
+    assert (not np.array_equal(*states)) == broadcast
+
+
 def test_the_winner_lands_where_memory_actually_looks():
     """Not in a trace on the workspace, which nothing read.
 

@@ -545,6 +545,11 @@ the states remain equal. The subscriber also distinguishes proof and refutation
 receipts from the Floor. These are isolated runtime and browser checks. The
 resident signed app still runs its earlier build during the overnight evaluation.
 
+The governed file path also offers its verified disposition to the workspace.
+Confirmed presence and absence produce distinct recurrent states in the paired
+test. With the broadcasts withheld, the states stay equal. The workspace
+signal carries the disposition alone.
+
 Bound chat delivery keeps confirmed transport, effect reconciliation, and
 complete output coverage distinct. An HTTP body or terminal view that exceeds
 its display budget carries an explicit partial result. The completion field is

@@ -126,6 +126,9 @@ async def execute_bound_file_operation(
     said: str, name: str, args: dict[str, Any], *, effect_scope: str, body_limit: int = 12_000,
 ) -> OperationOutput:
     """Return one governed observation without settling the chat turn."""
+    from core.cognition.a_decision_asked_of_her_mind import _publish as offer_activity
+    from core.consciousness.broadcast_consumers import FILE_OBSERVATION_SOURCE, FileDisposition
+    from core.runtime.turn_outcome import current_turn
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
     operation = args["action"]
@@ -148,7 +151,16 @@ async def execute_bound_file_operation(
     truncated = read_only and result.get("truncated") is True
     if read_only and result.get("path") != args["path"]:
         return OperationOutput("The file capability did not confirm the requested path.", status="file_output_unverified")
-    if read_only and operation == "read":
+    disposition = FileDisposition.OBSERVED if read_only else FileDisposition.EFFECT_VERIFIED
+    if read_only and operation == "exists":
+        present = result.get("exists")
+        if type(present) is not bool:
+            return OperationOutput("The file capability did not confirm whether the requested path exists.",
+                                   status="file_output_unverified")
+        disposition = FileDisposition.PRESENT if present else FileDisposition.ABSENT
+        if not isinstance(text, str) or not text:
+            text = "The requested path exists." if present else "The requested path does not exist."
+    elif read_only and operation == "read":
         content = result.get("content")
         if not isinstance(content, str):
             return OperationOutput("The file capability did not return text for the requested read.", status="file_output_unverified")
@@ -179,4 +191,14 @@ async def execute_bound_file_operation(
             text += "\n\nMore entries matched than fit in this listing."
     text = str(text or "The requested file operation was verified.")
     status = "bound_file_observed" if read_only else "bound_file_effect_verified"
+    if (turn := current_turn()) is not None:
+        if truncated:
+            disposition = FileDisposition.PARTIAL
+        turn.record_receipt("file_result_observed", {
+            "capability": name,
+            "operation": operation,
+            "clause_digest": sha256(said.encode()).hexdigest(),
+            "disposition": disposition.value,
+        }, once=True)
+        offer_activity(FILE_OBSERVATION_SOURCE, disposition.workspace_payload(), "Observed the requested file operation")
     return OperationOutput(text, not truncated, status=status)

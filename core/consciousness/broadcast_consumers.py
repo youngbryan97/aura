@@ -28,6 +28,7 @@ from __future__ import annotations
 import contextvars
 import logging
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -63,11 +64,39 @@ class InquiryObservation:
         }
 
 
+FILE_OBSERVATION_SOURCE = "file_observation"
+_FILE_OBSERVATION_SCHEMA = "aura.file_observation.v1"
+
+
+class FileDisposition(StrEnum):
+    OBSERVED = "observed"
+    PARTIAL = "partial"
+    PRESENT = "present"
+    ABSENT = "absent"
+    EFFECT_VERIFIED = "effect_verified"
+
+    def workspace_payload(self) -> dict[str, str]:
+        return {"schema": _FILE_OBSERVATION_SCHEMA, "disposition": self.value}
+
+
 def _recurrent_stimulus_content(winner: Any) -> str:
     """Project verified specialist dispositions and observed coverage into recurrent input."""
     metadata = getattr(winner, "metadata", None)
     payload = metadata.get("payload") if isinstance(metadata, dict) else None
     if isinstance(payload, dict):
+        if winner.source == FILE_OBSERVATION_SOURCE and payload.get("schema") == _FILE_OBSERVATION_SCHEMA:
+            try:
+                disposition = FileDisposition(payload.get("disposition"))
+            except ValueError:
+                pass
+            else:
+                return {
+                    FileDisposition.OBSERVED: "The requested file read returned an observation.",
+                    FileDisposition.PARTIAL: "Only part of the requested file observation fits in the reply.",
+                    FileDisposition.PRESENT: "The requested path was observed to exist.",
+                    FileDisposition.ABSENT: "The requested path was observed to be absent.",
+                    FileDisposition.EFFECT_VERIFIED: "The requested file operation had a verified effect.",
+                }[disposition]
         if winner.source == INQUIRY_OBSERVATION_SOURCE and payload.get("schema") == _INQUIRY_OBSERVATION_SCHEMA:
             requested = payload.get("requested_count")
             observed = payload.get("observed_count")

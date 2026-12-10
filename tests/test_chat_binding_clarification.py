@@ -532,6 +532,8 @@ async def test_owner_chat_binds_the_change_before_handing_it_to_governance(monke
 async def test_a_confirmed_display_is_answered_from_governed_file_content(monkeypatch, observed_path, content, expected):
     from uuid import uuid4
 
+    from core.cognition import a_decision_asked_of_her_mind as decisions
+    from core.consciousness.broadcast_consumers import FILE_OBSERVATION_SOURCE, FileDisposition
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from core.skills.file_operation import FileOperationSkill
@@ -547,6 +549,13 @@ async def test_a_confirmed_display_is_answered_from_governed_file_content(monkey
     execute = AsyncMock(return_value={"ok": True, "content": content, "path": observed_path})
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("closed file read reached model reading")))
+    observations = []
+
+    def offer(source, data, reason):
+        if source == FILE_OBSERVATION_SOURCE:
+            observations.append((data, reason))
+
+    monkeypatch.setattr(decisions, "_publish", offer)
     said = "Read lines 5 through 6 of /tmp/binder/report.txt"
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"bound-file-display-{uuid4().hex}"},
                               client=SimpleNamespace(host="test"))
@@ -555,8 +564,10 @@ async def test_a_confirmed_display_is_answered_from_governed_file_content(monkey
     assert payload["status"] == expected, payload
     if expected == "bound_file_observed":
         assert payload["response"] == f"````text\n{content}\n````"
+        assert observations == [(FileDisposition.OBSERVED.workspace_payload(), "Observed the requested file operation")]
     else:
         assert not payload["response"]
+        assert not observations
     execute.assert_awaited_once()
     name, arguments = execute.await_args.args
     assert name == FileOperationSkill.name
