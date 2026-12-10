@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 
 from core.runtime.errors import record_degradation
+from core.runtime.thermal import body_thermal_pressure
 from core.state.percepts import read_percept
 
 __all__ = ["observation_of", "action_of", "observe_cycle"]
@@ -99,7 +100,7 @@ def observation_of(state: Any) -> np.ndarray:
             # scraped in, and the ranking that says which is already computed.
             max((_num(score) for score in scores), default=0.0),
             _num(hardware.get("cpu_usage")) / 100.0,
-            _num(hardware.get("temperature")) / 100.0,
+            body_thermal_pressure(hardware) or 0.0,
             _num(getattr(affect, "valence", 0.0)) if affect else 0.0,
             _num(getattr(affect, "arousal", 0.5), 0.5) if affect else 0.5,
             _num(getattr(affect, "curiosity", 0.5), 0.5) if affect else 0.5,

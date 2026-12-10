@@ -192,3 +192,31 @@ async def test_autonomic_reflex_failures_are_causal_not_fatal():
 
     assert state.soma.hardware["autonomic_reflex_degraded"] is True
     assert "autonomic_reflex" in state.soma.hardware["proprioceptive_degraded_channels"]
+
+
+@pytest.mark.asyncio
+async def test_platform_heat_reaches_homeostasis_and_the_world_model_in_its_actual_units():
+    from core.being.aura_now import BodyState
+    from core.consciousness.selfhood_tick import read_body_budget
+    from core.phases.proprioceptive_loop import ProprioceptiveLoop
+    from core.runtime.resource_observation import SimulatedResourceObserver, resource_observer_scope
+    from core.runtime.thermal import body_temperature_c
+    from core.soma.resilience_engine import ResilienceEngine
+    from core.state.aura_state import AuraState
+
+    body = ResilienceEngine()
+    phase = ProprioceptiveLoop(DictContainer({"soma": body, "feedback_processor": HealthyFeedbackProcessor()}))
+    observer = SimulatedResourceObserver(cpu_percent=1.0, memory_percent=2.0, thermal_level=3)
+
+    with resource_observer_scope(observer):
+        state = await phase.execute(AuraState.default())
+
+    assert state.soma.hardware["thermal_level"] == 3
+    assert state.soma.hardware["thermal_source"] == "simulated"
+    assert body_temperature_c(state.soma.hardware) is None
+    assert body._resource_snapshot()["thermal_load"] == 1.0
+    assert read_body_budget(state)["thermal_stress"] == 1.0
+    assert BodyState.from_aura_state(state).thermal_pressure == 1.0
+    from core.world_model.observe_cycle import observation_of
+
+    assert observation_of(state)[5] == 1.0

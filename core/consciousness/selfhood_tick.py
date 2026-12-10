@@ -93,10 +93,11 @@ def read_body_budget(state: Any) -> dict[str, float]:
         ]
         if pressures:
             found["resource_pressure"] = max(0.0, min(1.0, max(pressures)))
-        heat = _number(hardware.get("temperature"))
-        if heat is not None and heat > 0.0:
-            # Reported in degrees; 90C is where a machine starts throttling.
-            found["thermal_stress"] = max(0.0, min(1.0, heat / 90.0))
+        from core.runtime.thermal import body_thermal_pressure
+
+        heat = body_thermal_pressure(hardware, legacy_full_c=90.0)
+        if heat is not None:
+            found["thermal_stress"] = heat
     return found
 
 

@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from core.runtime.resource_observation import get_resource_observer
+from core.runtime.thermal import body_thermal_pressure
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ class BodyState:
 
         cpu = _bounded(float(hardware.get("cpu_usage", 0.0) or 0.0) / 100.0)
         memory = _bounded(float(hardware.get("vram_usage", 0.0) or 0.0) / 100.0)
-        thermal = _bounded(float(hardware.get("temperature", 0.0) or 0.0) / 100.0)
+        thermal = body_thermal_pressure(hardware) or 0.0
         thought_ms = float(latency.get("last_thought_ms", 0.0) or 0.0)
         latency_pressure = _bounded(thought_ms / 5000.0)
 

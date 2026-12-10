@@ -41,6 +41,7 @@ from core.state.aura_state import (
     SomaState,
 )
 from core.runtime.state_ownership import state_root
+from core.runtime.thermal import body_temperature_c, body_thermal_level
 
 logger = logging.getLogger("Aura.Self")
 
@@ -84,7 +85,8 @@ class SelfModelDelta:
 @dataclass
 class SomaSnapshot:
     """Hardware body state — distilled from Soma for the canonical self."""
-    thermal: float = 0.0          # CPU temperature (Celsius)
+    thermal: float | None = None  # Celsius when a temperature sensor supplied it
+    thermal_level: int | None = None  # Operating system thermal pressure
     memory_pressure: float = 0.0  # RAM usage fraction 0-1
     energy: float = 1.0           # Battery or plugged-in energy level 0-1
     cpu_load: float = 0.0         # CPU usage fraction 0-1
@@ -310,8 +312,13 @@ class CanonicalSelfEngine:
 
         # Soma
         soma = s.soma
+        thermal_text = "thermal state unmeasured"
+        if soma.thermal_level is not None:
+            thermal_text = f"thermal level={soma.thermal_level}/3"
+        elif soma.thermal is not None:
+            thermal_text = f"thermal={soma.thermal:.0f}C"
         lines.append(
-            f"Body: thermal={soma.thermal:.0f}C, "
+            f"Body: {thermal_text}, "
             f"mem={soma.memory_pressure:.0%}, "
             f"energy={soma.energy:.0%}, "
             f"stress={soma.stress:.2f}"
@@ -468,7 +475,8 @@ class CanonicalSelfEngine:
 
             snapshot.cpu_load = metrics.get("cpu", 0.0) / 100.0
             snapshot.memory_pressure = metrics.get("ram", 0.0) / 100.0
-            snapshot.thermal = state.soma.hardware.get("temperature", 0.0)
+            snapshot.thermal = body_temperature_c(state.soma.hardware)
+            snapshot.thermal_level = body_thermal_level(state.soma.hardware)
             battery = metrics.get("battery")
             plugged = metrics.get("plugged", False)
             if battery is not None:
@@ -489,7 +497,8 @@ class CanonicalSelfEngine:
         hw = state.soma.hardware
         snapshot.cpu_load = hw.get("cpu_usage", 0.0) / 100.0
         snapshot.memory_pressure = hw.get("vram_usage", 0.0) / 100.0
-        snapshot.thermal = hw.get("temperature", 0.0)
+        snapshot.thermal = body_temperature_c(hw)
+        snapshot.thermal_level = body_thermal_level(hw)
         battery = hw.get("battery")
         if battery is not None:
             snapshot.energy = battery / 100.0
@@ -608,7 +617,8 @@ class CanonicalSelfEngine:
             limitations.append("high memory pressure")
         if soma.cpu_load > 0.9:
             limitations.append("CPU near saturation")
-        if soma.thermal > 85.0:
+        if (soma.thermal_level is not None and soma.thermal_level >= 2
+                or soma.thermal is not None and soma.thermal > 85.0):
             limitations.append("thermal throttling risk")
         if soma.energy < 0.2:
             limitations.append("low energy")
@@ -845,6 +855,7 @@ class CanonicalSelfEngine:
             },
             "soma": {
                 "thermal": s.soma.thermal,
+                "thermal_level": s.soma.thermal_level,
                 "memory_pressure": s.soma.memory_pressure,
                 "energy": s.soma.energy,
                 "cpu_load": s.soma.cpu_load,

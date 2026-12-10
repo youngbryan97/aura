@@ -18,9 +18,11 @@ recorded, so callers can distinguish "cool" from "blind".
 from __future__ import annotations
 
 import logging
+import math
 import re
 import subprocess  # noqa: F401 — via gateway below; kept for typing clarity
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 logger = logging.getLogger("Aura.Runtime.Thermal")
@@ -41,6 +43,38 @@ class ThermalReading:
     @property
     def blind(self) -> bool:
         return self.source == "blind"
+
+
+def body_thermal_level(hardware: Mapping[str, object]) -> int | None:
+    value = hardware.get("thermal_level")
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 3 else None
+
+
+def body_temperature_c(hardware: Mapping[str, object]) -> float | None:
+    """Read Celsius from an explicitly measured value or an older Celsius-only frame."""
+    value = hardware.get("temperature_c")
+    if "temperature_c" not in hardware and "thermal_level" not in hardware and "temperature_available" not in hardware:
+        value = hardware.get("temperature")
+    if type(value) not in (float, int):
+        return None
+    try:
+        measured = float(value)
+    except OverflowError:
+        return None
+    return measured if math.isfinite(measured) else None
+
+
+def body_thermal_pressure(
+    hardware: Mapping[str, object], *, legacy_zero_c: float = 0.0, legacy_full_c: float = 100.0,
+) -> float | None:
+    """Normalize measured OS thermal pressure, preserving the caller's legacy Celsius scale."""
+    level = body_thermal_level(hardware)
+    if level is not None:
+        return level / 3.0
+    celsius = body_temperature_c(hardware)
+    if celsius is None:
+        return None
+    return max(0.0, min(1.0, (celsius - legacy_zero_c) / (legacy_full_c - legacy_zero_c)))
 
 
 _cached: ThermalReading | None = None

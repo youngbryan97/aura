@@ -23,6 +23,7 @@ from core.runtime.cognitive_contract import (
     register_contract,
 )
 from core.runtime.errors import DependencyUnavailable, Severity, record_degradation
+from core.runtime.thermal import body_temperature_c, body_thermal_level, body_thermal_pressure
 
 try:
     from core.runtime import resource_psutil as psutil
@@ -327,13 +328,16 @@ async def _execute_new_state_new_state(self, state):
             soma.hardware["ram_usage"] = mem.percent
             soma.hardware["vram_usage"] = mem.percent
 
-            # Temperature (macOS may not expose this)
+            # The platform reports a thermal level, which has no Celsius unit.
+            soma.hardware.pop("temperature", None)
             soma.hardware["temperature_available"] = False
+            soma.hardware["thermal_level"] = None
+            soma.hardware["thermal_source"] = ""
             try:
                 thermal = observer.thermal()
                 if getattr(thermal, "available", False) and not thermal.blind:
-                    soma.hardware["temperature"] = float(thermal.level)
-                    soma.hardware["temperature_available"] = True
+                    soma.hardware["thermal_level"] = thermal.level
+                    soma.hardware["thermal_source"] = thermal.provider
             except (AttributeError, StopIteration, IndexError) as exc:
                 logger.debug(
                     "%s unavailable (%s: %s); temperature reads as unavailable for this cycle",
@@ -775,7 +779,7 @@ class ProprioceptiveLoop(BasePhase):
             frame = {
                 "cpu_percent": float(hardware.get("cpu_usage", 0.0) or 0.0),
                 "memory_percent": float(hardware.get("ram_usage", hardware.get("vram_usage", 0.0)) or 0.0),
-                "thermal": float(hardware.get("temperature", 0.0) or 0.0) / 100.0,
+                "thermal": body_thermal_pressure(hardware) or 0.0,
                 "valence": float(getattr(state.affect, "valence", 0.0) or 0.0),
                 "arousal": float(getattr(state.affect, "arousal", 0.0) or 0.0),
                 "user_presence": newest.salience if newest else 0.0,
@@ -980,11 +984,8 @@ class ProprioceptiveLoop(BasePhase):
             report(
                 cpu_percent=float(hardware.get("cpu_usage", 0.0) or 0.0),
                 ram_percent=float(hardware.get("ram_usage", hardware.get("vram_usage", 0.0)) or 0.0),
-                temperature_c=(
-                    float(hardware["temperature"])
-                    if hardware.get("temperature_available")
-                    else None
-                ),
+                temperature_c=body_temperature_c(hardware),
+                thermal_level=body_thermal_level(hardware),
             )
             body = dict((engine.get_body_snapshot() or {}).get("soma", {}) or {})
             # Her own exertion counts as pressure. Working hard is a strain

@@ -52,6 +52,7 @@ from core.runtime.desktop_task_contract import (
 from core.runtime.errors import record_degradation
 from core.runtime.flags import env_present
 from core.runtime.structured_input import answer_surface_token_floor
+from core.runtime.thermal import body_temperature_c, body_thermal_level
 from core.synthesis import stabilize_user_facing_response, strip_meta_commentary
 from core.utils.completed_capability import (
     completed_capabilities,  # noqa: F401  (read at call time by the lifted module)
@@ -1685,7 +1686,8 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                 deep_handoff = False
             soma_data = getattr(state, "soma", None)
             hardware = getattr(soma_data, "hardware", {}) or {}
-            thermal_c = float(hardware.get("temperature", 0.0) or 0.0)
+            thermal_c = body_temperature_c(hardware)
+            thermal_level = body_thermal_level(hardware)
             cpu_usage = float(hardware.get("cpu_usage", 0.0) or 0.0)
             memory_pressure = None
             try:
@@ -1724,9 +1726,10 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
             # [STABILITY v55] Raised thermal from 85°C to 95°C (M-series
             # throttles at 100°C+) and memory pressure from 85% to 94%
             # (32B model normally uses 85-90% of 64GB).
-            if thermal_c >= 95.0:
+            if thermal_level == 3 or (thermal_c is not None and thermal_c >= 95.0):
                 logger.warning(
-                    "ResponseGeneration: thermal guard active (temp=%.1fC cpu=%.1f%% mem=%.1f%%). Downshifting tier/tokens.",
+                    "ResponseGeneration: thermal guard active (level=%s temp_c=%s cpu=%.1f%% mem=%.1f%%). Downshifting tier/tokens.",
+                    thermal_level,
                     thermal_c,
                     cpu_usage,
                     float(memory_pressure or 0.0),

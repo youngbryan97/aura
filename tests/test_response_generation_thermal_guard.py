@@ -802,14 +802,15 @@ async def test_returned_latent_timeout_preserves_receipt_and_suppresses_fallback
 
 
 @pytest.mark.asyncio
-async def test_response_generation_downshifts_on_thermal_pressure(monkeypatch):
+@pytest.mark.parametrize("reading", [{"temperature": 96.0}, {"thermal_level": 3}])
+async def test_response_generation_downshifts_on_thermal_pressure(monkeypatch, reading):
     state = AuraState()
     state.cognition.current_objective = "Perform a deep architectural audit"
     state.cognition.current_origin = "user"
     state.cognition.current_mode = CognitiveMode.DELIBERATE
     state.response_modifiers["model_tier"] = "secondary"
     state.response_modifiers["deep_handoff"] = True
-    state.soma.hardware["temperature"] = 96.0
+    state.soma.hardware.update(reading)
     state.soma.hardware["cpu_usage"] = 63.0
 
     router = _Router()

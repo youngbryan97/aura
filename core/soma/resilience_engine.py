@@ -28,6 +28,7 @@ from enum import StrEnum
 
 from core.runtime.errors import record_degradation
 from core.runtime.shutdown_coordinator import is_shutdown_requested
+from core.runtime.thermal import body_thermal_pressure
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
 
@@ -603,6 +604,7 @@ class ResilienceEngine:
         cpu_percent: float,
         ram_percent: float,
         temperature_c: float | None = None,
+        thermal_level: int | None = None,
     ) -> None:
         """The body as the proprioceptive loop just sensed it.
 
@@ -625,7 +627,10 @@ class ResilienceEngine:
             time.monotonic(),
             self._clamp01(float(cpu_percent) / 100.0),
             self._clamp01(float(ram_percent) / 100.0),
-            0.0 if temperature_c is None else self._clamp01((float(temperature_c) - 45.0) / 55.0),
+            body_thermal_pressure(
+                {"temperature_c": temperature_c, "thermal_level": thermal_level},
+                legacy_zero_c=45.0,
+            ) or 0.0,
         )
         # The cached snapshot was built from the old body; keeping it would
         # hide the reading that just arrived for a quarter of a second, which

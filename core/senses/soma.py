@@ -18,6 +18,7 @@ from core.runtime import resource_psutil as psutil
 from core.runtime.errors import NetworkEffectDenied, record_degradation
 from core.runtime.network_gateway import build_stream_endpoint, get_network_gateway
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.thermal import body_thermal_pressure
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.Senses.Soma")
@@ -59,7 +60,7 @@ class Soma:
         self._last_disk_time = None
         #: (taken_at, cpu percent, ram percent) as the proprioceptive loop last
         #: sensed the host, or None before the loop has run once.
-        self._observed_host: tuple[float, float, float] | None = None
+        self._observed_host: tuple[float, float, float, float | None] | None = None
         configured_root = str(os.getenv("AURA_ROOT") or "").strip()
         self._repo_dir = (
             Path(configured_root).expanduser().resolve()
@@ -89,12 +90,13 @@ class Soma:
                 # the host for the rest of the system, and a second timer
                 # reading the machine behind it is a second body.
                 if not self._host_is_observed():
-                    self.state.cpu_percent = psutil.cpu_percent()
-                    self.state.ram_percent = psutil.virtual_memory().percent
+                    cpu, ram = await asyncio.to_thread(lambda: (psutil.cpu_percent(), psutil.virtual_memory().percent))
+                    if not self._host_is_observed():
+                        self.state.cpu_percent, self.state.ram_percent = cpu, ram
                 
                 # Visceral Pressure (Disk I/O deltas)
                 try:
-                    disk_io = psutil.disk_io_counters()
+                    disk_io = await asyncio.to_thread(psutil.disk_io_counters)
                     now_time = time.time()
                     if disk_io and self._last_disk_io:
                         time_delta = max(0.01, now_time - self._last_disk_time)
@@ -114,7 +116,7 @@ class Soma:
 
                 # Genetic Evolution Generation (Git commits)
                 try:
-                    res = get_subprocess_gateway().run(
+                    res = await get_subprocess_gateway().run_async(
                         ["git", "-c", "core.fsmonitor=false", "rev-list", "--count", "HEAD"],
                         cwd=str(self._repo_dir),
                         timeout=3.0,
@@ -127,7 +129,7 @@ class Soma:
                 except (SubprocessError, OSError, ValueError) as git_err:
                     logger.debug("Git commit count query failed: %s", git_err)
 
-                battery = psutil.sensors_battery()
+                battery = await asyncio.to_thread(psutil.sensors_battery)
                 if battery:
                     self.state.battery_percent = battery.percent
                     self.state.power_plugged = battery.power_plugged
@@ -151,15 +153,18 @@ class Soma:
                 # 5. Signal Affective Circumplex and Heartstone Values
                 #    with thermal/stress state so LLM params adapt live
                 try:
-                    from core.affect.affective_circumplex import get_circumplex
-                    circ_params = get_circumplex().get_llm_params()
-                    # Signal heartstone if under significant thermal stress
-                    if self.state.stress_level > 0.70:
+                    thermal = self._observed_host[3] if self._observed_host and self._host_is_observed() else None
+                    if thermal is not None and thermal >= 2 / 3:
+                        from core.affect.affective_circumplex import get_circumplex
                         from core.affect.heartstone_values import get_heartstone_values
-                        get_heartstone_values().on_thermal_stress(
-                            arousal=circ_params.get("arousal", 0.5),
-                            valence=circ_params.get("valence", 0.5),
-                        )
+
+                        def report_thermal_stress() -> None:
+                            params = get_circumplex().get_llm_params()
+                            get_heartstone_values().on_thermal_stress(
+                                arousal=params["arousal"], valence=params["valence"],
+                            )
+
+                        await asyncio.to_thread(report_thermal_stress)
                 except (ImportError, AttributeError, RuntimeError) as _exc:
                     record_degradation('soma', _exc)
                     logger.debug("Suppressed Exception: %s", _exc)
@@ -196,7 +201,6 @@ class Soma:
         except (
             NetworkEffectDenied,
             RuntimeError,
-            asyncio.CancelledError,
             TimeoutError,
             AttributeError,
             OSError,
@@ -269,6 +273,7 @@ class Soma:
         cpu_percent: float,
         ram_percent: float,
         temperature_c: float | None = None,
+        thermal_level: int | None = None,
     ) -> None:
         """The body as the proprioceptive loop just sensed it.
 
@@ -287,8 +292,8 @@ class Soma:
             time.monotonic(),
             max(0.0, min(100.0, float(cpu_percent))),
             max(0.0, min(100.0, float(ram_percent))),
+            body_thermal_pressure({"thermal_level": thermal_level, "temperature_c": temperature_c}),
         )
-        del temperature_c  # this sense reads temperature off the cpu, not a probe
         self.state.cpu_percent = self._observed_host[1]
         self.state.ram_percent = self._observed_host[2]
         self._map_affective_states()
@@ -303,7 +308,8 @@ class Soma:
     def get_body_snapshot(self) -> dict[str, Any]:
         """Returns a snapshot of the current somatic state."""
         resource_anxiety = max(self.state.stress_level, self.state.fatigue_level, self.state.cognitive_load / 100.0)
-        thermal_load = min(1.0, max(self.state.cpu_percent, self.state.ram_percent) / 100.0)
+        thermal_pressure = self._observed_host[3] if self._observed_host and self._host_is_observed() else None
+        thermal_load = min(1.0, max(self.state.cpu_percent / 100.0, self.state.ram_percent / 100.0, thermal_pressure or 0.0))
         vitality = max(0.0, min(1.0, 1.0 - (0.45 * self.state.stress_level + 0.35 * self.state.fatigue_level + 0.20 * self.state.isolation_level)))
         return {
             "metrics": {
@@ -326,6 +332,7 @@ class Soma:
             },
             "soma": {
                 "thermal_load": thermal_load,
+                "observed_thermal_pressure": thermal_pressure,
                 "resource_anxiety": resource_anxiety,
                 "vitality": vitality,
                 "energy": max(0.0, min(1.0, 1.0 - self.state.fatigue_level)),

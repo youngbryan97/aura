@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 
 from core.kernel.bridge import Phase
 from core.runtime.errors import record_degradation
+from core.runtime.thermal import body_thermal_pressure
 from core.state.aura_state import AuraState, CognitiveMode, PhenomenalField, phenomenal_text
 from core.utils.task_tracker import get_task_tracker
 
@@ -119,7 +120,7 @@ def _somatic_coupling(state: AuraState) -> float:
 
     cpu = _normalize_percent(hardware.get("cpu_usage", 0.0))
     vram = _normalize_percent(hardware.get("vram_usage", 0.0))
-    temperature = _clamp01((float(hardware.get("temperature", 0.0) or 0.0) - 30.0) / 50.0)
+    temperature = body_thermal_pressure(hardware, legacy_zero_c=30.0, legacy_full_c=80.0) or 0.0
     hardware_activity = _clamp01((cpu * 0.35) + (vram * 0.35) + (temperature * 0.30))
 
     pulse_rate = float(expressive.get("pulse_rate", 1.0) or 1.0)

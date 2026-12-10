@@ -595,7 +595,6 @@ class SomaState:
     hardware: dict[str, Any] = field(default_factory=lambda: {
         "cpu_usage": 0.0,
         "vram_usage": 0.0,
-        "temperature": 0.0,
         "battery": None
     })
     

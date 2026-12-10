@@ -26,6 +26,7 @@ import logging
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.thermal import body_thermal_pressure
 from core.soma.effort import note_effort
 from core.state.percepts import read_percept
 
@@ -538,7 +539,7 @@ def build_candidates(state: Any, self_usual: Any = None) -> list[Any]:
         # causes. The rest is the machine, most of whose load is not hers.
         pressure = max(
             _clamp(float(hardware.get("cpu_usage", 0.0) or 0.0) / 100.0),
-            _clamp(float(hardware.get("temperature", 0.0) or 0.0) / 100.0),
+            body_thermal_pressure(hardware) or 0.0,
             _clamp(getattr(soma, "exertion", 0.0)),
         )
         # At the same floor as every other bid. This one alone was gated at a
