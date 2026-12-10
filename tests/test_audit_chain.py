@@ -45,6 +45,13 @@ def test_canonical_json_is_deterministic():
     assert canonical_json(a) == canonical_json(b)
 
 
+
+def test_canonical_encoder_matches_existing_chain_bytes():
+    payload = {"b": [-0.0, 1e-8, "café\n"], "a": {"path": Path("/tmp/example"), "ok": False}}
+    legacy = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    assert canonical_json(payload) == legacy.encode("utf-8")
+
+
 def test_hash_receipt_body_is_stable():
     body = {"receipt_id": "r-1", "kind": "turn", "cause": "x", "created_at": 1.0}
     h1 = hash_receipt_body(body)

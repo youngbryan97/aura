@@ -50,19 +50,14 @@ GENESIS_PREV_HASH = "sha256:" + "0" * 64
 SCHEMA_VERSION = 1
 
 
+_CANONICAL_ENCODER = json.JSONEncoder(
+    sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str,
+)
+
+
 def canonical_json(obj: Any) -> bytes:
-    """Deterministic JSON encoding suitable for hashing.
-    
-    [PERF] Optimized for small objects by using separators and 
-    conditional sort_keys.
-    """
-    return json.dumps(
-        obj,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        default=str,
-    ).encode("utf-8")
+    """Encode the audit format with a fixed, reusable JSON configuration."""
+    return _CANONICAL_ENCODER.encode(obj).encode("utf-8")
 
 
 def sha256_hex(data: bytes) -> str:
