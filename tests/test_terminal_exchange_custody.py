@@ -135,7 +135,7 @@ async def test_an_interrupted_turn_keeps_a_runtime_notice_without_learning_it(cu
     entered = asyncio.Event()
     notices = []
 
-    async def persist_notice(exchange_id, session, user, notice):
+    async def persist_notice(exchange_id, session, user, notice, *, binding_reply_to=""):
         notices.append((exchange_id, session, user, notice))
         return "committed"
 
@@ -216,7 +216,7 @@ async def test_api_ingress_opens_history_before_any_answer_route(custody, monkey
     monkeypatch.setattr(chat, "_api_chat_turn", answer)
     monkeypatch.setattr(chat, "_apply_recorded_answer", unchanged)
     monkeypatch.setattr(chat, "_bound_http_turn", lambda _: nullcontext(None))
-    monkeypatch.setattr(chat, "_mark_http_turn_served", lambda *_: None)
+    monkeypatch.setattr(chat, "_mark_http_turn_served", lambda *_, said="": None)
     monkeypatch.setattr(chat._chat_desktop_repair, "_runtime_tool_governance_available", lambda: False)
     try:
         await chat.api_chat.__wrapped__(
