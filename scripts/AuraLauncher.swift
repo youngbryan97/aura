@@ -773,6 +773,7 @@ private func nativeDesktopBridgeResult(payload: [String: Any]) -> ([String: Any]
             "app": context.appName,
             "title": context.title,
             "window_id": context.windowID,
+            "owner_pid": context.processIdentifier,
             "capture_admission": admission.receipt,
         ], 0)
     case "observe_foreground_frame":

@@ -119,22 +119,25 @@ def test_her_own_window_in_front_is_not_something_she_remarks_on(presence):
     assert "with" not in routed and held.state()["has_utterance"] is False
 
 
-def test_a_window_is_hers_when_her_process_or_one_it_started_owns_it():
+def test_a_window_is_hers_when_her_process_or_one_it_started_owns_it(resource_observer):
     import os
-    import subprocess
-    import sys
 
     from core.perception.ambient_presence import ScreenContext
+    from core.runtime.resource_observation import ProcessObservation
 
-    assert ScreenContext(app="Python", owner_pid=os.getpid()).drawn_by_her
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
-    try:
-        assert ScreenContext(app="Python", owner_pid=child.pid).drawn_by_her, "her window is drawn by a child of hers"
-    finally:
-        child.kill()
-        child.wait()
-    assert not ScreenContext(app="Python", owner_pid=1).drawn_by_her
-    assert not ScreenContext(app="Aura").drawn_by_her, "a name is not whose window it is"
+    aura_pid = os.getpid()
+    child_pid, other_pid = aura_pid + 1, aura_pid + 2
+    resource_observer.configure_processes([
+        ProcessObservation(resource_observer.provenance, child_pid, aura_pid, 1.0, "running",
+                           "child", (), 0, ancestor_pids=(aura_pid, 1)),
+        ProcessObservation(resource_observer.provenance, other_pid, 1, 1.0, "running",
+                           "other", (), 0, ancestor_pids=(1,)),
+    ])
+    assert ScreenContext(app="Python", owner_pid=aura_pid).drawn_by_her is True
+    assert ScreenContext(app="Python", owner_pid=child_pid).drawn_by_her is True
+    assert ScreenContext(app="Python", owner_pid=other_pid).drawn_by_her is False
+    assert ScreenContext(app="Python", owner_pid=aura_pid + 3).drawn_by_her is None
+    assert ScreenContext(app="Aura").drawn_by_her is False
 
 
 def test_the_person_at_the_desk_is_someone_she_knows_by_name():

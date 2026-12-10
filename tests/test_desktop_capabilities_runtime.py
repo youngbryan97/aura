@@ -40,6 +40,7 @@ async def test_frontmost_context_falls_through_to_resident_native_bridge(monkeyp
             "bridge_transport": "resident_ipc",
             "app": "Google Chrome",
             "title": "Aura test",
+            "owner_pid": 1456,
         }
 
     monkeypatch.setattr(AppleScriptRunner, "run", _applescript_failed)
@@ -53,6 +54,7 @@ async def test_frontmost_context_falls_through_to_resident_native_bridge(monkeyp
     assert receipt.success is True
     assert receipt.adapter == "resident_native_bridge"
     assert receipt.result == "Google Chrome|Aura test"
+    assert receipt.evidence["owner_pid"] == 1456
 
 
 @pytest.mark.asyncio

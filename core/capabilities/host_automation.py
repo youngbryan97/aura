@@ -866,6 +866,7 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         if native.get("ok") and native.get("bridge_transport") == "resident_ipc":
             app = str(native.get("app") or "").strip()
             title = str(native.get("title") or "").strip()
+            owner_pid = native.get("owner_pid")
             if app or title:
                 return AutomationReceipt(
                     action="get_frontmost_window_context",
@@ -874,6 +875,7 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
                     success=True,
                     result=f"{app}|{title}",
                     duration_ms=receipt.duration_ms,
+                    evidence={"owner_pid": owner_pid} if type(owner_pid) is int and owner_pid > 0 else {},
                 )
         admission = native.get("capture_admission")
         if (
