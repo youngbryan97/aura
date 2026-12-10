@@ -47,7 +47,11 @@ from core.phases.response_contract import (
     extract_search_query_focus,
 )
 from core.runtime import background_policy, response_policy
-from core.runtime.capability_turn import current_task_result, skill_result_is_current, task_result_is_current
+from core.runtime.capability_turn import (
+    current_task_result,
+    skill_result_is_current,
+    task_result_is_current,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.flags import (
     FlagKind as _FlagKind,
