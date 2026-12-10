@@ -487,3 +487,43 @@ def test_clearance_checks_the_footprint_and_leaves_room_beneath_overhangs():
     assert geometry.crossing((0, 0), (2, 0), 0, 0) == 0.0
     assert geometry.crossing((0, 1), (2, 1), 0, 0) is None
     assert geometry.crossing((1, 1.4), (1, 1.4), 0, 0) is None
+
+
+async def test_a_preview_is_read_only_and_an_old_observation_cannot_move_the_agent(host):
+    from core.skills.world_forge import WorldForgeSkill
+
+    await host.create_world("route", seed=41, size=8, theme="arena")
+    spawned = await host.spawn_agent("route")
+    x, y, _ = spawned["position"]
+    target = (x + 0.6, y)
+    world = host.load_world("route")
+    starting = world.to_document()
+    skill = WorldForgeSkill()
+    common = {"action": "agent", "world_id": "route", "target": target}
+    planned = await skill.execute({**common, "command": "plan_route"}, {})
+    assert planned["ok"] and not planned["durable"]
+    route = planned["route"]
+    assert route["status"] == "planned" and route["waypoints"][-1] == list(target)
+    assert world.to_document() == starting
+
+    changed_target = await skill.execute({
+        **common, "command": "navigate", "target": (x + 0.7, y), "route_revision": route["revision"],
+    }, {})
+    assert changed_target["navigation"]["status"] == "stale_plan"
+    assert world.to_document() == starting
+
+    await host.conjure_body("route", {
+        "body_id": "added", "shape": "box", "mass": 0, "at": (x + 3, y, 1.5),
+        "half_extents": (0.2, 0.3, 0.5),
+    })
+    changed = world.to_document()
+    stale = await skill.execute({**common, "command": "navigate", "route_revision": route["revision"]}, {})
+    assert stale["navigation"]["status"] == "stale_plan"
+    assert not stale["durable"] and world.to_document() == changed
+
+    refreshed = await skill.execute({**common, "command": "plan_route"}, {})
+    final = await skill.execute({
+        **common, "command": "navigate", "route_revision": refreshed["route"]["revision"], "tolerance": 0.04,
+    }, {})
+    assert final["ok"] and final["navigation"]["status"] == "reached"
+    assert final["durable"] and world.journal[-1]["navigation"] == final["navigation"]

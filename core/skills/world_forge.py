@@ -52,6 +52,7 @@ AgentCommand = Literal[
     "grasp",
     "throw",
     "navigate",
+    "plan_route",
 ]
 WorldTheme = Literal["plains", "highlands", "arena"]
 _ID_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,63}$"
@@ -85,6 +86,7 @@ class WorldForgeInput(BaseModel):  # type: ignore[misc]
         allow_inf_nan=False,
     )
     target: tuple[float, float] | None = None
+    route_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     tolerance: float = Field(default=1.0, gt=0.0, le=10.0, allow_inf_nan=False)
     max_ticks: int = Field(default=12_000, ge=1, le=36_000)
     new_id: str | None = Field(default=None, pattern=_ID_PATTERN)
@@ -130,8 +132,10 @@ class WorldForgeInput(BaseModel):  # type: ignore[misc]
             raise ValueError("cross_check requires the agent look action")
         if self.action == "agent" and self.command == "grasp" and self.body_id is None:
             raise ValueError("agent grasp command requires body_id")
-        if self.action == "agent" and self.command == "navigate" and self.target is None:
-            raise ValueError("agent navigate command requires target")
+        if self.action == "agent" and self.command in {"navigate", "plan_route"} and self.target is None:
+            raise ValueError(f"agent {self.command} command requires target")
+        if self.route_revision is not None and (self.action != "agent" or self.command != "navigate"):
+            raise ValueError("route_revision requires the agent navigate action")
         if self.action == "agent" and self.command == "walk" and self.ticks > 6_000:
             raise ValueError("agent walk command supports at most 6000 ticks")
         if self.action == "conjure" and (self.body_id is None or self.at is None):
@@ -167,6 +171,8 @@ def _simulation_capabilities() -> dict[str, Any]:
             "frame_correct_raycast": True,
             "independent_reference_scan": True,
             "position_feedback_for_navigation": True,
+            "static_route_preview": True,
+            "revision_guarded_navigation": True,
             "tensor_inertia": True,
             "embodied_agent_actions": True,
             "counterfactual_forks": True,
@@ -327,6 +333,7 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
                         "speed",
                         "pitch",
                         "target",
+                        "route_revision",
                         "tolerance",
                         "max_ticks",
                     }
@@ -337,7 +344,8 @@ class WorldForgeSkill(BaseSkill):  # type: ignore[misc]
                     request.command,
                     **forwarded,
                 )
-                mutating = request.command not in {"proprioception", "look"}
+                mutating = (request.command not in {"proprioception", "look", "plan_route"}
+                            and result.get("navigation", {}).get("status") != "stale_plan")
                 return {
                     "action": action,
                     "durable": mutating,

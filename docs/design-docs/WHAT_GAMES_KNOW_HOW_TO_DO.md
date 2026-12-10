@@ -202,6 +202,12 @@ an overhang from an obstacle that clips the body off the centerline.
 These checks cover static walking geometry. Moving obstacles and jumps
 need their own transition and observation contracts.
 
+A typed World Forge call can preview a route without moving the body. The
+preview carries the exact hosted state and target revision into a later
+navigation call. A changed target or scene leaves the old plan stale with
+zero movement ticks. An accepted call still computes a fresh route and
+records what actually arrived.
+
 ## Sources
 
 - Schaul, T. (2013). A video game description language for model-based or

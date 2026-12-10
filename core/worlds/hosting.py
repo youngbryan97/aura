@@ -16,6 +16,7 @@ go through the file_write_gateway under a governed scope.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -217,6 +218,45 @@ async def _world_computation(
     return await call(description, run, by="worlds.hosting")
 
 
+def _navigation_target(raw: Any) -> tuple[float, float]:
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        raise PhysicsError("navigation target must be a two-coordinate sequence")
+    target = float(raw[0]), float(raw[1])
+    if not all(np.isfinite(value) for value in target):
+        raise PhysicsError("navigation target must be finite")
+    return target
+
+
+def _route_revision(world: HostedWorld, agent: EmbodiedAgent, target: tuple[float, float]) -> str:
+    state = {
+        "schema": "aura.world_route.v1", "world": world.world_id, "size": world.blueprint.size,
+        "agent": agent.state.agent_id, "yaw": agent.state.yaw, "holding": agent.state.held_body,
+        "target": target, "physics": world.physics.to_dict(),
+    }
+    serialized = json.dumps(state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
+
+
+def _preview_route(
+    snapshot: HostedWorld, agent_id: str, target: tuple[float, float], *, checkpoint: Callable[[], None],
+) -> dict[str, Any]:
+    agent = snapshot.agent(agent_id)
+    waypoints = agent.plan_path(target, checkpoint=checkpoint)
+    checkpoint()
+    return {
+        "schema": "aura.world_route.v1",
+        "scope": "static_walking_geometry",
+        "status": "planned" if waypoints is not None else "no_path",
+        "revision": _route_revision(snapshot, agent, target),
+        "world_id": snapshot.world_id,
+        "agent_id": agent_id,
+        "tick": snapshot.physics.tick,
+        "from": agent.body.position.tolist(),
+        "target": list(target),
+        "waypoints": [list(point) for point in waypoints] if waypoints is not None else [],
+    }
+
+
 class WorldHost:
     """Registry of live worlds with governed persistence."""
 
@@ -402,7 +442,7 @@ class WorldHost:
         self, world_id: str, agent_id: str, command: str, **kwargs: Any
     ) -> dict[str, Any]:
         """Execute one embodied action and journal it. Commands:
-        proprioception | look | walk | jump | grasp | throw | navigate."""
+        proprioception | look | plan_route | walk | jump | grasp | throw | navigate."""
         world_id = self._validate_id(world_id)
         agent_id = self._validate_id(agent_id)
         command = str(command or "").strip().lower()
@@ -427,6 +467,13 @@ class WorldHost:
                     agent.look, rays=rays, max_distance=distance,
                 )}
 
+            if command == "plan_route":
+                plan = await _world_computation(
+                    f"plan route {world_id}/{agent_id}", _preview_route,
+                    world.clone(), agent_id, _navigation_target(kwargs.get("target")),
+                )
+                return {"ok": True, "route": plan}
+
             staged = world.clone()
             agent = staged.agent(agent_id)
             result: dict[str, Any]
@@ -450,12 +497,16 @@ class WorldHost:
                 )
                 result = {"ok": True, "released": released, **agent.proprioception()}
             elif command == "navigate":
-                target = kwargs.get("target") or (0.0, 0.0)
-                if not isinstance(target, (list, tuple)) or len(target) != 2:
-                    raise PhysicsError("navigation target must be a two-coordinate sequence")
+                target = _navigation_target(kwargs.get("target", (0.0, 0.0)))
+                revision = kwargs.get("route_revision")
+                if revision is not None and revision != _route_revision(staged, agent, target):
+                    return {
+                        "ok": False,
+                        "navigation": {"status": "stale_plan", "target": list(target), "ticks_used": 0},
+                        **agent.proprioception(),
+                    }
                 outcome = await _world_computation(
-                    f"navigate {world_id}/{agent_id}", agent.navigate_to,
-                    (float(target[0]), float(target[1])),
+                    f"navigate {world_id}/{agent_id}", agent.navigate_to, target,
                     tolerance=float(kwargs.get("tolerance", 1.0)),
                     max_ticks=int(kwargs.get("max_ticks", 12000)),
                 )
