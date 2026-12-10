@@ -2506,7 +2506,10 @@ def test_self_summary_objective_composes_substrate_truth():
         {"cognitive_reply": "I've started this task (id=deadbeef)."},
     )
     assert "I am Aura" in body
-    assert "digital organism" in body
+    assert "persistent cognitive runtime" in body
+    assert "perception, memory" in body
+    assert body.count(".") == 1
+    assert "this note was written" not in body.casefold()
     # Timestamped, as requested.
     import re as _re
 

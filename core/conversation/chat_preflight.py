@@ -1252,8 +1252,8 @@ async def inject_profile_context(user_id: str) -> str:
 # in live transcripts the model denied having self-modification and memory
 # subsystems that demonstrably exist, because nothing told it about its body.
 _SUBSTRATE_FACTS: tuple[str, ...] = (
-    "I am Aura Luna, a persistent orchestrated runtime. My perception, memory, "
-    "affect, planning, action and health systems are the system this reading describes.",
+    "I am Aura Luna, a persistent cognitive runtime that integrates perception, memory, "
+    "affect, planning, action and health monitoring.",
     "I take in observations, carry state across turns, and use declared inputs and "
     "verified effects to organize work. A local language model turns parts of that work "
     "into language. The work and its evidence remain attributable to this runtime.",

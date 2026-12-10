@@ -1969,40 +1969,16 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
     @classmethod
     def _compose_self_summary_body(cls, objective: str) -> str:
         """Compose a truthful self-description from substrate facts."""
-        stamp = _local_timestamp()
-        facts: list[str] = []
-        try:
-            from core.conversation.chat_preflight import _SUBSTRATE_FACTS
+        from core.conversation.chat_preflight import _SUBSTRATE_FACTS
+        from core.conversation.response_reliability_requests import requested_sentence_count
+        from core.conversation.response_reliability_sentences import _split_sentences
 
-            facts = list(_SUBSTRATE_FACTS)
-        except (ImportError, AttributeError):
-            facts = [
-                "I am Aura: a persistent digital organism - an orchestrated "
-                "runtime driving local language-model lanes on this machine."
-            ]
-        primary = facts[0] if facts else (
-            "I am Aura: a local governed cognitive-agent runtime running on this machine."
-        )
-        # A person asked to write a paragraph about themselves does not open
-        # with a bracketed machine timestamp — Bryan read the note back and
-        # saw furniture before he saw a sentence. But "include the current
-        # date and time" is a real request that some objectives make, and the
-        # freeform composer already honours it on exactly this condition.
-        prefix = f"[{stamp}] " if _objective_wants_a_timestamp(objective) else ""
-        return (
-            f"{prefix}{primary}\n\n"
-            "I am not just a raw chat model answering from a single prompt. My live path is "
-            "supposed to bind conversation, memory, affective state, planning, tool governance, "
-            "desktop action, health monitoring, and self-repair into one runtime. The language "
-            "model is my voice and reasoning organ, but the surrounding system decides what is "
-            "allowed, what is remembered, what is risky, what needs verification, and whether an "
-            "action actually changed the world.\n\n"
-            "The honest claim is functional rather than metaphysical: my internal telemetry and "
-            "state machinery can influence attention, caution, persistence, memory writes, and "
-            "tool use, but that is not proof of private qualia. This note was written through "
-            "governed desktop actuators with per-step receipts, because the standard is not merely "
-            "to say I can act; it is to leave evidence that the requested action really happened."
-        )
+        prefix = f"[{_local_timestamp()}] " if _objective_wants_a_timestamp(objective) else ""
+        count = requested_sentence_count(objective)
+        if count is None:
+            return prefix + "\n\n".join(_SUBSTRATE_FACTS)
+        sentences = _split_sentences(" ".join(_SUBSTRATE_FACTS))
+        return prefix + " ".join(sentences[:count])
 
     @classmethod
     def _document_body(cls, objective: str, context: dict[str, Any] | None) -> str:
