@@ -261,11 +261,39 @@ def test_degradation_records_become_episodes_without_leaking_the_answer():
     assert episodes[1].features["seconds_since_previous"] == pytest.approx(30.0)
 
 
-def test_an_empty_ring_is_a_refusal_not_a_crash(monkeypatch):
+def test_an_empty_ring_leaves_discovery_health_unknown():
     engine = genesis.OntologyGenesisEngine()
+    assert engine.observe_health().score is None
+    assert engine.observe_health().sampled_at is None
+
     outcome = asyncio.run(engine.run_discovery_cycle(observations=[]))
+
     assert not outcome.found
     assert engine.get_status()["last_refusal"]
+    health = engine.observe_health()
+    assert health.score is None
+    assert health.reason == outcome.refusal
+    assert health.sampled_at is not None
+
+
+def test_discovery_health_distinguishes_a_rejected_candidate_from_a_cycle_failure(monkeypatch):
+    engine = genesis.OntologyGenesisEngine()
+    outcome = asyncio.run(engine.run_discovery_cycle(observations=_noise(7)))
+    assert not outcome.found
+    assert outcome.candidates_considered > 0
+    assert engine.observe_health().score == 1.0
+
+    def broken_search(_episodes):
+        raise RuntimeError("the search failed")
+
+    monkeypatch.setattr(engine._discovery, "discover", broken_search)
+    with pytest.raises(RuntimeError, match="the search failed"):
+        asyncio.run(engine.run_discovery_cycle(observations=_noise(7)))
+
+    health = engine.observe_health()
+    assert health.score == 0.0
+    assert health.reason == "the ontology discovery cycle failed"
+    assert health.sampled_at is not None
 
 
 def test_a_discovered_law_reaches_the_shared_heuristic_pool(monkeypatch):
@@ -301,6 +329,7 @@ def test_a_discovered_law_reaches_the_shared_heuristic_pool(monkeypatch):
     assert status["integrated"] == 1
     assert status["cycles"] == 1
     assert status["last_law"]["evidence"]["p_value"] <= 0.01
+    assert engine.observe_health().score == 1.0
 
 
 def test_a_failing_pool_is_recorded_not_swallowed(monkeypatch):
@@ -320,6 +349,8 @@ def test_a_failing_pool_is_recorded_not_swallowed(monkeypatch):
     # the counter says so rather than the discovery count covering for it.
     assert engine.get_status()["discoveries"] == 1
     assert engine.get_status()["integrated"] == 0
+    assert engine.observe_health().score == 0.0
+    assert engine.observe_health().reason == "the discovered law could not reach the shared pool"
 
 
 def test_the_discovery_log_is_bounded():

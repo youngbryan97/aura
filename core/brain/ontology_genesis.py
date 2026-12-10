@@ -48,6 +48,7 @@ from core.brain.ontology_discovery import (
     Observation,
     OntologyDiscovery,
 )
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.numeric_safety import validated_unit
 from core.runtime.service_registry import get_runtime_service, register_runtime_service
@@ -183,6 +184,7 @@ class OntologyGenesisEngine:
         self._integrated = 0
         self._last_cycle_at = 0.0
         self._last_outcome: Optional[DiscoveryOutcome] = None
+        self._cycle_health = ComponentHealth(None, "no ontology discovery cycle has been observed")
 
     # -- resource telemetry ----------------------------------------------
     def resource_anxiety(self) -> tuple[float, bool]:
@@ -287,11 +289,15 @@ class OntologyGenesisEngine:
 
     def _on_task_done(self, task: asyncio.Task) -> None:
         """Clear the active flag however the task ended (CP126 478804d4)."""
-        self._active = False
+        current = self._genesis_task is task
+        if current:
+            self._active = False
         if task.cancelled():
             return
         exc = task.exception()
         if exc is not None:
+            if current:
+                self._cycle_health = ComponentHealth(0.0, "the ontology discovery task failed").at_sample()
             record_degradation(
                 "ontology_genesis",
                 exc,
@@ -351,17 +357,24 @@ class OntologyGenesisEngine:
         here, and it returns the refusal when there is one rather than logging
         and moving on.
         """
-        episodes = observations if observations is not None else degradation_observations()
         # The induction is CPU-bound over up to 500 episodes with a
         # 999-permutation null. On the loop it would hold the event loop for
         # long enough to matter, and this runs beside a live desktop runtime.
-        outcome = await asyncio.to_thread(self._discovery.discover, episodes)
+        try:
+            episodes = observations if observations is not None else degradation_observations()
+            outcome = await asyncio.to_thread(self._discovery.discover, episodes)
+        except (*_GENESIS_ERRORS, OSError):
+            self._cycle_health = ComponentHealth(0.0, "the ontology discovery cycle failed").at_sample()
+            raise
         self._last_cycle_at = time.time()
         self._cycles += 1
         self._last_outcome = outcome
 
         if not outcome.found or outcome.discovered is None:
             self._last_refusal = outcome.refusal or "no law survived validation"
+            self._cycle_health = ComponentHealth(
+                1.0 if outcome.candidates_considered else None, self._last_refusal
+            ).at_sample()
             logger.debug("OntologyGenesis: no law this cycle — %s", self._last_refusal)
             return outcome
 
@@ -371,10 +384,10 @@ class OntologyGenesisEngine:
         # The log is bounded: this runs for the life of the process and an
         # unbounded list of discoveries is a leak with a scientific name.
         del self._discovery_log[:-MAX_DISCOVERY_LOG]
-        self._integrate(discovered)
+        self._cycle_health = self._integrate(discovered).at_sample()
         return outcome
 
-    def _integrate(self, discovered: DiscoveredLaw) -> bool:
+    def _integrate(self, discovered: DiscoveredLaw) -> ComponentHealth:
         """Put the law where something reads it.
 
         The shared heuristic pool, not a private file. CP126's finding across
@@ -402,11 +415,12 @@ class OntologyGenesisEngine:
                 action="discovered law was not integrated into the heuristic pool",
                 severity="warning",
             )
-            return False
+            return ComponentHealth(0.0, "the discovered law could not reach the shared pool")
         self._integrated += int(accepted)
         if accepted:
             logger.info("OntologyGenesis integrated a discovered law: %s", rule)
-        return accepted
+            return ComponentHealth(1.0, "the shared pool accepted the verified law")
+        return ComponentHealth(None, "the shared pool did not confirm retention of the verified law")
 
     async def _discovery_loop(self, volition: int = 0) -> None:
         """Admission, pacing, and the abort boundary around the discovery step."""
@@ -436,6 +450,10 @@ class OntologyGenesisEngine:
             await asyncio.sleep(DISCOVERY_INTERVAL_S)
 
     # -- status -----------------------------------------------------------
+    def observe_health(self) -> ComponentHealth:
+        """Return the last observation of discovery or integration."""
+        return self._cycle_health.current()
+
     def get_status(self) -> Dict[str, Any]:
         anxiety, measured = self.resource_anxiety()
         volition = self._volition_level()

@@ -21,10 +21,14 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, Optional
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import get_runtime_service, register_runtime_service
 
 logger = logging.getLogger("Aura.PhilosophicalStance")
+
+_OBSERVATION_WINDOW_DAYS = 30
+_OBSERVATION_WINDOW_SECONDS = _OBSERVATION_WINDOW_DAYS * 86400
 
 
 # ---------------------------------------------------------------------------
@@ -135,6 +139,7 @@ class BehavioralProofCollector:
         self._self_correction_count: int = 0
         self._phi_metric = FunctionalPhiMetric()
         self._started = False
+        self._collection_health = ComponentHealth(None, "the collector has received no behavioral observation")
 
     async def start(self) -> None:
         if self._started:
@@ -177,6 +182,17 @@ class BehavioralProofCollector:
         self._decision_count += 1
         if self_correction:
             self._self_correction_count += 1
+        sampled_at = time.monotonic()
+        self._collection_health = ComponentHealth(
+            1.0,
+            "the collector recorded a behavioral observation",
+            sampled_at=sampled_at,
+            valid_until=sampled_at + _OBSERVATION_WINDOW_SECONDS,
+        )
+
+    def observe_health(self) -> ComponentHealth:
+        """Read whether the collector has recorded an observation in its report window."""
+        return self._collection_health.current()
 
     def generate_proof_bundle(self) -> Dict[str, Any]:
         """Generate a reviewable behavioral proof report.
@@ -184,7 +200,10 @@ class BehavioralProofCollector:
         This is the longitudinal evidence for functional mind status.
         """
         now = time.time()
-        recent = [o for o in self._observations if (now - o.timestamp) < 86400 * 30]
+        recent = [
+            o for o in self._observations.copy()
+            if now - o.timestamp < _OBSERVATION_WINDOW_SECONDS
+        ]
 
         # Compute metrics
         total_decisions = len(recent)
@@ -210,7 +229,7 @@ class BehavioralProofCollector:
         return {
             "report_type": "behavioral_proof_bundle",
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "observation_window_days": 30,
+            "observation_window_days": _OBSERVATION_WINDOW_DAYS,
             "total_observations": total_decisions,
             "metrics": {
                 "decision_count": total_decisions,

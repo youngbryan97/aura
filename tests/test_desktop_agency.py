@@ -383,6 +383,19 @@ class TestWebAssetHandler(unittest.TestCase):
 class TestBehavioralProof(unittest.TestCase):
     """Test philosophical stance and behavioral proof."""
 
+    def test_health_reads_collection_evidence(self):
+        from core.phenomenal_substrate.philosophical_stance import BehavioralProofCollector
+
+        collector = BehavioralProofCollector()
+        self.assertIsNone(collector.observe_health().score)
+        collector.record_observation(stimulus="A tool ran", outcome="The operation failed")
+        health = collector.observe_health()
+
+        self.assertEqual(health.score, 1.0)
+        self.assertIsNotNone(health.sampled_at)
+        self.assertIsNotNone(health.valid_until)
+        self.assertIsNone(health.current(now=health.valid_until).score)
+
     def test_proof_bundle_generation(self):
         from core.phenomenal_substrate.philosophical_stance import BehavioralProofCollector
         collector = BehavioralProofCollector()
