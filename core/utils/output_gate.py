@@ -711,7 +711,11 @@ class AutonomousOutputGate:
         self, content: str, origin: str, metadata: dict[str, Any], exchange_id: str,
     ) -> str | None:
         """Keep a follow-up with its exchange before telling the desktop about it."""
-        from core.conversation.said_unasked import desk_remark_is_current, is_remark_id, she_said_unasked
+        from core.conversation.said_unasked import (
+            desk_remark_is_current,
+            is_remark_id,
+            she_said_unasked,
+        )
         from core.event_bus import get_event_bus
 
         remark_id = metadata.get("transcript_remark_id")
