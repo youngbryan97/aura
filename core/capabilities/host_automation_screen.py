@@ -325,27 +325,11 @@ class _ReadsTheScreen:
         return receipt
 
     @staticmethod
-    def _ocr_image_regions(image_path: str) -> list[dict[str, Any]]:
-        """Recognized text WITH the position of each run.
+    def _ocr_image_reading(image_path: str) -> tuple[str, list[dict[str, Any]]]:
+        """Read text and its layout from one OCR request.
 
-        macOS Vision already computes this. Every VNRecognizedTextObservation
-        carries a boundingBox, and _ocr_image_text read `.string()` off the top
-        candidate and discarded the geometry, returning "\n".join(lines).
-
-        So the flat text a caller received was not what the OS produced — it
-        was what survived. Anything laid out in two dimensions became a column
-        of strings in reading order: a table lost its columns, a form lost
-        which label went with which field, and a grid lost the grid. Tasks
-        that need to know WHERE something is were unreachable, and the reason
-        was invisible because OCR appeared to work.
-
-        Boxes are normalized 0..1 with a TOP-left origin, matching how screen
-        coordinates are expressed everywhere else in this codebase. Vision's
-        own origin is bottom-left, and leaving that mismatch for each caller to
-        remember is how a click lands at the wrong end of the screen.
-
-        Returns [] rather than raising: a caller that wants flat text still has
-        _ocr_image_text, and losing layout is not a reason to lose the words.
+        Boxes use normalized coordinates with a top-left origin. A word
+        without readable geometry still belongs in the flat text.
         """
         try:
             from Foundation import NSURL
@@ -362,17 +346,18 @@ class _ReadsTheScreen:
             image_url = NSURL.fileURLWithPath_(str(image_path))
             image_source = CGImageSourceCreateWithURL(image_url, None)
             if image_source is None:
-                return []
+                raise ValueError("Vision could not read the screenshot")
             image = CGImageSourceCreateImageAtIndex(image_source, 0, None)
             if image is None:
-                return []
+                raise ValueError("Vision could not read the screenshot")
             request = VNRecognizeTextRequest.alloc().init()
             request.setRecognitionLevel_(VNRequestTextRecognitionLevelAccurate)
             request.setUsesLanguageCorrection_(True)
             handler = VNImageRequestHandler.alloc().initWithCGImage_options_(image, {})
-            succeeded, _error = handler.performRequests_error_([request], None)
+            succeeded, error = handler.performRequests_error_([request], None)
             if not succeeded:
-                return []
+                raise RuntimeError(f"Vision OCR request failed: {error}")
+            lines: list[str] = []
             regions: list[dict[str, Any]] = []
             for observation in list(request.results() or []):
                 candidates = list(observation.topCandidates_(1) or [])
@@ -381,6 +366,7 @@ class _ReadsTheScreen:
                 value = str(candidates[0].string() or "").strip()
                 if not value:
                     continue
+                lines.append(value)
                 try:
                     box = observation.boundingBox()
                     x = float(box.origin.x)
@@ -404,50 +390,8 @@ class _ReadsTheScreen:
                         "confidence": round(confidence, 4),
                     }
                 )
-            return regions
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-            return []
-
-    @staticmethod
-    def _ocr_image_text(image_path: str) -> str:
-        """Recognize text with native macOS Vision, then optional Tesseract."""
-        native_error = ""
-        try:
-            from Foundation import NSURL
-            from Quartz import (
-                CGImageSourceCreateImageAtIndex,
-                CGImageSourceCreateWithURL,
-            )
-            from Vision import (
-                VNImageRequestHandler,
-                VNRecognizeTextRequest,
-                VNRequestTextRecognitionLevelAccurate,
-            )
-
-            image_url = NSURL.fileURLWithPath_(str(image_path))
-            image_source = CGImageSourceCreateWithURL(image_url, None)
-            if image_source is None:
-                raise ValueError("Vision could not open the screenshot image source")
-            image = CGImageSourceCreateImageAtIndex(image_source, 0, None)
-            if image is None:
-                raise ValueError("Vision could not decode the screenshot image")
-            request = VNRecognizeTextRequest.alloc().init()
-            request.setRecognitionLevel_(VNRequestTextRecognitionLevelAccurate)
-            request.setUsesLanguageCorrection_(True)
-            handler = VNImageRequestHandler.alloc().initWithCGImage_options_(image, {})
-            succeeded, error = handler.performRequests_error_([request], None)
-            if not succeeded:
-                raise RuntimeError(f"Vision OCR request failed: {error}")
-            lines: list[str] = []
-            for observation in list(request.results() or []):
-                candidates = list(observation.topCandidates_(1) or [])
-                if not candidates:
-                    continue
-                value = str(candidates[0].string() or "").strip()
-                if value:
-                    lines.append(value)
             if lines:
-                return "\n".join(lines)
+                return "\n".join(lines), regions
             native_error = "Vision returned no recognized text"
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             native_error = f"{type(exc).__name__}:{exc}"
@@ -456,7 +400,8 @@ class _ReadsTheScreen:
             import pytesseract
             from PIL import Image
 
-            return str(pytesseract.image_to_string(Image.open(str(image_path))) or "").strip()
+            with Image.open(str(image_path)) as image:
+                return str(pytesseract.image_to_string(image) or "").strip(), []
         except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             fallback_error = f"{type(exc).__name__}:{exc}"
             raise RuntimeError(
@@ -500,14 +445,7 @@ class _ReadsTheScreen:
         ocr_error = ""
         regions: list[dict[str, Any]] = []
         try:
-            text = await asyncio.to_thread(self._ocr_image_text, str(ss.result))
-            # Read the layout in the SAME pass. Vision computes the position of
-            # every text run whether or not anyone asks, so taking it here
-            # costs one more traversal of a result set already in memory —
-            # against a second full screenshot and a second OCR, which is
-            # the difference between a loop that can watch something
-            # change and one that cannot.
-            regions = await asyncio.to_thread(self._ocr_image_regions, str(ss.result))
+            text, regions = await asyncio.to_thread(self._ocr_image_reading, str(ss.result))
         except _HOST_AUTOMATION_ERRORS as e:
             ocr_error = str(e)
 

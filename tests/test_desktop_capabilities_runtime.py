@@ -246,14 +246,15 @@ async def test_ephemeral_ocr_capture_is_deleted_after_verification(
     monkeypatch.setattr(host_automation.ActionExecutor, "execute", execute_action)
     monkeypatch.setattr(
         provider,
-        "_ocr_image_text",
-        lambda _path: "Visible verification text",
+        "_ocr_image_reading",
+        lambda _path: ("Visible verification text", [{"text": "Visible verification text"}]),
     )
 
     receipt = await provider.get_screen_text(retain_screenshot=False)
 
     assert receipt.success is True
     assert receipt.result == "Visible verification text"
+    assert receipt.layout == [{"text": receipt.result}]
     assert receipt.target == "ephemeral_verification_capture"
     assert deleted == [
         (

@@ -130,7 +130,7 @@ class ScreenPerception:
         # macOS Vision FIRST. It is native, always present on this host, more
         # accurate than the alternative, and the only one of the two that also
         # reports where each run of text sat — see
-        # HostAutomationProvider._ocr_image_regions.
+        # HostAutomationProvider._ocr_image_reading.
         #
         # The order used to be reversed, with pytesseract preferred and Vision
         # as its fallback. pytesseract is an optional third-party install, so
