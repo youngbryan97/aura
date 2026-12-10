@@ -112,12 +112,16 @@ async def test_desktop_arithmetic_check_records_the_answer_before_any_external_r
     monkeypatch.setattr(route, "_collect_desktop_required_search_evidence", web)
 
     question = "Is it true that (0.1 + 0.2) / 0.3 = 1?"
-    with bind_turn_evidence_custody(session_id="exact", turn_id="check"), in_request_reading():
+    with bind_turn_evidence_custody(session_id="exact", turn_id="check") as custody, in_request_reading():
         if advisory:
             hold(Asked(question, "program", "act"))
         assert await route._what_the_world_says_for_the_turn(question, question, session_id="exact") == (None, question)
         assert turn_world_sources()[0]["location"] == "program:arithmetic"
         assert solved_answers()["exact arithmetic"] == "The equality holds. The two sides evaluate exactly to 1 and 1."
+        answer = custody.complete_answer(question)
+        assert answer is not None and answer.text == solved_answers()["exact arithmetic"]
+        assert answer.status == "verified_arithmetic_claim" and answer.confidence == "computed"
+        assert custody.complete_answer(question + " Look up the Eiffel Tower too.") is None
 
     assert world.explicit_arithmetic_read(question + " Look up the Eiffel Tower too.") is None
     assert world.explicit_arithmetic_read(question + " https://example.org/other") is None

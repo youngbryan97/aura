@@ -691,6 +691,7 @@ def _computed_source(verdict: ReachVerdict) -> WorldSource:
 def explicit_arithmetic_read(request: str) -> WorldSource | None:
     """Compute the entirety of an explicit arithmetic claim check on this turn."""
     from core.conversation.session_scope import record_solved_answer
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, record_complete_runtime_answer
     from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, check_arithmetic_claim
     from core.language.search_request import asks_to_check
 
@@ -701,7 +702,9 @@ def explicit_arithmetic_read(request: str) -> WorldSource | None:
     if verdict is None:
         return None
     answer = "The equality holds." if verdict.verdict == VERDICT_SUPPORTED else "The equality does not hold."
-    record_solved_answer("exact arithmetic", f"{answer} {verdict.evidence_excerpt}")
+    text = f"{answer} {verdict.evidence_excerpt}"
+    record_solved_answer("exact arithmetic", text)
+    record_complete_runtime_answer(CompleteRuntimeAnswer(request, text, "verified_arithmetic_claim", "computed"))
     return _computed_source(verdict)
 
 
