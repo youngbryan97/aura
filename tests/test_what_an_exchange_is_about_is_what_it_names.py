@@ -200,6 +200,60 @@ def test_what_was_read_is_kept_and_what_was_not_is_read_beside_her(grammar):
     assert {subject.title for subject in reader.read_already(*other)} >= {"Anemone"}
 
 
+def test_cached_subjects_stay_readable_while_the_grammar_loads(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+
+    from core.language import english_grammar
+
+    reader = WhatItIsAbout(store=Library(TIDE), vectors=_vectors)
+    phrase = ("A tide pool.",)
+    reader._read_before[phrase] = (None, [])
+    entered, release = Event(), Event()
+    grammar = SimpleNamespace(meta={"lang": "en", "name": "core_web_lg"})
+
+    def load():
+        entered.set()
+        assert release.wait(3)
+        return grammar
+
+    monkeypatch.setattr(english_grammar, "whole", load)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        loading = workers.submit(reader.grammar)
+        try:
+            assert entered.wait(1)
+            assert workers.submit(reader.read_already, *phrase).result(timeout=1) == []
+        finally:
+            release.set()
+        assert loading.result(timeout=1) is grammar
+
+
+def test_a_refused_subject_worker_does_not_disable_later_reading(monkeypatch):
+    reader = WhatItIsAbout(store=Library(TIDE), vectors=_vectors)
+    read = []
+    monkeypatch.setattr(reader, "read", lambda *words: read.append(words))
+    degraded = []
+    monkeypatch.setattr(about, "record_degradation", lambda *args, **kwargs: degraded.append(args))
+    started = []
+
+    class Thread:
+        def __init__(self, *, target, **_):
+            self.target = target
+
+        def start(self):
+            started.append(True)
+            if len(started) == 1:
+                raise RuntimeError("worker admission unavailable")
+            self.target()
+
+    monkeypatch.setattr(about, "threading", type("Threads", (), {"Thread": Thread}))
+    assert reader.read_soon("The tide pool.") is None
+    assert read == [] and len(degraded) == 1
+    assert reader.read_soon("The anemone.") is None
+    assert read == [("The anemone.",)]
+
+
 def test_exchange_comparisons_and_cached_results_follow_the_same_encoder_revision(grammar, monkeypatch):
     reader = _reader(grammar, TIDE)
     said = ("The tide pool has an anemone.", "An anemone holds its shell in the tide pool.")

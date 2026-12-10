@@ -196,6 +196,7 @@ class WhatItIsAbout:
         self._vectors = vectors or _her_vectors
         self._grammar = grammar
         self._lock = checked_lock("conation.what_an_exchange_is_about", reentrant=True)
+        self._grammar_load_lock = checked_lock("conation.exchange_grammar.load")
         self._chance_openings: tuple[str, ...] = ()
         #: For each name, the openings of the documents that use it, found once.
         self._company: dict[str, list[str]] = {}
@@ -215,7 +216,11 @@ class WhatItIsAbout:
         return self._store
 
     def grammar(self) -> Any:
-        with self._lock:
+        if self._grammar is not None:
+            return self._grammar
+        # Loading the grammar can take seconds. The foreground also needs
+        # to read cached subjects while a background reader loads it.
+        with self._grammar_load_lock:
             if self._grammar is None:
                 # Her parse of English is the same model, loaded once for both (core/language/english_grammar.py).
                 from core.language.english_grammar import whole
@@ -385,7 +390,13 @@ class WhatItIsAbout:
                 with self._lock:
                     self._reading = False
 
-        threading.Thread(target=reading, name="what_an_exchange_is_about", daemon=True).start()
+        try:
+            threading.Thread(target=reading, name="what_an_exchange_is_about", daemon=True).start()
+        except RuntimeError as exc:
+            with self._lock:
+                self._reading = False
+            record_degradation("what_an_exchange_is_about", exc, severity="info",
+                               action="left subject reading available for a subsequent request")
         return None
 
     def _senses(self, form: str, family: Sequence[Any]) -> tuple[Any, list[tuple[Any, str]]]:
