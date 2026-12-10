@@ -98,6 +98,7 @@ class _Watch:
     measured_segment: list[tuple[float, float, float]] = field(default_factory=list)
     curve_finished: bool = False
     curve_stored: bool = False
+    later_press: bool = False
     settled_samples: list[tuple[float, float, float]] = field(default_factory=list)
 
 
@@ -125,6 +126,7 @@ class WhatAPressDoes:
         for watch in self.watching:
             _keep_entity_interval(self, watch)
             watch.independent = False
+            watch.later_press |= bool(key)
         self.watching = [w for w in self.watching if not w.curve_finished]
         self._pressed_at[key] = at
         self.watching = [w for w in self.watching if w.key != key]
@@ -173,6 +175,28 @@ class WhatAPressDoes:
         """How long to hold ``key`` to press it as it was pressed when watched; at least ``least`` seconds."""
         held = list(self.holds.get(key, ()))
         return max(least, statistics.median(held)) if held else least
+
+    def returning_after_release(self, key: str, number: int, at: float) -> tuple[float, tuple[float, float]] | None:
+        """Predict the remaining observation of a measured return after release."""
+        for watch in self.watching:
+            if (watch.key != key or watch.number != number or not watch.let_go
+                    or watch.later_press or watch.curve_stored or watch.needs_anchor):
+                continue
+            samples = watch.measured_segment
+            if len(samples) < 3 or watch.began + samples[-1][0] != at:
+                continue
+            before_t, before_x, before_y = samples[-2]
+            after_t, x, y = samples[-1]
+            current_distance = math.hypot(x, y)
+            decrease = math.hypot(before_x, before_y) - current_distance
+            elapsed = after_t - before_t
+            if (elapsed <= 0.0 or decrease < SEEN_WITHIN_PX or current_distance <= SEEN_WITHIN_PX
+                    or math.hypot(*samples[0][1:]) >= math.hypot(before_x, before_y)):
+                continue
+            to_return = current_distance * elapsed / decrease
+            if to_return + elapsed <= LONGEST_S - after_t:
+                return to_return + elapsed, (-x, -y)
+        return None
 
     def saw(self, things: dict[int, Any], at: float) -> None:
         """The things in the picture now, by number, for every press being watched."""
@@ -232,6 +256,12 @@ class WhatAPressDoes:
             if watch.samples:
                 watch.still = watch.still + 1 if math.dist((dx, dy), watch.samples[-1][1:]) < 0.05 * watch.size else 0
             watch.samples.append((after, dx, dy))
+            if (watch.let_go and not watch.later_press and not watch.curve_stored
+                    and len(watch.measured_segment) >= 3 and math.hypot(dx, dy) <= SEEN_WITHIN_PX
+                    and any(math.hypot(x, y) > 2 * SEEN_WITHIN_PX for _, x, y in watch.measured_segment[:-1])):
+                # The observed path completed its excursion. More quiet
+                # frames can refine it but are not required to see the return.
+                self._store_curve(watch)
             if after >= LONGEST_S or (watch.still >= SETTLED and len(watch.samples) > SETTLED):
                 watch.curve_finished = True
                 if after >= LONGEST_S or not watch.independent:
@@ -239,12 +269,15 @@ class WhatAPressDoes:
                 # A key still held when the watch is over was held, not pressed: holding a key that lifts her lifts
                 # her again and again, and that is not what one press does.
                 if not watch.curve_stored and (watch.let_go or after < LONGEST_S):
-                    self.curves[(watch.key, watch.kind)].append(watch.samples)
-                    self.by_number[(watch.key, watch.number)].append(watch.samples)
-                    if watch.hers:
-                        self.curves[(watch.key, HERS)].append(watch.samples)
-                    watch.curve_stored = True
+                    self._store_curve(watch)
                 _keep_entity_interval(self, watch)
+
+    def _store_curve(self, watch: _Watch) -> None:
+        self.curves[(watch.key, watch.kind)].append(watch.samples)
+        self.by_number[(watch.key, watch.number)].append(watch.samples)
+        if watch.hers:
+            self.curves[(watch.key, HERS)].append(watch.samples)
+        watch.curve_stored = True
 
     def _curves(self, key: str, kind: int | None, number: int | None) -> list[list[tuple[float, float, float]]]:
         """The curves that say what ``key`` does to her: of her kind, else of her as she was known, else of her thing.

@@ -50,6 +50,43 @@ def test_a_press_that_rises_and_comes_back_down_lifts_her():
     assert presses.lifts(4, 10.0) == []
 
 
+def test_released_motion_can_return_to_its_origin_without_waiting_for_still_frames():
+    presses = WhatAPressDoes()
+    presses.pressed("q", 1.0, [_thing(1, 3, 50.0, 100.0)], 1)
+    heights = [8., 14., 20., 18., 12., 6., 0.]
+    for index, height in enumerate(heights, 1):
+        at = 1.0 + index * .1
+        if index == 4:
+            presses.released("q", at)
+            presses.pressed("", at, [_thing(1, 3, 50.0, 100.0 - height)], 1)
+        presses.saw({1: _thing(1, 3, 50.0, 100.0 - height)}, at)
+        if index == 5:
+            remaining, correction = presses.returning_after_release("q", 1, at)
+            assert remaining == pytest.approx(.3)
+            assert correction == (0., 12.)
+            assert presses.returning_after_release("q", 2, at) is None
+            assert presses.returning_after_release("q", 1, at + .01) is None
+    assert presses.lifts(3, 10., 1) == ["q"]
+    assert presses.returning_after_release("q", 1, at) is None
+
+
+def test_another_press_ends_the_return_observation():
+    presses = WhatAPressDoes()
+    presses.pressed("q", 1.0, [_thing(1, 3, 50.0, 100.0)], 1)
+    for index, height in enumerate([8., 14., 20., 18., 12., 6., 0.], 1):
+        at = 1.0 + index * .1
+        if index == 4:
+            presses.released("q", at)
+        if index == 5:
+            presses.pressed("r", at, [_thing(1, 3, 50.0, 82.0)], 1)
+        presses.saw({1: _thing(1, 3, 50.0, 100.0 - height)}, at)
+        if index == 4:
+            assert presses.returning_after_release("q", 1, at) is not None
+        if index >= 5:
+            assert presses.returning_after_release("q", 1, at) is None
+    assert not presses.by_number.get(("q", 1))
+
+
 def test_curves_that_disagree_are_not_enough_and_two_that_agree_are():
     presses = WhatAPressDoes()
     _pressed(presses, "space", 0.0, JUMP)

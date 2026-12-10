@@ -1544,10 +1544,27 @@ async def _act(hands: Any, run: _Run, moves: WhatMoves, hers: WhichIsHers, meeti
     offset = (0.0, shift) if choosing.line() == 0 else (shift, 0.0) if choosing.line() == 1 else (0.0, 0.0)
     allow_for_picture_age(run, choosing, at, time.monotonic())
     key, why, aim = choosing.key(run.held, offset=offset)
-    chose_in_play(run.choices, choosing, key, why, aim, at, lambda line, once: _say(run, say, line, at, once=once))
     before = choosing.ways.get(run.held, (0.0, 0.0))
     after = choosing.ways.get(key, (0.0, 0.0))
     mine = choosing.mine
+    if key and not run.held and not run.letting_go and run.presses is not None and key not in choosing.lifts:
+        returning = run.presses.returning_after_release(key, mine.number, at)
+        if returning is not None:
+            from core.agency.a_control_trial_and_its_observation_reserve import decide_observation_reserve
+
+            wait, (dx, dy) = returning
+            reserve = decide_observation_reserve(run, hers, moves, at, wait, active=True)
+
+            def towards_origin(after: float) -> tuple[float, float]:
+                fraction = min(1.0, after / wait)
+                return fraction * dx, fraction * dy
+
+            if reserve.kind == "complete_owned_trial" and choosing.danger_along(towards_origin) == 0.0:
+                # Repeating the key would erase the experiment's outcome.
+                # The next frame can carry on the observation or preempt it.
+                run.previous_control = None
+                return
+    chose_in_play(run.choices, choosing, key, why, aim, at, lambda line, once: _say(run, say, line, at, once=once))
     transition = (mine.number, mine.x, mine.y, at, before, after) if key != run.held and not getattr(hers, "carried", False) else None
     await _hold(hands, run, hers, key, at)
     run.previous_control = (*transition, run.control_delivery) if transition is not None else None
