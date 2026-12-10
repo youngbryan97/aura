@@ -846,6 +846,9 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
     path = "/tmp/requests/current-manifest.txt"
     for request, expected in (
         (f"Read only lines 3 through 5 of `{path}`.", {"action": "read", "start_line": 3, "end_line": 5}),
+        (f"Read lines 21 through 28 in `{path}`.", {"action": "read", "start_line": 21, "end_line": 28}),
+        (f"Show me lines 2 to 6 in `{path}`.", {"action": "read", "start_line": 2, "end_line": 6}),
+        (f"Read the first 4 lines in `{path}`.", {"action": "read", "start_line": 1, "end_line": 4}),
         (f"Does anything exist at `{path}`?", {"action": "exists"}),
         (f"Is there a file at `{path}`?", {"action": "exists"}),
         (f"At the end of `{path}`, append 'Proofs delivered'.", {"action": "append", "content": "Proofs delivered"}),
@@ -854,11 +857,41 @@ def test_file_observations_express_range_existence_placement_and_open_identity()
         bound, _ = bind_exact_operation_request(FileOpInput, request, eligible={expected["action"]})
         assert bound is not None and bound.given == expected | {"path": path}
 
+    for incomplete in (
+        f"Read lines 9 to 12 in `{path}` if it has changed.",
+        f"Read lines 9 to 12 in `{path}` and delete the file.",
+    ):
+        assert bind_exact_operation_request(FileOpInput, incomplete, eligible={"read"})[0] is None
+
     pending = []
     assert bind_exact_operation_request(
         FileOpInput, "Delete the archived inventory file.", eligible={"delete"}, on_pending=pending.append,
     )[0] is None
     assert len(pending) == 1 and pending[0].observed == {"action": "delete"} and pending[0].missing == {"path"}
+
+
+def test_negative_apposition_uses_the_registered_effect_contract():
+    from core.cognition.what_each_input_is import bind_exact_operation_request
+    from core.skills.file_operation import FileOpInput
+
+    source = "/tmp/research/observations.txt"
+    destination = "/tmp/research/archived.txt"
+    command = f"Move {source} to {destination}"
+    for request, accepted in (
+        (f"{command}, not a copy.", True),
+        (f"{command}, not a move.", False),
+        (f"{command}, not the copy.", False),
+        (f"{command}, not a copy if it has been edited.", False),
+    ):
+        bound, _ = bind_exact_operation_request(FileOpInput, request, eligible={"move"})
+        if accepted:
+            assert bound is not None
+            assert bound.given == {"action": "move", "path": source, "destination": destination}
+            assert FileOpInput.bound_execution_arguments(request, bound) == {
+                **bound.given, "destination_mode": "endpoint",
+            }
+        else:
+            assert bound is None
 
 
 def test_a_named_command_uses_its_declared_resource_role_and_current_identity():

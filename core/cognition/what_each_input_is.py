@@ -1823,7 +1823,7 @@ def literal_ordered_selection(
         return None
     locations = [word for word in doc if (index := starts.get(word.idx - ahead)) is not None
                  and written[index][0] != "number" and word.dep_ == "pobj"
-                 and word.head.dep_ == "prep" and word.head.lemma_ == "of"]
+                 and word.head.dep_ == "prep" and word.head.lemma_ in {"of", "in"}]
     axes = [word for word in root.children if word.lemma_.casefold() == unit and word.dep_ in {"dobj", "obj", "ccomp"}]
     if len(locations) != 1 or len(axes) != 1:
         return None
@@ -1851,10 +1851,11 @@ def literal_ordered_selection(
     def raw(word: Any) -> tuple[int, int]:
         return _back(written, word.idx - ahead), _back(written, word.idx + len(word.text) - ahead)
 
-    if place.head.head == axis:
-        ordinal = [word for word in axis.lefts if word.lemma_ == "first" and word.dep_ == "amod"]
-        extents = [word for word in axis.lefts if word.dep_ == "nummod" and word.like_num]
-        if len(ordinal) != 1 or len(extents) != 1 or not ordinal[0].i < extents[0].i < axis.i:
+    ordinal = [word for word in axis.lefts if word.lemma_ == "first" and word.dep_ == "amod"]
+    extents = [word for word in axis.lefts if word.dep_ == "nummod" and word.like_num]
+    if ordinal:
+        if (place.head.head not in (axis, root) or len(ordinal) != 1 or len(extents) != 1
+                or not ordinal[0].i < extents[0].i < axis.i < place.head.i):
             return None
         count = _count_value(extents[0].text)
         if count is None or count < 1:
@@ -1864,7 +1865,12 @@ def literal_ordered_selection(
         covered.update(word.i for word in axis.lefts if
                        word.dep_ == "det" and "Art" in word.morph.get("PronType"))
     else:
-        last = place.head.head
+        following = doc[axis.i + 1:place.head.i]
+        if len(following) not in {1, 3}:
+            return None
+        last = following[-1]
+        if place.head.head not in (axis, last, root):
+            return None
         interval = re.fullmatch(r"([0-9]{1,12})[-–]([0-9]{1,12})", last.text)
         if interval is not None and last.i == axis.i + 1 and last.head in (axis, root):
             range_begin, _ = raw(last)
@@ -1874,7 +1880,7 @@ def literal_ordered_selection(
         else:
             if last.i != axis.i + 3:
                 return None
-            first, bridge = doc[axis.i + 1:axis.i + 3]
+            first, bridge, last = following
             linked = (first.head in (axis, root) and last.dep_ == "pobj" and last.head == bridge
                       and bridge.dep_ == "prep" and bridge.head in (axis, root))
             quantifies = (first.head == last and first.dep_ == "quantmod" and bridge.head == last
@@ -3936,6 +3942,24 @@ def _independent_operation_denial(
                 return None
         end = _back(written, first.end_char - ahead)
         return said[:end], positive
+
+    # A trailing negative apposition can exclude an operation by its noun.
+    # Require the whole apposition and a declaration that the effects cannot coincide.
+    for noun in first:
+        denied = declared.get(noun.lemma_.casefold())
+        if denied is None or noun.pos_ != "NOUN" or noun.dep_ != "appos" or not excludes(positive, denied):
+            continue
+        articles = [word for word in noun.children if word.dep_ == "det" and "Ind" in word.morph.get("Definite")]
+        if len(articles) != 1 or tuple(noun.subtree) != (articles[0], noun):
+            continue
+        article, = articles
+        if article.i < first.start + 2:
+            continue
+        separator, negation = doc[article.i - 2:article.i]
+        if (separator.text != "," or negation.dep_ != "neg" or negation.head != noun.head
+                or any(not word.is_punct and not word.is_space for word in doc[noun.i + 1:])):
+            continue
+        return said[:_back(written, separator.idx - ahead)], positive
 
     siblings = [word for word in root.children if word.dep_ == "conj" and word.pos_ == "VERB"]
     if len(siblings) != 1:
