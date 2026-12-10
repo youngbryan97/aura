@@ -175,6 +175,53 @@ async def test_factual_context_carries_bounded_offline_reference_evidence(monkey
 
 
 @pytest.mark.asyncio
+async def test_source_deadline_preserves_other_sources_and_cancels_the_unfinished_read(monkeypatch):
+    manager = CognitiveContextManager(source_timeout_s=0.06, total_timeout_s=0.06)
+    cancelled = asyncio.Event()
+
+    async def collect(name, *args, **kwargs):
+        if name == "beliefs":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        return name, {"status": "ok", "data": {"observed": name}}
+
+    monkeypatch.setattr(manager, "_collect", collect)
+    monkeypatch.setattr("core.brain.reasoning_amplifier_v2.asks_a_reference_question", lambda _message: False)
+    packet = await manager.build_unified_context("A new observation")
+    assert not packet["complete"] and cancelled.is_set()
+    assert packet["sources"]["beliefs"]["status"] == "timeout"
+    assert packet["sources"]["identity"]["data"] == {"observed": "identity"}
+    assert packet["sources"]["memory"]["data"] == {"observed": "memory"}
+
+
+@pytest.mark.asyncio
+async def test_memory_read_failure_reuses_only_the_same_query_in_the_same_scope(monkeypatch):
+    memory = _Memory([{"content": "The painting is blue", "metadata": {"principal_id": "owner"}}])
+    _install_services(monkeypatch, memory=memory)
+    monkeypatch.setattr("core.brain.reasoning_amplifier_v2.asks_a_reference_question", lambda _message: False)
+    manager = CognitiveContextManager()
+
+    async def unavailable(*args, **kwargs):
+        raise OSError("memory service unavailable")
+
+    with relational_principal_scope("owner"):
+        original = await manager.build_unified_context("What do you remember about the painting?")
+        assert original["sources"]["memory"]["status"] == "ok"
+        monkeypatch.setattr(memory, "retrieve_unified_context", unavailable)
+        unrelated = await manager.build_unified_context("What do you remember about the recipe?")
+        original_retry = await manager.build_unified_context("What do you remember about the painting?")
+    with relational_principal_scope("visitor"):
+        other_principal = await manager.build_unified_context("What do you remember about the painting?")
+
+    assert unrelated["sources"]["memory"]["status"] == "error"
+    assert other_principal["sources"]["memory"]["status"] == "error"
+    assert original_retry["sources"]["memory"]["status"] == "stale"
+    assert original_retry["sources"]["memory"]["data"] == original["sources"]["memory"]["data"]
+
+
+@pytest.mark.asyncio
 async def test_memory_rejects_unscoped_and_cross_principal_rows(monkeypatch):
     memory = _Memory(
         [

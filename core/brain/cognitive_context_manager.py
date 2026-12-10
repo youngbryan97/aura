@@ -14,6 +14,7 @@ import inspect
 import json
 import logging
 import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -36,6 +37,7 @@ PROMPT_MARKER = "[UNIFIED COGNITIVE CONTEXT DATA v2]"
 _SOURCE_TIMEOUT_S = 0.45
 _TOTAL_TIMEOUT_S = 0.8
 _STALE_SOURCE_TTL_S = 30.0
+_MAX_RETAINED_SOURCE_READS = 128
 _MAX_MEMORY_ITEMS = 3
 _MAX_MEMORY_CHARS = 2_500
 _MAX_PROMPT_CHARS = 6_000
@@ -198,7 +200,7 @@ class CognitiveContextManager:
         self.total_timeout_s = max(self.source_timeout_s, float(total_timeout_s))
         self.stale_source_ttl_s = max(0.0, float(stale_source_ttl_s))
         self._last_snapshot: dict[str, Any] | None = None
-        self._last_success: dict[str, tuple[float, Any]] = {}
+        self._last_success: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._snapshot_lock = checked_async_lock("cognitive_context_manager")
 
     async def start(self) -> None:
@@ -221,8 +223,13 @@ class CognitiveContextManager:
             data = await asyncio.wait_for(reader(service), timeout=self.source_timeout_s)
             if data is None:
                 return name, _source_record("unavailable", started_at=started_at)
-            self._last_success[scoped_cache_key] = (_now(), data)
-            return name, _source_record("ok", started_at=started_at, data=data)
+            record = _source_record("ok", started_at=started_at, data=data)
+            if self.stale_source_ttl_s:
+                self._last_success[scoped_cache_key] = (time.monotonic(), record["data"])
+                self._last_success.move_to_end(scoped_cache_key)
+                if len(self._last_success) > _MAX_RETAINED_SOURCE_READS:
+                    self._last_success.popitem(last=False)
+            return name, record
         except asyncio.CancelledError:
             raise
         except PermissionError as exc:
@@ -247,8 +254,9 @@ class CognitiveContextManager:
         cached = self._last_success.get(scoped_cache_key)
         if cached is not None:
             cached_at, cached_data = cached
-            age = _now() - cached_at
+            age = time.monotonic() - cached_at
             if age <= self.stale_source_ttl_s:
+                self._last_success.move_to_end(scoped_cache_key)
                 return name, _source_record(
                     "stale",
                     started_at=started_at,
@@ -256,6 +264,7 @@ class CognitiveContextManager:
                     error=error,
                     stale_age_s=age,
                 )
+            self._last_success.pop(scoped_cache_key, None)
         return name, _source_record(status, started_at=started_at, error=error)
 
     async def _read_homeostasis(self, service: Any) -> dict[str, Any]:
@@ -403,6 +412,8 @@ class CognitiveContextManager:
     ) -> dict[str, Any]:
         """Capture concurrent sources with a single bounded observation window."""
         started_at = _now()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.total_timeout_s
         bound_principal = current_relational_principal() if relational_principal_scope_is_bound() else ""
         requested_principal = " ".join(str(principal_id or "").split())[:160]
         if requested_principal and requested_principal != bound_principal:
@@ -455,7 +466,7 @@ class CognitiveContextManager:
                 "memory",
                 lambda: service_access.resolve_memory_facade(default=None),
                 lambda service: self._read_memory(service, str(message or ""), principal),
-                cache_key=f"memory:{principal_cache_scope}",
+                cache_key=f"memory:{principal_cache_scope}:{message_cache_scope}",
             ),
         ]
         required_sources = [
@@ -493,9 +504,16 @@ class CognitiveContextManager:
                 )
             )
             required_sources.append("reference")
+        completed: dict[str, Any] = {}
+
+        async def keep_completed_read(collector: Awaitable[tuple[str, dict[str, Any]]]) -> None:
+            name, record = await collector
+            if loop.time() <= deadline:
+                completed[name] = record
+
         try:
-            async with asyncio.timeout(self.total_timeout_s):
-                source_pairs = await asyncio.gather(*collectors)
+            async with asyncio.timeout_at(deadline):
+                await asyncio.gather(*(keep_completed_read(collector) for collector in collectors))
         except TimeoutError as exc:
             record_degradation(
                 "cognitive_context_manager.capture",
@@ -503,24 +521,20 @@ class CognitiveContextManager:
                 severity="warning",
                 action="returned an explicit incomplete snapshot after the total capture deadline",
             )
-            source_pairs = []
-        sources = dict(source_pairs)
-        for required in required_sources:
-            sources.setdefault(
-                required,
-                _source_record(
-                    "timeout",
-                    started_at=started_at,
-                    error=f"total context deadline {self.total_timeout_s:.3f}s exceeded",
-                ),
+        sources = {
+            name: completed[name] if name in completed else _source_record(
+                "timeout", started_at=started_at,
+                error=f"total context deadline {self.total_timeout_s:.3f}s exceeded",
             )
+            for name in required_sources
+        }
 
         tom_context = {
             name: record.get("data")
             for name, record in sources.items()
             if record.get("status") in {"ok", "stale"} and "data" in record
         }
-        remaining_s = self.total_timeout_s - (_now() - started_at)
+        remaining_s = deadline - loop.time()
         if remaining_s <= 0:
             tom_record = _source_record(
                 "timeout",
