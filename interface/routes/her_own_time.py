@@ -215,7 +215,7 @@ async def _looks(
             witness = Reading(f"program:floor/{digest}", digest, result.text, artifact=result.receipt)
             return AnswerEvidence(question, result.text, (witness,))
 
-        return await investigate_one(inquiry, resolve=calculate, resources=(), seen=seen)
+        return await investigate_one(inquiry, resolve=calculate, resources=(), seen=seen, checkpoint=checkpoint)
 
     async def resolve(question: str) -> AnswerEvidence | None:
         return await asyncio.to_thread(_checked_answer, question)
@@ -250,7 +250,7 @@ async def _looks(
 
     resources = [InquiryResource(source, partial(local, source=source), WITHIN_S[source]) for source in (LIBRARY, MEMORY)]
     if not has_private_search_address(inquiry.about):
-        resources.insert(0, InquiryResource(WEB, web, WITHIN_S[WEB]))
+        resources.append(InquiryResource(WEB, web, WITHIN_S[WEB]))
     return await investigate_one(
         inquiry, resolve=resolve, assess=assess, resources=resources, seen=seen, checkpoint=checkpoint,
     )
@@ -384,6 +384,31 @@ def begin_what_she_does_unasked() -> None:
     get_task_tracker().create_task(go_on(), name="requests.left_off")
 
 
+def _current_inquiry_view(one: Any) -> dict[str, Any]:
+    """Read the answer's present evidence, including any observation date."""
+    from core.agency.her_inquiries import ANSWERED, OPEN
+
+    questions = []
+    for question in tuple(one.questions):
+        stands = question.stands
+        is_answered = stands == ANSWERED and question.verified
+        questions.append({
+            "question": question.question,
+            "stands": OPEN if stands == ANSWERED and not is_answered else stands,
+            "answer": question.answer if is_answered else "",
+            "where": question.where if is_answered else "",
+        })
+    count = len(questions)
+    answered = sum(row["stands"] == ANSWERED for row in questions)
+    return {"about": one.about, "met": round(answered / count, 2) if count else 0.0,
+            "done": bool(count) and answered == count, "questions": questions[-8:]}
+
+
+def _current_inquiry_views(inquiries: list[tuple[str, Any]]) -> list[dict[str, Any]]:
+    recent = sorted(inquiries, key=lambda entry: entry[1].changed_at, reverse=True)[:8]
+    return [{"of": identity, **_current_inquiry_view(inquiry)} for identity, inquiry in recent]
+
+
 @router.get("/her_own_time")
 async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
     """What she is doing on her own time, what she chose it over, and what she has learned of what is worth doing."""
@@ -394,12 +419,11 @@ async def her_own_time(_: None = Depends(_require_internal)) -> JSONResponse:
         return JSONResponse({"status": "unavailable", "reason": "the own-time journal could not be read"}, status_code=503)
     learned = await asyncio.to_thread(hers.chooser.how_she_chooses)
     choices = await asyncio.to_thread(hers.chooser.choices, 30)
+    inquiry_views = await asyncio.to_thread(_current_inquiry_views, list(hers.inquiries.items()))
     return JSONResponse({
         "doing": hers.doing, "before": hers.before, "found": len(hers.found), "learned": learned, "goals": dict(_READ),
         "thoughts": [{**thought, "account": recorded_action_account(thought)}
                      for thought in reversed(hers.thoughts[-8:])],
-        "finding_out": [{"of": of, "about": one.about, "met": round(one.met, 2), "done": one.is_done,
-                         "questions": [{"question": q.question, "stands": q.stands, "answer": q.answer, "where": q.where} for q in one.questions[-8:]]}
-                        for of, one in sorted(hers.inquiries.items(), key=lambda kept: -kept[1].changed_at)[:8]],
+        "finding_out": inquiry_views,
         "choices": [{"at": c.at, "what": c.what, "kind": c.kind, "why": c.says(), "over": c.over[:4], "came": c.came.get("what", ""),
                      "reward": None if c.reward is None or math.isnan(c.reward) else round(c.reward, 3)} for c in reversed(choices)]})

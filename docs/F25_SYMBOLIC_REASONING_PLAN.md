@@ -756,3 +756,10 @@ delivery, the runtime rechecks their recorded question and evidence and
 uses the checked answer directly. The regression exercises an unfinished
 inquiry across persistence and verifies that a checked answer can still
 reach chat without asking the voice to decide what happened.
+
+
+Own-time inquiries consult the local library and memory before the web.
+The inquiry journal records both the readings awaiting a check and the
+result after checking, including when the available sources were
+exhausted. The Work view checks whether an earlier answer is still
+supported on the current date before showing it as answered.

@@ -265,7 +265,7 @@ async def investigate_one(
     seen: Callable[[Iterable[str]], Any], assess: Assess | None = None,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> Answered | None:
-    """Take a reproducible observation, then keep the remaining paths open."""
+    """Checkpoint observations before checks, and persist the resulting decision."""
     import asyncio
 
     if not inquiry.questions and inquiry.about.strip():
@@ -273,6 +273,16 @@ async def investigate_one(
     question = inquiry.next()
     if question is None:
         return None
+
+    async def save() -> None:
+        if checkpoint is not None:
+            saved = asyncio.ensure_future(checkpoint())
+            try:
+                await asyncio.shield(saved)
+            except asyncio.CancelledError:
+                await saved
+                raise
+
     credit_before = question.credit
     evidence = await resolve(question.question)
     if (evidence is None or not evidence.matches(question.question)) and assess is not None and question.material:
@@ -280,6 +290,7 @@ async def investigate_one(
     if evidence is not None and evidence.matches(question.question):
         _resolved(question, evidence)
         inquiry.changed_at = time.time()
+        await save()
         return Answered(question, credit_before=credit_before)
 
     if question.stands == ANSWERED:
@@ -289,6 +300,7 @@ async def investigate_one(
     if resource is None:
         question.stands = LET_GO
         inquiry.changed_at = time.time()
+        await save()
         return Answered(question, credit_before=credit_before)
 
     history = question.resources.get(resource.name, ResourceUse())
@@ -309,21 +321,15 @@ async def investigate_one(
     inquiry.changed_at = time.time()
     if read:
         seen(read)
-    if checkpoint is not None:
-        # A verified answer may take another turn. Its input observations
-        # must already survive either that interruption or a restart.
-        saved = asyncio.ensure_future(checkpoint())
-        try:
-            await asyncio.shield(saved)
-        except asyncio.CancelledError:
-            await saved
-            raise
+    # The observations survive an interruption before the assessor returns.
+    await save()
     if read and assess is not None:
         evidence = await assess(question.question, tuple(question.material))
-    if evidence is not None and evidence.matches(question.question):
-        _resolved(question, evidence)
-    elif not pending:
-        question.stands = LET_GO
+        if evidence is not None and evidence.matches(question.question):
+            _resolved(question, evidence)
+        elif not pending:
+            question.stands = LET_GO
+        await save()
     return Answered(question, read, credit_before, resource.name, expanded or (completed and pending),
                     waiting=not completed and pending)
 

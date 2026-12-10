@@ -310,6 +310,9 @@ def test_live_own_time_retains_the_independent_sources_for_the_exact_claim(monke
 @pytest.mark.asyncio
 async def test_own_time_rechecks_a_claim_using_pages_it_actually_opened(monkeypatch, tmp_path):
     import time
+    from types import SimpleNamespace
+
+    from core.cognition import asking_her_sources
 
     from core.epistemics import what_she_has_verified as verified
     from interface.routes import her_own_time as route
@@ -320,8 +323,16 @@ async def test_own_time_rechecks_a_claim_using_pages_it_actually_opened(monkeypa
     pages = [Page("https://www.nasa.gov/sputnik", "NASA", claim, read_at=today),
              Page("https://www.britannica.com/topic/Sputnik", "Britannica", claim + " It was launched in 1957.", read_at=today)]
 
+    attempted = []
+
+    async def local(query, source):
+        assert query == claim
+        attempted.append(source)
+        return SimpleNamespace(completed=True, told=())
+
     async def fetch(query):
         assert query == claim
+        attempted.append(asking_her_sources.WEB)
 
         async def read(page):
             return page
@@ -329,9 +340,14 @@ async def test_own_time_rechecks_a_claim_using_pages_it_actually_opened(monkeypa
         return [lambda page=page: read(page) for page in pages]
 
     monkeypatch.setattr(route, "_pages", fetch)
+    monkeypatch.setattr(asking_her_sources, "read_local_source", local)
     inquiry = Inquiry(claim)
+    for source in (asking_her_sources.LIBRARY, asking_her_sources.MEMORY):
+        reading = await route._looks(inquiry, lambda _: None)
+        assert reading.resource == source and not inquiry.is_done
     one = await route._looks(inquiry, lambda _: None)
     assert one.got == 1.0 and inquiry.is_done
+    assert attempted == [asking_her_sources.LIBRARY, asking_her_sources.MEMORY, asking_her_sources.WEB]
     assert {reading.address for reading in one.question.evidence.readings} == {page.url for page in pages}
     assert Inquiry.of(inquiry.kept()).is_done
 
@@ -494,3 +510,53 @@ def test_her_search_on_her_own_time_goes_through_her_capability_engine(monkeypat
 
     monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: None)
     assert asyncio.run(route._search("limpets"))["ok"] is False, "with no engine, nothing is searched"
+
+
+@pytest.mark.asyncio
+async def test_the_final_checked_answer_is_checkpointed_before_returning():
+    checkpoints = []
+
+    async def unresolved(_question):
+        return None
+
+    async def publication(_question):
+        return [HOMING]
+
+    async def assess(question, material):
+        assert question == QUESTION and material == (checkpoints[-1].questions[0].material[0],)
+        return CHECKED
+
+    inquiry = Inquiry(QUESTION)
+
+    async def save():
+        checkpoints.append(Inquiry.of(inquiry.kept()))
+
+    await investigate_one(
+        inquiry, resolve=unresolved, assess=assess, resources=[InquiryResource("publication", publication, 1.0)],
+        seen=lambda _: None, checkpoint=save,
+    )
+    assert [snapshot.questions[0].stands for snapshot in checkpoints] == ["partly", "answered"]
+    assert checkpoints[-1].questions[0].evidence == CHECKED
+
+
+
+def test_the_work_view_projects_current_evidence_without_rewriting_history():
+    from dataclasses import replace
+
+    from interface.routes.her_own_time import _current_inquiry_view
+
+    facts = {
+        "stands": "answered", "answer": CHECKED.answer, "where": HOMING.url,
+        "evidence": replace(CHECKED, valid_on="2000-01-01"),
+    }
+    expired = Question(QUESTION, QUESTION, **facts)
+    inquiry = Inquiry(QUESTION, [expired])
+    assert _current_inquiry_view(inquiry) == {
+        "about": QUESTION, "met": 0.0, "done": False,
+        "questions": [{"question": QUESTION, "stands": "open", "answer": "", "where": ""}],
+    }
+    assert expired.answer == CHECKED.answer
+    expired.evidence = CHECKED
+    view = _current_inquiry_view(inquiry)
+    assert view["done"] is True and view["met"] == 1.0
+    assert view["questions"][0]["answer"] == CHECKED.answer
