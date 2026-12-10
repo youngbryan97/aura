@@ -243,6 +243,8 @@ class _Maker:
         self._twice: set[str] = set()
         #: What nothing reaches and was tried taken out, which left it worse.
         self._kept_in: set[str] = set()
+        # Which presses of which tests were put right to another control, and tried so: each is tried once.
+        self._presses_tried: set[tuple[str, str, str]] = set()
         self._guessed_at: set[str] = set()
         #: The programs what the engine can work out of what they keep has been tried with, each with its tests.
         self._kit_worked_for: set[str] = set()
@@ -1459,6 +1461,8 @@ class _Maker:
                     continue
             if await self._left_over_taken_out():
                 continue
+            if await self._presses_put_right(failing):
+                continue
             if nothing_gained >= (GAINED_NOTHING if any(not r.ok for r in self.trial.generic) else 1):
                 if doubted or self.design.kind == "site" or not [r for r in self.trial.rules if not r.ok]:
                     # What mending a part at a time does not reach may be how the whole of it is made: written whole again, kept where
@@ -2442,6 +2446,51 @@ class _Maker:
         self.work.says("Tests of nothing its design asks, and asking for what it has not, I let go: " + "; ".join(sorted(gone))[:600] + ".")
         return True
 
+    async def _presses_put_right(self, failing: list[Result]) -> bool:
+        """A test that fails, and holds where it presses another control shown beside the last one it pressed
+        (core/making/frame.js, pressedAnother), is put right so, where neither what was asked nor the rule it tests names the
+        control it pressed: the program does what the rule says by a control of its own, and which control does it was the
+        test's to guess. Each one put right is kept where it then holds and nothing that held fails.
+
+        LIVE 7 December 2026 a plant tracker's tests filled in its form and pressed "Add Plant", which opened it, where "Save"
+        put the plant in. Each of four mends of the program rewrote 142 lines and left the same tests failing."""
+        assert self.design is not None
+        before, found = each_test_in(self.parts.tests)
+        texts, changed = dict(found), {}
+        for r in failing:
+            got = _PRESSED_ANOTHER.search(r.why)
+            if r.the_test or got is None or r.name not in texts:
+                continue
+            other, pressed = got.group(1), got.group(2)
+            if (r.name, pressed, other) in self._presses_tried or _names(f"{self.asked} {rule_of(r.name)}", pressed):
+                continue
+            self._presses_tried.add((r.name, pressed, other))
+            presses = list(re.finditer(r"(?<![\w$])click\(\s*([`'\"])" + re.escape(pressed) + r"\1\s*\)", texts[r.name]))
+            if len(presses) == 1:
+                at = presses[0]
+                changed[r.name] = f"{texts[r.name][:at.start()]}click({json.dumps(other)}){texts[r.name][at.end():]}"
+        if not changed:
+            return False
+
+        def with_(names: set[str]) -> Parts:
+            tests = [*([before.strip()] if before.strip() else []), *(f"{changed[n] if n in names else t};" for n, t in found)]
+            return Parts(dict(self.parts.functions), self.parts.text, "\n\n".join(tests).strip(), list(self.parts.cases))
+
+        trial = await self.tried(with_(set(changed)), "Trying its tests pressing the control that does what they ask")
+        now, held = {r.name for r in trial.passing()}, {r.name for r in self.trial.passing()}
+        right = {n for n in changed if n in now}
+        if not right or held - now:
+            return False
+        if right != set(changed):
+            trial = await self.tried(with_(right), "Trying it with those that hold so")
+            if held - {r.name for r in trial.passing()}:
+                return False
+        self.parts, self.trial = with_(right), trial
+        pressing = {r.name: got.group(1) for r in failing if r.name in right and (got := _PRESSED_ANOTHER.search(r.why))}
+        self.work.says("Put right to press what does what they ask, for nothing asked names what they pressed: "
+                       + "; ".join(f"{name} presses “{other}”" for name, other in sorted(pressing.items()))[:600] + ".")
+        return True
+
     async def _left_over_taken_out(self) -> bool:
         """What nothing it does reaches, taken out where that leaves every check that held holding and less wrong: no mend of her
         model's is needed for it. One where a test that fails finds what it wants written, and nothing ran, was meant to be used,
@@ -2843,6 +2892,16 @@ def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
 def _twin(name: str) -> str:
     """The name of the other test of a test's rule, written apart from it."""
     return rule_of(name) if name.endswith(AGAIN) else f"{name}{AGAIN}"
+
+
+#: What trying a failing test with another control pressed in place of its last one says, where it then holds
+#: (core/making/frame.js, pressedAnother): the other control, and the one it pressed.
+_PRESSED_ANOTHER = re.compile(r"it holds where it presses “(.+?)” in place of “(.+?)”, which was shown beside it")
+
+
+def _names(words: str, label: str) -> bool:
+    """Whether some words name a control by its label, as a whole: "Add" is not named by "added"."""
+    return re.search(rf"(?<!\w){re.escape(label.strip().lower())}(?!\w)", words.lower()) is not None
 
 
 def _bare(says: str) -> str:

@@ -658,7 +658,8 @@ const Frame = (() => {
       press(k) { return t.hold(k, STEP); },
       point(x, y, seconds) { return act((s) => run(s, seconds == null ? STEP : seconds, { pointer: { x, y, down: false } })); },
       click(x, y) { if (typeof x === "string") { pressed.push([x, every(shown(s)).filter((n) => n.props.do && !n.props.disabled).map((n) => String(n.props["aria-label"] || words(n)).trim()).filter(Boolean)]);
-        const v = find(instead && instead[0] === x ? instead[1] : x, (n) => n.props.do, true); try { act((s) => apply(s, { type: "do", name: v.props.do[0], value: v.props.do[1] })); } catch (e) { steps.push(`pressed “${x}” (it broke)`); throw e; } steps.push(`pressed “${x}”${thatDid()}`); return t; } return act((s) => run(s, STEP, { pointer: { x, y, down: true } })); },
+        if (instead && instead[0] === x && instead[1] === null) { steps.push(`left “${x}” unpressed`); return t; }
+        const v = find(instead && instead[0] === x ? instead[1] : x, (n) => n.props.do, true); pressed[pressed.length - 1][2] = true; try { act((s) => apply(s, { type: "do", name: v.props.do[0], value: v.props.do[1] })); } catch (e) { steps.push(`pressed “${x}” (it broke)`); throw e; } steps.push(`pressed “${x}”${thatDid()}`); return t; } return act((s) => run(s, STEP, { pointer: { x, y, down: true } })); },
       type(label, text) { return set(label, text); },
       choose(label, value) { return t.type(label, value); },
       enter(label) { const v = find(label, (n) => n.props.enter); return act((s) => apply(s, { type: "do", name: v.props.enter, value: null })); },
@@ -1090,10 +1091,17 @@ const Frame = (() => {
   // told so: which of the two is wrong, the test or what the program calls its controls, is not told by that. Only the last:
   // what comes of the whole test is what comes of that, where pressing another earlier sends it down another way. LIVE 5
   // December 2026 a plant tracker's tests filled in its form and pressed "Add Plant", which opened and shut the form, where
-  // "Save" put the plant in; seven of its tests failed so through four makings.
+  // "Save" put the plant in; seven of its tests failed so through four makings. A test that holds with nothing pressed there
+  // holds for what pressing it does not do, and another control that holds says only that it does not do that either: LIVE 9
+  // December 2026 a shelf's test opened a book to see its review field hidden, and held pressing "Add Book" in its place. Nor is
+  // one told of where what the test pressed was not there to press: that it is not there is what is wrong, of the program or of
+  // the test, and another control in its place is a guess at nothing. That shelf's book was never put in, and so never shown.
   function pressedAnother(name, body, was) {
     const had = cameTo, all = was.pressed || [];
-    for (const [label, shownThen] of all.slice(-1).filter(([label]) => all.filter(([l]) => l === label).length === 1)) {
+    for (const [label, shownThen] of all.slice(-1).filter(([label, , there]) => there && all.filter(([l]) => l === label).length === 1)) {
+      instead = [label, null]; let none;
+      try { none = tryOne(name, () => once(body)); } finally { instead = null; cameTo = had; }
+      if (none.ok) return;
       for (const other of [...new Set(shownThen)].filter((o) => o.toLowerCase() !== String(label).toLowerCase()).slice(0, 12)) {
         instead = [label, other]; let got;
         try { got = tryOne(name, () => once(body)); } finally { instead = null; cameTo = had; }

@@ -626,6 +626,42 @@ def test_what_nothing_reaches_is_taken_out_where_that_leaves_it_no_worse(tmp_pat
     assert [r.name for r in made.trial.failing()] == ["what is written in it is used", "its loaves are named"]
 
 
+def test_a_test_that_holds_pressing_the_control_beside_the_one_it_pressed_is_put_right_so(tmp_path):
+    """Where nothing asked names the control the test pressed, which control does what its rule says was the test's to guess.
+    LIVE 7 December 2026 a plant tracker's tests filled in its form and pressed "Add Plant", which opened it, where "Save" put
+    the plant in; four mends of its program rewrote 142 lines each and left the same tests failing."""
+    from core.making.code_parts import each_test_in, parts_in
+    from core.making.maker import Parts, _Maker
+
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": [{"name": "spelt"}]},
+                     rules=[Rule(says="A loaf put in is kept"), Rule(says="Pressing Add keeps the loaf")])
+    app = APP.replace('ui.button("Add", "add")', 'ui.button("Add", "nothing"), ui.button("Keep", "add")', 1)
+    tests = ('test("A loaf put in is kept", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.sees("Remove rye"), "no rye"); });'
+             'test("Pressing Add keeps the loaf", t => { t.type("Loaf", "oat").click("Add"); t.expect(t.sees("Remove oat"), "no oat"); });'
+             # It holds pressing "Add" in place of "Keep", and as well with nothing pressed: no other control does what it asks.
+             'test("A loaf kept is not shown", t => { t.type("Loaf", "rye").click("Keep"); t.expect(!t.sees("Remove rye"), "rye shown"); });'
+             # What it pressed was not there to press; "Remove rye" in its place holds, and says nothing.
+             'test("A loaf opened is not shown", t => { t.type("Loaf", "rye").click("Keep").click("Open rye"); t.expect(!t.sees("Remove rye"), "rye shown"); });')
+
+    async def go(browser):
+        made = _Maker("Make me a list of loaves.", ask=None, write=None, work=Work("w", "loaves"), folder=tmp_path, browser=browser)
+        made.design, made.parts = design, Parts(functions=parts_in(app), tests=tests)
+        made.trial = await made.tried()
+        failing = made.trial.failing()
+        return await made._presses_put_right(failing), await made._presses_put_right(made.trial.failing()), made
+
+    put, again, made = _in_a_browser(go)
+    texts = dict(each_test_in(made.parts.tests)[1])
+    assert put and 'click("Keep")' in texts["A loaf put in is kept"]
+    # Its rule names what it pressed: that is for the program to do, and the test is left as it was.
+    assert 'click("Add")' in texts["Pressing Add keeps the loaf"]
+    assert [r.name for r in made.trial.rules if not r.ok] == ["Pressing Add keeps the loaf", "A loaf kept is not shown", "A loaf opened is not shown"]
+    assert "in place of" not in next(r for r in made.trial.rules if r.name == "A loaf opened is not shown").why
+    assert 'click("Keep")' in texts["A loaf kept is not shown"], "what holds with nothing pressed says nothing of another control"
+    assert "in place of" not in next(r for r in made.trial.rules if r.name == "A loaf kept is not shown").why
+    assert not again, "a press put right is tried once"
+
+
 def test_a_test_of_nothing_its_design_asks_that_asks_for_what_there_is_not_is_let_go(tmp_path):
     """LIVE 5 December 2026 a lighthouse game held three tests of a hedgehog and its puddles, from words of another game filed
     with its request, after its design was made again without them."""
