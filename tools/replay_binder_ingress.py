@@ -199,8 +199,14 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
     """Require correct typed clarification and exact handoffs on specified requests."""
     complete = Counter()
     pending = Counter()
+    missing_generation_receipts = 0
     for case, row in zip(cases, rows, strict=True):
-        grade = row.get("follow_up", row)["verdict"]
+        resolved = row.get("follow_up", row)
+        grade = resolved["verdict"]
+        if grade in {"exact", "open"} and (
+            row.get("model_generation") is not False or resolved.get("model_generation") is not False
+        ):
+            missing_generation_receipts += 1
         if case.open_binding is not None:
             pending[grade] += 1
         elif case.expectation.open:
@@ -215,13 +221,15 @@ def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exa
                           for row in rows)
     return {
         "passed": bool(complete_total and pending_total and exact_rate >= minimum_exact
-                       and pending["open"] == pending_total and wrong == 0 and blocked_network == 0),
+                       and pending["open"] == pending_total and wrong == 0 and blocked_network == 0
+                       and missing_generation_receipts == 0),
         "minimum_exact": minimum_exact,
         "fully_specified": dict(complete),
         "intentionally_open": dict(pending),
         "exact_rate": exact_rate,
         "wrong": wrong,
         "blocked_network": blocked_network,
+        "missing_generation_receipts": missing_generation_receipts,
     }
 
 

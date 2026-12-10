@@ -2056,6 +2056,25 @@ def test_ingress_replay_requires_a_completed_response_and_keeps_wrong_handoffs_v
     assert _grade(case, Turn(0, "replay_timeout", "Deadline elapsed.", [], [wrong]))[0] == "wrong"
 
 
+def test_blind_gate_requires_generation_evidence_for_every_credited_turn():
+    from tests.fixtures.inputs_to_work_out import Case
+    from tools.replay_binder_ingress import OpenBinding, ReplayCase, _blind_gate
+
+    cases = [
+        ReplayCase(Case("http", "Get the index.", {"method": "GET"}), "the public index"),
+        ReplayCase(Case("http", "Fetch that.", {}), open_binding=OpenBinding("GET", ("url",))),
+    ]
+    rows = [
+        {"verdict": "clarification_offered", "model_generation": False,
+         "follow_up": {"verdict": "exact", "model_generation": False}},
+        {"verdict": "open", "model_generation": False},
+    ]
+    assert _blind_gate(cases, rows, 1.0)["passed"]
+    rows[0]["model_generation"] = None
+    result = _blind_gate(cases, rows, 1.0)
+    assert not result["passed"] and result["missing_generation_receipts"] == 1
+
+
 @pytest.mark.asyncio
 async def test_visual_artifact_uses_a_proved_subject_and_the_saved_image_receipt(monkeypatch):
     from core.cognition import invoking_herself
