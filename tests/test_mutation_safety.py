@@ -330,13 +330,16 @@ def test_a_passing_mutation_loads_neither_json_nor_traceback_in_its_child(tmp_pa
     assert result == {"outcome": "passed", "traceback": "", "extra": {}}
 
 
-def test_what_the_child_says_is_what_json_would_have_said(monkeypatch):
+def test_what_the_child_says_is_what_json_would_have_said(monkeypatch, tmp_path):
+    import runpy
     import sys
 
-    # The bootstrap sets the process's excepthook as it loads; this one is put back after the test.
+    # The bootstrap sets the process's excepthook as it loads; this one is put back after the test. It is loaded from a
+    # file as the child loads it, and not run as __main__, so nothing of a mutation is asked for.
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
-    namespace: dict = {"__name__": "bootstrap_under_test"}
-    exec(compile(mutation_safety_mod._BOOTSTRAP_SOURCE, "bootstrap", "exec"), namespace)
+    bootstrap = tmp_path / "bootstrap.py"
+    bootstrap.write_text(mutation_safety_mod._BOOTSTRAP_SOURCE, encoding="utf-8")
+    namespace = runpy.run_path(str(bootstrap), run_name="bootstrap_under_test")
     for payload in ({"outcome": "passed", "traceback": "", "extra": {}},
                     {"outcome": "compile_fail", "traceback": 'Trac\u00e9 "q"\n\tx\\y \u2603',
                      "extra": {"err": "bad", "uncaught": True, "n": 3, "seen": [1, None, False], "took": 1.5}}):
