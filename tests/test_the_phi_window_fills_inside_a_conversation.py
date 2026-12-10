@@ -25,7 +25,6 @@ from __future__ import annotations
 import multiprocessing as mp
 
 import numpy as np
-import pytest
 
 from core.consciousness.phi_residual_channel import create_channel, drain
 from core.consciousness.phi_residual_sampler import (
@@ -55,10 +54,7 @@ def _hook(channel: object) -> PhiResidualSampler:
 def _decode(hook: PhiResidualSampler, steps: int) -> None:
     """Drive `steps` single-token decode steps through the publisher."""
     for step in range(steps):
-        hook.maybe_record(
-            np.random.default_rng(step).normal(size=(1, 1, 512)).astype(np.float32),
-            inject_count=step,
-        )
+        hook.maybe_record(np.random.default_rng(step).normal(size=(1, 1, 512)).astype(np.float32))
 
 
 def test_the_first_phi_state_arrives_inside_a_conversation():

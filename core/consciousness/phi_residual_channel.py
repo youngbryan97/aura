@@ -23,12 +23,10 @@ this boundary is already here — ``_substrate_mem`` is a shared array passed
 parent→worker carrying substrate state for steering. This mirrors it in
 reverse, and it is cheap because the Grassmann encoder has already done the
 expensive part: a ~5120-dimensional residual vector is reduced, in the worker,
-to an 8-BIT STATE INTEGER. One byte per sample.
+to an 8-bit state. Each shared word carries that state and its sequence number.
 
-Single writer (worker), single reader (parent), one monotonic counter. No lock:
-the reader tolerates having missed entries that wrapped, because a Φ estimate
-built from a slightly gappy sample of transitions is a real measurement, and
-blocking the decode loop to guarantee delivery would not be.
+The worker writes without a lock. The parent can read the latest continuous
+suffix after a wrap. A sequence check rejects slots overwritten during copying.
 """
 
 from __future__ import annotations
@@ -45,7 +43,7 @@ RING_SLOTS = 4096
 
 #: Write count, producer epoch, source layer, and the states themselves.
 _COUNTER_INDEX = 0
-_EPOCH_INDEX = 1
+_STREAM_VERSION_INDEX = 1
 _LAYER_INDEX = 2
 _FIRST_SLOT = 3
 CHANNEL_LENGTH = RING_SLOTS + _FIRST_SLOT
@@ -54,7 +52,7 @@ CHANNEL_LENGTH = RING_SLOTS + _FIRST_SLOT
 def create_channel(mp_context: Any) -> Any:
     """Allocate the shared ring. Called in the parent, before the fork."""
     try:
-        return mp_context.Array("i", CHANNEL_LENGTH, lock=False)
+        return mp_context.Array("q", CHANNEL_LENGTH, lock=False)
     except (AttributeError, OSError, ValueError) as exc:
         logger.warning("Phi residual channel unavailable: %s", exc)
         return None
@@ -63,14 +61,22 @@ def create_channel(mp_context: Any) -> Any:
 
 def begin_stream(channel: Any, layer: int) -> None:
     """Start a distinct encoder lifetime before publishing its first sample."""
+    previous = int(channel[_STREAM_VERSION_INDEX])
+    updating = previous + (2 if previous % 2 else 1)
+    channel[_STREAM_VERSION_INDEX] = updating
     channel[_COUNTER_INDEX] = 0
     channel[_LAYER_INDEX] = layer
-    channel[_EPOCH_INDEX] += 1
+    channel[_STREAM_VERSION_INDEX] = updating + 1
 
 
-def stream_identity(channel: Any) -> tuple[int, int | None]:
-    epoch = int(channel[_EPOCH_INDEX])
-    return epoch, int(channel[_LAYER_INDEX]) if epoch else None
+def stream_identity(channel: Any) -> tuple[int, int | None] | None:
+    """Return the encoder identity while its counter and layer are stable."""
+    version = int(channel[_STREAM_VERSION_INDEX])
+    if version % 2:
+        return None
+    layer = int(channel[_LAYER_INDEX]) if version else None
+    return (version // 2, layer) if int(channel[_STREAM_VERSION_INDEX]) == version else None
+
 
 def publish_state(channel: Any, state: int) -> bool:
     """Worker side: record one Grassmann state. Never raises, never blocks.
@@ -82,7 +88,7 @@ def publish_state(channel: Any, state: int) -> bool:
         return False
     try:
         count = int(channel[_COUNTER_INDEX])
-        channel[_FIRST_SLOT + (count % RING_SLOTS)] = int(state) & 0xFF
+        channel[_FIRST_SLOT + (count % RING_SLOTS)] = ((count + 1) << 8) | (int(state) & 0xFF)
         # The counter is bumped AFTER the slot is written, so a reader that
         # races sees a smaller count rather than an unwritten slot.
         channel[_COUNTER_INDEX] = count + 1
@@ -98,7 +104,9 @@ def published_count(channel: Any) -> int:
     if channel is None:
         return 0
     try:
-        return max(0, int(channel[_COUNTER_INDEX]))
+        stream = stream_identity(channel)
+        count = int(channel[_COUNTER_INDEX])
+        return max(0, count) if stream is not None and stream == stream_identity(channel) else 0
     except (IndexError, OSError, TypeError, ValueError):
         return 0
 
@@ -106,20 +114,22 @@ def drain(channel: Any, since: int) -> tuple[list[int], int]:
     """Parent side: states written after ``since``, and the new counter.
 
     Returns ``([], since)`` when nothing is new. When more than ``RING_SLOTS``
-    have been written since the last drain the oldest are gone; the reader takes
-    what survives and moves on, because a gap in the transition sample widens
-    the interval on Φ rather than invalidating it.
+    have been written since the last drain, return the contiguous suffix.
+    The caller can detect a skipped interval from the cursor and batch length.
     """
     if channel is None:
         return ([], int(since))
     try:
+        stream = stream_identity(channel)
+        if stream is None:
+            return ([], int(since))
         count = int(channel[_COUNTER_INDEX])
     except (IndexError, OSError, TypeError, ValueError):
         return ([], int(since))
 
     start = max(int(since), 0)
     if count <= start:
-        return ([], count)
+        return ([], count) if stream == stream_identity(channel) else ([], int(since))
     if count - start > RING_SLOTS:
         logger.debug(
             "Phi residual ring wrapped: %d states written since the last drain, "
@@ -132,9 +142,14 @@ def drain(channel: Any, since: int) -> tuple[list[int], int]:
     states: list[int] = []
     try:
         for index in range(start, count):
-            states.append(int(channel[_FIRST_SLOT + (index % RING_SLOTS)]) & 0xFF)
+            word = int(channel[_FIRST_SLOT + (index % RING_SLOTS)])
+            if word >> 8 != index + 1:
+                return ([], int(since))
+            states.append(word & 0xFF)
+        if stream != stream_identity(channel):
+            return ([], int(since))
     except (IndexError, OSError, TypeError, ValueError):
-        return (states, start + len(states))
+        return ([], int(since))
     return (states, count)
 
 

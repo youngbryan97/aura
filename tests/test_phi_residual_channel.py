@@ -27,6 +27,7 @@ import pytest
 
 from core.consciousness.phi_residual_channel import (
     RING_SLOTS,
+    begin_stream,
     create_channel,
     drain,
     publish_state,
@@ -95,6 +96,41 @@ class TestWrapping:
         # be a trade worth making.
         assert states[-1] == (RING_SLOTS + 49) % 256
 
+    def test_a_slot_overwritten_during_read_does_not_advance_the_cursor(self, channel):
+        from core.consciousness.phi_residual_channel import _FIRST_SLOT
+
+        publish_state(channel, 123)
+
+        class _Overwrites:
+            def __getitem__(self, index):
+                if index == _FIRST_SLOT and channel[0] == 1:
+                    for _ in range(RING_SLOTS):
+                        publish_state(channel, 4)
+                return channel[index]
+
+        assert drain(_Overwrites(), 0) == ([], 0)
+        assert drain(channel, 0) == ([4] * RING_SLOTS, RING_SLOTS + 1)
+
+    def test_a_new_basis_opened_during_read_leaves_the_previous_cursor_untouched(self, channel):
+        from core.consciousness.phi_residual_channel import _FIRST_SLOT
+
+        begin_stream(channel, 12)
+        publish_state(channel, 1)
+        publish_state(channel, 2)
+        _, cursor = drain(channel, 0)
+        publish_state(channel, 3)
+
+        class _Replaces:
+            def __getitem__(self, index):
+                if index == _FIRST_SLOT + 2:
+                    begin_stream(channel, 8)
+                    for value in (4, 5, 6):
+                        publish_state(channel, value)
+                return channel[index]
+
+        assert drain(_Replaces(), cursor) == ([], cursor)
+        assert drain(channel, 0) == ([4, 5, 6], 3)
+
 
 class TestPhiCoreConsumesIt:
     def test_drained_states_become_grassmann_history(self, channel):
@@ -122,7 +158,6 @@ class TestPhiCoreConsumesIt:
 
     def test_a_restarted_encoder_replaces_the_old_basis(self, channel):
         from core.consciousness.phi_core import PhiCore
-        from core.consciousness.phi_residual_channel import begin_stream
 
         core = PhiCore()
         begin_stream(channel, 12)
@@ -136,6 +171,19 @@ class TestPhiCoreConsumesIt:
         assert core.drain_worker_residuals(channel) == 1
         assert list(core._grassmann_state_history) == [4]
         assert core.get_status()["grassmann_worker_layer"] == 12
+
+    def test_wrap_does_not_pair_the_last_old_state_with_a_later_state(self, channel):
+        from core.consciousness.phi_core import PhiCore
+
+        core = PhiCore()
+        begin_stream(channel, 12)
+        publish_state(channel, 11)
+        assert core.drain_worker_residuals(channel) == 1
+        for _ in range(RING_SLOTS + 1):
+            publish_state(channel, 5)
+        assert core.drain_worker_residuals(channel) == RING_SLOTS
+        assert set(core._grassmann_state_history) == {5}
+        assert core._grassmann_state_visits[11] == 1.0
 
     def test_no_channel_is_not_an_error(self):
         from core.consciousness.phi_core import PhiCore

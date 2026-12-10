@@ -951,13 +951,17 @@ class PhiCore:
 
             with self._worker_residual_lock:
                 stream = stream_identity(channel)
+                if stream is None:
+                    return 0
                 same_channel = channel is self._worker_residual_channel
                 same_stream = same_channel and stream == self._worker_residual_stream
-                states, cursor = drain(channel, self._worker_residual_cursor if same_stream else 0)
+                previous_cursor = self._worker_residual_cursor if same_stream else 0
+                states, cursor = drain(channel, previous_cursor)
                 if stream != stream_identity(channel) or (not same_channel and not states):
                     return 0
-                if not same_stream:
-                    # A replacement producer has its own encoder basis.
+                if not same_stream or cursor - previous_cursor != len(states):
+                    # A new encoder basis or an omitted interval breaks the
+                    # adjacency needed to count the next state as a transition.
                     self._grassmann_state_history.clear()
                     self._grassmann_state_visits.fill(1.0)
                     self._grassmann_last_result = None
