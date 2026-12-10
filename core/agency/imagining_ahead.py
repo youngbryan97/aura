@@ -133,7 +133,7 @@ class Imagined:
     ends_at: tuple[float, float] = (0.0, 0.0)
     #: How many cells of ground not yet gone over it goes over.
     covers: int = 0
-    #: Whether the plans imagined differ in what they meet: where none does, imagining has nothing to choose between.
+    #: Whether outcomes or observed geometry distinguish this plan from simple steering.
     decides: bool = False
     relation: RelationForecast | None = None
     #: What the plan's way meets, soonest first; and what would meet her were she to do nothing: the things whose way
@@ -276,11 +276,28 @@ def best_plan(choosing: Any, held: str, goal: tuple[float | None, float | None],
         tied = [one for one in imagined if abs(float(one.worth-best.worth)) <= tolerance
                 and (one.gets, one.costs, one.covers) == (best.gets, best.costs, best.covers)]
         best = min(tied, key=lambda one: (len(one.plan.held)+len(one.plan.presses), one.plan.first != held))
-    best.decides = bool(arrival) or scene.relation is not None or len({(one.gets, one.costs, one.covers) for one in imagined}) > 1
+    best.decides = (
+        bool(arrival) or scene.relation is not None
+        or len({(one.gets, one.costs, one.covers) for one in imagined}) > 1
+        or _progress_past_an_obstruction(scene, best, goal)
+    )
     best.crossings = _crossings(scene, best.plan, choosing.caution)
     best.in_its_way = _crossings(scene, Plan(((0.0, ""),)), choosing.caution)
     best.seen = _what_she_sees(choosing, scene, imagined)
     return best
+
+
+def _progress_past_an_obstruction(scene: _Scene, planned: Imagined, goal: tuple[float | None, float | None]) -> bool:
+    """Let a forecast guide steering when a straight approach has a known obstruction."""
+    if scene.solids is None or all(value is None for value in goal):
+        return False
+    target = tuple(value if value is not None else scene.start[axis] for axis, value in enumerate(goal))
+    contacts = scene.solids.first_entries(scene.start, target)
+    if not contacts:
+        return False
+    remaining = math.hypot(*(planned.ends_at[axis] - value for axis, value in enumerate(goal) if value is not None))
+    direct_remaining = math.dist(scene.start, target) * (1.0 - contacts[0].fraction)
+    return remaining < math.nextafter(direct_remaining, 0.0)
 
 
 def _what_she_sees(choosing: Any, scene: _Scene, imagined: Sequence[Imagined]) -> Any:

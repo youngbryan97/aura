@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from core.agency.a_way_through import AWayThrough
-from core.agency.imagining_ahead import HORIZON_S, STEP_S, Plan, _her_path, _Scene, _the_scene, _what_stops_her
+from core.agency.imagining_ahead import HORIZON_S, STEP_S, Plan, _her_path, _Scene, _the_scene, _what_stops_her, best_plan
 from core.cognition.swept_boxes import SweptBoxes
 
 SIZE = (20.0, 20.0)
@@ -194,3 +194,17 @@ def test_a_nearby_box_does_not_establish_ground_support():
     assert _the_scene(choosing, HORIZON_S).support_gravity is None
     mine.y = 200.0
     assert _the_scene(choosing, HORIZON_S).support_gravity == (0.0, 600.0)
+
+
+def test_an_obstructed_approach_uses_the_forecast_when_a_jump_makes_progress():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    ledge = _thing(2, 5, 165.0, 239.0, 26.0, 120.0)
+    choosing = _choosing([ledge], solid={5})
+    choosing.mine, choosing.moves = mine, SimpleNamespace(shape=(600, 800))
+    choosing.ways = {"right": (120.0, 0.0), "left": (-120.0, 0.0)}
+    choosing.lifts, choosing.press_paths, choosing.caution = ["jump"], lambda _: _jump, 1.0
+    result = best_plan(choosing, "", (234.0, None))
+    assert result.decides
+    assert result.plan.first == "right"
+    assert result.plan.presses
+    assert result.ends_at[0] > ledge.x + ledge.w / 2 + mine.w / 2
