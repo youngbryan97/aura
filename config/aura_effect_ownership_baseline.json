@@ -15377,14 +15377,6 @@
       "scope": "<module>._run_bounded_by_its_work"
     },
     {
-      "callee": "subprocess.run",
-      "canonical_owner": false,
-      "category": "raw_subprocess",
-      "count": 1,
-      "path": "core/skills/watching_the_screen.py",
-      "scope": "<module>._close_the_tab_it_opened_in"
-    },
-    {
       "callee": "subprocess.Popen",
       "canonical_owner": false,
       "category": "raw_subprocess",
@@ -17206,6 +17198,14 @@
       "category": "subprocess_gateway",
       "count": 1,
       "path": "core/skills/watching_the_screen.py",
+      "scope": "<module>._close_the_tab_it_opened_in"
+    },
+    {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
+      "count": 1,
+      "path": "core/skills/watching_the_screen.py",
       "scope": "<module>._the_tab_it_opened_in"
     },
     {
@@ -17666,6 +17666,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "9bc80f6908bb59acb03f24f05bcdc82bf6fc69f81e73fcee34b55631a38b10f2",
+  "inventory_sha256": "be32abcdaec84abf8643f06847ab2b461323e27f5174dbf13a0d95f545522f0a",
   "schema_version": 1
 }
