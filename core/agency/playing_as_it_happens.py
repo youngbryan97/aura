@@ -32,7 +32,7 @@ import statistics
 import time
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from core.agency.a_body_still_expected_when_it_is_unseen import press_in_time as _press_in_time
@@ -2019,6 +2019,7 @@ def _what_it_came_to(run: _Run, moves: WhatMoves, hers: WhichIsHers, meeting: Wh
         "control_attribution": list(run.control_attribution),
         "attribution_changes": run.attribution_changes,
         "identification_evidence": list(hers.identification.receipts),
+        "joint_control_observations": [asdict(observation) for observation in hers.joint_control],
         # How the contest stood when the stretch ended, and what its counters alone settle.
         "standing": run.contest.says(),
         "settled": run.contest.settled(),

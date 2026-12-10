@@ -39,6 +39,7 @@ from core.agency.causal_identification import (
     within_observed_reach,
 )
 from core.agency.a_contrast_that_meets_both_tests import strongest_eligible_contrast
+from core.agency.control_across_visible_bodies import JointControlObservation, shared_control_observations
 from core.agency.controls_measured_on_one_thing import motion_is_resolved, own_control_witness
 from core.agency.controls_ready_for_the_motion_model import has_a_measured_response
 from core.agency.finding_her_another_way import FoundAnotherWay
@@ -658,6 +659,7 @@ class WhichIsHers(FollowsThePointer, FoundAnotherWay):
         self._held: deque = deque(maxlen=400)
         self._by_thing: dict[int, _Speeds] = defaultdict(_Speeds)
         self._by_kind: dict[int, _Speeds] = defaultdict(_Speeds)
+        self.joint_control: tuple[JointControlObservation, ...] = ()
         #: Keys after which her keys moved another of hers: what changes which of several she plays.
         self.switches: set[str] = set()
         #: The last key tapped and when, kept past the taps' own window: a switch is found out a second or two later.
@@ -847,6 +849,7 @@ class WhichIsHers(FollowsThePointer, FoundAnotherWay):
         made that same object's response appear absent.
         """
         self.identification.reset("new independent control experiment")
+        self.joint_control = ()
         self.number, self.kind, self._sighted = None, None, None
         for kept in (self._by_thing, self._by_kind, self._followed, self.not_mine):
             kept.clear()
@@ -871,6 +874,7 @@ class WhichIsHers(FollowsThePointer, FoundAnotherWay):
         game, and she steered the ball for a game.
         """
         self.identification.reset("observation identities renumbered")
+        self.joint_control = ()
         self._capture_intervals = CapturedIntervals()
         self.number, self._sighted = None, None
         self._taps.clear()
@@ -944,6 +948,7 @@ class WhichIsHers(FollowsThePointer, FoundAnotherWay):
         return fits[0]
 
     def saw(self, moves: Any, happened: list[dict[str, Any]], at: float) -> None:
+        self.joint_control = ()
         self._capture_intervals.remember(at)
         if any(h.get("what") == "new screen" for h in happened):
             self._new_screen_at = at
@@ -1050,6 +1055,13 @@ class WhichIsHers(FollowsThePointer, FoundAnotherWay):
                                            movement_over=TOLD_FROM_STANDING_PX)
             if witness is not None:
                 witnesses.append(witness)
+        if len(witnesses) > 1:
+            bodies = {item.identity: self._by_thing[item.identity] for item in witnesses}
+            since = max(self._new_screen_at, *(moves.things[number].born for number in bodies))
+            self.joint_control = shared_control_observations(
+                bodies, epoch=self.identification.epoch, since=since,
+                statistic_over=ANSWERS, effect_over=REALLY_MOVES,
+            )
         # Keep an established control identity until its own response disproves
         # it. A competing object's old trial score cannot revoke a response
         # she is still measuring on her own object.
