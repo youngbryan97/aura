@@ -791,8 +791,12 @@ class ChatDeliveryJournal:
             {
                 # Said to a person, so said as one: what happened, and why it is not done again unasked.
                 "response": "",
-                "notice": ("The runtime restarted before it could confirm how far this turn got. "
-                           "The turn was not retried."),
+                "notice": (
+                    "The runtime restarted before it could confirm how far this turn got. The turn was not retried."
+                    if orphaned else
+                    "The runtime lost the turn's delivery lease before it could confirm the outcome. "
+                    "The turn was not retried."
+                ),
                 "said_by": "runtime",
                 "status": "delivery_ambiguous",
                 "response_confidence": "failed",
@@ -988,11 +992,7 @@ class ChatDeliveryJournal:
                         record.turn_id,
                     )
                 )
-                stale_running = (
-                    record.state in {DeliveryState.QUEUED, DeliveryState.RUNNING}
-                    and record.lease_expires_at <= now
-                )
-                if stale_running and record.state is DeliveryState.RUNNING:
+                if record.state is DeliveryState.RUNNING and (record.lease_expires_at <= now or _orphaned(record, now)):
                     row = self._fence_stale_running_locked(
                         conn,
                         row,
@@ -1104,7 +1104,7 @@ class ChatDeliveryJournal:
                 changed = conn.execute(
                     """
                     UPDATE chat_deliveries
-                    SET lease_expires_at=?, updated_at=?
+                    SET lease_expires_at=max(lease_expires_at, ?), updated_at=max(updated_at, ?)
                     WHERE principal_digest=? AND session_id=? AND idempotency_key=?
                       AND request_hash=? AND state='running'
                       AND generation=? AND owner_token=?
@@ -1163,7 +1163,7 @@ class ChatDeliveryJournal:
                     """
                     UPDATE chat_deliveries
                     SET progress_sequence=?, progress_at=?, progress_json=?,
-                        progress_hash=?, updated_at=?, lease_expires_at=?
+                        progress_hash=?, updated_at=max(updated_at, ?), lease_expires_at=max(lease_expires_at, ?)
                     WHERE principal_digest=? AND session_id=? AND idempotency_key=?
                       AND request_hash=? AND state='running'
                       AND generation=? AND owner_token=?

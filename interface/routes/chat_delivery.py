@@ -499,12 +499,26 @@ async def _chat_delivery_heartbeat(
     fence_lost: asyncio.Event,
 ) -> None:
     interval_s = max(0.02, min(5.0, float(journal.stale_after_s) / 3.0))
+    unavailable = False
     try:
         while not fence_lost.is_set():
             await asyncio.sleep(interval_s)
-            if not await journal.renew(admission):
+            try:
+                renewed = await journal.renew(admission)
+            except ChatDeliveryJournalUnavailable as exc:
+                # A timed-out database call does not determine ownership.
+                # The journal still compares the owner and generation before
+                # accepting any progress or the final response.
+                if not unavailable:
+                    logger.warning("Chat delivery lease renewal will retry: %s", exc)
+                unavailable = True
+                continue
+            if not renewed:
                 fence_lost.set()
                 return
+            if unavailable:
+                logger.info("Chat delivery lease renewal recovered.")
+                unavailable = False
     except asyncio.CancelledError:
         raise
     except ChatDeliveryJournalError as exc:

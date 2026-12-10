@@ -290,6 +290,31 @@ async def test_status_read_reconciles_expired_running_owner(
     assert status.state is DeliveryState.AMBIGUOUS
     assert status.turn_id == owner.record.turn_id
     assert status.http_status == 409
+    assert "delivery lease" in status.response["notice"]
+
+
+@pytest.mark.asyncio
+async def test_lease_timeout_keeps_retrying_until_the_journal_confirms_ownership_loss(journal, monkeypatch):
+    admission = await journal.reserve(_identity(), _request_hash(), wait_timeout_s=0)
+    now = admission.record.updated_at
+    assert journal._renew_sync(admission, now + 1)
+    assert journal._renew_sync(admission, now)
+    assert (await journal.get(admission.record.identity)).lease_expires_at == now + 1 + journal.stale_after_s
+
+    journal.stale_after_s = 0.06
+    fence_lost = asyncio.Event()
+    observations = []
+
+    async def renew(_admission):
+        observations.append(fence_lost.is_set())
+        if len(observations) == 1:
+            raise ChatDeliveryJournalUnavailable("test journal lane timeout")
+        return len(observations) == 2
+
+    monkeypatch.setattr(journal, "renew", renew)
+    await asyncio.wait_for(_chat_delivery._chat_delivery_heartbeat(journal, admission, fence_lost), timeout=2)
+    assert observations == [False, False, False]
+    assert fence_lost.is_set()
 
 
 @pytest.mark.asyncio
