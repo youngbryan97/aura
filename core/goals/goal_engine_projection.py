@@ -43,14 +43,14 @@ class _GoalProjectionMixin:
 
         return deduped
 
-    def _sync_state_view(self, limit: int = 6) -> None:
+    def _sync_state_view(self, limit: int = 6, plan: Any = None) -> None:
         state = getattr(self.state_repo, "_current", None)
         if state is None:
             return
         cognition = getattr(state, "cognition", None)
         if cognition is None:
             return
-        self.project_onto(cognition, limit=limit)
+        self.project_onto(cognition, limit=limit, plan=plan)
 
     async def _sync_state_view_off_loop(self) -> None:
         """The same projection, built on a worker thread.
@@ -65,12 +65,22 @@ class _GoalProjectionMixin:
         """
         await asyncio.to_thread(self._sync_state_view)
 
-    def project_onto(self, cognition: Any, limit: int = 6) -> None:
-        """Write the goals she is working on, and the one to get on with, onto `cognition`.
+    def project_onto(self, cognition: Any, limit: int = 6, *, plan: Any = None) -> None:
+        """Write the goals she is working on onto `cognition`, the one to get on with first.
 
         The one owner of `cognition.active_goals`. The task engine wrote the
         raw goal list over it after every plan, which dropped the urgency the
         workspace prices deliberation's bid on, so it calls this instead.
+
+        What she works on is not chosen here. Until December 2026 this made the
+        goal to get on with her objective whenever hers was empty, an aim she
+        always has, or anything of her own that was not a goal, a resting cycle
+        among them, and every change to the goal store ran it. So a goal her
+        own time had weighed and left (core/agency/what_she_does_next.py) was
+        taken up for being listed. Now a goal becomes her objective here only
+        where a plan has begun on it or is running (`plan`), which is something
+        taking it up. Any other is taken up by what chooses for her own time,
+        and done by the part of her that does it.
         """
         from .goal_engine import (
             FallbackClassification,
@@ -79,6 +89,7 @@ class _GoalProjectionMixin:
             _the_one_to_get_on_with,
             is_intrinsic_goal_text,
             logger,
+            running_now,
             what_leaving_each_costs,
         )
 
@@ -87,6 +98,9 @@ class _GoalProjectionMixin:
             if not active:
                 active = self.get_active_goals(limit=limit, include_external=True, actionable_only=True)
             shown = active[:limit]
+            first = _the_one_to_get_on_with(shown)
+            if first:
+                shown = [first, *(item for item in shown if item is not first)]
             # What each of these is asking to be thought about now, beside how
             # important the work is once it has been chosen. The workspace
             # prices deliberation's bid on `urgency` and this projection stated
@@ -115,24 +129,15 @@ class _GoalProjectionMixin:
             ]
             current_objective = str(getattr(cognition, "current_objective", "") or "")
             current_origin = str(getattr(cognition, "current_origin", "") or "")
-            actionable_labels = {
-                str(item.get("objective") or item.get("name") or "")
-                for item in active
-            }
-            if active and (
+            begun = str(getattr(plan, "goal", "") or "").strip() if running_now(getattr(plan, "status", "")) else ""
+            if begun and (
                 not current_objective
                 or is_intrinsic_goal_text(current_objective)
-                or (
-                    not _origin_is_user_anchored(current_origin)
-                    and current_objective not in actionable_labels
-                )
+                or not _origin_is_user_anchored(current_origin)
             ):
-                cognition.current_objective = str(
-                    _the_one_to_get_on_with(active).get("objective")
-                    or _the_one_to_get_on_with(active).get("name")
-                    or ""
-                )
-            elif not active and is_intrinsic_goal_text(current_objective):
+                cognition.current_objective = begun
+            elif is_intrinsic_goal_text(current_objective):
+                # An aim she always has is not a thing to be done (goal_text.py), and nothing was begun to put in its place.
                 cognition.current_objective = None
         except (OSError, ConnectionError, TimeoutError) as exc:
             _record_goal_degradation(

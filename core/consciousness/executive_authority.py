@@ -39,6 +39,25 @@ def _is_generic_continuity_reentry_goal(text: Any) -> bool:
     )
 
 
+def _asked_for_at(item: Any) -> float | None:
+    """When an initiative was asked for; 0 where a restart put it back by its words, None where nothing says."""
+    if not isinstance(item, dict):
+        return None
+    if item.get("continuity_restored") or (item.get("metadata") or {}).get("continuity_restored"):
+        return 0.0
+    try:
+        return float(item.get("timestamp") or 0.0) or None
+    except (TypeError, ValueError):
+        return None
+
+
+def _which_initiative(item: Any) -> tuple[str, str, str, float | None]:
+    """What tells one initiative from another wherever it is held: its words, who asked for it, and when."""
+    if not isinstance(item, dict):
+        return (_normalize_text(item), "", "", None)
+    return (_normalize_text(item.get("goal", "")), str(item.get("source") or ""), str(item.get("type") or ""), _asked_for_at(item))
+
+
 @dataclass
 class ExecutiveAuthoritySnapshot:
     last_action: str = "idle"
@@ -390,27 +409,45 @@ class ExecutiveAuthority:
         return decision
 
     async def _without_what_has_ended(self, state: Any) -> list[Any]:
-        """Her pending initiatives, less those a restart brought back that her goal store has ended (F24).
+        """Her pending initiatives, less each whose goal her store has ended since it was asked for (F24).
 
-        Continuity puts back what she had pending when she stopped, by its words. Where her store has since ended the
-        goal those words were, and holds none of them open, taking them up would make the goal again: Bryan, 30
-        November 2026, "it's ok for her to be done with a goal". What she takes up while she runs is not held here.
+        An initiative makes a goal when it is taken up, and it is over when that goal is. Nothing took it off her list:
+        a kernel tick works on the kernel's own state and saves that one, where it was still pending. LIVE one asked for
+        once, on 17 December 2026 at 02:38, was still listed on 18 December, and each time its goal was put down it made
+        another. Asked for again after the goal ended, it is a new one and is kept. What a restart put back by its words
+        (core/continuity.py) has no time of its own, so any ending of them counts.
         """
         pending = list(getattr(state.cognition, "pending_initiatives", []) or [])
-        restored = [item for item in pending if isinstance(item, dict) and (
-            item.get("continuity_restored") or (item.get("metadata") or {}).get("continuity_restored"))]
         engine = ServiceContainer.get("goal_engine", default=None)
-        if not restored or engine is None or not hasattr(engine, "ended_and_open_nowhere"):
+        timed = [(item, since) for item in pending if (since := _asked_for_at(item)) is not None]
+        if not timed or engine is None or not hasattr(engine, "ended_and_open_nowhere"):
             return pending
-        ended = await asyncio.to_thread(engine.ended_and_open_nowhere, [str(item.get("goal") or "") for item in restored])
-        if not ended:
+
+        def over_now() -> list[tuple[dict[str, Any], str]]:
+            found = []
+            for item, since in timed:
+                ended = engine.ended_and_open_nowhere([str(item.get("goal") or "")], since=since)
+                found.extend((item, goal_id) for goal_id in ended.values())
+            return found
+
+        over = await asyncio.to_thread(over_now)
+        if not over:
             return pending
-        for text, goal_id in ended.items():
-            logger.info("Not taken up again after a restart: goal %s has ended, and nothing of hers holds it open (%d characters).",
-                        goal_id, len(text))
-        kept = [item for item in pending if not (item in restored and str(item.get("goal") or "") in ended)]
-        state.cognition.pending_initiatives = kept
-        return kept
+        for item, goal_id in over:
+            logger.info("Not taken up again: goal %s has ended, and nothing of hers holds it open (%d characters).",
+                        goal_id, len(str(item.get("goal") or "")))
+        self._take_off_her_list([item for item, _ in over], state)
+        return list(state.cognition.pending_initiatives)
+
+    def _take_off_her_list(self, items: list[dict[str, Any]], state: Any) -> None:
+        """Take these off the list in ``state`` and in each state that is saved over it: the kernel's and her store's."""
+        gone = {_which_initiative(item) for item in items}
+        kernel = ServiceContainer.get("aura_kernel", default=None)
+        for holder in (state, getattr(kernel, "state", None), getattr(self._get_state_repository(), "_current", None)):
+            cognition = getattr(holder, "cognition", None)
+            held = getattr(cognition, "pending_initiatives", None)
+            if held:
+                cognition.pending_initiatives = [item for item in held if _which_initiative(item) not in gone]
 
     async def promote_next_initiative(
         self,

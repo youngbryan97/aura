@@ -2,7 +2,6 @@ from .boot_autonomy_salvage import _SalvagesWhatItCan
 import asyncio
 import logging
 import os
-import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -49,13 +48,6 @@ def _proof_runtime_active() -> bool:
         return bool(proof_run_active(origin="boot_autonomy"))
     except _BOOT_AUTONOMY_BOUNDARY_ERRORS:
         return _env_flag("AURA_PROOF_RUN", False)
-
-
-def _safe_priority(value: Any, default: float = 0.6) -> float:
-    try:
-        return max(0.6, float(value))
-    except _BOOT_AUTONOMY_BOUNDARY_ERRORS:
-        return float(default)
 
 
 def _record_boot_autonomy_degradation(
@@ -286,7 +278,7 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
 
         # ══════════════════════════════════════════════════════════════
         # TIER 4 UNIFICATION BOOT — WorldState, InitiativeSynthesizer,
-        # InternalSimulator, Goal Resumption
+        # InternalSimulator
         # ══════════════════════════════════════════════════════════════
 
         # WorldState — live perceptual feed
@@ -341,55 +333,11 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
             )
             logger.error("ContinuousCognitionLoop init failed: %s", e)
 
-        # Goal Resumption — restore interrupted goals from SQLite
-        try:
-            goal_engine = ServiceContainer.get("goal_engine", default=None)
-            if goal_engine:
-                active_goals = goal_engine.get_active_goals(
-                    limit=5,
-                    include_external=False,
-                    actionable_only=True,
-                )
-                resumed_count = 0
-                state_repo = ServiceContainer.get("state_repo", default=None)
-                state = None
-                if state_repo and hasattr(state_repo, "_current"):
-                    state = state_repo._current
-                if state and active_goals:
-                    pending = list(getattr(state.cognition, "pending_initiatives", []) or [])
-                    existing_goals = {
-                        str(p.get("goal", "")) for p in pending if isinstance(p, dict)
-                    }
-                    for goal in active_goals:
-                        objective = str(goal.get("objective") or goal.get("name") or "")
-                        if not objective or objective in existing_goals:
-                            continue
-                        pending.append(
-                            {
-                                "goal": objective,
-                                "source": "goal_engine",
-                                "type": "continuity_restored",
-                                "urgency": _safe_priority(goal.get("priority", 0.6)),
-                                "triggered_by": "boot_resumption",
-                                "timestamp": time.time(),
-                                "metadata": {
-                                    "goal_id": goal.get("id"),
-                                    "continuity_restored": True,
-                                    "horizon": goal.get("horizon", "short_term"),
-                                },
-                            }
-                        )
-                        resumed_count += 1
-                    state.cognition.pending_initiatives = pending
-                if resumed_count > 0:
-                    logger.info("Goal Resumption: restored %d interrupted goals", resumed_count)
-                else:
-                    logger.debug("Goal Resumption: no interrupted goals found")
-        except _BOOT_AUTONOMY_BOUNDARY_ERRORS as e:
-            _record_boot_autonomy_degradation(
-                e, "Boot autonomy optional subsystem failed; continuing degraded boot: %s"
-            )
-            logger.error("Goal Resumption failed: %s", e)
+        # Until December 2026 the first five goals open in her store were put among her initiatives here at every
+        # boot, so the first idle moment of a run took one of them up as her objective, whatever her own time had made of
+        # it. What she holds is still held across a restart: her own time offers each open goal of hers as an act to
+        # choose (core/agency/what_she_could_do.py, goals_of_hers), and a request somebody made of her is gone on with
+        # from the record of it (left_unmet).
 
     async def _init_final_foundations(self):
         """Initialize World Model, Narrative Identity, and Metacognitive Calibrator."""

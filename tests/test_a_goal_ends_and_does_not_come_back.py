@@ -414,6 +414,51 @@ def test_her_goals_are_given_as_they_are_with_nothing_telling_her_what_to_do_abo
     assert all("Build a kite" in said for said in instructing_sentences(block))
 
 
+def test_a_goal_left_open_is_not_made_what_she_is_on_by_a_change_to_her_goals(her) -> None:
+    """Every change to her goals made the first of them her objective, over a resting cycle too."""
+    from core.brain.resting_rhythm import RESTING_OBJECTIVE, RESTING_ORIGIN
+
+    engine = her.begins()
+    _made(engine, "Find out when the lighthouse was built", days_ago=88.0)
+    her.state.cognition.current_objective, her.state.cognition.current_origin = RESTING_OBJECTIVE, RESTING_ORIGIN
+    asyncio.run(engine.add_goal("Sort the seed packets", priority=0.6))
+    assert {goal["goal"] for goal in her.state.cognition.active_goals} >= {"Find out when the lighthouse was built"}
+    assert her.state.cognition.current_objective == RESTING_OBJECTIVE
+
+    her.state.cognition.current_objective = None
+    engine._sync_state_view()
+    assert her.state.cognition.current_objective is None
+
+
+@pytest.mark.parametrize("status, taken_up", [("starting", True), ("running", True), ("deferred", False),
+                                              ("interrupted", False), ("waiting_for_approval", False),
+                                              ("succeeded", False), ("failed", False)])
+def test_a_plan_begun_or_running_is_what_she_is_on_and_no_other_plan_is(her, status, taken_up) -> None:
+    engine = her.begins()
+    her.state.cognition.current_objective, her.state.cognition.current_origin = None, ""
+    plan = SimpleNamespace(plan_id="p1", goal="Repot the fern", status=status, steps=[], succeeded_steps=[],
+                           final_result="", context={"source": "task_engine"})
+    engine.sync_task_plan(plan)
+    assert her.state.cognition.current_objective == ("Repot the fern" if taken_up else None)
+
+
+def test_an_aim_she_always_has_is_not_left_as_what_she_is_on_and_no_goal_is_put_in_its_place(her) -> None:
+    engine = her.begins()
+    _made(engine, "Wash the windows")
+    her.state.cognition.current_objective, her.state.cognition.current_origin = "Maintain system stability", ""
+    engine._sync_state_view()
+    assert her.state.cognition.current_objective is None
+
+
+def test_what_a_person_asked_is_kept_when_a_plan_of_her_own_begins(her) -> None:
+    engine = her.begins()
+    her.state.cognition.current_objective, her.state.cognition.current_origin = "Plan the picnic for Sunday", "user"
+    plan = SimpleNamespace(plan_id="p2", goal="Repot the fern", status="running", steps=[], succeeded_steps=[],
+                           final_result="", context={"source": "task_engine"})
+    engine.sync_task_plan(plan)
+    assert her.state.cognition.current_objective == "Plan the picnic for Sunday"
+
+
 # ── work that is put off ────────────────────────────────────────────────────
 
 
@@ -631,6 +676,43 @@ def test_an_initiative_a_restart_put_back_is_not_taken_up_where_its_goal_has_end
     # The one a restart put back for an ended goal is gone; the one still open, and the one formed now, are taken up.
     assert kept == [restored[1], formed_now]
     assert state.cognition.pending_initiatives == kept
+
+
+def test_an_initiative_is_over_when_the_goal_it_made_is_and_leaves_the_state_that_is_saved(her, monkeypatch) -> None:
+    """LIVE 17 December 2026 one initiative asked for once made a new goal each time the last was put down: the state a
+    kernel tick saves still listed it."""
+    import copy
+
+    from core.consciousness.executive_authority import ExecutiveAuthority
+
+    engine = her.begins()
+    now = time.time()
+
+    def asked(words: str, days_ago: float) -> dict:
+        return {"goal": words, "source": "executive_closure", "type": "executive_closure", "timestamp": now - days_ago * DAY,
+                "urgency": 0.9, "metadata": {}}
+
+    over, still_open, again = asked("Sweep the porch", 2.0), asked("Oil the hinges", 2.0), asked("Label the jam jars", 0.5)
+    _made(engine, "Sweep the porch", status="abandoned", days_ago=1.0)
+    _made(engine, "Oil the hinges", status="in_progress", days_ago=1.0)
+    _made(engine, "Label the jam jars", status="abandoned", days_ago=1.0)
+    state = AuraState()
+    state.cognition.pending_initiatives = [over, still_open, again]
+    # Each saved state has a copy of its own, and what presses in one may have changed since.
+    kernel, stored = SimpleNamespace(state=copy.deepcopy(state)), copy.deepcopy(state)
+    kernel.state.cognition.pending_initiatives[0]["urgency"] = 0.4
+    services = {"goal_engine": engine, "aura_kernel": kernel}
+    monkeypatch.setattr("core.consciousness.executive_authority.ServiceContainer.get",
+                        staticmethod(lambda name, default=None: services.get(name, default)))
+    authority = ExecutiveAuthority(None)
+    monkeypatch.setattr(authority, "_get_state_repository", lambda: SimpleNamespace(_current=stored))
+
+    kept = asyncio.run(authority._without_what_has_ended(state))
+
+    # What is open is gone on with, and what was asked for again after its goal ended is a new one.
+    assert kept == [still_open, again]
+    for holder in (state, kernel.state, stored):
+        assert [item["goal"] for item in holder.cognition.pending_initiatives] == ["Oil the hinges", "Label the jam jars"]
 
 
 def test_a_goal_whose_setter_no_longer_holds_it_is_brought_out_and_no_other(her) -> None:

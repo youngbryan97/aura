@@ -10409,6 +10409,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     a goal is growth, and it names what to work on from her footing, from something she is caught between, or from a
     recollection that answered the moment, never from her goal store or hierarchy. Left: a run live after her next
     start, which is the first to carry the settling built this evening.
+  - 18 December. It came back live with that settling: 15 goals of those words since 17 December at 02:38, 14 put down
+    with nothing done. Her saved states say why. One initiative, asked for once at that time, was still in her pending
+    list in each state saved since, and it made a new goal each time the last was put down. Taking it up took it off a copy of
+    her state: a kernel tick works on the kernel's own, and saves that one. An entry a restart put back on 13 December
+    was held the same way, left out on every pass and listed again on the next. Now an initiative is over once her store
+    has ended its goal since it was asked for, and it leaves the kernel's state and the saved one
+    (`ExecutiveAuthority._without_what_has_ended`, `_take_off_her_list`). Replayed on her list and her store as she
+    stopped, two of four entries go, and the scan goes as soon as she puts it down. Three more ways took up an open goal
+    without what chooses for her own time, and are gone: the projection of her goals made the first her objective
+    whenever hers was not a goal, every tenth idle tick put one among her initiatives, and each of 108 boots since 10
+    December put five there. Left: a restart live, with none of it back.
 - [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
   related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side

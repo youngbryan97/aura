@@ -5,10 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.orchestrator.mixins.boot.boot_autonomy import (
-    BootAutonomyMixin,
-    _safe_priority,
-)
+from core.orchestrator.mixins.boot.boot_autonomy import BootAutonomyMixin
 
 
 class Startable:
@@ -186,7 +183,36 @@ async def test_singularity_loop_disable_still_wires_tier4_boot(monkeypatch):
     assert "internal_simulator" in registered
 
 
-def test_safe_priority_falls_back_for_bad_goal_priority():
-    assert _safe_priority("not-a-number") == 0.6
-    assert _safe_priority("0.2") == 0.6
-    assert _safe_priority("0.9") == 0.9
+@pytest.mark.asyncio
+async def test_a_boot_does_not_put_her_open_goals_among_her_initiatives(monkeypatch):
+    """Until December 2026 each boot put five open goals there, and the first idle moment took one up as her objective;
+    her own time offers each open goal as an act instead (core/agency/what_she_could_do.py)."""
+    starts: list[str] = []
+    for name, attr, made in (
+        ("core.world_state", "get_world_state", lambda: Startable("world_state", starts)),
+        ("core.initiative_synthesis", "get_initiative_synthesizer", lambda: Startable("initiative", starts)),
+        ("core.simulation.internal_simulator", "InternalSimulator", lambda: SimpleNamespace(label="internal_simulator")),
+        ("core.continuous_cognition", "get_continuous_cognition", lambda: Startable("continuous_cognition", starts)),
+    ):
+        monkeypatch.setitem(sys.modules, name, _module(name, **{attr: made}))
+    monkeypatch.setenv("AURA_ENABLE_SINGULARITY_LOOPS", "0")
+    monkeypatch.delenv("AURA_FOREGROUND_ONLY", raising=False)
+    state = SimpleNamespace(cognition=SimpleNamespace(pending_initiatives=[], current_objective=None))
+    services = {
+        "goal_engine": SimpleNamespace(get_active_goals=lambda **_: [
+            {"id": "g1", "objective": "Find out when the lighthouse was built", "priority": 0.7, "status": "in_progress"},
+        ]),
+        "state_repo": SimpleNamespace(_current=state),
+    }
+    monkeypatch.setattr(
+        "core.orchestrator.mixins.boot.boot_autonomy.ServiceContainer.get",
+        staticmethod(lambda name, default=None: services.get(name, default)),
+    )
+    monkeypatch.setattr(
+        "core.orchestrator.mixins.boot.boot_autonomy.ServiceContainer.register_instance",
+        staticmethod(lambda name, instance, required=True: None),
+    )
+
+    await BootAutonomyMixin()._init_singularity_loops()
+
+    assert state.cognition.pending_initiatives == [] and state.cognition.current_objective is None

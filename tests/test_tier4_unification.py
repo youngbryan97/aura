@@ -298,7 +298,6 @@ class TestTier4Integration:
         assert "WorldState" in source
         assert "InitiativeSynthesizer" in source
         assert "InternalSimulator" in source
-        assert "Goal Resumption" in source
 
     def test_proof_surface_endpoint_exists(self):
         from interface.routes.inner_state import router

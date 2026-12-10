@@ -677,46 +677,10 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                     if self._tick_count % 30 == 0:
                         logger.debug("MindTick: BindingEngine deferred (%s).", _bg_pause_pre)
 
-                # ── GOAL-DRIVEN INITIATIVE GENERATION ────────────────────────
-                # If there are active goals but no pending initiatives, generate
-                # an initiative from the highest-priority goal. This is what makes
-                # Aura proactively pursue her goals during idle background ticks
-                # instead of only reacting to user input.
-                if not state.cognition.current_objective and not state.cognition.pending_initiatives:
-                    if self._tick_count % 10 == 0:  # Check every 10 ticks, not every tick
-                        try:
-                            goal_engine = ServiceContainer.get("goal_engine", default=None)
-                            if goal_engine and hasattr(goal_engine, "get_active_goals"):
-                                active = goal_engine.get_active_goals(
-                                    limit=3,
-                                    include_external=False,
-                                    actionable_only=True,
-                                )
-                                for goal in active:
-                                    objective = str(goal.get("objective") or goal.get("name") or "")
-                                    if not objective:
-                                        continue
-                                    status = str(goal.get("status", "")).lower()
-                                    if status not in ("queued", "in_progress"):
-                                        continue
-                                    # Don't re-promote if we just tried this goal
-                                    if objective == self._last_initiative_goal:
-                                        continue
-                                    # Use governed proposal path (constitutional compliance)
-                                    from core.runtime.proposal_governance import (
-                                        propose_governed_initiative_to_state,
-                                    )
-                                    state, _ = await propose_governed_initiative_to_state(
-                                        state,
-                                        objective,
-                                        source="goal_engine",
-                                        urgency=float(goal.get("priority", 0.5)),
-                                        triggered_by="proactive_goal_pursuit",
-                                    )
-                                    break  # Only inject one goal per cycle
-                        except _MIND_BOUNDARY_ERRORS as _ge:
-                            _record_mind_degradation(_ge)
-                            logger.debug("MindTick: goal-driven initiative generation failed: %s", _ge)
+                # An open goal is not put among her initiatives here. Until December 2026 every tenth idle tick put the
+                # first of her open goals there, and the arbitration below made it her objective at once. Her own time,
+                # which offers each goal as an act and learns what each comes to (core/agency/what_she_could_do.py), was
+                # never asked.
 
                 # ── INITIATIVE ARBITRATION: Replace FIFO with scored selection ──
                 if not state.cognition.current_objective and state.cognition.pending_initiatives:
@@ -738,15 +702,16 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                         _record_mind_degradation(exc)
                         logger.debug("MindTick: initiative background-policy probe failed: %s", exc)
 
-                    # Cooldown: don't re-promote the same initiative within 30s
-                    top_goal = ""
-                    if state.cognition.pending_initiatives:
-                        top_init = state.cognition.pending_initiatives[0]
-                        top_goal = top_init.get("goal", "") if isinstance(top_init, dict) else str(top_init)
+                    # What was just taken up is not taken up again within the cooldown, wherever it stands in the list, unless
+                    # something has been asked for since. Only the first listed was looked at: LIVE 18 December 2026 the
+                    # second was taken up every two seconds.
                     now_init = time.time()
+                    listed = [item for item in state.cognition.pending_initiatives if isinstance(item, dict)]
+                    top_goal = str(self._last_initiative_goal or "")
                     cooldown_active = (
-                        top_goal == self._last_initiative_goal
-                        and (now_init - self._last_initiative_time) < self._initiative_cooldown
+                        (now_init - self._last_initiative_time) < self._initiative_cooldown
+                        and any(item.get("goal", "") == top_goal for item in listed)
+                        and not any(float(item.get("timestamp") or 0.0) > self._last_initiative_time for item in listed)
                     )
                     if cooldown_active:
                         logger.debug("MindTick: initiative promotion cooling down for %s.", top_goal[:80])

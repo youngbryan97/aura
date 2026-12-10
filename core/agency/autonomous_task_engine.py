@@ -2516,7 +2516,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             # The goal engine owns this projection; the raw list written here
             # dropped the urgency the workspace prices deliberation's bid on.
             if goal_engine and hasattr(goal_engine, "project_onto"):
-                goal_engine.project_onto(cognition)
+                goal_engine.project_onto(cognition, plan=plan)
                 return
             if goal_engine and hasattr(goal_engine, "get_active_goals"):
                 try:
@@ -2531,13 +2531,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                             include_external=True,
                             actionable_only=True,
                         )
-                    if cognition.active_goals and not getattr(cognition, "current_objective", None):
-                        cognition.current_objective = str(
-                            cognition.active_goals[0].get("objective")
-                            or cognition.active_goals[0].get("goal")
-                            or cognition.active_goals[0].get("name")
-                            or ""
-                        )
+                    # The first goal listed is not taken up for being listed (goal_engine_projection.py).
+                    if plan.status in {"starting", "running"} and not getattr(cognition, "current_objective", None):
+                        cognition.current_objective = str(plan.goal or "")
                     return
                 except (OSError, ConnectionError, TimeoutError) as exc:
                     record_degradation("autonomous_task_engine", exc)

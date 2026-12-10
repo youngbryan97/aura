@@ -373,6 +373,16 @@ def what_leaving_each_costs(active: list[dict[str, Any]]) -> list[float]:
     return costs
 
 
+#: What a plan's status is while something is doing it: begun, or running. A plan that waits, was put off, is waiting for
+#: approval, was interrupted or has ended is not being done by anything, and its goal is not taken up by being reported.
+_RUNNING_NOW = frozenset({"starting", "started", "running"})
+
+
+def running_now(status: Any) -> bool:
+    """Whether a plan with this status is being done now."""
+    return str(status or "").strip().lower().replace("-", "_") in _RUNNING_NOW
+
+
 def _the_one_to_get_on_with(active: list[dict[str, Any]]) -> dict[str, Any]:
     """Which of the things she has going to spend the next stretch on.
 
@@ -1422,7 +1432,7 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             intention_id=str(plan_context.get("intention_id", "")),
             commitment_id=str(plan_context.get("commitment_id", "")),
         )
-        self._sync_state_view()
+        self._sync_state_view(plan=plan)
         return record.to_dict()
 
     def get_active_goals(

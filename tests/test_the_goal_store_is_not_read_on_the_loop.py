@@ -105,4 +105,5 @@ def test_the_projection_carries_what_leaving_each_goal_costs(tmp_path: Path, lim
     cognition = SimpleNamespace(active_goals=[], current_objective=None, current_origin="")
     engine.project_onto(cognition, limit=limit)
     assert cognition.active_goals and all("urgency" in goal for goal in cognition.active_goals)
-    assert cognition.current_objective == "tidy the notes"
+    # Listing a goal does not take it up (core/goals/goal_engine_projection.py).
+    assert cognition.current_objective is None
