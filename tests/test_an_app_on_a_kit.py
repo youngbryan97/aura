@@ -205,9 +205,11 @@ _WORKED = [("Tip Split", "What each pays of a bill with the tip.", _TIP), ("Leng
 
 
 @pytest.mark.parametrize(("name", "about", "sums"), _WORKED, ids=[w[0] for w in _WORKED])
-def test_an_app_that_works_something_out_is_whole_on_the_kit_and_every_check_of_an_app_holds(tmp_path, name, about, sums):
+def test_an_app_that_works_something_out_is_whole_on_the_kit_and_every_check_of_an_app_holds(tmp_path, monkeypatch, name, about, sums):
+    _looked_up(monkeypatch, sums)
+
     async def ask(prompt, schema, n, **_how):
-        return sums if schema is Sums else None
+        assert schema is not Sums, "what an app works out is looked up (core/making/sums_looked_up.py), never her model's"
 
     async def write(*_a, **_k):
         raise AssertionError("an app on the kit is written from what it works out, and her model writes none of it")
@@ -231,14 +233,25 @@ def test_an_app_that_works_something_out_is_whole_on_the_kit_and_every_check_of_
     assert all(f"{f.name} is proved to be worked out for every value that may be put in" in said for f in sums.found), said
 
 
-def test_where_nothing_can_be_worked_out_past_an_edge_of_what_may_be_put_in_the_edge_is_moved_and_said(tmp_path):
+def _looked_up(monkeypatch, sums):
+    """What the app works out, as the lookup reads it from pages that bear it out, stood in for."""
+    from core.making import sums_looked_up
+
+    async def sums_of(asked):
+        return sums_looked_up.Reading(sums=sums_taken(sums), said=["It works out what was asked (borne out by 2 sites)"])
+
+    monkeypatch.setattr(sums_looked_up, "sums_of", sums_of)
+
+
+def test_where_nothing_can_be_worked_out_past_an_edge_of_what_may_be_put_in_the_edge_is_moved_and_said(tmp_path, monkeypatch):
     """Bryan, 4 December 2026: accept any value in a set as true without verifying each, and refute what can be proved so routes
     that cannot be die by themselves. Every value of each result is worked out at once (core/making/pieces/numbers.js ranges);
     where a result cannot be worked out for any bill or tip, people are moved past it from where they begin."""
     no_edge = _TIP.model_copy(update={"given": [*_TIP.given[:2], Given(name="People", kind="whole number", start=2)]})
+    _looked_up(monkeypatch, no_edge)
 
     async def ask(prompt, schema, n, **_how):
-        return no_edge if schema is Sums else None
+        assert schema is not Sums, "what an app works out is looked up, never her model's"
 
     async def run(browser):
         made = maker._Maker("tip", ask=ask, write=None, work=Work("w", "tip"), folder=tmp_path, browser=browser)

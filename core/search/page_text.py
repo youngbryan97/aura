@@ -13,12 +13,31 @@ __all__ = ["_html_to_text", "observed_page_passages", "the_page_text"]
 _AROUND_IT = re.compile(r"^(navigation|banner|contentinfo|search|complementary)$", re.IGNORECASE)
 
 
+#: Type set above and below the line as plain text writes it. Unicode has these for digits, signs and some letters.
+_RAISED = str.maketrans("0123456789+-−=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱ")
+_LOWERED = str.maketrans("0123456789+-−=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ")
+
+
+def _set_as_shown(match: re.Match[str]) -> str:
+    """What a page raises or lowers (``<sup>``, ``<sub>``), written raised or lowered where plain text can write it.
+    Read with every other tag as a space, "Gm<sub>1</sub>m<sub>2</sub>/r<sup>2</sup>" was "Gm 1 m 2 / r 2", and a
+    subscript could not be told from a power (10 December 2026). What plain text cannot raise, as a footnote's "[1]",
+    is its own text, as before."""
+    tag, inner = match.group(1).lower(), html.unescape(re.sub(r"(?s)<[^>]+>", "", match.group(2))).strip()
+    table = _RAISED if tag == "sup" else _LOWERED
+    written = inner.translate(table)
+    if inner and all(ch != written_ch for ch, written_ch in zip(inner, written, strict=True)):
+        return written
+    return f" {inner} "
+
+
 def _html_to_text(raw_html: str) -> str:
     text = re.sub(
         r"(?is)<(script|style|noscript|svg|iframe|canvas).*?>.*?</\1>",
         " ",
         raw_html,
     )
+    text = re.sub(r"(?is)<(sup|sub)\b[^>]*>(.*?)</\1\s*>", _set_as_shown, text)
     text = re.sub(
         r"(?i)</?(article|section|div|p|li|ul|ol|table|tr|td|th|h[1-6]|blockquote|br)[^>]*>",
         "\n",

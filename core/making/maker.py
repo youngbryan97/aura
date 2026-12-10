@@ -514,6 +514,17 @@ class _Maker:
             self.work.says(("Read from its rules, as " + ", ".join(reading.where) if reading.where else "Read from what was asked")
                            + ": " + "; ".join(reading.said) + ".")
             return await self._begun_on(design, kit, kit.taken(reading.course))
+        if kit.name == "reckon":
+            # What it works out, and from what, is looked up and read where a page bears it out (core/making/sums_looked_up.py).
+            # Bryan, 1 December 2026: her model does not fill in what something is given.
+            from core.making import sums_looked_up
+
+            looked = await sums_looked_up.sums_of(self.asked)
+            if looked.sums is None:
+                self.work.says("How it is worked out was not found borne out (" + "; ".join(looked.gaps) + "), so it is made as before.")
+                return design
+            self.work.says("Looked up: " + "; ".join(looked.said) + ".")
+            return await self._begun_on(design, kit, looked.sums)
         names = [p.name for p in design.pictures if p.kind != "icon"]
         course = await self.ask(f"{design.said()}\n\nIt is {kit.told}, and it is built on the {kit.name} kit, which holds how it moves, "
                                 "feels, looks and where things are placed so that they can be reached. Its pictures: "

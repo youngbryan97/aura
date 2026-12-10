@@ -85,3 +85,14 @@ def test_a_pages_title_is_shown_in_its_tab_not_on_it():
     # Where the page holds its title as its heading as well, the heading stays.
     text, _ = the_page_text(_GUIDE)
     assert text.splitlines()[0] == "# Planning a route" and "Tidewater Charts" not in text
+
+
+def test_what_a_page_raises_or_lowers_is_written_raised_or_lowered():
+    """Read with every other tag as a space, "Gm<sub>1</sub>m<sub>2</sub>/r<sup>2</sup>" was "Gm 1 m 2 / r 2": a
+    subscript could not be told from a power, and no page's law of gravitation was read (10 December 2026)."""
+    from core.search.page_text import _html_to_text
+
+    assert _html_to_text("<p>F = Gm<sub>1</sub>m<sub>2</sub>/r<sup>2</sup></p>") == "F = Gm₁m₂/r²"
+    assert _html_to_text("<p>Water is H<sub>2</sub>O, and 10<sup>-11</sup> is small.</p>") == "Water is H₂O, and 10⁻¹¹ is small."
+    # What plain text cannot raise is its own text, as before: a footnote's mark, a word set below the line.
+    assert _html_to_text("<p>As shown<sup>[1]</sup> here, v<sub>avg</sub> = d / t</p>") == "As shown [1] here, v avg = d / t"
