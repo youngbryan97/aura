@@ -4430,8 +4430,16 @@ def bind_exact_literal_action(
         from core.language.concepts import object_class_of
 
         objects = {word.lemma_ for word in root.children if word.dep_ in {"dobj", "obj"}}
+        complementary = set()
+        if not objects and any(name in description_fields for name, _, _ in matches):
+            from core.cognition.literal_artifact_arguments import caller_artifact_complement
+
+            if complement := caller_artifact_complement(root):
+                complementary.add(complement[0].lemma_)
         named = [match for match in matches if match[1].object_kind and
-                 objects.intersection(object_class_of(match[1].object_kind) or {match[1].object_kind})]
+                 (objects | (complementary if match[0] in description_fields else set())).intersection(
+                     object_class_of(match[1].object_kind) or {match[1].object_kind}
+                 )]
         matches = named or [match for match in matches if not match[1].object_kind]
     if len(matches) != 1:
         return None, "", ""

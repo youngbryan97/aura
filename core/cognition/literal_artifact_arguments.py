@@ -243,6 +243,31 @@ def _within_span(noun: Any, item: Held, written: Sequence[tuple[str, str, int, i
     return [word.i for word in noun.subtree if item.at[0] <= _back(written, word.idx - ahead) < item.at[1]]
 
 
+
+def _is_caller_object(word: Any) -> bool:
+    morph = word.morph
+    return (word.pos_ == "PRON" and "1" in morph.get("Person") and "Sing" in morph.get("Number")
+            and "Acc" in morph.get("Case") and not any(child for child in word.children if not child.is_punct))
+
+
+def caller_artifact_complement(root: Any) -> tuple[Any, Any] | None:
+    """Read an accusative caller before a nominal artifact complement.
+
+    A dependency parse can attach both operands as a nominal complement
+    instead of separate objects. Only an explicit caller in object case and
+    a noun licensed by the artifact declaration can close that reading.
+    """
+    alternatives = []
+    for noun in root.children:
+        if noun.dep_ != "ccomp" or noun.pos_ not in {"NOUN", "PROPN"}:
+            continue
+        subjects = [word for word in noun.children if word.dep_ == "nsubj"]
+        if (len(subjects) == 1 and subjects[0].i < noun.i and _is_caller_object(subjects[0])
+                and not any(word.dep_ in {"aux", "auxpass", "cop", "mark", "neg"} for word in noun.children)):
+            alternatives.append((noun, subjects[0]))
+    return alternatives[0] if len(alternatives) == 1 else None
+
+
 def read_artifact_description(
     form: Any, said: str, document: Any, ahead: int, written: Sequence[tuple[str, str, int, int]],
     root: Any, content: str, action: LiteralAction, description: ArtifactSubject, *,
@@ -260,6 +285,10 @@ def read_artifact_description(
 
     recovered_options: dict[str, int] = {}
     recovered_terms: set[int] = set()
+    caller = None
+    if not objects and action.object_kind and (complement := caller_artifact_complement(root)):
+        artifact, caller = complement
+        objects = [artifact]
     if not objects and action.object_kind and (recovered := product_governed_by_artifact(form, said, root, bounds)):
         artifact, recovered_options, recovered_terms = recovered
         if not recovered_options:
@@ -300,16 +329,16 @@ def read_artifact_description(
         return None, operation, "Some artifact settings could not both be established."
 
     covered = {root.i, *(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})}
+    if caller is not None:
+        covered.add(caller.i)
     for word in root.children:
-        if word.dep_ not in {"dative", "prep"}:
+        if word.dep_ not in {"iobj", "dative", "prep"}:
             continue
-        if word.dep_ == "dative" and word.pos_ == "PRON" and "1" in word.morph.get("Person") and "Sing" in word.morph.get("Number"):
+        if word.dep_ in {"iobj", "dative"} and _is_caller_object(word):
             covered.add(word.i)
         elif word.lemma_ == "for":
             recipients = tuple(word.children)
-            if (len(recipients) == 1 and recipients[0].dep_ == "pobj" and recipients[0].pos_ == "PRON"
-                    and "1" in recipients[0].morph.get("Person") and "Sing" in recipients[0].morph.get("Number")
-                    and not tuple(recipients[0].children)):
+            if len(recipients) == 1 and recipients[0].dep_ == "pobj" and _is_caller_object(recipients[0]):
                 covered.update((word.i, recipients[0].i))
     arguments = dict(bound.given)
     if instruments.keys() & arguments.keys():

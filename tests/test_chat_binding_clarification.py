@@ -1937,6 +1937,8 @@ def test_nested_payload_accepts_a_destination_attached_to_the_notation_or_act():
     ("Create an image of 'a stack of yellow books'. It should measure 768 by 640 pixels.",
      {"prompt": "a stack of yellow books", "width": 768, "height": 640}),
     ("Make an image of 'a red roof in snowfall'.", {"prompt": "a red roof in snowfall"}),
+    ("Make me an image of an old tram at dawn.", {"prompt": "an old tram at dawn"}),
+    ("Make me an image.", None),
     ("Draw an image of a malachite beetle.", {"prompt": "a malachite beetle"}),
     ("Create an image of a lark at sunset in a garden.", {"prompt": "a lark at sunset in a garden"}),
     ("Make a 768 by 512 picture of a fox beside a creek.",
@@ -1973,12 +1975,35 @@ def test_image_keeps_out_unbound_qualifiers_and_malformed_dimensions():
     for said in (
         "Draw an image of 'a silver anchor' at 99999 by 768 pixels.",
         "Draw an image of 'a silver anchor' for the shipwright.",
+        "Make them an image of a gear.",
+        "Make me the subject of an image.",
         "Create an image of a hillside in fog, 960 wide and 50000 tall.",
         "Create an image of a hillside in fog, 960 wide.",
         "Draw a marina using seed 94 and seed 95.",
         "Draw a marina using seed 94 if the tide rises.",
     ):
         assert bind_exact_literal_action(ImageGenInput, said)[0] is None
+
+
+
+def test_nominal_product_binding_transfers_to_another_declared_artifact():
+    from typing import Annotated, ClassVar
+
+    from pydantic import BaseModel
+
+    from core.cognition.what_each_input_is import bind_exact_literal_action
+    from core.runtime.argument_types import ArtifactSubject, LiteralAction
+
+    class Report(BaseModel):
+        literal_content_question: ClassVar[str] = "What should the report cover?"
+        subject: Annotated[str, ArtifactSubject("of"), LiteralAction("make", object_kind="report")]
+
+    supplied, _, _ = bind_exact_literal_action(Report, "Make me a report of a bridge inspection.")
+    assert supplied == {"subject": "a bridge inspection"}
+
+    pending = []
+    supplied, _, _ = bind_exact_literal_action(Report, "Make me a report.", on_pending=pending.append)
+    assert supplied is None and len(pending) == 1 and pending[0].missing == {"subject"}
 
 
 def test_ingress_replay_requires_a_completed_response_and_keeps_wrong_handoffs_visible():
