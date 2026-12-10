@@ -829,3 +829,27 @@ property schemas in a separate integration test. That test keeps an
 observed operand across a durable clarification and checks the typed
 result from the normal chat finalizer. Fresh new-schema generalization
 still needs its own sealed cases.
+
+### Signed desktop checks after context and delivery recovery, 9 December 2026
+
+The signed desktop runtime verified source revision `868c215211b205c59418c124b1152e5ff3569a02`.
+The owner chat endpoint committed three isolated turns to its durable delivery journal.
+
+- `c903b9b63753475c9b111a81bb4e90a3` proved the minimax value of
+  `max x in [-1, 1] min y in [0, 10^26]: (y - (10^24 + 3*x))^2 + x`.
+  Aura returned value `1` and action `x = 1` in 1.67 seconds. Its receipt
+  recorded native Floor authorship and zero foreground model generations.
+- `542b79ca6bf2420692f3831acf0f9836` bound the count, topic, and owned
+  offline source in “From your local library, give me 2 entries on saline lakes.”
+  Aura returned two Wikipedia records in 2.07 seconds with zero model generations.
+- `64c3dc4b272344878ef18d255fc04a53` answered “How would you define yourself
+  as software?” in 0.13 seconds from the runtime architecture and capability
+  evidence. Its receipt identifies operational state serialization and zero model generations.
+
+These cases verify specific live request paths. The sealed binder assessment above
+still governs transfer claims. A compound continuity question on the previous signed
+build recorded finalization progress and never sealed a response after a lease renewal
+timed out. The fix requires explicit ownership loss before the heartbeat stops retrying.
+The journal regression tests exercise recovery and actual fencing separately. On the new
+signed build the same compound turn still exceeded a 56-second response window with
+generation ongoing and a valid delivery lease. End-to-end latency remains open.
