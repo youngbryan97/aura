@@ -254,6 +254,27 @@ def _reader() -> Callable[[str, str], str] | None:
     return read
 
 
+def spelled_whole(word: str) -> bool | None:
+    """Whether her reader reads ``word``, as written, as one piece of its vocabulary: a word it holds a meaning of its
+    own for. A word it reads in pieces ("Halma", "Ha" and "lma") is one it has only a spelling for. None without its
+    tokenizer, which is all this loads."""
+    with _LOCK:
+        spell = _LOADED.get("spell")
+        if spell is None and "spell" not in _LOADED:
+            try:
+                from transformers import AutoTokenizer
+
+                spell = AutoTokenizer.from_pretrained(READER, local_files_only=True).tokenize
+            except Exception as exc:  # noqa: BLE001 - a reader with no spelling knows no word by it
+                record_degradation("what_her_record_refutes", exc, severity="info",
+                                   action="no word is known to be outside her reader's vocabulary")
+                spell = None
+            _LOADED["spell"] = spell
+    if spell is None or not str(word or "").strip():
+        return None
+    return len(spell(" " + str(word).strip())) == 1
+
+
 def held() -> bool:
     """Whether the inference model is loaded now: asking this never loads it."""
     with _LOCK:

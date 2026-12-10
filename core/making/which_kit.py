@@ -79,8 +79,10 @@ def read_as_wanted(asked: str) -> dict[str, float] | None:
     cannot be had. Not on the event loop: it may load."""
     from core.epistemics.what_her_record_refutes import how_far_each_follows
     from core.making import what_a_game_is_made_of as made_of
+    from core.making.what_is_named import with_what_is_named
 
-    follows = how_far_each_follows(asked, list(WANTS.values()))
+    # What is wanted is read with what her library says of the things named that her reader has no word for.
+    follows = how_far_each_follows(with_what_is_named(asked), list(WANTS.values()))
     if follows is None:
         return None
     chance = {name: (1.0 + float(f)) / 2.0 for name, f in zip(WANTS, follows, strict=True)}

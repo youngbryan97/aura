@@ -9479,6 +9479,17 @@ needs her 27B free (her app down, or her app's own influence trials).
         none is borne out, the request goes on to the hand-made path, and there her model still writes the
         program and its sums. What her model's sums score on the same 31 is not measured yet: that needs each
         built app run on the same inputs by the same grader.
+      - A game asked for by its name is read with what her library says of it (10 December, F25). Her entailment reader
+        cannot follow "a game played with pieces on a board" from "Make me a game of Halma". Each noun phrase with a
+        word her reader reads in pieces ("Halma" is two to its tokenizer; "cat", "room" and "game" are one) is looked up
+        as an article's title, in the sense the request's other words share most, and the article's opening is read
+        with the request (core/making/what_is_named.py). Words it holds are not looked up: a first version looked up
+        every noun, and the articles on "Game", "Cat" and "Time" moved 11 of 38 other requests to the wrong kit. On 24
+        requests sealed on 10 December before it ran, beside the reader alone: 8 of 12 board games chosen onto the board
+        (alone 2), 10 of 12 others kept off it (alone 11), 18 of 24 (alone 13). On the 32 of 9 December, read once before
+        by the first version: 24 of 32 (alone 19). The 38 other requests of the kit set: 32 either way. Open: a name her
+        reader spells whole is not looked up, though it may not know the thing by it ("Battleship" is the warship to it,
+        "Breakthrough" an event), and a request that names no game but describes one is read as before.
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; a reckon request whose
       formula no page bears out is made by hand, and its sums are her model's.
