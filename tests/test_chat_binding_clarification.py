@@ -1805,6 +1805,12 @@ def test_located_literal_effects_keep_their_recipient_and_execution_context():
     (binding,) = _read_operations("Speak 'The archive is open' to everyone.", catalog)
     assert binding.registration is speech and binding.arguments is None and binding.pending is not None
     assert binding.pending.observed == {"text": "The archive is open"} and binding.pending.missing == {"audience"}
+    for recipient in ("the audience", "Alice", "the people in the front row"):
+        (binding,) = _read_operations(f"Speak up and tell {recipient} that we are ready.", catalog)
+        assert binding.registration is speech and binding.arguments is None and binding.pending is not None
+        assert binding.pending.missing == {"audience"}
+        assert recipient in binding.pending.question
+    assert not any(entry.pending is not None for entry in _read_operations("Speak up and tell a story.", catalog))
     assert bind_exact_literal_action(terminal.input_model, "Run `printf proofs` if the file is ready.")[0] is None
 
 

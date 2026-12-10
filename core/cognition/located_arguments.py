@@ -406,10 +406,26 @@ def read_audience_gap(form: Any, said: str) -> PendingArguments | None:
     if len(addresses) != 1:
         return None
     contract, address = addresses[0]
-    recipients = [word for word in address.children if word.dep_ in {"obj", "dobj", "iobj", "dative"}
-                  and word.pos_ == "PRON" and "Ind" in word.morph.get("PronType")]
+    addressed_content = [child for child in address.children if child.dep_ in {"ccomp", "xcomp"}]
+    recipients = [
+        word for word in address.children
+        if word.dep_ in {"obj", "dobj", "iobj", "dative"} and (
+            word.pos_ == "PRON" and "Ind" in word.morph.get("PronType")
+            or word.pos_ in {"NOUN", "PROPN"} and (addressed_content or word.dep_ in {"iobj", "dative"})
+        )
+    ]
     if len(recipients) != 1:
         return None
+    recipient, = recipients
+    if recipient.pos_ != "PRON":
+        start = _back(written, recipient.left_edge.idx - ahead)
+        stop = _back(written, recipient.right_edge.idx + len(recipient.right_edge.text) - ahead)
+        # Preserve a delivery qualifier attached to the addressing verb
+        # without deciding whether it identifies the audience or the medium.
+        if len(addressed_content) == 1 and addressed_content[0].left_edge.i > recipient.right_edge.i:
+            stop = _back(written, addressed_content[0].left_edge.idx - ahead)
+        return PendingArguments(contract.delivery, {}, frozenset({"audience"}),
+                                f"Where should Aura deliver this for ‘{said[start:stop].rstrip()}’?")
     return PendingArguments(contract.delivery, {}, frozenset({"audience"}),
                             "Who should hear it? Aura can speak here if that’s what you mean.")
 
