@@ -364,6 +364,7 @@ def told(fits: Sequence[Found], wanted: Wanted) -> str:
 def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
     """Read a registered local source under the saved request's owner admission."""
     from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.cognition.what_each_input_is import InquiryScopeGap
     from core.conversation.our_shared_past import SharedPastScope
     from core.runtime.pending_arguments import PendingArguments
     from core.skills.local_reference import LocalReferenceInput, LocalReferenceSearchSkill
@@ -378,7 +379,7 @@ def _local_reference_work(said: str, owner_conversation: str) -> CameTo | None:
         return None
     how = "checked the requested local reference source"
     if args is None or scope is None:
-        why = gap.question if isinstance(gap, PendingArguments) else str(gap)
+        why = gap.question if isinstance(gap, (InquiryScopeGap, PendingArguments)) else str(gap)
         why = why or "This saved request has no owner admission for the local reference source."
         return CameTo(how, [Part("Read the requested reference source", "unmet", why)],
                       came_to=why, again=False, made={"told": why, "links": []})

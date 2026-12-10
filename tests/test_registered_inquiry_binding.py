@@ -40,6 +40,7 @@ def test_inquiry_mode_belongs_to_the_action_and_composes_with_a_result_count():
 
 def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path, monkeypatch):
     from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.cognition.what_each_input_is import InquiryScopeGap
     from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
 
     scope = SharedPastScope("reading", "person", "owner")
@@ -67,7 +68,9 @@ def test_one_result_contract_keeps_source_topic_quantity_and_condition(tmp_path,
         LocalReferenceSearchSkill, LocalReferenceInput,
         "Give me 2 entries on loans from your local library.", scope=scope,
     )
-    assert bound is None and "part of the topic" in problem
+    assert bound is None and isinstance(problem, InquiryScopeGap)
+    assert "part of the topic" in problem.question
+    assert dict(problem.retained_settings) == {"limit": 2}
 
 
 @pytest.mark.parametrize(("said", "topic"), [

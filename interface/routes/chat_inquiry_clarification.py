@@ -87,10 +87,13 @@ def build_inquiry_clarification(
     if not _active_owner(said):
         return None
 
-    registrations = list(_source_registrations("auraOptionalInquirySource", catalog=catalog))
+    registrations = tuple(dict.fromkeys(
+        (name, field, identity) for annotation in ("auraOptionalInquirySource", "auraInquirySource")
+        for name, _, field, identity in _source_registrations(annotation, catalog=catalog)
+    ))
     gaps: set[InquiryScopeGap] = set()
-    for _, registration, _, _ in registrations:
-        arguments, gap = observe_read_arguments(registration, said)
+    for name, _, _ in registrations:
+        arguments, gap = observe_read_arguments(catalog[name], said)
         if arguments is not None or (gap and not isinstance(gap, InquiryScopeGap)):
             return None
         if isinstance(gap, InquiryScopeGap):
@@ -106,18 +109,19 @@ def build_inquiry_clarification(
         return None
     readings = (
         ("source", "Use the phrase as the search source", said[slice(*gap.topic_without_qualifier)]),
-        ("topic", "Keep the phrase in the topic", said[slice(*gap.topic_with_qualifier)]),
+        ("topic", "Search that source and keep the phrase in the topic", said[slice(*gap.topic_with_qualifier)]),
     )
     owners = set()
     choices = []
-    for role, label, topic in readings:
-        message = _lookup_restatement(qualifier, topic)
+    for index, (role, label, topic) in enumerate(readings):
+        message = gap.restatements[index] if gap.restatements is not None else _lookup_restatement(qualifier, topic)
         if not message:
             return None
         possible = []
-        for name, registration, field, _ in registrations:
-            arguments, detail = observe_read_arguments(registration, message)
-            if detail or (arguments is not None and arguments.get(field) != topic):
+        for name, field, _ in registrations:
+            arguments, detail = observe_read_arguments(catalog[name], message)
+            if detail or (arguments is not None and (arguments.get(field) != topic
+                          or any(arguments.get(key) != value for key, value in gap.retained_settings))):
                 return None
             if arguments is not None:
                 possible.append(name)

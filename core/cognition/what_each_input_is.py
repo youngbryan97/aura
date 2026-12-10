@@ -1431,6 +1431,8 @@ class InquiryScopeGap:
     topic_with_qualifier: tuple[int, int]
     topic_without_qualifier: tuple[int, int]
     question: str
+    restatements: tuple[str, str] | None = None
+    retained_settings: tuple[tuple[str, str | int | bool], ...] = ()
 
 
 def inquiry_scope_gap(said: str) -> InquiryScopeGap | str:

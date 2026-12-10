@@ -99,6 +99,27 @@ def _owned_turn(turn_id="original", *, custody_session="session", surface="owner
         yield
 
 
+@pytest.mark.parametrize(("said", "queries", "count", "uncached"), (
+    ("Return 2 articles on basalt column formation from the web.",
+     ("basalt column formation", "basalt column formation from the web"), 2, False),
+    ("Give me 4 fresh results for dune restoration on the web.",
+     ("dune restoration", "dune restoration on the web"), 4, True),
+))
+def test_counted_source_choices_preserve_the_delivery_contract(said, queries, count, uncached):
+    from core.cognition.invoking_herself import bind_observed_read_arguments
+
+    web = _registration(EnhancedWebSearchSkill)
+    with _owned_turn():
+        result = clarification.build_inquiry_clarification(said, {web.name: web})
+        assert result is not None and result.capability == web.name
+        assert [choice.role for choice in result.choices] == ["source", "topic"]
+        for choice, query in zip(result.choices, queries, strict=True):
+            bound, problem = bind_observed_read_arguments(web, choice.message)
+            assert not problem and bound is not None
+            assert bound["query"] == query and bound["num_results"] == count
+            assert bound["require_uncached"] is uncached
+
+
 @pytest.mark.asyncio
 async def test_capability_readings_compete_before_any_reader_can_dispatch(monkeypatch):
     from fastapi.responses import JSONResponse

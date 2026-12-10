@@ -13,6 +13,7 @@ from typing import Any
 from core.cognition.what_each_input_is import (
     _A_QUESTION,
     Held,
+    InquiryScopeGap,
     ReferenceFrame,
     ReferenceObservation,
     _back,
@@ -839,7 +840,7 @@ def _inquiry_with_separate_source(
 def _read_counted_source_inquiry(
     owner: Any, form: type, field: str, contract: InquiryContent, request: str,
     scope: SharedPastScope | None,
-) -> tuple[dict[str, Any] | None, str]:
+) -> tuple[dict[str, Any] | None, str | InquiryScopeGap]:
     """Bind a counted query and preserve an independently named collection."""
     written = _written_in(request)
     plain, positions = _in_plain_words(request, written)
@@ -895,6 +896,7 @@ def _read_counted_source_inquiry(
     if not acts and locator != fronted[0]:
         return None, ""
     locator_terms = {word.i for word in locator.subtree}
+    ambiguous_attachment = False
     literal = positions.get(topic.idx - ahead)
     if literal is not None and written[literal][0] == "quoted words":
         sort, value, first, last = written[literal]
@@ -905,10 +907,9 @@ def _read_counted_source_inquiry(
         # separated even if parsing attached it to the topic noun.
         if locator.head == topic:
             selected = _source_parameter(mention)
-            if selected is None or not any(
+            ambiguous_attachment = selected is None or not any(
                 key == selected[0] and name_key(value) == selected[1] for key, value in source.parameters
-            ):
-                return None, "Does the named source specify where to look, or is it part of the topic?"
+            )
         terms = tuple(word for word in topic.subtree if word.i not in locator_terms and not word.is_punct)
         if not terms or any(terms[0].i <= index <= terms[-1].i for index in locator_terms):
             return None, ""
@@ -948,13 +949,41 @@ def _read_counted_source_inquiry(
         return None, ""
     observation = Held(value, sort, "scoped topic", "what was said", (first, last))
     valid, query = _could_be(observation, form.model_fields[field])
-    return (settings | {field: query, name: amount} | conditions, "") if valid else (None, "")
+    if not valid:
+        return None, ""
+    settings.update({name: amount, **conditions})
+    if not ambiguous_attachment:
+        return settings | {field: query}, ""
+
+    qualifier_start = _back(written, locator.left_edge.idx - ahead)
+    qualifier_end = _back(written, locator.right_edge.idx + len(locator.right_edge.text) - ahead)
+    full_end = _back(written, topic.right_edge.idx + len(topic.right_edge.text) - ahead)
+    message = "Does the named source specify where to look, or is it part of the topic?"
+    if not first < last <= qualifier_start < qualifier_end == full_end or request[last:qualifier_start].strip():
+        return None, message
+    qualifier = request[qualifier_start:qualifier_end]
+    full_topic = request[first:full_end]
+    quote = next((mark for mark in ("`", '"', "'") if mark not in full_topic), "")
+    if not quote or "\n" in full_topic or "\r" in full_topic:
+        return None, message
+    directive = request[:first]
+    if _back(written, root.idx - ahead) == 0:
+        directive = directive[:1].lower() + directive[1:]
+    prefix = f"{qualifier[:1].upper() + qualifier[1:]}, {directive}"
+    suffix = request[full_end:]
+    restatements = (f"{prefix}{quote}{value}{quote}{suffix}",
+                    f"{prefix}{quote}{full_topic}{quote}{suffix}")
+    return None, InquiryScopeGap(
+        hashlib.sha256(request.encode()).hexdigest(), (qualifier_start, qualifier_end), (first, full_end), (first, last),
+        f"Does ‘{qualifier}’ name the source to search, or is it part of the topic?",
+        restatements, tuple(settings.items()),
+    )
 
 
 def bind_registered_inquiry_arguments(
     owner: Any, form: type, request: str, *, scope: SharedPastScope | None = None,
     allow_default_source: bool = True,
-) -> tuple[dict[str, Any] | None, str | PendingArguments]:
+) -> tuple[dict[str, Any] | None, str | PendingArguments | InquiryScopeGap]:
     """Read from an observed catalog, leaving unmatched source requests open.
 
     The caller checks current capability registration and read scope. The
@@ -986,6 +1015,20 @@ def bind_registered_inquiry_arguments(
             if isinstance(gap, PendingArguments):
                 return None, PendingArguments(gap.operation, supplied | setting, gap.missing, gap.question)
             return supplied | setting, ""
+        if isinstance(gap, InquiryScopeGap):
+            # This gap describes the anchor only. The current turn owns the
+            # whole request, including the separate delivery settings.
+            from dataclasses import replace
+
+            supplied = dict(gap.retained_settings)
+            if isinstance(setting, str) or supplied.keys() & setting.keys():
+                return None, "The requested delivery settings conflict with another binding."
+            return None, replace(
+                gap, utterance_digest=hashlib.sha256(request.encode()).hexdigest(),
+                restatements=tuple(message + request[len(anchor):] for message in gap.restatements)
+                if gap.restatements is not None else None,
+                retained_settings=tuple((supplied | setting).items()),
+            )
         if gap:
             return None, gap
     for reader in (_read_direct_source, _read_adverbial_inquiry, _read_counted_source_inquiry):
