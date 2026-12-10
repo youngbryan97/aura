@@ -455,7 +455,10 @@ async def test_self_development_cycle_can_opt_in_visible_updates(monkeypatch):
 
     await loop._run_self_development_cycle()
 
-    assert queue.call_count >= 2
+    queue.assert_called_once()
+    assert queue.call_args.args[0] == (
+        "I saved a proposal for export_source.py. The Self-Development feed has the details."
+    )
 
 
 @pytest.mark.asyncio
@@ -488,7 +491,7 @@ async def test_self_development_deferral_stops_dependent_work_without_failure_fe
     messages = [call.args[1] for call in loop._emit_feed.calls]
     assert "deferred:" in messages[-1]
     assert not any("unknown error" in text or "friction" in text or "Scan stalled" in text for text in messages)
-    assert not any("gate held" in call.args[0] for call in loop._queue_visible_update.calls)
+    loop._queue_visible_update.assert_not_called()
 
 
 @pytest.mark.asyncio

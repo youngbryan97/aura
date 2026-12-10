@@ -958,9 +958,6 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
             "origin": "autonomous_initiative_loop",
             "objective": "Autonomous self-development scan",
         }
-        self._queue_visible_update(
-            "I'm running a live self-improvement scan to find one safe, concrete place to get better."
-        )
         self._emit_feed(
             "Self-Development",
             "Running a quiet codebase scan for complexity, deferred markers, and repair opportunities.",
@@ -981,9 +978,6 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                 f"Scan stalled: {error_text}",
                 category="SelfDev",
             )
-            self._queue_visible_update(
-                f"I tried to start a self-improvement scan, but the executive gate held it: {error_text[:140]}"
-            )
             return
 
         issues = list(scan_result.get("top_issues") or [])
@@ -993,9 +987,6 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                 "Self-Development",
                 f"Scan completed cleanly. No urgent refactor targets surfaced in this pass ({issues_found} total findings).",
                 category="SelfDev",
-            )
-            self._queue_visible_update(
-                "I completed a self-improvement scan and didn't find a safe high-value target worth interrupting you for."
             )
             return
 
@@ -1011,10 +1002,6 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
             f"Top opportunity: {issue_message} ({file_name}). Generating sandbox tests and an improvement artifact.",
             category="SelfDev",
         )
-        self._queue_visible_update(
-            f"I found a concrete improvement target in {file_name} and I'm testing the shape of a fix."
-        )
-
         test_result = await capability_engine.execute(
             "test_generator",
             {"target_file": file_name, "read_only": True},
@@ -1076,18 +1063,16 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
                 f"Improvement proposal drafted for {file_name}.{location}",
                 category="SelfDev",
             )
-            self._queue_visible_update(
-                f"I found a concrete improvement target in {file_name} and drafted a safe plan for it."
-            )
+            if proposal_path:
+                self._queue_visible_update(
+                    f"I saved a proposal for {file_name}. The Self-Development feed has the details."
+                )
             return
 
         self._emit_feed(
             "Self-Development",
             f"Proposal pass was blocked or failed: {proposal_result.get('error', 'unknown error')}",
             category="SelfDev",
-        )
-        self._queue_visible_update(
-            f"I pushed on a self-improvement pass around {file_name}, but the planning step hit friction."
         )
 
     def _self_development_deferred(self, result: dict[str, Any], *, stage: str) -> bool:
