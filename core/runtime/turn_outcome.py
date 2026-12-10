@@ -200,6 +200,7 @@ class UserVisibleState(str, enum.Enum):
     """
 
     NOT_YET_SERVED = "not_yet_served"
+    NO_REPLY_REQUESTED = "no_reply_requested"
     ANSWER_SERVED = "answer_served"
     PARTIAL_ANSWER_SERVED = "partial_answer_served"
     REFUSAL_SERVED = "refusal_served"
@@ -371,6 +372,7 @@ class TurnOutcome:
         "progress",
         "turn_id",
         "origin",
+        "_state_only",
         "started_at",
         "_lock",
         "_candidates",
@@ -391,10 +393,11 @@ class TurnOutcome:
         "_dropped_receipts",
     )
 
-    def __init__(self, turn_id: str | None = None, *, origin: str = "unknown") -> None:
+    def __init__(self, turn_id: str | None = None, *, origin: str = "unknown", state_only: bool = False) -> None:
         self.progress = TurnProgress()
         self.turn_id = str(turn_id or uuid.uuid4().hex)
         self.origin = str(origin or "unknown")
+        self._state_only = state_only
         self.started_at = time.time()
         self._lock = checked_lock("turn_outcome", reentrant=True)
         self._candidates: list[Candidate] = []
@@ -406,13 +409,19 @@ class TurnOutcome:
         self._deferral: dict[str, Any] | None = None
         self._served: str | None = None
         self._served_candidate_id: str | None = None
-        self._user_visible = UserVisibleState.NOT_YET_SERVED
+        self._user_visible = (
+            UserVisibleState.NO_REPLY_REQUESTED if state_only else UserVisibleState.NOT_YET_SERVED
+        )
         self._finalized = False
         self._receipt: TurnReceipt | None = None
         self._terminal_errors: list[str] = []
         self._retryable_errors: list[str] = []
         self._dropped_candidates = 0
         self._dropped_receipts = 0
+
+    @property
+    def state_only(self) -> bool:
+        return self._state_only
 
     @property
     def finalized(self) -> bool:
@@ -1111,7 +1120,7 @@ def _report(receipt: TurnReceipt, *, subsystem: str) -> None:
         # health surface still counts it — it just stops declaring the
         # subsystem dead each time.
         severity = "info"
-        action = "cognitive cycle produced no content; the person was told and the request can be retried"
+        action = "the cycle produced no answer and can be retried"
     elif receipt.status is OutcomeStatus.RETRYABLE_FAILURE:
         severity = "warning"
         action = "turn failed in a way the same request could survive on retry"

@@ -30,6 +30,7 @@ def _rhythm(monkeypatch, *, admitted=""):
     monkeypatch.setattr(background_policy, "background_activity_reason",
                         lambda *a, allow_no_user_anchor=False, **k: admitted if allow_no_user_anchor else "no_user_anchor")
     monkeypatch.delenv("AURA_PROOF_RUN", raising=False)
+    monkeypatch.setitem(cognitive_engine._COGNITION_LEDGER, "last_committed_at", time.time() - 400)
     brain = _Brain()
     rhythm = resting_rhythm.RestingRhythm(SimpleNamespace(cognitive_engine=brain, status=SimpleNamespace(is_processing=False)))
     rhythm._started_at = time.time() - 3600
@@ -38,7 +39,6 @@ def _rhythm(monkeypatch, *, admitted=""):
 
 def test_a_quiet_five_minutes_is_followed_by_one_resting_cycle(monkeypatch):
     rhythm, brain = _rhythm(monkeypatch)
-    cognitive_engine._COGNITION_LEDGER["last_committed_at"] = time.time() - 400
     assert asyncio.run(rhythm.maybe_rest()) is True
     assert brain.calls == ["resting_cycle"]
     # It committed, so the next look finds her recently thinking and rests no more.
@@ -48,7 +48,6 @@ def test_a_quiet_five_minutes_is_followed_by_one_resting_cycle(monkeypatch):
 
 def test_it_waits_for_a_turn_in_flight_and_for_admission(monkeypatch):
     rhythm, brain = _rhythm(monkeypatch, admitted="memory_pressure_91.0")
-    cognitive_engine._COGNITION_LEDGER["last_committed_at"] = time.time() - 400
     assert asyncio.run(rhythm.maybe_rest()) is False and rhythm.last_reason == "memory_pressure_91.0"
     rhythm, brain = _rhythm(monkeypatch)
     rhythm.orchestrator.status.is_processing = True
@@ -58,7 +57,6 @@ def test_it_waits_for_a_turn_in_flight_and_for_admission(monkeypatch):
 
 def test_never_in_a_proof_run(monkeypatch):
     rhythm, brain = _rhythm(monkeypatch)
-    cognitive_engine._COGNITION_LEDGER["last_committed_at"] = time.time() - 400
     monkeypatch.setenv("AURA_PROOF_RUN", "1")
     assert asyncio.run(rhythm.maybe_rest()) is False and rhythm.last_reason == "proof_run_active"
 

@@ -567,6 +567,107 @@ async def test_cognitive_engine_background_no_response_is_quiet_noop(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("commit_succeeds", [True, False])
+async def test_resting_cycle_accounts_for_state_handoff_instead_of_a_chat_reply(monkeypatch, commit_succeeds):
+    from core.brain import cognitive_engine
+    from core.runtime import turn_outcome
+    from core.verify.turn_receipt import record_model_generation
+
+    class Repository(StateRepositoryFixture):
+        async def commit(self, state, *args, **kwargs):
+            if not commit_succeeds:
+                raise TimeoutError("repository unavailable")
+            await super().commit(state, *args, **kwargs)
+
+    class StatePhase:
+        async def execute(self, state, *, objective, **kwargs):
+            assert objective == ""
+            state.cognition.modifiers["resting_state_phase_ran"] = True
+            # Simulate an optional phase reporting an observed call.
+            record_model_generation()
+            return state
+
+    async def no_reply_work(*args, **kwargs):
+        pytest.fail("a state-only cycle invoked reply work")
+
+    records, entries = [], []
+    finalize = cognitive_engine.finalize_turn
+
+    def retain_receipt(*args, **kwargs):
+        receipt = finalize(*args, **kwargs)
+        records.append(receipt)
+        return receipt
+
+    for key in ("AURA_TESTING", "AURA_AGI_MAX_TASKS"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(cognitive_engine, "note_thought_committed", lambda: None)
+    monkeypatch.setattr(cognitive_engine, "finalize_turn", retain_receipt)
+    monkeypatch.setattr(cognitive_engine, "record_degradation", lambda *args, **kwargs: None)
+    monkeypatch.setattr(turn_outcome, "record_degradation", lambda *args, **kwargs: entries.append((args, kwargs)))
+
+    engine = CognitiveEngine()
+    engine.state_repository = Repository(AuraState.default())
+    engine._phases = [StatePhase()]
+    monkeypatch.setattr(engine, "_qualified_recurrent_direct_reply", no_reply_work)
+    monkeypatch.setattr(engine, "_direct_desktop_quick_reply", no_reply_work)
+    thought = await engine.think("", origin="resting_cycle")
+
+    [receipt] = records
+    assert thought.content == ""
+    assert thought.metadata["turn_receipt"]["model_generation"] is True
+    assert receipt.user_visible_state is turn_outcome.UserVisibleState.NO_REPLY_REQUESTED
+    if commit_succeeds:
+        assert engine.state_repository.commit_snapshots[0].cognition.modifiers["resting_state_phase_ran"] is True
+        assert thought.metadata["state_commit_outcome"] == "committed"
+        assert receipt.status is turn_outcome.OutcomeStatus.SUCCEEDED
+        assert receipt.observed_effects == ("the repository accepted the state handoff",)
+        assert entries == []
+    else:
+        assert thought.metadata["state_commit_outcome"] == "commit_timeout"
+        assert receipt.status is turn_outcome.OutcomeStatus.RETRYABLE_FAILURE
+        assert receipt.observed_effects == ()
+        assert len(entries) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_state_only_cycle_that_never_submits_state_cannot_succeed(monkeypatch):
+    from core.runtime.turn_outcome import OutcomeStatus, current_turn
+
+    turns = []
+
+    async def interrupted(objective, context, mode, origin, **kwargs):
+        turns.append(current_turn())
+        return Thought(id="interrupted", content="", mode=mode)
+
+    engine = CognitiveEngine()
+    monkeypatch.setattr(engine, "_think_within_turn", interrupted)
+    await engine.think("", origin="resting_cycle")
+
+    [turn] = turns
+    assert turn.receipt.status is OutcomeStatus.UNKNOWN
+    assert turn.receipt.rationale == "requested_effect_declared_but_never_observed"
+
+
+@pytest.mark.asyncio
+async def test_an_open_chat_still_owes_a_reply_when_a_nested_cycle_is_quiet(monkeypatch):
+    from core.runtime.turn_outcome import OutcomeStatus, TurnOutcome, bind_turn
+
+    async def no_response(objective, context, mode, origin, **kwargs):
+        return Thought(id="empty", content="", mode=mode)
+
+    engine = CognitiveEngine()
+    monkeypatch.setattr(engine, "_think_within_turn", no_response)
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn):
+        await engine.think("", origin="resting_cycle")
+
+    receipt = turn.finalize()
+    assert not turn.state_only
+    assert receipt.status is OutcomeStatus.RETRYABLE_FAILURE
+    assert receipt.rationale == "nothing_served"
+
+
+@pytest.mark.asyncio
 async def test_cognitive_engine_resolves_missing_origin_from_orchestrator(monkeypatch):
     engine = CognitiveEngine()
     state = AuraState.default()

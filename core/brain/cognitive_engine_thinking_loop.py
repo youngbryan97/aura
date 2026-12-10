@@ -11,10 +11,10 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from core.runtime.state_membrane import after_phase
-from core.verify.turn_receipt import record_latency, timed_as
-
 from core.conversation.session_scope import conversation_message_identity
+from core.runtime.state_membrane import after_phase
+from core.runtime.turn_outcome import current_turn
+from core.verify.turn_receipt import record_latency, timed_as
 
 logger = logging.getLogger(__name__)
 
@@ -951,6 +951,8 @@ class _RunsTheThinkingLoop:
         )
 
         context, foreground_turn_objective = self._run_thinking_loop_part_1(context, objective, origin, state)
+        turn = current_turn()
+        state_only = turn is not None and turn.state_only
 
         is_background = bool(kwargs.get("is_background", False))
         explicit_timeout = kwargs.get("timeout_s", kwargs.get("timeout"))
@@ -987,7 +989,9 @@ class _RunsTheThinkingLoop:
         }
 
         direct_quick_reply = kwargs.pop("precomputed_direct_reply", None)
-        if direct_quick_reply is None:
+        if state_only:
+            direct_quick_reply = None
+        elif direct_quick_reply is None:
             direct_quick_reply = await self._direct_desktop_quick_reply(
                 objective,
                 mode,
@@ -1065,9 +1069,8 @@ class _RunsTheThinkingLoop:
                         temp_state = after_phase(temp_state, len(self._phases))
 
                     state = temp_state
-                    record_response_path(
-                        "full_phase_pipeline", model_generation=True
-                    )
+                    if not state_only:
+                        record_response_path("full_phase_pipeline", model_generation=True)
                     if self._is_user_facing_origin(origin):
                         state.transition_origin = origin
                         final_origin = getattr(state.cognition, "current_origin", "")
@@ -1078,6 +1081,8 @@ class _RunsTheThinkingLoop:
                     success = True
             except TimeoutError:
                 logger.error("[COGNITION] Watchdog: Cognitive cycle TIMEOUT (%.1fs).", cycle_timeout)
+                if state_only:
+                    raise
                 record_response_path("reactive_recovery_timeout", model_generation=False)
                 # Immediate Reactive Recovery
                 return await self._reactive_recovery(
@@ -1091,6 +1096,9 @@ class _RunsTheThinkingLoop:
                     authored_version=int(getattr(state, "version", 0) or 0),
                 )
             except (sqlite3.Error, *_COGNITIVE_ENGINE_RECOVERABLE_ERRORS) as e:
+                if state_only:
+                    # The turn records the original phase error when it closes.
+                    raise
                 # This caught sqlite3.Error and OSError only, so the failures a
                 # phase ACTUALLY produces — RuntimeError, AttributeError,
                 # TypeError, ValueError from a malformed return or an
@@ -1162,6 +1170,15 @@ class _RunsTheThinkingLoop:
         # HF12: Handle concurrent version conflicts with a mini-retry loop
         is_test_run = self._is_test_run(origin)
         commit_outcome, state = await self._run_thinking_loop_should_bypass_commit(context, cycle_deadline_at, is_test_run, origin, pre_turn_cognition, state, temp_state)
+
+        if turn is not None and turn.state_only:
+            if commit_outcome == "committed":
+                turn.observe_effect("cognitive_state_handoff", "the repository accepted the state handoff")
+            else:
+                turn.record_error(f"cognitive_state_handoff:{commit_outcome}", retryable=True)
+            quiet = self._empty_thought(mode, "state_only_cycle")
+            quiet.metadata["state_commit_outcome"] = commit_outcome
+            return quiet
 
         # The turn completed durably (or was legitimately isolated). Only now
         # may external lifecycle state be told it finished.
@@ -1266,10 +1283,8 @@ class _RunsTheThinkingLoop:
             # was told", with no person: ten failures each half hour on day
             # run 4 (10 November 2026), counted by her integrity audit.
             from core.runtime.turn_origin import a_person_is_waiting
-            from core.runtime.turn_outcome import current_turn
 
-            turn = current_turn()
-            if turn is not None and not a_person_is_waiting(str(origin or "")):
+            if turn is not None and not (a_person_is_waiting(turn.origin) or a_person_is_waiting(origin)):
                 turn.record_deferral(reason=deferred[:200], authority="response_generation")
             return held
         self._run_thinking_loop_record_pressure_read(context, objective)

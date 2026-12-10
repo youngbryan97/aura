@@ -1169,7 +1169,7 @@ def _note_how_the_turn_ended(outcome: Any, exc: BaseException, *, origin: str) -
 
     detail = f"{type(exc).__name__}: {exc}"
     held_back = isinstance(exc, _asyncio.CancelledError) or _a_deferral_not_a_failure(exc)
-    if held_back and not a_person_is_waiting(str(origin or "")):
+    if held_back and not (a_person_is_waiting(outcome.origin) or a_person_is_waiting(origin)):
         outcome.record_deferral(
             reason=("pre_empted" if isinstance(exc, _asyncio.CancelledError) else str(exc))[:200],
             authority="cognitive_engine",
@@ -2336,8 +2336,13 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
         # two answers to "which turn is this", which is the failure one level
         # up from the one it fixes.
         adopted = current_turn()
-        outcome = adopted if adopted is not None else TurnOutcome(origin=str(origin or "unknown"))
         owns_outcome = adopted is None
+        outcome = adopted if adopted is not None else TurnOutcome(
+            origin=str(origin or "unknown"),
+            state_only=background_policy.asks_nothing(origin) and not objective.strip(),
+        )
+        if owns_outcome and outcome.state_only:
+            outcome.declare_effect("cognitive_state_handoff", "submit the state-only cycle to the repository")
         turn_id = str(uuid.uuid4())
         try:
             # A fluent reply proves nothing about which architecture produced
@@ -2364,15 +2369,13 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
                 finalize_turn(outcome, subsystem="cognitive_engine")
             raise
 
-        content = str(getattr(thought, "content", "") or "").strip()
-        if content:
-            outcome.mark_served(content)
-        else:
-            # No answer surfaced. Before this is recorded as a failed cycle,
-            # ask the ledger whether a gate suppressed something servable —
-            # a recoverable draft here IS the live defect, and the finalizer
-            # escalates it by name rather than as generic infrastructure noise.
-            outcome.mark_served("", state=UserVisibleState.NOTHING_SERVED)
+        if not outcome.state_only:
+            content = str(getattr(thought, "content", "") or "").strip()
+            if content:
+                outcome.mark_served(content)
+            else:
+                # The ledger distinguishes empty generation from a dropped answer.
+                outcome.mark_served("", state=UserVisibleState.NOTHING_SERVED)
         # An adopted turn is finalized by whoever opened it, after the reply is
         # actually delivered. Finalizing someone else's ledger here would close
         # it before the delivery stages that the ledger exists to observe.
@@ -2505,6 +2508,10 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
         )
         state.response_modifiers["model_tier"] = "tertiary" if is_background else "primary"
         state.response_modifiers["deep_handoff"] = False
+
+        turn = current_turn()
+        if turn is not None and turn.state_only:
+            return await self._run_thinking_loop(state, objective, mode, origin, context, **kwargs)
 
         await self._observe_compositional_semantic_shadow(
             objective,
