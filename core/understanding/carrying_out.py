@@ -46,8 +46,7 @@ from core.understanding.requests_of_her import (
 from core.understanding.workbench import PutDown, get_workbench, this_work, working_on
 
 if TYPE_CHECKING:
-    from core.interiority.arbitration import Arbitrated
-    from core.interiority.service import InteriorityService
+    from core.interiority.service import Arbitrated, InteriorityService
 
 logger = logging.getLogger("Aura.Understanding")
 

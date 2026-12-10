@@ -41,8 +41,7 @@ from core.runtime.task_ownership import drain_owned_awaitable
 from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
 if TYPE_CHECKING:
-    from core.interiority.arbitration import Arbitrated
-    from core.interiority.service import InteriorityService
+    from core.interiority.service import Arbitrated, InteriorityService
 
 logger = logging.getLogger("Aura.MissionState")
 
