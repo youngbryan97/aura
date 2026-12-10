@@ -108,7 +108,8 @@ def _she_has_seen_new_game_lead_to_a_game() -> None:
     """Her record, as her own presses would leave it: "New Game" at a finished game brought the words of a new one."""
     from core.skills.screen_pursuit_what_a_control_led_to import noted
 
-    noted("en-croissant", [t for t, *_ in FINISHED], "New Game", ["Play a game of chess", "Start game"])
+    seen = way_on._regions({"layout": _layout(boxed=False)})
+    noted("en-croissant", [region["text"] for region in seen], "New Game", ["Play a game of chess", "Start game"])
 
 
 def test_a_way_on_that_changed_the_screen_without_what_was_asked_coming_of_it_is_left_for_what_she_has_seen(

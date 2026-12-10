@@ -145,6 +145,26 @@ visual wall evidence it still took 7.77 s. Continuous steering reached in 18.60 
 before seeing the opening. The grid's shortest path is conditional on its current
 map, and the contact map remains a coarse approximation.
 
+
+### Adaptation under partial observation
+
+| Reference | Mechanism worth transferring |
+|---|---|
+| [Hello Neighbor developer interview](https://www.gamedeveloper.com/design/designing-a-domestic-hunter-killer-thriller-the-i-hello-neighbor-i-way), [tinyBuild AI rundown](https://www.youtube.com/watch?v=Hu7Z52RaBGk) | Remember witnessed interactions in context and use them to anticipate what another encounter can bring. The developers describe adaptation from player behavior. |
+| [Dark Souls and Sekiro readability analysis](https://www.gamedeveloper.com/game-platforms/designing-for-difficulty-readability-in-arpgs) | Treat an action as a commitment with a distinguishable start and a point where its outcome can be read. This transfers to a desktop drag, a file update or a long-running tool call whose effect may still be pending. |
+| [Halo 2 behavior architecture](https://www.gamedeveloper.com/programming/gdc-2005-proceeding-handling-complexity-in-the-i-halo-2-i-ai), [Alien: Isolation AI analysis](https://www.gamedeveloper.com/design/the-perfect-organism-the-ai-of-alien-isolation) | Reuse behaviors in several contexts and separate global direction from local reactions grounded in what the actor can observe. |
+| [AlphaStar](https://deepmind.google/blog/alphastar-grandmaster-level-in-starcraft-ii-using-multi-agent-reinforcement-learning/), [Gran Turismo Sophy](https://www.gran-turismo.com/us/gran-turismo-sophy/technology/) | Evaluate strategy under realistic observation and action limits. Test completion alongside interference with other actors and physical constraints. |
+| [Pluribus](https://doi.org/10.1126/science.aay2400) | Resolve the current decision with finite lookahead while retaining uncertainty about hidden state and future responses. |
+
+For desktop work, observed changes now form directed paths between normalized
+surface observations. A path can pass through several panels. Each press
+still needs a fresh reading. Equal routes with different first controls
+stay open, and a press with conflicting observed destinations loses its
+deterministic edge. History is retained per application and principal.
+The observed surface currently uses visible labels, so visually identical
+states with hidden differences can still require more evidence. Older
+aggregate observations support the existing exploratory way-back reader.
+
 ### Bounded choices over declared rules
 
 Board play and Floor now share alpha-beta search over deterministic

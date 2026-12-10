@@ -104,3 +104,42 @@ def test_at_a_game_under_way_she_ends_it_by_what_came_when_it_began_and_her_mode
     found = a_way_through("en-croissant", ["BLACK Stockfish", "Resign", "Analyze", "Engine Log", "Moves"],
                           {"Start game": 0.7, "New Game": 0.6, "Resign": 0.1, "Moves": 0.1})
     assert found is not None and found[0] == "Resign" and "has brought" in found[1]
+
+
+
+def test_route_chains_only_observed_surfaces_and_keeps_conflicts_open():
+    from core.runtime.principal_context import relational_principal_scope
+    from core.skills.screen_pursuit_what_a_control_led_to import routes_from
+
+    app = "Example task client"
+    library = ["Open", "Library", "Help"]
+    index = ["Browse", "Index", "Help"]
+    destination = ["Edit metadata", "Help"]
+    unrelated = ["Open", "Personal archive", "Help"]
+
+    with relational_principal_scope("owner"):
+        noted(app, library, "Open", index)
+        noted(app, index, "Browse", destination)
+        assert routes_from(app, library, ())["Edit metadata"] == (2, {"Open"})
+        assert a_way_through(app, library, {"Edit metadata": 1.0})[0] == "Open"
+        assert not routes_from(app, unrelated, ())
+        assert not routes_from(app, library, {"Open"})
+
+        noted(app, library, "Open", unrelated)
+        assert not routes_from(app, library, ())
+
+    with relational_principal_scope("guest"):
+        assert not routes_from(app, library, ())
+
+
+def test_equally_short_paths_report_both_first_controls():
+    from core.skills.screen_pursuit_what_a_control_led_to import routes_from
+
+    start = ["First", "Second"]
+    left, right, end = ["From left"], ["From right"], ["Finish"]
+    noted(APP, start, "First", left)
+    noted(APP, start, "Second", right)
+    noted(APP, left, "From left", end)
+    noted(APP, right, "From right", end)
+    assert routes_from(APP, start, ())["Finish"] == (2, {"First", "Second"})
+    assert a_way_through(APP, start, {"Finish": 1.0}) is None

@@ -21,7 +21,10 @@ what she has seen. Nothing here knows an application, a game or a word on a butt
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+from collections import deque
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -55,8 +58,9 @@ def noted(application: str, before: Iterable[str], pressed: str, after: Iterable
     app, control = _plain(application), _plain(pressed)
     if not app or not control:
         return
-    seen_before = {_plain(t) for t in before if _plain(t)}
-    seen_after = {_plain(t) for t in after if _plain(t)}
+    seen_before = set(_surface(before))
+    seen_after = set(_surface(after))
+    observed_transition(app, seen_before, control, seen_after)
     appeared, went = seen_after - seen_before, seen_before - seen_after
 
     def counted(kept: dict[str, Any]) -> dict[str, Any]:
@@ -74,14 +78,119 @@ def noted(application: str, before: Iterable[str], pressed: str, after: Iterable
         kept[app] = dict(list(controls.items())[-CONTROLS_KEPT_AT_MOST:])
         return kept
 
-    change(KEPT, counted)
+    change(_aggregate_scope(), counted)
 
 
 def _record(application: str) -> dict[str, Any]:
     from core.runtime.what_she_learned import recall
 
-    return dict((recall(KEPT) or {}).get(_plain(application)) or {})
+    return dict((recall(_aggregate_scope()) or {}).get(_plain(application)) or {})
 
+
+
+# Keep observations of the same control separate when it appears on different
+# surfaces. Old aggregate histories cannot reconstruct their before/after pairs.
+_TRANSITIONS = "what-each-surface-led-to-v1"
+_TRANSITIONS_KEPT = 128
+_MAX_LABELS_IN_SURFACE = 256
+_MAX_SURFACE_BYTES = 8192
+
+
+def _surface(words: Iterable[str]) -> tuple[str, ...]:
+    return tuple(sorted({_plain(word) for word in words if _plain(word)}))
+
+
+def _surface_key(words: tuple[str, ...]) -> str:
+    encoded = json.dumps(words, ensure_ascii=False).encode()
+    if not words or len(words) > _MAX_LABELS_IN_SURFACE or len(encoded) > _MAX_SURFACE_BYTES:
+        return ""
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _scope(application: str) -> str:
+    from core.runtime.principal_context import current_relational_principal
+
+    identity = json.dumps([current_relational_principal(), _plain(application)], ensure_ascii=False)
+    return f"{_TRANSITIONS}-{hashlib.sha256(identity.encode()).hexdigest()}"
+
+
+def _aggregate_scope() -> str:
+    from core.runtime.principal_context import current_relational_principal, relational_principal_scope_is_bound
+
+    if not relational_principal_scope_is_bound():
+        return KEPT
+    digest = hashlib.sha256(current_relational_principal().encode()).hexdigest()
+    return f"{KEPT}-{digest}"
+
+
+def observed_transition(application: str, before: Iterable[str], pressed: str, after: Iterable[str]) -> None:
+    """Record an observed result, including a completed press that stayed in place."""
+    from core.runtime.what_she_learned import change
+
+    start, end = _surface(before), _surface(after)
+    origin, destination = _surface_key(start), _surface_key(end)
+    control = _plain(pressed)
+    if not origin or not destination or control not in start or not _plain(application):
+        return
+    scope = _scope(application)
+
+    def keep(record: dict[str, Any]) -> dict[str, Any]:
+        # Recent press observations stay bounded in count and encoded size.
+        key = f"{origin}:{control}"
+        previous = record.pop(key, None)
+        # A control with conflicting results isn't a deterministic edge from
+        # this observation. Keep the conflict until the observation expires.
+        record[key] = list(end) if previous is None or previous == list(end) else []
+        return dict(list(record.items())[-_TRANSITIONS_KEPT:])
+
+    change(scope, keep)
+
+
+def routes_from(application: str, present: Iterable[str], excluded: Iterable[str]) -> dict[str, tuple[int, frozenset[str]]]:
+    """Shortest observed paths to labels absent from the current surface.
+
+    Return the number of presses and every first control attaining that
+    distance. Route ties remain open. Further steps have to be observed again
+    after the first press, since the live window may diverge from history.
+    """
+    from core.runtime.what_she_learned import recall
+
+    here = _surface(present)
+    start = _surface_key(here)
+    if not start:
+        return {}
+    history: dict[str, dict[str, list[str]]] = {}
+    for key, words in (recall(_scope(application)) or {}).items():
+        origin, sep, control = key.partition(":")
+        if sep and isinstance(words, list) and all(isinstance(word, str) for word in words):
+            history.setdefault(origin, {})[control] = words
+    first_choices = set(here).difference(excluded)
+    seen = {start}
+    frontier = deque([(start, 0, frozenset())])
+    paths: dict[str, tuple[int, frozenset[str]]] = {}
+    while frontier:
+        # Combine all equal-length routes before expanding the next layer.
+        next_layer: dict[str, set[str]] = {}
+        distance = frontier[0][1] + 1
+        while frontier:
+            source, _, first = frontier.popleft()
+            for control, words in (history.get(source) or {}).items():
+                if source == start and control not in first_choices:
+                    continue
+                if not words:
+                    continue
+                destination = _surface_key(tuple(words))
+                if not destination or destination in seen:
+                    continue
+                choices = first or frozenset((control,))
+                next_layer.setdefault(destination, set()).update(choices)
+                for label in set(words).difference(here):
+                    known = paths.get(label)
+                    if known is None or distance == known[0]:
+                        paths[label] = distance, choices | (known[1] if known else frozenset())
+        seen.update(next_layer)
+        frontier.extend((key, distance, frozenset(first)) for key, first in next_layer.items())
+    return paths
 
 def transitions_known_here(application: str, present: Iterable[str]) -> dict[str, tuple[str, ...]]:
     """Controls that repeatedly left this kind of surface, and the stable new labels they brought."""
@@ -119,7 +228,8 @@ def labels_to_weigh(application: str, present: Iterable[str]) -> list[str]:
     """The labels whose meaning a way through is weighed by: those on the screen now, what each of them has brought,
     and every label a press of hers in this application has brought or taken away."""
     record = _record(application)
-    labels = dict.fromkeys(_plain(t) for t in present if _plain(t))
+    labels = dict.fromkeys(_surface(present))
+    labels.update(dict.fromkeys(routes_from(application, labels, ())))
     for held in record.values():
         for name in ("appeared", "went"):
             labels.update(dict.fromkeys(held.get(name) or {}))
@@ -136,26 +246,23 @@ def a_way_through(application: str, present: Iterable[str], means: Mapping[str, 
     than anything on the screen still to be tried; failing that, a control that came when the label meaning it most went
     away: what came with a beginning is how it is ended."""
     record = _record(application)
-    if not record:
-        return None
     here = [label for label in dict.fromkeys(_plain(t) for t in present) if label]
     used = {_plain(t) for t in spent}
     open_here = [label for label in here if label not in used]
     best_here = max((means.get(label, float("-inf")) for label in open_here), default=float("-inf"))
 
-    # What she has seen a control here bring.
-    forward: list[tuple[float, int, str, str]] = []
-    for label in open_here:
-        brought = (record.get(label) or {}).get("appeared") or {}
-        for gain, times in brought.items():
-            if gain in here or gain not in means:
-                continue
-            if means[gain] > best_here:
-                forward.append((means[gain], int(times), label, gain))
-    if forward:
-        _value, _times, label, gain = max(forward)
-        logger.info("a way through %r: %r, which has brought %r before", application, label[:60], gain[:60])
-        return label, f"pressing it has brought \"{gain}\" before"
+    # Search from the observation in hand. An identical label on a different
+    # surface carries no authority to replay its action here.
+    paths = routes_from(application, here, used)
+    eligible = [label for label in paths if label in means and means[label] > best_here]
+    if eligible:
+        best = max((means[label], -paths[label][0]) for label in eligible)
+        destinations = [label for label in eligible if (means[label], -paths[label][0]) == best]
+        choices = set().union(*(paths[label][1] for label in destinations))
+        if len(choices) == 1:
+            destination = min(destinations)
+            return choices.pop(), f"an observed route has brought \"{destination}\" before"
+        return None
 
     # What came with the beginning of what is under way. The label meaning what was asked most, of all she has seen
     # here, that the screen no longer shows: and the presses that took it away.
@@ -169,7 +276,10 @@ def a_way_through(application: str, present: Iterable[str], means: Mapping[str, 
     for held in record.values():
         if wanted not in (held.get("went") or {}):
             continue
-        for label, times in (held.get("appeared") or {}).items():
+        appeared = held.get("appeared") or {}
+        if not appeared.keys() <= set(here):
+            continue
+        for label, times in appeared.items():
             if label not in open_here:
                 continue
             # Pressed before, and what it brought was never the label wanted: it does not end what began.

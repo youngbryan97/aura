@@ -20,6 +20,7 @@ import logging
 import re
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
@@ -534,8 +535,12 @@ async def _a_way_through(target_app: str, act: str, regions: list[dict[str, Any]
 
     from .screen_pursuit_what_a_control_led_to import a_way_through, labels_to_weigh
 
-    present = [r["text"] for r in regions if any(ch.isalpha() for ch in r["text"])
-               and not _names(r["text"], target_app)]
+    present = [region["text"] for region in regions]
+    counts = Counter(present)
+    unavailable = {
+        label for label, count in counts.items()
+        if count > 1 or not any(char.isalpha() for char in label) or _names(label, target_app)
+    }
     labels = await asyncio.to_thread(labels_to_weigh, target_app, present)
     if not labels:
         return None
@@ -547,7 +552,7 @@ async def _a_way_through(target_app: str, act: str, regions: list[dict[str, Any]
     means = {label: float(score) for label, score in zip(labels, matrix[1:] @ matrix[0], strict=True)}
     # Pressed in this pursuit without what was asked coming of it, or led nowhere when pressed for this before.
     spent = {text for done in [*keep.get("ways_on_taken", []), *keep.get("ways_on_answered", [])]
-             for text in str(done).split(" / ")} | held_against
+             for text in str(done).split(" / ")} | held_against | unavailable
     found = await asyncio.to_thread(a_way_through, target_app, present, means, spent)
     if found is None:
         return None
