@@ -24,7 +24,7 @@ from core.agency.a_control_trial_and_its_observation_reserve import decide_obser
 from core.agency.the_key_against_its_going import FIRST, against_its_going
 from core.agency.time_to_observe_a_control import observed_response_seconds, reserved_phase_seconds
 from core.agency.trials_with_room_to_observe import trials_with_room
-from core.agency.unknown_controls_get_their_turn import next_unknown_control
+from core.agency.unknown_controls_get_their_turn import next_unknown_control, preserve_an_interrupted_acquisition
 from core.agency.which_one_answers_to_her import (
     PUSH_OVER_S,
     PUSH_PICTURES,
@@ -51,32 +51,42 @@ async def try_controls(hands: Any, run: Any, hers: Any, at: float, moves: Any, *
         run.things = moves.things
     if identified and not hers.keys_known(run.keys):
         cadence = statistics.median(run.intervals) if run.intervals else seconds / PUSH_PICTURES
-        remaining = expected_trial_wait(trial, at, cadence) if active else seconds
+        remaining = expected_trial_wait(trial, at, cadence) if active and not qualified else seconds
         measured_delays = run.motion_responses if len(run.motion_responses) >= 3 else run.responses
         timing = getattr(run, "control_timing", None)
         current_delay = timing.ahead(at, time.monotonic()) if timing is not None else None
         delay = max(RESPONSE_S, current_delay if current_delay is not None else
                     statistics.median(measured_delays) if measured_delays else RESPONSE_S)
+        # The reserved acquisition time already includes settlement. Once
+        # the hold is measured, reserve a full next trial before issuing it.
         decision = run.trial_decision = decide_observation_reserve(
-            run, hers, moves, at, remaining + SETTLE_S + delay, active=active)
+            run, hers, moves, at, remaining + delay, active=active and not qualified)
         if decision.kind in ('abort_for_protection', 'protect_observation'):
+            if decision.kind == 'abort_for_protection' and trial.expected_until is not None and not trial.independent:
+                preserve_an_interrupted_acquisition(run, trial)
             run.body_trial = None
             await hold(hands, run, hers, decision.key, at, trying=False)
             run.tried_at = run.held_since
             return
         if decision.kind == 'need_observation':
             return
+    completed = ""
     if active:
         if not qualified:
             return
         if trial.key:
-            await hold(hands, run, hers, '', at, trying=False)
-            began = run.held_since
-            expected_s = trial.expected_until - trial.began
-            run.body_trial = ControlTrial('', began, began + trial.until - trial.began,
-                epoch, trial.owner, False, began + expected_s)
-            run.tried_at = began
-            return
+            counter = getattr(run, "counter_trial", None)
+            if not getattr(counter, "done", False) or hers.push_of("") is None:
+                await hold(hands, run, hers, '', at, trying=False)
+                began = run.held_since
+                expected_s = trial.expected_until - trial.began
+                run.body_trial = ControlTrial('', began, began + trial.until - trial.began,
+                    epoch, trial.owner, False, began + expected_s)
+                run.tried_at = began
+                return
+            # An established neutral response can be reused. A different key
+            # starts a distinct input after the current measured hold ends.
+            completed = trial.key
     run.body_trial = None
     if trial is None and at - run.tried_at < seconds:
         return
@@ -98,7 +108,12 @@ async def try_controls(hands: Any, run: Any, hers: Any, at: float, moves: Any, *
         key = None
     if key is None:
         if identified:
-            if trial is not None and run.held and trial.belongs_to_input(run.held, run.held_since, epoch):
+            if completed:
+                unknown = [control for control in run.keys
+                           if control != completed and not has_a_measured_response(hers, control)]
+                unknown = trials_with_room(unknown, hers, moves, at, seconds)
+                key = next_unknown_control(run, hers, hers.thing(moves), unknown) or ""
+            elif trial is not None and run.held and trial.belongs_to_input(run.held, run.held_since, epoch):
                 key = ""
             else:
                 unknown = [control for control in run.keys if not has_a_measured_response(hers, control)]

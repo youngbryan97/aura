@@ -42,11 +42,12 @@ class UnknownControlTrials:
 
     owner: BodyOwner
     issued: dict[str, int] = field(default_factory=dict)
+    interrupted: set[str] = field(default_factory=set)
 
     def available(self, unknown: tuple[str, ...]) -> tuple[str, ...]:
         if len(set(self.issued) | set(unknown)) > MAX_CALIBRATION_CONTROLS:
             return ()
-        return tuple(key for key in unknown if self.issued.get(key, 0) < PRESSES_PER_CONTROL)
+        return tuple(key for key in unknown if self.issued.get(key, 0) < PRESSES_PER_CONTROL + (key in self.interrupted))
 
     def take(self, unknown: tuple[str, ...]) -> str | None:
         eligible = self.available(unknown)
@@ -100,6 +101,13 @@ def unknown_control_trials_finished(run: Any, hers: Any) -> bool:
         return len(programmes) >= MAX_CALIBRATION_OWNERS
     unknown = tuple(key for key in authorized if not has_a_measured_response(hers, key))
     return not programme.available(unknown)
+
+
+def preserve_an_interrupted_acquisition(run: Any, trial: Any) -> None:
+    """Allow one replacement for a hold ended by measured protection."""
+    programme = getattr(run, '_unknown_control_trials', {}).get(trial.owner)
+    if programme is not None and trial.key in programme.issued:
+        programme.interrupted.add(trial.key)
 
 
 @invariant('agency.unknown_controls_share_a_finite_current_body_budget', scope='agency',
