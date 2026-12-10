@@ -354,8 +354,8 @@ class ExistentialStakes:
             cpu = 0.0
             if psutil is not None:
                 try:
-                    # Non-blocking cpu calculation
-                    cpu = psutil.cpu_percent(interval=None) / 100.0
+                    # What competes with her, read without waiting: work at a lower priority yields to her.
+                    cpu = psutil.competing_cpu_percent(interval=None) / 100.0
                 except _EXISTENTIAL_STAKES_RECOVERABLE_ERRORS as e:
                     logger.debug("Failed to read CPU: %s", e)
             

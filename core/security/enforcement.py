@@ -262,13 +262,17 @@ class ResourceMonitor:
             return float(compute.cpu_percent) if compute.cpu_percent_readable else None
         busy = float(compute.cpu_user_seconds) + float(compute.cpu_system_seconds)
         idle = float(compute.cpu_idle_seconds)
-        before, self._cpu_counters_at = self._cpu_counters_at, (busy, idle)
+        yielding = float(getattr(compute, "cpu_yielding_seconds", 0.0) or 0.0)
+        before, self._cpu_counters_at = self._cpu_counters_at, (busy, idle, yielding)
         if before is None:
             return None
         busy_since, idle_since = busy - before[0], idle - before[1]
         if busy_since < 0.0 or idle_since < 0.0 or busy_since + idle_since <= 0.0:
             return None
-        return 100.0 * busy_since / (busy_since + idle_since)
+        # What ran at a lower priority yielded the processors to her, so it is no strain on her (Bryan, 10 December
+        # 2026): a test at nice 19 beside her had raised this to her minimal mode and been felt as damage.
+        competing_since = max(0.0, busy_since - max(0.0, yielding - before[2]))
+        return 100.0 * competing_since / (busy_since + idle_since)
 
     def check_and_report(self) -> dict[str, Any] | None:
         s = self.sample()

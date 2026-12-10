@@ -249,7 +249,8 @@ def _read_compute_pressure_reason() -> str:
         compute = observer.compute()
         if not compute.cpu_percent_readable:
             return f"compute_observation_unavailable_source_{provenance.source.value}"
-        cpu_pct = float(compute.cpu_percent)
+        # Work at a lower priority than hers yields to her, so only what competes with her holds her own work back.
+        cpu_pct = float(compute.competing_cpu_percent)
         max_cpu_pct = _env_float("AURA_BACKGROUND_MAX_CPU_PERCENT", 88.0)
         if cpu_pct >= max_cpu_pct:
             return f"cpu_pressure_{cpu_pct:.1f}_source_{provenance.source.value}"

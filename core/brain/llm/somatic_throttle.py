@@ -84,7 +84,9 @@ class SomaticComputeSentinel:
         ram_pct = 0.0
         hardware_measured = False
         try:
-            cpu_load = psutil.cpu_percent(interval=0) / 100.0
+            # What competes with her for the processors: work at a lower priority yields to her (Bryan, 10 December
+            # 2026). A test run at nice 19 had capped what she thought in the background at 128 tokens.
+            cpu_load = psutil.competing_cpu_percent(interval=0) / 100.0
             ram_pct = psutil.virtual_memory().percent / 100.0
             hardware_measured = True
         except _SOMATIC_THROTTLE_BOUNDARY_ERRORS as e:

@@ -165,6 +165,14 @@ def cpu_percent(
     return value
 
 
+def competing_cpu_percent(interval: float | None = None) -> float:
+    """Processor use by work that competes with her, which is what strains her: work at a lower priority yields to her
+    (core/runtime/cpu_sampler.py). 100 where nothing could be read, as ``cpu_percent`` is."""
+    del interval
+    compute = get_resource_observer().compute()
+    return float(compute.competing_cpu_percent) if compute.cpu_percent_readable else 100.0
+
+
 def cpu_count(logical: bool = True) -> int:
     del logical
     return int(get_resource_observer().compute().cpu_count)
@@ -508,6 +516,7 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "competing_cpu_percent",
     "cpu_count",
     "machine_virtual_memory",
     "cpu_freq",

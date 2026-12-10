@@ -80,3 +80,29 @@ def test_memory_eviction_answers_memory_pressure_only(values, evicts):
     assert monitor._eviction_pressure_present(snapshot) is evicts
     if not evicts:
         assert monitor._eviction_pressure_present(_snapshot(**values, ram_rss_mb=60_000.0))
+
+
+def test_what_runs_at_a_lower_priority_than_hers_is_no_strain_on_her():
+    """Work that yields the processors to her takes nothing she could have had (Bryan, 10 December 2026): a test run at
+    nice 19 beside her read as a strained machine and put her in minimal mode. Only what competes with her is read."""
+    import subprocess
+    import sys
+    import time
+
+    from core.runtime import cpu_sampler
+
+    spin = "import time\nend = time.time() + 4\nwhile time.time() < end: pass"
+    busy = [subprocess.Popen(["nice", "-n", "19", sys.executable, "-c", spin]) for _ in range(2)]
+    try:
+        time.sleep(0.8)
+        cpu_sampler.measured_cpu_percent()
+        yielded_before = cpu_sampler.yielding_cpu_seconds()
+        time.sleep(1.5)
+        host = cpu_sampler.measured_cpu_percent()
+        competing = cpu_sampler.measured_competing_cpu_percent()
+        yielded = cpu_sampler.yielding_cpu_seconds() - yielded_before
+    finally:
+        for b in busy:
+            b.wait()
+    assert yielded > 1.0, "two processes spinning at a lower priority for 1.5 s took well over a second between them"
+    assert host is not None and competing is not None and competing < host

@@ -33,7 +33,9 @@ from typing import Any, Protocol, runtime_checkable
 
 import psutil
 
+from core.runtime.cpu_sampler import measured_competing_cpu_percent as _measured_competing_cpu_percent
 from core.runtime.cpu_sampler import measured_cpu_percent as _measured_cpu_percent
+from core.runtime.cpu_sampler import yielding_cpu_seconds as _yielding_cpu_seconds
 from core.runtime.lockdep import LockRank, checked_lock
 from core.runtime.walks_on_one_thread import done_by_the_walker
 
@@ -354,11 +356,24 @@ class ComputeObservation:
     #: False until this process has taken its first processor reading. The
     #: figure is then 0.0 and means "not read yet", never "idle".
     cpu_percent_measured: bool = True
+    #: Processor use by work that competes with her: ``cpu_percent`` less what runs at a lower priority and yields to
+    #: her (core/runtime/cpu_sampler.py). None where it was not read apart, as on a host declared for a run, and then
+    #: it is ``cpu_percent``: see ``competing_cpu_percent``.
+    cpu_percent_competing: float | None = None
+    #: The processor seconds that work at a lower priority took since this process began reading: what a reader of
+    #: the counters above takes out of their busy time over a period of its own.
+    cpu_yielding_seconds: float = 0.0
 
     @property
     def cpu_percent_readable(self) -> bool:
         """Whether ``cpu_percent`` is a reading rather than a placeholder."""
         return self.available and self.cpu_percent_measured
+
+    @property
+    def competing_cpu_percent(self) -> float:
+        """What strains her: processor use by work that competes with her for the processors. ``cpu_percent`` is what
+        the machine is doing, and says so where she reports it."""
+        return self.cpu_percent if self.cpu_percent_competing is None else self.cpu_percent_competing
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -1242,10 +1257,13 @@ class HostResourceObserver:
                 load_1m = load_5m = load_15m = 0.0
             cpu_times = psutil.cpu_times()
             cpu = _measured_cpu_percent()
+            competing = _measured_competing_cpu_percent() if cpu is not None else None
             return ComputeObservation(
                 provenance=provenance,
                 cpu_percent=0.0 if cpu is None else cpu,
                 cpu_percent_measured=cpu is not None,
+                cpu_percent_competing=competing,
+                cpu_yielding_seconds=_yielding_cpu_seconds(),
                 cpu_count=max(1, int(psutil.cpu_count() or os.cpu_count() or 1)),
                 load_1m=max(0.0, load_1m),
                 load_5m=max(0.0, load_5m),

@@ -32,6 +32,10 @@ class _Loaded:
         return 99.0
 
     @staticmethod
+    def competing_cpu_percent(interval=0):
+        return 99.0
+
+    @staticmethod
     def virtual_memory():
         class _M:
             percent = 99.0

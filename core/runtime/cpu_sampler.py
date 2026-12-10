@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any
 
@@ -48,6 +49,51 @@ def _seed_cpu_counter() -> None:
         logger.debug("CPU counter not seeded: %s", exc)
         return
     _CPU_SAMPLED_AT = time.monotonic()
+    _yielding_seconds_since_last_scan()
+
+
+#: What runs at a lower priority than this process yields the processors to it whenever both want them, so it takes
+#: nothing she could have had. Bryan, 10 December 2026, of host CPU read as her strain: only work that competes with her
+#: counts. Before, a test run at nice 19 beside her read as a machine at 90%, put her in minimal mode, was felt as damage
+#: and capped what she thought in the background at 128 tokens. macOS counts niced time as user time (its host counters
+#: give nice as 0), so what yields is read process by process: about a millisecond for 466 processes on this Mac.
+_YIELDING_SECONDS = 0.0
+_YIELDING_SEEN: dict[tuple[int, float], float] = {}
+_YIELDING_SCANNED_AT = 0.0
+_CPU_COMPETING_LAST_VALUE = 0.0
+
+
+def _yielding_seconds_since_last_scan() -> float:
+    """The processor seconds that processes running at a lower priority than this one took since the last scan. A
+    process first seen running lower is counted from when it began only if it began since then: one turned down since
+    is counted from the next scan, so what competes is never read as less than it was. 0.0 on the first scan."""
+    global _YIELDING_SEEN, _YIELDING_SCANNED_AT
+    try:
+        mine = os.getpriority(os.PRIO_PROCESS, 0)
+    except (AttributeError, OSError) as exc:
+        logger.debug("This process's priority could not be read, so nothing is taken as yielding to it: %s", exc)
+        return 0.0
+    since, first = _YIELDING_SCANNED_AT, not _YIELDING_SCANNED_AT
+    seen: dict[tuple[int, float], float] = {}
+    added = 0.0
+    for process in psutil.process_iter():
+        try:
+            with process.oneshot():
+                if process.nice() <= mine:
+                    continue
+                key = (process.pid, process.create_time())
+                spent = process.cpu_times()
+        # not a failure: a process that has ended, or that this user may not read, is one whose share stays competing.
+        except (psutil.Error, OSError):
+            continue
+        seen[key] = float(spent.user) + float(spent.system)
+        before = _YIELDING_SEEN.get(key)
+        if before is not None:
+            added += max(0.0, seen[key] - before)
+        elif not first and key[1] >= since:
+            added += seen[key]
+    _YIELDING_SEEN, _YIELDING_SCANNED_AT = seen, time.time()
+    return added
 
 
 def _busy_percent(before: Any, after: Any) -> float | None:
@@ -78,16 +124,35 @@ _CPU_SAMPLE_LOCK = checked_lock("resource_observation.cpu_sampler", rank=LockRan
 
 def _read_against_the_snapshot(now: float) -> float | None:
     """A reading over the time since the last snapshot, which then moves here. Called holding the lock."""
-    global _CPU_SAMPLED_AT, _CPU_TIMES_AT, _CPU_LAST_VALUE, _CPU_EVER_MEASURED
+    global _CPU_SAMPLED_AT, _CPU_TIMES_AT, _CPU_LAST_VALUE, _CPU_EVER_MEASURED, _CPU_COMPETING_LAST_VALUE
+    global _YIELDING_SECONDS
     times = psutil.cpu_times()
-    reading = _busy_percent(_CPU_TIMES_AT, times) if _CPU_TIMES_AT is not None else None
+    before = _CPU_TIMES_AT
+    reading = _busy_percent(before, times) if before is not None else None
     if reading is None:
         if _CPU_TIMES_AT is None:
             _CPU_TIMES_AT, _CPU_SAMPLED_AT = times, now
         return None
+    yielded = _yielding_seconds_since_last_scan()
+    _YIELDING_SECONDS += yielded
+    elapsed = float(sum(times)) - float(sum(before))
     _CPU_TIMES_AT, _CPU_SAMPLED_AT = times, now
     _CPU_LAST_VALUE, _CPU_EVER_MEASURED = reading, True
+    _CPU_COMPETING_LAST_VALUE = max(0.0, reading - (100.0 * yielded / elapsed if elapsed > 0.0 else 0.0))
     return reading
+
+
+def measured_competing_cpu_percent() -> float | None:
+    """Processor use by work that competes with this process: all of it but what runs at a lower priority and so
+    yields to it. Read over the same window as ``measured_cpu_percent``, and on her event loop just as that is. None
+    means no reading has been taken yet."""
+    return None if measured_cpu_percent() is None else _CPU_COMPETING_LAST_VALUE
+
+
+def yielding_cpu_seconds() -> float:
+    """The processor seconds taken, since this process began reading them, by processes running at a lower priority
+    than it: what a reader of the host's own counters takes out of their busy time over a period of its own."""
+    return _YIELDING_SECONDS
 
 
 def measured_cpu_percent() -> float | None:

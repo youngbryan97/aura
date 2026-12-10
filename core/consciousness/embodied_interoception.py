@@ -339,7 +339,8 @@ class EmbodiedInteroception:
             if observer is not None:
                 compute = observer.compute()
                 # Not read yet: no new feeling, rather than an idle one.
-                cpu = float(compute.cpu_percent) / 100.0 if compute.cpu_percent_readable else None
+                # What she feels is what competes with her; work at a lower priority yields to her.
+                cpu = float(compute.competing_cpu_percent) / 100.0 if compute.cpu_percent_readable else None
             else:
                 cpu = psutil.cpu_percent(interval=0) / 100.0
             if cpu is None:
