@@ -47,13 +47,26 @@ def test_nobody_named_reaches_nothing(watched):
 
 
 def test_the_chat_hands_each_typed_exchange_over_from_its_post_reply_step():
+    """Read by the parse of the chat's durable post-reply step, not by its wording: the step hands the exchange, who
+    typed it and what she said, and the reply before it where there was one."""
+    import ast
     from pathlib import Path
 
-    source = Path("interface/routes/chat_preflight.py").read_text(encoding="utf-8")
-    step = source[source.index('if not bool(payload.get("experience_recorded")):'):]
-    step = step[: step.index('_mark_chat_turn_memory_log_stage(operation_id, "experience")')]
-    assert "watch_a_typed_exchange, user_id, user_message, aura_response" in step
-    assert 'previous_reply=window[-2].reply if len(window) > 1 else ""' in step
+    tree = ast.parse(Path("interface/routes/chat_preflight.py").read_text(encoding="utf-8"))
+    step = next(node for node in ast.walk(tree)
+                if isinstance(node, ast.AsyncFunctionDef) and node.name == "_run_chat_turn_memory_log_item")
+    handed = [call for call in ast.walk(step) if isinstance(call, ast.Call)
+              and any(isinstance(arg, ast.Name) and arg.id == "watch_a_typed_exchange" for arg in call.args)]
+    assert len(handed) == 1, "the post-reply step hands each typed exchange over once"
+    call = handed[0]
+    given = [arg.id for arg in call.args if isinstance(arg, ast.Name)]
+    assert given[given.index("watch_a_typed_exchange") + 1:] == ["user_id", "user_message", "aura_response"]
+    earlier = next(k.value for k in call.keywords if k.arg == "previous_reply")
+    # The reply before this one, and nothing where this is the first exchange of the window.
+    assert isinstance(earlier, ast.IfExp)
+    assert isinstance(earlier.body, ast.Attribute) and earlier.body.attr == "reply"
+    assert isinstance(earlier.body.value, ast.Subscript) and ast.literal_eval(earlier.body.value.slice) == -2
+    assert ast.literal_eval(earlier.orelse) == ""
 
 
 def test_a_new_session_does_not_inherit_previous_reply_or_change_the_live_dynamics(watched):
