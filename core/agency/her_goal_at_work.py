@@ -295,16 +295,31 @@ def ensure_workspace(record: GoalRecord) -> Path:
 
 
 def _put_back_her_fault_tests(workspace: Path) -> None:
-    """Where the only changes in a workspace are to the tests her loop writes of her faults, put them back as her commit
-    has them: her loop writes each again before it runs it (core/self_modification/faults_she_can_reproduce.py), so a
-    change to one is not an edit of hers. LIVE 27 November 2026 one, written again with its count changed, kept a
-    workspace with a commit of hers on it from being brought up to her source for five hours."""
-    from core.self_modification.faults_she_can_reproduce import FAULT_TESTS
+    """Clear regenerated worktree copies only when every changed byte has a known producer."""
+    from core.self_modification.faults_she_can_reproduce import FAULT_TESTS, faults_heard, name_of, test_source
 
-    changed = _git("status", "--porcelain", "--untracked-files=no", cwd=workspace).stdout.splitlines()
-    paths = [line[3:].strip() for line in changed if line.strip()]
-    if paths and all(Path(path).parent == FAULT_TESTS for path in paths):
-        _git("checkout", "--", *paths, cwd=workspace, effect="workspace")
+    status = _git("status", "--porcelain=v1", "-z", "--untracked-files=no", cwd=workspace)
+    if status.returncode != 0 or not status.stdout.endswith("\0"):
+        return
+    changed = status.stdout[:-1].split("\0")
+    # A staged edit, rename, or deletion is a workspace change in its own right.
+    if any(not row.startswith(" M ") for row in changed):
+        return
+    paths = [row[3:] for row in changed]
+    if any(Path(path).parent != FAULT_TESTS for path in paths):
+        return
+    faults = {name_of(fault): fault for fault in faults_heard()}
+    for relative in paths:
+        path = workspace / relative
+        fault = faults.get(path.name)
+        if fault is None or path.is_symlink():
+            return
+        try:
+            if path.read_bytes() != test_source(fault).encode("utf-8"):
+                return
+        except OSError:
+            return
+    _git("checkout", "--", *paths, cwd=workspace, effect="workspace")
 
 
 def _bring_it_up_to_the_source(record: GoalRecord) -> None:

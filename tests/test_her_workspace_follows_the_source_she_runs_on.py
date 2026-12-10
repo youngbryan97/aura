@@ -6,6 +6,8 @@ moved past could never be taken: her workspaces of 9 November 2026 sat under a s
 """
 from __future__ import annotations
 
+import pytest
+
 from core.agency import her_goal_at_work as work
 from tests.test_her_goal_is_worked_by_her import GOAL, _git, her_source  # noqa: F401
 
@@ -62,3 +64,35 @@ def test_an_edit_that_cannot_be_carried_leaves_it_where_it_was_and_says_why(her_
     work.ensure_workspace(record)
     assert record.base == base and "return 2" in (record.workspace / "core" / "notes.py").read_text()
     assert "could not be brought up" in record.said[-1]["words"]
+
+
+@pytest.mark.parametrize("change", ["generated", "manual", "staged", "deleted"])
+def test_refresh_preserves_every_change_except_an_exact_unstaged_regeneration(her_source, monkeypatch, change):
+    from core.self_modification import faults_she_can_reproduce as heard
+    from tests.test_every_fault_she_heard_gets_its_turn import _fault
+
+    record = _a_workspace(her_source)
+    fault = _fault("core/notes.py")
+    relative = heard.FAULT_TESTS / heard.name_of(fault)
+    path = record.workspace / relative
+    path.parent.mkdir(parents=True)
+    old = "# The version on her draft.\n"
+    path.write_text(old)
+    _git("add", relative.as_posix(), cwd=record.workspace)
+    _git(*_COMMIT, "her fault test", cwd=record.workspace)
+    monkeypatch.setattr(heard, "faults_heard", lambda: [fault])
+
+    if change == "deleted":
+        path.unlink()
+    else:
+        current = heard.test_source(fault) if change != "manual" else "# A separate manual edit.\n"
+        path.write_text(current)
+        if change == "staged":
+            _git("add", relative.as_posix(), cwd=record.workspace)
+    work._put_back_her_fault_tests(record.workspace)
+    if change == "deleted":
+        assert not path.exists()
+    else:
+        assert path.read_text() == (old if change == "generated" else current)
+    staged = _git("diff", "--cached", "--name-only", cwd=record.workspace)
+    assert bool(staged) is (change == "staged")
