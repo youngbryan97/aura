@@ -63,6 +63,8 @@ def search_valued_procedure_plans(
     *,
     eligible: Collection[str] | None = None,
     backends: Mapping[Backend, BackendExecutor] | None = None,
+    state_sources: Mapping[str, frozenset[str]] | None = None,
+    require_owned_inputs: bool = False,
     max_steps: int,
     max_expansions: int,
     max_plans: int,
@@ -74,7 +76,8 @@ def search_valued_procedure_plans(
     identity. Search and ranking neither open nor resolve outcome receipts.
     """
     search = plan_procedure_candidates(registry, state, requirements, eligible=eligible, backends=backends,
-        max_steps=max_steps, max_expansions=max_expansions, max_plans=max_plans)
+        max_steps=max_steps, max_expansions=max_expansions, max_plans=max_plans,
+        state_sources=state_sources, require_owned_inputs=require_owned_inputs)
     return ValuedProcedureSearch(search, rank_procedure_plans(registry,
         tuple(plan for plan in search.plans if plan.procedure_ids), values, situation=situation))
 

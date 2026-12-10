@@ -282,6 +282,85 @@ def test_already_satisfied_goal_is_rechecked_against_execution_state():
     assert not execute_procedure_plan(registry, plan, {}, backends={}).completed
 
 
+def test_owned_search_finds_a_producer_for_a_prefilled_but_unowned_dependency():
+    from core.runtime.evidence_ancestry import MODEL_ROOT
+
+    registry = ProcedureRegistry()
+    measure = _register(
+        registry, "read the measurement", (Precondition("record", "integer"),),
+        (Effect("measurement", "integer"),),
+    )
+    compute = _register(
+        registry, "sum two readings", (Precondition("measurement", "integer"),),
+        (Effect("result", "integer"),), backend=Backend.FLOOR,
+    )
+    initial = {"record": 7, "measurement": 900, "result": 1800}
+    goal = (Precondition("result", "integer"),)
+    source = frozenset({"readings:admitted"})
+    roots = {"record": source, "measurement": frozenset({MODEL_ROOT}), "result": frozenset({MODEL_ROOT})}
+    plan = _plan(registry, initial, goal, state_sources=roots, require_owned_inputs=True)
+    assert plan.procedure_ids == (measure.procedure_id, compute.procedure_id)
+    assert _plan(registry, initial, goal).reason == "already_satisfied"
+    measured = []
+
+    def read(_procedure, state, _context):
+        measured.append("measure")
+        return BackendResult({"measurement": state["record"]})
+
+    def calculate(_procedure, state, _context):
+        measured.append("calculate")
+        return BackendResult({"result": 2 * state["measurement"]})
+
+    backends = {Backend.TOOL: read, Backend.FLOOR: calculate}
+    no_custody = execute_procedure_plan(registry, plan, initial, backends=backends)
+    assert not no_custody.completed and not measured
+    result = execute_procedure_plan(registry, plan, initial, backends=backends, state_sources=roots)
+    assert result.completed and measured == ["measure", "calculate"]
+    assert result.execution.resulting_state["result"] == 14
+    assert result.execution.state_sources["result"] == source
+
+
+def test_owned_frontier_distinguishes_uncorroborated_unknown_and_refuting_inputs():
+    from core.cognition.procedure_planning import plan_procedure_candidates
+    from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
+
+    registry = ProcedureRegistry()
+    requirement = Precondition("cycles", "integer", 5)
+    good = {"cycles": frozenset({"sensor:counter"})}
+
+    def search(state, sources):
+        return plan_procedure_candidates(
+            registry, state, (requirement,), max_steps=1, max_expansions=1, max_plans=1,
+            state_sources=sources, require_owned_inputs=True,
+        )
+
+    missing = search({}, good)
+    assert missing.frontier[0].obstructions[0].state == "unobserved"
+    assert missing.missing_observations() == (requirement,)
+    for roots in (frozenset(), frozenset({MODEL_ROOT}), frozenset({UNKNOWN_ROOT})):
+        unsupported = search({"cycles": 5}, {"cycles": roots})
+        assert not unsupported.plans
+        assert unsupported.frontier[0].obstructions[0].state == "unowned"
+        assert unsupported.missing_observations() == (requirement,)
+    contradiction = search({"cycles": 4}, good)
+    assert contradiction.frontier[0].obstructions[0].state == "incompatible"
+    assert not contradiction.missing_observations()
+    observed, = search({"cycles": 5}, good).plans
+    assert observed.reason == "already_satisfied"
+    assert not execute_procedure_plan(registry, observed, {"cycles": 5}, backends={}).completed
+
+
+def test_owned_negative_requirement_needs_an_observation_of_absence():
+    registry = ProcedureRegistry()
+    goal = (Precondition("object", "string", negated=True),)
+    initial = {"object": None}
+    assert not _plan(registry, initial, goal, require_owned_inputs=True).found
+    roots = {"object": frozenset({"survey:sealed"})}
+    plan = _plan(registry, initial, goal, state_sources=roots, require_owned_inputs=True)
+    assert plan.reason == "already_satisfied"
+    assert execute_procedure_plan(registry, plan, initial, backends={}, state_sources=roots).completed
+
+
 def test_owned_procedure_chain_delegates_only_declared_inputs_and_retains_actual_writers(tmp_path):
     from core.runtime.evidence_ancestry import MODEL_ROOT
 

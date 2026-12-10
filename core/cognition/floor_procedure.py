@@ -9,7 +9,15 @@ from typing import Any
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
-from core.cognition.procedure import Backend, Effect, Precondition, Procedure, ProcedureRegistry, Reversibility, Signature
+from core.cognition.procedure import (
+    Backend,
+    Effect,
+    Precondition,
+    Procedure,
+    ProcedureRegistry,
+    Reversibility,
+    Signature,
+)
 from core.cognition.procedure_execution import BackendResult
 from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, observed_roots
@@ -82,12 +90,12 @@ def analyze_observed_floor_problem(
     initial = {FLOOR_REQUEST: request.model_dump(mode="python", by_alias=True)}
     goal = Precondition(FLOOR_RESULT, "mapping")
     backends = {Backend.FLOOR: partial(floor_analysis_backend, memory=memory)}
+    sources = {FLOOR_REQUEST: roots}
     plan = plan_procedure(registry, initial, (goal,), eligible=(procedure.procedure_id,),
-                          backends=backends, max_steps=1, max_expansions=1)
+                          backends=backends, max_steps=1, max_expansions=1,
+                          state_sources=sources, require_owned_inputs=True)
     worked = execute_procedure_plan(
-        registry, plan, initial, backends=backends, closed_types=True,
-        state_sources={FLOOR_REQUEST: roots},
-        require_owned_inputs=True,
+        registry, plan, initial, backends=backends, closed_types=True, state_sources=sources,
     )
     if worked.execution is None:
         unprovided = ", ".join(item.key for item in plan.requirements_without_provider())

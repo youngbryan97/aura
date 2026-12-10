@@ -48,6 +48,7 @@ class ProcedurePlan:
     execution_bindings: tuple[tuple, ...] | None = None
     frontier: tuple[ProcedureFrontier, ...] = ()
     frontier_truncated: bool = False
+    require_owned_inputs: bool = False
 
     def requirements_without_provider(self) -> tuple[Precondition, ...]:
         """Read unsupported observables from the retained planning frontier."""
@@ -90,9 +91,10 @@ class ProcedurePlanSearch:
     frontier_truncated: bool = False
 
     def missing_observations(self) -> tuple[Precondition, ...]:
-        """Expose unknown inputs of partial plans to an admitted observing caller."""
+        """Expose inputs that still need an observation from an admitted source."""
         return tuple(item for _, item in _canonical([
-            need.requirement for path in self.frontier for need in path.obstructions if need.state == "unobserved"
+            need.requirement for path in self.frontier for need in path.obstructions
+            if need.state in {"unobserved", "unowned"}
         ]))
 
     def requirements_without_provider(self) -> tuple[Precondition, ...]:
@@ -107,7 +109,7 @@ class ProcedurePlanSearch:
 @dataclass(frozen=True, slots=True)
 class ProcedureObstruction:
     requirement: Precondition
-    state: Literal["unobserved", "incompatible"]
+    state: Literal["unobserved", "unowned", "incompatible"]
     providers: tuple[str, ...] = ()
     unavailable_providers: tuple[str, ...] = ()
 
@@ -175,6 +177,25 @@ def _regress(
     return before, tuple(obligations)
 
 
+def _owned_sources(
+    state_sources: Mapping[str, frozenset[str]] | None, require_owned_inputs: bool,
+) -> Mapping[str, frozenset[str]] | None:
+    if type(require_owned_inputs) is not bool:
+        raise ValueError("owned input mode must be boolean")
+    return (state_sources or {}) if require_owned_inputs else None
+
+
+def _satisfies(
+    requirement: Precondition,
+    state: Mapping[str, Any],
+    owned_sources: Mapping[str, frozenset[str]] | None,
+) -> bool:
+    return (
+        (owned_sources is None or _known_non_model_roots(owned_sources.get(requirement.key)))
+        and requirement.satisfied_by(state)
+    )
+
+
 def plan_procedure(
     registry: ProcedureRegistry,
     state: Mapping[str, Any],
@@ -182,22 +203,26 @@ def plan_procedure(
     *,
     eligible: Collection[str] | None = None,
     backends: Mapping[Backend, BackendExecutor] | None = None,
+    state_sources: Mapping[str, frozenset[str]] | None = None,
+    require_owned_inputs: bool = False,
     max_steps: int,
     max_expansions: int,
 ) -> ProcedurePlan:
     """Backward dependency search, with explicit caller-owned work bounds.
 
     Shorter plans are considered first, then the registry's measured values.
-    Only compatible declared effects advance search. A computed value carries
-    an explicit equality obligation until execution observes it.
+    Only compatible declared effects advance search. Ownership applies to the
+    initial goal and every required input. A computed value carries an
+    equality obligation until execution observes it.
     No match is a statement about this finite search, not general inability.
     """
 
     search = _search_procedure_plans(registry, state, requirements, eligible=eligible, backends=backends,
-        max_steps=max_steps, max_expansions=max_expansions, max_plans=1, distinct_paths=False)
+        max_steps=max_steps, max_expansions=max_expansions, max_plans=1, distinct_paths=False,
+        state_sources=state_sources, require_owned_inputs=require_owned_inputs)
     return search.plans[0] if search.plans else ProcedurePlan(
         search.requirements, (), False, search.expanded, search.reason, frontier=search.frontier,
-        frontier_truncated=search.frontier_truncated,
+        frontier_truncated=search.frontier_truncated, require_owned_inputs=require_owned_inputs,
     )
 
 
@@ -208,6 +233,8 @@ def plan_procedure_candidates(
     *,
     eligible: Collection[str] | None = None,
     backends: Mapping[Backend, BackendExecutor] | None = None,
+    state_sources: Mapping[str, frozenset[str]] | None = None,
+    require_owned_inputs: bool = False,
     max_steps: int,
     max_expansions: int,
     max_plans: int,
@@ -219,7 +246,8 @@ def plan_procedure_candidates(
     reported separately from exhausting the dependency frontier.
     """
     return _search_procedure_plans(registry, state, requirements, eligible=eligible, backends=backends,
-        max_steps=max_steps, max_expansions=max_expansions, max_plans=max_plans, distinct_paths=True)
+        max_steps=max_steps, max_expansions=max_expansions, max_plans=max_plans, distinct_paths=True,
+        state_sources=state_sources, require_owned_inputs=require_owned_inputs)
 
 
 def _search_procedure_plans(
@@ -233,7 +261,10 @@ def _search_procedure_plans(
     max_expansions: int,
     max_plans: int,
     distinct_paths: bool,
+    state_sources: Mapping[str, frozenset[str]] | None,
+    require_owned_inputs: bool,
 ) -> ProcedurePlanSearch:
+    owned_sources = _owned_sources(state_sources, require_owned_inputs)
     if type(max_steps) is not int or max_steps < 0:
         raise ValueError("max_steps must be a nonnegative integer")
     if type(max_expansions) is not int or max_expansions < 1:
@@ -246,9 +277,10 @@ def _search_procedure_plans(
     initial = _canonical(requested)
     if contradictory_preconditions(requested):
         return ProcedurePlanSearch(requested, (), 0, True, "contradictory_requirements")
-    if all(item.satisfied_by(state) for item in requested):
-        return ProcedurePlanSearch(requested,
-            (ProcedurePlan(requested, (), True, 0, "already_satisfied"),), 0, True, "already_satisfied")
+    if all(_satisfies(item, state, owned_sources) for item in requested):
+        satisfied = ProcedurePlan(requested, (), True, 0, "already_satisfied",
+                                  require_owned_inputs=require_owned_inputs)
+        return ProcedurePlanSearch(requested, (satisfied,), 0, True, "already_satisfied")
     allowed = frozenset(eligible) if eligible is not None else None
     available = (
         registry.procedures(refresh=True) if allowed is None
@@ -289,11 +321,17 @@ def _search_procedure_plans(
             return
         missing = []
         for _, item in needed:
-            if item.satisfied_by(state):
+            if _satisfies(item, state, owned_sources):
                 continue
+            if item.key not in state:
+                obstruction = "unobserved"
+            elif owned_sources is not None and not _known_non_model_roots(owned_sources.get(item.key)):
+                obstruction = "unowned"
+            else:
+                obstruction = "incompatible"
             providers = tuple(identity for identity, effect in by_effect.get(item.key, ()) if _effect_may_meet(effect, item))
             missing.append(ProcedureObstruction(
-                item, "incompatible" if item.key in state else "unobserved",
+                item, obstruction,
                 tuple(identity for identity in providers if identity in executable),
                 tuple(identity for identity in providers if identity not in executable),
             ))
@@ -327,14 +365,14 @@ def _search_procedure_plans(
             canonical = _canonical(requirements_before)
             path = (procedure.procedure_id, *suffix)
             pending_observations = (*added_obligations, *obligations)
-            if all(item.satisfied_by(state) for _, item in canonical):
+            if all(_satisfies(item, state, owned_sources) for _, item in canonical):
                 bindings = tuple(registry.plan_binding(identity) for identity in path)
                 if None in bindings:
                     continue
                 plans.append(ProcedurePlan(
                     requested, path, True, expanded,
                     "value_observation_required" if pending_observations else "dependencies_satisfied",
-                    pending_observations, bindings,
+                    pending_observations, bindings, require_owned_inputs=require_owned_inputs,
                 ))
                 if len(plans) >= max_plans:
                     return result(False, "plan_limit")
@@ -393,13 +431,13 @@ def execute_procedure_plan(
         raise ValueError("closed type mode must be boolean")
     if type(require_owned_inputs) is not bool:
         raise ValueError("owned input mode must be boolean")
+    require_owned_inputs = require_owned_inputs or plan.require_owned_inputs
     if not plan.requirements:
         raise ValueError("a task needs nonempty typed requirements")
 
     def established(values: Mapping[str, Any], sources: Mapping[str, frozenset[str]] | None) -> bool:
-        return all(item.satisfied_by(values) and (
-            not require_owned_inputs or _known_non_model_roots((sources or {}).get(item.key))
-        ) for item in plan.requirements)
+        owned_sources = _owned_sources(sources, require_owned_inputs)
+        return all(_satisfies(item, values, owned_sources) for item in plan.requirements)
     if closed_types:
         for item in plan.requirements:
             validate_structural_declaration(item.kind, item.equals)
