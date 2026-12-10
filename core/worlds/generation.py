@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, TypedDict, cast
 
@@ -139,8 +140,30 @@ class WorldBlueprint:
             restitution=0.3,
             friction=0.8,
         ))
-        heights = np.asarray(self.heightfield, dtype=np.float64)
+        for body in self.terrain_bodies(terrain_columns=terrain_columns):
+            world.add_body(body)
+        for entity in self.entities:
+            shape = str(entity.get("shape", "sphere"))
+            body = Body(
+                body_id=str(entity["entity_id"]),
+                shape=shape,
+                position=entity["position"],
+                velocity=np.zeros(3, dtype=np.float64),
+                mass=float(entity.get("mass", 1.0)),
+                radius=float(entity.get("radius", 0.4)),
+                half_extents=entity.get("half_extents", (0.4, 0.4, 0.4)),
+                restitution=float(entity.get("restitution", 0.4)),
+                friction=float(entity.get("friction", 0.5)),
+                rolling_resistance=float(entity.get("rolling_resistance", 0.0)),
+            )
+            world.add_body(body)
+        return world
+
+
+    def terrain_bodies(self, *, terrain_columns: int = 8) -> Iterator[Body]:
+        """Realize the sampled terrain mesh used by simulation and sculpting."""
         columns = max(1, min(int(terrain_columns), self.size))
+        heights = np.asarray(self.heightfield, dtype=np.float64)
         cell = self.size / columns
         for i in range(columns):
             for j in range(columns):
@@ -149,7 +172,7 @@ class WorldBlueprint:
                 height = float(heights[sample_x, sample_y])
                 if height < 0.05:
                     continue
-                world.add_body(Body(
+                yield Body(
                     body_id=f"terrain_{i}_{j}",
                     shape="box",
                     position=np.array(
@@ -168,23 +191,8 @@ class WorldBlueprint:
                     ),
                     restitution=0.2,
                     friction=0.9,
-                ))
-        for entity in self.entities:
-            shape = str(entity.get("shape", "sphere"))
-            body = Body(
-                body_id=str(entity["entity_id"]),
-                shape=shape,
-                position=entity["position"],
-                velocity=np.zeros(3, dtype=np.float64),
-                mass=float(entity.get("mass", 1.0)),
-                radius=float(entity.get("radius", 0.4)),
-                half_extents=entity.get("half_extents", (0.4, 0.4, 0.4)),
-                restitution=float(entity.get("restitution", 0.4)),
-                friction=float(entity.get("friction", 0.5)),
-                rolling_resistance=float(entity.get("rolling_resistance", 0.0)),
-            )
-            world.add_body(body)
-        return world
+                    terrain_column=True,
+                )
 
 
 def generate_world(

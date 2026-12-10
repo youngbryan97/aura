@@ -154,6 +154,17 @@ class HostedWorld:
             created_at=float(payload.get("created_at", time.time())),
         )
         world.updated_at = float(payload.get("updated_at", world.created_at))
+        # Older saves have no terrain metadata. Recover only the generated
+        # columns whose recorded geometry matches their blueprint realization.
+        rows = {str(row["body_id"]): row for row in payload["physics"].get("bodies", [])}
+        legacy = {body_id for body_id, row in rows.items() if "terrain_column" not in row}
+        if legacy:
+            for column in world.blueprint.terrain_bodies():
+                body = world.physics.bodies.get(column.body_id)
+                if (column.body_id in legacy and body is not None and body.is_static and body.shape == "box"
+                        and not body.oriented and np.array_equal(body.position, column.position)
+                        and np.array_equal(body.half_extents, column.half_extents)):
+                    body.terrain_column = True
         agent_rows = payload.get("agents") or {}
         if not isinstance(agent_rows, dict):
             raise PhysicsError("hosted world agents must be an object")
@@ -586,38 +597,12 @@ class WorldHost:
     def _rebuild_terrain(self, world: HostedWorld) -> None:
         """Re-derive terrain colliders from the (possibly sculpted)
         heightfield, matching the blueprint realization sampling."""
-        terrain_ids = [
-            key for key in world.physics.bodies if key.startswith("terrain_")
-        ]
-        columns = max(
-            (int(key.split("_")[1]) for key in terrain_ids), default=7
-        ) + 1
-        for key in terrain_ids:
-            world.physics.remove_body(key)
-        heights = np.asarray(world.blueprint.heightfield, dtype=np.float64)
-        size = world.blueprint.size
-        cell = size / columns
-        for i in range(columns):
-            for j in range(columns):
-                sample_x = min(int((i + 0.5) * cell), size - 1)
-                sample_y = min(int((j + 0.5) * cell), size - 1)
-                height = float(heights[sample_x, sample_y])
-                if height < 0.05:
-                    continue
-                world.physics.add_body(Body(
-                    body_id=f"terrain_{i}_{j}",
-                    shape="box",
-                    position=np.array([
-                        (i + 0.5) * cell - size / 2.0,
-                        (j + 0.5) * cell - size / 2.0,
-                        height / 2.0,
-                    ]),
-                    velocity=np.array([0.0, 0.0, 0.0]),
-                    mass=0.0,
-                    half_extents=np.array([cell / 2.0, cell / 2.0, max(height / 2.0, 1e-3)]),
-                    restitution=0.2,
-                    friction=0.9,
-                ))
+        terrain = [body for body in world.physics.bodies.values() if body.terrain_column]
+        columns = round(world.blueprint.size / (2 * terrain[0].half_extents[0])) if terrain else 8
+        for body in terrain:
+            world.physics.remove_body(body.body_id)
+        for body in world.blueprint.terrain_bodies(terrain_columns=columns):
+            world.physics.add_body(body)
 
     async def set_environment(self, world_id: str, *, gravity: float) -> dict[str, Any]:
         """World-level choices: gravity from near-weightless to heavy."""

@@ -184,6 +184,24 @@ into blueprint simulations. MuJoCo uses its own contact dynamics, so a matching
 scan establishes agreement about the observed geometry at that tick.
 [MuJoCo's ray and geometry APIs](https://mujoco.readthedocs.io/en/stable/APIreference/APIfunctions.html#ray-casting).
 
+### Walking through a realized scene
+
+Embodied navigation checks the realized terrain and the current static
+colliders, including authored structures. It tests the whole sphere along
+a candidate walking segment, including changes in support at terrain
+boundaries, and rechecks the segment before cutting a waypoint. Spheres,
+axis-aligned boxes, and rotated boxes use their actual dimensions. The
+planner stays inside the generated world's coordinate frame and takes
+the requested point as the final vertex. The physics controller still
+has to reach that point within its own tick budget.
+
+A test reaches its target by going around an authored rotated wall.
+Replacing it with a wall across the full width closes the route before
+any movement ticks are spent. Separate checks distinguish room beneath
+an overhang from an obstacle that clips the body off the centerline.
+These checks cover static walking geometry. Moving obstacles and jumps
+need their own transition and observation contracts.
+
 ## Sources
 
 - Schaul, T. (2013). A video game description language for model-based or

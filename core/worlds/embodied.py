@@ -11,8 +11,7 @@ failure honestly.
 
 Everything stays deterministic: rays are exact analytic intersections,
 locomotion is force-based through the same physics step as every other
-body, and A* runs on the blueprint heightfield with a fixed expansion
-order.
+body, and A* checks walking edges against the realized static scene.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ import heapq
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any
 
 import numpy as np
@@ -28,6 +28,7 @@ import numpy as np
 from core.cognition.swept_boxes import ray_box_distance
 from core.worlds.generation import WorldBlueprint
 from core.worlds.physics import Body, PhysicsError, PhysicsWorld
+from core.worlds.walking_geometry import WalkingGeometry
 
 AGENT_RADIUS = 0.45
 AGENT_MASS = 60.0
@@ -41,7 +42,6 @@ _GRASP_MAX_MASS = 20.0
 _MAX_WALK_TICKS = 6_000
 _MAX_NAV_TICKS = 36_000  # 5 simulated minutes at 120 Hz
 _WAYPOINT_RADIUS = 0.6
-_MAX_CLIMB = 1.25  # traversable height step between grid cells
 
 
 @dataclass
@@ -340,65 +340,93 @@ class EmbodiedAgent:
     def plan_path(
         self, target_xy: tuple[float, float], *, checkpoint: Callable[[], None] | None = None,
     ) -> list[tuple[float, float]] | None:
-        """A* over the blueprint heightfield with a climb constraint.
-        Returns world-frame waypoints, or None when unreachable."""
+        """Return walking waypoints checked against the current static scene."""
+        return self._plan_path(target_xy, WalkingGeometry(self.world, self.body), checkpoint=checkpoint)
+
+    def _plan_path(
+        self, target_xy: tuple[float, float], geometry: WalkingGeometry, *, checkpoint: Callable[[], None] | None,
+    ) -> list[tuple[float, float]] | None:
         if self.blueprint is None:
             raise PhysicsError("navigation needs a generated world (no blueprint)")
-        heights = np.asarray(self.blueprint.heightfield, dtype=np.float64)
         size = self.blueprint.size
         target = np.asarray(target_xy, dtype=np.float64)
         if target.shape != (2,) or not np.all(np.isfinite(target)):
             raise PhysicsError("navigation target must be a finite 2-vector")
-        lower = -size / 2.0
-        upper = size / 2.0
-        if not lower <= target[0] < upper or not lower <= target[1] < upper:
+        lower, upper = -size / 2.0, size / 2.0
+        if not (lower <= target[0] < upper and lower <= target[1] < upper):
             raise PhysicsError(f"navigation target must lie inside world bounds [{lower}, {upper})")
+        here = float(self.body.position[0]), float(self.body.position[1])
+        wanted = float(target[0]), float(target[1])
+        if not (lower <= here[0] < upper and lower <= here[1] < upper):
+            return None
 
-        def to_grid(x: float, y: float) -> tuple[int, int]:
-            return (
-                int(np.clip(x + size / 2.0, 0, size - 1)),
-                int(np.clip(y + size / 2.0, 0, size - 1)),
-            )
+        def to_grid(point: tuple[float, float]) -> tuple[int, int]:
+            return int(point[0] - lower), int(point[1] - lower)
 
-        def to_world(i: int, j: int) -> tuple[float, float]:
-            return (i - size / 2.0 + 0.5, j - size / 2.0 + 0.5)
+        first, last = to_grid(here), to_grid(wanted)
+        # The measured start and requested end have their own vertices.
+        # This allows a detour even when a small obstacle divides one cell.
+        start, goal = (-1, 0), (-1, 1)
 
-        start = to_grid(float(self.body.position[0]), float(self.body.position[1]))
-        goal = to_grid(float(target_xy[0]), float(target_xy[1]))
-        frontier: list[tuple[float, tuple[int, int]]] = [(0.0, start)]
-        came_from: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
-        cost: dict[tuple[int, int], float] = {start: 0.0}
+        def position(cell: tuple[int, int]) -> tuple[float, float]:
+            if cell == start:
+                return here
+            if cell == goal:
+                return wanted
+            return cell[0] + lower + 0.5, cell[1] + lower + 0.5
+
+        @cache
+        def support(cell: tuple[int, int]) -> float:
+            return geometry.support(position(cell))
+
+        def nearby(cell: tuple[int, int]) -> list[tuple[int, int]]:
+            i, j = cell
+            return [(x, y) for x, y in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1))
+                    if 0 <= x < size and 0 <= y < size]
+
+        finish = {last, *nearby(last)}
+        frontier = [(math.dist(here, wanted), 0.0, start)]
+        came_from: dict[tuple[int, int], tuple[int, int]] = {}
+        cost = {start: 0.0}
         while frontier:
             if checkpoint is not None:
                 checkpoint()
-            _, current = heapq.heappop(frontier)
+            _, paid, current = heapq.heappop(frontier)
+            if paid != cost[current]:
+                continue
             if current == goal:
                 break
-            ci, cj = current
-            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                ni, nj = ci + di, cj + dj
-                if not (0 <= ni < size and 0 <= nj < size):
+            if current == start:
+                neighbors = [first, *nearby(first)]
+                if first in finish:
+                    neighbors.insert(0, goal)
+            else:
+                neighbors = nearby(current)
+                if current in finish:
+                    neighbors.insert(0, goal)
+            a = position(current)
+            for neighbor in neighbors:
+                b = position(neighbor)
+                horizontal = math.dist(a, b)
+                if paid + horizontal >= cost.get(neighbor, math.inf):
                     continue
-                climb = abs(float(heights[ni, nj]) - float(heights[ci, cj]))
-                if climb > _MAX_CLIMB:
+                climb = geometry.crossing(a, b, support(current), support(neighbor))
+                if climb is None:
                     continue
-                new_cost = cost[current] + 1.0 + climb
-                neighbor = (ni, nj)
-                if neighbor not in cost or new_cost < cost[neighbor]:
-                    cost[neighbor] = new_cost
-                    heuristic = abs(goal[0] - ni) + abs(goal[1] - nj)
-                    heapq.heappush(frontier, (new_cost + heuristic, neighbor))
-                    came_from[neighbor] = current
+                new_cost = paid + horizontal + climb
+                if new_cost >= cost.get(neighbor, math.inf):
+                    continue
+                cost[neighbor] = new_cost
+                came_from[neighbor] = current
+                heapq.heappush(frontier, (new_cost + math.dist(b, wanted), new_cost, neighbor))
         if goal not in came_from:
             return None
-        path: list[tuple[float, float]] = []
-        node: tuple[int, int] | None = goal
-        while node is not None:
-            path.append(to_world(*node))
+        path = []
+        node = goal
+        while node != start:
+            path.append(position(node))
             node = came_from[node]
-        path.reverse()
-        path[-1] = (float(target[0]), float(target[1]))
-        return path
+        return path[::-1]
 
     def navigate_to(
         self,
@@ -419,7 +447,8 @@ class EmbodiedAgent:
         tolerance = float(tolerance)
         if not math.isfinite(tolerance) or not 0.0 < tolerance <= 10.0:
             raise PhysicsError("navigation tolerance must be finite and in (0, 10]")
-        path = self.plan_path(target_xy, checkpoint=checkpoint)
+        geometry = WalkingGeometry(self.world, self.body)
+        path = self._plan_path(target_xy, geometry, checkpoint=checkpoint)
         if path is None:
             result = {"status": "no_path", "target": list(target_xy), "ticks_used": 0}
             self.state.last_navigation = result
@@ -448,6 +477,10 @@ class EmbodiedAgent:
                 and float(np.linalg.norm(position - np.array(path[waypoint_index])))
                 < _WAYPOINT_RADIUS
             ):
+                following = path[waypoint_index + 1]
+                a = float(position[0]), float(position[1])
+                if geometry.crossing(a, following, geometry.support(a), geometry.support(following)) is None:
+                    break
                 waypoint_index += 1
             self._approach_tick(np.asarray(path[waypoint_index]))
             ticks_used += 1

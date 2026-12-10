@@ -264,9 +264,10 @@ def test_navigation_reaches_target_on_generated_terrain():
 
 def test_navigation_reports_no_path_honestly():
     blueprint = generate_world(5, size=16, theme="plains")
-    # Wall off the target with an impassable synthetic cliff.
+    # The generated mesh samples alternate rows at this resolution.
+    # Put the cliff in a column that exists in the realized world.
     for row in range(16):
-        blueprint.heightfield[10][row] = 50.0
+        blueprint.heightfield[11][row] = 50.0
     world = blueprint.to_physics_world()
     agent = EmbodiedAgent.spawn(world, blueprint, position=(0, 0, AGENT_RADIUS + 0.2))
     outcome = agent.navigate_to((6.5, 0.0), max_ticks=2000)
@@ -449,3 +450,40 @@ async def test_world_forge_cross_checks_the_realized_scene_without_mutating_it(h
     assert ray["hit"]["body_id"] == ray["reference_hit"]["body_id"] == "screen"
     assert ray["hit"]["distance"] == pytest.approx(1.87, abs=1e-5)
     assert world.physics.state_digest() == original and len(world.journal) == journal_size
+
+
+def test_navigation_uses_rotated_structures_in_the_current_world():
+    from core.worlds.generation import WorldBlueprint
+
+    world = _flat_world()
+    blueprint = WorldBlueprint(1, 8, "flat", [[0.0] * 8 for _ in range(8)], [], [-2.0, 0.0, 0.0])
+    agent = EmbodiedAgent.spawn(world, blueprint)
+    goal = (2.0, 0.0)
+    world.add_body(Body(
+        "slanted", "box", (0, 0, 1), (0, 0, 0), mass=0.0, half_extents=(0.08, 1.1, 1.0),
+        oriented=True, orientation=(math.cos(0.18), 0, 0, math.sin(0.18)),
+    ))
+    path = agent.plan_path(goal)
+    assert path is not None and path[-1] == goal
+    assert max(abs(y) for _, y in path) > 1.1
+    result = agent.navigate_to(goal, tolerance=0.08, max_ticks=1200)
+    assert result["status"] == "reached", result
+    world.remove_body("slanted")
+    # With a wall joining the outer limits, the solver cannot go around the
+    # sides through adjacent space outside the world's coordinate frame.
+    world.add_body(Body("wall", "box", (0, 0, 1), (0, 0, 0), mass=0.0, half_extents=(0.08, 4, 1)))
+    blocked = agent.navigate_to((-2, 0), tolerance=0.08, max_ticks=1200)
+    assert blocked["status"] == "no_path" and blocked["ticks_used"] == 0
+
+
+def test_clearance_checks_the_footprint_and_leaves_room_beneath_overhangs():
+    from core.worlds.walking_geometry import WalkingGeometry
+
+    world = _flat_world()
+    agent = _spawned(world)
+    world.add_body(Body("raised", "box", (1, 0, 1.5), (0, 0, 0), mass=0, half_extents=(0.3, 1, 0.2)))
+    world.add_body(Body("round", "sphere", (1, 1.4, 0.45), (0, 0, 0), mass=0, radius=0.2))
+    geometry = WalkingGeometry(world, agent.body)
+    assert geometry.crossing((0, 0), (2, 0), 0, 0) == 0.0
+    assert geometry.crossing((0, 1), (2, 1), 0, 0) is None
+    assert geometry.crossing((1, 1.4), (1, 1.4), 0, 0) is None

@@ -95,6 +95,7 @@ class Body:
     angular_velocity: np.ndarray = field(default_factory=lambda: np.zeros(3))
     sleeping: bool = False
     still_ticks: int = 0
+    terrain_column: bool = False
 
     def __post_init__(self) -> None:
         if self.shape not in {"sphere", "box", "plane"}:
@@ -104,6 +105,8 @@ class Body:
         self.half_extents = _vec(self.half_extents, "half_extents")
         if self.mass < 0.0 or not math.isfinite(self.mass):
             raise PhysicsError("mass must be >= 0 (0 means static)")
+        if self.terrain_column and (self.shape != "box" or not self.is_static or self.oriented):
+            raise PhysicsError("a terrain column must be a static axis-aligned box")
         if self.shape == "sphere" and self.radius <= 0.0:
             raise PhysicsError("sphere radius must be positive")
         if self.shape == "box" and np.any(self.half_extents <= 0.0):
@@ -199,6 +202,7 @@ class Body:
             "angular_velocity": [float(x) for x in self.angular_velocity],
             "sleeping": self.sleeping,
             "still_ticks": self.still_ticks,
+            "terrain_column": self.terrain_column,
         }
 
     @classmethod
@@ -221,6 +225,7 @@ class Body:
             angular_velocity=row.get("angular_velocity", (0.0, 0.0, 0.0)),
             sleeping=bool(row.get("sleeping", False)),
             still_ticks=int(row.get("still_ticks", 0)),
+            terrain_column=bool(row.get("terrain_column", False)),
         )
 
 

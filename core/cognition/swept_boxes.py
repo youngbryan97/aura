@@ -167,6 +167,21 @@ class SweptBoxes:
             for row in np.flatnonzero((enter == earliest) & (enter < leave))
         )
 
+    def ball_clear(self, start: Sequence[float], end: Sequence[float], radius: float) -> bool:
+        """Whether the translating ball avoids the box interiors at all poses."""
+        if not math.isfinite(radius) or radius <= 0.0:
+            raise ValueError("the ball needs a finite positive radius")
+        a, b, candidates = self._sweep(start, end, margin=radius)
+        lower, upper = self._lower[candidates], self._upper[candidates]
+        limit = radius * radius
+        for point in (a, b):
+            offset = point - np.clip(point, lower, upper)
+            if (np.einsum("ij,ij->i", offset, offset) < limit).any():
+                return False
+        delta = b - a
+        return not any(_ball_entry(a, delta, low, high, limit) is not None
+                       for low, high in zip(lower, upper, strict=True))
+
     def first_ball_entries(
         self, start: Sequence[float], end: Sequence[float], radius: float, *, tunneling_only: bool = False,
     ) -> tuple[BallEntry, ...]:
