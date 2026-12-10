@@ -21,7 +21,8 @@ def her_weights_pinned(pinned: bool, *, device: str, ipc_writer: Any, job: Any, 
         if device == "cpu" or mx is None or not mx.metal.is_available():
             reply.update(status="ok", detail="no Metal wired memory on this worker's device")
         else:
-            limit = int(mx.device_info()["max_recommended_working_set_size"]) if pinned else 0
+            # The GPU's, by name: the default device may have been moved to the CPU in this process.
+            limit = int(mx.device_info(mx.gpu)["max_recommended_working_set_size"]) if pinned else 0
             previous = int(mx.set_wired_limit(limit))
             weights = 0
             try:

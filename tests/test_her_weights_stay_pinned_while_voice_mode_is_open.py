@@ -19,8 +19,9 @@ class _Mx:
         self.limit = 0
         self.metal = SimpleNamespace(is_available=lambda: True)
         self.array = type("array", (), {})
+        self.gpu = "gpu"
 
-    def device_info(self):
+    def device_info(self, _device=None):
         return {"max_recommended_working_set_size": 48 * 2 ** 30}
 
     def set_wired_limit(self, limit):

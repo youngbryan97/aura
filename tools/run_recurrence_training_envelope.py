@@ -98,7 +98,7 @@ def main() -> int:
 
     import mlx.core as mx
 
-    device_info = dict(mx.device_info())
+    device_info = dict(mx.device_info(mx.gpu))
     wired_bytes = int(args.wired_limit_gb * GIB)
     device_memory = device_info.get("memory_size")
     recommended = device_info.get("max_recommended_working_set_size")

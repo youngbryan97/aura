@@ -380,7 +380,10 @@ def mlx_memory_envelope(
 
     import mlx.core as mx
 
-    device_cap = mx.device_info().get("max_recommended_working_set_size")
+    # Asked of the GPU by name: device_info() describes the default device, and in a process that has moved MLX to the
+    # CPU it describes a CPU with no working set, and every envelope was refused (10 December 2026).
+    gpu = getattr(mx, "gpu", None)
+    device_cap = (mx.device_info(gpu) if gpu is not None else mx.device_info()).get("max_recommended_working_set_size")
     if type(device_cap) is not int or device_cap <= 0:
         raise ValueError("MLX device wired-memory capacity is unavailable")
     device_cap = min(device_cap, host - 1)

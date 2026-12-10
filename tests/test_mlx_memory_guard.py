@@ -145,7 +145,7 @@ def test_receipt_is_complete_enough_to_audit_a_run():
 
 
 def test_high_fraction_defaults_respect_the_real_device_wired_cap():
-    cap = mx.device_info()["max_recommended_working_set_size"]
+    cap = mx.device_info(mx.gpu)["max_recommended_working_set_size"]
     with mlx_memory_envelope(fraction=.80) as envelope:
         assert envelope.wired_bytes <= cap
         assert envelope.wired_bytes <= envelope.requested_wired_bytes
@@ -154,7 +154,7 @@ def test_high_fraction_defaults_respect_the_real_device_wired_cap():
 
 @pytest.mark.parametrize("cap", [None, 0, -1, True, "48GB"])
 def test_unmeasured_device_cap_does_not_mutate_limits(monkeypatch, cap):
-    monkeypatch.setattr(mx, "device_info", lambda: {"max_recommended_working_set_size": cap})
+    monkeypatch.setattr(mx, "device_info", lambda _device=None: {"max_recommended_working_set_size": cap})
     monkeypatch.setattr(mx, "set_memory_limit", lambda _: pytest.fail("mutated before preflight"))
     with pytest.raises(ValueError, match="capacity is unavailable"):
         with mlx_memory_envelope():
@@ -163,7 +163,7 @@ def test_unmeasured_device_cap_does_not_mutate_limits(monkeypatch, cap):
 
 def test_defaults_clamp_but_explicit_oversized_wiring_is_refused(monkeypatch):
     monkeypatch.setattr("core.runtime.mlx_memory_guard.host_memory_bytes", lambda: 64 * 1024**3)
-    monkeypatch.setattr(mx, "device_info", lambda: {"max_recommended_working_set_size": 48 * 1024**3})
+    monkeypatch.setattr(mx, "device_info", lambda _device=None: {"max_recommended_working_set_size": 48 * 1024**3})
     calls = []
     for name in ("memory", "cache", "wired"):
         monkeypatch.setattr(mx, f"set_{name}_limit", lambda value, name=name:
@@ -352,3 +352,18 @@ def test_an_envelope_is_known_to_be_in_force_only_while_it_is(monkeypatch):
         # The inner one closing leaves the outer one, though both hold equal limits.
         assert envelope_active()
     assert not envelope_active()
+
+
+def test_the_envelope_reads_the_gpu_working_set_after_mlx_was_moved_to_the_cpu():
+    """Moved to the CPU, MLX's device_info() describes the CPU, which has no working set; the envelope refused to hold
+    a standalone tool in every test process where an earlier test had moved it (10 December 2026)."""
+    mx = pytest.importorskip("mlx.core")
+    if not mx.metal.is_available():
+        pytest.skip("no Metal device")
+    before = mx.default_device()
+    mx.set_default_device(mx.cpu)
+    try:
+        with mlx_memory_envelope(fraction=0.1, restore_limits_on_exit=True) as envelope:
+            assert envelope.device_wired_cap_bytes > 0
+    finally:
+        mx.set_default_device(before)
