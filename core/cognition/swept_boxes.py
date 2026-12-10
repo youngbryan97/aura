@@ -182,12 +182,7 @@ class SweptBoxes:
         if observed_free_start:
             inside = ((self._lower < a) & (a < self._upper)).all(axis=1)
             if inside.any():
-                to_lower = a - self._lower[inside]
-                to_upper = self._upper[inside] - a
-                nearest = np.minimum(to_lower, to_upper).min(axis=1, keepdims=True)
-                delta = b - a
-                along_face = ((to_lower == nearest) & (delta <= 0.0)) | ((to_upper == nearest) & (delta >= 0.0))
-                if not along_face.any(axis=1).all():
+                if not self._leaves_overlap(a, b - a, inside):
                     return False
                 candidates &= ~inside
         if not candidates.any():
@@ -218,6 +213,74 @@ class SweptBoxes:
                        tuple(int(axis) for axis in axes[near[row] == earliest]))
             for row in np.flatnonzero((enter == earliest) & (enter < leave))
         )
+
+    def slide(self, start: Sequence[float], displacement: Sequence[float], *,
+              observed_free_start: bool = False) -> tuple[np.ndarray, frozenset[int]]:
+        """Advance to each first contact and spend the remaining motion along its faces.
+
+        A blocked coordinate stays at the exact face. Every contact removes
+        at least one remaining component, bounding the number of sweeps by
+        the dimension of the geometry.
+        """
+        origin = np.asarray(start, dtype=float)
+        remaining = np.asarray(displacement, dtype=float)
+        if remaining.shape != (self._dims,):
+            raise ValueError("displacement must be in the box coordinate frame")
+        position, _, _ = self._sweep(origin, origin + remaining)
+        blocked: set[int] = set()
+        inside = ((self._lower < position) & (position < self._upper)).all(axis=1)
+        if inside.any():
+            if not observed_free_start:
+                return position, frozenset(int(axis) for axis in np.flatnonzero(remaining))
+            if not self._leaves_overlap(position, remaining, inside):
+                for axis in np.flatnonzero(remaining):
+                    component = np.zeros_like(remaining)
+                    component[axis] = remaining[axis]
+                    if not self._leaves_overlap(position, component, inside):
+                        blocked.add(int(axis))
+                remaining = remaining.copy()
+                remaining[list(blocked)] = 0.0
+                if not self._leaves_overlap(position, remaining, inside):
+                    return position, frozenset(int(axis) for axis in np.flatnonzero(displacement))
+        while remaining.any():
+            entries = self.first_entries(position, position + remaining)
+            if not entries:
+                return position + remaining, frozenset(blocked)
+            fraction = entries[0].fraction
+            position = position + remaining * fraction
+            axes: set[int] = set()
+            for entry in entries:
+                for axis in entry.axes:
+                    faces = self._lower if remaining[axis] > 0 else self._upper
+                    position[axis] = faces[entry.box_index, axis]
+                    axes.add(axis)
+            if not axes:
+                # Numerical coincidence at the origin cannot prove a safe
+                # continuation along an unclassified face.
+                blocked.update(int(axis) for axis in np.flatnonzero(remaining))
+                break
+            blocked.update(axes)
+            remaining = remaining * (1.0 - fraction)
+            remaining[list(axes)] = 0.0
+        return position, frozenset(blocked)
+
+    def touches_toward(self, at: Sequence[float], direction: Sequence[float]) -> bool:
+        """Whether motion in this direction would immediately enter a touching box."""
+        position = np.asarray(at, dtype=float)
+        delta = np.asarray(direction, dtype=float)
+        if (position.shape != (self._dims,) or delta.shape != position.shape
+                or not np.isfinite(position).all() or not np.isfinite(delta).all()):
+            raise ValueError("contact needs finite coordinates in the box frame")
+        inner = (self._lower < position) & (position < self._upper)
+        inward = ((self._lower == position) & (delta > 0.0)) | ((self._upper == position) & (delta < 0.0))
+        return bool(((inner | inward).all(axis=1) & inward.any(axis=1)).any())
+
+    def _leaves_overlap(self, at: np.ndarray, delta: np.ndarray, inside: np.ndarray) -> bool:
+        to_lower = at - self._lower[inside]
+        to_upper = self._upper[inside] - at
+        nearest = np.minimum(to_lower, to_upper).min(axis=1, keepdims=True)
+        along_face = ((to_lower == nearest) & (delta <= 0.0)) | ((to_upper == nearest) & (delta >= 0.0))
+        return bool(along_face.any(axis=1).all())
 
     def ball_clear(self, start: Sequence[float], end: Sequence[float], radius: float) -> bool:
         """Whether the translating ball avoids the box interiors at all poses."""

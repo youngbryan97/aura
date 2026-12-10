@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from core.agency.imagining_ahead import HORIZON_S, STEP_S, Plan, _her_path, _Scene, _what_stops_her
+from core.agency.imagining_ahead import HORIZON_S, STEP_S, Plan, _her_path, _Scene, _the_scene, _what_stops_her
 from core.cognition.swept_boxes import SweptBoxes
 
 SIZE = (20.0, 20.0)
@@ -125,3 +125,59 @@ def test_the_walls_her_way_round_has_found_stop_her():
     assert solids is not None
     assert not solids.clear((150.0, 220.0), (250.0, 220.0))
     assert solids.clear((150.0, 150.0), (250.0, 150.0))
+
+
+def test_diagonal_motion_cannot_detour_around_an_obstacle_during_one_step():
+    solids = SweptBoxes([((5.0, 5.0), (2.0, 2.0))], (2.0, 2.0))
+    position, stopped = solids.slide((0.0, 0.0), (10.0, 10.0))
+    np.testing.assert_allclose(position, (3.0, 3.0))
+    assert stopped == {0, 1}
+
+
+def test_three_dimensional_motion_preserves_tangential_components():
+    solids = SweptBoxes([((5.0, 0.0, 0.0), (2.0, 50.0, 50.0))], (2.0, 2.0, 2.0))
+    position, stopped = solids.slide((0.0, 0.0, 0.0), (9.0, 4.0, -7.0))
+    np.testing.assert_allclose(position, (3.0, 4.0, -7.0))
+    assert stopped == {0}
+
+
+def test_the_held_input_cannot_cross_a_wall_before_a_new_plan_takes_effect():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    block = _thing(2, 5, 150.0, 200.0)
+    choosing = _choosing([block], solid={5})
+    choosing.mine, choosing.moves = mine, SimpleNamespace(shape=(600, 800))
+    choosing.ways, choosing.held_now, choosing.response_s = {"right": (200.0, 0.0)}, "right", 0.5
+    assert _the_scene(choosing, HORIZON_S).start == (120.0, 200.0)
+
+
+def test_a_carried_forward_object_does_not_supply_current_collision_geometry():
+    mine = _thing(1, 0, 100.0, 200.0, *SIZE)
+    block = _thing(2, 5, 150.0, 200.0)
+    choosing = _choosing([block], solid={5})
+    choosing.at, block.seen = 2.0, 1.0
+    assert _what_stops_her(choosing, mine) is None
+    block.seen = choosing.at
+    assert _what_stops_her(choosing, mine) is not None
+
+
+def test_walking_off_witnessed_support_falls_to_the_next_surface():
+    upper = ((100.0, 215.0), (120.0, 10.0))
+    lower = ((400.0, 345.0), (750.0, 10.0))
+    scene = _scene(_wall(upper, lower))
+    scene.support_gravity = (0.0, 600.0)
+    xs, ys, *_ = _her_path(scene, Plan(held=((0.0, "right"),)))
+    assert (ys[xs < 170.0] == 200.0).all()
+    assert (ys[xs > 170.0] > 200.0).all()
+    assert ys[-1] == 330.0
+
+
+def test_a_nearby_box_does_not_establish_ground_support():
+    mine = _thing(1, 0, 100.0, 180.0, *SIZE)
+    floor = _thing(2, 5, 100.0, 215.0, 120.0, 10.0)
+    choosing = _choosing([floor], solid={5})
+    choosing.mine, choosing.moves = mine, SimpleNamespace(shape=(600, 800))
+    choosing.ways = {"right": (200.0, 0.0)}
+    choosing.physics.gravity = lambda _kind: (0.0, 600.0)
+    assert _the_scene(choosing, HORIZON_S).support_gravity is None
+    mine.y = 200.0
+    assert _the_scene(choosing, HORIZON_S).support_gravity == (0.0, 600.0)
