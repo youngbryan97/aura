@@ -120,6 +120,23 @@ class TestPhiCoreConsumesIt:
         assert core.drain_worker_residuals(channel) == 0
         assert len(core._grassmann_state_history) == 10
 
+    def test_a_restarted_encoder_replaces_the_old_basis(self, channel):
+        from core.consciousness.phi_core import PhiCore
+        from core.consciousness.phi_residual_channel import begin_stream
+
+        core = PhiCore()
+        begin_stream(channel, 12)
+        for value in (1, 2, 3):
+            publish_state(channel, value)
+        assert core.drain_worker_residuals(channel) == 3
+        begin_stream(channel, 12)
+        assert core.drain_worker_residuals(channel) == 0
+        assert core.grassmann_history_depth() == 0
+        publish_state(channel, 4)
+        assert core.drain_worker_residuals(channel) == 1
+        assert list(core._grassmann_state_history) == [4]
+        assert core.get_status()["grassmann_worker_layer"] == 12
+
     def test_no_channel_is_not_an_error(self):
         from core.consciousness.phi_core import PhiCore
 
@@ -165,19 +182,19 @@ class TestTheWiringIsActuallyPresent:
             in inspect.signature(mlx_worker._finish_affective_attachment).parameters
         )
 
-    def test_every_hook_gets_the_channel(self):
-        """The attachment reaches all hooks, not just the first one."""
+    def test_only_one_layer_publishes_temporal_samples(self, channel):
+        """A transition never crosses between separately encoded layers."""
         from core.brain.llm import mlx_worker
 
         class _Hook:
-            def __init__(self):
-                self.phi = SimpleNamespace(channel=None)
+            def __init__(self, layer):
+                self.phi = SimpleNamespace(channel=None, layer_idx=layer)
 
         class _Engine:
             _model_attached = True
 
             def __init__(self):
-                self._hooks = [_Hook(), _Hook(), _Hook()]
+                self._hooks = [_Hook(4), _Hook(12), _Hook(8)]
 
             def is_active(self):
                 return True
@@ -186,12 +203,12 @@ class TestTheWiringIsActuallyPresent:
                 pass
 
         engine = _Engine()
-        channel = object()
         mlx_worker._finish_affective_attachment(
             engine, substrate_mem=None, phi_residual_mem=channel,
             steering_active_flag=None,
         )
-        assert all(h.phi.channel is channel for h in engine._hooks)
+        assert [hook.phi.layer_idx for hook in engine._hooks if hook.phi.channel is channel] == [12]
+        assert [hook.phi.layer_idx for hook in engine._hooks if hook.phi.enabled] == [12]
 
     def test_the_attach_actually_calls_the_finisher(self, monkeypatch):
         """The two halves are joined by a call, so make the call happen."""

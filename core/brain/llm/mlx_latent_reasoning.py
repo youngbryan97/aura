@@ -1846,48 +1846,23 @@ class _ReasonsInLatentSpace:
         }
 
     def _drain_phi_residual_ring(self) -> int:
-        """Move Grassmann states from the worker's ring into PhiCore.
+        """Ask PhiCore to ingest the worker's residual samples after generation.
 
-        THE READER THIS CHANNEL NEVER HAD. ``phi_residual_channel`` was built
-        to carry 8-bit residual-stream states out of the MLX worker, because
-        the steering hook's in-process ``ServiceContainer.has("phi_core")``
-        is always False on the far side of the fork. The parent allocated the
-        ring, the worker published a state per sampled token — and nothing
-        ever drained it. The activation-grounded complex went on reporting
-        ``insufficient_history:0/50``, which is the exact symptom the channel
-        was written to cure.
-
-        Called after each generation: that is the cadence the states are
-        produced at, so the ring never has time to wrap under normal load.
-
-        Returns the number of states delivered, and never raises. A Φ sample
-        is telemetry; losing one may not cost a turn.
+        Generation and periodic measurement share the same consumer cursor.
+        An unavailable telemetry service leaves the reply intact.
         """
         channel = getattr(self, "_phi_residual_mem", None)
         if channel is None:
             return 0
         try:
-            from core.consciousness.phi_residual_channel import drain
-
-            states, new_cursor = drain(channel, int(getattr(self, "_phi_residual_cursor", 0)))
-            self._phi_residual_cursor = new_cursor
-            if not states:
-                return 0
-
             from core.runtime.service_registry import get_runtime_service
 
             phi_core = get_runtime_service("phi_core", default=None)
-            if phi_core is None or not hasattr(phi_core, "record_grassmann_state"):
-                # Keep the cursor advanced regardless: replaying stale states
-                # into a PhiCore that appears later would build a transition
-                # matrix out of samples from a different process lifetime.
+            if phi_core is None:
                 return 0
-            for state in states:
-                phi_core.record_grassmann_state(state)
-            self._phi_residual_delivered = (
-                int(getattr(self, "_phi_residual_delivered", 0)) + len(states)
-            )
-            return len(states)
+            delivered = phi_core.drain_worker_residuals(channel)
+            self._phi_residual_delivered = int(getattr(self, "_phi_residual_delivered", 0)) + delivered
+            return delivered
         except Exception as exc:  # noqa: BLE001 — telemetry may not break a turn
             record_degradation(
                 "mlx_client",

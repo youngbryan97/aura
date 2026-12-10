@@ -4428,18 +4428,23 @@ def _finish_affective_attachment(
     """Hand both shared-memory channels to an attached engine.
 
     Separate from the attach itself so the wiring can be checked against a
-    stand-in engine. Every hook gets the residual channel; a hook that refuses
-    the attribute is skipped rather than aborting the rest.
+    stand-in engine. The deepest attached layer supplies one time series
+    in a single encoder basis.
     """
     available = _affective_attachment_available(engine)
     if substrate_mem is not None and available:
         engine.start_substrate_sync(shared_state=substrate_mem)
-    if phi_residual_mem is not None:
-        for hook in getattr(engine, "_hooks", None) or []:
-            try:
-                hook.phi.channel = phi_residual_mem
-            except (AttributeError, TypeError):
-                continue
+    if phi_residual_mem is not None and available:
+        from core.consciousness.phi_residual_channel import begin_stream
+
+        hooks = [hook for hook in engine._hooks if getattr(hook, "phi", None) is not None]
+        for hook in hooks:
+            hook.phi.enabled = False
+        if hooks:
+            hook = max(hooks, key=lambda item: item.phi.layer_idx)
+            begin_stream(phi_residual_mem, hook.phi.layer_idx)
+            hook.phi.channel = phi_residual_mem
+            hook.phi.enabled = True
     active = bool(engine.is_active())
     if steering_active_flag is not None:
         steering_active_flag.value = active

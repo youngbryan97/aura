@@ -63,6 +63,7 @@ import numpy as np
 
 from core.consciousness.phi_grounding import PhiGrounding
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from core.consciousness.phi_grounding import PhiSelection
@@ -638,6 +639,9 @@ class PhiCore:
         self._residual_population_size: int = 0
         #: How many worker-published Grassmann states have been consumed.
         self._worker_residual_cursor: int = 0
+        self._worker_residual_channel: Any = None
+        self._worker_residual_stream: tuple[int, int | None] = (0, None)
+        self._worker_residual_lock = checked_lock("phi_core.worker_residual")
         #: The sampling null is `surrogates` more exhaustive MIP searches, so
         #: it runs on its own bounded schedule and never on a foreground turn.
         self._last_null_measured_at: float = 0.0
@@ -908,19 +912,22 @@ class PhiCore:
     def _locate_worker_residual_channel(self) -> Any:
         """The live client's ring, if a worker is up. None is normal at boot."""
         try:
+            from core.consciousness.phi_residual_channel import published_count
             from core.container import ServiceContainer
 
             client = ServiceContainer.get("mlx_client", default=None)
-            if client is None:
-                # `_CLIENTS` is the module's own registry, keyed by model path.
-                # Any live client's ring will do — there is one worker.
-                from core.brain.llm.mlx_client import _CLIENTS
+            channel = getattr(client, "_phi_residual_mem", None)
+            if published_count(channel):
+                return channel
+            from core.brain.llm.mlx_client import clients_snapshot
 
-                for candidate in list(_CLIENTS.values()):
-                    if getattr(candidate, "_phi_residual_mem", None) is not None:
-                        client = candidate
-                        break
-            return getattr(client, "_phi_residual_mem", None)
+            # Auxiliary workers also allocate rings. Only a publishing worker
+            # is a candidate, and an empty ring cannot replace a stream.
+            channels = [getattr(candidate, "_phi_residual_mem", None) for _, candidate in clients_snapshot()]
+            active = [channel for channel in channels if published_count(channel)]
+            if any(channel is self._worker_residual_channel for channel in active):
+                return self._worker_residual_channel
+            return active[0] if len(active) == 1 else None
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             # No ring means no activation-grounded phi, which is the state
             # the comment above says went unnoticed for the whole project.
@@ -941,17 +948,32 @@ class PhiCore:
         if channel is None:
             return 0
         try:
-            from core.consciousness.phi_residual_channel import drain
+            from core.consciousness.phi_residual_channel import drain, stream_identity
 
-            states, cursor = drain(channel, self._worker_residual_cursor)
-        except (ImportError, AttributeError, OSError, TypeError, ValueError) as exc:
+            with self._worker_residual_lock:
+                stream = stream_identity(channel)
+                same_channel = channel is self._worker_residual_channel
+                same_stream = same_channel and stream == self._worker_residual_stream
+                states, cursor = drain(channel, self._worker_residual_cursor if same_stream else 0)
+                if stream != stream_identity(channel) or (not same_channel and not states):
+                    return 0
+                if not same_stream:
+                    # A replacement producer has its own encoder basis.
+                    self._grassmann_state_history.clear()
+                    self._grassmann_state_visits.fill(1.0)
+                    self._grassmann_last_result = None
+                    if getattr(self._last_result, "grounding", None) == PhiGrounding.ACTIVATION_GEOMETRY.value:
+                        self._last_result = None
+                        self._last_selection = None
+                        self._last_compute_time = 0.0
+                self._worker_residual_channel = channel
+                self._worker_residual_stream = stream
+                self._worker_residual_cursor = int(cursor)
+                for state in states:
+                    self.record_grassmann_state(state)
+        except (ImportError, AttributeError, IndexError, OSError, TypeError, ValueError) as exc:
             record_degradation("phi_core", exc, severity="warning")
             return 0
-        self._worker_residual_cursor = int(cursor)
-        for state in states:
-            masked = int(state) & 0xFF
-            self._grassmann_state_history.append(masked)
-            self._grassmann_state_visits[masked] += 1.0
         if states:
             # INFO, not debug: whether the activation feed is alive is the
             # difference between an activation-grounded Φ and a summary one,
@@ -2672,6 +2694,7 @@ class PhiCore:
             "residual_history_length": len(self._residual_state_history),
             "residual_phi_s": round(self._residual_last_result.phi_s, 6) if self._residual_last_result else None,
             "grassmann_history_length": len(self._grassmann_state_history),
+            "grassmann_worker_layer": self._worker_residual_stream[1],
             "grassmann_phi_s": round(self._grassmann_last_result.phi_s, 6) if self._grassmann_last_result else None,
             "grassmann_status": self._grassmann_complex.status() if self._grassmann_complex is not None else None,
         }

@@ -59,7 +59,7 @@ def test_an_encoder_that_withholds_is_counted_separately_from_one_that_raises(
 
     # Warming up: the window is not full, so the encoder withholds a state.
     monkeypatch.setattr(hook, "encode", lambda sample: None)
-    hook.maybe_record(np.zeros((1, 1, 8)), inject_count=0)
+    hook.maybe_record(np.zeros((1, 1, 8)))
     assert hook.sampled == 1
     assert hook.encoded_none == 1
     assert hook.encode_errors == 0
@@ -79,7 +79,7 @@ def test_a_published_sample_is_counted(hook, monkeypatch):
     )
     monkeypatch.setattr(hook, "encode", lambda sample: 7)
 
-    hook.maybe_record(np.zeros((1, 1, 8)), inject_count=0)
+    hook.maybe_record(np.zeros((1, 1, 8)))
 
     assert published == [7]
     assert hook.published == 1

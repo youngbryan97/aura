@@ -101,6 +101,8 @@ class PhiResidualSampler:
         #: Grassmann states go across this ring instead of to a PhiCore that
         #: does not exist on this side of the fork.
         self.channel: Any = None
+        self.enabled = True
+        self.decode_steps = 0
         self.sampled = 0
         self.encoded_none = 0
         self.published = 0
@@ -115,10 +117,8 @@ class PhiResidualSampler:
         #: read where it was taken, the steering hooks and this ring took her 27B from 17.4 tokens a second to 14.1).
         self._taken: Any = None
 
-    def maybe_record(self, h: Any, *, inject_count: int) -> None:
-        if residual_recording_is_off():
-            return
-        if inject_count % self.sample_every != 0:
+    def maybe_record(self, h: Any) -> None:
+        if not self.enabled or residual_recording_is_off():
             return
         # PhiCore does `np.asarray(hidden_state)`, which on MLX is a blocking
         # device sync AND a full materialisation of whatever it is handed. This
@@ -145,6 +145,9 @@ class PhiResidualSampler:
         several = every_position_is_spoken()  # her head's check reads two spoken tokens a pass: its last is sampled
         if (len(shape) >= 3 and shape[-2] > 1 or len(shape) == 2 and shape[0] > 1) and not several:
             return
+        self.decode_steps += 1
+        if (self.decode_steps - 1) % self.sample_every != 0:
+            return
         try:
             sample = h[0, -1, :] if len(shape) >= 3 else h
             if type(sample).__module__.startswith("mlx"):  # on the GPU: read at the next sampling, not now
@@ -166,8 +169,8 @@ class PhiResidualSampler:
                 if state is not None:
                     from core.consciousness.phi_residual_channel import publish_state
 
-                    publish_state(channel, state)
-                    self.published += 1
+                    if publish_state(channel, state):
+                        self.published += 1
                     return
                 self.encoded_none += 1
                 return
@@ -235,6 +238,7 @@ class PhiResidualSampler:
     def diagnostics(self) -> dict[str, Any]:
         return {
             "channel_attached": self.channel is not None,
+            "decode_steps": self.decode_steps,
             "sampled": self.sampled,
             "published": self.published,
             "encoder_withheld": self.encoded_none,

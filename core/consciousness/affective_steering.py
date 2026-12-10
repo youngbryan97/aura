@@ -848,7 +848,7 @@ class AffectiveSteeringHook:
                 # Whether the model's representation is integrated is not a
                 # question about whether we happen to be steering it. The
                 # sample belongs to the forward pass, not to the injection.
-                hook.phi.maybe_record(h, inject_count=hook._inject_count)
+                hook.phi.maybe_record(h)
                 if hook.reading is not None:
                     hook.reading.append(h)
 

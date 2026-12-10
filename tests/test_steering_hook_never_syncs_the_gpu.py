@@ -51,7 +51,7 @@ def _record(hook, tensor) -> list:
     with patch("core.container.ServiceContainer.has", return_value=True), patch(
         "core.container.ServiceContainer.get", return_value=phi
     ):
-        hook.maybe_record(tensor, inject_count=0)
+        hook.maybe_record(tensor)
     return seen
 
 
@@ -93,3 +93,13 @@ def test_a_shapeless_value_still_records_as_before() -> None:
 def test_the_env_kill_switch_still_wins(monkeypatch) -> None:
     monkeypatch.setenv("AURA_PHI_RECORD_RESIDUALS", "0")
     assert _record(_hook(), _FakeTensor((1, 1, 5120))) == []
+
+
+
+def test_sampling_cadence_counts_decode_and_ignores_prefill():
+    hook = PhiResidualSampler(layer_idx=7, report=lambda *a, **k: None, sample_every=3)
+    decode = _FakeTensor((1, 1, 5120))
+    for index in range(7):
+        assert not _record(hook, _FakeTensor((1, 128, 5120)))
+        assert bool(_record(hook, decode)) == (index % 3 == 0)
+    assert hook.diagnostics()["decode_steps"] == 7

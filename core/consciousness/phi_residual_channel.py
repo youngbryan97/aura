@@ -43,9 +43,11 @@ logger = logging.getLogger("Aura.PhiResidualChannel")
 #: loses nothing.
 RING_SLOTS = 4096
 
-#: Layout: [0] = monotonic write count, [1:] = the states themselves.
+#: Write count, producer epoch, source layer, and the states themselves.
 _COUNTER_INDEX = 0
-_FIRST_SLOT = 1
+_EPOCH_INDEX = 1
+_LAYER_INDEX = 2
+_FIRST_SLOT = 3
 CHANNEL_LENGTH = RING_SLOTS + _FIRST_SLOT
 
 
@@ -57,6 +59,18 @@ def create_channel(mp_context: Any) -> Any:
         logger.warning("Phi residual channel unavailable: %s", exc)
         return None
 
+
+
+def begin_stream(channel: Any, layer: int) -> None:
+    """Start a distinct encoder lifetime before publishing its first sample."""
+    channel[_COUNTER_INDEX] = 0
+    channel[_LAYER_INDEX] = layer
+    channel[_EPOCH_INDEX] += 1
+
+
+def stream_identity(channel: Any) -> tuple[int, int | None]:
+    epoch = int(channel[_EPOCH_INDEX])
+    return epoch, int(channel[_LAYER_INDEX]) if epoch else None
 
 def publish_state(channel: Any, state: int) -> bool:
     """Worker side: record one Grassmann state. Never raises, never blocks.
@@ -78,6 +92,15 @@ def publish_state(channel: Any, state: int) -> bool:
     except (IndexError, OSError, TypeError, ValueError):
         return False
 
+
+
+def published_count(channel: Any) -> int:
+    if channel is None:
+        return 0
+    try:
+        return max(0, int(channel[_COUNTER_INDEX]))
+    except (IndexError, OSError, TypeError, ValueError):
+        return 0
 
 def drain(channel: Any, since: int) -> tuple[list[int], int]:
     """Parent side: states written after ``since``, and the new counter.
