@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.cognition.incremental_routes import IncrementalRoutes
+from core.utils.incremental_routes import IncrementalRoutes
 from core.cognition.swept_boxes import SweptBoxes
 
 __all__ = ["AWayThrough", "goes_every_way"]
@@ -294,7 +294,7 @@ class AWayThrough:
             self._route_path = None
         self._route_walls = walls
         if self._route_path is None or self._route_path[0] != start:
-            self._route_path = start, tuple(route.path(start))
+            self._route_path = start, tuple(route.path(start) or ())
         return list(self._route_path[1])
 
 

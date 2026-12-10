@@ -4,7 +4,7 @@ import random
 import pytest
 
 from core.agency.a_way_through import AWayThrough
-from core.cognition.incremental_routes import IncrementalRoutes
+from core.utils.incremental_routes import IncrementalRoutes
 
 
 def test_changed_directed_transitions_repair_the_same_goal():
@@ -74,3 +74,65 @@ def test_one_failed_crossing_does_not_close_an_adjacent_passage():
     planner.stopped(86, 212, (0, 120), (16, 16))
     assert planner.walls == {(5, 14)}
     assert planner._shortest((5, 13), (4, 15), 30, 20) == [(4, 13), (4, 14), (4, 15)]
+
+
+def test_a_bounded_repair_never_returns_an_old_path_while_unfinished():
+    from core.environment.belief_graph import EnvironmentBeliefGraph
+    from core.environment.parsed_state import GridBounds
+    from core.environment.planning import GridPathPlanner
+
+    graph = EnvironmentBeliefGraph()
+    graph.grid_bounds["main"] = GridBounds(0, 0, 8, 3)
+    planner = GridPathPlanner()
+    request = {"context_id": "main", "start": (0, 1), "goal": (7, 1)}
+    initial = planner.plan(graph, **request)
+    assert (4, 1) in initial
+    graph.upsert_spatial("main", 4, 1, kind="wall", walkable=False)
+    assert planner.plan(graph, **request, max_expansions=1) == []
+    repaired = planner.plan(graph, **request)
+    assert repaired[0] == initial[0] and repaired[-1] == initial[-1] and (4, 1) not in repaired
+    assert planner.plan(graph, **{**request, "goal": (8, 1)}) == []
+
+
+def test_open_move_generation_uses_current_pose_and_rejects_blocked_corners():
+    from core.environment.belief_graph import EnvironmentBeliefGraph
+    from core.environment.ontology import ObjectState
+    from core.environment.parsed_state import GridBounds, ParsedState
+    from core.environment.policy.candidate_generator import CandidateGenerator
+
+    context = "one"
+    graph = EnvironmentBeliefGraph()
+    graph.upsert_spatial(context, 1, 1, kind="player", walkable=True, sequence_id=10)
+    graph.upsert_spatial(context, 0, 1, kind="wall", walkable=False)
+    graph.upsert_spatial(context, 1, 0, kind="wall", walkable=False)
+    state = ParsedState(
+        "grid", context_id=context, self_state={"local_coordinates": (0, 0)},
+        grid_bounds=GridBounds(0, 0, 2, 2), sequence_id=11, objects=[
+            ObjectState(object_id="exit", kind="transition", label="exit", context_id=context,
+                        position=(1, 1), affordances=["navigate"]),
+        ],
+    )
+    graph.update_from_parsed_state(state)
+    candidates = CandidateGenerator().generate(state, graph)
+    assert all(candidate.name != "move" and candidate.name != "use_stairs" for candidate in candidates)
+
+
+def test_updates_to_old_terrain_do_not_move_the_agent_in_live_or_reloaded_beliefs(tmp_path):
+    from core.environment.belief_graph import EnvironmentBeliefGraph
+    from core.environment.parsed_state import GridBounds
+
+    graph = EnvironmentBeliefGraph()
+    graph.grid_bounds["room"] = GridBounds(-2, -3, 5, 7)
+    graph.upsert_spatial("room", 0, 0, kind="player", properties={"self": True}, sequence_id=1)
+    graph.upsert_spatial("room", 1, 0, kind="player", sequence_id=2)
+    graph.upsert_spatial("room", 0, 0, kind="floor", sequence_id=3)
+    graph.upsert_spatial("room", 4, 4, kind="player", sequence_id=1)
+    assert graph.current_position("room") == (1, 0)
+
+    path = tmp_path / "belief.json"
+    graph.save(path)
+    restored = EnvironmentBeliefGraph()
+    restored.load(path)
+    assert restored.current_position("room") == (1, 0)
+    assert restored.grid_bounds["room"] == graph.grid_bounds["room"]
+    assert restored.stable_hash() == graph.stable_hash()

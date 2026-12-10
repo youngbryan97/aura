@@ -11,7 +11,7 @@ from __future__ import annotations
 from core.environment.belief_graph import EnvironmentBeliefGraph
 from core.environment.command import ActionIntent
 from core.environment.parsed_state import ParsedState
-from core.environment.planning import GridPathPlanner
+from core.environment.planning import DIRECTIONS, GridPathPlanner
 from core.environment.policy.purposes import ADVANCE, RESTORE
 
 
@@ -30,6 +30,9 @@ class CandidateGenerator:
         recent_frames: list | None = None,
     ) -> list[ActionIntent]:
         candidates: list[ActionIntent] = []
+        if belief is None and parsed_state.grid_bounds is not None:
+            belief = EnvironmentBeliefGraph()
+            belief.update_from_parsed_state(parsed_state)
 
         # 1. Base default actions (wait, explore)
         candidates.append(ActionIntent(name="wait", risk="safe"))
@@ -64,15 +67,11 @@ class CandidateGenerator:
                             tags={ADVANCE},
                         ))
                     else:
-                        move_direction = self._direction_toward(parsed_state, obj.position)
-                        if move_direction:
-                            candidates.append(ActionIntent(
-                                name="move",
-                                parameters={"direction": move_direction},
-                                risk="caution",
-                                expected_effect="approach_transition",
-                                target_id=obj.object_id,
-                            ))
+                        intent = self._approach_transition(parsed_state, belief, obj.position)
+                        if intent is not None:
+                            intent.expected_effect = "approach_transition"
+                            intent.target_id = obj.object_id
+                            candidates.append(intent)
                 elif affordance == "open":
                     candidates.append(ActionIntent(name="open_door", parameters={"target_id": obj.object_id}))
                 elif affordance == "eat":
@@ -135,7 +134,7 @@ class CandidateGenerator:
 
         # 8. Stairs/transition if belief graph indicates stairs present
         if belief:
-            context = parsed_state.context_id or "default"
+            context = parsed_state.context_id or "unknown"
             current = self._current_xy(parsed_state) or belief.current_position(context)
             if current is not None:
                 for kinds, effect in (
@@ -148,22 +147,12 @@ class CandidateGenerator:
                             belief,
                             context_id=context,
                             goal=(int(target[0]), int(target[1])),
+                            start=current,
                         )
                         if planned is not None:
                             planned.expected_effect = effect
                             candidates.append(planned)
                             break
-            for node in belief.nodes.values():
-                if "stair" in node.kind.lower() or "stair" in node.label.lower():
-                    direction = "down" if "down" in node.label.lower() else "up"
-                    candidates.append(ActionIntent(
-                        name="use_stairs",
-                        parameters={"direction": direction},
-                        risk="caution",
-                        expected_effect="level_changed",
-                        tags={ADVANCE},
-                    ))
-
         # 9. Resource stabilization if homeostasis signals pressure
         resources = parsed_state.resources
         for rname, rstate in resources.items():
@@ -187,39 +176,13 @@ class CandidateGenerator:
         parsed_state: ParsedState,
         belief: EnvironmentBeliefGraph | None,
     ) -> list[str]:
-        all_dirs = ["north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest"]
-        if not belief:
-            return all_dirs
-        context = parsed_state.context_id or "default"
-        origin = self._current_xy(parsed_state)
+        if belief is None:
+            return list(DIRECTIONS)
+        context = parsed_state.context_id or "unknown"
+        origin = self._current_xy(parsed_state) or belief.current_position(context)
         if origin is None:
-            origin = belief.current_position(context)
-        if origin is None:
-            return all_dirs
-        dxdy = {
-            "north": (0, -1),
-            "south": (0, 1),
-            "east": (1, 0),
-            "west": (-1, 0),
-            "northeast": (1, -1),
-            "northwest": (-1, -1),
-            "southeast": (1, 1),
-            "southwest": (-1, 1),
-        }
-        safe_dirs: list[str] = []
-        unknown_dirs: list[str] = []
-        for direction, (dx, dy) in dxdy.items():
-            key = (context, origin[0] + dx, origin[1] + dy)
-            cell = belief.spatial.get(key)
-            if not cell:
-                unknown_dirs.append(direction)
-                continue
-            if cell.get("kind") in {"hazard", "trap", "hostile_entity"} and float(cell.get("confidence", 0.0) or 0.0) >= 0.5:
-                continue
-            if cell.get("walkable") is False:
-                continue
-            safe_dirs.append(direction)
-        return safe_dirs + [d for d in unknown_dirs if d not in safe_dirs] or all_dirs
+            return list(DIRECTIONS)
+        return self.path_planner.directions(belief, context_id=context, start=origin)
 
     @staticmethod
     def _current_xy(parsed_state: ParsedState) -> tuple[int, int] | None:
@@ -235,25 +198,21 @@ class CandidateGenerator:
             return False
         return current == (int(position[0]), int(position[1]))
 
-    @classmethod
-    def _direction_toward(cls, parsed_state: ParsedState, position) -> str | None:
-        current = cls._current_xy(parsed_state)
+    def _approach_transition(
+        self, state: ParsedState, belief: EnvironmentBeliefGraph | None, position,
+    ) -> ActionIntent | None:
+        current = self._current_xy(state)
         if current is None or not isinstance(position, (list, tuple)) or len(position) < 2:
             return None
-        dx = int(position[0]) - current[0]
-        dy = int(position[1]) - current[1]
-        sx = 1 if dx > 0 else -1 if dx < 0 else 0
-        sy = 1 if dy > 0 else -1 if dy < 0 else 0
-        return {
-            (0, -1): "north",
-            (0, 1): "south",
-            (1, 0): "east",
-            (-1, 0): "west",
-            (1, -1): "northeast",
-            (-1, -1): "northwest",
-            (1, 1): "southeast",
-            (-1, 1): "southwest",
-        }.get((sx, sy))
+        goal = int(position[0]), int(position[1])
+        if belief is not None:
+            return self.path_planner.next_move_intent(
+                belief, context_id=state.context_id or "unknown", goal=goal, start=current,
+            )
+        direction = GridPathPlanner.direction_between(current, goal)
+        if direction is None:
+            return None
+        return ActionIntent(name="move", parameters={"direction": direction}, risk="caution")
 
     @staticmethod
     def _transition_direction(label: str, properties: dict) -> str:

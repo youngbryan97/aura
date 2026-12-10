@@ -11,7 +11,7 @@ from typing import Any
 
 from core.runtime.file_write_gateway import get_file_write_gateway
 
-from .parsed_state import ParsedState
+from .parsed_state import GridBounds, ParsedState
 
 
 @dataclass
@@ -35,6 +35,14 @@ class BeliefEdge:
     last_confirmed_seq: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class _ObservedPosition:
+    x: int
+    y: int
+    sequence: int
+    evidence: str = ""
+
+
 class SpatialCell(dict):
     """Dict-backed spatial entry with legacy string equality.
 
@@ -54,6 +62,8 @@ class EnvironmentBeliefGraph:
         self.nodes: dict[str, BeliefNode] = {}
         self.edges: list[BeliefEdge] = []
         self.context_stack: list[str] = []
+        self.grid_bounds: dict[str, GridBounds] = {}
+        self._positions: dict[str, _ObservedPosition] = {}
         self.spatial: dict[tuple[str, int, int], dict[str, Any]] = {}
         self.frontiers: set[str] = set()
         self.hazards: set[str] = set()
@@ -130,6 +140,11 @@ class EnvironmentBeliefGraph:
             "properties": dict(properties or {}),
             "last_seen_seq": int(sequence_id or 0),
         })
+        if incoming["kind"] == "player" or incoming["properties"].get("self") is True:
+            pose = _ObservedPosition(key[1], key[2], incoming["last_seen_seq"], evidence_id)
+            previous = self._positions.get(key[0])
+            if previous is None or pose.sequence >= previous.sequence:
+                self._positions[key[0]] = pose
         existing = self.spatial.get(key)
         if existing:
             old_kind = str(existing.get("kind", "unknown"))
@@ -177,6 +192,8 @@ class EnvironmentBeliefGraph:
 
     def update_from_parsed_state(self, state: ParsedState) -> None:
         context = state.context_id or "unknown"
+        if state.grid_bounds is not None:
+            self.grid_bounds[context] = state.grid_bounds
         if not self.context_stack or self.context_stack[-1] != context:
             if self.context_stack:
                 self.upsert_edge(
@@ -379,6 +396,8 @@ class EnvironmentBeliefGraph:
             "frontiers": sorted(self.frontiers),
             "hazards": sorted(self.hazards),
             "context_stack": list(self.context_stack),
+            "grid_bounds": {key: asdict(value) for key, value in self.grid_bounds.items()},
+            "positions": {key: asdict(value) for key, value in self._positions.items()},
             "spatial": {
                 f"{ctx}:{x}:{y}": value
                 for (ctx, x, y), value in sorted(self.spatial.items(), key=lambda item: item[0])
@@ -387,17 +406,12 @@ class EnvironmentBeliefGraph:
         return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
     def current_position(self, context_id: str | None = None) -> tuple[int, int] | None:
-        """Return the most recent known self position in a context."""
-        candidates: list[tuple[int, int, int]] = []
-        for (ctx, x, y), entry in self.spatial.items():
-            if context_id is not None and ctx != context_id:
-                continue
-            if entry.get("kind") == "player" or entry.get("properties", {}).get("self"):
-                candidates.append((int(entry.get("last_seen_seq", 0) or 0), x, y))
-        if not candidates:
-            return None
-        _, x, y = max(candidates)
-        return (x, y)
+        """Return the position from the latest self observation in this context."""
+        if context_id is not None:
+            pose = self._positions.get(context_id)
+        else:
+            pose = max(self._positions.values(), key=lambda position: position.sequence, default=None)
+        return (pose.x, pose.y) if pose is not None else None
 
     def nearest_spatial(
         self,
@@ -452,6 +466,8 @@ class EnvironmentBeliefGraph:
             "frontiers": sorted(self.frontiers),
             "hazards": sorted(self.hazards),
             "context_stack": list(self.context_stack),
+            "grid_bounds": {key: asdict(value) for key, value in self.grid_bounds.items()},
+            "positions": {key: asdict(value) for key, value in self._positions.items()},
             "contradictions": list(self.contradictions),
             "spatial": [
                 {"context_id": ctx, "x": x, "y": y, **value}
@@ -478,6 +494,8 @@ class EnvironmentBeliefGraph:
         self.frontiers.clear()
         self.hazards.clear()
         self.spatial.clear()
+        self.grid_bounds.clear()
+        self._positions.clear()
         self.context_stack.clear()
         self.contradictions.clear()
         for nid, ndata in data.get("nodes", {}).items():
@@ -487,12 +505,19 @@ class EnvironmentBeliefGraph:
         self.frontiers = set(data.get("frontiers", []))
         self.hazards = set(data.get("hazards", []))
         self.context_stack = list(data.get("context_stack", []))
+        self.grid_bounds = {key: GridBounds(**value) for key, value in data.get("grid_bounds", {}).items()}
+        self._positions = {key: _ObservedPosition(**value) for key, value in data.get("positions", {}).items()}
         self.contradictions = list(data.get("contradictions", []))
         for item in data.get("spatial", []):
             ctx = str(item.pop("context_id"))
             x = int(item.pop("x"))
             y = int(item.pop("y"))
             self.spatial[(ctx, x, y)] = SpatialCell(item)
+            if "positions" not in data and (item.get("kind") == "player" or item.get("properties", {}).get("self")):
+                pose = _ObservedPosition(x, y, int(item.get("last_seen_seq") or 0), item.get("evidence_id", ""))
+                previous = self._positions.get(ctx)
+                if previous is None or (pose.sequence, x, y) > (previous.sequence, previous.x, previous.y):
+                    self._positions[ctx] = pose
 
 
 __all__ = ["BeliefNode", "BeliefEdge", "EnvironmentBeliefGraph"]

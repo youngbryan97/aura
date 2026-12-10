@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.environment.observation import Observation
-from core.environment.parsed_state import ParsedState
+from core.environment.parsed_state import GridBounds, ParsedState
 from core.environment.state_compiler import StateCompiler
 from core.perception.nethack_parser import NetHackParser
 from .state_compiler import TerminalGridStateCompiler
@@ -24,6 +24,10 @@ class NetHackStateCompiler(StateCompiler):
             parsed = self.from_legacy_state(legacy, environment_id="terminal_grid:nethack")
             parsed.raw_observation_ref = observation.stable_hash()
             parsed.sequence_id = observation.sequence_id
+            if "local_coordinates" in parsed.self_state:
+                # The terminal protocol uses the 21 rows below the message
+                # line and 80 columns for this map. Frame coordinates are x/y.
+                parsed.grid_bounds = GridBounds(left=0, top=1, right=80, bottom=22)
             return parsed
         except (RuntimeError, AttributeError, TypeError, ValueError):
             parsed = self._generic_grid.compile(observation)

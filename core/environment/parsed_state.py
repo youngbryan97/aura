@@ -11,6 +11,26 @@ from .observation import _json_safe
 from .ontology import Affordance, EntityState, HazardState, ObjectState, ResourceState, SemanticEvent
 
 
+@dataclass(frozen=True, slots=True)
+class GridBounds:
+    """Declared rectangular extent in the position's x/y coordinate frame."""
+
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    def __post_init__(self) -> None:
+        if any(type(value) is not int for value in (self.left, self.top, self.right, self.bottom)):
+            raise ValueError("grid bounds require integer coordinates")
+        if self.left >= self.right or self.top >= self.bottom:
+            raise ValueError("grid bounds require a positive extent")
+
+    def contains(self, position: tuple[int, int]) -> bool:
+        x, y = position
+        return self.left <= x < self.right and self.top <= y < self.bottom
+
+
 @dataclass
 class ParsedState:
     environment_id: str
@@ -28,6 +48,7 @@ class ParsedState:
     observed_ids: set[str] = field(default_factory=set)
     inferred_ids: set[str] = field(default_factory=set)
     sequence_id: int = 0
+    grid_bounds: GridBounds | None = None
 
     def stable_hash(self) -> str:
         payload = self.to_json_safe()
@@ -40,4 +61,4 @@ class ParsedState:
         return _json_safe(data)
 
 
-__all__ = ["ParsedState"]
+__all__ = ["GridBounds", "ParsedState"]

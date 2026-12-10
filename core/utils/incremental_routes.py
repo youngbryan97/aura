@@ -51,11 +51,12 @@ class IncrementalRoutes(Generic[Node]):
         for node in sources:
             self._update(node)
 
-    def path(self, start: Node) -> list[Node]:
-        """Return the path after start, or an empty list at the goal or without a route."""
+    def path(self, start: Node, *, max_expansions: int | None = None) -> list[Node] | None:
+        """Return the path after start, [] without a route, or None while repair is incomplete."""
         self._offset += self._lower_bound(self._start, start)
         self._start = start
-        self._repair()
+        if not self._repair(max_expansions):
+            return None
         if start not in self._settled:
             return []
 
@@ -102,13 +103,18 @@ class IncrementalRoutes(Generic[Node]):
         else:
             self._enqueue(node)
 
-    def _repair(self) -> None:
+    def _repair(self, max_expansions: int | None) -> bool:
+        remaining = (self.expansions + max_expansions) if max_expansions is not None else math.inf
+        complete = True
         while self._frontier:
             key, order, node = self._frontier[0]
             if self._queued.get(node) != order:
                 heapq.heappop(self._frontier)
                 continue
             if key >= self._key(self._start) and self._consistent(self._start):
+                break
+            if self.expansions >= remaining:
+                complete = False
                 break
             heapq.heappop(self._frontier)
             del self._queued[node]
@@ -129,3 +135,4 @@ class IncrementalRoutes(Generic[Node]):
         if len(self._frontier) > 2 * len(self._queued) + 64:
             self._frontier = [item for item in self._frontier if self._queued.get(item[2]) == item[1]]
             heapq.heapify(self._frontier)
+        return complete

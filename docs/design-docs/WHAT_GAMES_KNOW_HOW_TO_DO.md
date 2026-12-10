@@ -163,6 +163,16 @@ an invalid payoff. The receipt limits the claim to the current position. On a
 1600-continuation problem with a 1024-entry policy budget, chat's formal path
 proved the exact current value after 79 concrete payoff evaluations.
 
+The environment policy uses the same incremental routes for grid movement.
+The adapter declares the map's coordinate extent, so a short route cannot go
+around an obstruction through space outside the map. Planning and action
+candidate generation check the same diagonal footprints. Pending repair
+produces no movement candidate. A movement step into space with incomplete
+evidence stays identifiable as exploratory. Position records retain the last
+self observation independently of later changes to terrain or objects at an
+old position. Grid extents and observed positions survive belief persistence.
+[NetHack terminal map dimensions](https://www.nethack.org/download/5.0.0/nethack-500-Guidebook.pdf).
+
 ## Sources
 
 - Schaul, T. (2013). A video game description language for model-based or
