@@ -763,3 +763,18 @@ The inquiry journal records both the readings awaiting a check and the
 result after checking, including when the available sources were
 exhausted. The Work view checks whether an earlier answer is still
 supported on the current date before showing it as answered.
+
+Revision `5b49f789c` limits autonomous chat follow-ups to newly checked results
+for the exact question in the owner's current desktop exchange. Delivery checks
+the exchange again after the transcript write. Replaying the same result uses
+the same transcript ID. Work retains the inquiries and reflections. The
+signed runtime on this revision served a Floor result through chat and returned
+the same result on retry. Live autonomous follow-up in the native window
+remains unverified.
+
+Revision `54d6ec60c` lets the chat recovery path deliver a complete native answer
+when a generation lane fails. The result must belong to the same request and
+turn. Partial tool observations and conflicting answers remain evidence for
+the turn. The regression checks transcript completion after a lane failure,
+preserves the model-use record, and rejects evidence from another request
+or a closed turn.
