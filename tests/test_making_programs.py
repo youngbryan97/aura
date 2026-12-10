@@ -662,6 +662,84 @@ def test_a_test_that_holds_pressing_the_control_beside_the_one_it_pressed_is_put
     assert not again, "a press put right is tried once"
 
 
+def test_failures_of_one_cause_are_mended_together_and_her_model_is_told_the_cause(tmp_path):
+    """LIVE 7 December 2026 a plant tracker's mends were each told of five failures of three causes, and each rewrote 142
+    lines and mended none: three of them pressed a control that added nothing, and read what nothing had changed."""
+    from core.making.code_parts import parts_in
+    from core.making.maker import Parts, _Maker
+
+    # Its example begins with nothing kept: a test that reads what one begun from the example has is written to the example.
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": []},
+                     rules=[Rule(says="A loaf put in is kept"), Rule(says="Loaves are listed")])
+    app = APP.replace('e.name === "add" &&', 'e.name === "never" &&', 1)
+    tests = ('test("A loaf put in is kept", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.s.items.length === 1, "not kept"); });'
+             'test("Two loaves put in are kept", t => { t.type("Loaf", "rye").click("Add").type("Loaf", "oat").click("Add"); '
+             't.expect(t.s.items.length === 2, "not both"); });'
+             'test("A loaf put in keeps its name", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.s.items[0].name === "rye", "no name"); });'
+             'test("Loaves are listed under a heading", t => { t.expect(t.sees("Your loaves"), "no heading"); });')
+    asked: list[str] = []
+
+    async def write(words, *_a, **_k):
+        asked.append(words)
+        return "Nothing to change."
+
+    async def go(browser):
+        made = _Maker("Make me a list of loaves.", ask=None, write=write, work=Work("w", "loaves"), folder=tmp_path, browser=browser)
+        made.design, made.parts = design, Parts(functions=parts_in(app), tests=tests)
+        made.trial = await made.tried()
+        # The checks of any program (a control that does nothing) are mended first, by themselves; these are the rules'.
+        failing = [r for r in made.trial.rules if not r.ok]
+        first = made._first_to_mend(failing)
+        await made._a_mend(failing, warm=0.2)
+        return first, made
+
+    first, made = _in_a_browser(go)
+    assert {r.name for r in first} == {"A loaf put in is kept", "Two loaves put in are kept", "A loaf put in keeps its name"}
+    assert "Loaves are listed under a heading" in {r.name for r in made.trial.failing()}
+    # What they read is set in a branch of update that none of them reached.
+    assert "What these fail by is one thing" in asked[0] and "set by, “update”, and none of that ran" in asked[0]
+    found = [h for h in made.work.seen()["happened"] if h["what"] == "investigated"]
+    assert len(found) == 1 and found[0]["found"].startswith("3 do: what each looks for is written in, or what it reads is set by, “update”")
+
+
+def test_a_test_that_contradicts_one_more_versions_agree_with_is_read_again_and_put_right(tmp_path):
+    """LIVE 7 December 2026 a plant tracker's tests asked for a date as the day it was put in, and as the day before, which
+    is how the program showed it: no version could hold both."""
+    from core.making.code_parts import each_test_in, parts_in
+    from core.making.maker import Parts, _Maker
+
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": [{"name": "spelt"}]},
+                     rules=[Rule(says="A loaf keeps its name"), Rule(says="Loaves are listed")])
+    # The loud version keeps the name as it was not put in, and removes nothing: the versions holding the other test agree
+    # with more of the rest.
+    loud = (APP.replace('s.items.push({ name: s.name.trim() });', 's.items.push({ name: s.name.trim().toUpperCase() });')
+            .replace("s.items.splice(e.value, 1);", "{}"))
+    assert loud.count("toUpperCase") == 1 and "splice" not in loud
+    tests = ('test("A loaf keeps its name as it was put in", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.s.items[0].name === "rye", "not as put in"); });'
+             'test("A loaf is kept loud", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.s.items[0].name === "RYE", "not loud"); });'
+             'test("A loaf removed is gone", t => { t.type("Loaf", "rye").click("Add").click("Remove rye"); t.expect(t.s.items.length === 0, "kept"); });'
+             'test("A loaf put in is kept", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.s.items.length === 1, "not kept"); });')
+    right = 'test("A loaf is kept loud", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.s.items[0].name.toUpperCase() === "RYE", "not loud"); });'
+
+    async def write(words, *_a, **_k):
+        return f"The test asks for what the other test of the loaf forbids.\n```js\n{right}\n```"
+
+    async def go(browser):
+        made = _Maker("Make me a list of loaves.", ask=None, write=write, work=Work("w", "loaves"), folder=tmp_path, browser=browser)
+        made.design, made.parts = design, Parts(functions=parts_in(loud), tests=tests)
+        await made.tried()
+        made.parts = Parts(functions=parts_in(APP), tests=tests)
+        made.trial = await made.tried()
+        return await made._contradictions_read(made.trial.failing()), made
+
+    read, made = _in_a_browser(go)
+    assert read
+    assert dict(each_test_in(made.parts.tests)[1])["A loaf is kept loud"] == right.removesuffix(";")
+    assert not [r for r in made.trial.rules if not r.ok]
+    found = [h for h in made.work.seen()["happened"] if h["what"] == "investigated"]
+    assert found and "“A loaf is kept loud” is read again" in found[0]["found"]
+
+
 def test_a_test_of_nothing_its_design_asks_that_asks_for_what_there_is_not_is_let_go(tmp_path):
     """LIVE 5 December 2026 a lighthouse game held three tests of a hedgehog and its puddles, from words of another game filed
     with its request, after its design was made again without them."""

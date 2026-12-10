@@ -9428,6 +9428,32 @@ needs her 27B free (her app down, or her app's own influence trials).
       Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
       something out of what is put in has no reader, and which kit has no engine option for it; the reckon kit's sums are
       still her model's.
+    - 9 December, Bryan, of her builds beside a coding agent's: "why doesnt Aura code to this depth and precision and
+      specificity?" Worked through by hand, her plant tracker's last seven failures were three faults of the program (its
+      icon never drawn, and "Add Plant" opening the form where "Save" adds the plant), two tests no program can pass, and
+      two tests that ask for dates no one program gives. Her loop had told her model of five of them at once, four times,
+      and judged each mend by the count alone. What her loop now finds out, before and after a mend, by experiments and
+      her record of every version tried (`core/making/investigating.py`):
+      - A test that reads back only what it put in the state is the test's (76bbc6f03). Run again from another state
+        altogether, it fails the same way and reads the same values. Of 27 kept apps and games it marks the plant
+        tracker's two sort tests and nothing else.
+      - A test that holds where it presses the control shown beside the one it pressed, where nothing asked names the one
+        it pressed, is put right to press it (3b7877fbe). Of the 27 it put right the plant tracker's two add tests and
+        nothing else. A first version also put right a shelf app's test whose press had found no control; a press that
+        finds nothing now makes no claim.
+      - Failing tests that share one fact are mended together, and her model is told the fact: where they stopped, word
+        for word; code where what they read is set, and none of it ran; a part of the state that stayed as it began; or
+        something shown nowhere. Each group is one fact every test in it shares, with no chains. Of the 27, groups formed
+        in three: a run tracker's four tests of a label written in a card nothing calls, a vocabulary trainer's ten tests
+        whose words never reached its update, and two tests of a companion that stopped on the same control.
+      - Two tests that no version has held together, where a version held each, contradict. The one that the versions
+        agreeing with more of the other tests fail is read again, a correction is kept only where it holds beside the
+        other, and no mend is written toward it.
+      - Where a mend changed only functions that the tests it was for never ran, the next mend is told so.
+      - Each is shown in her Work tab as what was asked, what was tried, and what it found, and she can speak of it in
+        chat.
+      Open: whether mending one cause at a time keeps more of her model's mends, which only her own runs can measure; and
+      the plant tracker's date pair is found only once a mend has held each of its tests.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

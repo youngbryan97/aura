@@ -525,8 +525,8 @@ def _as_it_goes(request: Request) -> dict[str, Any]:
     if work is None or work.state not in {"going", "held"}:
         return {}
     seen = work.seen()
-    last = [row for row in seen["happened"] if row["what"] in {"step", "says", "tried", "trouble"}][-5:]
-    told = [row.get("title") or row.get("words") or row.get("why") or "" for row in last]
+    last = [row for row in seen["happened"] if row["what"] in {"step", "says", "tried", "trouble", "investigated"}][-5:]
+    told = [row.get("title") or row.get("words") or row.get("why") or (f"{row.get('asked', '')} {row.get('found', '')}".strip()) for row in last]
     for row in reversed(last):
         if row["what"] == "tried":
             told.append("failing now: " + "; ".join(r["name"] for r in row["results"] if not r["ok"])[:400])

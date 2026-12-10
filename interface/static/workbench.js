@@ -11,6 +11,7 @@
     ok: '<path d="m3.500 8.500 3 3 6-7"/>', no: '<path d="m4.500 4.500 7 7M11.500 4.500l-7 7"/>', open: '<path d="M7 4H3.500v8.500H12V9M9.500 3H13v3.500M13 3 8 8"/>', chevron: '<path d="m6 4 4 4-4 4"/>', down: '<path d="M8 3.500v9M4.500 9 8 12.500 11.500 9"/>',
     hold: '<path d="M6 4v8M10 4v8"/>', go: '<path d="M5.500 4v8l7-4z"/>', stop: '<rect x="4.500" y="4.500" width="7" height="7" rx="1"/>', send: '<path d="M8 13V3M4 7l4-4 4 4"/>', wide: '<path d="M9.500 3H13v3.500M13 3 9 7M6.500 13H3V9.500M3 13l4-4"/>', again: '<path d="M13 8a5 5 0 1 1-1.600-3.700M11.800 2.500v2.300H9.500"/>', other: '<circle cx="8" cy="8" r="1.500"/>', eye: '<path d="M1.800 8S4 3.800 8 3.800 14.200 8 14.200 8 12 12.200 8 12.200 1.800 8 1.800 8z"/><circle cx="8" cy="8" r="2"/>', edit: '<path d="m3 13 .500-2.500L10.500 3.500l2 2-7 7zM9 5l2 2"/>', search: '<circle cx="7" cy="7" r="4"/><path d="m10 10 3.500 3.500"/>',
   };
+  ICON.investigated = ICON.search;
   const icon = (k) => `<svg class="wb-icon" viewBox="0 0 16 16" aria-hidden="true">${ICON[k] || ICON.other}</svg>`;
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -250,6 +251,8 @@
       says(h) { const p = el('div', 'wb-says', prose(h.words)); if (/^Kept\b/.test(h.words)) p.classList.add('good'); into().appendChild(p); },
       said(h) { const p = el('div', 'wb-said'); p.textContent = h.words; log.appendChild(p); group = null; },
       trouble(h) { into().appendChild(el('div', 'wb-trouble', icon('trouble') + `<span>${esc(h.why)}</span>`)); },
+      // What she found out about what fails: the question, what was tried to answer it, and what that showed.
+      investigated(h) { into().appendChild(card('investigated', esc(h.asked), 'Found out', `<p class="wb-why">Tried: ${esc(h.tried)}</p><p>${esc(h.found)}</p>`, true)); },
       made(h) { const c = el('div', 'wb-made', `<div class="wb-made-pic">${icon('made')}</div><div><strong>${esc(h.title)}</strong><div class="wb-why">${esc(h.where)}</div></div><button data-do="open">${icon('open')}Open it</button>`); log.appendChild(c); const img = new Image(); img.alt = ''; img.onload = () => c.querySelector('.wb-made-pic').replaceChildren(img); img.src = `/api/work/${chosen}/picture/icon`; },
       layer(h) { into().appendChild(card('layer', `Part ${h.n} of ${h.of}`, `${(h.rules || []).length} rules`, `<ul class="wb-plain">${(h.rules || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`)); },
       design(h) { design = h.design || {}; if (last) named(last); into().appendChild(card('design', `${esc(design.name)}`, `${(design.rules || []).length} rules`, `<p>${esc(design.about)}</p><ul class="wb-plain">${(design.rules || []).map((r) => `<li>${esc(r.says)}${r.of ? `<span class="wb-why"> “${esc(r.of)}”</span>` : ''}</li>`).join('')}</ul>`)); drawTabs(); },
@@ -387,7 +390,7 @@
       const saved = last?.saved_checks;
       last = { ...(last || {}), ...w, happened: undefined };
       const n = w.now || {};
-      for (const h of w.happened || []) { if (h.n > after && (h.what === 'code' || h.what === 'tried' || h.what === 'step' || h.what === 'says')) wrote(''); happened(h); }
+      for (const h of w.happened || []) { if (h.n > after && (h.what === 'code' || h.what === 'investigated' || h.what === 'tried' || h.what === 'step' || h.what === 'says')) wrote(''); happened(h); }
       if (typeof n.writing === 'string') wrote(n.writing); else if (!('writing' in n)) wrote('');
       if (saved?.passing !== last.saved_checks?.passing || saved?.total !== last.saved_checks?.total) drawTabs();
       drawHead(); if ((w.happened || []).length && pinned) requestAnimationFrame(() => down(false));

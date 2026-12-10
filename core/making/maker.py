@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from core.making import design as how
 from core.making import her_own_mends as own
 from core.making.code_parts import BEFORE, assembled, each_test_in, patched, python_patched
+from core.making.investigating import causes, contradicting, not_run_by
 from core.making.design import (
     Adds,
     Asked,
@@ -245,6 +246,9 @@ class _Maker:
         self._kept_in: set[str] = set()
         # Which presses of which tests were put right to another control, and tried so: each is tried once.
         self._presses_tried: set[tuple[str, str, str]] = set()
+        # The pairs of tests found to contradict, and the causes shown in her work, each found once (core/making/investigating.py).
+        self._contradictions_seen: set[tuple[str, str]] = set()
+        self._causes_said: set[tuple[str, ...]] = set()
         self._guessed_at: set[str] = set()
         #: The programs what the engine can work out of what they keep has been tried with, each with its tests.
         self._kit_worked_for: set[str] = set()
@@ -1463,6 +1467,8 @@ class _Maker:
                 continue
             if await self._presses_put_right(failing):
                 continue
+            if await self._contradictions_read(failing):
+                continue
             if nothing_gained >= (GAINED_NOTHING if any(not r.ok for r in self.trial.generic) else 1):
                 if doubted or self.design.kind == "site" or not [r for r in self.trial.rules if not r.ok]:
                     # What mending a part at a time does not reach may be how the whole of it is made: written whole again, kept where
@@ -1532,6 +1538,14 @@ class _Maker:
                 came = (f"{len(failing)} failed before it and {len(trial.failing())} after"
                         + (f", and these that held then failed: {', '.join(sorted(r.name for r in trial.failing() if r.name not in {f.name for f in failing}))[:240]}"
                            if any(r.name not in {f.name for f in failing} for r in trial.failing()) else ""))
+                # Code that none of the tests it was for runs cannot mend them, whatever it says (core/making/investigating.py).
+                unrun = not_run_by(self.parts.functions, parts.functions, trial.rules, [r.name for r in first])
+                if unrun is not None:
+                    changed, run = unrun
+                    came += f"; it changed {', '.join(changed)}, and none of the tests it was for ran any of that: they ran {', '.join(run)}"
+                    self.work.investigated("Did the code the mend changed run in the tests it was for?",
+                                           "which of the program's own functions each of those tests ran, tried with the mend",
+                                           f"No. It changed {', '.join(changed)}, and they ran only {', '.join(run)}. The next mend is told so.")
                 for r in failing:
                     self._tried_for.setdefault(r.name, []).append(f"{self._said_of_it[:280]} (not kept: {came})")
 
@@ -2395,7 +2409,16 @@ class _Maker:
         assert design is not None
         first = self._first_to_mend(failing)
         told = "\n".join(f"- {r.name}: {r.why}" for r in first)
-        self.work.step(f"Mending it: {first[0].name}" + (f", and {len(failing) - 1} more" if len(failing) > 1 else ""))
+        cause = self._cause_of(first)
+        if cause:
+            told += f"\nWhat these fail by is one thing, found by trying them: {cause}."
+            if tuple(r.name for r in first) not in self._causes_said:
+                self._causes_said.add(tuple(r.name for r in first))
+                self.work.investigated(f"Do any of the {len(failing)} tests that fail go wrong the same way?",
+                                       "what each test read and saw, and where each stopped, as it was tried",
+                                       f"{len(first)} do: {cause}. They are mended together, and the rest after.")
+        self.work.step(f"Mending it: {first[0].name}" + (f", and {len(first) - 1} more that go wrong the same way" if cause
+                                                         else f", and {len(failing) - 1} more" if len(failing) > 1 else ""))
         named = _tests_named(self.parts.tests, [r.name for r in first])
         tests = f"\nThe tests of them:\n```js\n{named}\n```\n" if named else ""
         told += _where_it_is_told(self.trial)
@@ -2486,10 +2509,36 @@ class _Maker:
             if held - {r.name for r in trial.passing()}:
                 return False
         self.parts, self.trial = with_(right), trial
-        pressing = {r.name: got.group(1) for r in failing if r.name in right and (got := _PRESSED_ANOTHER.search(r.why))}
-        self.work.says("Put right to press what does what they ask, for nothing asked names what they pressed: "
-                       + "; ".join(f"{name} presses “{other}”" for name, other in sorted(pressing.items()))[:600] + ".")
+        pressing = {r.name: (got.group(2), got.group(1)) for r in failing if r.name in right and (got := _PRESSED_ANOTHER.search(r.why))}
+        self.work.investigated(
+            "Do these tests press the control that does what their rule says?",
+            "each tried again pressing the control shown beside the one it pressed: "
+            + "; ".join(f"{name}, “{other}” in place of “{was}”" for name, (was, other) in sorted(pressing.items()))[:600],
+            f"{len(right)} hold so, and nothing that held fails. Nothing asked names what they pressed, so which control does it "
+            "was the test's to guess: they are put right to press it.")
         return True
+
+    async def _contradictions_read(self, failing: list[Result]) -> bool:
+        """Two tests that no version tried has held together, where a version held each and failed the other, shown in her
+        work; and where the versions that hold one hold more of the other tests, the other is read again, if it fails now. A
+        test read again is corrected only where trying it bears that out (_tests_read_again). LIVE 7 December 2026 a plant
+        tracker's tests asked for a date as the day it was put in, and as the day before, which is how the program showed it."""
+        names = {r.name for r in failing}
+        found = [c for c in contradicting(self._held_by, self._failed_by, names) if (c.one, c.other) not in self._contradictions_seen]
+        for c in found:
+            self._contradictions_seen.add((c.one, c.other))
+            versions = f"{c.one_only} held “{c.one}” and failed “{c.other}”, {c.other_only} the reverse, and none held both"
+            self.work.investigated(f"Can one program hold both “{c.one}” and “{c.other}”?", f"every version of it tried: {versions}",
+                                   f"The versions that hold “{c.right}” hold {max(c.one_agrees, c.other_agrees)} of the other tests, and those that "
+                                   f"hold “{c.wrong()}” {min(c.one_agrees, c.other_agrees)}, so “{c.wrong()}” is read again, and no mend is "
+                                   "written toward it." if c.right else
+                                   "No. The versions that hold each hold as many of the other tests, so nothing tried says which is wrong.")
+        wrong = [r for r in failing if any(r.name == c.wrong() for c in found)]
+        if wrong and await self._tests_read_again(wrong):
+            self._known = set()
+            self.trial = await self.tried(what="Trying it, with a test that contradicted another read again")
+            return True
+        return False
 
     async def _left_over_taken_out(self) -> bool:
         """What nothing it does reaches, taken out where that leaves every check that held holding and less wrong: no mend of her
@@ -2518,7 +2567,26 @@ class _Maker:
         never painted was mended with five tests of a rule the program read another way, and the mend made both worse."""
         first = sorted(failing, key=lambda r: -_how_much_is_wrong([r]))
         of_any = [r for r in first if r in self.trial.generic]
-        return (of_any or first)[:AT_ONCE]
+        if of_any:
+            return of_any[:AT_ONCE]
+        # A test that the versions holding most of the rest fail is read again, and no mend is written toward it.
+        wrong = self._contradicted()
+        first = [r for r in first if r.name not in wrong] or first
+        # Where tests went wrong the same way, that cause is mended alone (core/making/investigating.py). LIVE 7 December 2026
+        # a plant tracker's mends were each told of five failures of three causes; each rewrote 142 lines and mended none.
+        cause = next(iter(causes(first)), None)
+        if cause is not None and len(cause.tests) > 1:
+            return [r for r in first if r.name in set(cause.tests)][:AT_ONCE]
+        return first[:AT_ONCE]
+
+    def _contradicted(self) -> dict[str, str]:
+        """Each test read as wrong where it and another have never held together, with the test it contradicts."""
+        return {c.wrong(): c.right for c in contradicting(self._held_by, self._failed_by) if c.right}
+
+    def _cause_of(self, first: list[Result]) -> str:
+        """What the tests mended together were found to share, in words; "" where nothing shows they share anything."""
+        names = {r.name for r in first}
+        return next((c.says for c in causes(self.trial.failing()) if c.says and set(c.tests) & names == names), "")
 
     def _dead_controls_go(self, failing: list[Result]) -> list[str]:
         """A key that does nothing while it is played, and is for what the window does (to begin, go on, leave), is not a
@@ -2543,7 +2611,9 @@ class _Maker:
         right: LIVE 5 December 2026 a hedgehog game's first test of its rolling held, its second asked for the 500 of the
         design's example, and that one was never doubted, for only a first test was."""
         holds = {r.name for r in self.trial.rules if r.ok}
-        return [r for r in failing if r.the_test or _twin(r.name) in holds or (not self._held_by.get(r.name) and len(self._failed_by.get(r.name, ())) >= 2)]
+        wrong = self._contradicted()
+        return [r for r in failing if r.the_test or _twin(r.name) in holds or r.name in wrong
+                or (not self._held_by.get(r.name) and len(self._failed_by.get(r.name, ())) >= 2)]
 
     def tests_of_another_shape(self, before: Design | None) -> list[str]:
         """The rules whose tests set or read what the state has no longer, or has as another kind of thing, those tests taken
@@ -2588,6 +2658,7 @@ class _Maker:
         held = dict(tests)
         # What each test that fails was doubted on (_to_be_doubted): it asked for what there is not, or the other test of its rule holds.
         holds = {r.name for r in self.trial.rules if r.ok}
+        contradicts = self._contradicted()
         proposed: dict[str, str] = {}
         grounds: dict[str, str] = {}
         read: dict[str, str] = {}
@@ -2612,7 +2683,8 @@ class _Maker:
                 self._read_as_right.add(read_as)
             if new and new[0][1] != held[result.name]:
                 proposed[result.name] = _named(new[0][1], result.name)
-                grounds[result.name] = "asks for what there is not" if result.the_test else "its other test holds" if _twin(result.name) in holds else ""
+                grounds[result.name] = ("asks for what there is not" if result.the_test else "its other test holds" if _twin(result.name) in holds
+                                        else f"contradicts {contradicts[result.name]}" if result.name in contradicts else "")
                 read[result.name] = read_as
         if not proposed:
             return False
@@ -2623,8 +2695,10 @@ class _Maker:
         trying = {**held, **proposed}
         written = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for text in trying.values())])
         now = {r.name: r for r in (await self.tried(Parts(dict(self.parts.functions), self.parts.text, written, list(self.parts.cases)), quiet=True)).rules}
+        # One that contradicted another is taken where it holds with that other, on the program as it stands.
         taken = [name for name, ground in grounds.items() if (r := now.get(name)) is not None
-                 and ((ground == "asks for what there is not" and not r.the_test) or (ground == "its other test holds" and r.ok))]
+                 and ((ground == "asks for what there is not" and not r.the_test) or (ground == "its other test holds" and r.ok)
+                      or (ground.startswith("contradicts ") and r.ok and (o := now.get(contradicts[name])) is not None and o.ok))]
         left = [name for name in proposed if name not in taken]
         for name in left:
             self._read_as_right.add(read[name])

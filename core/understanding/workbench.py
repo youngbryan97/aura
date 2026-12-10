@@ -117,6 +117,12 @@ class Work:
         self.happened("trouble", why=str(why)[:1200])
         logger.info("%s: %s", self.title, str(why)[:300])
 
+    def investigated(self, asked: str, tried: str, found: str) -> None:
+        """Something found out about what fails: the question, what was tried to answer it, and what that showed."""
+        self.happened("investigated", asked=" ".join(str(asked).split())[:400], tried=" ".join(str(tried).split())[:800],
+                      found=" ".join(str(found).split())[:1200])
+        logger.info("%s: %s %s", self.title, str(asked)[:200], str(found)[:300])
+
     def made(self, what: str, where: str) -> None:
         self.happened("made", title=what, where=where)
 
