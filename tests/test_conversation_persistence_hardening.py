@@ -53,6 +53,29 @@ def test_a_delayed_reader_only_sees_complete_pairs_through_its_exact_exchange(tm
     assert updated[-1].revision == 2 and updated[-1].reply == "Revised reply"
 
 
+
+def test_delayed_reader_uses_only_replies_delivered_before_the_question(tmp_path):
+    store = ConversationPersistence(tmp_path / "delivered.db")
+    scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}
+    store.record_exchange("First", "First reply", cid="first", **scope)
+    store.record_turn("user", "Still pending", cid="slow:user", **scope)
+    store.record_turn("user", "New question", cid="anchor:user", **scope)
+    store.record_exchange("Still pending", "Finished late", cid="slow", **scope)
+    store.replace_aura_turn(
+        exchange_id="first", expected_revision=1,
+        expected_content_sha256=hashlib.sha256(b"First reply").hexdigest(),
+        replacement_content="Replacement delivered late", **scope,
+    )
+    store.record_exchange("New question", "New answer", cid="anchor", **scope)
+
+    window = store.get_delivered_exchange_window(
+        exchange_id="anchor", revision=1, user="New question", reply="New answer", limit=8, **scope,
+    )
+    assert [(row.exchange_id, row.revision, row.reply) for row in window] == [
+        ("first", 1, "First reply"), ("anchor", 1, "New answer"),
+    ]
+
+
 def test_delayed_reader_keeps_a_contiguous_suffix_within_its_budget(tmp_path):
     store = ConversationPersistence(tmp_path / "delivered.db")
     scope = {"session_id": "desk", "principal_id": "owner", "principal_surface": "owner"}

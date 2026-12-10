@@ -29,7 +29,7 @@ from core.language.typography import quotation_spans
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["JointActionQuestion", "asks_only_to_be_in", "joint_action_questions", "referential_action_predicate",
+__all__ = ["JointActionQuestion", "asks_only_to_be_in", "grammatical_move", "joint_action_questions", "referential_action_predicate",
            "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
@@ -505,6 +505,28 @@ def the_questions_put_to_her(text: str, *, separate_clauses: bool = False) -> li
         return None if words else []
     return [part for sentence in doc.sents if _a_question(sentence) and not _only_talk(sentence)
             for part in (_independent_questions(sentence) if separate_clauses else [sentence.text.strip()])]
+
+
+
+def grammatical_move(text: str) -> str:
+    """What the independent clauses establish about an utterance's form."""
+    words = str(text or "").strip()
+    doc = _parse(words) if words else None
+    if doc is None:
+        return ""
+    quoted = quotation_spans(words)
+
+    def spoken(token: Any) -> bool:
+        return not any(start <= token.idx < stop for start, stop in quoted)
+
+    sentences = [sentence for sentence in doc.sents if spoken(sentence.root)]
+    if any(_a_question(sentence) for sentence in sentences):
+        return "question"
+    if any(spoken(verb) for verb in _acts_in(doc)):
+        return "request"
+    if any(_only_talk(sentence) for sentence in sentences):
+        return "statement"
+    return ""
 
 
 _QUESTION_WORD_TAGS = ("WDT", "WP", "WP$", "WRB")

@@ -1373,8 +1373,9 @@ class ConversationPersistence:
     ) -> tuple[DeliveredExchange, ...]:
         """Read completed pairs through the exact exchange that owns a delayed observation.
 
-        Keep a contiguous suffix within the context budget. The verified anchor
-        is always returned, even if it alone exceeds that budget.
+        Keep the suffix the user could have seen before asking, in the
+        revisions then delivered. The verified anchor is always returned,
+        even if it alone exceeds the context budget.
         """
         principal, surface = _principal_binding(principal_id, principal_surface)
         if not all((principal, surface, session_id, exchange_id, user, reply)) or revision < 1:
@@ -1386,7 +1387,7 @@ class ConversationPersistence:
             if session is None or _metadata_principal_binding(session["metadata"]) != (principal, surface):
                 return ()
             anchor = con.execute(
-                "SELECT a.rowid AS answer_position, u.rowid AS question_position, "
+                "SELECT a.rowid AS answer_position, u.rowid AS question_position, u.created_at AS asked_at, "
                 "(a.content = ? AND u.content = ?) AS matches, "
                 "COALESCE((SELECT MAX(revision) FROM turn_revisions WHERE turn_id = a.id), 1) AS revision "
                 "FROM turns a JOIN turns u ON u.session_id = a.session_id AND u.cid = ? AND u.role = 'user' "
@@ -1403,22 +1404,29 @@ class ConversationPersistence:
                 return (DeliveredExchange(exchange_id, revision, user, reply),)
             rows = con.execute(
                 "WITH recent AS ("
-                "SELECT a.rowid AS answer_position, u.rowid AS question_position, "
-                "CASE WHEN ? IS NULL THEN 0 ELSE length(a.content) + length(u.content) END AS chars "
+                "SELECT a.rowid AS answer_position, substr(a.cid, 1, length(a.cid) - 5) AS exchange_id, "
+                "COALESCE(r.revision, 1) AS revision, u.content AS user, COALESCE(r.content, a.content) AS reply "
                 "FROM turns a JOIN turns u ON u.session_id = a.session_id AND u.role = 'user' "
                 "AND u.cid = substr(a.cid, 1, length(a.cid) - 5) || ':user' "
-                "WHERE a.session_id = ? AND a.rowid <= ? AND a.role = 'aura' "
-                "AND a.cid GLOB '*:aura' AND u.rowid < a.rowid AND a.content <> '' AND u.content <> '' "
+                "LEFT JOIN turn_revisions r ON r.turn_id = a.id AND r.revision = "
+                "CASE WHEN a.rowid = ? THEN ? ELSE "
+                "(SELECT MAX(pr.revision) FROM turn_revisions pr WHERE pr.turn_id = a.id AND pr.updated_at <= ?) END "
+                "WHERE a.session_id = ? AND (a.rowid = ? OR (a.rowid < ? AND a.created_at <= ?)) "
+                "AND a.role = 'aura' AND a.cid GLOB '*:aura' AND u.rowid < a.rowid "
+                "AND a.content <> '' AND u.content <> '' "
                 "ORDER BY a.rowid DESC LIMIT ?"
                 "), bounded AS ("
-                "SELECT *, sum(chars) OVER (ORDER BY answer_position DESC ROWS UNBOUNDED PRECEDING) AS total FROM recent"
+                "SELECT *, CASE WHEN ? IS NULL THEN 0 ELSE "
+                "sum(length(user) + length(reply)) OVER (ORDER BY answer_position DESC ROWS UNBOUNDED PRECEDING) "
+                "END AS total FROM recent"
                 ") "
-                "SELECT substr(a.cid, 1, length(a.cid) - 5) AS exchange_id, u.content AS user, a.content AS reply, "
-                "COALESCE((SELECT MAX(revision) FROM turn_revisions WHERE turn_id = a.id), 1) AS revision "
-                "FROM bounded b JOIN turns a ON a.rowid = b.answer_position "
-                "JOIN turns u ON u.rowid = b.question_position "
-                "WHERE ? IS NULL OR b.total <= ? ORDER BY b.answer_position DESC",
-                (max_context_chars, session_id, position, limit, max_context_chars, max_context_chars),
+                "SELECT exchange_id, revision, user, reply FROM bounded "
+                "WHERE ? IS NULL OR total <= ? ORDER BY answer_position DESC",
+                (
+                    position, revision, current["asked_at"], session_id, position,
+                    current["question_position"], current["asked_at"], limit,
+                    max_context_chars, max_context_chars, max_context_chars,
+                ),
             ).fetchall()
         if not rows or rows[0]["exchange_id"] != exchange_id:
             return ()

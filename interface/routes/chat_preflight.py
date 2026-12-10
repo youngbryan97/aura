@@ -996,7 +996,8 @@ async def _run_chat_turn_memory_log_item(
             window = await asyncio.to_thread(
                 read, session_id=session_id, principal_id=user_id, principal_surface=principal_surface,
                 exchange_id=exchange_id, revision=revision, user=user_message, reply=aura_response,
-                limit=8 if context_chars is not None else 1, max_context_chars=context_chars,
+                limit=(8 if context_chars is not None else 2) if not payload.get("experience_recorded") else 1,
+                max_context_chars=context_chars,
             )
             if not window:
                 return "rejected", "transcript_revision_is_no_longer_current"
@@ -1060,7 +1061,11 @@ async def _run_chat_turn_memory_log_item(
                 await record_conversation_experience(
                     user_message, aura_response, principal_id=user_id, tool_receipts=receipts,
                 )
-            watch_a_typed_exchange(user_id, user_message, aura_response)  # her model of them: a typed turn runs no phase
+                if window:
+                    await asyncio.to_thread(
+                        watch_a_typed_exchange, user_id, user_message, aura_response,
+                        previous_reply=window[-2].reply if len(window) > 1 else "",
+                    )
             await asyncio.to_thread(hear_what_she_said_she_cannot, user_message, aura_response, receipts)
             if admission.ok and not local_rejection and relational is not None and len(window) > 1:
                 from core.conversation.shared_ground_observations import keep_observed_reuse

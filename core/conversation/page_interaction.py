@@ -106,7 +106,10 @@ def _their_earlier_requests(_text: str) -> list[str]:
     from core.conversation.delivered_history import VISIBLE_CONVERSATION_EXCHANGES
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.persistence import get_persistence
-    from core.conversation.session_scope import LOCAL_OWNER_CONVERSATION_ID, current_conversation_session
+    from core.conversation.session_scope import (
+        LOCAL_OWNER_CONVERSATION_ID,
+        current_conversation_session,
+    )
 
     scope = current_shared_past_scope()
     session = current_conversation_session()
