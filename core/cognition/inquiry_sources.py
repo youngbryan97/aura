@@ -538,18 +538,36 @@ def _unsettled_catalog_locator(owner: Any, request: str, identity: str) -> bool:
 
 
 def points_back_to_an_inquiry(request: str) -> bool:
-    """Prove only the need for a reference, leaving its subject unresolved."""
+    """Prove that a read asks to carry its entire earlier binding forward."""
     from core.language.search_request import read_search_request
 
     read = read_search_request(request, grammar_only=True)
-    if read.decided_by != "instruction" or not read.about_the_world or read.query:
+    if read.decided_by != "instruction" or not read.about_the_world or read.query or read.explicit_web_source:
         return False
     if _written_in(request):
         return False
-    document, _ = _read_as_asked(request)
-    if document is None or len(tuple(document.sents)) != 1 or len(requested_predicates(document)) != 1:
+    document, ahead = _read_as_asked(request)
+    if document is None or len(tuple(document.sents)) != 1:
         return False
-    return sum(part.reference for part in held_in(request)) == 1
+    root = next(iter(document.sents)).root
+    if requested_predicates(document) != {root.i}:
+        return False
+    references = [part.at for part in held_in(request) if part.reference and part.at is not None]
+    if len(references) != 1:
+        return False
+    (start, stop), = references
+    covered = {root.i}
+    for word in document:
+        if start <= word.idx - ahead < stop:
+            covered.add(word.i)
+            if word.dep_ == "pobj" and word.head.dep_ == "prep" and word.head.head == root:
+                covered.add(word.head.i)
+        elif word.head == root and (word.dep_ in {"aux", "auxpass", "prt", "intj"}
+                                   or (word.dep_ == "nsubj" and "2" in word.morph.get("Person"))):
+            covered.add(word.i)
+    # A stated source, exclusion, or manner can change how the read should
+    # run. Until it is bound by a source contract it cannot be carried over.
+    return all(word.i in covered or word.idx < ahead or word.is_punct or word.is_space for word in document)
 
 def _instruction_topic(request: str, observations: list[Any]) -> str:
     """Keep a single established search direction and its owned topic."""

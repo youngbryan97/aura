@@ -1573,6 +1573,12 @@ async def test_referential_inquiry_reuses_the_complete_same_session_source_contr
         assert receipt["payload"]["query_from_exchange"] == "owned-referent"
     assert calls == [(web.name, {"query": "coastal dune restoration"})]
 
+    for request in ("Search for that without the web", "Search for it privately"):
+        with _owned_turn(request), bind_turn(TurnOutcome()):
+            opened = await clarification.run_bound_inquiry(request)
+        assert json.loads(opened.body)["status"] == "inquiry_arguments_open"
+    assert calls == [(web.name, {"query": "coastal dune restoration"})]
+
     history[-1]["user"] = "From the Field Archive, find 2 entries on `coastal dune restoration`."
     with _owned_turn("local-repeat"), bind_turn(TurnOutcome()) as outcome:
         result = await clarification.run_bound_inquiry("Search that")
@@ -1583,6 +1589,62 @@ async def test_referential_inquiry_reuses_the_complete_same_session_source_contr
     assert calls[-1] == (library.name, {
         "query": "coastal dune restoration", "limit": 2, "collection": "Field Archive",
     })
+
+
+@pytest.mark.asyncio
+async def test_repeated_inquiry_recovers_the_source_binding_from_the_durable_transcript(monkeypatch, tmp_path):
+    from fastapi.responses import JSONResponse
+
+    from core.conversation.persistence import ConversationPersistence
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from interface.routes import chat_capability_inventory, chat_memory_state, chat_no_reply, chat_preflight
+    from interface.routes.chat_common import _CHAT_REQUEST_PRINCIPAL, _CHAT_REQUEST_SURFACE
+    from interface.routes.chat_registered_binding import run_registered_binding
+
+    library = _registration(LocalReferenceSearchSkill)
+    _registry(monkeypatch, library, _registration(EnhancedWebSearchSkill))
+    store = LocalCorpusStore(tmp_path / "reference.sqlite3")
+    store.add_documents([("Dunes", "Wind moves sand.", "Field Archive")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    transcript = ConversationPersistence(tmp_path / "transcript.sqlite3")
+    monkeypatch.setattr(chat_preflight.ServiceContainer, "get",
+                        lambda name, default=None: transcript if name == "persistence" else default)
+    exchanges = []
+    monkeypatch.setattr(chat_preflight, "_conversation_log", exchanges)
+    monkeypatch.setattr(chat_memory_state, "_conversation_log", exchanges)
+    calls = []
+
+    async def dispatch(name, arguments, **_context):
+        calls.append((name, arguments))
+        assert name == library.name
+        return await LocalReferenceSearchSkill().execute(arguments, {})
+
+    async def no_reply(**fields):
+        return JSONResponse({"status": fields["status"]})
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_no_reply, "no_reply_response", no_reply)
+    principal = _CHAT_REQUEST_PRINCIPAL.set("principal")
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        for ordinal, said in enumerate((
+            "From the Field Archive, find 2 entries on `dunes`.", "Search that", "Could you search for it?",
+        )):
+            with _owned_turn(f"inquiry-{ordinal}"), bind_turn(TurnOutcome()):
+                reply = await run_registered_binding(said)
+            assert json.loads(reply.body)["status"] == "bound_inquiry_partial"
+            assert exchanges[-1]["durability_state"] == "committed"
+            exchanges.clear()
+        library.contract_version = "changed"
+        with _owned_turn("different-contract"), bind_turn(TurnOutcome()):
+            opened = await run_registered_binding("Search that")
+        assert json.loads(opened.body)["status"] == "inquiry_arguments_open"
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)
+    assert calls == [(library.name, {"query": "dunes", "limit": 2, "collection": "Field Archive"})] * 3
 
 
 @pytest.mark.asyncio

@@ -104,18 +104,26 @@ def continuation_receipt(
     )
 
 
-def _inquiry_snapshot(reading: _OperationReading, session_id: str) -> dict[str, Any] | None:
-    """Preserve a complete source binding while another member awaits inputs."""
-    schema = registered_argument_schema(reading.registration)
-    if (not schema or not reading.inquiry_source or reading.arguments is None or reading.pending is not None
-            or reading.effect_scope != "read_only" or reading.operation != "search"):
+def inquiry_snapshot(
+    registration: Any, source: str, arguments: dict[str, Any], session_id: str,
+) -> dict[str, Any] | None:
+    """Preserve the observed inputs with the contract that admitted a read."""
+    schema = registered_argument_schema(registration)
+    if not schema:
         return None
     return {
         "session": _continuation_scope(session_id), "schema": canonical_request_hash(schema),
-        "contract_version": getattr(reading.registration, "contract_version", "1"),
-        "implementation": getattr(reading.registration, "source_sha256", ""),
-        "inquiry_source": reading.inquiry_source, "observed": reading.arguments,
+        "contract_version": getattr(registration, "contract_version", "1"),
+        "implementation": getattr(registration, "source_sha256", ""),
+        "inquiry_source": source, "observed": dict(arguments),
     }
+
+
+def _inquiry_snapshot(reading: _OperationReading, session_id: str) -> dict[str, Any] | None:
+    if (not reading.inquiry_source or reading.arguments is None or reading.pending is not None
+            or reading.effect_scope != "read_only" or reading.operation != "search"):
+        return None
+    return inquiry_snapshot(reading.registration, reading.inquiry_source, reading.arguments, session_id)
 
 
 def _group_snapshot(

@@ -307,6 +307,40 @@ def _bound_inquiries(
     return []
 
 
+def _restore_inquiry(prior: Mapping[str, Any], session_id: str) -> list[InquiryReading]:
+    """Recover a source binding from a principal-scoped conversation record."""
+    from core.cognition.invoking_herself import _validate_bound_read
+    from core.cognition.procedure import _same_constant
+    from core.utils.injected_blocks import is_stamped_runtime_payload
+    from interface.routes.chat_operation_continuation import inquiry_snapshot
+
+    saved = prior.get("inquiry_binding")
+    if saved is None:
+        # Older exchanges retain only the original words.
+        return _bound_inquiries(str(prior.get("user") or ""))
+    if not isinstance(saved, dict) or prior.get("session_id") != session_id or not is_stamped_runtime_payload(prior):
+        return []
+    name, binding = saved.get("capability"), saved.get("binding")
+    if not isinstance(name, str) or not isinstance(binding, dict):
+        return []
+    registration = discoverable_skills().get(name)
+    if registration is None or not getattr(registration, "enabled", True):
+        return []
+    source, observed = binding.get("inquiry_source"), binding.get("observed")
+    if not isinstance(source, str) or not isinstance(observed, dict):
+        return []
+    catalog = {name: registration}
+    if not any(identity == source and field in observed for annotation in ("auraInquirySource", "auraOptionalInquirySource")
+               for _, _, field, identity in _source_registrations(annotation, catalog=catalog)):
+        return []
+    if not _same_constant(inquiry_snapshot(registration, source, observed, session_id), binding):
+        return []
+    arguments, _ = _validate_bound_read(registration, observed, include_defaults=False)
+    if arguments is None or not _same_constant(arguments, observed):
+        return []
+    return [(name, registration, source, arguments, "")]
+
+
 def _observed_entries(
     result: Mapping[str, Any], identity: str, limit: int, collection: str, *, require_read_pages: bool = False,
 ) -> list[str]:
@@ -365,6 +399,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
     from interface.routes.chat_http_shapes import observed_capability_response
+    from interface.routes.chat_operation_continuation import inquiry_snapshot
     from interface.routes.chat_pending_arguments import serve_pending_arguments
 
     if not _active_owner(said):
@@ -394,9 +429,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
         )
         if recent and recent[-1].get("exchange_id"):
             prior = recent[-1]
-            # Rebind the same-session antecedent in the current catalog.
-            # Carry its complete source contract into the new read.
-            earlier = await asyncio.to_thread(_bound_inquiries, str(prior.get("user") or ""))
+            earlier = await asyncio.to_thread(_restore_inquiry, prior, scope.session_id)
             if len(earlier) == 1 and earlier[0][3] is not None:
                 bound = earlier
                 reference_exchange = str(prior["exchange_id"])
@@ -418,6 +451,7 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
             return await serve_pending_arguments(name, gap, said=said, status="inquiry_arguments_open")
         detail = gap if isinstance(gap, str) else gap.question
         return await notice(detail, "inquiry_arguments_open")
+    snapshot = await asyncio.to_thread(inquiry_snapshot, registration, identity, arguments, scope.session_id)
     if discoverable_skills().get(name) is not registration:
         return await notice("The source registration changed. Send your request again to retry.", "inquiry_registration_changed")
     if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:bound-inquiry"):
@@ -427,7 +461,10 @@ async def run_bound_inquiry(said: str, *, bound: list[InquiryReading] | None = N
     if output.status not in {"bound_inquiry_observed", "bound_inquiry_partial"}:
         return await notice(output.text, output.status)
     record_response_path(output.status, model_generation=False)
-    await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
+    await chat_preflight._log_exchange(
+        said, output.text, session_id=scope.session_id, record_experience=False,
+        exchange_metadata={"inquiry_binding": {"capability": name, "binding": snapshot}} if snapshot else None,
+    )
     return observed_capability_response(said, output.text, status=output.status, complete=output.complete)
 
 

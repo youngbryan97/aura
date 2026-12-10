@@ -1694,6 +1694,7 @@ async def _recent_completed_conversation_exchanges(
         answer_provenance = None
         metadata = entry.get("metadata")
         work_subject_id = metadata.get("work_subject_id") if isinstance(metadata, dict) else None
+        inquiry_binding = metadata.get("inquiry_binding") if isinstance(metadata, dict) else None
         if isinstance(metadata, dict) and isinstance(metadata.get("action_episode"), dict):
             action_episode = dict(metadata["action_episode"])
         if isinstance(metadata, dict) and isinstance(metadata.get("answer_provenance"), dict):
@@ -1711,6 +1712,7 @@ async def _recent_completed_conversation_exchanges(
                     "session_id": str(entry.get("session_id") or "")[:64],
                     "action_episode": action_episode,
                     "answer_provenance": answer_provenance,
+                    **({"inquiry_binding": inquiry_binding} if isinstance(inquiry_binding, dict) else {}),
                     **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
                     # Only where she said something after it: an exchange's shape is otherwise unchanged.
                     **(
@@ -2026,6 +2028,7 @@ def _load_durable_conversation_exchanges_sync(
             continue
         aura_metadata = aura_row.get("metadata")
         work_subject_id = aura_metadata.get("work_subject_id") if isinstance(aura_metadata, dict) else None
+        inquiry_binding = aura_metadata.get("inquiry_binding") if isinstance(aura_metadata, dict) else None
         legacy_remarks = [remark for _nth, remark in sorted(state.get("after", {}).items())]
         identified_remarks = sorted(state.get("identified_remarks", {}).values(), key=lambda item: (item["at"], item["id"]))
         remarks = [*legacy_remarks, *identified_remarks]
@@ -2054,6 +2057,7 @@ def _load_durable_conversation_exchanges_sync(
                         and isinstance(aura_row["metadata"].get("answer_provenance"), dict)
                         else None
                     ),
+                    **({"inquiry_binding": inquiry_binding} if isinstance(inquiry_binding, dict) else {}),
                     **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
                     **(
                         {
