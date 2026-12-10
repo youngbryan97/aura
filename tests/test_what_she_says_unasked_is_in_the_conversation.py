@@ -152,6 +152,54 @@ async def test_durable_replay_keeps_distinct_occurrences_with_identical_words(st
 
 
 @pytest.mark.asyncio
+async def test_scoped_followup_keeps_its_exchange_before_publishing_and_survives_retry(store, monkeypatch):
+    import time
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from core.conversation import sitting
+    from core.utils.output_gate import AutonomousOutputGate
+
+    row = _exchange("e1", "Why is the night sky dark?", "I haven't checked that yet.")
+    desk = sitting.DeskConversation(row["session_id"], "owner-a", "e1", time.time(), user_message=row["user"])
+    store.record_exchange(row["user"], row["aura"], cid="e1", session_id=desk.session_id,
+                          principal_id=desk.principal, principal_surface="owner")
+    chat_memory_state._conversation_log.append(row)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", desk)
+    monkeypatch.setattr(said_unasked, "foreground_activity_reason", lambda: "")
+    gate = AutonomousOutputGate(SimpleNamespace(reply_queue=asyncio.Queue(), conversation_history=[]))
+    remark = said_unasked.new_remark_id()
+    metadata = {"transcript_exchange_id": "e1", "transcript_remark_id": remark}
+    words = "Finite light travel time limits how far we can see."
+    events = []
+
+    def publish(topic, event):
+        assert topic == "aura_message"
+        assert store.get_session_history(desk.session_id)[-1]["cid"] == f"e1:after:{remark}"
+        events.append(event)
+
+    async def receipt(*args, **kwargs):
+        return "receipt"
+
+    monkeypatch.setattr("core.event_bus.get_event_bus", lambda: SimpleNamespace(
+        publish_threadsafe=lambda topic, event: publish(topic, event) if topic == "aura_message" else None,
+    ))
+    monkeypatch.setattr(gate, "_emit_output_receipt", receipt)
+    assert await gate._send_to_primary(words, "her_own_time", metadata) is None
+    assert not events
+    with sitting.bind_desk_conversation(desk):
+        assert await gate._send_to_primary(words, "her_own_time", metadata) == "receipt"
+        chat_memory_state._conversation_log.clear()
+        assert await gate._send_to_primary(words, "her_own_time", metadata) == "receipt"
+        monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", replace(desk, exchange_id="e2"))
+        assert await gate._send_to_primary(words, "her_own_time", metadata) is None
+
+    assert [event["metadata"]["transcript_exchange_id"] for event in events] == ["e1", "e1"]
+    assert gate.orchestrator.reply_queue.empty() and not gate.orchestrator.conversation_history
+    assert sum(turn["cid"] == f"e1:after:{remark}" for turn in store.get_session_history(desk.session_id)) == 1
+
+
+@pytest.mark.asyncio
 async def test_work_delivery_uses_the_same_occurrence_on_socket_and_disk(store, monkeypatch):
     import time
     from types import SimpleNamespace

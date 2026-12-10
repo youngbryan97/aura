@@ -1463,6 +1463,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     exchange["session"], exact_principal, terminal_exchanges.primary_exchange_id,
                     terminal_record.terminal_at,
                     work_subject_id=str((exchange.get("metadata") or {}).get("work_subject_id") or ""),
+                    user_message=str(exchange.get("user") or ""),
                 )
             if desk_conversation is None:
                 _run_chat_delivery_commit_hooks(request, payload)

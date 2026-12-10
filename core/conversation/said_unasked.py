@@ -23,7 +23,9 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 
+from core.conversation.sitting import current_desk_conversation, desk_context
 from core.runtime.errors import record_degradation
+from core.runtime.foreground_guard import foreground_activity_reason
 
 logger = logging.getLogger("Aura.Conversation.SaidUnasked")
 
@@ -64,6 +66,14 @@ def primary_remark_delivered(decision: object) -> bool:
     receipt = decision.get("output_receipt_id")
     return (decision.get("action") == "released" and decision.get("target") == "primary"
             and isinstance(receipt, str) and bool(receipt))
+
+
+def desk_remark_is_current(exchange_id: str) -> bool:
+    """Check the bound exchange and the foreground floor before a desk remark."""
+    scope = desk_context()
+    active = current_desk_conversation()
+    return (scope is not None and active is not None and scope.conversation == active
+            and active.exchange_id == exchange_id and not foreground_activity_reason())
 
 
 async def she_said_unasked(words: str, *, origin: str, remark_id: str = "") -> bool:

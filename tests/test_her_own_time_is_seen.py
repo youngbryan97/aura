@@ -82,7 +82,7 @@ def test_her_own_time_is_chosen_like_a_work_and_shows_what_she_is_finding_out(tm
     assert "Where does a limpet go <b>at low tide</b>?" in seen["text"] and seen["bold"] == 0, "what she asked is shown as words"
     assert "Back to its own scar." in seen["text"] and "1 of 3 answered" in seen["text"] and "She did not establish an answer." in seen["text"]
     assert seen["links"] == ["https://www.example.org/limpets"]
-    assert "+0.90" in seen["text"] and "−0.40" in seen["text"] and "Finding things out" in seen["text"]
+    assert "+0.90" in seen["text"] and "−0.40" in seen["text"] and "Finding out" in seen["text"]
     assert seen["foot"] == "none" and seen["canvas"] == "none" and streamed == [], "it is no work, and is asked for as none"
     assert still is True
     assert "limpet" not in after["text"] and after["foot"] != "none"

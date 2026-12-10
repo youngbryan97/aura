@@ -16,7 +16,7 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from threading import Lock
 from typing import Any
@@ -39,6 +39,7 @@ class DeskConversation:
     exchange_id: str
     delivered_at: float
     work_subject_id: str = ""
+    user_message: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         if not (self.session_id and self.principal and self.exchange_id

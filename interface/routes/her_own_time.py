@@ -6,6 +6,7 @@ thing is given what does it: the engine that carries out a request, her search, 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -17,9 +18,11 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from core.conversation.sitting import DeskConversation, bind_desk_conversation, current_desk_conversation
 from core.epistemics.checked_answer import AnswerEvidence, Reading
 from core.epistemics.checked_answer import checked_answer as _checked_answer
 from core.runtime.errors import record_degradation
+from core.runtime.foreground_guard import foreground_activity_reason
 from core.runtime.wall_clock import monotonic_time
 from interface.auth import _require_internal
 
@@ -285,47 +288,59 @@ def _here() -> float:
     return 0.0 if last <= 0.0 else 0.5 ** (max(0.0, time.time() - last) / HALF_AS_NEAR_S)
 
 
+def _finding_for(find: dict[str, Any], conversation: DeskConversation) -> AnswerEvidence | None:
+    """Match new inquiry evidence to the question that the owner actually put in chat."""
+    if find.get("thought") or conversation.work_subject_id or not conversation.user_message:
+        return None
+    outcome = find.get("outcome")
+    if not isinstance(outcome, dict) or not isinstance(outcome.get("inquiry_evidence"), dict):
+        return None
+    try:
+        checked = AnswerEvidence.of(outcome["inquiry_evidence"])
+        if (float(find["at"]) > conversation.delivered_at
+                and " ".join(checked.question.split())[:600] == find["about"]
+                and checked.question.strip() == conversation.user_message.strip()):
+            return checked
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        return None
+    return None
+
+
+def _fits_conversation(find: dict[str, Any]) -> bool:
+    conversation = current_desk_conversation()
+    return bool(conversation is not None and not foreground_activity_reason() and _finding_for(find, conversation))
+
+
 async def _tell(find: dict[str, Any]) -> bool:
-    """Say something she found to whoever is here, in her words, where her Will says it may be said; whether it was said."""
-    from core.brain.her_unprompted_turn import her_turn_on
-    from core.epistemics.checked_answer import AnswerEvidence
+    """Bring a new checked result back to the exchange that asked its question."""
     from core.conversation.said_unasked import primary_remark_delivered
     from core.runtime.service_access import resolve_orchestrator
-    from core.understanding.her_model_between_turns import nobody_waiting
 
+    conversation = current_desk_conversation()
+    if conversation is None or foreground_activity_reason():
+        return False
+    checked = _finding_for(find, conversation)
+    if checked is None:
+        return False
+    try:
+        current = await asyncio.to_thread(checked.matches, checked.question)
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        return False
+    if not current or current_desk_conversation() != conversation or foreground_activity_reason():
+        return False
     orchestrator = resolve_orchestrator()
     if orchestrator is None:
         return False
-    if find.get("thought"):
-        return False
-    outcome = find.get("outcome") or {}
-    inquiry = outcome.get("inquiry_evidence")
-    if inquiry is not None:
-        try:
-            checked = AnswerEvidence.of(inquiry)
-            same_question = " ".join(checked.question.split())[:600] == find["about"]
-            current = same_question and await asyncio.to_thread(checked.matches, checked.question)
-        except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
-            return False
-        if not current:
-            return False
-        await nobody_waiting()
-        words = f"I found an answer to “{checked.question}” — {checked.answer}"
-    else:
-        evidence = {"what_you_found": find["what"], "about": find["about"], "where": find.get("where") or ""}
-        outcome = {name: value for name, value in outcome.items() if name != "how_far_it_got"}
-        if outcome:
-            evidence["recorded_outcome"] = outcome
-        await nobody_waiting()
-        words = await her_turn_on("From your own time", json.dumps(evidence, ensure_ascii=False),
-                                  origin=ORIGIN, least_s=60.0, runtime_evidence=True)
-    if not words:
-        return False
-    decision = await orchestrator.emit_spontaneous_message(
-        words, origin=ORIGIN, urgency=0.6, metadata={"keep_in_transcript": True},
-    )
+    words = f"I checked this after we spoke. {checked.answer}"
+    remark_id = hashlib.sha256(words.encode("utf-8")).hexdigest()[:32]
+    with bind_desk_conversation(conversation):
+        decision = await orchestrator.emit_spontaneous_message(
+            words, origin=ORIGIN, urgency=0.6,
+            metadata={"keep_in_transcript": True, "transcript_exchange_id": conversation.exchange_id,
+                      "transcript_remark_id": remark_id},
+        )
     if not primary_remark_delivered(decision):
-        logger.info("What she found did not reach chat: %s",
+        logger.info("The checked follow-up did not reach its exchange: %s",
                     decision.get("reason") if isinstance(decision, dict) else decision)
         return False
     return True
@@ -370,7 +385,7 @@ def begin_what_she_does_unasked() -> None:
 
     hers = get_her_own_time()
     begin_her_own_time(hers, carry_on=_carry_on, looks=partial(_looks, checkpoint=hers.keep),
-                      tell=_tell, here=_here, asks=_asks, make=_make_her_own)
+                      tell=_tell, here=_here, asks=_asks, make=_make_her_own, fits=_fits_conversation)
     hers.may, hers.reflects = _her_will_says, _reflects
     # Where the runtime's own loop, which is under her agency and may not reach up to it, finds it.
     ServiceContainer.register_instance("her_own_time", hers)

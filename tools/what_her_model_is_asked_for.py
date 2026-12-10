@@ -114,11 +114,6 @@ REVIEWED: dict[str, tuple[str, str]] = {
         "she was given, each taken out or the turn not said.",
         "tests/test_she_is_not_told_of_in_the_third_person.py",
     ),
-    "interface/routes/her_own_time.py:_tell": (
-        "The model's words are what she says of what she found. Whether they reached chat is her orchestrator's "
-        "delivery receipt, read after the words are sent.",
-        "tests/test_on_her_own_time_she_looks_with_her_tools.py",
-    ),
 }
 
 _NUMBERS = {"float", "int", "Decimal"}

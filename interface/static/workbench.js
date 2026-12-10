@@ -90,7 +90,7 @@
   // What she does is said as she would begin a sentence of it.
   const up = (t) => { t = String(t || ''); return t ? t[0].toUpperCase() + t.slice(1) : t; };
   function ownTime(h) {
-    const b = h.before || {}, now = h.doing && h.doing.what ? `<div class="wb-own-now"><span class="wb-spin"></span><div><strong>${esc(up(h.doing.what))}</strong>${h.doing.why ? `<div class="wb-why">${esc(h.doing.why)}</div>` : ''}</div></div>`
+    const b = h.before || {}, now = h.doing && h.doing.what ? `<div class="wb-own-now"><span class="wb-spin"></span><div><strong>${esc(up(h.doing.what))}</strong></div></div>`
       : `<div class="wb-own-now">${icon('hold')}<div><strong>At rest</strong>${b.what ? `<div class="wb-why">Last: ${esc(up(b.what))}${b.came ? `. ${esc(b.came)}` : ''}</div>` : ''}</div></div>`;
     const part = (title, inner) => (inner ? `<h3>${title}</h3>${inner}` : '');
     const finding = (h.finding_out || []).filter((f) => (f.questions || []).length).map((f) => `<details class="wb-card" data-of="${esc(f.of)}"><summary>${icon('search')}<span class="wb-card-name">${esc(f.about)}</span><span class="wb-about">${f.questions.filter((q) => q.stands === 'answered').length} of ${f.questions.length} answered</span><span class="wb-chev">${icon('chevron')}</span><span class="wb-meter"><i style="width:${Math.round(100 * (f.met || 0))}%"></i></span></summary><div class="wb-card-in"><ul class="wb-checks">${f.questions.map(asked).join('')}</ul></div></details>`).join('');
@@ -101,7 +101,7 @@
       const account = t.account ? `<details class="wb-why"><summary>What happened</summary><p>${esc(t.account)}</p></details>` : '';
       return `<div class="wb-her-view"><div class="wb-her-head">${icon('eye')}<span class="wb-card-name">${esc(up(t.of))}</span><span class="wb-about">${clock(t.at)}${t.worth == null ? '' : ' ' + signed(t.worth)}</span></div><div class="wb-says">${prose(t.thinks)}</div>${account}</div>`;
     }).join('');
-    return now + part('What she thinks of what she did', thought) + part('Finding out', finding) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
+    return now + part('Finding out', finding) + part('Reflections', thought) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };
   const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete' };

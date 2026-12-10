@@ -35,6 +35,7 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
     conversation = context.conversation if context is not None else None
     if context is not None and conversation is None:
         return False
+    scoped = conversation is not None and bool(remark_id)
     work_subject_id = conversation.work_subject_id if conversation is not None and origin == WORK_ORIGIN else ""
 
     def matches(entry: dict[str, Any]) -> bool:
@@ -52,12 +53,14 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
         target = next((entry for entry in reversed(state._conversation_log) if matches(entry)), None)
         if target is not None:
             said_after = target.setdefault("said_after", [])
+            item = {"words": words, "at": float(at), "origin": origin,
+                    **({"work_subject_id": work_subject_id} if work_subject_id else {}),
+                    **({"id": remark_id} if remark_id else {})}
             existing = next((item for item in said_after
                              if remark_id and isinstance(item, dict) and item.get("id") == remark_id), None)
             if existing is None:
-                said_after.append({"words": words, "at": float(at), "origin": origin,
-                                   **({"work_subject_id": work_subject_id} if work_subject_id else {}),
-                                   **({"id": remark_id} if remark_id else {})})
+                if not scoped:
+                    said_after.append(item)
             elif existing["words"] != words or existing["origin"] != origin:
                 return False
             else:
@@ -111,10 +114,15 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
                 origin=origin,
                 cid=f"{exchange_id}:after:{remark_id or nth}",
                 session_id=session_id or None,
-                metadata={"unasked": True, **({"remark_at": float(at)} if remark_id else {}),
+                metadata={"unasked": True, **({"remark_at": float(at)} if remark_id and not scoped else {}),
                           **({"work_subject_id": work_subject_id} if work_subject_id else {})},
                 **scope,
             )
+            if scoped and target is not None:
+                async with state._get_convo_lock():
+                    said_after = target.setdefault("said_after", [])
+                    if not any(isinstance(remark, dict) and remark.get("id") == remark_id for remark in said_after):
+                        said_after.append(item)
             return True
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation(
@@ -123,10 +131,10 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float, remark
                 severity="warning",
                 action=(
                     "kept a remark in the live exchange after the durable write failed"
-                    if target is not None else "could not keep a remark with its durable exchange"
+                    if target is not None and not scoped else "could not keep a remark with its durable exchange"
                 ),
             )
-    return target is not None
+    return target is not None and not scoped
 
 
 def _last_said_at(entry: dict[str, Any]) -> float:

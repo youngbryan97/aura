@@ -677,7 +677,9 @@ async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch,
     async def handler(*, body, request):
         capture = chat_preflight._TERMINAL_EXCHANGES.get()
         capture.primary_exchange_id = "exchange"
-        capture.exchanges["exchange"] = {"session": body.session_id, "principal": "bryan", "surface": surface}
+        capture.exchanges["exchange"] = {
+            "session": body.session_id, "principal": "bryan", "surface": surface, "user": body.message,
+        }
         return JSONResponse({"response": "Sent from this conversation.", "status": "ok"})
 
     scope = dict(_request("desk-context").scope)
@@ -693,6 +695,7 @@ async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch,
     if surface == "owner" and committed:
         assert active is not None
         assert (active.session_id, active.principal, active.exchange_id) == ("desk-session", "bryan", "exchange")
+        assert active.user_message == "Next"
     else:
         assert active is None
 

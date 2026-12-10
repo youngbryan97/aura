@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
 
-from core.brain import her_unprompted_turn as turn
 from core.executive.standing_authority import OWN_TIME_TOOLS
 from core.skills import what_she_made
 from core.skills.what_she_made import WhatSheMadeSkill, made_by_her, read_of
@@ -155,85 +155,63 @@ async def test_her_capability_engine_runs_what_she_made_on_her_own_time_and_not_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("finding, expected", [
-    ({"about": "an internal observer", "what": "The check held.", "where": "observer:run-48"},
-     {"about": "an internal observer", "what_you_found": "The check held.", "where": "observer:run-48"}),
-])
-async def test_sharing_a_retained_finding_only_asks_the_voice(monkeypatch, finding, expected):
+async def test_unsolicited_chat_returns_new_checked_evidence_to_the_exchange_that_asked(monkeypatch, tmp_path):
+    from dataclasses import asdict, replace
     from types import SimpleNamespace
 
-    from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, is_stamped_grounding
-
-    asked = {}
-    delivered = []
-
-    async def generate(_prompt, **kwargs):
-        asked.update(kwargs)
-        return "I have something to share."
-
-    async def on_lane(messages, *, needs, work, generations, **kwargs):
-        assert needs == "generate_text_async" and generations == 1
-        return await work(SimpleNamespace(generate_text_async=generate), 1.0)
-
-    async def wait():
-        return None
-
-    async def emit(words, **kwargs):
-        assert kwargs["origin"] == ORIGIN
-        assert kwargs["metadata"]["keep_in_transcript"] is True
-        delivered.append((words, kwargs["origin"]))
-        return {"ok": True, "action": "released", "target": "primary", "output_receipt_id": "kept"}
-
-    monkeypatch.setattr(turn, "_on_her_lane", on_lane)
-    monkeypatch.setattr("core.together.remarks.said_since", lambda began: [])
-    monkeypatch.setattr("core.understanding.her_model_between_turns.nobody_waiting", wait)
-    monkeypatch.setattr("core.runtime.service_access.resolve_orchestrator", lambda: SimpleNamespace(emit_spontaneous_message=emit))
-
-    assert await _tell(finding)
-    empty, evidence = asked["messages"]
-    assert empty == {"role": "user", "content": ""}
-    assert evidence["role"] == RUNTIME_EVIDENCE_ROLE and is_stamped_grounding(evidence)
-    assert json.loads(evidence["content"].split("\n", 1)[1]) == expected
-    assert "tools" not in asked and "tool_calls" not in evidence
-    assert delivered == [("I have something to share.", ORIGIN)]
-
-
-@pytest.mark.asyncio
-async def test_unsolicited_chat_delivers_a_checked_finding_and_holds_reflection_in_its_journal(monkeypatch):
-    from dataclasses import asdict
-    from types import SimpleNamespace
-
-    from core.agency.her_own_time import recorded_action_account
+    from core.agency.her_own_time import HerOwnTime, recorded_action_account
+    from core.agency.what_she_could_do import things_to_tell
+    from core.conversation import sitting
     from core.epistemics.checked_answer import AnswerEvidence, Reading
+    from interface.routes import her_own_time
 
+    now = time.time()
+    question = "How many sides does a triangle have?"
+    exchange = sitting.DeskConversation("desk", "owner", "exchange", now - 1, user_message=question)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", exchange)
+    monkeypatch.setattr(her_own_time, "foreground_activity_reason", lambda: "")
     delivered = []
 
     async def unexpected(*args, **kwargs):
-        pytest.fail("The voice was asked to decide what happened")
-
-    async def wait():
-        pass
+        pytest.fail("A follow-up should not use language generation")
 
     async def emit(words, **kwargs):
+        assert sitting.desk_context().conversation == exchange
+        assert kwargs["metadata"]["transcript_exchange_id"] == exchange.exchange_id
         assert kwargs["metadata"]["keep_in_transcript"] is True
         delivered.append(words)
         return {"ok": True, "action": "released", "target": "primary", "output_receipt_id": "kept"}
 
-    monkeypatch.setattr(turn, "her_turn_on", unexpected)
-    monkeypatch.setattr("core.understanding.her_model_between_turns.nobody_waiting", wait)
+    monkeypatch.setattr("core.brain.her_unprompted_turn.her_turn_on", unexpected)
     monkeypatch.setattr("core.runtime.service_access.resolve_orchestrator", lambda: SimpleNamespace(emit_spontaneous_message=emit))
-    found = {"about": "check the stored record", "what": "I didn't do this. You spend", "thought": True,
-             "outcome": {"what_you_did": "check the stored record", "why_you_did_it": "It ranked first.",
-                         "what_came_of_it": "one source was checked"}}
-    assert not await _tell(found)
-    found["outcome"]["decision"] = {"id": "read:record", "at": 12.5}
-    assert not await _tell(found)
-    assert recorded_action_account(found).endswith("One source was checked.")
-    evidence = AnswerEvidence("How many sides does a triangle have?", "Three sides.", (Reading("record:triangle", "sha"),))
-    checked = {"about": evidence.question, "what": "Unrelated summary.", "outcome": {"inquiry_evidence": asdict(evidence)}}
-    assert not await _tell({**checked, "about": "How many sides does a hexagon have?"})
-    assert await _tell(checked)
-    assert delivered == ["I found an answer to “How many sides does a triangle have?” — Three sides."]
+    reflection = {"about": "check the stored record", "what": "It was interesting.", "thought": True,
+                  "outcome": {"what_you_did": "check the stored record", "why_you_did_it": "It ranked first.",
+                              "what_came_of_it": "one source was checked", "decision": {"id": "read:record", "at": now}}}
+    assert recorded_action_account(reflection).endswith("One source was checked.")
+    assert not await _tell(reflection)
+
+    evidence = AnswerEvidence(question, "Three sides.", (Reading("record:triangle", "sha"),))
+    result = {"about": question, "what": "Unrelated summary.", "at": now, "outcome": {"inquiry_evidence": asdict(evidence)}}
+    assert not await _tell({"about": question, "what": "Unverified note.", "at": now})
+    assert not await _tell({**result, "about": "How many sides does a hexagon have?"})
+    assert not await _tell({**result, "at": now - 2})
+    expired = {**result, "outcome": {"inquiry_evidence": asdict(replace(evidence, valid_on="2000-01-01"))}}
+    assert not await _tell(expired)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", replace(exchange, user_message="Thanks for playing."))
+    assert not await _tell(result)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", replace(exchange, work_subject_id="other"))
+    assert not await _tell(result)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", None)
+    assert not await _tell(result)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", exchange)
+
+    hers = HerOwnTime(path=tmp_path / "journal.json")
+    hers.found = [result, reflection, {**result, "about": "unrelated"}]
+    (option,) = things_to_tell(hers, _tell, lambda: 1.0, fits=her_own_time._fits_conversation)
+    assert option.does is not None
+    assert (await option.does()).got == 0.5
+    assert delivered == ["I checked this after we spoke. Three sides."]
+    assert reflection in hers.found and result not in hers.found
 
 
 @pytest.mark.asyncio

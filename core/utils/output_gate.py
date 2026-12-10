@@ -516,6 +516,9 @@ class AutonomousOutputGate:
             current_reply_session_id,
         )
         metadata = dict(metadata or {})
+        exchange_id = metadata.get("transcript_exchange_id")
+        if exchange_id:
+            return await self._send_to_desk_exchange(content, origin, metadata, exchange_id)
         if metadata.get("keep_in_transcript") is True:
             from core.conversation.said_unasked import new_remark_id
 
@@ -703,6 +706,30 @@ class AutonomousOutputGate:
             logger.debug("Epistemic correction delivery acknowledgement skipped: %s", exc)
 
         return receipt_id
+
+    async def _send_to_desk_exchange(
+        self, content: str, origin: str, metadata: dict[str, Any], exchange_id: str,
+    ) -> str | None:
+        """Keep a follow-up with its exchange before telling the desktop about it."""
+        from core.conversation.said_unasked import desk_remark_is_current, is_remark_id, she_said_unasked
+        from core.event_bus import get_event_bus
+
+        remark_id = metadata.get("transcript_remark_id")
+        if not isinstance(remark_id, str) or not is_remark_id(remark_id) or not desk_remark_is_current(exchange_id):
+            return None
+        if not await she_said_unasked(content, origin=origin, remark_id=remark_id):
+            return None
+        if not desk_remark_is_current(exchange_id):
+            return None
+        try:
+            get_event_bus().publish_threadsafe("aura_message", {
+                "type": "aura_message", "message": content, "origin": origin, "metadata": metadata,
+            })
+        except (AttributeError, RuntimeError) as exc:
+            record_degradation("output_gate.primary_delivery", exc, action="kept the follow-up in its exchange")
+            return None
+        metadata["accepted_sinks"] = ["event_bus"]
+        return await self._emit_output_receipt(content, origin=origin, target="primary", metadata=metadata)
 
     async def _send_to_secondary(
         self,

@@ -319,13 +319,15 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
     return out
 
 
-def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[bool]], here: Callable[[], float]) -> list[Option]:
-    """What she found on her own that nobody has been told, told to whoever is here. ``here`` is how near somebody is to
-    talking with her, 0 to 1."""
+def things_to_tell(
+    hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[bool]], here: Callable[[], float],
+    *, fits: Callable[[dict[str, Any]], bool] | None = None,
+) -> list[Option]:
+    """Offer findings that can reach the audience on the current subject."""
     out = []
     today = time.strftime("%Y-%m-%d")
     for find in reversed(hers.found):
-        if find.get("thought"):
+        if find.get("thought") or (fits is not None and not fits(find)):
             continue
         dated = ((find.get("outcome") or {}).get("inquiry_evidence") or {}).get("valid_on")
         if dated and dated != today:
@@ -787,7 +789,8 @@ async def _nothing_reads(_goal: str) -> str:
 
 def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[None]], looks: LooksInto,
                        tell: Callable[[dict[str, Any]], Awaitable[bool]], here: Callable[[], float], asks: Asks = _nothing_reads,
-                       make: Callable[[Any], Awaitable[None]] | None = None) -> HerOwnTime:
+                       make: Callable[[Any], Awaitable[None]] | None = None,
+                       fits: Callable[[dict[str, Any]], bool] | None = None) -> HerOwnTime:
     """Give her own time the work its carriers can take up."""
     def as_done_now(options: list[Option]) -> list[Option]:
         return [dataclasses.replace(option, way=way_of(option.kind)) for option in options]
@@ -797,7 +800,7 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
 
     hers.offers("requests", lambda: asyncio.to_thread(lambda: as_done_now(left_unmet(carry_on))))
     hers.offers("wants", lambda: asyncio.to_thread(lambda: as_done_now(things_to_find_out(hers, looks))))
-    hers.offers("finds", lambda: as_done_now(things_to_tell(hers, tell, here)))
+    hers.offers("finds", lambda: as_done_now(things_to_tell(hers, tell, here, fits=fits)))
     hers.offers("goals", goals)
     # What she put down to come back to (core/agency/holding_her_place.py).
     from core.agency.holding_her_place import put_down_for_later
